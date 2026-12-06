@@ -105,11 +105,38 @@ func TestOtterProvider_RejectsAnUnsupportedType(t *testing.T) {
 	t.Parallel()
 
 	provider := NewOtterProvider()
+	t.Cleanup(func() { assert.NoError(t, provider.Close()) })
 
 	_, err := provider.CreateNamespaceTyped("floats", cache_dto.Options[float64, float64]{MaximumEntries: 10})
 
 	require.ErrorContains(t, err, "unsupported cache type")
 	assert.Empty(t, provider.ListNamespaces(), "a namespace that failed to build is not kept")
+}
+
+type registeredCustomer struct {
+	Name string
+	Age  int
+}
+
+func TestOtterProvider_BuildsRegisteredStructTypes(t *testing.T) {
+	t.Parallel()
+
+	RegisterTypes[string, registeredCustomer]()
+	RegisterTypes[string, registeredCustomer]()
+
+	provider := NewOtterProvider()
+	t.Cleanup(func() { assert.NoError(t, provider.Close()) })
+	created, err := provider.CreateNamespaceTyped("customers",
+		cache_dto.Options[string, registeredCustomer]{MaximumEntries: 10})
+	require.NoError(t, err)
+
+	customers, ok := created.(*OtterAdapter[string, registeredCustomer])
+	require.True(t, ok)
+	require.NoError(t, customers.Set(context.Background(), "c1", registeredCustomer{Name: "Ada", Age: 36}))
+	value, found, err := customers.GetIfPresent(context.Background(), "c1")
+	require.NoError(t, err)
+	assert.True(t, found)
+	assert.Equal(t, "Ada", value.Name)
 }
 
 func TestOtterProvider_CloseClosesEveryNamespace(t *testing.T) {

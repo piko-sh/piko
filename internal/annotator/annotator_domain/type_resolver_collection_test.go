@@ -19,6 +19,7 @@
 package annotator_domain
 
 import (
+	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -751,7 +752,7 @@ func TestHandleMissingCollectionService(t *testing.T) {
 	}
 
 	result := h.Resolver.handleMissingCollectionService(
-		h.Context,
+		context.Background(), h.Context,
 		callExpr,
 		ast_domain.Location{Line: 5, Column: 10},
 	)
@@ -783,7 +784,7 @@ func TestHandleCollectionError(t *testing.T) {
 	loc := ast_domain.Location{Line: 10, Column: 5}
 
 	result := h.Resolver.handleCollectionError(
-		h.Context,
+		context.Background(), h.Context,
 		callExpr,
 		loc,
 		testErr,
@@ -819,7 +820,7 @@ func TestHandleCollectionSemanticsError(t *testing.T) {
 	testErr := assert.AnError
 	loc := ast_domain.Location{Line: 15, Column: 3}
 
-	result := h.Resolver.handleCollectionSemanticsError(h.Context, callExpr, loc, testErr)
+	result := h.Resolver.handleCollectionSemanticsError(context.Background(), h.Context, callExpr, loc, testErr)
 
 	assert.Nil(t, result)
 	require.True(t, h.HasDiagnostics())
@@ -847,7 +848,7 @@ func TestHandleCollectionProcessError(t *testing.T) {
 	testErr := assert.AnError
 	loc := ast_domain.Location{Line: 20, Column: 1}
 
-	result := h.Resolver.handleCollectionProcessError(h.Context, callExpr, loc, testErr)
+	result := h.Resolver.handleCollectionProcessError(context.Background(), h.Context, callExpr, loc, testErr)
 
 	assert.Nil(t, result)
 	require.True(t, h.HasDiagnostics())
@@ -875,7 +876,7 @@ func TestHandleCollectionError_IncludesExpressionString(t *testing.T) {
 	loc := ast_domain.Location{Line: 1, Column: 1}
 
 	h.Resolver.handleCollectionError(
-		h.Context,
+		context.Background(), h.Context,
 		callExpr,
 		loc,
 		assert.AnError,
@@ -907,7 +908,7 @@ func TestExtractGetCollectionSemantics_NoArgs(t *testing.T) {
 	memberExpr, ok := callExpr.Callee.(*ast_domain.MemberExpression)
 	require.True(t, ok)
 
-	_, err := h.Resolver.extractGetCollectionSemantics(h.Context, callExpr, memberExpr)
+	_, err := h.Resolver.extractGetCollectionSemantics(context.Background(), h.Context, callExpr, memberExpr)
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "requires at least 1 argument")
@@ -933,7 +934,7 @@ func TestExtractGetCollectionSemantics_NonStringFirstArg(t *testing.T) {
 	memberExpr, ok := callExpr.Callee.(*ast_domain.MemberExpression)
 	require.True(t, ok)
 
-	_, err := h.Resolver.extractGetCollectionSemantics(h.Context, callExpr, memberExpr)
+	_, err := h.Resolver.extractGetCollectionSemantics(context.Background(), h.Context, callExpr, memberExpr)
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "first argument must be a string literal")
@@ -956,7 +957,7 @@ func TestExtractGetCollectionSemantics_NoTypeParameter(t *testing.T) {
 	memberExpr, ok := callExpr.Callee.(*ast_domain.MemberExpression)
 	require.True(t, ok)
 
-	_, err := h.Resolver.extractGetCollectionSemantics(h.Context, callExpr, memberExpr)
+	_, err := h.Resolver.extractGetCollectionSemantics(context.Background(), h.Context, callExpr, memberExpr)
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "extracting type parameter")
@@ -982,7 +983,7 @@ func TestExtractGetCollectionSemantics_ValidCall(t *testing.T) {
 	memberExpr, ok := callExpr.Callee.(*ast_domain.MemberExpression)
 	require.True(t, ok)
 
-	semantics, err := h.Resolver.extractGetCollectionSemantics(h.Context, callExpr, memberExpr)
+	semantics, err := h.Resolver.extractGetCollectionSemantics(context.Background(), h.Context, callExpr, memberExpr)
 
 	require.NoError(t, err)
 	require.NotNil(t, semantics)
@@ -1020,7 +1021,7 @@ func TestExtractGetCollectionSemantics_WithOptions(t *testing.T) {
 	memberExpr, ok := callExpr.Callee.(*ast_domain.MemberExpression)
 	require.True(t, ok)
 
-	semantics, err := h.Resolver.extractGetCollectionSemantics(h.Context, callExpr, memberExpr)
+	semantics, err := h.Resolver.extractGetCollectionSemantics(context.Background(), h.Context, callExpr, memberExpr)
 
 	require.NoError(t, err)
 	require.NotNil(t, semantics)

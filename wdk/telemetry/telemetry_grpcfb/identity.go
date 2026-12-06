@@ -19,11 +19,8 @@
 package telemetry_grpcfb
 
 import (
-	"context"
-
 	flatbuffers "github.com/google/flatbuffers/go"
 
-	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/wdk/telemetry/telemetry_grpcfb/telemetryfb"
 )
 
@@ -72,25 +69,17 @@ func marshalIdentity(b *flatbuffers.Builder, bt *Batch) batchIdentity {
 	}
 }
 
-// clip shortens an identity field to its cap, keeping the result valid UTF-8 and counting
-// the loss.
+// clip shortens an identity field at a UTF-8 boundary and counts each truncation.
 //
-// Takes value (string) which is the field as the emitter supplied it.
-// Takes maxBytes (int) which is the cap for that field.
+// Takes value (string) which supplies the original field.
+// Takes maxBytes (int) which limits the field length in bytes. Negative limits count as
+// zero.
 //
-// Returns string which is at most maxBytes bytes.
+// Returns string which holds the field within the byte limit.
 func clip(value string, maxBytes int) string {
 	clipped, truncated := TruncateUTF8(value, maxBytes)
 	if truncated {
 		identityTruncCount.Add(1)
-		stringsTruncatedCount.Add(context.Background(), 1)
-		warnIdentityTruncatedOnce.Do(func() {
-			_, l := logger_domain.From(context.Background(), log)
-			l.Warn("telemetry identity field shortened to fit its cap; "+
-				"two emitters with a long shared prefix will report as one",
-				logger_domain.Int("cap_bytes", maxBytes),
-			)
-		})
 	}
 
 	return clipped

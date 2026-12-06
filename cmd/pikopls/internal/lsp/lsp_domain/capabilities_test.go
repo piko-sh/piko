@@ -15,6 +15,7 @@
 // This project stands against fascism, authoritarianism, and all forms of
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
+
 package lsp_domain
 
 import (
@@ -41,6 +42,7 @@ var (
 		"Request":                   "dispatches inlay hints and type hierarchy, advertised by ExtendInitialiseResult",
 		"SetClient":                 "composition-root wiring, not an LSP method",
 		"SetConn":                   "composition-root wiring, not an LSP method",
+		"Close":                     "connection teardown by the transport, not an LSP method",
 		"DidOpenTextDocument":       "internal helper behind DidOpen",
 		"DidChangeTextDocument":     "internal helper behind DidChange",
 		"DidSaveTextDocument":       "internal helper behind DidSave",
@@ -302,8 +304,8 @@ func TestRegisterWatchedFiles(t *testing.T) {
 	})
 
 	t.Run("stops quietly when the server is shutting down", func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		cancel()
+		ctx, cancel := context.WithCancelCause(t.Context())
+		cancel(errors.New("the server is shutting down"))
 		client := &registrationRecordingClient{waitForContext: true}
 
 		registerWatchedFiles(ctx, client)

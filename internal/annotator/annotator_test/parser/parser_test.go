@@ -16,7 +16,6 @@
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
 
-// Filename: pkg/annotator/test/parser/parser_test.go
 package annotator_domain_test
 
 import (

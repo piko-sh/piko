@@ -71,9 +71,9 @@ func (p *anthropicProvider) completeWithStructuredOutput(ctx context.Context, re
 	modifiedReq.ToolChoice = llm_dto.ToolChoiceSpecific(structuredOutputToolName)
 	modifiedReq.ResponseFormat = nil
 
-	params := p.buildMessageParams(&modifiedReq, model)
+	params := p.buildMessageParams(ctx, &modifiedReq, model)
 
-	l.Debug("Sending Anthropic structured output request via tool use",
+	l.Debug(ctx, "Sending Anthropic structured output request via tool use",
 		logger.String("model", model),
 		logger.String("schema_name", schema.Name),
 	)

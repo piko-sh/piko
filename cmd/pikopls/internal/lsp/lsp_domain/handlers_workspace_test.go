@@ -19,7 +19,6 @@
 package lsp_domain
 
 import (
-	"context"
 	"path/filepath"
 	"testing"
 
@@ -31,13 +30,9 @@ import (
 )
 
 func TestCodeAction_AnalysisFails_ReturnsBaseActions(t *testing.T) {
-	ws := &workspace{
-		documents:    make(map[protocol.DocumentURI]*document),
-		docCache:     NewDocumentCache(),
-		cancelFuncs:  make(map[protocol.DocumentURI]context.CancelCauseFunc),
-		analysisDone: make(map[protocol.DocumentURI]chan struct{}),
-		client:       &mockClient{},
-	}
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.client = &mockClient{}
+	})
 
 	server := &Server{
 		workspace: ws,
@@ -57,7 +52,7 @@ func TestCodeAction_AnalysisFails_ReturnsBaseActions(t *testing.T) {
 		},
 	}
 
-	result, err := server.CodeAction(context.Background(), params)
+	result, err := server.CodeAction(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -95,18 +90,16 @@ func TestCodeAction_WithDiagnostics_GeneratesQuickFixes(t *testing.T) {
 	docCache := NewDocumentCache()
 	docCache.Set(uri, content)
 
-	ws := &workspace{
-		documents: map[protocol.DocumentURI]*document{
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.documents = map[protocol.DocumentURI]*document{
 			uri: {
 				URI:     uri,
 				Content: content,
 				dirty:   false,
 			},
-		},
-		docCache:     docCache,
-		cancelFuncs:  make(map[protocol.DocumentURI]context.CancelCauseFunc),
-		analysisDone: make(map[protocol.DocumentURI]chan struct{}),
-	}
+		}
+		testWorkspace.docCache = docCache
+	})
 
 	server := &Server{
 		workspace: ws,
@@ -133,7 +126,7 @@ func TestCodeAction_WithDiagnostics_GeneratesQuickFixes(t *testing.T) {
 		},
 	}
 
-	result, err := server.CodeAction(context.Background(), params)
+	result, err := server.CodeAction(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -148,13 +141,9 @@ func TestCodeAction_WithDiagnostics_GeneratesQuickFixes(t *testing.T) {
 }
 
 func TestDocumentSymbol_AnalysisFails_ReturnsEmptyList(t *testing.T) {
-	ws := &workspace{
-		documents:    make(map[protocol.DocumentURI]*document),
-		docCache:     NewDocumentCache(),
-		cancelFuncs:  make(map[protocol.DocumentURI]context.CancelCauseFunc),
-		analysisDone: make(map[protocol.DocumentURI]chan struct{}),
-		client:       &mockClient{},
-	}
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.client = &mockClient{}
+	})
 
 	server := &Server{
 		workspace: ws,
@@ -167,7 +156,7 @@ func TestDocumentSymbol_AnalysisFails_ReturnsEmptyList(t *testing.T) {
 		},
 	}
 
-	result, err := server.DocumentSymbol(context.Background(), params)
+	result, err := server.DocumentSymbol(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -181,13 +170,9 @@ func TestDocumentSymbol_AnalysisFails_ReturnsEmptyList(t *testing.T) {
 }
 
 func TestSymbols_EmptyQuery_ReturnsEmptyList(t *testing.T) {
-	ws := &workspace{
-		documents:    make(map[protocol.DocumentURI]*document),
-		docCache:     NewDocumentCache(),
-		cancelFuncs:  make(map[protocol.DocumentURI]context.CancelCauseFunc),
-		analysisDone: make(map[protocol.DocumentURI]chan struct{}),
-		client:       &mockClient{},
-	}
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.client = &mockClient{}
+	})
 
 	server := &Server{
 		workspace: ws,
@@ -195,7 +180,7 @@ func TestSymbols_EmptyQuery_ReturnsEmptyList(t *testing.T) {
 
 	params := &protocol.WorkspaceSymbolParams{}
 
-	result, err := server.Symbols(context.Background(), params)
+	result, err := server.Symbols(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -209,13 +194,9 @@ func TestSymbols_EmptyQuery_ReturnsEmptyList(t *testing.T) {
 }
 
 func TestSymbols_ShortQuery_ReturnsEmptyList(t *testing.T) {
-	ws := &workspace{
-		documents:    make(map[protocol.DocumentURI]*document),
-		docCache:     NewDocumentCache(),
-		cancelFuncs:  make(map[protocol.DocumentURI]context.CancelCauseFunc),
-		analysisDone: make(map[protocol.DocumentURI]chan struct{}),
-		client:       &mockClient{},
-	}
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.client = &mockClient{}
+	})
 
 	server := &Server{
 		workspace: ws,
@@ -225,7 +206,7 @@ func TestSymbols_ShortQuery_ReturnsEmptyList(t *testing.T) {
 		Query: "a",
 	}
 
-	result, err := server.Symbols(context.Background(), params)
+	result, err := server.Symbols(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -239,13 +220,9 @@ func TestSymbols_ShortQuery_ReturnsEmptyList(t *testing.T) {
 }
 
 func TestSymbols_ValidQuery_SearchesBothSources(t *testing.T) {
-	ws := &workspace{
-		documents:    make(map[protocol.DocumentURI]*document),
-		docCache:     NewDocumentCache(),
-		cancelFuncs:  make(map[protocol.DocumentURI]context.CancelCauseFunc),
-		analysisDone: make(map[protocol.DocumentURI]chan struct{}),
-		client:       &mockClient{},
-	}
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.client = &mockClient{}
+	})
 
 	server := &Server{
 		workspace: ws,
@@ -255,7 +232,7 @@ func TestSymbols_ValidQuery_SearchesBothSources(t *testing.T) {
 		Query: "myWidget",
 	}
 
-	result, err := server.Symbols(context.Background(), params)
+	result, err := server.Symbols(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -275,7 +252,7 @@ func TestCodeLens_ReturnsEmptyList(t *testing.T) {
 		},
 	}
 
-	result, err := server.CodeLens(context.Background(), params)
+	result, err := server.CodeLens(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -298,7 +275,7 @@ func TestCodeLensResolve_ReturnsInput(t *testing.T) {
 		},
 	}
 
-	result, err := server.CodeLensResolve(context.Background(), params)
+	result, err := server.CodeLensResolve(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -309,13 +286,9 @@ func TestCodeLensResolve_ReturnsInput(t *testing.T) {
 }
 
 func TestDocumentLink_AnalysisFails_ReturnsEmptyList(t *testing.T) {
-	ws := &workspace{
-		documents:    make(map[protocol.DocumentURI]*document),
-		docCache:     NewDocumentCache(),
-		cancelFuncs:  make(map[protocol.DocumentURI]context.CancelCauseFunc),
-		analysisDone: make(map[protocol.DocumentURI]chan struct{}),
-		client:       &mockClient{},
-	}
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.client = &mockClient{}
+	})
 
 	server := &Server{
 		workspace: ws,
@@ -328,7 +301,7 @@ func TestDocumentLink_AnalysisFails_ReturnsEmptyList(t *testing.T) {
 		},
 	}
 
-	result, err := server.DocumentLink(context.Background(), params)
+	result, err := server.DocumentLink(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -351,7 +324,7 @@ func TestDocumentLinkResolve_ReturnsInput(t *testing.T) {
 		},
 	}
 
-	result, err := server.DocumentLinkResolve(context.Background(), params)
+	result, err := server.DocumentLinkResolve(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -362,13 +335,9 @@ func TestDocumentLinkResolve_ReturnsInput(t *testing.T) {
 }
 
 func TestDocumentColor_AnalysisFails_ReturnsEmptyList(t *testing.T) {
-	ws := &workspace{
-		documents:    make(map[protocol.DocumentURI]*document),
-		docCache:     NewDocumentCache(),
-		cancelFuncs:  make(map[protocol.DocumentURI]context.CancelCauseFunc),
-		analysisDone: make(map[protocol.DocumentURI]chan struct{}),
-		client:       &mockClient{},
-	}
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.client = &mockClient{}
+	})
 
 	server := &Server{
 		workspace: ws,
@@ -381,7 +350,7 @@ func TestDocumentColor_AnalysisFails_ReturnsEmptyList(t *testing.T) {
 		},
 	}
 
-	result, err := server.DocumentColor(context.Background(), params)
+	result, err := server.DocumentColor(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -395,13 +364,9 @@ func TestDocumentColor_AnalysisFails_ReturnsEmptyList(t *testing.T) {
 }
 
 func TestColorPresentation_AnalysisFails_ReturnsEmptyList(t *testing.T) {
-	ws := &workspace{
-		documents:    make(map[protocol.DocumentURI]*document),
-		docCache:     NewDocumentCache(),
-		cancelFuncs:  make(map[protocol.DocumentURI]context.CancelCauseFunc),
-		analysisDone: make(map[protocol.DocumentURI]chan struct{}),
-		client:       &mockClient{},
-	}
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.client = &mockClient{}
+	})
 
 	server := &Server{
 		workspace: ws,
@@ -415,7 +380,7 @@ func TestColorPresentation_AnalysisFails_ReturnsEmptyList(t *testing.T) {
 		Color: protocol.Color{Red: 1.0, Green: 0.0, Blue: 0.0, Alpha: 1.0},
 	}
 
-	result, err := server.ColorPresentation(context.Background(), params)
+	result, err := server.ColorPresentation(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -436,7 +401,7 @@ func TestExecuteCommand_UnknownCommand_ReturnsError(t *testing.T) {
 		Arguments: []any{},
 	}
 
-	_, err := server.ExecuteCommand(context.Background(), params)
+	_, err := server.ExecuteCommand(t.Context(), params)
 
 	if err == nil {
 		t.Error("expected error for unknown command")
@@ -448,7 +413,7 @@ func TestDidChangeConfiguration_NoError(t *testing.T) {
 
 	params := &protocol.DidChangeConfigurationParams{}
 
-	err := server.DidChangeConfiguration(context.Background(), params)
+	err := server.DidChangeConfiguration(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -465,7 +430,7 @@ func TestDidChangeWorkspaceFolders_NoError(t *testing.T) {
 		},
 	}
 
-	err := server.DidChangeWorkspaceFolders(context.Background(), params)
+	err := server.DidChangeWorkspaceFolders(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -479,7 +444,7 @@ func TestWillCreateFiles_ReturnsEmptyEdit(t *testing.T) {
 		Files: []protocol.FileCreate{{URI: "file:///new.pk"}},
 	}
 
-	result, err := server.WillCreateFiles(context.Background(), params)
+	result, err := server.WillCreateFiles(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -499,7 +464,7 @@ func TestWillRenameFiles_ReturnsEmptyEdit(t *testing.T) {
 		Files: []protocol.FileRename{{OldURI: "file:///old.pk", NewURI: "file:///new.pk"}},
 	}
 
-	result, err := server.WillRenameFiles(context.Background(), params)
+	result, err := server.WillRenameFiles(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -519,7 +484,7 @@ func TestWillDeleteFiles_ReturnsEmptyEdit(t *testing.T) {
 		Files: []protocol.FileDelete{{URI: "file:///delete.pk"}},
 	}
 
-	result, err := server.WillDeleteFiles(context.Background(), params)
+	result, err := server.WillDeleteFiles(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -539,7 +504,7 @@ func TestShowDocument_ReturnsFalse(t *testing.T) {
 		URI: "file:///test.pk",
 	}
 
-	result, err := server.ShowDocument(context.Background(), params)
+	result, err := server.ShowDocument(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -555,7 +520,7 @@ func TestShowDocument_ReturnsFalse(t *testing.T) {
 func TestCodeLensRefresh_NoError(t *testing.T) {
 	server := &Server{}
 
-	err := server.CodeLensRefresh(context.Background())
+	err := server.CodeLensRefresh(t.Context())
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -565,7 +530,7 @@ func TestCodeLensRefresh_NoError(t *testing.T) {
 func TestSemanticTokensRefresh_NoError(t *testing.T) {
 	server := &Server{}
 
-	err := server.SemanticTokensRefresh(context.Background())
+	err := server.SemanticTokensRefresh(t.Context())
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -914,7 +879,7 @@ func TestSearchDocumentForIDs(t *testing.T) {
 			name: "nil annotated AST returns nil",
 			uri:  "file:///test.pk",
 			document: &document{
-				AnnotationResult: &annotator_dto.AnnotationResult{},
+				component: testComponent(&annotator_dto.AnnotationResult{}, nil),
 			},
 			queryLower: "test",
 			wantCount:  0,
@@ -933,9 +898,9 @@ func TestSearchDocumentForIDs(t *testing.T) {
 				addAttribute(node3, "id", "footer")
 
 				return &document{
-					AnnotationResult: &annotator_dto.AnnotationResult{
+					component: testComponent(&annotator_dto.AnnotationResult{
 						AnnotatedAST: newTestAnnotatedAST(node1, node2, node3),
-					},
+					}, nil),
 				}
 			}(),
 			queryLower: "header",
@@ -948,9 +913,9 @@ func TestSearchDocumentForIDs(t *testing.T) {
 				node := newTestNode("div", 1, 1)
 				addAttribute(node, "id", "sidebar")
 				return &document{
-					AnnotationResult: &annotator_dto.AnnotationResult{
+					component: testComponent(&annotator_dto.AnnotationResult{
 						AnnotatedAST: newTestAnnotatedAST(node),
-					},
+					}, nil),
 				}
 			}(),
 			queryLower: "zzzzz",
@@ -1009,7 +974,7 @@ func TestDidChangeWatchedFiles_NoChangedFiles_ReturnsNil(t *testing.T) {
 		},
 	}
 
-	err := server.DidChangeWatchedFiles(context.Background(), params)
+	err := server.DidChangeWatchedFiles(t.Context(), params)
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
 	}
@@ -1025,7 +990,7 @@ func TestDidChangeWatchedFiles_EmptyChanges_ReturnsNil(t *testing.T) {
 		Changes: []*protocol.FileEvent{},
 	}
 
-	err := server.DidChangeWatchedFiles(context.Background(), params)
+	err := server.DidChangeWatchedFiles(t.Context(), params)
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
 	}
@@ -1041,7 +1006,7 @@ func TestDidCreateFiles_ReturnsNil(t *testing.T) {
 		},
 	}
 
-	err := server.DidCreateFiles(context.Background(), params)
+	err := server.DidCreateFiles(t.Context(), params)
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
 	}
@@ -1054,7 +1019,7 @@ func TestDidCreateFiles_EmptyFiles_ReturnsNil(t *testing.T) {
 		Files: []protocol.FileCreate{},
 	}
 
-	err := server.DidCreateFiles(context.Background(), params)
+	err := server.DidCreateFiles(t.Context(), params)
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
 	}
@@ -1077,7 +1042,7 @@ func TestDidRenameFiles_UpdatesCache(t *testing.T) {
 		},
 	}
 
-	err := server.DidRenameFiles(context.Background(), params)
+	err := server.DidRenameFiles(t.Context(), params)
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
 	}
@@ -1107,7 +1072,7 @@ func TestDidRenameFiles_OldURINotInCache_NoError(t *testing.T) {
 		},
 	}
 
-	err := server.DidRenameFiles(context.Background(), params)
+	err := server.DidRenameFiles(t.Context(), params)
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
 	}
@@ -1128,7 +1093,7 @@ func TestDidDeleteFiles_RemovesFromCache(t *testing.T) {
 		},
 	}
 
-	err := server.DidDeleteFiles(context.Background(), params)
+	err := server.DidDeleteFiles(t.Context(), params)
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
 	}
@@ -1150,15 +1115,15 @@ func TestDidDeleteFiles_NonexistentURI_NoError(t *testing.T) {
 		},
 	}
 
-	err := server.DidDeleteFiles(context.Background(), params)
+	err := server.DidDeleteFiles(t.Context(), params)
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
 	}
 }
 
-func TestSearchGoSymbols_NilTypeInspectorManager_ReturnsNil(t *testing.T) {
+func TestSearchGoSymbols_NilTypeFacts_ReturnsNil(t *testing.T) {
 	ws := createTestWorkspace()
-	ws.typeInspectorManager = nil
+	ws.typeFacts = nil
 
 	server := &Server{
 		workspace: ws,
@@ -1166,7 +1131,7 @@ func TestSearchGoSymbols_NilTypeInspectorManager_ReturnsNil(t *testing.T) {
 
 	result := server.searchGoSymbols("test")
 	if result != nil {
-		t.Errorf("expected nil when typeInspectorManager is nil, got %v", result)
+		t.Errorf("expected nil without a type facts port, got %v", result)
 	}
 }
 
@@ -1179,9 +1144,9 @@ func TestSearchPKDocuments_FindsMatchingIDs(t *testing.T) {
 
 	ws.documents[uri] = &document{
 		URI: uri,
-		AnnotationResult: &annotator_dto.AnnotationResult{
+		component: testComponent(&annotator_dto.AnnotationResult{
 			AnnotatedAST: newTestAnnotatedAST(node),
-		},
+		}, nil),
 	}
 
 	server := &Server{
@@ -1206,4 +1171,22 @@ func TestSearchPKDocuments_EmptyDocuments_ReturnsEmpty(t *testing.T) {
 	if len(result) != 0 {
 		t.Errorf("expected 0 symbols, got %d", len(result))
 	}
+}
+
+func TestClassifyFileChangesTreatsModuleFilesAsTypeUniverseChanges(t *testing.T) {
+	root := t.TempDir()
+	for _, name := range []string{"go.mod", "go.sum", "vendor/modules.txt"} {
+		t.Run(name, func(t *testing.T) {
+			changes := []*protocol.FileEvent{{URI: documentURIForPath(filepath.Join(root, name)), Type: protocol.FileChangeTypeChanged}}
+
+			analysed, goChanged, _ := classifyFileChanges(t.Context(), root, changes)
+
+			assert.Empty(t, analysed)
+			assert.True(t, goChanged, "a type universe change re-analyses every open document")
+		})
+	}
+
+	changes := []*protocol.FileEvent{{URI: documentURIForPath(filepath.Join(root, "go.work")), Type: protocol.FileChangeTypeChanged}}
+	_, goChanged, _ := classifyFileChanges(t.Context(), root, changes)
+	assert.False(t, goChanged, "go.work does not change the type universe: the loader runs with GOWORK=off")
 }

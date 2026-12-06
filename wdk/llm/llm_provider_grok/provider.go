@@ -61,7 +61,7 @@ func (p *grokProvider) Complete(ctx context.Context, request *llm_dto.Completion
 		completeDuration.Record(ctx, float64(time.Since(start).Milliseconds()))
 	}()
 
-	l.Debug("Sending Grok completion request",
+	l.Debug(ctx, "Sending Grok completion request",
 		logger.String("model", request.Model),
 		logger.Int("message_count", len(request.Messages)),
 	)
@@ -86,7 +86,7 @@ func (p *grokProvider) Stream(ctx context.Context, request *llm_dto.CompletionRe
 	_, l := logger.From(ctx, log)
 	streamCount.Add(ctx, 1)
 
-	l.Debug("Starting Grok streaming completion",
+	l.Debug(ctx, "Starting Grok streaming completion",
 		logger.String("model", request.Model),
 		logger.Int("message_count", len(request.Messages)),
 	)

@@ -11,6 +11,8 @@
           "defined_in_file_path": "47_multi_level_pointer/src/main.go",
           "type_string": "main.Session",
           "underlying_type_string": "struct{CurrentUser **main.User}",
+          "canonical_type_string": "testcase_47_multi_level_pointer.Session",
+          "canonical_underlying_type_string": "struct{CurrentUser **testcase_47_multi_level_pointer.User}",
           "fields": [
             {
               "definition_file_path": "47_multi_level_pointer/src/main.go",
@@ -20,11 +22,13 @@
               "declaring_type_name": "Session",
               "name": "CurrentUser",
               "type_string": "**main.User",
+              "canonical_type_string": "**testcase_47_multi_level_pointer.User",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "element",
                   "type_string": "*main.User",
+                  "canonical_type_string": "*testcase_47_multi_level_pointer.User",
                   "role": "element",
                   "underlying_type_string": "*main.User",
                   "pkg_path": "testcase_47_multi_level_pointer",
@@ -32,6 +36,7 @@
                     {
                       "type": "element",
                       "type_string": "main.User",
+                      "canonical_type_string": "testcase_47_multi_level_pointer.User",
                       "role": "element",
                       "underlying_type_string": "struct{Name string}",
                       "pkg_path": "testcase_47_multi_level_pointer",
@@ -67,6 +72,8 @@
           "defined_in_file_path": "47_multi_level_pointer/src/main.go",
           "type_string": "main.User",
           "underlying_type_string": "struct{Name string}",
+          "canonical_type_string": "testcase_47_multi_level_pointer.User",
+          "canonical_underlying_type_string": "struct{Name string}",
           "fields": [
             {
               "definition_file_path": "47_multi_level_pointer/src/main.go",
@@ -76,6 +83,7 @@
               "declaring_type_name": "User",
               "name": "Name",
               "type_string": "string",
+              "canonical_type_string": "string",
               "raw_tag": "",
               "definition_line": 22,
               "definition_column": 2,

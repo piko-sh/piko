@@ -18,9 +18,6 @@
 
 package inspector_domain
 
-// This file implements type resolution for the lite builder. It resolves AST type
-// expressions into Field DTOs with proper package references.
-
 import (
 	"errors"
 	"fmt"
@@ -28,33 +25,12 @@ import (
 	"strings"
 
 	"piko.sh/piko/internal/inspector/inspector_dto"
+	"piko.sh/piko/internal/typefacts"
 )
 
-var (
-	// goPrimitives is the set of Go built-in primitive types.
-	goPrimitives = map[string]bool{
-		"bool":       true,
-		"byte":       true,
-		"complex64":  true,
-		"complex128": true,
-		"error":      true,
-		"float32":    true,
-		"float64":    true,
-		"int":        true,
-		"int8":       true,
-		"int16":      true,
-		"int32":      true,
-		"int64":      true,
-		"rune":       true,
-		"string":     true,
-		"uint":       true,
-		"uint8":      true,
-		"uint16":     true,
-		"uint32":     true,
-		"uint64":     true,
-		"uintptr":    true,
-		"any":        true,
-	}
+const (
+	// litePointerPrefix prefixes the rendering of a pointer type.
+	litePointerPrefix = "*"
 )
 
 // resolvedType holds the resolved details for a type expression.
@@ -64,6 +40,10 @@ type resolvedType struct {
 
 	// UnderlyingTypeString is the type after resolving any type aliases.
 	UnderlyingTypeString string
+
+	// CanonicalTypeString is TypeString with every package qualified by its full import
+	// path.
+	CanonicalTypeString string
 
 	// PackagePath is the import path of the package where the type is defined.
 	PackagePath string
@@ -95,8 +75,14 @@ type liteTypeResolver struct {
 	// importMap maps import aliases to their full package paths for the current file.
 	importMap map[string]string
 
+	// declaredTypes holds the names of the types the current package declares.
+	declaredTypes map[string]struct{}
+
 	// currentPackage holds the import path of the package being processed.
 	currentPackage string
+
+	// currentPackageName holds the name of the package being processed.
+	currentPackageName string
 
 	// filePath is the path to the file being processed.
 	filePath string
@@ -134,11 +120,11 @@ func (r *liteTypeResolver) ResolveTypeExpr(expression ast.Expr) (*resolvedType, 
 	case *ast.Ellipsis:
 		return r.resolveArray(&ast.ArrayType{Elt: e.Elt})
 	case *ast.InterfaceType:
-		return newSimpleresolvedType("interface{}"), nil
+		return newSimpleresolvedType("interface{}", "interface{}"), nil
 	case *ast.StructType:
-		return newSimpleresolvedType("struct{}"), nil
+		return newSimpleresolvedType("struct{}", "struct{}"), nil
 	case *ast.FuncType:
-		return newSimpleresolvedType(r.funcTypeToString(e)), nil
+		return newSimpleresolvedType(r.funcTypeToString(e, aliasTypeNamer{resolver: r}), r.funcTypeToString(e, canonicalTypeNamer{resolver: r})), nil
 	case *ast.ChanType:
 		return nil, errors.New("channel types not supported in lite mode")
 	case *ast.ParenExpr:
@@ -155,29 +141,53 @@ func (r *liteTypeResolver) ResolveTypeExpr(expression ast.Expr) (*resolvedType, 
 // Returns string which is the Go source representation of the type.
 // Returns error when the expression type is not supported.
 func (r *liteTypeResolver) TypeExprToString(expression ast.Expr) (string, error) {
+	return r.typeExprString(expression, aliasTypeNamer{resolver: r})
+}
+
+// canonicalTypeExprToString converts an AST type expression to its canonical string, with
+// every package qualified by its full import path.
+//
+// Takes expression (ast.Expr) which is the type expression to convert.
+//
+// Returns string which is the canonical type string.
+// Returns error when the expression type is not supported or names an unknown import
+// alias.
+func (r *liteTypeResolver) canonicalTypeExprToString(expression ast.Expr) (string, error) {
+	return r.typeExprString(expression, canonicalTypeNamer{resolver: r})
+}
+
+// typeExprString converts an AST type expression to a string, naming types through the
+// given namer.
+//
+// Takes expression (ast.Expr) which is the type expression to convert.
+// Takes namer (liteTypeNamer) which renders identifiers and package selectors.
+//
+// Returns string which is the rendered type.
+// Returns error when the expression type is not supported.
+func (r *liteTypeResolver) typeExprString(expression ast.Expr, namer liteTypeNamer) (string, error) {
 	switch e := expression.(type) {
 	case *ast.Ident:
-		return e.Name, nil
+		return namer.identName(e.Name), nil
 	case *ast.SelectorExpr:
-		return r.selectorExprToString(e)
+		return selectorExprToString(e, namer)
 	case *ast.StarExpr:
-		return r.starExprToString(e)
+		return r.starExprToString(e, namer)
 	case *ast.ArrayType:
-		return r.arrayTypeToString(e)
+		return r.arrayTypeToString(e, namer)
 	case *ast.MapType:
-		return r.mapTypeToString(e)
+		return r.mapTypeToString(e, namer)
 	case *ast.Ellipsis:
-		return r.ellipsisToString(e)
+		return r.ellipsisToString(e, namer)
 	case *ast.InterfaceType:
 		return "interface{}", nil
 	case *ast.StructType:
 		return "struct{}", nil
 	case *ast.FuncType:
-		return r.funcTypeToString(e), nil
+		return r.funcTypeToString(e, namer), nil
 	case *ast.ChanType:
-		return r.chanTypeToString(e)
+		return r.chanTypeToString(e, namer)
 	case *ast.ParenExpr:
-		return r.TypeExprToString(e.X)
+		return r.typeExprString(e.X, namer)
 	default:
 		return "", fmt.Errorf("unsupported type expression: %T", expression)
 	}
@@ -186,39 +196,42 @@ func (r *liteTypeResolver) TypeExprToString(expression ast.Expr) (string, error)
 // selectorExprToString converts a selector expression (pkg.Type) to a string.
 //
 // Takes e (*ast.SelectorExpr) which is the selector expression to convert.
+// Takes namer (liteTypeNamer) which renders the package qualifier.
 //
-// Returns string which is the qualified name in "pkg.Type" format.
+// Returns string which is the qualified name.
 // Returns error when the selector base is not a simple identifier.
-func (*liteTypeResolver) selectorExprToString(e *ast.SelectorExpr) (string, error) {
+func selectorExprToString(e *ast.SelectorExpr, namer liteTypeNamer) (string, error) {
 	pkgIdent, ok := e.X.(*ast.Ident)
 	if !ok {
 		return "", errors.New("unexpected selector base")
 	}
-	return pkgIdent.Name + "." + e.Sel.Name, nil
+	return namer.selectorName(pkgIdent.Name, e.Sel.Name)
 }
 
 // starExprToString converts a pointer type expression (*T) to its string form.
 //
 // Takes e (*ast.StarExpr) which is the pointer type expression to convert.
+// Takes namer (liteTypeNamer) which renders identifiers and package selectors.
 //
 // Returns string which is the string form of the pointer type.
 // Returns error when the inner type cannot be converted.
-func (r *liteTypeResolver) starExprToString(e *ast.StarExpr) (string, error) {
-	inner, err := r.TypeExprToString(e.X)
+func (r *liteTypeResolver) starExprToString(e *ast.StarExpr, namer liteTypeNamer) (string, error) {
+	inner, err := r.typeExprString(e.X, namer)
 	if err != nil {
 		return "", fmt.Errorf("resolving pointer inner type: %w", err)
 	}
-	return "*" + inner, nil
+	return litePointerPrefix + inner, nil
 }
 
 // arrayTypeToString converts an array or slice type to its string form.
 //
 // Takes e (*ast.ArrayType) which is the array type to convert.
+// Takes namer (liteTypeNamer) which renders identifiers and package selectors.
 //
 // Returns string which is the string form of the array type.
 // Returns error when the element type cannot be converted.
-func (r *liteTypeResolver) arrayTypeToString(e *ast.ArrayType) (string, error) {
-	inner, err := r.TypeExprToString(e.Elt)
+func (r *liteTypeResolver) arrayTypeToString(e *ast.ArrayType, namer liteTypeNamer) (string, error) {
+	inner, err := r.typeExprString(e.Elt, namer)
 	if err != nil {
 		return "", fmt.Errorf("resolving array element type: %w", err)
 	}
@@ -231,15 +244,16 @@ func (r *liteTypeResolver) arrayTypeToString(e *ast.ArrayType) (string, error) {
 // mapTypeToString converts a map type to its string form.
 //
 // Takes e (*ast.MapType) which is the map type expression to convert.
+// Takes namer (liteTypeNamer) which renders identifiers and package selectors.
 //
 // Returns string which is the formatted map type (e.g. "map[string]int").
 // Returns error when the key or value type cannot be resolved.
-func (r *liteTypeResolver) mapTypeToString(e *ast.MapType) (string, error) {
-	key, err := r.TypeExprToString(e.Key)
+func (r *liteTypeResolver) mapTypeToString(e *ast.MapType, namer liteTypeNamer) (string, error) {
+	key, err := r.typeExprString(e.Key, namer)
 	if err != nil {
 		return "", fmt.Errorf("resolving map key type: %w", err)
 	}
-	value, err := r.TypeExprToString(e.Value)
+	value, err := r.typeExprString(e.Value, namer)
 	if err != nil {
 		return "", fmt.Errorf("resolving map value type: %w", err)
 	}
@@ -249,11 +263,12 @@ func (r *liteTypeResolver) mapTypeToString(e *ast.MapType) (string, error) {
 // ellipsisToString converts a variadic parameter (...T) to its string form.
 //
 // Takes e (*ast.Ellipsis) which is the ellipsis expression to convert.
+// Takes namer (liteTypeNamer) which renders identifiers and package selectors.
 //
 // Returns string which is the string form of the variadic type.
 // Returns error when the inner type cannot be converted.
-func (r *liteTypeResolver) ellipsisToString(e *ast.Ellipsis) (string, error) {
-	inner, err := r.TypeExprToString(e.Elt)
+func (r *liteTypeResolver) ellipsisToString(e *ast.Ellipsis, namer liteTypeNamer) (string, error) {
+	inner, err := r.typeExprString(e.Elt, namer)
 	if err != nil {
 		return "", fmt.Errorf("resolving variadic element type: %w", err)
 	}
@@ -263,11 +278,12 @@ func (r *liteTypeResolver) ellipsisToString(e *ast.Ellipsis) (string, error) {
 // chanTypeToString converts a channel type AST node to its string form.
 //
 // Takes e (*ast.ChanType) which is the channel type node to convert.
+// Takes namer (liteTypeNamer) which renders identifiers and package selectors.
 //
 // Returns string which is the formatted channel type (e.g. "chan<- int").
 // Returns error when the inner type cannot be converted.
-func (r *liteTypeResolver) chanTypeToString(e *ast.ChanType) (string, error) {
-	inner, err := r.TypeExprToString(e.Value)
+func (r *liteTypeResolver) chanTypeToString(e *ast.ChanType, namer liteTypeNamer) (string, error) {
+	inner, err := r.typeExprString(e.Value, namer)
 	if err != nil {
 		return "", fmt.Errorf("resolving channel value type: %w", err)
 	}
@@ -290,10 +306,11 @@ func (r *liteTypeResolver) chanTypeToString(e *ast.ChanType) (string, error) {
 func (r *liteTypeResolver) resolveIdent(identifier *ast.Ident) (*resolvedType, error) {
 	name := identifier.Name
 
-	if goPrimitives[name] {
+	if typefacts.IsPredeclared(name) {
 		return &resolvedType{
 			TypeString:               name,
 			UnderlyingTypeString:     name,
+			CanonicalTypeString:      name,
 			PackagePath:              "",
 			CompositeParts:           nil,
 			CompositeType:            0,
@@ -303,24 +320,11 @@ func (r *liteTypeResolver) resolveIdent(identifier *ast.Ident) (*resolvedType, e
 		}, nil
 	}
 
-	if r.currentPackage != "" {
-		if _, found := r.registry.LookupType(r.currentPackage, name); found {
-			return &resolvedType{
-				TypeString:               name,
-				UnderlyingTypeString:     name,
-				PackagePath:              r.currentPackage,
-				CompositeParts:           nil,
-				CompositeType:            0,
-				IsInternalType:           true,
-				IsUnderlyingInternalType: true,
-				IsUnderlyingPrimitive:    false,
-			}, nil
-		}
-	}
-
+	typeString := aliasTypeNamer{resolver: r}.identName(name)
 	return &resolvedType{
-		TypeString:               name,
-		UnderlyingTypeString:     name,
+		TypeString:               typeString,
+		UnderlyingTypeString:     typeString,
+		CanonicalTypeString:      canonicalTypeNamer{resolver: r}.identName(name),
 		PackagePath:              r.currentPackage,
 		CompositeParts:           nil,
 		CompositeType:            0,
@@ -359,6 +363,7 @@ func (r *liteTypeResolver) resolveSelector(selectorExpression *ast.SelectorExpr)
 	return &resolvedType{
 		TypeString:               typeString,
 		UnderlyingTypeString:     typeString,
+		CanonicalTypeString:      packagePath + "." + typeName,
 		PackagePath:              packagePath,
 		CompositeParts:           nil,
 		CompositeType:            0,
@@ -381,8 +386,9 @@ func (r *liteTypeResolver) resolvePointer(star *ast.StarExpr) (*resolvedType, er
 	}
 
 	return &resolvedType{
-		TypeString:               "*" + element.TypeString,
-		UnderlyingTypeString:     "*" + element.UnderlyingTypeString,
+		TypeString:               litePointerPrefix + element.TypeString,
+		UnderlyingTypeString:     litePointerPrefix + element.UnderlyingTypeString,
+		CanonicalTypeString:      litePointerPrefix + element.CanonicalTypeString,
 		PackagePath:              element.PackagePath,
 		CompositeType:            inspector_dto.CompositeTypePointer,
 		CompositeParts:           r.buildCompositeParts(element, "element", 0),
@@ -404,20 +410,18 @@ func (r *liteTypeResolver) resolveArray(arr *ast.ArrayType) (*resolvedType, erro
 		return nil, fmt.Errorf("resolving array element: %w", err)
 	}
 
-	var typeString string
-	var compositeType inspector_dto.CompositeType
-
-	if arr.Len == nil {
-		typeString = "[]" + element.TypeString
-		compositeType = inspector_dto.CompositeTypeSlice
-	} else {
-		typeString = "[...]" + element.TypeString
+	prefix := "[]"
+	compositeType := inspector_dto.CompositeTypeSlice
+	if arr.Len != nil {
+		prefix = "[...]"
 		compositeType = inspector_dto.CompositeTypeArray
 	}
+	typeString := prefix + element.TypeString
 
 	return &resolvedType{
 		TypeString:               typeString,
 		UnderlyingTypeString:     typeString,
+		CanonicalTypeString:      prefix + element.CanonicalTypeString,
 		PackagePath:              element.PackagePath,
 		CompositeType:            compositeType,
 		CompositeParts:           r.buildCompositeParts(element, "element", 0),
@@ -453,6 +457,7 @@ func (r *liteTypeResolver) resolveMap(m *ast.MapType) (*resolvedType, error) {
 	return &resolvedType{
 		TypeString:               typeString,
 		UnderlyingTypeString:     typeString,
+		CanonicalTypeString:      "map[" + key.CanonicalTypeString + "]" + value.CanonicalTypeString,
 		PackagePath:              "",
 		CompositeType:            inspector_dto.CompositeTypeMap,
 		CompositeParts:           parts,
@@ -474,6 +479,7 @@ func (*liteTypeResolver) buildCompositeParts(resolved *resolvedType, role string
 	part := &inspector_dto.CompositePart{
 		Type:                     resolved.TypeString,
 		TypeString:               resolved.TypeString,
+		CanonicalTypeString:      resolved.CanonicalTypeString,
 		UnderlyingTypeString:     resolved.UnderlyingTypeString,
 		PackagePath:              resolved.PackagePath,
 		Role:                     role,
@@ -490,43 +496,52 @@ func (*liteTypeResolver) buildCompositeParts(resolved *resolvedType, role string
 	return []*inspector_dto.CompositePart{part}
 }
 
-// funcTypeToString converts a function type AST node to its string form.
+// funcTypeToString renders a function type with each parameter name and type, followed by
+// the result types.
 //
 // Takes ft (*ast.FuncType) which is the function type node to convert.
+// Takes namer (liteTypeNamer) which renders identifiers and package selectors.
 //
 // Returns string which is the formatted function signature.
-func (r *liteTypeResolver) funcTypeToString(ft *ast.FuncType) string {
+func (r *liteTypeResolver) funcTypeToString(ft *ast.FuncType, namer liteTypeNamer) string {
 	var builder strings.Builder
 	builder.WriteString("func(")
-	r.writeFieldListTypes(&builder, ft.Params)
+	r.writeParamTypes(&builder, ft.Params, namer)
 	builder.WriteString(")")
-	r.writeResultTypes(&builder, ft.Results)
+	r.writeResultTypes(&builder, ft.Results, namer)
 	return builder.String()
 }
 
-// writeFieldListTypes writes type strings from a field list, separated by commas.
+// writeParamTypes writes one entry per parameter, each with its name when it has one,
+// separated by commas.
 //
 // Takes builder (*strings.Builder) which receives the formatted output.
-// Takes fields (*ast.FieldList) which contains the fields to format.
-func (r *liteTypeResolver) writeFieldListTypes(builder *strings.Builder, fields *ast.FieldList) {
-	if fields == nil {
+// Takes params (*ast.FieldList) which contains the parameters to format.
+// Takes namer (liteTypeNamer) which renders identifiers and package selectors.
+func (r *liteTypeResolver) writeParamTypes(builder *strings.Builder, params *ast.FieldList, namer liteTypeNamer) {
+	if params == nil {
 		return
 	}
-	for i, field := range fields.List {
-		if i > 0 {
-			builder.WriteString(", ")
+	written := 0
+	for _, field := range params.List {
+		typeString, _ := r.typeExprString(field.Type, namer)
+		if len(field.Names) == 0 {
+			written = writeSignatureEntry(builder, written, "", typeString)
+			continue
 		}
-		typeString, _ := r.TypeExprToString(field.Type)
-		builder.WriteString(typeString)
+		for _, name := range field.Names {
+			written = writeSignatureEntry(builder, written, name.Name, typeString)
+		}
 	}
 }
 
-// writeResultTypes writes function return types to the builder. It adds brackets when
-// there is more than one return value.
+// writeResultTypes writes function return types to the builder, one per result. It adds
+// brackets when there is more than one result.
 //
 // Takes builder (*strings.Builder) which receives the formatted output.
 // Takes results (*ast.FieldList) which holds the return types to format.
-func (r *liteTypeResolver) writeResultTypes(builder *strings.Builder, results *ast.FieldList) {
+// Takes namer (liteTypeNamer) which renders identifiers and package selectors.
+func (r *liteTypeResolver) writeResultTypes(builder *strings.Builder, results *ast.FieldList, namer liteTypeNamer) {
 	if results == nil || results.NumFields() == 0 {
 		return
 	}
@@ -535,10 +550,36 @@ func (r *liteTypeResolver) writeResultTypes(builder *strings.Builder, results *a
 	if needsParens {
 		builder.WriteString("(")
 	}
-	r.writeFieldListTypes(builder, results)
+	written := 0
+	for _, field := range results.List {
+		typeString, _ := r.typeExprString(field.Type, namer)
+		for range max(1, len(field.Names)) {
+			written = writeSignatureEntry(builder, written, "", typeString)
+		}
+	}
 	if needsParens {
 		builder.WriteString(")")
 	}
+}
+
+// writeSignatureEntry writes one parameter or result of a function type.
+//
+// Takes builder (*strings.Builder) which receives the formatted output.
+// Takes written (int) which is the number of entries already written.
+// Takes name (string) which is the entry's name, or empty to write the type alone.
+// Takes typeString (string) which is the rendered type.
+//
+// Returns int which is the number of entries written after this one.
+func writeSignatureEntry(builder *strings.Builder, written int, name, typeString string) int {
+	if written > 0 {
+		builder.WriteString(", ")
+	}
+	if name != "" {
+		builder.WriteString(name)
+		builder.WriteString(" ")
+	}
+	builder.WriteString(typeString)
+	return written + 1
 }
 
 // newLiteTypeResolver creates a type resolver for looking up types.
@@ -548,10 +589,12 @@ func (r *liteTypeResolver) writeResultTypes(builder *strings.Builder, results *a
 // Returns *liteTypeResolver which is ready for use after setting context with SetContext.
 func newLiteTypeResolver(registry *typeRegistry) *liteTypeResolver {
 	return &liteTypeResolver{
-		registry:       registry,
-		currentPackage: "",
-		filePath:       "",
-		importMap:      nil,
+		registry:           registry,
+		declaredTypes:      nil,
+		currentPackage:     "",
+		currentPackageName: "",
+		filePath:           "",
+		importMap:          nil,
 	}
 }
 
@@ -559,12 +602,14 @@ func newLiteTypeResolver(registry *typeRegistry) *liteTypeResolver {
 // context.
 //
 // Takes typeString (string) which specifies the type representation string.
+// Takes canonicalTypeString (string) which specifies the canonical representation.
 //
 // Returns *resolvedType which is a minimal resolved type with default values.
-func newSimpleresolvedType(typeString string) *resolvedType {
+func newSimpleresolvedType(typeString, canonicalTypeString string) *resolvedType {
 	return &resolvedType{
 		TypeString:               typeString,
 		UnderlyingTypeString:     typeString,
+		CanonicalTypeString:      canonicalTypeString,
 		PackagePath:              "",
 		CompositeParts:           nil,
 		CompositeType:            0,

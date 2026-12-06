@@ -217,6 +217,16 @@ type Expression interface {
 	GetSourceLength() int
 }
 
+// ExpressionWithChildren exposes the children of externally defined expression types.
+type ExpressionWithChildren interface {
+	Expression
+
+	// ChildExpressions calls visit with each expression directly below this one.
+	//
+	// Takes visit (func(child Expression)) which receives each child. A child may be nil.
+	ChildExpressions(visit func(child Expression))
+}
+
 // Identifier represents a variable or property name (e.g. "user", "name").
 type Identifier struct {
 	// GoAnnotations holds hints for code generation from Go comments.
@@ -997,11 +1007,15 @@ type TemplateLiteralPart struct {
 	// Literal holds the raw string content of this template part.
 	Literal string
 
-	// IsLiteral indicates whether this part is a literal string segment.
-	IsLiteral bool
-
 	// RelativeLocation is the position of this part within the template literal.
 	RelativeLocation Location
+
+	// LoopItemDepth counts enclosing item-keyed loops, including this one, or is zero for
+	// other key parts.
+	LoopItemDepth int
+
+	// IsLiteral indicates whether this part is a literal string segment.
+	IsLiteral bool
 }
 
 // Clone creates a deep copy of the TemplateLiteralPart.
@@ -1013,6 +1027,7 @@ func (tlp *TemplateLiteralPart) Clone() TemplateLiteralPart {
 		Literal:          tlp.Literal,
 		IsLiteral:        tlp.IsLiteral,
 		RelativeLocation: tlp.RelativeLocation,
+		LoopItemDepth:    tlp.LoopItemDepth,
 	}
 
 	if !tlp.IsLiteral && tlp.Expression != nil {
@@ -1095,6 +1110,7 @@ func (tl *TemplateLiteral) TransformIdentifiers(f func(string) string) Expressio
 				Literal:          "",
 				IsLiteral:        false,
 				RelativeLocation: part.RelativeLocation,
+				LoopItemDepth:    0,
 			}
 		}
 	}

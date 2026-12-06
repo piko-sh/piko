@@ -21,7 +21,6 @@ package coordinator_domain
 import (
 	"context"
 	"errors"
-	"io/fs"
 	"sync"
 	"testing"
 	"time"
@@ -173,50 +172,19 @@ func TestGetOrCreateSandbox_NilExistingSandbox(t *testing.T) {
 	_ = err
 }
 
-func TestHandleDirEntry_EmptyName(t *testing.T) {
-	t.Parallel()
-
-	s := &coordinatorService{}
-	err := s.handleDirEntry("")
-	assert.NoError(t, err, "empty name should not be skipped")
-}
-
-func TestHandleDirEntry_AllSkippedDirs(t *testing.T) {
-	t.Parallel()
-
-	s := &coordinatorService{}
-
-	skippedDirs := []string{"vendor", "dist", "node_modules", ".git", ".idea", ".vscode"}
-	for _, directory := range skippedDirs {
-		err := s.handleDirEntry(directory)
-		assert.ErrorIs(t, err, fs.SkipDir, "directory %s should be skipped", directory)
-	}
-}
-
-func TestHandleDirEntry_AllowedDirs(t *testing.T) {
-	t.Parallel()
-
-	s := &coordinatorService{}
-
-	allowedDirs := []string{"src", "pkg", "internal", "cmd", "actions", "pages", "components"}
-	for _, directory := range allowedDirs {
-		err := s.handleDirEntry(directory)
-		assert.NoError(t, err, "directory %s should not be skipped", directory)
-	}
-}
-
-func TestCollectOriginalGoFilePaths_EmptyBaseDir(t *testing.T) {
+func TestProjectSourcesOf_EmptyBaseDir(t *testing.T) {
 	t.Parallel()
 
 	service := &coordinatorService{}
 	resolver := &resolver_domain.MockResolver{GetBaseDirFunc: func() string { return "" }}
 
-	paths, err := service.collectOriginalGoFilePaths(t.Context(), resolver)
+	sources, err := service.projectSourcesOf(t.Context(), newSourceSnapshot(nil, time.Now()), resolver)
+	paths := sources.goFiles
 	require.NoError(t, err)
 	assert.Nil(t, paths)
 }
 
-func TestCollectOriginalGoFilePaths_WithSandbox(t *testing.T) {
+func TestProjectSourcesOf_WithSandbox(t *testing.T) {
 	t.Parallel()
 
 	sandbox := safedisk.NewMockSandbox("/project", safedisk.ModeReadOnly)
@@ -240,13 +208,14 @@ func TestCollectOriginalGoFilePaths_WithSandbox(t *testing.T) {
 		ConvertEntryPointPathToManifestKeyFunc: func(path string) string { return path },
 	}
 
-	paths, err := service.collectOriginalGoFilePaths(t.Context(), resolver)
+	sources, err := service.projectSourcesOf(t.Context(), newSourceSnapshot(nil, time.Now()), resolver)
+	paths := sources.goFiles
 	require.NoError(t, err)
 
 	assert.Nil(t, paths)
 }
 
-func TestCollectOriginalGoFilePaths_StatDotFails(t *testing.T) {
+func TestProjectSourcesOf_StatDotFails(t *testing.T) {
 	t.Parallel()
 
 	sandbox := safedisk.NewMockSandbox("/project", safedisk.ModeReadOnly)
@@ -270,7 +239,8 @@ func TestCollectOriginalGoFilePaths_StatDotFails(t *testing.T) {
 		ConvertEntryPointPathToManifestKeyFunc: func(path string) string { return path },
 	}
 
-	paths, err := service.collectOriginalGoFilePaths(t.Context(), resolver)
+	sources, err := service.projectSourcesOf(t.Context(), newSourceSnapshot(nil, time.Now()), resolver)
+	paths := sources.goFiles
 	require.NoError(t, err)
 	assert.Nil(t, paths)
 }
@@ -465,8 +435,7 @@ func TestShutdown_WithFileHashCache(t *testing.T) {
 		),
 	)
 
-	service.wg.Add(1)
-	go service.buildLoop(t.Context())
+	service.startBuildLoop(t.Context())
 
 	service.Shutdown(t.Context())
 
@@ -503,8 +472,7 @@ func TestShutdown_WithFileHashCachePersistError(t *testing.T) {
 		),
 	)
 
-	service.wg.Add(1)
-	go service.buildLoop(t.Context())
+	service.startBuildLoop(t.Context())
 
 	assert.NotPanics(t, func() {
 		service.Shutdown(t.Context())
@@ -539,8 +507,7 @@ func TestShutdown_WithoutFileHashCache(t *testing.T) {
 		),
 	)
 
-	service.wg.Add(1)
-	go service.buildLoop(t.Context())
+	service.startBuildLoop(t.Context())
 
 	assert.NotPanics(t, func() {
 		service.Shutdown(t.Context())
@@ -575,14 +542,13 @@ func TestShutdown_WithDebounceTimer(t *testing.T) {
 		),
 	)
 
-	service.wg.Add(1)
-	go service.buildLoop(t.Context())
+	service.startBuildLoop(t.Context())
 
-	service.debounceMutex.Lock()
-	service.debounceTimer = service.clock.AfterFunc(10*time.Second, func() {
+	service.lanes.primary.debounceMutex.Lock()
+	service.lanes.primary.debounceTimer = service.clock.AfterFunc(10*time.Second, func() {
 
 	})
-	service.debounceMutex.Unlock()
+	service.lanes.primary.debounceMutex.Unlock()
 
 	assert.NotPanics(t, func() {
 		service.Shutdown(t.Context())
@@ -1063,34 +1029,6 @@ func TestGetEntrypointPaths_Multiple(t *testing.T) {
 	assert.Equal(t, []string{"/a.pk", "/b.pk", "/c.pk"}, result)
 }
 
-func TestIsRelevantGoFile_Additional(t *testing.T) {
-	t.Parallel()
-
-	cases := []struct {
-		name     string
-		input    string
-		expected bool
-	}{
-		{name: "simple go file", input: "main.go", expected: true},
-		{name: "test file", input: "main_test.go", expected: false},
-		{name: "not go file", input: "main.txt", expected: false},
-		{name: "go in name but not extension", input: "gopher", expected: false},
-		{name: "empty string", input: "", expected: false},
-		{name: "dot go only", input: ".go", expected: true},
-		{name: "underscore test dot go", input: "_test.go", expected: false},
-		{name: "nested test", input: "foo_test.go", expected: false},
-		{name: "go file with path", input: "pkg/handler.go", expected: true},
-		{name: "go file with dotted name", input: "my.file.go", expected: true},
-	}
-
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, tc.expected, isRelevantGoFile(tc.input))
-		})
-	}
-}
-
 func TestTriggerBuild_EmptyRequest(t *testing.T) {
 	t.Parallel()
 
@@ -1121,12 +1059,12 @@ func TestTriggerBuild_EmptyRequest(t *testing.T) {
 	})
 
 	select {
-	case <-service.rebuildSignal:
+	case <-service.lanes.primary.rebuildSignal:
 	case <-time.After(time.Second):
 		t.Fatal("expected the build loop to be signalled")
 	}
 
-	queued, _, found := service.takeNextPendingBuild()
+	queued, _, found := service.lanes.primary.takeNextPendingBuild()
 	require.True(t, found, "expected a queued build request")
 	assert.Same(t, request, queued)
 }
@@ -1265,7 +1203,7 @@ func TestNotifyWaiters_ResultAndError(t *testing.T) {
 	)
 
 	waiter := &buildWaiter{done: make(chan struct{}), signature: "hash-both"}
-	service.waiters.Store("hash-both", waiter)
+	storeWaiter(service, "hash-both", waiter)
 
 	result := &annotator_dto.ProjectAnnotationResult{}
 	expectedErr := errors.New("partial failure")
@@ -1279,7 +1217,7 @@ func TestNotifyWaiters_ResultAndError(t *testing.T) {
 		t.Fatal("timed out")
 	}
 
-	_, loaded := service.waiters.Load("hash-both")
+	_, loaded := loadWaiter(service, "hash-both")
 	assert.False(t, loaded)
 }
 
@@ -1291,7 +1229,6 @@ func TestCacheIntrospectionResults_Success(t *testing.T) {
 
 	tier1Result := tier1CacheResult{
 		introspectionHash: "hash123",
-		scriptHashes:      map[string]string{"file.pk": "scripthash"},
 	}
 
 	service.cacheIntrospectionResults(
@@ -1308,7 +1245,6 @@ func TestCacheIntrospectionResults_Success(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, entry)
 	assert.Equal(t, CurrentIntrospectionCacheVersion, entry.Version)
-	assert.Equal(t, map[string]string{"file.pk": "scripthash"}, entry.ScriptHashes)
 }
 
 func TestNewCoordinatorService_ChannelCapacity(t *testing.T) {
@@ -1335,7 +1271,7 @@ func TestNewCoordinatorService_ChannelCapacity(t *testing.T) {
 		applyCoordinatorOptions(),
 	)
 
-	assert.Equal(t, 1, cap(service.rebuildSignal))
+	assert.Equal(t, 1, cap(service.lanes.primary.rebuildSignal))
 }
 
 func TestNewCoordinatorService_SubscriberMapInitialised(t *testing.T) {
@@ -1549,6 +1485,7 @@ package pages
 	service := &coordinatorService{
 		fsReader:       fsReader,
 		baseDirSandbox: sandbox,
+		scriptFacts:    newScriptFactsMemo(0),
 		resolver: &resolver_domain.MockResolver{
 			GetBaseDirFunc:    func() string { return baseDir },
 			GetModuleNameFunc: func() string { return "test-module" },
@@ -1652,8 +1589,7 @@ func TestBuildLoop_ShutdownStops(t *testing.T) {
 		applyCoordinatorOptions(),
 	)
 
-	service.wg.Add(1)
-	go service.buildLoop(t.Context())
+	service.startBuildLoop(t.Context())
 
 	close(service.shutdown)
 	service.wg.Wait()
@@ -1753,7 +1689,6 @@ func TestIntrospectionCacheEntryIsValid_AllFieldsPresent(t *testing.T) {
 		VirtualModule:  &annotator_dto.VirtualModule{},
 		TypeResolver:   &annotator_domain.TypeResolver{},
 		ComponentGraph: &annotator_dto.ComponentGraph{},
-		ScriptHashes:   map[string]string{"a": "b"},
 		Timestamp:      time.Now(),
 		Version:        CurrentIntrospectionCacheVersion,
 	}
@@ -1784,26 +1719,6 @@ func TestIntrospectionCacheEntryIsValid_ZeroVersion(t *testing.T) {
 	assert.False(t, e.IsValid())
 }
 
-func TestMatchesScriptHashes_BothNonNilButOneEmpty(t *testing.T) {
-	t.Parallel()
-
-	e := &IntrospectionCacheEntry{
-		ScriptHashes: map[string]string{},
-	}
-
-	assert.False(t, e.MatchesScriptHashes(map[string]string{"a": "b"}))
-}
-
-func TestMatchesScriptHashes_CachedHasMoreThanCurrent(t *testing.T) {
-	t.Parallel()
-
-	e := &IntrospectionCacheEntry{
-		ScriptHashes: map[string]string{"a": "1", "b": "2"},
-	}
-
-	assert.False(t, e.MatchesScriptHashes(map[string]string{"a": "1"}))
-}
-
 func TestNewIntrospectionCacheEntry_TimestampIsRecent(t *testing.T) {
 	t.Parallel()
 
@@ -1812,7 +1727,6 @@ func TestNewIntrospectionCacheEntry_TimestampIsRecent(t *testing.T) {
 		&annotator_dto.VirtualModule{},
 		&annotator_domain.TypeResolver{},
 		&annotator_dto.ComponentGraph{},
-		map[string]string{},
 	)
 	after := time.Now()
 

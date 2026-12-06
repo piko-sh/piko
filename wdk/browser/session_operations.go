@@ -26,6 +26,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/chromedp/cdproto"
 	"github.com/chromedp/cdproto/input"
 	"github.com/chromedp/cdproto/page"
 	"github.com/chromedp/cdproto/runtime"
@@ -37,6 +38,13 @@ const (
 	// expressionPollBackstop lets the context deadline expire first so the wait can report
 	// its cause if the in-page poll outlives the connection.
 	expressionPollBackstop = 5 * time.Second
+
+	// expressionRetryDelay spaces out retries after the browser replaces a page context.
+	expressionRetryDelay = 25 * time.Millisecond
+
+	// executionContextErrorCode is the DevTools server error code Chrome returns when a call
+	// names an execution context that no longer exists.
+	executionContextErrorCode = -32000
 )
 
 var (
@@ -165,11 +173,18 @@ func (s *Session) WaitForExpression(ctx context.Context, expr string, timeout ti
 		return fmt.Errorf("waiting for expression: %w", context.Cause(waitCtx))
 	}
 	deadline, _ := waitCtx.Deadline()
-	pollTimeout := time.Until(deadline) + expressionPollBackstop
-	if err := chromedp.Run(waitCtx, chromedp.Poll(expr, nil, chromedp.WithPollingTimeout(pollTimeout))); err != nil {
-		return fmt.Errorf("waiting for expression: %w", errors.Join(err, context.Cause(waitCtx)))
+	for {
+		err := chromedp.Run(waitCtx, chromedp.Poll(expr, nil, chromedp.WithPollingTimeout(time.Until(deadline)+expressionPollBackstop)))
+		if err == nil {
+			return nil
+		}
+		if !isExecutionContextReplaced(err) || waitCtx.Err() != nil {
+			return fmt.Errorf("waiting for expression: %w", errors.Join(err, context.Cause(waitCtx)))
+		}
+		if err := waitForExpressionRetry(waitCtx); err != nil {
+			return fmt.Errorf("waiting for expression: %w", err)
+		}
 	}
-	return nil
 }
 
 // Click dispatches a pointer click to the matching element.
@@ -268,4 +283,34 @@ func OpenSession(ctx context.Context, opts BrowserOptions) (*Session, error) {
 	}
 	context.AfterFunc(owner.BrowserCtx(), func() { _ = session.Close() })
 	return session, nil
+}
+
+// isExecutionContextReplaced detects a missing JavaScript execution context during
+// navigation so a polling wait can retry.
+//
+// Takes err (error) which is the failure to classify.
+//
+// Returns bool which is true for DevTools server error -32000 naming a missing or
+// destroyed execution context.
+func isExecutionContextReplaced(err error) bool {
+	protocolError, ok := errors.AsType[*cdproto.Error](err)
+	if !ok || protocolError.Code != executionContextErrorCode {
+		return false
+	}
+	return strings.Contains(protocolError.Message, "Cannot find context with specified id") ||
+		strings.Contains(protocolError.Message, "Execution context was destroyed")
+}
+
+// waitForExpressionRetry waits briefly for navigation to settle before polling again.
+//
+// Returns error which is nil after the delay or the cancellation cause if interrupted.
+func waitForExpressionRetry(ctx context.Context) error {
+	timer := time.NewTimer(expressionRetryDelay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return context.Cause(ctx)
+	case <-timer.C:
+		return nil
+	}
 }

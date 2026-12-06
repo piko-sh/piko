@@ -19,21 +19,12 @@
 package main
 
 import (
-	"go.opentelemetry.io/otel"
 	"piko.sh/piko/wdk/logger"
 )
 
-var (
-	// Meter is the OpenTelemetry meter for the LSP command instrumentation.
-	Meter = otel.Meter("piko/cmd/pikopls")
-)
-
-// getLog returns the logger for the LSP command.
+// getLog retrieves the current LSP command logger, including newly added file outputs.
 //
-// The logger must be retrieved fresh each time rather than cached, as this allows it to
-// pick up handler changes made via AddFileOutputOnly.
-//
-// Returns logger.Logger which provides logging for the LSP command.
-func getLog() logger.Logger {
+// Returns *logger.Logger which provides logging for the LSP command.
+func getLog() *logger.Logger {
 	return logger.GetLogger("piko/cmd/pikopls")
 }

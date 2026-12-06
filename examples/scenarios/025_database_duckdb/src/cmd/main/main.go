@@ -1,3 +1,21 @@
+// Copyright 2026 PolitePixels Limited
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// This project stands against fascism, authoritarianism, and all forms of
+// oppression. We built this to empower people, not to enable those who would
+// strip others of their rights and dignity.
+
 package main
 
 import (
@@ -33,14 +51,20 @@ func main() {
 		panic(err)
 	}
 
-	// Apply schema and seed data directly since DuckDB has no migration dialect in the
-	// querier system.
-	schema, readErr := fs.ReadFile(salesdb.Migrations, "migrations/001_sales.up.sql")
-	if readErr != nil {
-		panic("reading schema: " + readErr.Error())
+	// DuckDB has no querier migration dialect. Apply the schema only to a new database so
+	// each restart does not insert the sample rows again.
+	var existing int
+	if countErr := database.QueryRow("SELECT count(*) FROM information_schema.tables WHERE table_name = 'sales'").Scan(&existing); countErr != nil {
+		panic("checking for the schema: " + countErr.Error())
 	}
-	if _, execErr := database.Exec(string(schema)); execErr != nil {
-		panic("applying schema: " + execErr.Error())
+	if existing == 0 {
+		schema, readErr := fs.ReadFile(salesdb.Migrations, "migrations/001_sales.up.sql")
+		if readErr != nil {
+			panic("reading schema: " + readErr.Error())
+		}
+		if _, execErr := database.Exec(string(schema)); execErr != nil {
+			panic("applying schema: " + execErr.Error())
+		}
 	}
 
 	ssr := piko.New(

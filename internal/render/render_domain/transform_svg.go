@@ -118,8 +118,8 @@ var (
 	// svgNonUserAttrs is a set of attributes that are not user attributes. Parser lowercases
 	// all attribute names.
 	svgNonUserAttrs = map[string]struct{}{
-		attributeSrc: {},
-		tagPikoSvg:   {},
+		attributeSrc:          {},
+		ast_domain.TagPikoSVG: {},
 	}
 )
 
@@ -512,7 +512,7 @@ func estimateUserAttrsSize(attrs []ast_domain.HTMLAttribute, classSize int) (siz
 	finalClassSize = classSize
 	for i := range attrs {
 		name := attrs[i].Name
-		if name == attributeSrc || name == tagPikoSvg {
+		if name == attributeSrc || name == ast_domain.TagPikoSVG {
 			continue
 		}
 		if name == attributeClass {
@@ -676,7 +676,7 @@ func appendWriterAttrsFiltered(buffer []byte, attributeWriters []*ast_domain.Dir
 // Returns bool which is true if the attribute should be skipped.
 func isSvgSkippedAttr(name string) bool {
 	switch name {
-	case attributeClass, attributeSrc, tagPikoSvg:
+	case attributeClass, attributeSrc, ast_domain.TagPikoSVG:
 		return true
 	default:
 		return false
@@ -697,7 +697,7 @@ func hasSvgUserAttrWriterByName(attributeWriters []*ast_domain.DirectWriter, nam
 		if dw == nil {
 			continue
 		}
-		if dw.Name == attributeSrc || dw.Name == tagPikoSvg {
+		if dw.Name == attributeSrc || dw.Name == ast_domain.TagPikoSVG {
 			continue
 		}
 		if dw.Name == name {
@@ -772,7 +772,7 @@ func collectClassesToBuf(buffer []byte, attrs []ast_domain.HTMLAttribute) []byte
 func collectClassesToBufFiltered(buffer []byte, attrs []ast_domain.HTMLAttribute) []byte {
 	for i := range attrs {
 		name := attrs[i].Name
-		if name == attributeSrc || name == tagPikoSvg {
+		if name == attributeSrc || name == ast_domain.TagPikoSVG {
 			continue
 		}
 		if name == attributeClass {
@@ -785,8 +785,8 @@ func collectClassesToBufFiltered(buffer []byte, attrs []ast_domain.HTMLAttribute
 	return buffer
 }
 
-// collectClassesToBufFromWriters gathers class attribute values from dynamic writers and
-// adds them to a byte buffer.
+// collectClassesToBufFromWriters appends class values to a buffer and escapes the parts
+// marked by each writer.
 //
 // Takes buffer ([]byte) which is the buffer to write to.
 // Takes attributeWriters ([]*ast_domain.DirectWriter) which holds the dynamic attributes
@@ -798,7 +798,7 @@ func collectClassesToBufFromWriters(buffer []byte, attributeWriters []*ast_domai
 		if dw == nil {
 			continue
 		}
-		if dw.Name == attributeSrc || dw.Name == tagPikoSvg {
+		if dw.Name == attributeSrc || dw.Name == ast_domain.TagPikoSVG {
 			continue
 		}
 		if dw.Name == attributeClass {
@@ -807,8 +807,6 @@ func collectClassesToBufFromWriters(buffer []byte, attributeWriters []*ast_domai
 			}
 			if s, ok := dw.SingleStringValue(); ok {
 				buffer = append(buffer, s...)
-			} else if b, ok := dw.SingleBytesValue(); ok {
-				buffer = append(buffer, b...)
 			} else {
 				buffer = dw.WriteTo(buffer)
 			}
@@ -877,7 +875,7 @@ func appendDeduplicatedClassesToBufFromBytes(buffer []byte, classBytes []byte) [
 func hasSvgUserAttrByName(attrs []ast_domain.HTMLAttribute, name string) bool {
 	for i := range attrs {
 		attributeName := attrs[i].Name
-		if attributeName == attributeSrc || attributeName == tagPikoSvg {
+		if attributeName == attributeSrc || attributeName == ast_domain.TagPikoSVG {
 			continue
 		}
 		if attributeName == name {
@@ -1405,8 +1403,8 @@ func getClassSet() map[string]struct{} {
 	if m, ok := classSetPool.Get().(map[string]struct{}); ok {
 		return m
 	}
-	_, l := logger_domain.From(context.Background(), log)
-	l.Error("classSetPool returned unexpected type, allocating new instance")
+	ctx, l := logger_domain.From(context.Background(), log)
+	l.Error(ctx, "classSetPool returned unexpected type, allocating new instance")
 	return make(map[string]struct{})
 }
 
@@ -1516,8 +1514,8 @@ func getHasher() hash.Hash64 {
 	if h, ok := hashPool.Get().(hash.Hash64); ok {
 		return h
 	}
-	_, l := logger_domain.From(context.Background(), log)
-	l.Error("hashPool returned unexpected type, allocating new instance")
+	ctx, l := logger_domain.From(context.Background(), log)
+	l.Error(ctx, "hashPool returned unexpected type, allocating new instance")
 	return fnv.New64a()
 }
 
@@ -1549,8 +1547,8 @@ func getBuilder() *strings.Builder {
 	if b, ok := stringBuilderPool.Get().(*strings.Builder); ok {
 		return b
 	}
-	_, l := logger_domain.From(context.Background(), log)
-	l.Error("stringBuilderPool returned unexpected type, allocating new instance")
+	ctx, l := logger_domain.From(context.Background(), log)
+	l.Error(ctx, "stringBuilderPool returned unexpected type, allocating new instance")
 	return &strings.Builder{}
 }
 
@@ -1572,8 +1570,8 @@ func getSortedKeysBuffer(neededCap int) *[]string {
 		if p, ok := sortedKeysPool.Get().(*[]string); ok {
 			return p
 		}
-		_, l := logger_domain.From(context.Background(), log)
-		l.Error("sortedKeysPool returned unexpected type, allocating new instance")
+		ctx, l := logger_domain.From(context.Background(), log)
+		l.Error(ctx, "sortedKeysPool returned unexpected type, allocating new instance")
 		return new(make([]string, 0, standardSortedKeysSize))
 	}
 	return new(make([]string, neededCap))

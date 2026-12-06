@@ -1,5 +1,5 @@
 ---
-title: How to publish and subscribe to events
+title: How to publish and subscribe to server-side events
 description: Use Piko's Watermill-based router to broadcast and handle events within a single process or across a bus.
 nav:
   sidebar:
@@ -8,11 +8,13 @@ nav:
     order: 60
 ---
 
-# How to publish and subscribe to events
+# How to publish and subscribe to server-side events
 
-This guide shows how to publish messages to Piko's event bus and how to register a handler that consumes them. See the [events reference](../reference/events-api.md) for the full API. The underlying library is [Watermill](https://watermill.io).
+This guide shows how to publish messages to Piko's server-side event bus and how to register a handler that consumes them. For events between client components in the browser, see [How to use the event bus for cross-component messaging](client-components/event-bus.md) instead. The event bus is built on the [Watermill](https://watermill.io) library, and the [events API reference](../reference/events-api.md) describes Piko's part of the API.
 
-## Get the publisher and subscriber
+## Publish an event
+
+To publish an event, get the shared publisher, encode the payload and publish a Watermill message to a topic:
 
 ```go
 package main
@@ -21,6 +23,7 @@ import (
     "context"
     "encoding/json"
 
+    "github.com/ThreeDotsLabs/watermill"
     "github.com/ThreeDotsLabs/watermill/message"
     "piko.sh/piko/wdk/events"
 )
@@ -36,22 +39,21 @@ func publishCustomerCreated(ctx context.Context, customerID string) error {
         return err
     }
 
-    msg := message.NewMessage(customerID, payload)
+    msg := message.NewMessage(watermill.NewUUID(), payload)
     return publisher.Publish("customer.created", msg)
 }
 ```
 
-The publisher is the shared instance configured at bootstrap. The topic name is arbitrary. Pick a convention (`<bounded-context>.<event>`) and document it.
+`GetPublisher` returns the shared publisher that Piko configures at bootstrap. The first argument to `message.NewMessage` is a unique message ID, which backends use for deduplication and tracing, so generate a fresh one for every message. Topic names are free-form, so choose a convention such as `<bounded-context>.<event>` and use it everywhere.
 
 ## Handle events on startup
 
-Register handlers on Piko's router during bootstrap:
+To consume events, register a handler on Piko's router during bootstrap:
 
 ```go
 package main
 
 import (
-    "context"
     "encoding/json"
 
     "github.com/ThreeDotsLabs/watermill/message"
@@ -62,7 +64,6 @@ import (
 func main() {
     ssr := piko.New()
 
-    ctx := context.Background()
     router, err := events.GetRouter()
     if err != nil {
         panic(err)
@@ -73,7 +74,7 @@ func main() {
         panic(err)
     }
 
-    router.AddNoPublisherHandler(
+    router.AddConsumerHandler(
         "send-welcome-email",
         "customer.created",
         subscriber,
@@ -84,19 +85,21 @@ func main() {
             if err := json.Unmarshal(msg.Payload, &payload); err != nil {
                 return err
             }
-            return sendWelcomeEmail(ctx, payload.ID)
+            return sendWelcomeEmail(msg.Context(), payload.ID)
         },
     )
 
-    ssr.Run()
+    if err := ssr.Run(piko.RunModeProd); err != nil {
+        panic(err)
+    }
 }
 ```
 
-`AddNoPublisherHandler` is appropriate when the handler does not publish further events. Use `AddHandler` when it does, to get ack semantics right.
+Use `AddConsumerHandler` when the handler only consumes messages. When the handler produces messages for another topic, use `AddHandler` instead, because the router then publishes those messages and acknowledges the input only after they are sent. The handler passes `msg.Context()` on, so cancellation and tracing from the router reach the work it does.
 
 ## Configure a non-default backend
 
-The default provider is in-process GoChannel. For distributed messaging, register the NATS provider at bootstrap:
+By default, events travel through an in-process Go channel, so they never leave the server instance. To share events between instances, register the NATS provider at bootstrap:
 
 ```go
 import (
@@ -116,10 +119,12 @@ ssr := piko.New(
 )
 ```
 
-Two providers ship with Piko. The in-process `events_provider_gochannel` (the default) and `events_provider_nats` for distributed messaging. Both live under `wdk/events/events_provider_*`.
+Piko ships two providers under `wdk/events`, which are the in-process `events_provider_gochannel`, used by default, and `events_provider_nats` for messaging between instances.
 
 ## See also
 
-- [Events API reference](../reference/events-api.md).
-- [How to background tasks](background-tasks.md) for queueing and retry patterns.
+The following pages cover events and related patterns:
+
+- [Events API reference](../reference/events-api.md) for the functions and provider types.
+- [How to run background tasks](background-tasks.md) for startup, periodic and post-request work.
 - [Watermill documentation](https://watermill.io) for handler middleware and routing options.

@@ -13,6 +13,8 @@
           "defined_in_file_path": "27_generics_interface_constraint/src/main.go",
           "type_string": "main.ReaderBox[T]",
           "underlying_type_string": "struct{Source T}",
+          "canonical_type_string": "testcase_27_generics_interface_constraint.ReaderBox[T]",
+          "canonical_underlying_type_string": "struct{Source T}",
           "fields": [
             {
               "declaring_pkg_path": "testcase_27_generics_interface_constraint",
@@ -21,6 +23,7 @@
               "declaring_type_name": "ReaderBox",
               "name": "Source",
               "type_string": "T",
+              "canonical_type_string": "T",
               "raw_tag": "",
               "is_internal_type": false,
               "is_embedded": false,

@@ -1,0 +1,70 @@
+{
+  "description": "A p-if body whose children carry a nested p-if/p-else, p-show, p-class and p-bind follows the request state instead of rendering a hoisted copy of the template.",
+  "requestURL": "/main?on=1",
+  "expectedStatus": 200,
+  "browserSteps": [
+    {
+      "action": "waitForSelector",
+      "selector": "#body"
+    },
+    {
+      "action": "checkElementCount",
+      "selector": "#inner-yes",
+      "expected": 1
+    },
+    {
+      "action": "checkElementCount",
+      "selector": "#inner-no",
+      "expected": 0
+    },
+    {
+      "action": "checkVisible",
+      "selector": "#detail",
+      "expected": true
+    },
+    {
+      "action": "checkClass",
+      "selector": "#classy",
+      "expected": "base active"
+    },
+    {
+      "action": "checkAttribute",
+      "selector": "#link",
+      "name": "href",
+      "expected": "/on"
+    },
+    {
+      "action": "navigate",
+      "value": "/main"
+    },
+    {
+      "action": "waitForSelector",
+      "selector": "#body"
+    },
+    {
+      "action": "checkElementCount",
+      "selector": "#inner-yes",
+      "expected": 0
+    },
+    {
+      "action": "checkElementCount",
+      "selector": "#inner-no",
+      "expected": 1
+    },
+    {
+      "action": "checkHidden",
+      "selector": "#detail"
+    },
+    {
+      "action": "checkClass",
+      "selector": "#classy",
+      "expected": "base"
+    },
+    {
+      "action": "checkAttribute",
+      "selector": "#link",
+      "name": "href",
+      "expected": "/off"
+    }
+  ]
+}

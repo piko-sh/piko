@@ -16,7 +16,8 @@
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
 
-import {callServerActionDirect, marshalActionArgs, type DirectCallResponse} from '@/core/ActionExecutor';
+import {callServerActionDirect, type DirectCallResponse} from '@/core/ActionExecutor';
+import {marshalActionArgs} from '@/core/actionArguments';
 import {getCSRFTokensFromMeta} from '@/core/CSRFUtils';
 import {runtimeVersionGate} from '@/core/RuntimeVersion';
 
@@ -30,7 +31,7 @@ const HTTP_STATUS_UNAUTHORIZED = 401;
 const HTTP_STATUS_FORBIDDEN = 403;
 
 /** HTTP methods supported by action descriptors. */
-export type ActionMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+export type ActionMethod = 'GET' | 'HEAD' | 'POST' | 'PUT' | 'PATCH' | 'DELETE' | 'OPTIONS';
 
 /** Retry backoff strategy. */
 export type RetryBackoff = 'linear' | 'exponential';

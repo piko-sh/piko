@@ -86,7 +86,7 @@ func (a *RedisClusterAdapter[K, V]) ensureIndexExists(ctx context.Context) error
 	_, err := a.client.Do(ctx, "FT.INFO", a.indexName).Result()
 	if err == nil {
 		a.indexCreated = true
-		l.Internal("RediSearch index already exists", logger.String(logKeyIndex, a.indexName))
+		l.Internal(ctx, "RediSearch index already exists", logger.String(logKeyIndex, a.indexName))
 		return nil
 	}
 
@@ -113,7 +113,7 @@ func (a *RedisClusterAdapter[K, V]) createIndex(ctx context.Context) error {
 
 	if len(schema.skippedFields) > 0 {
 		a.vectorSkipWarning.Do(func() {
-			l.Warn("Skipping fields the Redis cluster provider cannot index; VECTOR search is not supported",
+			l.Warn(ctx, "Skipping fields the Redis cluster provider cannot index; VECTOR search is not supported",
 				logger.Strings("fields", schema.skippedFields),
 				logger.String(logKeyIndex, a.indexName))
 		})
@@ -127,7 +127,7 @@ func (a *RedisClusterAdapter[K, V]) createIndex(ctx context.Context) error {
 		return fmt.Errorf("failed to create RediSearch index %s: %w", a.indexName, err)
 	}
 
-	l.Internal("Created RediSearch index",
+	l.Internal(ctx, "Created RediSearch index",
 		logger.String(logKeyIndex, a.indexName),
 		logger.Int("fields", schema.fieldCount))
 
@@ -310,7 +310,7 @@ func (a *RedisClusterAdapter[K, V]) parseSearchHit(ctx context.Context, rawResul
 
 	key, err := a.decodeKey(keyString)
 	if err != nil {
-		l.Trace("Failed to decode key from search result",
+		l.Trace(ctx, "Failed to decode key from search result",
 			logger.String(redisLogKeyField, keyString),
 			logger.Error(err))
 		return zero, false
@@ -332,7 +332,7 @@ func (a *RedisClusterAdapter[K, V]) parseSearchHit(ctx context.Context, rawResul
 
 	var value V
 	if err := json.Unmarshal([]byte(jsonString), &value); err != nil {
-		l.Trace("Failed to unmarshal search result value",
+		l.Trace(ctx, "Failed to unmarshal search result value",
 			logger.String(redisLogKeyField, keyString),
 			logger.Error(err))
 		return zero, false
@@ -375,14 +375,14 @@ func (a *RedisClusterAdapter[K, V]) indexDocument(ctx context.Context, keyString
 	}
 
 	if err := a.ensureIndexExists(ctx); err != nil {
-		l.Warn("Failed to ensure search index exists",
+		l.Warn(ctx, "Failed to ensure search index exists",
 			logger.String(redisLogKeyField, keyString),
 			logger.Error(err))
 		return
 	}
 
 	if err := a.setJSONValue(ctx, keyString, value); err != nil {
-		l.Warn("Failed to index document",
+		l.Warn(ctx, "Failed to index document",
 			logger.String(redisLogKeyField, keyString),
 			logger.Error(err))
 	}
@@ -475,7 +475,7 @@ func (a *RedisClusterAdapter[K, V]) dropIndex(ctx context.Context) {
 
 	if err := a.client.Do(ctx, "FT.DROPINDEX", a.indexName).Err(); err != nil {
 		if !isUnknownIndexError(err) {
-			l.Warn("Failed to drop search index",
+			l.Warn(ctx, "Failed to drop search index",
 				logger.String(logKeyIndex, a.indexName),
 				logger.Error(err))
 		}

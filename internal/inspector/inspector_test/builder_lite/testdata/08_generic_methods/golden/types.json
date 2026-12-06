@@ -9,8 +9,10 @@
           "name": "Store",
           "package_path": "testcase_lite_08",
           "defined_in_file_path": "08_generic_methods/src/main.go",
-          "type_string": "Store",
+          "type_string": "main.Store",
           "underlying_type_string": "struct{...}",
+          "canonical_type_string": "testcase_lite_08.Store",
+          "canonical_underlying_type_string": "struct{...}",
           "fields": [
             {
               "definition_file_path": "08_generic_methods/src/main.go",
@@ -18,6 +20,7 @@
               "underlying_type_string": "string",
               "name": "Name",
               "type_string": "string",
+              "canonical_type_string": "string",
               "raw_tag": "",
               "definition_line": 22,
               "definition_column": 2,
@@ -30,7 +33,7 @@
           "methods": [
             {
               "name": "Fetch",
-              "type_string": "func(string) T",
+              "type_string": "func(key string) T",
               "underlying_type_string": "",
               "declaring_pkg_path": "testcase_lite_08",
               "declaring_type_name": "Store",
@@ -43,6 +46,12 @@
                   "key"
                 ],
                 "results": [
+                  "T"
+                ],
+                "canonical_params": [
+                  "string"
+                ],
+                "canonical_results": [
                   "T"
                 ],
                 "type_param_names": [
@@ -58,7 +67,7 @@
             },
             {
               "name": "Pair",
-              "type_string": "func(K, V) map[K]V",
+              "type_string": "func(key K, value V) map[K]V",
               "underlying_type_string": "",
               "declaring_pkg_path": "testcase_lite_08",
               "declaring_type_name": "Store",
@@ -73,6 +82,13 @@
                   "value"
                 ],
                 "results": [
+                  "map[K]V"
+                ],
+                "canonical_params": [
+                  "K",
+                  "V"
+                ],
+                "canonical_results": [
                   "map[K]V"
                 ],
                 "type_param_names": [
@@ -98,6 +114,9 @@
               "signature": {
                 "params": null,
                 "results": [
+                  "string"
+                ],
+                "canonical_results": [
                   "string"
                 ]
               },

@@ -247,7 +247,9 @@ func (s *encoder) processMethodSelection(
 		resolvedSig = originalSig
 	}
 
-	return buildMethodDTO(method, resolvedSig, qualifier, s.allPackages, s.arena)
+	m := buildMethodDTO(method, resolvedSig, qualifier, s.allPackages, s.arena)
+	m.DefinitionColumn = s.declarationColumn(m.DefinitionFilePath, m.DefinitionLine, m.DefinitionColumn, m.Name)
+	return m
 }
 
 var (
@@ -387,6 +389,7 @@ func (s *encoder) buildGenericPlaceholderFieldDTO(
 	f.DeclaringTypeName = ownerTypeName
 	f.Name = field.Name()
 	f.TypeString = typeString
+	f.CanonicalTypeString = encodeCanonicalTypeName(field.Type())
 	f.CompositeParts = emptyCompositeParts
 	f.IsEmbedded = field.Embedded()
 	f.IsGenericPlaceholder = true
@@ -428,10 +431,12 @@ func (s *encoder) buildStandardFieldDTO(
 	finalPackagePath := finaliseFieldPackagePath(fieldTypeAfterSubst, canonicalPath)
 
 	defFilePath, defLine, defCol := extractPositionInfoFromVar(field, s.allPackages)
+	defCol = s.declarationColumn(defFilePath, defLine, defCol, field.Name())
 
 	f := s.arena.Field()
 	f.Name = field.Name()
 	f.TypeString = typeString
+	f.CanonicalTypeString = encodeCanonicalTypeName(fieldTypeAfterSubst)
 	f.IsInternalType = typecheck.IsGoInternalType(fieldTypeAfterSubst, s.allPackages)
 	f.UnderlyingTypeString = encodeTypeName(underlyingType, qualifier)
 	clear(s.primitiveGuard)
@@ -689,6 +694,7 @@ func buildCompositePart(
 	cp.Type = partType
 	cp.Index = index
 	cp.TypeString = typeString
+	cp.CanonicalTypeString = encodeCanonicalTypeName(typ)
 	cp.IsAlias = isAlias
 	cp.IsGenericPlaceholder = isGenericPlaceholder
 
@@ -1043,6 +1049,8 @@ func encodeSignature(sig *types.Signature, qualifier types.Qualifier) inspector_
 		Params:               encodeTuple(sig.Params(), sig.Variadic(), qualifier),
 		ParamNames:           encodeTupleNames(sig.Params()),
 		Results:              encodeTuple(sig.Results(), false, qualifier),
+		CanonicalParams:      encodeTuple(sig.Params(), sig.Variadic(), canonicalQualifier),
+		CanonicalResults:     encodeTuple(sig.Results(), false, canonicalQualifier),
 		TypeParamNames:       typeParamNames,
 		TypeParamConstraints: typeParamConstraints,
 	}

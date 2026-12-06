@@ -61,6 +61,44 @@ func TestDumpAST(t *testing.T) {
 		assert.Contains(t, result, "<div />")
 	})
 
+	t.Run("the hoisting mark is written only when set", func(t *testing.T) {
+		t.Parallel()
+
+		tree := &TemplateAST{
+			RootNodes: []*TemplateNode{
+				{NodeType: NodeElement, TagName: "div", IsHoisted: true},
+				{NodeType: NodeFragment, IsHoisted: true},
+				{NodeType: NodeElement, TagName: "p"},
+			},
+		}
+		result := DumpAST(context.Background(), tree)
+		assert.Contains(t, result, "<div [HOISTED] />")
+		assert.Contains(t, result, "<Fragment [HOISTED] />")
+		assert.Contains(t, result, "<p />")
+	})
+
+	t.Run("prerendered bytes are summarised and marks written on every node kind only when set", func(t *testing.T) {
+		t.Parallel()
+
+		tree := &TemplateAST{
+			RootNodes: []*TemplateNode{
+				{NodeType: NodeElement, TagName: "p", IsHoisted: true, PrerenderedHTML: []byte("<p>x</p>")},
+				{NodeType: NodeElement, TagName: "span", IsHoisted: true},
+				{NodeType: NodeText, TextContent: "hi", IsHoisted: true, PrerenderedHTML: []byte("hi")},
+				{NodeType: NodeText, TextContent: "  ", IsHoisted: true},
+				{NodeType: NodeComment, TextContent: "note", IsHoisted: true},
+				{NodeType: NodeText, TextContent: "plain"},
+			},
+		}
+		result := DumpAST(context.Background(), tree)
+		assert.Contains(t, result, "<p [HOISTED] [PRERENDERED 8 bytes sha256:31d8e07e] />")
+		assert.Contains(t, result, "<span [HOISTED] />")
+		assert.Contains(t, result, "\"hi\" [HOISTED] [PRERENDERED 2 bytes sha256:8f434346]\n")
+		assert.Contains(t, result, "\"\" [HOISTED]\n", "a marked whitespace text is written")
+		assert.Contains(t, result, "<!-- note --> [HOISTED]\n")
+		assert.Contains(t, result, "\"plain\"\n")
+	})
+
 	t.Run("element with attributes", func(t *testing.T) {
 		t.Parallel()
 
@@ -213,13 +251,12 @@ func TestDumpAST(t *testing.T) {
 
 		tree := &TemplateAST{
 			RootNodes: []*TemplateNode{
-				{
+				(&TemplateNode{
 					NodeType: NodeText,
-					RichText: []TextPart{
-						{IsLiteral: true, Literal: "Hello "},
-						{IsLiteral: false, Expression: &Identifier{Name: "name"}},
-					},
-				},
+				}).SetRichText([]TextPart{
+					{IsLiteral: true, Literal: "Hello "},
+					{IsLiteral: false, Expression: &Identifier{Name: "name"}},
+				}),
 			},
 		}
 		result := DumpAST(context.Background(), tree)
@@ -234,17 +271,16 @@ func TestDumpAST(t *testing.T) {
 
 		tree := &TemplateAST{
 			RootNodes: []*TemplateNode{
-				{
+				(&TemplateNode{
 					NodeType: NodeElement,
 					TagName:  "div",
-					DynamicAttributes: []DynamicAttribute{
-						{
-							Name:          "class",
-							RawExpression: "className",
-							Expression:    &Identifier{Name: "className"},
-						},
+				}).SetDynamicAttributes([]DynamicAttribute{
+					{
+						Name:          "class",
+						RawExpression: "className",
+						Expression:    &Identifier{Name: "className"},
 					},
-				},
+				}),
 			},
 		}
 		result := DumpAST(context.Background(), tree)
@@ -257,22 +293,21 @@ func TestDumpAST(t *testing.T) {
 
 		tree := &TemplateAST{
 			RootNodes: []*TemplateNode{
-				{
+				(&TemplateNode{
 					NodeType: NodeElement,
 					TagName:  "div",
-					DynamicAttributes: []DynamicAttribute{
-						{
-							Name:          "href",
-							RawExpression: "url",
-							Expression:    &Identifier{Name: "url"},
-						},
-					},
 					GoAnnotations: &GoGeneratorAnnotation{
 						DynamicAttributeOrigins: map[string]string{
 							"href": "partials_nav",
 						},
 					},
-				},
+				}).SetDynamicAttributes([]DynamicAttribute{
+					{
+						Name:          "href",
+						RawExpression: "url",
+						Expression:    &Identifier{Name: "url"},
+					},
+				}),
 			},
 		}
 		result := DumpAST(context.Background(), tree)
@@ -284,11 +319,10 @@ func TestDumpAST(t *testing.T) {
 
 		tree := &TemplateAST{
 			RootNodes: []*TemplateNode{
-				{
+				(&TemplateNode{
 					NodeType: NodeElement,
 					TagName:  "div",
-					DirIf:    &Directive{Expression: &Identifier{Name: "isVisible"}},
-				},
+				}).SetDirective(DirectiveIf, &Directive{Expression: &Identifier{Name: "isVisible"}}),
 			},
 		}
 		result := DumpAST(context.Background(), tree)
@@ -300,12 +334,10 @@ func TestDumpAST(t *testing.T) {
 
 		tree := &TemplateAST{
 			RootNodes: []*TemplateNode{
-				{
+				(&TemplateNode{
 					NodeType: NodeElement,
 					TagName:  "ul",
-					DirFor:   &Directive{Expression: &ForInExpression{ItemVariable: &Identifier{Name: "item"}, Collection: &Identifier{Name: "items"}}},
-					DirKey:   &Directive{Expression: &MemberExpression{Base: &Identifier{Name: "item"}, Property: &Identifier{Name: "id"}}},
-				},
+				}).SetDirective(DirectiveFor, &Directive{Expression: &ForInExpression{ItemVariable: &Identifier{Name: "item"}, Collection: &Identifier{Name: "items"}}}).SetDirective(DirectiveKey, &Directive{Expression: &MemberExpression{Base: &Identifier{Name: "item"}, Property: &Identifier{Name: "id"}}}),
 			},
 		}
 		result := DumpAST(context.Background(), tree)
@@ -318,19 +350,18 @@ func TestDumpAST(t *testing.T) {
 
 		tree := &TemplateAST{
 			RootNodes: []*TemplateNode{
-				{
+				(&TemplateNode{
 					NodeType: NodeElement,
 					TagName:  "button",
-					OnEvents: map[string][]Directive{
-						"click": {
-							{
-								Modifier:      "",
-								RawExpression: "handleClick()",
-								Expression:    &CallExpression{Callee: &Identifier{Name: "handleClick"}},
-							},
+				}).SetOnEvents(map[string][]Directive{
+					"click": {
+						{
+							Modifier:      "",
+							RawExpression: "handleClick()",
+							Expression:    &CallExpression{Callee: &Identifier{Name: "handleClick"}},
 						},
 					},
-				},
+				}),
 			},
 		}
 		result := DumpAST(context.Background(), tree)
@@ -343,18 +374,17 @@ func TestDumpAST(t *testing.T) {
 
 		tree := &TemplateAST{
 			RootNodes: []*TemplateNode{
-				{
+				(&TemplateNode{
 					NodeType: NodeElement,
 					TagName:  "my-component",
-					CustomEvents: map[string][]Directive{
-						"submit": {
-							{
-								RawExpression: "onSubmit()",
-								Expression:    &CallExpression{Callee: &Identifier{Name: "onSubmit"}},
-							},
+				}).SetCustomEvents(map[string][]Directive{
+					"submit": {
+						{
+							RawExpression: "onSubmit()",
+							Expression:    &CallExpression{Callee: &Identifier{Name: "onSubmit"}},
 						},
 					},
-				},
+				}),
 			},
 		}
 		result := DumpAST(context.Background(), tree)
@@ -623,20 +653,40 @@ func TestDumpDirectives(t *testing.T) {
 			setDir func(*TemplateNode)
 			name   string
 		}{
-			{name: "p-if", setDir: func(n *TemplateNode) { n.DirIf = &Directive{Expression: &BooleanLiteral{Value: true}} }},
-			{name: "p-else-if", setDir: func(n *TemplateNode) { n.DirElseIf = &Directive{Expression: &BooleanLiteral{Value: true}} }},
-			{name: "p-else", setDir: func(n *TemplateNode) { n.DirElse = &Directive{} }},
-			{name: "p-for", setDir: func(n *TemplateNode) { n.DirFor = &Directive{Expression: &Identifier{Name: "items"}} }},
-			{name: "p-show", setDir: func(n *TemplateNode) { n.DirShow = &Directive{Expression: &BooleanLiteral{Value: true}} }},
-			{name: "p-text", setDir: func(n *TemplateNode) { n.DirText = &Directive{Expression: &Identifier{Name: "message"}} }},
-			{name: "p-html", setDir: func(n *TemplateNode) { n.DirHTML = &Directive{Expression: &Identifier{Name: "html"}} }},
-			{name: "p-class", setDir: func(n *TemplateNode) { n.DirClass = &Directive{Expression: &Identifier{Name: "cls"}} }},
-			{name: "p-style", setDir: func(n *TemplateNode) { n.DirStyle = &Directive{Expression: &Identifier{Name: "style"}} }},
-			{name: "p-model", setDir: func(n *TemplateNode) { n.DirModel = &Directive{Expression: &Identifier{Name: "value"}} }},
-			{name: "p-ref", setDir: func(n *TemplateNode) { n.DirRef = &Directive{RawExpression: "myRef"} }},
-			{name: "p-key", setDir: func(n *TemplateNode) { n.DirKey = &Directive{Expression: &Identifier{Name: "id"}} }},
-			{name: "p-context", setDir: func(n *TemplateNode) { n.DirContext = &Directive{Expression: &Identifier{Name: "ctx"}} }},
-			{name: "p-scaffold", setDir: func(n *TemplateNode) { n.DirScaffold = &Directive{} }},
+			{name: "p-if", setDir: func(n *TemplateNode) {
+				n.SetDirective(DirectiveIf, &Directive{Expression: &BooleanLiteral{Value: true}})
+			}},
+			{name: "p-else-if", setDir: func(n *TemplateNode) {
+				n.SetDirective(DirectiveElseIf, &Directive{Expression: &BooleanLiteral{Value: true}})
+			}},
+			{name: "p-else", setDir: func(n *TemplateNode) { n.SetDirective(DirectiveElse, &Directive{}) }},
+			{name: "p-for", setDir: func(n *TemplateNode) {
+				n.SetDirective(DirectiveFor, &Directive{Expression: &Identifier{Name: "items"}})
+			}},
+			{name: "p-show", setDir: func(n *TemplateNode) {
+				n.SetDirective(DirectiveShow, &Directive{Expression: &BooleanLiteral{Value: true}})
+			}},
+			{name: "p-text", setDir: func(n *TemplateNode) {
+				n.SetDirective(DirectiveText, &Directive{Expression: &Identifier{Name: "message"}})
+			}},
+			{name: "p-html", setDir: func(n *TemplateNode) {
+				n.SetDirective(DirectiveHTML, &Directive{Expression: &Identifier{Name: "html"}})
+			}},
+			{name: "p-class", setDir: func(n *TemplateNode) {
+				n.SetDirective(DirectiveClass, &Directive{Expression: &Identifier{Name: "cls"}})
+			}},
+			{name: "p-style", setDir: func(n *TemplateNode) {
+				n.SetDirective(DirectiveStyle, &Directive{Expression: &Identifier{Name: "style"}})
+			}},
+			{name: "p-model", setDir: func(n *TemplateNode) {
+				n.SetDirective(DirectiveModel, &Directive{Expression: &Identifier{Name: "value"}})
+			}},
+			{name: "p-ref", setDir: func(n *TemplateNode) { n.SetDirective(DirectiveRef, &Directive{RawExpression: "myRef"}) }},
+			{name: "p-key", setDir: func(n *TemplateNode) { n.SetDirective(DirectiveKey, &Directive{Expression: &Identifier{Name: "id"}}) }},
+			{name: "p-context", setDir: func(n *TemplateNode) {
+				n.SetDirective(DirectiveContext, &Directive{Expression: &Identifier{Name: "ctx"}})
+			}},
+			{name: "p-scaffold", setDir: func(n *TemplateNode) { n.SetDirective(DirectiveScaffold, &Directive{}) }},
 		}
 
 		for _, tc := range directives {
@@ -658,16 +708,15 @@ func TestDumpDirectives(t *testing.T) {
 
 		var builder strings.Builder
 		nodePackageAlias := "main"
-		node := &TemplateNode{
+		node := (&TemplateNode{
 			NodeType: NodeElement,
 			TagName:  "div",
-			DirIf: &Directive{
-				Expression: &BooleanLiteral{Value: true},
-				GoAnnotations: &GoGeneratorAnnotation{
-					OriginalPackageAlias: new("partial"),
-				},
+		}).SetDirective(DirectiveIf, &Directive{
+			Expression: &BooleanLiteral{Value: true},
+			GoAnnotations: &GoGeneratorAnnotation{
+				OriginalPackageAlias: new("partial"),
 			},
-		}
+		})
 		dumpDirectives(&builder, node, nodePackageAlias)
 		result := builder.String()
 		assert.Contains(t, result, "OriginPackage: partial")
@@ -690,14 +739,13 @@ func TestDumpEvents(t *testing.T) {
 		t.Parallel()
 
 		var builder strings.Builder
-		node := &TemplateNode{
+		node := (&TemplateNode{
 			NodeType: NodeElement,
 			TagName:  "button",
-			OnEvents: map[string][]Directive{
-				"click":     {{RawExpression: "handleClick"}},
-				"mouseover": {{RawExpression: "handleMouseover"}},
-			},
-		}
+		}).SetOnEvents(map[string][]Directive{
+			"click":     {{RawExpression: "handleClick"}},
+			"mouseover": {{RawExpression: "handleMouseover"}},
+		})
 		dumpEvents(&builder, node, "")
 		result := builder.String()
 
@@ -710,13 +758,12 @@ func TestDumpEvents(t *testing.T) {
 		t.Parallel()
 
 		var builder strings.Builder
-		node := &TemplateNode{
+		node := (&TemplateNode{
 			NodeType: NodeElement,
 			TagName:  "button",
-			OnEvents: map[string][]Directive{
-				"click": {{Modifier: "prevent", RawExpression: "handleClick"}},
-			},
-		}
+		}).SetOnEvents(map[string][]Directive{
+			"click": {{Modifier: "prevent", RawExpression: "handleClick"}},
+		})
 		dumpEvents(&builder, node, "")
 		result := builder.String()
 		assert.Contains(t, result, "p-on:click.prevent")
@@ -726,19 +773,18 @@ func TestDumpEvents(t *testing.T) {
 		t.Parallel()
 
 		var builder strings.Builder
-		node := &TemplateNode{
+		node := (&TemplateNode{
 			NodeType: NodeElement,
 			TagName:  "button",
-			OnEvents: map[string][]Directive{
-				"click": {{
-					RawExpression: "handleClick",
-					Expression:    &Identifier{Name: "handleClick"},
-					GoAnnotations: &GoGeneratorAnnotation{
-						OriginalPackageAlias: new("partial_nav"),
-					},
-				}},
-			},
-		}
+		}).SetOnEvents(map[string][]Directive{
+			"click": {{
+				RawExpression: "handleClick",
+				Expression:    &Identifier{Name: "handleClick"},
+				GoAnnotations: &GoGeneratorAnnotation{
+					OriginalPackageAlias: new("partial_nav"),
+				},
+			}},
+		})
 		dumpEvents(&builder, node, "main")
 		result := builder.String()
 		assert.Contains(t, result, "OriginPackage: partial_nav")
@@ -803,26 +849,24 @@ func TestDumpAST_CommentTerminatorsCannotEndTheDump(t *testing.T) {
 		},
 		{
 			name: "dynamic attribute expression",
-			node: &TemplateNode{
+			node: (&TemplateNode{
 				NodeType: NodeElement,
 				TagName:  "div",
-				DynamicAttributes: []DynamicAttribute{{
-					Name:          "title",
-					RawExpression: "'*/'",
-					Expression:    &StringLiteral{Value: "*/"},
-				}},
-			},
+			}).SetDynamicAttributes([]DynamicAttribute{{
+				Name:          "title",
+				RawExpression: "'*/'",
+				Expression:    &StringLiteral{Value: "*/"},
+			}}),
 			want: `:title="'*\/'"`,
 		},
 		{
 			name: "rich text expression",
-			node: &TemplateNode{
+			node: (&TemplateNode{
 				NodeType: NodeText,
-				RichText: []TextPart{
-					{IsLiteral: true, Literal: "before */"},
-					{IsLiteral: false, Expression: &StringLiteral{Value: "*/"}},
-				},
-			},
+			}).SetRichText([]TextPart{
+				{IsLiteral: true, Literal: "before */"},
+				{IsLiteral: false, Expression: &StringLiteral{Value: "*/"}},
+			}),
 			want: `"before *\/"`,
 		},
 	}
@@ -841,25 +885,24 @@ func TestDumpAST_CommentTerminatorsCannotEndTheDump(t *testing.T) {
 func TestDumpAST_LeavesAttributeOrderAlone(t *testing.T) {
 	t.Parallel()
 
-	node := &TemplateNode{
+	node := (&TemplateNode{
 		NodeType: NodeElement,
 		TagName:  "div",
 		Attributes: []HTMLAttribute{
 			{Name: "title", Value: "t"},
 			{Name: "class", Value: "c"},
 		},
-		DynamicAttributes: []DynamicAttribute{
-			{Name: "value", RawExpression: "v"},
-			{Name: "href", RawExpression: "h"},
-		},
-	}
+	}).SetDynamicAttributes([]DynamicAttribute{
+		{Name: "value", RawExpression: "v"},
+		{Name: "href", RawExpression: "h"},
+	})
 
 	result := DumpAST(context.Background(), &TemplateAST{RootNodes: []*TemplateNode{node}})
 
 	assert.Less(t, strings.Index(result, `class="c"`), strings.Index(result, `title="t"`), "the dump lists attributes by name")
 	assert.Less(t, strings.Index(result, `:href="h"`), strings.Index(result, `:value="v"`), "the dump lists dynamic attributes by name")
 	assert.Equal(t, []string{"title", "class"}, []string{node.Attributes[0].Name, node.Attributes[1].Name})
-	assert.Equal(t, []string{"value", "href"}, []string{node.DynamicAttributes[0].Name, node.DynamicAttributes[1].Name})
+	assert.Equal(t, []string{"value", "href"}, []string{node.DynamicAttributes()[0].Name, node.DynamicAttributes()[1].Name})
 }
 
 func TestSortAttributesByName(t *testing.T) {
@@ -884,26 +927,25 @@ func TestSortAttributesByName(t *testing.T) {
 			},
 			Children: []*TemplateNode{child},
 		}
-		root := &TemplateNode{
+		root := (&TemplateNode{
 			NodeType: NodeElement,
 			TagName:  "div",
 			Attributes: []HTMLAttribute{
 				{Name: "title", Value: "t"},
 				{Name: "class", Value: "c"},
 			},
-			DynamicAttributes: []DynamicAttribute{
-				{Name: "value", RawExpression: "v"},
-				{Name: "href", RawExpression: "h"},
-			},
 			Children: []*TemplateNode{fragment},
-		}
+		}).SetDynamicAttributes([]DynamicAttribute{
+			{Name: "value", RawExpression: "v"},
+			{Name: "href", RawExpression: "h"},
+		})
 
 		SortAttributesByName(&TemplateAST{RootNodes: []*TemplateNode{root}})
 
 		assert.Equal(t, "class", root.Attributes[0].Name)
 		assert.Equal(t, "title", root.Attributes[1].Name)
-		assert.Equal(t, "href", root.DynamicAttributes[0].Name)
-		assert.Equal(t, "value", root.DynamicAttributes[1].Name)
+		assert.Equal(t, "href", root.DynamicAttributes()[0].Name)
+		assert.Equal(t, "value", root.DynamicAttributes()[1].Name)
 		assert.Equal(t, "aria-label", child.Attributes[0].Name)
 		assert.Equal(t, "z-index", child.Attributes[1].Name)
 		assert.Equal(t, "second", fragment.Attributes[0].Name, "fragments are not elements and keep their order")

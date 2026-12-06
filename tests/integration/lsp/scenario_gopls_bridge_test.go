@@ -52,7 +52,7 @@ func testBridgeGoBlockHover(t *testing.T) {
 	client, cleanup := harness.startSessionWithOptions(sessionOptions{Args: bridgeArgs(goplsPath)})
 	defer cleanup()
 
-	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	ctx, cancel := context.WithTimeoutCause(t.Context(), testTimeout, errScenarioTimedOut)
 	defer cancel()
 
 	indexURI := harness.fileURI("pages/index.pk")
@@ -77,7 +77,7 @@ func testBridgeGoBlockCompletion(t *testing.T) {
 	client, cleanup := harness.startSessionWithOptions(sessionOptions{Args: bridgeArgs(goplsPath)})
 	defer cleanup()
 
-	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	ctx, cancel := context.WithTimeoutCause(t.Context(), testTimeout, errScenarioTimedOut)
 	defer cancel()
 
 	indexURI := harness.fileURI("pages/index.pk")
@@ -102,7 +102,7 @@ func testBridgeGoBlockDefinition(t *testing.T) {
 	client, cleanup := harness.startSessionWithOptions(sessionOptions{Args: bridgeArgs(goplsPath)})
 	defer cleanup()
 
-	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	ctx, cancel := context.WithTimeoutCause(t.Context(), testTimeout, errScenarioTimedOut)
 	defer cancel()
 
 	indexURI := harness.fileURI("pages/index.pk")
@@ -133,7 +133,7 @@ func testBridgeCrossComponentResolution(t *testing.T) {
 	client, cleanup := harness.startSessionWithOptions(sessionOptions{Args: bridgeArgs(goplsPath)})
 	defer cleanup()
 
-	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	ctx, cancel := context.WithTimeoutCause(t.Context(), testTimeout, errScenarioTimedOut)
 	defer cancel()
 
 	usesCardURI := harness.fileURI("pages/uses_card.pk")
@@ -162,7 +162,7 @@ func testBridgeDiagnosticsMappedToLine(t *testing.T) {
 	client, cleanup := harness.startSessionWithOptions(sessionOptions{Args: bridgeArgs(goplsPath)})
 	defer cleanup()
 
-	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	ctx, cancel := context.WithTimeoutCause(t.Context(), testTimeout, errScenarioTimedOut)
 	defer cancel()
 
 	brokenURI := harness.fileURI("pages/broken.pk")
@@ -187,7 +187,7 @@ func testBridgeRewriteNoiseSuppressed(t *testing.T) {
 	client, cleanup := harness.startSessionWithOptions(sessionOptions{Args: bridgeArgs(goplsPath)})
 	defer cleanup()
 
-	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	ctx, cancel := context.WithTimeoutCause(t.Context(), testTimeout, errScenarioTimedOut)
 	defer cancel()
 
 	brokenURI := harness.fileURI("pages/broken.pk")
@@ -223,7 +223,7 @@ func testBridgeSpaceInWorkspacePath(t *testing.T) {
 	client, cleanup := harness.startSessionWithOptions(sessionOptions{Args: bridgeArgs(goplsPath)})
 	defer cleanup()
 
-	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	ctx, cancel := context.WithTimeoutCause(t.Context(), testTimeout, errScenarioTimedOut)
 	defer cancel()
 
 	brokenURI := harness.fileURI("pages/broken.pk")
@@ -249,7 +249,7 @@ func testBridgeEnabledViaInitOption(t *testing.T) {
 	})
 	defer cleanup()
 
-	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	ctx, cancel := context.WithTimeoutCause(t.Context(), testTimeout, errScenarioTimedOut)
 	defer cancel()
 
 	brokenURI := harness.fileURI("pages/broken.pk")
@@ -272,7 +272,7 @@ func testBridgeToggleOff(t *testing.T) {
 	})
 	defer cleanup()
 
-	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	ctx, cancel := context.WithTimeoutCause(t.Context(), testTimeout, errScenarioTimedOut)
 	defer cancel()
 
 	brokenURI := harness.fileURI("pages/broken.pk")
@@ -310,7 +310,7 @@ func testBridgeGoplsAbsent(t *testing.T) {
 	})
 	defer cleanup()
 
-	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	ctx, cancel := context.WithTimeoutCause(t.Context(), testTimeout, errScenarioTimedOut)
 	defer cancel()
 
 	brokenURI := harness.fileURI("pages/broken.pk")
@@ -333,7 +333,7 @@ func testBridgeDiagnosticsOnEditAndClear(t *testing.T) {
 	client, cleanup := harness.startSessionWithOptions(sessionOptions{Args: bridgeArgs(goplsPath)})
 	defer cleanup()
 
-	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	ctx, cancel := context.WithTimeoutCause(t.Context(), testTimeout, errScenarioTimedOut)
 	defer cancel()
 
 	indexURI := harness.fileURI("pages/index.pk")
@@ -365,7 +365,7 @@ func testBridgeRenameAcrossBlock(t *testing.T) {
 	client, cleanup := harness.startSessionWithOptions(sessionOptions{Args: bridgeArgs(goplsPath)})
 	defer cleanup()
 
-	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	ctx, cancel := context.WithTimeoutCause(t.Context(), testTimeout, errScenarioTimedOut)
 	defer cancel()
 
 	indexURI := harness.fileURI("pages/index.pk")
@@ -404,7 +404,7 @@ func testBridgeCompletionAutoImport(t *testing.T) {
 	client, cleanup := harness.startSessionWithOptions(sessionOptions{Args: bridgeArgs(goplsPath)})
 	defer cleanup()
 
-	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	ctx, cancel := context.WithTimeoutCause(t.Context(), testTimeout, errScenarioTimedOut)
 	defer cancel()
 
 	autoImportURI := harness.fileURI("pages/autoimport.pk")
@@ -442,7 +442,7 @@ func testBridgeUnterminatedLiteralClampsAndClears(t *testing.T) {
 	client, cleanup := harness.startSessionWithOptions(sessionOptions{Args: bridgeArgs(goplsPath)})
 	defer cleanup()
 
-	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	ctx, cancel := context.WithTimeoutCause(t.Context(), testTimeout, errScenarioTimedOut)
 	defer cancel()
 
 	indexURI := harness.fileURI("pages/index.pk")
@@ -483,7 +483,7 @@ func testBridgeMultiConnectionSharedChild(t *testing.T) {
 	port, serverCleanup := harness.startTCPBridgeServer(goplsPath)
 	defer serverCleanup()
 
-	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	ctx, cancel := context.WithTimeoutCause(t.Context(), testTimeout, errScenarioTimedOut)
 	defer cancel()
 
 	clientA, _ := harness.dialTCPClient(port)

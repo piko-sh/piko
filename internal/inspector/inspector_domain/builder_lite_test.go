@@ -19,12 +19,14 @@
 package inspector_domain
 
 import (
-	"context"
+	goast "go/ast"
 	"go/token"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"piko.sh/goastutil"
 	"piko.sh/piko/internal/inspector/inspector_dto"
 )
 
@@ -96,19 +98,16 @@ func liteConfig() inspector_dto.Config {
 	}
 }
 
-func buildLite(t *testing.T, sources map[string][]byte) (*LiteBuilder, *inspector_dto.TypeData) {
+func buildLite(t *testing.T, sources map[string][]byte) (*LiteBuild, *inspector_dto.TypeData) {
 	t.Helper()
 
 	lb, err := NewLiteBuilder(minimalStdlib(), liteConfig())
 	require.NoError(t, err)
 
-	err = lb.Build(context.Background(), sources)
+	build, err := lb.Build(t.Context(), sources)
 	require.NoError(t, err)
 
-	td, err := lb.GetTypeData()
-	require.NoError(t, err)
-
-	return lb, td
+	return build, build.TypeData()
 }
 
 func TestLiteBuilder_Constructor(t *testing.T) {
@@ -116,8 +115,7 @@ func TestLiteBuilder_Constructor(t *testing.T) {
 	t.Run("should reject nil stdlib data", func(t *testing.T) {
 		t.Parallel()
 		_, err := NewLiteBuilder(nil, liteConfig())
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "nil")
+		require.ErrorIs(t, err, errLiteStandardLibraryMissing)
 	})
 
 	t.Run("should create builder with valid stdlib", func(t *testing.T) {
@@ -125,31 +123,33 @@ func TestLiteBuilder_Constructor(t *testing.T) {
 		lb, err := NewLiteBuilder(minimalStdlib(), liteConfig())
 		require.NoError(t, err)
 		assert.NotNil(t, lb)
-		assert.False(t, lb.IsBuilt())
 	})
 }
 
-func TestLiteBuilder_PreBuildState(t *testing.T) {
+func TestLiteBuilder_BuildsDoNotSeeEarlierBuilds(t *testing.T) {
 	t.Parallel()
-	t.Run("GetTypeData should error before Build", func(t *testing.T) {
-		t.Parallel()
-		lb, err := NewLiteBuilder(minimalStdlib(), liteConfig())
-		require.NoError(t, err)
+	lb, err := NewLiteBuilder(minimalStdlib(), liteConfig())
+	require.NoError(t, err)
 
-		_, err = lb.GetTypeData()
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "not been built")
+	first, err := lb.Build(t.Context(), map[string][]byte{
+		"/project/models/user.go": []byte("package models\n\ntype User struct {\n\tName string\n}\n"),
 	})
+	require.NoError(t, err)
+	require.Contains(t, first.TypeData().Packages, "testproject/models")
 
-	t.Run("GetQuerier should return nil before Build", func(t *testing.T) {
-		t.Parallel()
-		lb, err := NewLiteBuilder(minimalStdlib(), liteConfig())
-		require.NoError(t, err)
+	sources := map[string][]byte{
+		"/project/main.go": []byte("package main\n\nimport \"testproject/models\"\n\ntype Page struct {\n\tAuthor models.User\n}\n"),
+	}
+	second, err := lb.Build(t.Context(), sources)
+	require.NoError(t, err)
+	assert.NotContains(t, second.TypeData().Packages, "testproject/models")
 
-		querier, ok := lb.GetQuerier()
-		assert.False(t, ok)
-		assert.Nil(t, querier)
-	})
+	fresh, err := NewLiteBuilder(minimalStdlib(), liteConfig())
+	require.NoError(t, err)
+	reference, err := fresh.Build(t.Context(), sources)
+	require.NoError(t, err)
+	assert.Equal(t, reference.TypeData(), second.TypeData())
+	assert.Same(t, first.TypeData().Packages["fmt"], second.TypeData().Packages["fmt"])
 }
 
 func TestLiteBuilder_SimpleStruct(t *testing.T) {
@@ -396,33 +396,18 @@ func TestLiteBuilder_EmptySources(t *testing.T) {
 	lb, err := NewLiteBuilder(minimalStdlib(), liteConfig())
 	require.NoError(t, err)
 
-	err = lb.Build(context.Background(), map[string][]byte{})
+	build, err := lb.Build(t.Context(), map[string][]byte{})
 	require.NoError(t, err)
 
-	td, err := lb.GetTypeData()
-	require.NoError(t, err)
+	td := build.TypeData()
 
 	assert.Contains(t, td.Packages, "fmt", "stdlib should still be in merged data")
 	assert.Contains(t, td.Packages, "time")
 }
 
-func TestLiteBuilder_IsBuiltStateTransition(t *testing.T) {
-	t.Parallel()
-	lb, err := NewLiteBuilder(minimalStdlib(), liteConfig())
-	require.NoError(t, err)
-
-	assert.False(t, lb.IsBuilt())
-
-	err = lb.Build(context.Background(), map[string][]byte{
-		"/project/main.go": []byte(`package main`),
-	})
-	require.NoError(t, err)
-	assert.True(t, lb.IsBuilt())
-}
-
 func TestLiteBuilder_QuerierAfterBuild(t *testing.T) {
 	t.Parallel()
-	lb, _ := buildLite(t, map[string][]byte{
+	build, _ := buildLite(t, map[string][]byte{
 		"/project/main.go": []byte(`package main
 
 type User struct {
@@ -431,8 +416,7 @@ type User struct {
 `),
 	})
 
-	querier, ok := lb.GetQuerier()
-	require.True(t, ok)
+	querier := build.Querier()
 	require.NotNil(t, querier)
 
 	pkgs := querier.GetAllPackages()
@@ -445,7 +429,7 @@ func TestLiteBuilder_GenericTypeRejected(t *testing.T) {
 	lb, err := NewLiteBuilder(minimalStdlib(), liteConfig())
 	require.NoError(t, err)
 
-	err = lb.Build(context.Background(), map[string][]byte{
+	build, err := lb.Build(t.Context(), map[string][]byte{
 		"/project/main.go": []byte(`package main
 
 type Box[T any] struct {
@@ -459,8 +443,7 @@ type User struct {
 	})
 	require.NoError(t, err, "build should not fail; generic types are skipped with a warning")
 
-	td, err := lb.GetTypeData()
-	require.NoError(t, err)
+	td := build.TypeData()
 
 	pkg := td.Packages["testproject"]
 	require.NotNil(t, pkg)
@@ -680,7 +663,7 @@ func TestLiteBuilder_InvalidGoSourceSkipped(t *testing.T) {
 	lb, err := NewLiteBuilder(minimalStdlib(), liteConfig())
 	require.NoError(t, err)
 
-	err = lb.Build(context.Background(), map[string][]byte{
+	build, err := lb.Build(t.Context(), map[string][]byte{
 		"/project/main.go": []byte(`package main
 
 type User struct {
@@ -692,8 +675,7 @@ type User struct {
 
 	require.NoError(t, err, "invalid files should be skipped, not cause build failure")
 
-	td, err := lb.GetTypeData()
-	require.NoError(t, err)
+	td := build.TypeData()
 
 	pkg := td.Packages["testproject"]
 	require.NotNil(t, pkg)
@@ -790,10 +772,8 @@ func TestTypeRegistry(t *testing.T) {
 		assert.False(t, ok)
 	})
 
-	t.Run("RegisterPackage should add new packages", func(t *testing.T) {
+	t.Run("a registry built with a package finds it", func(t *testing.T) {
 		t.Parallel()
-		reg := newTypeRegistry(minimalStdlib())
-
 		newPackage := &inspector_dto.Package{
 			Name: "custom",
 			Path: "my/custom",
@@ -801,7 +781,7 @@ func TestTypeRegistry(t *testing.T) {
 				"MyType": {Name: "MyType"},
 			},
 		}
-		reg.RegisterPackage(newPackage)
+		reg := registryWithPackage(newPackage)
 
 		pkg, ok := reg.LookupPackage("my/custom")
 		assert.True(t, ok)
@@ -1496,4 +1476,56 @@ type Reader interface {
 
 func fakePos(line int) token.Position {
 	return token.Position{Filename: "test.go", Line: line, Column: 1}
+}
+
+func registryWithPackage(extra *inspector_dto.Package) *typeRegistry {
+	stdlib := minimalStdlib()
+	stdlib.Packages[extra.Path] = extra
+	return newTypeRegistry(stdlib)
+}
+
+func TestLiteBuild_FieldInfoQualifiesOwnPackageTypes(t *testing.T) {
+	t.Parallel()
+	build, _ := buildLite(t, map[string][]byte{
+		"/project/main.go": []byte(`package main
+
+import "time"
+
+type Container struct {
+	Ref      *Item
+	Items    []Item
+	ByName   map[string]*Item
+	Callback func(item Item) Item
+	Created  time.Time
+	Count    int
+}
+
+type Item struct {
+	Name string
+}
+`),
+	})
+
+	querier := build.Querier()
+	containerType := &goast.SelectorExpr{X: goast.NewIdent("main"), Sel: goast.NewIdent("Container")}
+
+	testCases := []struct {
+		fieldName string
+		expected  string
+	}{
+		{fieldName: "Ref", expected: "*main.Item"},
+		{fieldName: "Items", expected: "[]main.Item"},
+		{fieldName: "ByName", expected: "map[string]*main.Item"},
+		{fieldName: "Callback", expected: "func(item main.Item) main.Item"},
+		{fieldName: "Created", expected: "time.Time"},
+		{fieldName: "Count", expected: "int"},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.fieldName, func(t *testing.T) {
+			t.Parallel()
+			fieldInfo := querier.FindFieldInfo(t.Context(), containerType, testCase.fieldName, "testproject", "/project/main.go")
+			require.NotNil(t, fieldInfo)
+			assert.Equal(t, testCase.expected, goastutil.ASTToTypeString(fieldInfo.Type))
+		})
+	}
 }

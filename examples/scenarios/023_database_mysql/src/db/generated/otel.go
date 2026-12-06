@@ -2,7 +2,7 @@
 
 package generated
 
-var queryNameMap = map[string]string{createauthor: "CreateAuthor", getauthor: "GetAuthor", listauthors: "ListAuthors", createcomment: "CreateComment", getcommentcount: "GetCommentCount", getcommentsforpost: "GetCommentsForPost", createpost: "CreatePost", deletepost: "DeletePost", getpost: "GetPost", getpostcount: "GetPostCount", listpublishedposts: "ListPublishedPosts", publishpost: "PublishPost"}
+var queryNameMap = map[string]string{createAuthor: "CreateAuthor", getAuthor: "GetAuthor", listAuthors: "ListAuthors", createComment: "CreateComment", getCommentCount: "GetCommentCount", getCommentsForPost: "GetCommentsForPost", createPost: "CreatePost", deletePost: "DeletePost", getPost: "GetPost", getPostCount: "GetPostCount", listPublishedPosts: "ListPublishedPosts", publishPost: "PublishPost"}
 
 func QueryNameResolver(query string) string {
 	return queryNameMap[query]

@@ -200,7 +200,7 @@ func (r *RegistryBackedRegistrar) RegisterCollectionAsset(
 		return "", fmt.Errorf("%w: artefact %q", ErrNoServableVariant, artefactID)
 	}
 
-	l.Trace("Registered collection asset",
+	l.Trace(ctx, "Registered collection asset",
 		logger_domain.String("collection", collectionName),
 		logger_domain.String("source_path", sandboxRelPath),
 		logger_domain.String("artefact_id", artefactID),
@@ -232,7 +232,7 @@ func (r *RegistryBackedRegistrar) readBoundedAsset(
 	}
 	defer func() {
 		if closeErr := handle.Close(); closeErr != nil {
-			l.Warn("Failed to close sandboxed asset handle",
+			l.Warn(ctx, "Failed to close sandboxed asset handle",
 				logger_domain.String("source_path", sandboxRelPath),
 				logger_domain.Error(closeErr))
 		}

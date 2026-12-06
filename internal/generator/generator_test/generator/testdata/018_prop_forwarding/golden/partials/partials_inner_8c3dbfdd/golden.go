@@ -101,11 +101,7 @@ func init() {
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_inner_8c3dbfdd"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
-	staticNode_1.TagName = "input"
-	staticNode_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_inner_8c3dbfdd"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "type", Value: "text"})
+	staticNode_1.PrerenderedHTML = []byte("<input partial=\"partials_inner_8c3dbfdd\" p-key=\"r.0:1\" type=\"text\" />")
 }
 func init() {
 	pikoruntime.RegisterASTFunc("testcase_018_prop_forwarding/dist/partials/partials_inner_8c3dbfdd", BuildAST)

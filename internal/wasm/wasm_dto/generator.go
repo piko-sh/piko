@@ -18,6 +18,10 @@
 
 package wasm_dto
 
+import (
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
+)
+
 // GenerateFromSourcesRequest contains the input for generating code from in-memory
 // sources via WASM.
 type GenerateFromSourcesRequest struct {
@@ -105,42 +109,19 @@ const (
 
 	// ArtefactTypeJS indicates a generated JavaScript file.
 	ArtefactTypeJS ArtefactType = "js"
+
+	// ArtefactTypeTypeScript indicates a generated TypeScript file, such as the typed client
+	// stub for the project's actions.
+	ArtefactTypeTypeScript ArtefactType = "ts"
 )
 
 // GeneratedManifest contains metadata about all generated pages and partials.
 type GeneratedManifest struct {
-	// Pages maps page identifiers to their manifest entries.
-	Pages map[string]ManifestPageEntry `json:"pages,omitempty"`
+	// Pages maps page identifiers to their entries in the page contract.
+	Pages map[string]pagecontract_dto.ManifestPageEntry `json:"pages,omitempty"`
 
 	// Partials maps partial identifiers to their manifest entries.
 	Partials map[string]ManifestPartialEntry `json:"partials,omitempty"`
-}
-
-// ManifestPageEntry contains metadata for a generated page.
-type ManifestPageEntry struct {
-	// RoutePatterns maps locale codes to route patterns.
-	RoutePatterns map[string]string `json:"routePatterns,omitempty"`
-
-	// CachePolicy contains caching configuration for this page.
-	CachePolicy *CachePolicy `json:"cachePolicy,omitempty"`
-
-	// PackagePath is the Go package import path for this page.
-	PackagePath string `json:"packagePath"`
-
-	// SourcePath is the original .pk source file path.
-	SourcePath string `json:"sourcePath"`
-
-	// StyleBlock contains the aggregated CSS for the page and its partials.
-	StyleBlock string `json:"styleBlock,omitempty"`
-
-	// JSArtefactIDs lists the client-side JavaScript artefact IDs for this page.
-	JSArtefactIDs []string `json:"jsArtefactIds,omitempty"`
-
-	// HasGetData indicates whether the page has a GetData function.
-	HasGetData bool `json:"hasGetData,omitempty"`
-
-	// HasRender indicates whether the page has a Render function.
-	HasRender bool `json:"hasRender,omitempty"`
 }
 
 // ManifestPartialEntry contains metadata for a generated partial.
@@ -165,16 +146,4 @@ type ManifestPartialEntry struct {
 
 	// HasProps indicates whether the partial accepts props.
 	HasProps bool `json:"hasProps,omitempty"`
-}
-
-// CachePolicy defines caching behaviour for a page.
-type CachePolicy struct {
-	// Mode specifies the cache strategy (e.g., "none", "swr", "ttl").
-	Mode string `json:"mode"`
-
-	// TTL is the time-to-live in seconds for TTL-based caching.
-	TTL int `json:"ttl,omitempty"`
-
-	// StaleWhileRevalidate is the stale-while-revalidate window in seconds.
-	StaleWhileRevalidate int `json:"staleWhileRevalidate,omitempty"`
 }

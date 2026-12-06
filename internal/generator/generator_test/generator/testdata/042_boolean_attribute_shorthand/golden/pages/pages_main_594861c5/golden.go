@@ -77,11 +77,11 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	_, tempVar4Slice := arena.GetAttrSlice(4)
 	tempVar3.Attributes = tempVar4Slice
 	tempVar3.Attributes = append(tempVar3.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
+	tempVar3.Attributes = append(tempVar3.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0"})
 	tempVar3.Attributes = append(tempVar3.Attributes, pikoruntime.HTMLAttribute{Name: "placeholder", Value: "Should be disabled"})
 	if pageData.IsDisabled {
 		tempVar3.Attributes = append(tempVar3.Attributes, pikoruntime.HTMLAttribute{Name: "disabled", Value: ""})
 	}
-	tempVar3.Attributes = append(tempVar3.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0"})
 	tempVar1.Children = append(tempVar1.Children, tempVar3)
 	// line pages/main.pk:24
 	tempVar5 := arena.GetNode()
@@ -90,11 +90,11 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	_, tempVar6Slice := arena.GetAttrSlice(4)
 	tempVar5.Attributes = tempVar6Slice
 	tempVar5.Attributes = append(tempVar5.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
+	tempVar5.Attributes = append(tempVar5.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"})
 	tempVar5.Attributes = append(tempVar5.Attributes, pikoruntime.HTMLAttribute{Name: "placeholder", Value: "Should be enabled"})
 	if !pageData.IsDisabled {
 		tempVar5.Attributes = append(tempVar5.Attributes, pikoruntime.HTMLAttribute{Name: "disabled", Value: ""})
 	}
-	tempVar5.Attributes = append(tempVar5.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"})
 	tempVar1.Children = append(tempVar1.Children, tempVar5)
 	rootAST.RootNodes = append(rootAST.RootNodes, tempVar1)
 	_ = pageData

@@ -146,26 +146,25 @@ type resolutionOperation struct {
 	totalJobs int
 }
 
-// resolvePlaceholders is the main entry point for the resolver pass. It handles token
-// resolution in three phases: discovery, execution, and result application.
+// resolvePlaceholders resolves tokens in configuration fields and records their sources.
 //
 // Takes ptr (any) which points to the struct containing token-bearing fields.
-// Takes ctx (*LoadContext) which provides the loading context and settings.
+// Takes loadCtx (*LoadContext) which records the source of each resolved field.
 //
 // Returns error when discovery fails, the context is cancelled, or any resolution job
 // fails.
-func (l *Loader) resolvePlaceholders(ptr any, ctx *LoadContext) error {
+func (l *Loader) resolvePlaceholders(ctx context.Context, ptr any, loadCtx *LoadContext) error {
 	if len(l.resolverMap) == 0 {
 		return nil
 	}
-	if err := ctx.Context.Err(); err != nil {
+	if err := ctx.Err(); err != nil {
 		return fmt.Errorf("checking context before resolving placeholders: %w", err)
 	}
 
 	operation := &resolutionOperation{
 		groupedJobs: make(map[string][]*resolutionJob),
 		resultsChan: nil,
-		loadCtx:     ctx,
+		loadCtx:     loadCtx,
 		loader:      l,
 		errors:      nil,
 		wg:          sync.WaitGroup{},
@@ -179,7 +178,7 @@ func (l *Loader) resolvePlaceholders(ptr any, ctx *LoadContext) error {
 		return nil
 	}
 
-	operation.executeJobs()
+	operation.executeJobs(ctx)
 
 	return operation.applyResults()
 }
@@ -191,11 +190,11 @@ func (l *Loader) resolvePlaceholders(ptr any, ctx *LoadContext) error {
 // Returns error when the struct walk fails.
 func (op *resolutionOperation) discoverJobs(ptr any) error {
 	discoveryProcessor := func(field *reflect.StructField, value reflect.Value, _, keyPath string) error {
-		if value.Kind() != reflect.String || !value.CanSet() {
+		originalValue, ok := placeholderCandidate(value)
+		if !ok {
 			return nil
 		}
 
-		originalValue := value.String()
 		for prefix := range op.loader.resolverMap {
 			if strings.HasPrefix(originalValue, prefix) {
 				job, ok := jobPool.Get().(*resolutionJob)
@@ -228,16 +227,62 @@ func (op *resolutionOperation) discoverJobs(ptr any) error {
 	return nil
 }
 
+// placeholderCandidate reports whether a field can hold a resolver placeholder and
+// returns its current string value. Both string fields and non-nil *string fields (the
+// form used by programmatic option overrides) qualify.
+//
+// Takes value (reflect.Value) which is the field to inspect.
+//
+// Returns string which is the field's current string value.
+// Returns bool which is true when the field is a settable string or *string.
+func placeholderCandidate(value reflect.Value) (string, bool) {
+	if !value.CanSet() {
+		return "", false
+	}
+	switch value.Kind() {
+	case reflect.String:
+		return value.String(), true
+	case reflect.Pointer:
+		if value.IsNil() || value.Type().Elem().Kind() != reflect.String {
+			return "", false
+		}
+		return value.Elem().String(), true
+	default:
+		return "", false
+	}
+}
+
+// setResolvedField writes a resolved placeholder value into its field. Pointer fields
+// receive a freshly allocated value rather than having the existing pointee overwritten,
+// because that pointee may be shared with the caller's override struct.
+//
+// Takes field (reflect.Value) which is the field that held the placeholder.
+// Takes resolvedValue (string) which is the value returned by the resolver.
+// Takes tags (reflect.StructTag) which are the field's struct tags.
+//
+// Returns error when the value cannot be set on the field.
+func setResolvedField(field reflect.Value, resolvedValue string, tags reflect.StructTag) error {
+	if field.Kind() != reflect.Pointer {
+		return setField(field, resolvedValue, tags)
+	}
+	fresh := reflect.New(field.Type()).Elem()
+	if err := setField(fresh, resolvedValue, tags); err != nil {
+		return err
+	}
+	field.Set(fresh)
+	return nil
+}
+
 // executeJobs starts a goroutine for each resolver type and waits for all to finish.
 //
 // Safe for concurrent use. Spawns one goroutine per resolver prefix, plus a cleanup
 // goroutine that closes the results channel when all work finishes.
-func (op *resolutionOperation) executeJobs() {
+func (op *resolutionOperation) executeJobs(ctx context.Context) {
 	op.resultsChan = make(chan *resolutionResult, op.totalJobs)
 
 	for prefix, jobs := range op.groupedJobs {
 		op.wg.Go(func() {
-			op.dispatchResolver(prefix, jobs)
+			op.dispatchResolver(ctx, prefix, jobs)
 		})
 	}
 
@@ -251,13 +296,13 @@ func (op *resolutionOperation) executeJobs() {
 //
 // Takes prefix (string) which identifies the resolver to dispatch to.
 // Takes jobs ([]*resolutionJob) which contains the jobs to be resolved.
-func (op *resolutionOperation) dispatchResolver(prefix string, jobs []*resolutionJob) {
+func (op *resolutionOperation) dispatchResolver(ctx context.Context, prefix string, jobs []*resolutionJob) {
 	resolver := op.loader.resolverMap[prefix]
 
 	if batchResolver, ok := resolver.(BatchResolver); ok {
-		op.runBatchResolver(batchResolver, prefix, jobs)
+		op.runBatchResolver(ctx, batchResolver, prefix, jobs)
 	} else {
-		op.runSingleResolver(resolver, prefix, jobs)
+		op.runSingleResolver(ctx, resolver, prefix, jobs)
 	}
 }
 
@@ -270,7 +315,7 @@ func (op *resolutionOperation) applyResults() error {
 		if result.err != nil {
 			err := fmt.Errorf("field %q (placeholder %q): %w", result.job.keyPath, result.job.prefix+result.job.lookupKey, result.err)
 			op.errors = append(op.errors, err)
-		} else if err := setField(result.job.fieldValue, result.resolvedValue, result.job.field.Tag); err != nil {
+		} else if err := setResolvedField(result.job.fieldValue, result.resolvedValue, result.job.field.Tag); err != nil {
 			err := fmt.Errorf("field %q: failed to set resolved value: %w", result.job.keyPath, err)
 			op.errors = append(op.errors, err)
 		} else {
@@ -292,7 +337,7 @@ func (op *resolutionOperation) applyResults() error {
 //
 // Takes resolver (BatchResolver) which performs the batch lookup.
 // Takes jobs ([]*resolutionJob) which are the placeholder jobs to resolve.
-func (op *resolutionOperation) runBatchResolver(resolver BatchResolver, _ string, jobs []*resolutionJob) {
+func (op *resolutionOperation) runBatchResolver(ctx context.Context, resolver BatchResolver, _ string, jobs []*resolutionJob) {
 	uniqueKeys := make(map[string]struct{})
 	keysToFetch := make([]string, 0, len(jobs))
 	for _, job := range jobs {
@@ -303,7 +348,7 @@ func (op *resolutionOperation) runBatchResolver(resolver BatchResolver, _ string
 	}
 
 	batchResult, err := op.loader.breaker.Execute(func() (any, error) {
-		return resolver.ResolveBatch(op.loadCtx.Context, keysToFetch)
+		return resolver.ResolveBatch(ctx, keysToFetch)
 	})
 
 	var batchMap map[string]string
@@ -337,11 +382,11 @@ func (op *resolutionOperation) runBatchResolver(resolver BatchResolver, _ string
 // Takes resolver (Resolver) which looks up values.
 // Takes prefix (string) which specifies the key prefix for resolution.
 // Takes jobs ([]*resolutionJob) which contains the jobs to process.
-func (op *resolutionOperation) runSingleResolver(resolver Resolver, prefix string, jobs []*resolutionJob) {
+func (op *resolutionOperation) runSingleResolver(ctx context.Context, resolver Resolver, prefix string, jobs []*resolutionJob) {
 	var wg sync.WaitGroup
 	for _, job := range jobs {
 		wg.Go(func() {
-			resolvedValue, err := op.resolveSingleValue(resolver, prefix, job.lookupKey)
+			resolvedValue, err := op.resolveSingleValue(ctx, resolver, prefix, job.lookupKey)
 			op.sendResult(job, resolvedValue, err)
 		})
 	}
@@ -357,11 +402,11 @@ func (op *resolutionOperation) runSingleResolver(resolver Resolver, prefix strin
 //
 // Returns string which is the resolved value.
 // Returns error when resolution fails or the result type is unexpected.
-func (op *resolutionOperation) resolveSingleValue(resolver Resolver, prefix, lookupKey string) (string, error) {
+func (op *resolutionOperation) resolveSingleValue(ctx context.Context, resolver Resolver, prefix, lookupKey string) (string, error) {
 	if op.loader.resolverCache == nil {
-		return op.resolveWithoutCache(resolver, lookupKey)
+		return op.resolveWithoutCache(ctx, resolver, lookupKey)
 	}
-	return op.resolveWithCache(resolver, prefix, lookupKey)
+	return op.resolveWithCache(ctx, resolver, prefix, lookupKey)
 }
 
 // resolveWithoutCache performs direct resolution without caching.
@@ -371,9 +416,9 @@ func (op *resolutionOperation) resolveSingleValue(resolver Resolver, prefix, loo
 //
 // Returns string which is the resolved value, or empty if not found.
 // Returns error when the circuit breaker fails or the result type is invalid.
-func (op *resolutionOperation) resolveWithoutCache(resolver Resolver, lookupKey string) (string, error) {
+func (op *resolutionOperation) resolveWithoutCache(ctx context.Context, resolver Resolver, lookupKey string) (string, error) {
 	cbResult, err := op.loader.breaker.Execute(func() (any, error) {
-		return resolver.Resolve(op.loadCtx.Context, lookupKey)
+		return resolver.Resolve(ctx, lookupKey)
 	})
 	if err != nil {
 		return "", fmt.Errorf("resolving %q without cache: %w", lookupKey, err)
@@ -397,13 +442,13 @@ func (op *resolutionOperation) resolveWithoutCache(resolver Resolver, lookupKey 
 // Returns string which is the resolved value from cache or resolver.
 // Returns error when the circuit breaker fails or the resolver returns an unexpected
 // type.
-func (op *resolutionOperation) resolveWithCache(resolver Resolver, prefix, lookupKey string) (string, error) {
+func (op *resolutionOperation) resolveWithCache(ctx context.Context, resolver Resolver, prefix, lookupKey string) (string, error) {
 	cacheKey := prefix + lookupKey
 
 	loader := otter.LoaderFunc[string, string](
-		func(ctx context.Context, _ string) (string, error) {
+		func(loadCtx context.Context, _ string) (string, error) {
 			cbResult, cbErr := op.loader.breaker.Execute(func() (any, error) {
-				return resolver.Resolve(ctx, lookupKey)
+				return resolver.Resolve(loadCtx, lookupKey)
 			})
 			if cbErr != nil {
 				return "", cbErr
@@ -419,7 +464,7 @@ func (op *resolutionOperation) resolveWithCache(resolver Resolver, prefix, looku
 		},
 	)
 
-	return op.loader.resolverCache.Get(op.loadCtx.Context, cacheKey, loader)
+	return op.loader.resolverCache.Get(ctx, cacheKey, loader)
 }
 
 // sendResult sends a resolution result to the results channel.

@@ -1,6 +1,3 @@
-<!-- Chat input component. Emits 'chat-message' events via piko.bus.emit()
-     so any other component or partial on the page can listen and react.
-     See https://piko.sh/docs/guide/client-components -->
 <template name="pp-chat-input">
     <div class="chat-input-bar">
         <input

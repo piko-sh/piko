@@ -10,17 +10,17 @@ nav:
 
 # How to add a dynamic route
 
-A dynamic route captures one URL segment at runtime using curly braces in the file name. This guide covers single and multi-parameter dynamic routes. See the [routing reference](../../reference/routing-rules.md) for the precedence rules.
+A dynamic route captures one URL segment at runtime, which you mark with curly braces in the file name. This guide covers routes with one parameter and with several, and the [routing rules reference](../../reference/routing-rules.md) describes the precedence rules.
 
 ## Single parameter
 
 Create a file whose name contains `{paramName}`:
 
-```
+```text
 pages/blog/{slug}.pk
 ```
 
-This matches `/blog/anything` and makes `anything` available as `slug`:
+This matches `/blog/anything` and makes `anything` available as `slug`, which the page reads in `Render`:
 
 ```piko
 <template>
@@ -41,14 +41,8 @@ import (
     layout "myapp/partials/layout.pk"
 )
 
-type Post struct {
-    ID    string
-    Title string
-    Body  string
-}
-
 type Response struct {
-    Post Post
+    Post domain.Post
 }
 
 func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, error) {
@@ -71,7 +65,7 @@ func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, e
 
 ## Multiple parameters
 
-Every segment can be dynamic. Create `pages/users/{userId}/posts/{postId}.pk`:
+Every segment can be dynamic. Create `pages/users/{userId}/posts/{postId}.pk` and read each parameter by name:
 
 ```go
 func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, error) {
@@ -94,7 +88,7 @@ The URL `/users/123/posts/456` invokes this handler with `userID = "123"` and `p
 
 ## Read query parameters alongside
 
-Query parameters are separate from path parameters:
+Query parameters are separate from path parameters, and you read them with their own methods:
 
 ```go
 // URL: /blog/123?sort=date&tag=go&tag=web
@@ -108,11 +102,11 @@ func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, e
 }
 ```
 
-`QueryParam` returns the first value for a repeated parameter. Use `QueryParamValues` to get every value.
+`QueryParam` returns the first value of a repeated parameter, so use `QueryParamValues` to get every value.
 
 ## Return a 404 when the parameter has no match
 
-The page handler always writes `200 OK` on a successful render. To produce a 404, return a `piko.NotFoundError` (or any error implementing `piko.ActionError`). The router reads the status off the error type:
+The page handler always writes `200 OK` after a successful render. To produce a 404, return a `piko.NotFoundError`, or any other error that implements `piko.ActionError`, because the router reads the status from the error type:
 
 ```go
 if err != nil {
@@ -123,14 +117,14 @@ if err != nil {
 }
 ```
 
-The default 404 page handles the response. See the [error pages guide](../error-pages.md) to customise it.
+The default 404 page handles the response, and the [error pages guide](../error-pages.md) shows how to customise it.
 
-Only the test harness reads `piko.Metadata.Status`. The production response writer ignores it. Setting it without returning an error keeps the status at 200.
+Do not set `piko.Metadata.Status` instead, because only the test harness reads it. In production the response writer ignores it, so the status stays at 200 unless you return an error.
 
 ## See also
 
 - [Routing rules reference](../../reference/routing-rules.md).
 - [About routing](../../explanation/about-routing.md) for why filename patterns map to URL parameters.
-- [How to catch-all routes](catch-all-routes.md) for paths with an unknown number of segments.
-- [How to error pages](../error-pages.md) to customise 404 and other error responses.
+- [How to add a catch-all route](catch-all-routes.md) for paths with an unknown number of segments.
+- [How to add custom error pages](../error-pages.md) to customise 404 and other error responses.
 - [Scenario 004: product catalogue](../../../examples/scenarios/004_product_catalogue/) uses dynamic slug routing end-to-end.

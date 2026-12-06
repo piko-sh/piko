@@ -112,7 +112,6 @@ func TestOutputDiagnosticsIfPresent(t *testing.T) {
 func TestTier1CacheResult(t *testing.T) {
 	t.Run("correctly represents cache miss", func(t *testing.T) {
 		result := tier1CacheResult{
-			scriptHashes:      map[string]string{"file.pk": "hash1"},
 			entry:             nil,
 			introspectionHash: "abc123",
 			useFastPath:       false,
@@ -129,7 +128,6 @@ func TestTier1CacheResult(t *testing.T) {
 			Timestamp: time.Now(),
 		}
 		result := tier1CacheResult{
-			scriptHashes:      map[string]string{"file.pk": "hash1"},
 			entry:             entry,
 			introspectionHash: "abc123",
 			useFastPath:       true,
@@ -160,28 +158,6 @@ func TestCacheIntrospectionResults(t *testing.T) {
 		assert.Equal(t, 0, cache.setCalls)
 	})
 
-	t.Run("does nothing when script hashes are nil", func(t *testing.T) {
-		cache := newMockIntrospectionCache()
-		s := &coordinatorService{
-			introspectionCache: cache,
-		}
-
-		tier1Result := tier1CacheResult{
-			introspectionHash: "hash123",
-			scriptHashes:      nil,
-		}
-
-		s.cacheIntrospectionResults(
-			t.Context(),
-			tier1Result,
-			&annotator_dto.ComponentGraph{},
-			&annotator_dto.VirtualModule{},
-			&annotator_domain.TypeResolver{},
-		)
-
-		assert.Equal(t, 0, cache.setCalls)
-	})
-
 	t.Run("does nothing when component graph is nil", func(t *testing.T) {
 		cache := newMockIntrospectionCache()
 		s := &coordinatorService{
@@ -190,7 +166,6 @@ func TestCacheIntrospectionResults(t *testing.T) {
 
 		tier1Result := tier1CacheResult{
 			introspectionHash: "hash123",
-			scriptHashes:      map[string]string{"file.pk": "hash"},
 		}
 
 		s.cacheIntrospectionResults(
@@ -212,7 +187,6 @@ func TestCacheIntrospectionResults(t *testing.T) {
 
 		tier1Result := tier1CacheResult{
 			introspectionHash: "hash123",
-			scriptHashes:      map[string]string{"file.pk": "scripthash"},
 		}
 
 		s.cacheIntrospectionResults(
@@ -267,87 +241,6 @@ func TestBuildWaiter(t *testing.T) {
 	})
 }
 
-func TestIntrospectionCacheEntry_MatchesScriptHashes(t *testing.T) {
-	t.Run("returns true for matching hashes", func(t *testing.T) {
-		entry := &IntrospectionCacheEntry{
-			ScriptHashes: map[string]string{
-				"file1.pk": "hash1",
-				"file2.pk": "hash2",
-			},
-		}
-
-		currentHashes := map[string]string{
-			"file1.pk": "hash1",
-			"file2.pk": "hash2",
-		}
-
-		assert.True(t, entry.MatchesScriptHashes(currentHashes))
-	})
-
-	t.Run("returns false when hashes differ", func(t *testing.T) {
-		entry := &IntrospectionCacheEntry{
-			ScriptHashes: map[string]string{
-				"file1.pk": "hash1",
-				"file2.pk": "hash2",
-			},
-		}
-
-		currentHashes := map[string]string{
-			"file1.pk": "hash1",
-			"file2.pk": "different_hash",
-		}
-
-		assert.False(t, entry.MatchesScriptHashes(currentHashes))
-	})
-
-	t.Run("returns false when file count differs", func(t *testing.T) {
-		entry := &IntrospectionCacheEntry{
-			ScriptHashes: map[string]string{
-				"file1.pk": "hash1",
-				"file2.pk": "hash2",
-			},
-		}
-
-		currentHashes := map[string]string{
-			"file1.pk": "hash1",
-		}
-
-		assert.False(t, entry.MatchesScriptHashes(currentHashes))
-	})
-
-	t.Run("returns false when file is missing from current", func(t *testing.T) {
-		entry := &IntrospectionCacheEntry{
-			ScriptHashes: map[string]string{
-				"file1.pk": "hash1",
-				"file2.pk": "hash2",
-			},
-		}
-
-		currentHashes := map[string]string{
-			"file1.pk": "hash1",
-			"file3.pk": "hash3",
-		}
-
-		assert.False(t, entry.MatchesScriptHashes(currentHashes))
-	})
-
-	t.Run("returns true for both empty", func(t *testing.T) {
-		entry := &IntrospectionCacheEntry{
-			ScriptHashes: map[string]string{},
-		}
-
-		currentHashes := map[string]string{}
-
-		assert.True(t, entry.MatchesScriptHashes(currentHashes))
-	})
-
-	t.Run("returns false when entry script hashes are nil", func(t *testing.T) {
-		entry := &IntrospectionCacheEntry{}
-
-		assert.False(t, entry.MatchesScriptHashes(nil))
-	})
-}
-
 func TestFailedBuild_KeepsTheLastSuccessfulResult(t *testing.T) {
 	h := newTestHarness(t)
 	defer h.service.Shutdown(context.Background())
@@ -365,4 +258,39 @@ func TestFailedBuild_KeepsTheLastSuccessfulResult(t *testing.T) {
 	last, ok := h.service.GetLastSuccessfulBuild()
 	require.True(t, ok)
 	assert.Same(t, good, last, "GetLastSuccessfulBuild must return the previous successful result")
+}
+
+func TestExecuteSlowPathBuildReportsANilAnnotationResultAsAnError(t *testing.T) {
+	t.Parallel()
+
+	service := newTargetedTestService(&mockAnnotator{ResultToReturn: nil})
+	request := &coordinator_dto.BuildRequest{EntryPoints: targetedTestSubset}
+
+	var err error
+	require.NotPanics(t, func() {
+		_, err = service.executeSlowPathBuild(t.Context(), request, nil, "input-hash", tier1CacheResult{}, 0, nil)
+	})
+	require.ErrorIs(t, err, errNilAnnotationResult)
+}
+
+func TestTreeRetentionOptions_OnlyUncachedEditorRequestsReleaseTrees(t *testing.T) {
+	retention := annotator_dto.TreeRetention{Keep: func(string) bool { return false }}
+	testCases := []struct {
+		name string
+		kind coordinator_dto.RequestKind
+		want int
+	}{
+		{name: "full builds keep every tree", kind: coordinator_dto.RequestFull, want: 0},
+		{name: "targeted builds keep every tree", kind: coordinator_dto.RequestTargeted, want: 0},
+		{name: "editor analyses release", kind: coordinator_dto.RequestEditor, want: 1},
+		{name: "targeted editor analyses keep every tree, as their results are cached", kind: coordinator_dto.RequestEditorTargeted, want: 0},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			request := &coordinator_dto.BuildRequest{Kind: testCase.kind, TreeRetention: retention}
+			require.Len(t, treeRetentionOptions(request), testCase.want)
+		})
+	}
+	require.Empty(t, treeRetentionOptions(nil))
+	require.Empty(t, treeRetentionOptions(&coordinator_dto.BuildRequest{Kind: coordinator_dto.RequestEditor}))
 }

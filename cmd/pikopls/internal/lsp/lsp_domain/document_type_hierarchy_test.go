@@ -19,7 +19,6 @@
 package lsp_domain
 
 import (
-	"context"
 	goast "go/ast"
 	"testing"
 
@@ -82,7 +81,7 @@ func TestPrepareTypeHierarchy(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			items, err := tc.document.PrepareTypeHierarchy(context.Background(), tc.position)
+			items, err := tc.document.PrepareTypeHierarchy(t.Context(), tc.position)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -116,13 +115,13 @@ func TestExtractTypeAtPosition(t *testing.T) {
 			name: "returns false when expression has no Go annotation",
 			document: func() *document {
 				node := newTestNodeMultiLine("div", 1, 1, 3, 10)
-				node.DirIf = &ast_domain.Directive{
+				node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 					Expression: &ast_domain.Identifier{
 						Name:             "visible",
 						RelativeLocation: ast_domain.Location{},
 						SourceLength:     7,
 					},
-				}
+				})
 				return newTestDocumentBuilder().
 					WithURI("file:///test.pk").
 					WithAnnotationResult(&annotator_dto.AnnotationResult{
@@ -137,14 +136,14 @@ func TestExtractTypeAtPosition(t *testing.T) {
 			name: "returns false when resolved type is nil",
 			document: func() *document {
 				node := newTestNodeMultiLine("div", 1, 1, 3, 10)
-				node.DirIf = &ast_domain.Directive{
+				node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 					Expression: &ast_domain.Identifier{
 						Name:             "visible",
 						RelativeLocation: ast_domain.Location{},
 						SourceLength:     7,
 						GoAnnotations:    &ast_domain.GoGeneratorAnnotation{},
 					},
-				}
+				})
 				return newTestDocumentBuilder().
 					WithURI("file:///test.pk").
 					WithAnnotationResult(&annotator_dto.AnnotationResult{
@@ -159,14 +158,14 @@ func TestExtractTypeAtPosition(t *testing.T) {
 			name: "returns false when annotation has nil symbol and nil resolved type",
 			document: func() *document {
 				node := newTestNodeMultiLine("div", 1, 1, 3, 10)
-				node.DirIf = &ast_domain.Directive{
+				node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 					Expression: &ast_domain.Identifier{
 						Name:             "user",
 						RelativeLocation: ast_domain.Location{},
 						SourceLength:     4,
 						GoAnnotations:    &ast_domain.GoGeneratorAnnotation{},
 					},
-				}
+				})
 				return newTestDocumentBuilder().
 					WithURI("file:///test.pk").
 					WithAnnotationResult(&annotator_dto.AnnotationResult{
@@ -181,7 +180,7 @@ func TestExtractTypeAtPosition(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			_, _, ok := tc.document.extractTypeAtPosition(context.Background(), tc.position)
+			_, _, ok := tc.document.extractTypeAtPosition(t.Context(), tc.position)
 			if ok != tc.expectOK {
 				t.Errorf("extractTypeAtPosition ok = %v, want %v", ok, tc.expectOK)
 			}
@@ -474,7 +473,7 @@ func TestGetSupertypes_GuardClauses(t *testing.T) {
 				WithTypeInspector(tc.typeInspector).
 				Build()
 
-			got, err := document.GetSupertypes(context.Background(), tc.item)
+			got, err := document.GetSupertypes(t.Context(), tc.item)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -537,7 +536,7 @@ func TestGetSubtypes_GuardClauses(t *testing.T) {
 				WithTypeInspector(tc.typeInspector).
 				Build()
 
-			got, err := document.GetSubtypes(context.Background(), tc.item)
+			got, err := document.GetSubtypes(t.Context(), tc.item)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -733,7 +732,7 @@ func TestGetSupertypes_WithHierarchyData(t *testing.T) {
 		},
 	}
 
-	supertypes, err := document.GetSupertypes(context.Background(), item)
+	supertypes, err := document.GetSupertypes(t.Context(), item)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -795,7 +794,7 @@ func TestGetSubtypes_WithHierarchyData(t *testing.T) {
 		},
 	}
 
-	subtypes, err := document.GetSubtypes(context.Background(), item)
+	subtypes, err := document.GetSubtypes(t.Context(), item)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -844,7 +843,7 @@ func TestGetSupertypes_NoSupertypesFoundReturnsEmpty(t *testing.T) {
 		},
 	}
 
-	supertypes, err := document.GetSupertypes(context.Background(), item)
+	supertypes, err := document.GetSupertypes(t.Context(), item)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -886,7 +885,7 @@ func TestGetSubtypes_NoSubtypesFoundReturnsEmpty(t *testing.T) {
 		},
 	}
 
-	subtypes, err := document.GetSubtypes(context.Background(), item)
+	subtypes, err := document.GetSubtypes(t.Context(), item)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -902,7 +901,7 @@ func TestExtractTypeAtPosition_PositivePath(t *testing.T) {
 		OriginalSourcePath: new("/test.pk"),
 	}
 
-	node.DirIf = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 		Expression: &ast_domain.Identifier{
 			Name:             "myVar",
 			RelativeLocation: ast_domain.Location{},
@@ -919,7 +918,7 @@ func TestExtractTypeAtPosition_PositivePath(t *testing.T) {
 			Start: ast_domain.Location{Line: 1, Column: 1},
 			End:   ast_domain.Location{Line: 1, Column: 20},
 		},
-	}
+	})
 
 	document := newTestDocumentBuilder().
 		WithURI("file:///test.pk").
@@ -928,7 +927,7 @@ func TestExtractTypeAtPosition_PositivePath(t *testing.T) {
 		}).
 		Build()
 
-	typeName, packagePath, ok := document.extractTypeAtPosition(context.Background(), protocol.Position{Line: 0, Character: 2})
+	typeName, packagePath, ok := document.extractTypeAtPosition(t.Context(), protocol.Position{Line: 0, Character: 2})
 	if !ok {
 		t.Fatal("expected extractTypeAtPosition to succeed")
 	}
@@ -947,7 +946,7 @@ func TestPrepareTypeHierarchy_ReturnsItem(t *testing.T) {
 		OriginalSourcePath: new("/test.pk"),
 	}
 
-	node.DirIf = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 		Expression: &ast_domain.Identifier{
 			Name:             "status",
 			RelativeLocation: ast_domain.Location{},
@@ -964,7 +963,7 @@ func TestPrepareTypeHierarchy_ReturnsItem(t *testing.T) {
 			Start: ast_domain.Location{Line: 1, Column: 1},
 			End:   ast_domain.Location{Line: 1, Column: 20},
 		},
-	}
+	})
 
 	document := newTestDocumentBuilder().
 		WithURI("file:///test.pk").
@@ -988,7 +987,7 @@ func TestPrepareTypeHierarchy_ReturnsItem(t *testing.T) {
 		}).
 		Build()
 
-	items, err := document.PrepareTypeHierarchy(context.Background(), protocol.Position{Line: 0, Character: 2})
+	items, err := document.PrepareTypeHierarchy(t.Context(), protocol.Position{Line: 0, Character: 2})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -1038,7 +1037,7 @@ func TestGetTypeHierarchyIndexAndData_PositivePath(t *testing.T) {
 		},
 	}
 
-	gotIndex, gotData, ok := document.getTypeHierarchyIndexAndData(context.Background(), item, "test")
+	gotIndex, gotData, ok := document.getTypeHierarchyIndexAndData(t.Context(), item, "test")
 	if !ok {
 		t.Fatal("expected getTypeHierarchyIndexAndData to succeed")
 	}

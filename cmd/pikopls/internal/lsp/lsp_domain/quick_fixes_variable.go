@@ -74,7 +74,7 @@ func generateAddToPropsEdit(ctx context.Context, diagnostic protocol.Diagnostic,
 
 	modifiedCode, goScript, err := prepareAddPropModification(document.Content, fixData)
 	if err != nil {
-		l.Debug("generateAddToPropsEdit: failed to prepare modification", logger_domain.Error(err))
+		l.Debug(ctx, "generateAddToPropsEdit: failed to prepare modification", logger_domain.Error(err))
 		return nil
 	}
 

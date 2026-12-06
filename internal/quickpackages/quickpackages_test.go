@@ -30,12 +30,17 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
+	"github.com/cespare/xxhash/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/tools/go/packages"
+	"piko.sh/piko/wdk/clock"
 	"piko.sh/safedisk"
 )
 
@@ -99,8 +104,8 @@ func TestSelectParseInitial(t *testing.T) {
 	t.Run("nil callback returns default with comments", func(t *testing.T) {
 		t.Parallel()
 		parseFn := selectParseInitial(nil)
-		fset := token.NewFileSet()
-		file, err := parseFn(fset, "test.go", []byte("package foo\n// A comment.\nvar X int\n"))
+		fileSet := token.NewFileSet()
+		file, err := parseFn(fileSet, "test.go", []byte("package foo\n// A comment.\nvar X int\n"))
 		require.NoError(t, err)
 		require.NotNil(t, file)
 		assert.NotEmpty(t, file.Comments)
@@ -109,13 +114,13 @@ func TestSelectParseInitial(t *testing.T) {
 	t.Run("non-nil callback is returned as-is", func(t *testing.T) {
 		t.Parallel()
 		called := false
-		custom := func(fset *token.FileSet, filename string, src []byte) (*ast.File, error) {
+		custom := func(fileSet *token.FileSet, filename string, src []byte) (*ast.File, error) {
 			called = true
-			return parser.ParseFile(fset, filename, src, parser.AllErrors)
+			return parser.ParseFile(fileSet, filename, src, parser.AllErrors)
 		}
 		parseFn := selectParseInitial(custom)
-		fset := token.NewFileSet()
-		_, err := parseFn(fset, "test.go", []byte("package foo\n"))
+		fileSet := token.NewFileSet()
+		_, err := parseFn(fileSet, "test.go", []byte("package foo\n"))
 		require.NoError(t, err)
 		assert.True(t, called)
 	})
@@ -126,8 +131,8 @@ func TestParseDep(t *testing.T) {
 
 	t.Run("regular function body stripped", func(t *testing.T) {
 		t.Parallel()
-		fset := token.NewFileSet()
-		file, err := parseDep(fset, "test.go", []byte("package foo\nfunc Foo() { x := 1; _ = x }\n"))
+		fileSet := token.NewFileSet()
+		file, err := parseDep(fileSet, "test.go", []byte("package foo\nfunc Foo() { x := 1; _ = x }\n"))
 		require.NoError(t, err)
 		require.NotNil(t, file)
 		for _, decl := range file.Decls {
@@ -141,8 +146,8 @@ func TestParseDep(t *testing.T) {
 
 	t.Run("init body preserved", func(t *testing.T) {
 		t.Parallel()
-		fset := token.NewFileSet()
-		file, err := parseDep(fset, "test.go", []byte("package foo\nfunc init() { x := 1; _ = x }\n"))
+		fileSet := token.NewFileSet()
+		file, err := parseDep(fileSet, "test.go", []byte("package foo\nfunc init() { x := 1; _ = x }\n"))
 		require.NoError(t, err)
 		require.NotNil(t, file)
 		for _, decl := range file.Decls {
@@ -158,9 +163,9 @@ func TestParseDep(t *testing.T) {
 
 	t.Run("generic function body preserved", func(t *testing.T) {
 		t.Parallel()
-		fset := token.NewFileSet()
+		fileSet := token.NewFileSet()
 		src := "package foo\nfunc Map[T any](s []T) []T { return s }\n"
-		file, err := parseDep(fset, "test.go", []byte(src))
+		file, err := parseDep(fileSet, "test.go", []byte(src))
 		require.NoError(t, err)
 		require.NotNil(t, file)
 		for _, decl := range file.Decls {
@@ -176,8 +181,8 @@ func TestParseDep(t *testing.T) {
 
 	t.Run("parse error returns error and partial file", func(t *testing.T) {
 		t.Parallel()
-		fset := token.NewFileSet()
-		file, err := parseDep(fset, "test.go", []byte("package foo\nfunc {"))
+		fileSet := token.NewFileSet()
+		file, err := parseDep(fileSet, "test.go", []byte("package foo\nfunc {"))
 		assert.Error(t, err)
 		assert.NotNil(t, file)
 	})
@@ -214,7 +219,7 @@ func TestCreatePackages(t *testing.T) {
 
 	t.Run("single initial package", func(t *testing.T) {
 		t.Parallel()
-		fset := token.NewFileSet()
+		fileSet := token.NewFileSet()
 		listed := []goListPkg{
 			{
 				ImportPath: "test/foo",
@@ -224,38 +229,38 @@ func TestCreatePackages(t *testing.T) {
 				DepOnly:    false,
 			},
 		}
-		pkgMap, roots := createPackages(listed, fset, noopParse, noopParse)
+		packagesByPath, roots := createPackages(listed, fileSet, noopParse, noopParse)
 
-		require.Len(t, pkgMap, 1)
+		require.Len(t, packagesByPath, 1)
 		require.Len(t, roots, 1)
 
-		lp := pkgMap["test/foo"]
-		require.NotNil(t, lp)
-		assert.Equal(t, "test/foo", lp.PkgPath)
-		assert.Equal(t, "foo", lp.Name)
-		assert.True(t, lp.initial)
-		assert.Equal(t, []string{"/src/foo/foo.go"}, lp.goFiles)
+		loader := packagesByPath["test/foo"]
+		require.NotNil(t, loader)
+		assert.Equal(t, "test/foo", loader.PkgPath)
+		assert.Equal(t, "foo", loader.Name)
+		assert.True(t, loader.initial)
+		assert.Equal(t, []string{"/src/foo/foo.go"}, loader.goFiles)
 	})
 
 	t.Run("initial and dep-only", func(t *testing.T) {
 		t.Parallel()
-		fset := token.NewFileSet()
+		fileSet := token.NewFileSet()
 		listed := []goListPkg{
 			{ImportPath: "test/root", Name: "root", DepOnly: false},
 			{ImportPath: "test/dep", Name: "dep", DepOnly: true},
 		}
-		pkgMap, roots := createPackages(listed, fset, noopParse, noopParse)
+		packagesByPath, roots := createPackages(listed, fileSet, noopParse, noopParse)
 
-		assert.Len(t, pkgMap, 2)
+		assert.Len(t, packagesByPath, 2)
 		assert.Len(t, roots, 1)
 		assert.Equal(t, "test/root", roots[0].PkgPath)
-		assert.True(t, pkgMap["test/root"].initial)
-		assert.False(t, pkgMap["test/dep"].initial)
+		assert.True(t, packagesByPath["test/root"].initial)
+		assert.False(t, packagesByPath["test/dep"].initial)
 	})
 
 	t.Run("error propagated from go list", func(t *testing.T) {
 		t.Parallel()
-		fset := token.NewFileSet()
+		fileSet := token.NewFileSet()
 		listed := []goListPkg{
 			{
 				ImportPath: "test/broken",
@@ -263,12 +268,12 @@ func TestCreatePackages(t *testing.T) {
 				Error:      &goListError{Pos: "broken.go:1:1", Err: "something went wrong"},
 			},
 		}
-		pkgMap, _ := createPackages(listed, fset, noopParse, noopParse)
+		packagesByPath, _ := createPackages(listed, fileSet, noopParse, noopParse)
 
-		lp := pkgMap["test/broken"]
-		require.Len(t, lp.Errors, 1)
-		assert.Equal(t, packages.ListError, lp.Errors[0].Kind)
-		assert.Equal(t, "something went wrong", lp.Errors[0].Msg)
+		loader := packagesByPath["test/broken"]
+		require.Len(t, loader.Errors, 1)
+		assert.Equal(t, packages.ListError, loader.Errors[0].Kind)
+		assert.Equal(t, "something went wrong", loader.Errors[0].Msg)
 	})
 }
 
@@ -279,9 +284,9 @@ func TestWireImports(t *testing.T) {
 		t.Parallel()
 		pkgA := makeLoaderPkg("A", []string{"B"}, nil)
 		pkgB := makeLoaderPkg("B", nil, nil)
-		pkgMap := map[string]*loaderPkg{"A": pkgA, "B": pkgB}
+		packagesByPath := map[string]*loaderPkg{"A": pkgA, "B": pkgB}
 
-		wireImports(pkgMap)
+		wireImports(packagesByPath)
 
 		assert.Contains(t, pkgA.Imports, "B")
 		assert.Equal(t, pkgB.Package, pkgA.Imports["B"])
@@ -296,9 +301,9 @@ func TestWireImports(t *testing.T) {
 		pkgB := makeLoaderPkg("B", []string{"D"}, nil)
 		pkgC := makeLoaderPkg("C", []string{"D"}, nil)
 		pkgD := makeLoaderPkg("D", nil, nil)
-		pkgMap := map[string]*loaderPkg{"A": pkgA, "B": pkgB, "C": pkgC, "D": pkgD}
+		packagesByPath := map[string]*loaderPkg{"A": pkgA, "B": pkgB, "C": pkgC, "D": pkgD}
 
-		wireImports(pkgMap)
+		wireImports(packagesByPath)
 
 		assert.Equal(t, int32(2), pkgA.unfinishedDependencies.Load())
 		assert.Equal(t, int32(1), pkgB.unfinishedDependencies.Load())
@@ -310,9 +315,9 @@ func TestWireImports(t *testing.T) {
 	t.Run("missing dep skipped", func(t *testing.T) {
 		t.Parallel()
 		pkgA := makeLoaderPkg("A", []string{"missing"}, nil)
-		pkgMap := map[string]*loaderPkg{"A": pkgA}
+		packagesByPath := map[string]*loaderPkg{"A": pkgA}
 
-		wireImports(pkgMap)
+		wireImports(packagesByPath)
 
 		assert.NotContains(t, pkgA.Imports, "missing")
 		assert.Equal(t, int32(0), pkgA.unfinishedDependencies.Load())
@@ -324,9 +329,9 @@ func TestWireImports(t *testing.T) {
 			"golang.org/x/net": "vendor/golang.org/x/net",
 		})
 		pkgVendored := makeLoaderPkg("vendor/golang.org/x/net", nil, nil)
-		pkgMap := map[string]*loaderPkg{"A": pkgA, "vendor/golang.org/x/net": pkgVendored}
+		packagesByPath := map[string]*loaderPkg{"A": pkgA, "vendor/golang.org/x/net": pkgVendored}
 
-		wireImports(pkgMap)
+		wireImports(packagesByPath)
 
 		assert.Contains(t, pkgA.Imports, "golang.org/x/net")
 		assert.Equal(t, pkgVendored.Package, pkgA.Imports["golang.org/x/net"])
@@ -343,21 +348,21 @@ func TestBuildPackageGraph(t *testing.T) {
 
 	t.Run("two packages A imports B", func(t *testing.T) {
 		t.Parallel()
-		fset := token.NewFileSet()
+		fileSet := token.NewFileSet()
 		listed := []goListPkg{
 			{ImportPath: "A", Name: "a", Imports: []string{"B"}, DepOnly: false},
 			{ImportPath: "B", Name: "b", DepOnly: true},
 		}
 
-		pkgMap, roots, err := buildPackageGraph(listed, fset, noopParse, noopParse)
-		require.NoError(t, err)
+		packagesByPath, roots := createPackages(listed, fileSet, noopParse, noopParse)
+		wireImports(packagesByPath)
 
-		assert.Len(t, pkgMap, 2)
+		assert.Len(t, packagesByPath, 2)
 		assert.Len(t, roots, 1)
 		assert.Equal(t, "A", roots[0].PkgPath)
-		assert.Contains(t, pkgMap["A"].Imports, "B")
-		assert.Equal(t, int32(1), pkgMap["A"].unfinishedDependencies.Load())
-		assert.Equal(t, int32(0), pkgMap["B"].unfinishedDependencies.Load())
+		assert.Contains(t, packagesByPath["A"].Imports, "B")
+		assert.Equal(t, int32(1), packagesByPath["A"].unfinishedDependencies.Load())
+		assert.Equal(t, int32(0), packagesByPath["B"].unfinishedDependencies.Load())
 	})
 }
 
@@ -366,59 +371,65 @@ func TestParsePackageFiles(t *testing.T) {
 
 	t.Run("overlay takes priority over readFile", func(t *testing.T) {
 		t.Parallel()
-		fset := token.NewFileSet()
+		fileSet := token.NewFileSet()
 		st := &typeCheckState{
-			fset:    fset,
+			sources: newSourceRecorder(),
+			clock:   clock.RealClock(),
+			fileSet: fileSet,
 			overlay: map[string][]byte{"/src/a.go": []byte("package a\n")},
 			readFile: func(name string) ([]byte, error) {
 				t.Fatal("readFile should not be called for overlay file")
 				return nil, nil
 			},
 		}
-		lp := &loaderPkg{
+		loader := &loaderPkg{
 			Package: &packages.Package{},
 			goFiles: []string{"/src/a.go"},
-			parseFile: func(fset *token.FileSet, filename string, src []byte) (*ast.File, error) {
-				return parser.ParseFile(fset, filename, src, parser.AllErrors)
+			parseFile: func(fileSet *token.FileSet, filename string, src []byte) (*ast.File, error) {
+				return parser.ParseFile(fileSet, filename, src, parser.AllErrors)
 			},
 		}
 
-		result := st.parsePackageFiles(context.Background(), lp)
+		result := st.parsePackageFiles(context.Background(), loader)
 		assert.Len(t, result, 1)
-		assert.Empty(t, lp.Errors)
+		assert.Empty(t, loader.Errors)
 	})
 
 	t.Run("readFile error records parse error", func(t *testing.T) {
 		t.Parallel()
-		fset := token.NewFileSet()
+		fileSet := token.NewFileSet()
 		st := &typeCheckState{
-			fset:    fset,
+			sources: newSourceRecorder(),
+			clock:   clock.RealClock(),
+			fileSet: fileSet,
 			overlay: nil,
 			readFile: func(name string) ([]byte, error) {
 				return nil, errors.New("disk failure")
 			},
 		}
-		lp := &loaderPkg{
+		loader := &loaderPkg{
 			Package: &packages.Package{},
 			goFiles: []string{"/src/missing.go"},
 		}
 
-		result := st.parsePackageFiles(context.Background(), lp)
+		result := st.parsePackageFiles(context.Background(), loader)
 		assert.Empty(t, result)
-		require.Len(t, lp.Errors, 1)
-		assert.Equal(t, packages.ParseError, lp.Errors[0].Kind)
-		assert.Contains(t, lp.Errors[0].Msg, "disk failure")
+		require.Len(t, loader.Errors, 1)
+		assert.Equal(t, packages.ParseError, loader.Errors[0].Kind)
+		assert.Contains(t, loader.Errors[0].Msg, "disk failure")
 	})
 
 	t.Run("parse error with nil file skips file", func(t *testing.T) {
 		t.Parallel()
-		fset := token.NewFileSet()
+		fileSet := token.NewFileSet()
 		st := &typeCheckState{
-			fset:     fset,
+			sources:  newSourceRecorder(),
+			clock:    clock.RealClock(),
+			fileSet:  fileSet,
 			overlay:  map[string][]byte{"/src/bad.go": []byte("not valid go")},
 			readFile: os.ReadFile,
 		}
-		lp := &loaderPkg{
+		loader := &loaderPkg{
 			Package: &packages.Package{},
 			goFiles: []string{"/src/bad.go"},
 			parseFile: func(_ *token.FileSet, _ string, _ []byte) (*ast.File, error) {
@@ -426,21 +437,23 @@ func TestParsePackageFiles(t *testing.T) {
 			},
 		}
 
-		result := st.parsePackageFiles(context.Background(), lp)
+		result := st.parsePackageFiles(context.Background(), loader)
 		assert.Empty(t, result)
-		require.Len(t, lp.Errors, 1)
+		require.Len(t, loader.Errors, 1)
 	})
 
 	t.Run("parse error with non-nil file includes file", func(t *testing.T) {
 		t.Parallel()
-		fset := token.NewFileSet()
+		fileSet := token.NewFileSet()
 		partialFile := &ast.File{Name: ast.NewIdent("foo")}
 		st := &typeCheckState{
-			fset:     fset,
+			sources:  newSourceRecorder(),
+			clock:    clock.RealClock(),
+			fileSet:  fileSet,
 			overlay:  map[string][]byte{"/src/partial.go": []byte("package foo\nfunc {")},
 			readFile: os.ReadFile,
 		}
-		lp := &loaderPkg{
+		loader := &loaderPkg{
 			Package: &packages.Package{},
 			goFiles: []string{"/src/partial.go"},
 			parseFile: func(_ *token.FileSet, _ string, _ []byte) (*ast.File, error) {
@@ -448,24 +461,26 @@ func TestParsePackageFiles(t *testing.T) {
 			},
 		}
 
-		result := st.parsePackageFiles(context.Background(), lp)
+		result := st.parsePackageFiles(context.Background(), loader)
 		assert.Len(t, result, 1)
 		assert.Equal(t, partialFile, result[0])
-		require.Len(t, lp.Errors, 1)
+		require.Len(t, loader.Errors, 1)
 	})
 
 	t.Run("cancelled context returns early", func(t *testing.T) {
 		t.Parallel()
-		fset := token.NewFileSet()
+		fileSet := token.NewFileSet()
 		st := &typeCheckState{
-			fset:    fset,
+			sources: newSourceRecorder(),
+			clock:   clock.RealClock(),
+			fileSet: fileSet,
 			overlay: nil,
 			readFile: func(name string) ([]byte, error) {
 				t.Fatal("readFile should not be called with cancelled context")
 				return nil, nil
 			},
 		}
-		lp := &loaderPkg{
+		loader := &loaderPkg{
 			Package: &packages.Package{},
 			goFiles: []string{"/src/a.go", "/src/b.go"},
 		}
@@ -473,7 +488,7 @@ func TestParsePackageFiles(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 
-		result := st.parsePackageFiles(ctx, lp)
+		result := st.parsePackageFiles(ctx, loader)
 		assert.Empty(t, result)
 	})
 }
@@ -483,22 +498,22 @@ func TestLoadFromExportData(t *testing.T) {
 
 	t.Run("openFile error returns false", func(t *testing.T) {
 		t.Parallel()
-		fset := token.NewFileSet()
+		fileSet := token.NewFileSet()
 		st := &typeCheckState{
-			fset:          fset,
+			fileSet:       fileSet,
 			exportImports: make(map[string]*types.Package),
 			openFile: func(name string) (io.ReadCloser, error) {
 				return nil, errors.New("file not found")
 			},
 		}
-		lp := &loaderPkg{
+		loader := &loaderPkg{
 			Package:    &packages.Package{PkgPath: "test/pkg"},
 			exportFile: "/cache/test/pkg.a",
 		}
 
-		result := st.loadFromExportData(context.Background(), lp)
+		result := st.loadFromExportData(context.Background(), loader)
 		assert.False(t, result)
-		assert.Nil(t, lp.Types)
+		assert.Nil(t, loader.Types)
 	})
 
 	t.Run("cancelled context returns false", func(t *testing.T) {
@@ -509,7 +524,7 @@ func TestLoadFromExportData(t *testing.T) {
 				return nil, nil
 			},
 		}
-		lp := &loaderPkg{
+		loader := &loaderPkg{
 			Package:    &packages.Package{PkgPath: "test/pkg"},
 			exportFile: "/cache/test/pkg.a",
 		}
@@ -517,26 +532,26 @@ func TestLoadFromExportData(t *testing.T) {
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 
-		result := st.loadFromExportData(ctx, lp)
+		result := st.loadFromExportData(ctx, loader)
 		assert.False(t, result)
 	})
 
 	t.Run("invalid export data returns false", func(t *testing.T) {
 		t.Parallel()
-		fset := token.NewFileSet()
+		fileSet := token.NewFileSet()
 		st := &typeCheckState{
-			fset:          fset,
+			fileSet:       fileSet,
 			exportImports: make(map[string]*types.Package),
 			openFile: func(name string) (io.ReadCloser, error) {
 				return io.NopCloser(strings.NewReader("not valid export data")), nil
 			},
 		}
-		lp := &loaderPkg{
+		loader := &loaderPkg{
 			Package:    &packages.Package{PkgPath: "test/pkg"},
 			exportFile: "/cache/test/pkg.a",
 		}
 
-		result := st.loadFromExportData(context.Background(), lp)
+		result := st.loadFromExportData(context.Background(), loader)
 		assert.False(t, result)
 	})
 }
@@ -546,12 +561,12 @@ func TestTypeCheckPackage(t *testing.T) {
 
 	t.Run("initial package gets TypesInfo", func(t *testing.T) {
 		t.Parallel()
-		fset := token.NewFileSet()
+		fileSet := token.NewFileSet()
 		src := "package foo\nvar X int = 1\n"
-		file, err := parser.ParseFile(fset, "foo.go", src, parser.AllErrors)
+		file, err := parser.ParseFile(fileSet, "foo.go", src, parser.AllErrors)
 		require.NoError(t, err)
 
-		lp := &loaderPkg{
+		loader := &loaderPkg{
 			Package: &packages.Package{
 				PkgPath: "test/foo",
 				Name:    "foo",
@@ -560,29 +575,29 @@ func TestTypeCheckPackage(t *testing.T) {
 			},
 			initial: true,
 		}
-		lp.Types = types.NewPackage("test/foo", "foo")
+		loader.Types = types.NewPackage("test/foo", "foo")
 
 		st := &typeCheckState{
-			fset:     fset,
-			sizes:    types.SizesFor("gc", runtime.GOARCH),
-			cpuLimit: make(chan struct{}, 1),
+			fileSet:     fileSet,
+			sizes:       types.SizesFor("gc", runtime.GOARCH),
+			acquireSlot: newLocalSlotAcquirer(1),
 		}
 
-		st.typeCheckPackage(context.Background(), lp)
+		st.typeCheckPackage(context.Background(), loader)
 
-		assert.NotNil(t, lp.TypesInfo)
-		assert.NotEmpty(t, lp.TypesInfo.Defs)
-		assert.Equal(t, st.sizes, lp.TypesSizes)
+		assert.NotNil(t, loader.TypesInfo)
+		assert.NotEmpty(t, loader.TypesInfo.Defs)
+		assert.Equal(t, st.sizes, loader.TypesSizes)
 	})
 
 	t.Run("dep package gets nil TypesInfo", func(t *testing.T) {
 		t.Parallel()
-		fset := token.NewFileSet()
+		fileSet := token.NewFileSet()
 		src := "package bar\nvar Y string\n"
-		file, err := parser.ParseFile(fset, "bar.go", src, parser.AllErrors)
+		file, err := parser.ParseFile(fileSet, "bar.go", src, parser.AllErrors)
 		require.NoError(t, err)
 
-		lp := &loaderPkg{
+		loader := &loaderPkg{
 			Package: &packages.Package{
 				PkgPath: "test/bar",
 				Name:    "bar",
@@ -591,31 +606,31 @@ func TestTypeCheckPackage(t *testing.T) {
 			},
 			initial: false,
 		}
-		lp.Types = types.NewPackage("test/bar", "bar")
+		loader.Types = types.NewPackage("test/bar", "bar")
 
 		st := &typeCheckState{
-			fset:     fset,
-			sizes:    types.SizesFor("gc", runtime.GOARCH),
-			cpuLimit: make(chan struct{}, 1),
+			fileSet:     fileSet,
+			sizes:       types.SizesFor("gc", runtime.GOARCH),
+			acquireSlot: newLocalSlotAcquirer(1),
 		}
 
-		st.typeCheckPackage(context.Background(), lp)
+		st.typeCheckPackage(context.Background(), loader)
 
-		assert.Nil(t, lp.TypesInfo)
-		assert.True(t, lp.Types.Complete())
+		assert.Nil(t, loader.TypesInfo)
+		assert.True(t, loader.Types.Complete())
 	})
 
 	t.Run("import resolution across packages", func(t *testing.T) {
 		t.Parallel()
-		fset := token.NewFileSet()
+		fileSet := token.NewFileSet()
 
-		depFile, err := parser.ParseFile(fset, "dep.go", "package dep\nvar Value int = 42\n", parser.AllErrors)
+		depFile, err := parser.ParseFile(fileSet, "dep.go", "package dep\nvar Value int = 42\n", parser.AllErrors)
 		require.NoError(t, err)
 		depTypes := types.NewPackage("test/dep", "dep")
 		depSt := &typeCheckState{
-			fset:     fset,
-			sizes:    types.SizesFor("gc", runtime.GOARCH),
-			cpuLimit: make(chan struct{}, 1),
+			fileSet:     fileSet,
+			sizes:       types.SizesFor("gc", runtime.GOARCH),
+			acquireSlot: newLocalSlotAcquirer(1),
 		}
 		depLP := &loaderPkg{
 			Package: &packages.Package{
@@ -630,7 +645,7 @@ func TestTypeCheckPackage(t *testing.T) {
 		depSt.typeCheckPackage(context.Background(), depLP)
 		require.True(t, depTypes.Complete())
 
-		mainFile, err := parser.ParseFile(fset, "main.go", "package main\nimport \"test/dep\"\nvar _ = dep.Value\n", parser.AllErrors)
+		mainFile, err := parser.ParseFile(fileSet, "main.go", "package main\nimport \"test/dep\"\nvar _ = dep.Value\n", parser.AllErrors)
 		require.NoError(t, err)
 		mainLP := &loaderPkg{
 			Package: &packages.Package{
@@ -646,9 +661,9 @@ func TestTypeCheckPackage(t *testing.T) {
 		mainLP.Types = types.NewPackage("test/main", "main")
 
 		mainSt := &typeCheckState{
-			fset:     fset,
-			sizes:    types.SizesFor("gc", runtime.GOARCH),
-			cpuLimit: make(chan struct{}, 1),
+			fileSet:     fileSet,
+			sizes:       types.SizesFor("gc", runtime.GOARCH),
+			acquireSlot: newLocalSlotAcquirer(1),
 		}
 		mainSt.typeCheckPackage(context.Background(), mainLP)
 
@@ -658,8 +673,8 @@ func TestTypeCheckPackage(t *testing.T) {
 
 	t.Run("cancelled context skips type-checking", func(t *testing.T) {
 		t.Parallel()
-		fset := token.NewFileSet()
-		lp := &loaderPkg{
+		fileSet := token.NewFileSet()
+		loader := &loaderPkg{
 			Package: &packages.Package{
 				PkgPath: "test/foo",
 				Name:    "foo",
@@ -667,19 +682,19 @@ func TestTypeCheckPackage(t *testing.T) {
 			},
 			initial: true,
 		}
-		lp.Types = types.NewPackage("test/foo", "foo")
+		loader.Types = types.NewPackage("test/foo", "foo")
 
 		st := &typeCheckState{
-			fset:     fset,
-			sizes:    types.SizesFor("gc", runtime.GOARCH),
-			cpuLimit: make(chan struct{}, 1),
+			fileSet:     fileSet,
+			sizes:       types.SizesFor("gc", runtime.GOARCH),
+			acquireSlot: newLocalSlotAcquirer(1),
 		}
 
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 
-		st.typeCheckPackage(ctx, lp)
-		assert.Nil(t, lp.TypesInfo)
+		st.typeCheckPackage(ctx, loader)
+		assert.Nil(t, loader.TypesInfo)
 	})
 }
 
@@ -797,7 +812,7 @@ func TestWriteOverlayToDisk(t *testing.T) {
 func TestParseAndTypeCheck_Cancellation(t *testing.T) {
 	t.Parallel()
 
-	fset := token.NewFileSet()
+	fileSet := token.NewFileSet()
 	noopParse := func(_ *token.FileSet, _ string, _ []byte) (*ast.File, error) {
 		return nil, nil
 	}
@@ -805,15 +820,14 @@ func TestParseAndTypeCheck_Cancellation(t *testing.T) {
 	listed := []goListPkg{
 		{ImportPath: "test/a", Name: "a", DepOnly: false, GoFiles: []string{"a.go"}, Dir: "/src/a"},
 	}
-	pkgMap, _ := createPackages(listed, fset, noopParse, noopParse)
+	packagesByPath, _ := createPackages(listed, fileSet, noopParse, noopParse)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	err := parseAndTypeCheck(ctx, pkgMap, fset, types.SizesFor("gc", runtime.GOARCH), nil)
-	require.NoError(t, err)
+	newTypeCheckState(fileSet, types.SizesFor("gc", runtime.GOARCH), nil, newLocalSlotAcquirer(1), false).run(ctx, packagesByPath)
 
-	assert.Nil(t, pkgMap["test/a"].Types)
+	assert.Nil(t, packagesByPath["test/a"].Types)
 }
 
 func TestLoad_SimplePackage(t *testing.T) {
@@ -822,11 +836,9 @@ func TestLoad_SimplePackage(t *testing.T) {
 	}
 	t.Parallel()
 
-	cfg := &packages.Config{
-		Context: context.Background(),
-	}
+	cfg := &packages.Config{}
 
-	pkgs, err := Load(cfg, "errors")
+	pkgs, _, err := LoadWithStats(t.Context(), cfg, LoadOptions{}, "errors")
 	require.NoError(t, err)
 	require.Len(t, pkgs, 1)
 
@@ -837,112 +849,6 @@ func TestLoad_SimplePackage(t *testing.T) {
 	assert.NotNil(t, pkg.TypesInfo)
 	assert.NotEmpty(t, pkg.Syntax)
 	assert.Empty(t, pkg.Errors)
-}
-
-func TestGoListErrorKind(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		name     string
-		listed   goListPkg
-		expected packages.ErrorKind
-	}{
-		{
-			name: "compile failure of the package itself is a type error",
-			listed: goListPkg{
-				ImportPath: "example.com/broken",
-				Error: &goListError{
-					Pos: "",
-					Err: "# example.com/broken\nbroken.go:3:13: cannot use \"x\" (untyped string constant) as int value\n",
-				},
-			},
-			expected: packages.TypeError,
-		},
-		{
-			name: "missing import with a position stays a list error",
-			listed: goListPkg{
-				ImportPath: "example.com/app",
-				Error: &goListError{
-					Pos: "app.go:3:8",
-					Err: "no required module provides package example.com/missing",
-				},
-			},
-			expected: packages.ListError,
-		},
-		{
-			name: "compile failure with a continuation line is a type error",
-			listed: goListPkg{
-				ImportPath: "example.com/broken",
-				Error: &goListError{
-					Pos: "",
-					Err: "# example.com/broken\n./broken.go:5:9: not enough arguments in call to f\n\thave ()\n\twant (int)\n",
-				},
-			},
-			expected: packages.TypeError,
-		},
-		{
-			name: "missing C compiler stays a list error",
-			listed: goListPkg{
-				ImportPath: "runtime/cgo",
-				Error: &goListError{
-					Pos: "",
-					Err: "# runtime/cgo\ncgo: C compiler \"/nonexistent/gcc\" not found: exec: \"/nonexistent/gcc\": stat /nonexistent/gcc: no such file or directory\n",
-				},
-			},
-			expected: packages.ListError,
-		},
-		{
-			name: "missing C header stays a list error",
-			listed: goListPkg{
-				ImportPath: "example.com/probe/cgodep",
-				Error: &goListError{
-					Pos: "",
-					Err: "# example.com/probe/cgodep\ncgodep/c.go:4:10: fatal error: nonexistent_header_xyz.h: No such file or directory\n    4 | #include \"nonexistent_header_xyz.h\"\n",
-				},
-			},
-			expected: packages.ListError,
-		},
-		{
-			name: "pkg-config failure stays a list error",
-			listed: goListPkg{
-				ImportPath: "example.com/vips",
-				Error: &goListError{
-					Pos: "",
-					Err: "# example.com/vips\n# [pkg-config --cflags  -- vips]\nPackage vips was not found in the pkg-config search path.\n",
-				},
-			},
-			expected: packages.ListError,
-		},
-		{
-			name: "header with no diagnostics stays a list error",
-			listed: goListPkg{
-				ImportPath: "example.com/empty",
-				Error: &goListError{
-					Pos: "",
-					Err: "# example.com/empty\n",
-				},
-			},
-			expected: packages.ListError,
-		},
-		{
-			name: "compiler output for a different package stays a list error",
-			listed: goListPkg{
-				ImportPath: "example.com/app",
-				Error: &goListError{
-					Pos: "",
-					Err: "# example.com/other\nother.go:1:1: expected 'package', found 'EOF'\n",
-				},
-			},
-			expected: packages.ListError,
-		},
-	}
-
-	for _, testCase := range testCases {
-		t.Run(testCase.name, func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, testCase.expected, goListErrorKind(&testCase.listed))
-		})
-	}
 }
 
 func TestLoad_CompileFailureIsTypeError(t *testing.T) {
@@ -957,12 +863,11 @@ func TestLoad_CompileFailureIsTypeError(t *testing.T) {
 	require.NoError(t, os.WriteFile(filepath.Join(moduleDirectory, "broken", "broken.go"), []byte("package broken\n\nvar Value int = \"not an int\"\n"), 0o600))
 
 	cfg := &packages.Config{
-		Context: context.Background(),
-		Dir:     moduleDirectory,
-		Env:     append(os.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod"),
+		Dir: moduleDirectory,
+		Env: append(os.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod"),
 	}
 
-	pkgs, err := Load(cfg, "./broken")
+	pkgs, _, err := LoadWithStats(t.Context(), cfg, LoadOptions{}, "./broken")
 	require.NoError(t, err)
 	require.Len(t, pkgs, 1)
 	require.NotEmpty(t, pkgs[0].Errors)
@@ -971,4 +876,186 @@ func TestLoad_CompileFailureIsTypeError(t *testing.T) {
 		assert.NotEqual(t, packages.ListError, packageError.Kind,
 			"a type error must not surface as a list error, or best-effort introspection aborts: %s", packageError.Msg)
 	}
+}
+
+func TestLoad_RecordDefinitionsOnlyKeepsDefinitionsAndTypes(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipping integration test in short mode")
+	}
+	t.Parallel()
+
+	moduleDirectory := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(moduleDirectory, "go.mod"), []byte("module example.com/defs\n\ngo 1.27.0\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(moduleDirectory, "defs.go"), []byte(`package defs
+
+import "strings"
+
+type Card struct{ Title string }
+
+func (c Card) Upper() string {
+	value := strings.ToUpper(c.Title)
+	return value
+}
+
+const Limit = 3
+`), 0o600))
+	load := func(options LoadOptions) *packages.Package {
+		cfg := &packages.Config{
+			Dir: moduleDirectory,
+			Env: append(os.Environ(), "GOWORK=off", "GOFLAGS=-mod=mod"),
+		}
+		pkgs, _, err := LoadWithStats(t.Context(), cfg, options, ".")
+		require.NoError(t, err)
+		require.Len(t, pkgs, 1)
+		require.Empty(t, pkgs[0].Errors)
+		return pkgs[0]
+	}
+	definitionNames := func(pkg *packages.Package) []string {
+		var names []string
+		for identifier, object := range pkg.TypesInfo.Defs {
+			if object != nil {
+				names = append(names, identifier.Name+" "+object.Type().String())
+			}
+		}
+		slices.Sort(names)
+		return names
+	}
+
+	full := load(LoadOptions{AcquireTypeCheckSlot: nil, RecordDefinitionsOnly: false})
+	trimmed := load(LoadOptions{AcquireTypeCheckSlot: nil, RecordDefinitionsOnly: true})
+
+	assert.Equal(t, definitionNames(full), definitionNames(trimmed))
+	assert.Equal(t, full.Types.Scope().Names(), trimmed.Types.Scope().Names())
+	assert.NotEmpty(t, full.TypesInfo.Uses)
+	assert.Nil(t, trimmed.TypesInfo.Uses)
+	assert.Nil(t, trimmed.TypesInfo.Types)
+	assert.Nil(t, trimmed.TypesInfo.Selections)
+}
+
+func TestTypeCheckStateGuardReleasesTheSlotWhenTheCheckerPanics(t *testing.T) {
+	t.Parallel()
+
+	var released atomic.Int64
+	st := newTypeCheckState(token.NewFileSet(), types.SizesFor("gc", runtime.GOARCH), nil, func(context.Context) (func(), error) {
+		return func() { released.Add(1) }, nil
+	}, false)
+	loader := &loaderPkg{
+		Package: &packages.Package{PkgPath: "test/foo", Name: "foo", Syntax: []*ast.File{nil}, Imports: map[string]*packages.Package{}},
+		initial: true,
+	}
+	loader.Types = types.NewPackage("test/foo", "foo")
+
+	st.guard(t.Context(), loader, func() { st.typeCheckPackage(t.Context(), loader) })
+
+	assert.Equal(t, int64(1), released.Load())
+	assert.True(t, st.panicked.Load())
+	require.Len(t, loader.Errors, 1)
+	assert.Equal(t, packages.UnknownError, loader.Errors[0].Kind)
+}
+
+func TestGraphFromListingTurnsAPanickingLoadIntoAPackageError(t *testing.T) {
+	t.Parallel()
+
+	directory := filepath.Join(t.TempDir(), "a")
+	require.NoError(t, os.MkdirAll(directory, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(directory, "a.go"), []byte("package a\n"), 0o600))
+	listed := []goListPkg{{ImportPath: "example.com/m/a", Name: "a", Dir: directory, GoFiles: []string{"a.go"}}}
+	config := &packages.Config{ParseFile: func(*token.FileSet, string, []byte) (*ast.File, error) {
+		panic("parser fault")
+	}}
+
+	graph, err := graphFromListing(t.Context(), listed, config, LoadOptions{}, false, nil)
+	require.NoError(t, err)
+
+	require.Len(t, graph.roots, 1)
+	require.NotEmpty(t, graph.roots[0].Errors)
+	assert.Equal(t, packages.UnknownError, graph.roots[0].Errors[0].Kind)
+	assert.NotNil(t, graph.roots[0].Types)
+}
+
+func TestReadSourceRecordsTheBytesHandedToTheParser(t *testing.T) {
+	t.Parallel()
+
+	path := filepath.Join(t.TempDir(), "a.go")
+	require.NoError(t, os.WriteFile(path, []byte("package a\n"), 0o600))
+	st := newTypeCheckState(token.NewFileSet(), nil, map[string][]byte{"virtual.go": []byte("package v\n")}, nil, false)
+	st.statFile = os.Stat
+
+	fromDisk, err := st.readSource(path)
+	require.NoError(t, err)
+	fromOverlay, err := st.readSource("virtual.go")
+	require.NoError(t, err)
+	_, err = st.readSource(filepath.Join(t.TempDir(), "missing.go"))
+	require.Error(t, err)
+
+	hashes := st.stats().SourceHashes
+	assert.Equal(t, map[string]uint64{path: xxhash.Sum64(fromDisk), "virtual.go": xxhash.Sum64(fromOverlay)}, hashes)
+}
+
+func TestRunGoListFailsWhenTheOutputExceedsTheLimit(t *testing.T) {
+	if testing.Short() {
+		t.Skip("runs the go command")
+	}
+	t.Parallel()
+
+	limits := LoadOptions{}.WithLimits(WithMaxGoListOutputBytes(16)).resolvedLimits()
+	_, err := runGoList(t.Context(), &packages.Config{}, "", []string{"errors"}, limits)
+
+	require.ErrorIs(t, err, errGoListOutputTooLarge)
+}
+
+func TestRunGoListStopsAtTheTimeout(t *testing.T) {
+	t.Parallel()
+
+	limits := LoadOptions{}.WithLimits(WithGoListTimeout(time.Nanosecond)).resolvedLimits()
+	_, err := runGoList(t.Context(), &packages.Config{}, "", []string{"errors"}, limits)
+
+	require.ErrorIs(t, err, errGoListTimedOut)
+}
+
+func TestGraphFromListingFailsWhenTheContextEnds(t *testing.T) {
+	t.Parallel()
+
+	directory := filepath.Join(t.TempDir(), "a")
+	require.NoError(t, os.MkdirAll(directory, 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(directory, "a.go"), []byte("package a\n"), 0o600))
+	listed := []goListPkg{{ImportPath: "example.com/m/a", Name: "a", Dir: directory, GoFiles: []string{"a.go"}}}
+	stopped := errors.New("stopped by the caller")
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cancel(stopped)
+
+	graph, err := graphFromListing(ctx, listed, &packages.Config{}, LoadOptions{}, false, nil)
+
+	require.ErrorIs(t, err, stopped)
+	assert.Nil(t, graph)
+}
+
+func TestGraphFromListingLoadsADependencyChainWithOneWorker(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	sources := map[string]string{
+		"a": "package a\n\nimport \"example.com/m/b\"\n\nconst A = b.B\n",
+		"b": "package b\n\nimport \"example.com/m/c\"\n\nconst B = c.C\n",
+		"c": "package c\n\nconst C = 1\n",
+	}
+	imports := map[string][]string{"a": {"example.com/m/b"}, "b": {"example.com/m/c"}}
+	var listed []goListPkg
+	for _, name := range []string{"a", "b", "c"} {
+		directory := filepath.Join(root, name)
+		require.NoError(t, os.MkdirAll(directory, 0o750))
+		require.NoError(t, os.WriteFile(filepath.Join(directory, name+".go"), []byte(sources[name]), 0o600))
+		listed = append(listed, goListPkg{ImportPath: "example.com/m/" + name, Name: name, Dir: directory, GoFiles: []string{name + ".go"}, Imports: imports[name]})
+	}
+
+	graph, err := graphFromListing(t.Context(), listed, &packages.Config{}, LoadOptions{}.WithLimits(WithLoadWorkers(1)), false, nil)
+
+	require.NoError(t, err)
+	require.Len(t, graph.roots, 3)
+	for _, loaded := range graph.roots {
+		assert.Empty(t, loaded.Errors, loaded.PkgPath)
+		require.NotNil(t, loaded.Types, loaded.PkgPath)
+		assert.True(t, loaded.Types.Complete(), loaded.PkgPath)
+	}
+	assert.Equal(t, 3, graph.stats.PackagesTypeChecked)
 }

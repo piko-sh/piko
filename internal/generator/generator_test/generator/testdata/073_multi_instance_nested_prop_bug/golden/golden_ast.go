@@ -360,8 +360,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																	Column: 31,
 																},
 																DeclarationLocation: ast_domain.Location{
-																	Line:   38,
-																	Column: 2,
+																	Line:   37,
+																	Column: 5,
 																},
 															},
 															PropDataSource: &ast_domain.PropDataSource{
@@ -396,8 +396,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																Column: 31,
 															},
 															DeclarationLocation: ast_domain.Location{
-																Line:   38,
-																Column: 2,
+																Line:   37,
+																Column: 5,
 															},
 														},
 														PropDataSource: &ast_domain.PropDataSource{
@@ -426,8 +426,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 															Column: 31,
 														},
 														DeclarationLocation: ast_domain.Location{
-															Line:   38,
-															Column: 2,
+															Line:   37,
+															Column: 5,
 														},
 													},
 													PropDataSource: &ast_domain.PropDataSource{
@@ -516,8 +516,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																	Column: 37,
 																},
 																DeclarationLocation: ast_domain.Location{
-																	Line:   38,
-																	Column: 2,
+																	Line:   37,
+																	Column: 5,
 																},
 															},
 															PropDataSource: &ast_domain.PropDataSource{
@@ -533,8 +533,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																		Column: 37,
 																	},
 																	DeclarationLocation: ast_domain.Location{
-																		Line:   38,
-																		Column: 2,
+																		Line:   37,
+																		Column: 5,
 																	},
 																},
 																BaseCodeGenVarName: new("props_card_label_first_card_c872cad8"),
@@ -564,8 +564,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																Column: 37,
 															},
 															DeclarationLocation: ast_domain.Location{
-																Line:   38,
-																Column: 2,
+																Line:   37,
+																Column: 5,
 															},
 														},
 														PropDataSource: &ast_domain.PropDataSource{
@@ -581,8 +581,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																	Column: 37,
 																},
 																DeclarationLocation: ast_domain.Location{
-																	Line:   38,
-																	Column: 2,
+																	Line:   37,
+																	Column: 5,
 																},
 															},
 															BaseCodeGenVarName: new("props_card_label_first_card_c872cad8"),
@@ -611,8 +611,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 															Column: 37,
 														},
 														DeclarationLocation: ast_domain.Location{
-															Line:   38,
-															Column: 2,
+															Line:   37,
+															Column: 5,
 														},
 													},
 													PropDataSource: &ast_domain.PropDataSource{
@@ -628,8 +628,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																Column: 37,
 															},
 															DeclarationLocation: ast_domain.Location{
-																Line:   38,
-																Column: 2,
+																Line:   37,
+																Column: 5,
 															},
 														},
 														BaseCodeGenVarName: new("props_card_label_first_card_c872cad8"),
@@ -728,8 +728,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 															Column: 37,
 														},
 														DeclarationLocation: ast_domain.Location{
-															Line:   38,
-															Column: 2,
+															Line:   37,
+															Column: 5,
 														},
 													},
 													BaseCodeGenVarName:  new("props_card_label_first_card_c872cad8"),
@@ -757,8 +757,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 														Column: 37,
 													},
 													DeclarationLocation: ast_domain.Location{
-														Line:   38,
-														Column: 2,
+														Line:   37,
+														Column: 5,
 													},
 												},
 												BaseCodeGenVarName:  new("props_card_label_first_card_c872cad8"),
@@ -788,8 +788,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 													Column: 37,
 												},
 												DeclarationLocation: ast_domain.Location{
-													Line:   38,
-													Column: 2,
+													Line:   37,
+													Column: 5,
 												},
 											},
 											BaseCodeGenVarName:  new("props_card_label_first_card_c872cad8"),
@@ -882,8 +882,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																	Column: 26,
 																},
 																DeclarationLocation: ast_domain.Location{
-																	Line:   30,
-																	Column: 2,
+																	Line:   31,
+																	Column: 5,
 																},
 															},
 															PropDataSource: &ast_domain.PropDataSource{
@@ -918,8 +918,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																Column: 26,
 															},
 															DeclarationLocation: ast_domain.Location{
-																Line:   30,
-																Column: 2,
+																Line:   31,
+																Column: 5,
 															},
 														},
 														PropDataSource: &ast_domain.PropDataSource{
@@ -948,8 +948,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 															Column: 26,
 														},
 														DeclarationLocation: ast_domain.Location{
-															Line:   30,
-															Column: 2,
+															Line:   31,
+															Column: 5,
 														},
 													},
 													PropDataSource: &ast_domain.PropDataSource{
@@ -1208,8 +1208,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																	Column: 31,
 																},
 																DeclarationLocation: ast_domain.Location{
-																	Line:   38,
-																	Column: 2,
+																	Line:   37,
+																	Column: 5,
 																},
 															},
 															PropDataSource: &ast_domain.PropDataSource{
@@ -1244,8 +1244,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																Column: 31,
 															},
 															DeclarationLocation: ast_domain.Location{
-																Line:   38,
-																Column: 2,
+																Line:   37,
+																Column: 5,
 															},
 														},
 														PropDataSource: &ast_domain.PropDataSource{
@@ -1274,8 +1274,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 															Column: 31,
 														},
 														DeclarationLocation: ast_domain.Location{
-															Line:   38,
-															Column: 2,
+															Line:   37,
+															Column: 5,
 														},
 													},
 													PropDataSource: &ast_domain.PropDataSource{
@@ -1364,8 +1364,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																	Column: 37,
 																},
 																DeclarationLocation: ast_domain.Location{
-																	Line:   38,
-																	Column: 2,
+																	Line:   37,
+																	Column: 5,
 																},
 															},
 															PropDataSource: &ast_domain.PropDataSource{
@@ -1381,8 +1381,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																		Column: 37,
 																	},
 																	DeclarationLocation: ast_domain.Location{
-																		Line:   38,
-																		Column: 2,
+																		Line:   37,
+																		Column: 5,
 																	},
 																},
 																BaseCodeGenVarName: new("props_card_label_second_card_e0600ecf"),
@@ -1412,8 +1412,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																Column: 37,
 															},
 															DeclarationLocation: ast_domain.Location{
-																Line:   38,
-																Column: 2,
+																Line:   37,
+																Column: 5,
 															},
 														},
 														PropDataSource: &ast_domain.PropDataSource{
@@ -1429,8 +1429,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																	Column: 37,
 																},
 																DeclarationLocation: ast_domain.Location{
-																	Line:   38,
-																	Column: 2,
+																	Line:   37,
+																	Column: 5,
 																},
 															},
 															BaseCodeGenVarName: new("props_card_label_second_card_e0600ecf"),
@@ -1459,8 +1459,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 															Column: 37,
 														},
 														DeclarationLocation: ast_domain.Location{
-															Line:   38,
-															Column: 2,
+															Line:   37,
+															Column: 5,
 														},
 													},
 													PropDataSource: &ast_domain.PropDataSource{
@@ -1476,8 +1476,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																Column: 37,
 															},
 															DeclarationLocation: ast_domain.Location{
-																Line:   38,
-																Column: 2,
+																Line:   37,
+																Column: 5,
 															},
 														},
 														BaseCodeGenVarName: new("props_card_label_second_card_e0600ecf"),
@@ -1576,8 +1576,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 															Column: 37,
 														},
 														DeclarationLocation: ast_domain.Location{
-															Line:   38,
-															Column: 2,
+															Line:   37,
+															Column: 5,
 														},
 													},
 													BaseCodeGenVarName:  new("props_card_label_second_card_e0600ecf"),
@@ -1605,8 +1605,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 														Column: 37,
 													},
 													DeclarationLocation: ast_domain.Location{
-														Line:   38,
-														Column: 2,
+														Line:   37,
+														Column: 5,
 													},
 												},
 												BaseCodeGenVarName:  new("props_card_label_second_card_e0600ecf"),
@@ -1636,8 +1636,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 													Column: 37,
 												},
 												DeclarationLocation: ast_domain.Location{
-													Line:   38,
-													Column: 2,
+													Line:   37,
+													Column: 5,
 												},
 											},
 											BaseCodeGenVarName:  new("props_card_label_second_card_e0600ecf"),
@@ -1730,8 +1730,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																	Column: 26,
 																},
 																DeclarationLocation: ast_domain.Location{
-																	Line:   30,
-																	Column: 2,
+																	Line:   31,
+																	Column: 5,
 																},
 															},
 															PropDataSource: &ast_domain.PropDataSource{
@@ -1766,8 +1766,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																Column: 26,
 															},
 															DeclarationLocation: ast_domain.Location{
-																Line:   30,
-																Column: 2,
+																Line:   31,
+																Column: 5,
 															},
 														},
 														PropDataSource: &ast_domain.PropDataSource{
@@ -1796,8 +1796,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 															Column: 26,
 														},
 														DeclarationLocation: ast_domain.Location{
-															Line:   30,
-															Column: 2,
+															Line:   31,
+															Column: 5,
 														},
 													},
 													PropDataSource: &ast_domain.PropDataSource{

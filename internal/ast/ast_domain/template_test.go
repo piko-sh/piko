@@ -47,70 +47,68 @@ func TestTemplateNode_DistributeDirectives(t *testing.T) {
 	t.Run("distributes all directive types correctly", func(t *testing.T) {
 		t.Parallel()
 
-		node := &TemplateNode{
-			Directives: []Directive{
-				{Type: DirectiveIf, Expression: mockExprIf},
-				{Type: DirectiveFor, Expression: mockExprFor},
-				{Type: DirectiveShow, Expression: mockExprShow},
-				{Type: DirectiveBind, Arg: "href", Expression: mockExprBind},
-				{Type: DirectiveModel, Expression: mockExprModel},
-				{Type: DirectiveRef, RawExpression: rawRefValue},
-				{Type: DirectiveMemo, Expression: mockExprMemo},
-				{Type: DirectiveClass, Expression: mockExprClass},
-				{Type: DirectiveStyle, Expression: mockExprStyle},
-				{Type: DirectiveText, Expression: mockExprText},
-				{Type: DirectiveHTML, Expression: mockExprHTML},
-				{Type: DirectiveOn, Arg: "click", Expression: mockExprOnClick},
-				{Type: DirectiveEvent, Arg: "update", Expression: mockExprOnUpdate},
-			},
-		}
+		node := (&TemplateNode{}).SetDirectives([]Directive{
+			{Type: DirectiveIf, Expression: mockExprIf},
+			{Type: DirectiveFor, Expression: mockExprFor},
+			{Type: DirectiveShow, Expression: mockExprShow},
+			{Type: DirectiveBind, Arg: "href", Expression: mockExprBind},
+			{Type: DirectiveModel, Expression: mockExprModel},
+			{Type: DirectiveRef, RawExpression: rawRefValue},
+			{Type: DirectiveMemo, Expression: mockExprMemo},
+			{Type: DirectiveClass, Expression: mockExprClass},
+			{Type: DirectiveStyle, Expression: mockExprStyle},
+			{Type: DirectiveText, Expression: mockExprText},
+			{Type: DirectiveHTML, Expression: mockExprHTML},
+			{Type: DirectiveOn, Arg: "click", Expression: mockExprOnClick},
+			{Type: DirectiveEvent, Arg: "update", Expression: mockExprOnUpdate},
+		})
 
 		node.distributeDirectives()
 
-		require.NotNil(t, node.DirIf)
-		assert.Same(t, mockExprIf, node.DirIf.Expression, "DirIf expression mismatch")
+		require.NotNil(t, node.GetDirective(DirectiveIf))
+		assert.Same(t, mockExprIf, node.GetDirective(DirectiveIf).Expression, "DirIf expression mismatch")
 
-		require.NotNil(t, node.DirFor)
-		assert.Same(t, mockExprFor, node.DirFor.Expression, "DirFor expression mismatch")
+		require.NotNil(t, node.GetDirective(DirectiveFor))
+		assert.Same(t, mockExprFor, node.GetDirective(DirectiveFor).Expression, "DirFor expression mismatch")
 
-		require.NotNil(t, node.DirShow)
-		assert.Same(t, mockExprShow, node.DirShow.Expression, "DirShow expression mismatch")
+		require.NotNil(t, node.GetDirective(DirectiveShow))
+		assert.Same(t, mockExprShow, node.GetDirective(DirectiveShow).Expression, "DirShow expression mismatch")
 
-		require.NotNil(t, node.DirModel)
-		assert.Same(t, mockExprModel, node.DirModel.Expression, "DirModel expression mismatch")
+		require.NotNil(t, node.GetDirective(DirectiveModel))
+		assert.Same(t, mockExprModel, node.GetDirective(DirectiveModel).Expression, "DirModel expression mismatch")
 
-		require.NotNil(t, node.DirRef)
-		assert.Equal(t, rawRefValue, node.DirRef.RawExpression, "DirRef RawExpression mismatch")
+		require.NotNil(t, node.GetDirective(DirectiveRef))
+		assert.Equal(t, rawRefValue, node.GetDirective(DirectiveRef).RawExpression, "DirRef RawExpression mismatch")
 
-		require.NotNil(t, node.DirMemo)
-		assert.Same(t, mockExprMemo, node.DirMemo.Expression, "DirMemo expression mismatch")
+		require.NotNil(t, node.GetDirective(DirectiveMemo))
+		assert.Same(t, mockExprMemo, node.GetDirective(DirectiveMemo).Expression, "DirMemo expression mismatch")
 
-		require.NotNil(t, node.DirClass)
-		assert.Same(t, mockExprClass, node.DirClass.Expression, "DirClass expression mismatch")
+		require.NotNil(t, node.GetDirective(DirectiveClass))
+		assert.Same(t, mockExprClass, node.GetDirective(DirectiveClass).Expression, "DirClass expression mismatch")
 
-		require.NotNil(t, node.DirStyle)
-		assert.Same(t, mockExprStyle, node.DirStyle.Expression, "DirStyle expression mismatch")
+		require.NotNil(t, node.GetDirective(DirectiveStyle))
+		assert.Same(t, mockExprStyle, node.GetDirective(DirectiveStyle).Expression, "DirStyle expression mismatch")
 
-		require.NotNil(t, node.DirText)
-		assert.Same(t, mockExprText, node.DirText.Expression, "DirText expression mismatch")
+		require.NotNil(t, node.GetDirective(DirectiveText))
+		assert.Same(t, mockExprText, node.GetDirective(DirectiveText).Expression, "DirText expression mismatch")
 
-		require.NotNil(t, node.DirHTML)
-		assert.Same(t, mockExprHTML, node.DirHTML.Expression, "DirHTML expression mismatch")
+		require.NotNil(t, node.GetDirective(DirectiveHTML))
+		assert.Same(t, mockExprHTML, node.GetDirective(DirectiveHTML).Expression, "DirHTML expression mismatch")
 
-		require.NotNil(t, node.Binds)
-		require.Contains(t, node.Binds, "href")
-		require.NotNil(t, node.Binds["href"])
-		assert.Same(t, mockExprBind, node.Binds["href"].Expression)
+		require.NotNil(t, node.Binds())
+		require.Contains(t, node.Binds(), "href")
+		require.NotNil(t, node.Binds()["href"])
+		assert.Same(t, mockExprBind, node.Binds()["href"].Expression)
 
-		require.Contains(t, node.OnEvents, "click")
-		require.Len(t, node.OnEvents["click"], 1)
-		assert.Same(t, mockExprOnClick, node.OnEvents["click"][0].Expression)
+		require.Contains(t, node.OnEvents(), "click")
+		require.Len(t, node.OnEvents()["click"], 1)
+		assert.Same(t, mockExprOnClick, node.OnEvents()["click"][0].Expression)
 
-		require.Contains(t, node.CustomEvents, "update")
-		require.Len(t, node.CustomEvents["update"], 1)
-		assert.Same(t, mockExprOnUpdate, node.CustomEvents["update"][0].Expression)
+		require.Contains(t, node.CustomEvents(), "update")
+		require.Len(t, node.CustomEvents()["update"], 1)
+		assert.Same(t, mockExprOnUpdate, node.CustomEvents()["update"][0].Expression)
 
-		assert.Empty(t, node.Directives, "Directives slice should be empty after distribution")
+		assert.Empty(t, node.Directives(), "Directives slice should be empty after distribution")
 	})
 
 	t.Run("handles multiple event handlers for the same event", func(t *testing.T) {
@@ -118,50 +116,44 @@ func TestTemplateNode_DistributeDirectives(t *testing.T) {
 
 		mockHandler1 := &Identifier{Name: "handler1"}
 		mockHandler2 := &Identifier{Name: "handler2"}
-		node := &TemplateNode{
-			Directives: []Directive{
-				{Type: DirectiveOn, Arg: "click", Expression: mockHandler1},
-				{Type: DirectiveOn, Arg: "click", Expression: mockHandler2},
-			},
-		}
+		node := (&TemplateNode{}).SetDirectives([]Directive{
+			{Type: DirectiveOn, Arg: "click", Expression: mockHandler1},
+			{Type: DirectiveOn, Arg: "click", Expression: mockHandler2},
+		})
 
 		node.distributeDirectives()
 
-		require.Contains(t, node.OnEvents, "click")
-		assert.Len(t, node.OnEvents["click"], 2)
-		assert.Same(t, mockHandler1, node.OnEvents["click"][0].Expression)
-		assert.Same(t, mockHandler2, node.OnEvents["click"][1].Expression)
+		require.Contains(t, node.OnEvents(), "click")
+		assert.Len(t, node.OnEvents()["click"], 2)
+		assert.Same(t, mockHandler1, node.OnEvents()["click"][0].Expression)
+		assert.Same(t, mockHandler2, node.OnEvents()["click"][1].Expression)
 	})
 
 	t.Run("handles p-else directive without expression", func(t *testing.T) {
 		t.Parallel()
 
-		node := &TemplateNode{
-			Directives: []Directive{
-				{Type: DirectiveElse},
-			},
-		}
+		node := (&TemplateNode{}).SetDirectives([]Directive{
+			{Type: DirectiveElse},
+		})
 
 		node.distributeDirectives()
 
-		require.NotNil(t, node.DirElse, "DirElse should be populated with the directive pointer")
-		assert.Equal(t, DirectiveElse, node.DirElse.Type)
-		assert.Nil(t, node.DirIf, "DirIf should not be affected by p-else at this stage")
+		require.NotNil(t, node.GetDirective(DirectiveElse), "DirElse should be populated with the directive pointer")
+		assert.Equal(t, DirectiveElse, node.GetDirective(DirectiveElse).Type)
+		assert.Nil(t, node.GetDirective(DirectiveIf), "DirIf should not be affected by p-else at this stage")
 	})
 
 	t.Run("ignores directives with nil Expression (except p-else)", func(t *testing.T) {
 		t.Parallel()
 
-		node := &TemplateNode{
-			Directives: []Directive{
-				{Type: DirectiveIf, Expression: nil},
-			},
-		}
+		node := (&TemplateNode{}).SetDirectives([]Directive{
+			{Type: DirectiveIf, Expression: nil},
+		})
 
 		node.distributeDirectives()
 
-		assert.Nil(t, node.DirIf, "DirIf should be nil when Expression is nil")
-		assert.Empty(t, node.Directives, "Directives slice should be empty as nil expression directives are skipped")
+		assert.Nil(t, node.GetDirective(DirectiveIf), "DirIf should be nil when Expression is nil")
+		assert.Empty(t, node.Directives(), "Directives slice should be empty as nil expression directives are skipped")
 	})
 
 	t.Run("initialises maps if they are nil but only when needed", func(t *testing.T) {
@@ -170,25 +162,23 @@ func TestTemplateNode_DistributeDirectives(t *testing.T) {
 		mockExprOnClick := &Identifier{Name: "handleClick"}
 		mockExprBind := &Identifier{Name: "url"}
 
-		node := &TemplateNode{
-			Directives: []Directive{
-				{Type: DirectiveOn, Arg: "click", Expression: mockExprOnClick},
-				{Type: DirectiveBind, Arg: "src", Expression: mockExprBind},
-			},
-		}
-		require.Nil(t, node.OnEvents)
-		require.Nil(t, node.CustomEvents)
-		require.Nil(t, node.Binds)
+		node := (&TemplateNode{}).SetDirectives([]Directive{
+			{Type: DirectiveOn, Arg: "click", Expression: mockExprOnClick},
+			{Type: DirectiveBind, Arg: "src", Expression: mockExprBind},
+		})
+		require.Nil(t, node.OnEvents())
+		require.Nil(t, node.CustomEvents())
+		require.Nil(t, node.Binds())
 
 		node.distributeDirectives()
 
-		assert.NotNil(t, node.OnEvents)
-		assert.NotNil(t, node.Binds)
+		assert.NotNil(t, node.OnEvents())
+		assert.NotNil(t, node.Binds())
 
-		assert.Nil(t, node.CustomEvents, "CustomEvents map should not be initialised if no p-event directives are present")
+		assert.Nil(t, node.CustomEvents(), "CustomEvents map should not be initialised if no p-event directives are present")
 
-		assert.Contains(t, node.OnEvents, "click")
-		assert.Contains(t, node.Binds, "src")
+		assert.Contains(t, node.OnEvents(), "click")
+		assert.Contains(t, node.Binds(), "src")
 	})
 }
 
@@ -198,27 +188,24 @@ func TestTemplateNode_DistributeDirectivesRecursively(t *testing.T) {
 	mockParentExpr := &Identifier{Name: "parentCondition"}
 	mockChildExpr := &ForInExpression{ItemVariable: &Identifier{Name: "item"}, Collection: &Identifier{Name: "items"}}
 
-	childNode := &TemplateNode{
-		Directives: []Directive{
-			{Type: DirectiveFor, Expression: mockChildExpr},
-		},
-	}
-	parentNode := &TemplateNode{
-		Directives: []Directive{
-			{Type: DirectiveIf, Expression: mockParentExpr},
-		},
+	childNode := (&TemplateNode{}).SetDirectives([]Directive{
+		{Type: DirectiveFor, Expression: mockChildExpr},
+	})
+	parentNode := (&TemplateNode{
 		Children: []*TemplateNode{childNode},
-	}
+	}).SetDirectives([]Directive{
+		{Type: DirectiveIf, Expression: mockParentExpr},
+	})
 
 	parentNode.distributeDirectivesRecursively()
 
-	require.NotNil(t, parentNode.DirIf)
-	assert.Same(t, mockParentExpr, parentNode.DirIf.Expression, "Parent node's DirIf should be populated")
-	assert.Empty(t, parentNode.Directives, "Parent's directives should be cleared")
+	require.NotNil(t, parentNode.GetDirective(DirectiveIf))
+	assert.Same(t, mockParentExpr, parentNode.GetDirective(DirectiveIf).Expression, "Parent node's DirIf should be populated")
+	assert.Empty(t, parentNode.Directives(), "Parent's directives should be cleared")
 
-	require.NotNil(t, childNode.DirFor)
-	assert.Same(t, mockChildExpr, childNode.DirFor.Expression, "Child node's DirFor should be populated")
-	assert.Empty(t, childNode.Directives, "Child's directives should be cleared")
+	require.NotNil(t, childNode.GetDirective(DirectiveFor))
+	assert.Same(t, mockChildExpr, childNode.GetDirective(DirectiveFor).Expression, "Child node's DirFor should be populated")
+	assert.Empty(t, childNode.Directives(), "Child's directives should be cleared")
 }
 
 func TestTemplateNode_Text(t *testing.T) {
@@ -407,15 +394,14 @@ func TestTemplateNode_DirectiveHelpers(t *testing.T) {
 	t.Parallel()
 
 	createNodeWithRawDirectives := func() *TemplateNode {
-		return &TemplateNode{
+		return (&TemplateNode{
 			NodeType: NodeElement,
-			Directives: []Directive{
-				{Type: DirectiveIf, RawExpression: "cond1"},
-				{Type: DirectiveOn, Arg: "click", RawExpression: "handler1"},
-				{Type: DirectiveOn, Arg: "submit", RawExpression: "handler2"},
-				{Type: DirectiveBind, Arg: "href", RawExpression: "url"},
-			},
-		}
+		}).SetDirectives([]Directive{
+			{Type: DirectiveIf, RawExpression: "cond1"},
+			{Type: DirectiveOn, Arg: "click", RawExpression: "handler1"},
+			{Type: DirectiveOn, Arg: "submit", RawExpression: "handler2"},
+			{Type: DirectiveBind, Arg: "href", RawExpression: "url"},
+		})
 	}
 
 	t.Run("helpers return nil/false before distribution pass", func(t *testing.T) {

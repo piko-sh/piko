@@ -90,12 +90,12 @@ func NewService(ctx context.Context, sandbox safedisk.Sandbox, defaultLocale, i1
 	ctx, l := logger_domain.From(ctx, log)
 	flatBufferPath := filepath.Join("dist", flatBufferFileName)
 	if _, err := sandbox.Stat(flatBufferPath); err == nil {
-		l.Internal("Found pre-compiled i18n FlatBuffer, loading...",
+		l.Internal(ctx, "Found pre-compiled i18n FlatBuffer, loading...",
 			logger_domain.String("path", flatBufferPath))
 		return NewFlatBufferService(ctx, sandbox, flatBufferPath, defaultLocale)
 	}
 
-	l.Internal("No pre-compiled i18n FlatBuffer found, loading from JSON files.")
+	l.Internal(ctx, "No pre-compiled i18n FlatBuffer found, loading from JSON files.")
 	return NewFSService(ctx, sandbox, defaultLocale, i18nSourceDir)
 }
 
@@ -120,7 +120,7 @@ func NewFlatBufferService(ctx context.Context, sandbox safedisk.Sandbox, filePat
 
 	pool := i18n_domain.NewStrBufPool(defaultStrBufPoolCapacity)
 
-	l.Internal("Loaded i18n from FlatBuffer",
+	l.Internal(ctx, "Loaded i18n from FlatBuffer",
 		logger_domain.Int("locale_count", len(store.Locales())))
 
 	return &fsService{
@@ -160,13 +160,13 @@ func newFSServiceFromDir(ctx context.Context, sandbox safedisk.Sandbox, dirPath,
 	translations := make(i18n_domain.Translations)
 
 	if dirPath == "" {
-		l.Internal("i18n source directory not configured, skipping global translations.")
+		l.Internal(ctx, "i18n source directory not configured, skipping global translations.")
 		return newEmptyService(defaultLocale), nil
 	}
 
 	files, err := sandbox.ReadDir(dirPath)
 	if err != nil {
-		l.Internal("i18n source directory does not exist, skipping global translations.",
+		l.Internal(ctx, "i18n source directory does not exist, skipping global translations.",
 			logger_domain.String("path", dirPath))
 		return newEmptyService(defaultLocale), nil
 	}
@@ -174,7 +174,7 @@ func newFSServiceFromDir(ctx context.Context, sandbox safedisk.Sandbox, dirPath,
 	loadJSONFiles(ctx, sandbox, files, dirPath, translations)
 
 	store := i18n_domain.NewStore(defaultLocale)
-	i18n_domain.ReportTemplateProblems(ctx, dirPath, store.AddAllTranslations(translations))
+	i18n_domain.ReportTemplateProblems(ctx, dirPath, store.AddAllTranslations(ctx, translations))
 	pool := i18n_domain.NewStrBufPool(defaultStrBufPoolCapacity)
 
 	return &fsService{
@@ -217,14 +217,14 @@ func loadJSONFiles(ctx context.Context, sandbox safedisk.Sandbox, files []fs.Dir
 
 		localeTranslations, err := loadJSONFile(sandbox, filePath)
 		if err != nil {
-			l.Error("Failed to load i18n file",
+			l.Error(ctx, "Failed to load i18n file",
 				logger_domain.String("path", filePath),
 				logger_domain.Error(err))
 			continue
 		}
 
 		translations[locale] = localeTranslations
-		l.Internal("Loaded global translations",
+		l.Internal(ctx, "Loaded global translations",
 			logger_domain.String("locale", locale),
 			logger_domain.Int("keys", len(localeTranslations)))
 	}

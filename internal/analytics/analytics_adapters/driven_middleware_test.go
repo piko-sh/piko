@@ -63,13 +63,13 @@ func (c *testCollector) collected() []analytics_dto.Event {
 }
 
 func newRequestWithPctx(method, path string, pctx *daemon_dto.PikoRequestCtx) *http.Request {
-	req := httptest.NewRequest(method, path, nil)
-	return req.WithContext(daemon_dto.WithPikoRequestCtx(req.Context(), pctx))
+	return httptest.NewRequestWithContext(daemon_dto.WithPikoRequestCtx(context.Background(), pctx), method, path, nil)
 }
 
 func TestMiddleware_FiresPageViewEvent(t *testing.T) {
 	tc := &testCollector{}
-	svc := analytics_domain.NewService([]analytics_domain.Collector{tc})
+	svc, err := analytics_domain.NewService([]analytics_domain.Collector{tc})
+	require.NoError(t, err)
 	svc.Start(context.Background())
 
 	mw := NewAnalyticsMiddleware(svc)
@@ -126,7 +126,8 @@ func TestMiddleware_FiresPageViewEvent(t *testing.T) {
 
 func TestMiddleware_EnrichesFromPikoRequestCtx(t *testing.T) {
 	tc := &testCollector{}
-	svc := analytics_domain.NewService([]analytics_domain.Collector{tc})
+	svc, err := analytics_domain.NewService([]analytics_domain.Collector{tc})
+	require.NoError(t, err)
 	svc.Start(context.Background())
 
 	mw := NewAnalyticsMiddleware(svc)
@@ -173,7 +174,8 @@ func TestMiddleware_EnrichesFromPikoRequestCtx(t *testing.T) {
 
 func TestMiddleware_CapturesNon200StatusCode(t *testing.T) {
 	tc := &testCollector{}
-	svc := analytics_domain.NewService([]analytics_domain.Collector{tc})
+	svc, err := analytics_domain.NewService([]analytics_domain.Collector{tc})
+	require.NoError(t, err)
 	svc.Start(context.Background())
 
 	mw := NewAnalyticsMiddleware(svc)
@@ -201,7 +203,8 @@ func TestMiddleware_CapturesNon200StatusCode(t *testing.T) {
 
 func TestMiddleware_UnauthenticatedUserID(t *testing.T) {
 	tc := &testCollector{}
-	svc := analytics_domain.NewService([]analytics_domain.Collector{tc})
+	svc, err := analytics_domain.NewService([]analytics_domain.Collector{tc})
+	require.NoError(t, err)
 	svc.Start(context.Background())
 
 	mw := NewAnalyticsMiddleware(svc)
@@ -231,7 +234,8 @@ func TestMiddleware_UnauthenticatedUserID(t *testing.T) {
 
 func TestMiddleware_DefaultStatusCode(t *testing.T) {
 	tc := &testCollector{}
-	svc := analytics_domain.NewService([]analytics_domain.Collector{tc})
+	svc, err := analytics_domain.NewService([]analytics_domain.Collector{tc})
+	require.NoError(t, err)
 	svc.Start(context.Background())
 
 	mw := NewAnalyticsMiddleware(svc)
@@ -259,7 +263,8 @@ func TestMiddleware_DefaultStatusCode(t *testing.T) {
 
 func TestMiddleware_NilPikoRequestCtx(t *testing.T) {
 	tc := &testCollector{}
-	svc := analytics_domain.NewService([]analytics_domain.Collector{tc})
+	svc, err := analytics_domain.NewService([]analytics_domain.Collector{tc})
+	require.NoError(t, err)
 	svc.Start(context.Background())
 
 	mw := NewAnalyticsMiddleware(svc)
@@ -267,7 +272,7 @@ func TestMiddleware_NilPikoRequestCtx(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 
-	req := httptest.NewRequest(http.MethodGet, "/no-ctx", nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/no-ctx", nil)
 	rec := httptest.NewRecorder()
 
 	handler.ServeHTTP(rec, req)
@@ -281,7 +286,8 @@ func TestMiddleware_NilPikoRequestCtx(t *testing.T) {
 
 func TestMiddleware_StashedRevenuePropertiesAndEventName(t *testing.T) {
 	tc := &testCollector{}
-	svc := analytics_domain.NewService([]analytics_domain.Collector{tc})
+	svc, err := analytics_domain.NewService([]analytics_domain.Collector{tc})
+	require.NoError(t, err)
 	svc.Start(context.Background())
 
 	mw := NewAnalyticsMiddleware(svc)
@@ -338,7 +344,8 @@ func TestMiddleware_StashedRevenuePropertiesAndEventName(t *testing.T) {
 
 func TestMiddleware_EventNameChangesTypeToCustom(t *testing.T) {
 	tc := &testCollector{}
-	svc := analytics_domain.NewService([]analytics_domain.Collector{tc})
+	svc, err := analytics_domain.NewService([]analytics_domain.Collector{tc})
+	require.NoError(t, err)
 	svc.Start(context.Background())
 
 	mw := NewAnalyticsMiddleware(svc)
@@ -373,7 +380,8 @@ func TestMiddleware_EventNameChangesTypeToCustom(t *testing.T) {
 
 func TestMiddleware_NoEventNameKeepsPageView(t *testing.T) {
 	tc := &testCollector{}
-	svc := analytics_domain.NewService([]analytics_domain.Collector{tc})
+	svc, err := analytics_domain.NewService([]analytics_domain.Collector{tc})
+	require.NoError(t, err)
 	svc.Start(context.Background())
 
 	mw := NewAnalyticsMiddleware(svc)
@@ -415,7 +423,8 @@ func trackOneEvent(t *testing.T, prepare func(pctx *daemon_dto.PikoRequestCtx)) 
 	t.Helper()
 
 	collector := &testCollector{}
-	service := analytics_domain.NewService([]analytics_domain.Collector{collector})
+	service, err := analytics_domain.NewService([]analytics_domain.Collector{collector})
+	require.NoError(t, err)
 	service.Start(context.Background())
 
 	middleware := NewAnalyticsMiddleware(service)
@@ -475,7 +484,8 @@ func (c *gatedCollector) Collect(ctx context.Context, ev *analytics_dto.Event) e
 
 func TestMiddleware_EventOwnsItsAnalyticsValues(t *testing.T) {
 	collector := &gatedCollector{gate: make(chan struct{})}
-	svc := analytics_domain.NewService([]analytics_domain.Collector{collector})
+	svc, err := analytics_domain.NewService([]analytics_domain.Collector{collector})
+	require.NoError(t, err)
 	svc.Start(context.Background())
 
 	pctx := daemon_dto.AcquirePikoRequestCtx()
@@ -505,7 +515,7 @@ func TestMiddleware_EventOwnsItsAnalyticsValues(t *testing.T) {
 func TestNewPageEvent_TruncatesLongFieldsByRune(t *testing.T) {
 	t.Parallel()
 
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	request.Header.Set("User-Agent", strings.Repeat("\U0001F600", maxFieldLength+10))
 	request.Header.Set("Referer", "https://example.com/"+strings.Repeat("中", maxFieldLength))
 

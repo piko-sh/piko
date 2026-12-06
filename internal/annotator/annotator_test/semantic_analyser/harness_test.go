@@ -22,6 +22,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -89,6 +90,7 @@ type NodeAssertDetailsWithTarget struct {
 }
 
 func runTestCase(t *testing.T, tc testCase) {
+	t.Helper()
 	testSpecPath := filepath.Join(tc.Path, "testspec.json")
 	specBytes, err := os.ReadFile(testSpecPath)
 	require.NoError(t, err, "Failed to read testspec.json for %s", tc.Name)
@@ -106,7 +108,7 @@ func runTestCase(t *testing.T, tc testCase) {
 	resolvedEntryPath, err := resolver.ResolvePKPath(context.Background(), tc.EntryFile, "")
 	require.NoError(t, err, "Failed to resolve entry point module path '%s' for annotation", tc.EntryFile)
 
-	annotationResult, diagnostics, err := annotator_domain.Annotate(context.Background(), linkingResult, typeResolver, resolvedEntryPath, map[string]annotator_domain.ActionInfoProvider{}, nil)
+	annotationResult, diagnostics, err := annotator_domain.Annotate(t.Context(), linkingResult, typeResolver, resolvedEntryPath, map[string]annotator_domain.ActionInfoProvider{}, nil, false)
 
 	if spec.ShouldError {
 		require.Error(t, err, "Expected semantic analysis to fail, but it succeeded for: %s", tc.Name)
@@ -126,10 +128,10 @@ func runTestCase(t *testing.T, tc testCase) {
 			assert.Equal(t, diagCheck.Severity, actualDiag.Severity.String(), "Diagnostic #%d severity mismatch", i+1)
 			assert.Contains(t, actualDiag.Message, diagCheck.MessageContains, "Diagnostic #%d message mismatch", i+1)
 			if diagCheck.OnLine != nil {
-				assert.Equal(t, *diagCheck.OnLine, actualDiag.Location.Line, "Diagnostic #%d line number mismatch", i+1)
+				assert.Equal(t, *diagCheck.OnLine, int(actualDiag.Location.Line), "Diagnostic #%d line number mismatch", i+1)
 			}
 			if diagCheck.OnColumn != nil {
-				assert.Equal(t, *diagCheck.OnColumn, actualDiag.Location.Column, "Diagnostic #%d column number mismatch", i+1)
+				assert.Equal(t, *diagCheck.OnColumn, int(actualDiag.Location.Column), "Diagnostic #%d column number mismatch", i+1)
 			}
 		} else {
 			t.Errorf("Expected diagnostic #%d ('%s') but only found %d diagnostics", i+1, diagCheck.MessageContains, len(diagnostics))
@@ -146,6 +148,7 @@ func runTestCase(t *testing.T, tc testCase) {
 }
 
 func setupTestEnvironment(t *testing.T, tc testCase) (*annotator_dto.VirtualModule, *inspector_domain.TypeQuerier, resolver_domain.ResolverPort) {
+	t.Helper()
 	ctx := context.Background()
 	srcPath := filepath.Join(tc.Path, "src")
 	absSrcPath, err := filepath.Abs(srcPath)
@@ -190,11 +193,10 @@ func setupTestEnvironment(t *testing.T, tc testCase) (*annotator_dto.VirtualModu
 		inspector_dto.Config{BaseDir: absSrcPath, ModuleName: resolver.GetModuleName()},
 		inspector_domain.WithProvider(inspector_adapters.NewInMemoryProvider(nil)),
 	)
-	err = manager.Build(context.Background(), virtualModule.SourceOverlay, nil)
+	prepared, err := manager.PrepareForBuild(t.Context(), inspector_dto.TypeBuildRequest{Config: inspector_dto.Config{BaseDir: absSrcPath, ModuleName: resolver.GetModuleName()}, Overlay: virtualModule.SourceOverlay})
 	require.NoError(t, err, "TypeInspectorManager failed to build")
 
-	inspector, ok := manager.GetQuerier()
-	require.True(t, ok, "Failed to get TypeInspector from manager")
+	inspector := prepared.Querier()
 
 	return virtualModule, inspector, resolver
 }
@@ -205,7 +207,12 @@ func (r *realFSReader) ReadFile(ctx context.Context, filePath string) ([]byte, e
 	return os.ReadFile(filePath)
 }
 
+func (r *realFSReader) StatFile(_ context.Context, filePath string) (fs.FileInfo, error) {
+	return os.Stat(filePath)
+}
+
 func assertNodeAnnotation(t *testing.T, annotatedAST *ast_domain.TemplateAST, assertion NodeAssertion) {
+	t.Helper()
 
 	nodes, queryDiags := ast_domain.QueryAll(annotatedAST, assertion.Select, "harness_test.go")
 	require.Empty(t, queryDiags, "Selector '%s' is invalid", assertion.Select)
@@ -228,7 +235,7 @@ func assertNodeAnnotation(t *testing.T, annotatedAST *ast_domain.TemplateAST, as
 		details = assertion.AssertOnDynamicAttr
 		targetIdentifier = fmt.Sprintf("dynamic attribute ':%s'", details.Name)
 		var found bool
-		for _, dynAttr := range targetNode.DynamicAttributes {
+		for _, dynAttr := range targetNode.DynamicAttributes() {
 			if dynAttr.Name == details.Name {
 				targetAnnotation = dynAttr.GoAnnotations
 				found = true
@@ -242,8 +249,8 @@ func assertNodeAnnotation(t *testing.T, annotatedAST *ast_domain.TemplateAST, as
 		var found bool
 
 		targetNode.Walk(func(node *ast_domain.TemplateNode) bool {
-			for i := range node.RichText {
-				part := &node.RichText[i]
+			for i := range node.RichText() {
+				part := &node.RichText()[i]
 				if !part.IsLiteral && part.RawExpression == details.RawExpression {
 					targetAnnotation = part.GoAnnotations
 					found = true
@@ -271,6 +278,7 @@ func assertNodeAnnotation(t *testing.T, annotatedAST *ast_domain.TemplateAST, as
 }
 
 func generateAndCheckGoldenFiles(t *testing.T, tc testCase, annotatedAST *ast_domain.TemplateAST, srcRootPath string) {
+	t.Helper()
 	sanitisedAST := ast_domain.SanitiseForEncoding(annotatedAST, srcRootPath)
 	ast_domain.SortAttributesByName(sanitisedAST)
 	actualASTDump := ast_domain.DumpAST(context.Background(), sanitisedAST)

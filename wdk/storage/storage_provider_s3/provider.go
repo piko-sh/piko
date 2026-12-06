@@ -217,7 +217,7 @@ func (p *S3Provider) Get(ctx context.Context, params storage.GetParams) (io.Read
 	if params.ByteRange != nil {
 		rangeString := buildRangeHeader(params.ByteRange)
 		input.Range = aws.String(rangeString)
-		l.Trace("S3 range request", logger.String(attributeKeyName, params.Key), logger.String("range", rangeString))
+		l.Trace(ctx, "S3 range request", logger.String(attributeKeyName, params.Key), logger.String("range", rangeString))
 	}
 
 	output, err := p.client.GetObject(ctx, input)
@@ -377,7 +377,7 @@ func (p *S3Provider) Rename(ctx context.Context, repo string, oldKey, newKey str
 		TransformConfig: nil,
 	}
 	if err := p.Remove(ctx, params); err != nil {
-		l.Warn("Rename delete phase failed, orphan object may exist",
+		l.Warn(ctx, "Rename delete phase failed, orphan object may exist",
 			logger.String("old_key", oldKey),
 			logger.Error(err))
 	}
@@ -675,7 +675,7 @@ func (p *S3Provider) streamingMultipartUpload(ctx context.Context, bucketName st
 		multipartConfig.PartSize = minPartSize
 	}
 
-	l.Trace("Starting streaming multipart upload",
+	l.Trace(ctx, "Starting streaming multipart upload",
 		logger.String(attributeKeyName, params.Key),
 		logger.Int64("total_size", params.Size),
 		logger.Int64("part_size", multipartConfig.PartSize),
@@ -702,7 +702,7 @@ func (p *S3Provider) streamingMultipartUpload(ctx context.Context, bucketName st
 		return fmt.Errorf("multipart upload failed for key '%s': %w", params.Key, err)
 	}
 
-	l.Trace("Multipart upload completed successfully", logger.String(attributeKeyName, params.Key))
+	l.Trace(ctx, "Multipart upload completed successfully", logger.String(attributeKeyName, params.Key))
 	return nil
 }
 
@@ -715,7 +715,7 @@ func (p *S3Provider) streamingMultipartUpload(ctx context.Context, bucketName st
 // Returns error when the object cannot be retrieved or read.
 func (p *S3Provider) fallbackToStreamingHash(ctx context.Context, params storage.GetParams, etag string) (string, error) {
 	ctx, l := logger.From(ctx, log)
-	l.Warn("ETag is not a simple MD5, streaming object to compute hash",
+	l.Warn(ctx, "ETag is not a simple MD5, streaming object to compute hash",
 		logger.String(attributeKeyName, params.Key),
 		logger.String("etag", etag))
 
@@ -1078,7 +1078,7 @@ func runBatchWorkers[T any](ctx context.Context, items []T, concurrency int, con
 // Takes result (*storage.BatchResult) which holds the operation results.
 func logBatchResult(ctx context.Context, op, provider string, concurrency int, result *storage.BatchResult) {
 	_, l := logger.From(ctx, log)
-	l.Trace("Batch operation completed",
+	l.Trace(ctx, "Batch operation completed",
 		logger.String("operation", op),
 		logger.String("provider", provider),
 		logger.Int("total", result.TotalRequested),

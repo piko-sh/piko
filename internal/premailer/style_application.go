@@ -26,6 +26,7 @@ import (
 	"piko.sh/piko/internal/esbuild/css_ast"
 	"piko.sh/piko/internal/esbuild/css_printer"
 	"piko.sh/piko/internal/esbuild/logger"
+	"piko.sh/safeconv"
 )
 
 // applyRuleSet applies both inlineable and leftover rules from the given rule set. Can be
@@ -306,9 +307,8 @@ func (p *Premailer) propagateDiagnostics() {
 		if message.Data.Location != nil {
 			lineText = message.Data.Location.LineText
 			location = ast_domain.Location{
-				Line:   message.Data.Location.Line,
-				Column: message.Data.Location.Column + 1,
-				Offset: 0,
+				Line:   safeconv.IntToInt32(message.Data.Location.Line),
+				Column: safeconv.IntToInt32(message.Data.Location.Column + 1),
 			}
 		}
 

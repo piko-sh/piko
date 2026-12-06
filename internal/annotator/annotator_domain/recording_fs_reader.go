@@ -20,6 +20,7 @@ package annotator_domain
 
 import (
 	"context"
+	"io/fs"
 	"maps"
 	"slices"
 	"strings"
@@ -72,6 +73,34 @@ func (r *recordingFSReader) ReadFile(ctx context.Context, filePath string) ([]by
 		r.mu.Unlock()
 	}
 	return r.inner.ReadFile(ctx, filePath)
+}
+
+// StatFile delegates to the inner reader without recording, because describing a file
+// does not fold its contents into the build.
+//
+// Takes filePath (string) which is the path to describe.
+//
+// Returns fs.FileInfo which describes the file.
+// Returns error which is the inner reader's error.
+func (r *recordingFSReader) StatFile(ctx context.Context, filePath string) (fs.FileInfo, error) {
+	return r.inner.StatFile(ctx, filePath)
+}
+
+// recordPaths records stylesheet paths read on the reader's behalf, such as those a
+// shared scoping computation read.
+//
+// Takes paths ([]string) which are the stylesheet paths to record.
+//
+// Concurrency: safe for concurrent use under mu.
+func (r *recordingFSReader) recordPaths(paths []string) {
+	if len(paths) == 0 {
+		return
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, path := range paths {
+		r.paths[path] = struct{}{}
+	}
 }
 
 // recordedPaths returns the sorted, de-duplicated set of recorded .css file paths.

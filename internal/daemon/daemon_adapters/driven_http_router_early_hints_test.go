@@ -113,7 +113,7 @@ func TestBuildHeaders(t *testing.T) {
 func TestSendSpecificEarlyHints(t *testing.T) {
 	t.Run("returns false for empty headers", func(t *testing.T) {
 		recorder := httptest.NewRecorder()
-		request := httptest.NewRequest(http.MethodGet, "/", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 
 		result := sendSpecificEarlyHints(recorder, request, []render_dto.LinkHeader{})
 
@@ -122,7 +122,7 @@ func TestSendSpecificEarlyHints(t *testing.T) {
 
 	t.Run("adds link headers to response", func(t *testing.T) {
 		recorder := httptest.NewRecorder()
-		request := httptest.NewRequest(http.MethodGet, "/", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 
 		headers := []render_dto.LinkHeader{
 			{URL: "/style.css", Rel: "preload", As: "style"},
@@ -151,7 +151,7 @@ func TestSendSpecificEarlyHints(t *testing.T) {
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
 			recorder := httptest.NewRecorder()
-			request := httptest.NewRequest(http.MethodGet, "/", nil)
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 			request = request.WithContext(daemon_dto.WithPikoRequestCtx(request.Context(), &daemon_dto.PikoRequestCtx{CSPToken: testCase.cspToken}))
 
 			_ = sendSpecificEarlyHints(recorder, request, []render_dto.LinkHeader{{URL: "/script.js", Rel: "preload", As: "script"}})

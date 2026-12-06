@@ -20,30 +20,35 @@ package annotator_dto
 
 import (
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/templater/templater_dto"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
+	"piko.sh/piko/internal/sfcparser"
 )
 
 // AnnotationResult holds the output of template annotation, including the annotated AST,
 // extracted styles, asset references, and analysis metadata used by the LSP for
 // context-aware intelligence features.
 type AnnotationResult struct {
-	// AnalysisMap links each TemplateNode to its active AnalysisContext.
-	//
-	// It enables the LSP to provide context-aware intelligence features (hover, completion,
-	// definition) by accessing the symbol table and type information at each template
-	// location. Uses any to avoid a circular dependency; the LSP type-asserts it to
-	// AnalysisContext from annotator_domain.
-	AnalysisMap any
+	// EditorScopes holds scope frames for a retained editor tree and is nil otherwise.
+	EditorScopes *EditorScopeFrames
 
 	// EntryPointStyleBlocks contains the style blocks from the entry point component being
 	// analysed (the file being edited), with their original position information for LSP
 	// colour picker ranges.
 	//
 	// Only populated for the entry point component, not for imported partials.
-	EntryPointStyleBlocks any
+	EntryPointStyleBlocks []sfcparser.Style
 
 	// AnnotatedAST is the parsed template with type and code generation annotations applied.
+	// It is nil when TreeReleased is set.
 	AnnotatedAST *ast_domain.TemplateAST
+
+	// ModalFacts records modal declarations and selectors when page annotation finishes and
+	// is nil for other components.
+	ModalFacts *PageModalFacts
+
+	// SrcsetVariants maps image source paths to the variants referenced by the template, or
+	// is nil when none are referenced.
+	SrcsetVariants map[string][]string
 
 	// VirtualModule holds the complete Go module structure. It provides access to the
 	// component graph and hash mappings needed for dependency lookups.
@@ -59,8 +64,12 @@ type AnnotationResult struct {
 	// Empty if no client script block is present.
 	ClientScript string
 
+	// ClientScriptFacts records which components behind the annotated template have a client
+	// script, for event handler emission.
+	ClientScriptFacts ClientScriptFacts
+
 	// AssetRefs holds the asset references found in the template.
-	AssetRefs []templater_dto.AssetRef
+	AssetRefs []pagecontract_dto.AssetRef
 
 	// CustomTags lists the names of custom tags that this component may use.
 	CustomTags []string
@@ -81,6 +90,14 @@ type AnnotationResult struct {
 	// imported stylesheet triggers a rebuild even though the .pk source itself is unchanged.
 	ImportedStylePaths []string
 
+	// CheckedAssets lists the static asset files whose existence the annotation checked, in
+	// the order checked, so a cached result can be verified against the files.
+	CheckedAssets []AssetCheck
+
+	// Identity identifies the annotation that produced this result, including copies made
+	// after tree release. Zero denotes a result annotated outside this process.
+	Identity uint64
+
 	// UsesCaptcha indicates the template contains a piko:captcha element and needs captcha
 	// provider scripts loaded at runtime.
 	UsesCaptcha bool
@@ -89,4 +106,9 @@ type AnnotationResult struct {
 	// keeping the page out of the sitemap, the generated code defaults the page's robots
 	// rule to "noindex" so the rendered response carries the directive a crawler acts on.
 	SitemapNoindex bool
+
+	// TreeReleased is true when the annotation run released the annotated tree and the
+	// editor scope frames once the component's events were delivered, because the request's
+	// tree retention did not keep them. The result keeps every other fact.
+	TreeReleased bool
 }

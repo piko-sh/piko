@@ -22,11 +22,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"piko.sh/piko/internal/cssinliner"
 )
 
 type stubFSReader struct {
@@ -41,6 +44,13 @@ func (s *stubFSReader) ReadFile(_ context.Context, filePath string) ([]byte, err
 	s.readPaths = append(s.readPaths, filePath)
 	s.mu.Unlock()
 	return s.content, s.err
+}
+
+func (s *stubFSReader) StatFile(_ context.Context, filePath string) (fs.FileInfo, error) {
+	if s.err != nil {
+		return nil, s.err
+	}
+	return cssinliner.NewMemoryFileInfo(filePath, s.content), nil
 }
 
 func TestRecordingFSReaderRecordsCSSImports(t *testing.T) {

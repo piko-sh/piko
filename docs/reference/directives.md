@@ -10,7 +10,7 @@ nav:
 
 # Directives
 
-Directives are attributes that control rendering, handle events, bind data, and add behaviour to elements in a PK template. This page enumerates every directive Piko ships.
+Directives are attributes that control rendering, handle events, bind data and add behaviour to elements in a PK template. This page lists every directive that authors write in PK and PKC templates, grouped by purpose, and ends with the directives that only the compiler emits.
 
 <p align="center">
   <img src="../diagrams/directive-selector.svg"
@@ -20,11 +20,11 @@ Directives are attributes that control rendering, handle events, bind data, and 
 
 ## Conditional rendering
 
-For task patterns using the conditional directives, see the [conditionals how-to](../how-to/templates/conditionals.md) and [loops how-to](../how-to/templates/loops.md).
+These directives decide whether an element renders or shows. For task patterns, see the [conditionals how-to](../how-to/templates/conditionals.md).
 
 ### `p-if`
 
-Conditionally renders an element based on a boolean expression. When the condition is false the runtime removes the element from the DOM.
+Renders an element only when a boolean expression is true. When the condition is false, the runtime removes the element from the DOM.
 
 ```piko
 <template>
@@ -35,11 +35,11 @@ Conditionally renders an element based on a boolean expression. When the conditi
 </template>
 ```
 
-The expression accepts comparison (`>`, `<`, `==`), equality, logical conjunction (`&&`), disjunction (`||`), and negation (`!`).
+The expression accepts comparison (`>`, `<`, `==`), equality, logical conjunction (`&&`), disjunction (`||`) and negation (`!`).
 
 ### `p-else-if` and `p-else`
 
-Chain mutually exclusive conditions to a preceding `p-if`. `p-else-if` and `p-else` must immediately follow a `p-if` or another `p-else-if` at the same nesting level. Only the first matching branch renders.
+These directives chain mutually exclusive conditions to a preceding `p-if`. `p-else-if` and `p-else` must immediately follow a `p-if` or another `p-else-if` at the same nesting level. Only the first matching branch renders.
 
 ```piko
 <template>
@@ -54,7 +54,7 @@ Chain mutually exclusive conditions to a preceding `p-if`. `p-else-if` and `p-el
 
 ### `p-show`
 
-Toggles element visibility through the CSS `display` property. The element remains in the DOM and its event listeners, focus state, and form values persist across toggles. `p-if` instead removes and recreates the element.
+Toggles element visibility through the CSS `display` property. The element remains in the DOM, so its event listeners, focus state and form values persist across toggles, whereas `p-if` removes and recreates the element.
 
 ```html
 <template>
@@ -66,11 +66,11 @@ Toggles element visibility through the CSS `display` property. The element remai
 
 ## Loops
 
+These directives repeat elements and help the renderer track them. For task patterns, see the [loops how-to](../how-to/templates/loops.md).
+
 ### `p-for`
 
-Iterates over a slice, array, or map. The directive accepts two syntactic forms.
-
-Value-only form:
+Iterates over a slice, array or map. The directive accepts two syntactic forms, starting with the value-only form:
 
 ```piko
 <template>
@@ -80,7 +80,7 @@ Value-only form:
 </template>
 ```
 
-Index and value form:
+The index-and-value form binds the index as well:
 
 ```piko
 <template>
@@ -92,9 +92,9 @@ Index and value form:
 </template>
 ```
 
-The blank identifier `_` discards the index: `(_, item) in state.Items`.
+The blank identifier `_` discards the index, as in `(_, item) in state.Items`.
 
-For maps, the binding form is `(key, value)`. Map iteration order is deterministic (sorted by key).
+For maps, the binding form is `(key, value)`, and iteration follows the sorted order of the keys:
 
 ```piko
 <template>
@@ -109,7 +109,7 @@ For maps, the binding form is `(key, value)`. Map iteration order is determinist
 
 ### `p-key`
 
-Provides a unique identifier for list items so the renderer can reconcile DOM nodes when items enter, leave, or reorder.
+Provides a unique identifier for list items, so the renderer can reconcile DOM nodes when items enter, leave or reorder.
 
 ```piko
 <template>
@@ -119,13 +119,13 @@ Provides a unique identifier for list items so the renderer can reconcile DOM no
 </template>
 ```
 
-The key expression resolves to a value derived from the iterated item, such as a struct field, a string, a computed expression, or a method call.
+The key expression resolves to a value derived from the iterated item, such as a struct field, a string, a computed expression or a method call.
 
 ### `p-memo` (PKC only)
 
 Declares the values a row renders from. While none of those values change, the client renderer skips the whole props walk and child diff for that row. The directive sets the reserved `_memo` prop, which the renderer reads and never writes to the DOM.
 
-This tells the client-side reconciler what to skip, so it only applies to `.pkc` components. The server renders a `.pk` page and never runs the vdom diff, so `p-memo` does nothing there.
+This tells the client-side reconciler what to skip, so it only applies to `.pkc` components. The server renders a `.pk` page and never runs the client's virtual DOM comparison, so `p-memo` does nothing there.
 
 ```piko
 <template>
@@ -135,40 +135,40 @@ This tells the client-side reconciler what to skip, so it only applies to `.pkc`
 </template>
 ```
 
-Pass an array when a row reads from more than one source, such as `p-memo="[row, state.SelectedID]"`. The renderer compares dependencies by reference, one array item at a time, so replace objects instead of changing them in place.
+An array covers a row that reads from more than one source, such as `p-memo="[row, state.SelectedID]"`. The renderer compares dependencies by reference, one array item at a time, so objects must be replaced rather than changed in place.
 
-The dependencies must cover every non-static value the row renders. A missing dependency can leave a field wrong forever, not just late. Do not use `p-memo` on rows containing controlled inputs, because the skipped patch also skips setting `value` and `checked` again.
+The dependencies must cover every non-static value the row renders, because a missing dependency can leave a field permanently wrong. `p-memo` does not suit rows that contain controlled inputs, because the skipped patch also skips setting `value` and `checked` again.
 
-For the full contract and a way to verify skipping, see the [keyed-row memoisation how-to](../how-to/templates/memoise-keyed-rows.md).
+For the full contract and a way to check the skipping, see the [keyed-row memoisation how-to](../how-to/templates/memoise-keyed-rows.md).
 
 ## Event handling
 
 ### `p-on`
 
-Attaches an event handler to an element. The handler dispatches to one of three targets based on the prefix of the expression.
+Attaches an event handler to an element. The handler dispatches to one of three targets, chosen by the prefix of the expression:
 
 | Prefix | Target |
 |--------|--------|
 | *(none)* | Exported function from the page-local `<script>` block |
-| `action.` | Registered server action |
+| `action.` | Registered server action, called as `action.<package>.<Name>(...)` |
 | `helpers.` | Framework helper function |
 
 ```html
 <template>
   <button p-on:click="handleClick()">Click Me</button>
-  <button p-on:click="action.deleteUser(state.UserID)">Delete</button>
+  <button p-on:click="action.users.Delete(state.UserID)">Delete</button>
   <form p-on:submit.prevent="handleSubmit(event)">...</form>
 </template>
 ```
 
-Event modifiers append to the event name with a dot:
+Event modifiers follow the event name after a dot:
 
 | Modifier | Effect |
 |----------|--------|
 | `.prevent` | Calls `event.preventDefault()` before the handler |
 | `.stop` | Calls `event.stopPropagation()` before the handler |
-| `.once` | Handler fires only on the first event |
-| `.self` | Handler fires only when `event.target === event.currentTarget` |
+| `.once` | The handler fires only on the first event |
+| `.self` | The handler fires only when `event.target === event.currentTarget` |
 | `.passive` | Registers the listener with `{ passive: true }` |
 | `.capture` | Registers the listener in the capture phase |
 
@@ -178,10 +178,10 @@ Two synthetic identifiers are available inside `p-on` and `p-event` handler expr
 
 | Identifier | Type | Purpose |
 |---|---|---|
-| `$event` | the DOM `Event` (or `CustomEvent`) | The triggering event object. The annotator also accepts the bareword `event` as an alias. |
-| `$form` | the surrounding `<form>` element, or the form-associated host | The form element related to the event target. Action calls such as `action.users.Submit($form)` consume the serialised form data. |
+| `$event` | The DOM `Event` (or `CustomEvent`) | The triggering event object. The annotator also accepts the bareword `event` as an alias. |
+| `$form` | The surrounding `<form>` element, or the form-associated host | The form element related to the event target. Action calls such as `action.users.Submit($form)` receive the serialised form data. |
 
-Using `$event` outside a handler is a compile error. The analyser reports `$event can only be used in p-on or p-event handlers`.
+Using `$event` outside a handler is a compile error, which the analyser reports as `$event can only be used in p-on or p-event handlers`. These examples use both identifiers:
 
 ```html
 <form p-on:submit.prevent="action.users.Submit($form)">...</form>
@@ -190,12 +190,12 @@ Using `$event` outside a handler is a compile error. The analyser reports `$even
 
 ### `p-event`
 
-Attaches a handler for a custom DOM event dispatched by a child component. The handler dispatches with the same prefix scheme as [`p-on`](#p-on): a bare identifier resolves to a script function, `action.` resolves to a registered server action, and `helpers.` resolves to a framework helper.
+Attaches a handler for a custom DOM event that a child component dispatches. The handler uses the same prefix scheme as [`p-on`](#p-on), so a bare identifier resolves to a script function, `action.` to a registered server action and `helpers.` to a framework helper.
 
 ```html
 <template>
   <my-component p-event:update="onUpdate($event)"></my-component>
-  <my-component p-event:save="action.handleSave($form)"></my-component>
+  <my-component p-event:save="action.drafts.Save($form)"></my-component>
 </template>
 ```
 
@@ -203,7 +203,7 @@ Attaches a handler for a custom DOM event dispatched by a child component. The h
 
 ### `p-text`
 
-Sets the text content of an element. Content is HTML-escaped before insertion.
+Sets the text content of an element, escaping the content as HTML before inserting it.
 
 ```piko
 <template>
@@ -212,11 +212,11 @@ Sets the text content of an element. Content is HTML-escaped before insertion.
 </template>
 ```
 
-`p-text` and `{{ }}` interpolation produce equivalent output. `p-text` accepts the entire content as a single expression. `{{ }}` accepts mixed static and dynamic fragments.
+`p-text` and `{{ }}` interpolation produce the same output. `p-text` takes the entire content as a single expression, while `{{ }}` mixes static and dynamic fragments.
 
 ### `p-html`
 
-Renders the expression's string value as raw HTML, bypassing escaping.
+Renders the expression's string value as raw HTML, without escaping.
 
 ```piko
 <template>
@@ -224,13 +224,13 @@ Renders the expression's string value as raw HTML, bypassing escaping.
 </template>
 ```
 
-The directive bypasses HTML escaping. Content originating from untrusted sources can introduce cross-site scripting. The `html` standard library provides `html.EscapeString` for escaping individual values. The typical input comes from a renderer that sanitises its output (Markdown, rich-text editor).
+Because the directive skips HTML escaping, content from untrusted sources can introduce cross-site scripting. The `html` standard library provides `html.EscapeString` for escaping individual values. The typical input comes from a renderer that sanitises its output, such as a Markdown renderer or a rich-text editor.
 
 ## Attribute binding
 
 ### `:attribute` (shorthand)
 
-Binds an expression to an HTML attribute. The shorthand is the colon prefix on the attribute name.
+Binds an expression to an HTML attribute. The shorthand is a colon before the attribute name:
 
 ```piko
 <template>
@@ -239,11 +239,11 @@ Binds an expression to an HTML attribute. The shorthand is the colon prefix on t
 </template>
 ```
 
-The binding accepts data attributes (`:data-id`), ARIA attributes (`:aria-label`), boolean attributes (`:disabled`, `:checked`, `:readonly`, `:required`), and inline styles (`:style`).
+The binding accepts data attributes (`:data-id`), ARIA attributes (`:aria-label`), boolean attributes (`:disabled`, `:checked`, `:readonly`, `:required`) and inline styles (`:style`).
 
 ### `p-bind`
 
-The explicit form of attribute binding, equivalent to the colon shorthand.
+The explicit form of attribute binding, which works the same as the colon shorthand.
 
 ```html
 <template>
@@ -254,7 +254,7 @@ The explicit form of attribute binding, equivalent to the colon shorthand.
 
 ### `p-class`
 
-Applies CSS classes through an object expression. Each key is a class name. Each value is the boolean condition that toggles the class.
+Applies CSS classes through an object expression. Each key is a class name, and each value is the boolean condition that toggles the class.
 
 ```html
 <template>
@@ -266,7 +266,7 @@ Applies CSS classes through an object expression. Each key is a class name. Each
 
 ### `p-style`
 
-Applies inline styles through an object expression. Keys are CSS property names in camelCase. Values are the property values.
+Applies inline styles through an object expression. Keys are CSS property names in camelCase, and values are the property values.
 
 ```html
 <template>
@@ -278,9 +278,11 @@ Applies inline styles through an object expression. Keys are CSS property names 
 
 ## Form binding
 
+This directive binds form inputs to data.
+
 ### `p-model`
 
-Establishes two-way binding between a form input and a Response field. The input value tracks the field. User edits update the field on the next request cycle.
+Sets up two-way binding between a form input and a Response field. The input value tracks the field, and user edits update the field on the next request cycle.
 
 ```piko
 <template>
@@ -295,9 +297,11 @@ Establishes two-way binding between a form input and a Response field. The input
 
 ## Element references
 
+This directive names elements for scripts.
+
 ### `p-ref`
 
-Names an element so client-side script can address it through the `pk.refs` object.
+Names an element, so client-side script can address it through the `pk.refs` object.
 
 ```html
 <template>
@@ -316,11 +320,11 @@ A literal `pk.refs.<name>`, or `pkc.refs.<name>` in a `.pkc` component, that no 
 
 ## Collection binding
 
-For `p-collection`, `p-provider`, and `p-param`, see [Collections](collections-api.md). The `p-param` attribute names the route placeholder used to look up the current item. The default is `slug`.
+These attributes bind a page to a content collection. For `p-collection`, `p-provider` and `p-param`, see [Collections](collections-api.md). The `p-param` attribute names the route placeholder used to look up the current item. The default is `slug`.
 
 ### `p-collection-source`
 
-Names a Go import alias that supplies the module-content collection backing this page. The collection service reads the alias to resolve the source package whose published items drive route generation. The attribute lives on the `<template>` element alongside `p-collection`.
+Names a Go import alias that supplies the module-content collection behind this page. The collection service reads the alias to resolve the source package whose published items drive route generation. The attribute goes on the `<template>` element alongside `p-collection`:
 
 ```html
 <template p-collection="docs" p-collection-source="docs_pkg">
@@ -334,7 +338,7 @@ import docs_pkg "github.com/example/site-docs/content"
 </script>
 ```
 
-Piko matches the value against imports in the page's Go script block:
+Piko matches the value against imports in the page's Go script block, using these rules:
 
 - A named import matches only by its name. `import docs_pkg "github.com/example/site-docs/content"` matches `docs_pkg`, not `content`.
 - An unnamed import matches by the last element of its path. Piko skips a trailing major-version element, so `import "github.com/example/docs/v2"` matches `docs`.
@@ -342,11 +346,9 @@ Piko matches the value against imports in the page's Go script block:
 
 A value that matches no import fails the build with diagnostic [`T155`](diagnostics.md#t155), reported at the `<template>` tag. Piko does not fall back to the page's local content when source resolution fails.
 
-The accessors that consume this attribute are `HasCollectionSource()` and `GetCollectionSource()` on `*sfcparser.ParseResult`. See [`internal/sfcparser/dto.go`](https://github.com/piko-sh/piko/blob/master/internal/sfcparser/dto.go).
-
 ## Partials and slots
 
-Piko has two distinct slot mechanisms. The right one depends on whether you are filling a slot in a PK partial or in a PKC custom element.
+Piko has two separate slot mechanisms, and which one applies depends on whether a slot belongs to a PK partial or to a PKC custom element:
 
 | Target | Slot definition | Slot projection |
 |---|---|---|
@@ -355,7 +357,7 @@ Piko has two distinct slot mechanisms. The right one depends on whether you are 
 
 ### `p-slot` (PK partials only)
 
-Inside a PK partial invocation, names the slot in the parent partial that receives the marked element.
+Inside a PK partial invocation, `p-slot` names the slot in the parent partial that receives the marked element.
 
 ```html
 <my-partial>
@@ -368,7 +370,7 @@ The slot name must match a `<piko:slot name="...">` or `<slot name="...">` eleme
 
 ### Projecting into a PKC slot
 
-PKC components are real Web Components. Use plain HTML `slot="..."` attributes:
+PKC components are real Web Components, so content goes into their slots through plain HTML `slot="..."` attributes:
 
 ```html
 <piko-card>
@@ -378,15 +380,17 @@ PKC components are real Web Components. Use plain HTML `slot="..."` attributes:
 </piko-card>
 ```
 
-Inside the PKC `<template>` you place named `<slot>` elements (`<slot name="header">`, `<slot name="footer">`) and the unnamed `<slot>` for default content.
+Inside the PKC `<template>`, named `<slot>` elements (`<slot name="header">`, `<slot name="footer">`) receive named content, and the unnamed `<slot>` receives default content.
 
 ## Animation timelines (PKC only)
 
+This directive ties elements to animation timelines in client components.
+
 ### `p-timeline`
 
-The `p-timeline` directive controls animation timeline behaviour. Supported only in PKC files that opt into animation features (`enable="animation"`).
+The `p-timeline` directive controls animation timeline behaviour. It works only in PKC files that opt into animation features with `enable="animation"`.
 
-The currently documented argument is `:hidden`, which marks an element as hidden until an animation timeline reveals it.
+`p-timeline` takes one argument, `:hidden`, which marks an element as hidden until an animation timeline reveals it:
 
 ```html
 <h1 p-ref="title" p-timeline:hidden>Hello, Piko</h1>
@@ -396,9 +400,11 @@ The compiler rewrites the attribute to `p-timeline-hidden` in the output. CSS ke
 
 ## Key scoping
 
+This directive keeps keys from colliding across sections of a template.
+
 ### `p-context`
 
-Declares a key-namespace boundary. Inside the boundary, `p-key` values resolve relative to the context, allowing two sections of a template to share a key without colliding. The expression resolves to a string.
+Declares a key-namespace boundary. Inside the boundary, `p-key` values resolve relative to the context, so two sections of a template can use the same key without colliding. The expression resolves to a string.
 
 ```piko
 <template>
@@ -413,9 +419,32 @@ Declares a key-namespace boundary. Inside the boundary, `p-key` values resolve r
 
 For task patterns, see the [key scoping how-to](../how-to/templates/key-scoping.md).
 
+## Modals
+
+This directive opens a modal element when the user clicks the element that carries it.
+
+### `p-modal`
+
+`p-modal:selector` holds a CSS selector for the modal element, usually in the form `[modal=name]`, which matches an element with a `modal="name"` attribute. When the modal element has a `request()` method, the runtime calls it with the values of these optional attributes from the clicked element:
+
+| Attribute | Value passed to the modal |
+|---|---|
+| `p-modal:title` | Dialogue title |
+| `p-modal:message` | Dialogue message |
+| `p-modal:cancel_label` | Label of the cancel button |
+| `p-modal:confirm_label` | Label of the confirm button |
+| `p-modal:confirm_action` | Action to run on confirmation |
+| `p-modal-param:<name>` | A named parameter, one attribute per parameter |
+
+```html
+<button type="button" p-modal:selector="[modal=delete-quote]" p-modal:title="Delete quote">Delete</button>
+```
+
+When the modal closes, the clicked element receives a `modal-confirmed` or `modal-cancelled` event. A modal element without `request()` gets an `open` attribute instead. If no element matches the selector, the clicked element receives a `modal-not-found` event. A `[modal=name]` selector that matches no `modal` attribute on the page, its layout or any partial gets the build warning [`T158`](diagnostics.md#t158).
+
 ## Framework-internal directives
 
-The compiler emits these directives. They do not appear in authored templates.
+The compiler emits these directives, so they do not appear in authored templates.
 
 | Directive | Purpose |
 |---|---|
@@ -447,7 +476,7 @@ The compiler emits these directives. They do not appear in authored templates.
 | Directive | Example |
 |-----------|---------|
 | `p-on:event` | `<button p-on:click="handleClick()">Click</button>` |
-| `p-on:event` (action) | `<button p-on:click="action.deleteItem()">Delete</button>` |
+| `p-on:event` (action) | `<button p-on:click="action.items.Delete(state.ItemID)">Delete</button>` |
 | `p-on:event.prevent` | `<form p-on:submit.prevent="handleSubmit(event)">...</form>` |
 | `p-event:name` | `<my-widget p-event:update="onUpdate()">...</my-widget>` |
 
@@ -480,6 +509,12 @@ The compiler emits these directives. They do not appear in authored templates.
 | `p-slot` | `<div p-slot="header">...</div>` |
 | `p-timeline:hidden` | `<h1 p-timeline:hidden>...</h1>` |
 
+### Modal directives
+
+| Directive | Example |
+|-----------|---------|
+| `p-modal:selector` | `<button p-modal:selector="[modal=confirm]">Open</button>` |
+
 ### Key scoping directives
 
 | Directive | Example |
@@ -491,6 +526,6 @@ The compiler emits these directives. They do not appear in authored templates.
 
 - [Template syntax reference](template-syntax.md) for the expression language used inside directive values.
 - [PK file format reference](pk-file-format.md) for the surrounding file structure.
-- [How to conditionals](../how-to/templates/conditionals.md), [how to loops](../how-to/templates/loops.md), and [how to memoise keyed rows](../how-to/templates/memoise-keyed-rows.md) for task recipes.
-- [How to control component attribute merging](../how-to/templates/attribute-merging.md), [how to scope and bridge component CSS](../how-to/templates/scoped-css.md), and [how to control partial refresh behaviour](../how-to/templates/partial-refresh.md).
+- [How to conditionally render elements](../how-to/templates/conditionals.md), [how to loop over data in a template](../how-to/templates/loops.md) and [how to memoise keyed rows with p-memo](../how-to/templates/memoise-keyed-rows.md) for task recipes.
+- [How to control component attribute merging](../how-to/templates/attribute-merging.md), [how to scope and bridge component CSS](../how-to/templates/scoped-css.md) and [how to control partial refresh behaviour](../how-to/templates/partial-refresh.md).
 - [Scenario 004: product catalogue](../../examples/scenarios/004_product_catalogue/) for directives in action.

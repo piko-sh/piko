@@ -1,6 +1,4 @@
-<!-- A PKC (client-side Web Component). The name="pp-counter" attribute sets
-     the custom element tag. Reactive state triggers re-renders automatically.
-     See https://piko.sh/docs/guide/client-components -->
+<!-- The name attribute registers this component as the pp-counter custom element. -->
 <template name="pp-counter">
     <div class="counter">
         <p id="count" p-class="{ negative: state.count < 0 }" p-text="state.count"></p>

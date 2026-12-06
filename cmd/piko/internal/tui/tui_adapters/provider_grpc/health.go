@@ -113,7 +113,7 @@ func (p *HealthProvider) Refresh(ctx context.Context) error {
 	return instrumentedCall(ctx, func() error {
 		response, err := p.conn.healthClient.GetHealth(ctx, &pb.GetHealthRequest{})
 		if err != nil {
-			l.Debug("Failed to fetch health status", logger.Error(err))
+			l.Debug(ctx, "Failed to fetch health status", logger.Error(err))
 			return fmt.Errorf("fetching health: %w", err)
 		}
 

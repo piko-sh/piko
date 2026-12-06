@@ -38,6 +38,7 @@ import (
 	"piko.sh/piko/internal/markdown/markdown_domain"
 	"piko.sh/piko/internal/markdown/markdown_dto"
 	"piko.sh/piko/internal/render/render_domain"
+	"piko.sh/piko/wdk/clock"
 	"piko.sh/safedisk"
 )
 
@@ -107,6 +108,9 @@ type MarkdownProvider struct {
 	// Check for project-level operations.
 	scanner *fileScanner
 
+	// clock supplies the cutoff for hashing recently modified file contents.
+	clock clock.Clock
+
 	// name is the unique identifier for this provider.
 	name string
 }
@@ -139,6 +143,7 @@ func NewMarkdownProvider(
 		renderService:   renderService,
 		assetRegistrar:  assetRegistrar,
 		scanner:         newFileScanner(sandbox),
+		clock:           clock.RealClock(),
 		name:            name,
 	}
 
@@ -159,6 +164,13 @@ func (*MarkdownProvider) Type() collection_domain.ProviderType {
 	return collection_domain.ProviderTypeStatic
 }
 
+// ConcurrencySafe reports whether the provider can expand collections concurrently.
+//
+// Returns bool which is always true.
+func (*MarkdownProvider) ConcurrencySafe() bool {
+	return true
+}
+
 // DiscoverCollections scans the configured paths and returns available collections.
 //
 // For markdown, each subdirectory under the base path is treated as a collection.
@@ -173,13 +185,13 @@ func (m *MarkdownProvider) DiscoverCollections(
 	config collection_dto.ProviderConfig,
 ) ([]collection_dto.CollectionInfo, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("Discovering markdown collections",
+	l.Internal(ctx, "Discovering markdown collections",
 		logger_domain.String("base_path", config.BasePath))
 
 	contentPath := keyContent
 
 	if _, err := m.sandbox.Stat(contentPath); err != nil {
-		l.Warn("Content directory does not exist",
+		l.Warn(ctx, "Content directory does not exist",
 			logger_domain.String(keyPath, contentPath))
 		return []collection_dto.CollectionInfo{}, nil
 	}
@@ -197,7 +209,7 @@ func (m *MarkdownProvider) DiscoverCollections(
 		}
 	}
 
-	l.Internal("Collection discovery complete",
+	l.Internal(ctx, "Collection discovery complete",
 		logger_domain.Int("collection_count", len(collections)))
 
 	return collections, nil
@@ -235,7 +247,7 @@ func (m *MarkdownProvider) FetchStaticContent(
 	source collection_dto.ContentSource,
 ) ([]collection_dto.ContentItem, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("Fetching static markdown content",
+	l.Internal(ctx, "Fetching static markdown content",
 		logger_domain.String(keyCollection, collectionName),
 		logger_domain.Bool("is_external_module", source.IsExternal))
 
@@ -259,13 +271,13 @@ func (m *MarkdownProvider) FetchStaticContent(
 	}
 
 	if len(files) == 0 {
-		l.Warn("No markdown files found in collection",
+		l.Warn(ctx, "No markdown files found in collection",
 			logger_domain.String(keyCollection, collectionName),
 			logger_domain.String(keyPath, collectionPath))
 		return []collection_dto.ContentItem{}, nil
 	}
 
-	l.Internal("Markdown files discovered",
+	l.Internal(ctx, "Markdown files discovered",
 		logger_domain.Int("count", len(files)))
 
 	analyser := newPathAnalyser(config.Locales, config.DefaultLocale)
@@ -274,7 +286,7 @@ func (m *MarkdownProvider) FetchStaticContent(
 		return nil, fmt.Errorf("processing markdown collection %q: %w", collectionName, err)
 	}
 
-	l.Internal("Markdown processing complete",
+	l.Internal(ctx, "Markdown processing complete",
 		logger_domain.Int("items_processed", len(items)),
 		logger_domain.Int("translation_groups", len(translationGroups)))
 
@@ -352,7 +364,7 @@ func (m *MarkdownProvider) ComputeETag(
 	source collection_dto.ContentSource,
 ) (string, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("Computing ETag for markdown collection",
+	l.Internal(ctx, "Computing ETag for markdown collection",
 		logger_domain.String(keyCollection, collectionName))
 
 	if source.Sandbox == nil {
@@ -402,7 +414,7 @@ func (m *MarkdownProvider) ComputeETag(
 
 	etag := fmt.Sprintf("md-%016x", h.Sum64())
 
-	l.Internal("Computed ETag",
+	l.Internal(ctx, "Computed ETag",
 		logger_domain.String(keyCollection, collectionName),
 		logger_domain.String("etag", etag),
 		logger_domain.Int("file_count", len(files)))
@@ -437,7 +449,7 @@ func (m *MarkdownProvider) ValidateETag(
 
 	changed = currentETag != expectedETag
 
-	l.Internal("Validated ETag",
+	l.Internal(ctx, "Validated ETag",
 		logger_domain.String(keyCollection, collectionName),
 		logger_domain.String("expected", expectedETag),
 		logger_domain.String("current", currentETag),
@@ -507,7 +519,7 @@ func (m *MarkdownProvider) processCollectionFiles(
 			continue
 		}
 		if err != nil {
-			l.Warn("Failed to process markdown file",
+			l.Warn(ctx, "Failed to process markdown file",
 				logger_domain.String(keyPath, file.relativePath),
 				logger_domain.Error(err))
 			continue
@@ -549,7 +561,7 @@ func (m *MarkdownProvider) processCollectionEntry(
 
 	files, err := m.scanner.scanDirectory(ctx, collectionPath)
 	if err != nil {
-		l.Warn("Cannot scan collection directory",
+		l.Warn(ctx, "Cannot scan collection directory",
 			logger_domain.String(keyCollection, collectionName),
 			logger_domain.Error(err))
 		return collection_dto.CollectionInfo{}, false
@@ -558,7 +570,7 @@ func (m *MarkdownProvider) processCollectionEntry(
 	localesFound := m.detectLocalesInFiles(files, config.Locales, config.DefaultLocale)
 	info := buildCollectionInfo(collectionName, m.sandbox.Root(), collectionPath, files, localesFound)
 
-	l.Internal("Discovered markdown collection",
+	l.Internal(ctx, "Discovered markdown collection",
 		logger_domain.String("name", collectionName),
 		logger_domain.Int("item_count", len(files)),
 		logger_domain.Strings("locales", localesFound))
@@ -617,7 +629,7 @@ func (m *MarkdownProvider) processMarkdownFile(
 	ctx, l := logger_domain.From(ctx, log)
 	pathInfo := analyser.Analyse(file.relativePath, collectionName)
 
-	l.Trace("Processing markdown file",
+	l.Trace(ctx, "Processing markdown file",
 		logger_domain.String(keyPath, file.relativePath),
 		logger_domain.String("locale", pathInfo.locale),
 		logger_domain.String("slug", pathInfo.slug))
@@ -695,7 +707,7 @@ func (m *MarkdownProvider) resolveAndRewriteAssets(
 	nodeCount := 0
 	for node := range tree.Nodes() {
 		if err := ctx.Err(); err != nil {
-			l.Warn("Context cancelled while rewriting markdown attributes",
+			l.Warn(ctx, "Context cancelled while rewriting markdown attributes",
 				logger_domain.String(keyPath, mdRelativePath),
 				logger_domain.Error(err))
 			return
@@ -705,7 +717,7 @@ func (m *MarkdownProvider) resolveAndRewriteAssets(
 		}
 		nodeCount++
 		if nodeCount > maxNodesPerDocument {
-			l.Warn("Exceeded node-walk cap while rewriting markdown attributes",
+			l.Warn(ctx, "Exceeded node-walk cap while rewriting markdown attributes",
 				logger_domain.String(keyPath, mdRelativePath),
 				logger_domain.Int("max", maxNodesPerDocument))
 			return
@@ -799,7 +811,7 @@ func (m *MarkdownProvider) rewriteElementImg(
 
 	serveURL, err := m.assetRegistrar.RegisterCollectionAsset(ctx, sandbox, resolved, collectionName)
 	if err != nil {
-		l.Warn("Failed to register markdown asset; preserving original src",
+		l.Warn(ctx, "Failed to register markdown asset; preserving original src",
 			logger_domain.String(keyPath, mdRelativePath),
 			logger_domain.String("src", src),
 			logger_domain.String("resolved", resolved),
@@ -808,7 +820,7 @@ func (m *MarkdownProvider) rewriteElementImg(
 	}
 
 	node.SetAttribute(attributeSrc, serveURL)
-	l.Trace("Rewrote markdown asset src",
+	l.Trace(ctx, "Rewrote markdown asset src",
 		logger_domain.String(keyPath, mdRelativePath),
 		logger_domain.String("original_src", src),
 		logger_domain.String("serve_url", serveURL))
@@ -856,7 +868,7 @@ func (*MarkdownProvider) rewriteElementAnchor(
 	node.SetAttribute(attributeHref, newHref)
 	node.TagName = tagNamePikoAnchor
 	_, l := logger_domain.From(ctx, log)
-	l.Trace("Rewrote markdown anchor href",
+	l.Trace(ctx, "Rewrote markdown anchor href",
 		logger_domain.String(keyPath, mdRelativePath),
 		logger_domain.String("original_href", href),
 		logger_domain.String("new_href", newHref))
@@ -957,7 +969,7 @@ func (m *MarkdownProvider) extractPlainContent(
 	}
 	plainContent, err := m.renderService.RenderASTToPlainText(ctx, processed.PageAST)
 	if err != nil {
-		l.Warn("Failed to extract plain text from AST",
+		l.Warn(ctx, "Failed to extract plain text from AST",
 			logger_domain.String(keyPath, relativePath),
 			logger_domain.Error(err))
 		return ""
@@ -984,7 +996,7 @@ func (*MarkdownProvider) linkTranslations(
 			continue
 		}
 
-		l.Trace("Linking translations",
+		l.Trace(ctx, "Linking translations",
 			logger_domain.String("translation_key", translationKey),
 			logger_domain.Int("locale_count", len(indices)))
 
@@ -1009,7 +1021,7 @@ func (*MarkdownProvider) linkTranslations(
 		}
 	}
 
-	l.Trace("Translation linking complete",
+	l.Trace(ctx, "Translation linking complete",
 		logger_domain.Int("items_linked", linkedCount))
 }
 
@@ -1043,7 +1055,7 @@ func (*MarkdownProvider) extractNavigationMetadata(
 				"sidebar": deriveNavFromPath(pathInfo),
 			},
 		}
-		l.Trace("Derived navigation from path",
+		l.Trace(ctx, "Derived navigation from path",
 			logger_domain.Strings("path_segments", pathInfo.pathSegments))
 	}
 

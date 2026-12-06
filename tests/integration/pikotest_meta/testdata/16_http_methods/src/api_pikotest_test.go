@@ -24,7 +24,7 @@ import (
 
 	"piko.sh/piko"
 
-	api "testcase_16_http_methods/pages/pages_api_60975cfd"
+	api "testcase_16_http_methods/dist/pages/pages_api_1854be6d"
 )
 
 func TestHTTPMethods_GET(t *testing.T) {

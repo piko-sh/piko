@@ -222,28 +222,28 @@ func cloneNode(original *ast_domain.TemplateNode) *ast_domain.TemplateNode {
 		copiedNode.Attributes = make([]ast_domain.HTMLAttribute, len(original.Attributes))
 		copy(copiedNode.Attributes, original.Attributes)
 	}
-	if original.DynamicAttributes != nil {
-		copiedNode.DynamicAttributes = make([]ast_domain.DynamicAttribute, len(original.DynamicAttributes))
-		copy(copiedNode.DynamicAttributes, original.DynamicAttributes)
+	if original.DynamicAttributes() != nil {
+		copiedNode.SetDynamicAttributes(make([]ast_domain.DynamicAttribute, len(original.DynamicAttributes())))
+		copy(copiedNode.DynamicAttributes(), original.DynamicAttributes())
 	}
-	if original.Directives != nil {
-		copiedNode.Directives = make([]ast_domain.Directive, len(original.Directives))
-		copy(copiedNode.Directives, original.Directives)
+	if original.Directives() != nil {
+		copiedNode.SetDirectives(make([]ast_domain.Directive, len(original.Directives())))
+		copy(copiedNode.Directives(), original.Directives())
 	}
-	if original.OnEvents != nil {
-		copiedNode.OnEvents = make(map[string][]ast_domain.Directive, len(original.OnEvents))
-		for k, v := range original.OnEvents {
+	if original.OnEvents() != nil {
+		copiedNode.SetOnEvents(make(map[string][]ast_domain.Directive, len(original.OnEvents())))
+		for k, v := range original.OnEvents() {
 			sliceCopy := make([]ast_domain.Directive, len(v))
 			copy(sliceCopy, v)
-			copiedNode.OnEvents[k] = sliceCopy
+			copiedNode.OnEvents()[k] = sliceCopy
 		}
 	}
-	if original.CustomEvents != nil {
-		copiedNode.CustomEvents = make(map[string][]ast_domain.Directive, len(original.CustomEvents))
-		for k, v := range original.CustomEvents {
+	if original.CustomEvents() != nil {
+		copiedNode.SetCustomEvents(make(map[string][]ast_domain.Directive, len(original.CustomEvents())))
+		for k, v := range original.CustomEvents() {
 			sliceCopy := make([]ast_domain.Directive, len(v))
 			copy(sliceCopy, v)
-			copiedNode.CustomEvents[k] = sliceCopy
+			copiedNode.CustomEvents()[k] = sliceCopy
 		}
 	}
 	if original.Children != nil {

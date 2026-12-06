@@ -1,0 +1,5 @@
+{
+  "description": "A component that holds only a closed licence comment annotates to an empty result that still carries its virtual module, not an internal error.",
+  "expectedDiagnostics": 0,
+  "diagnostics": []
+}

@@ -10,26 +10,26 @@ nav:
 
 # About browser testing
 
-Piko ships two testing substrates. Pikotest runs unit tests against compiled templates without a browser, hitting the AST directly. The browser harness in `wdk/browser` runs the full compiled server in a real headless Chrome and drives it through Chromedp. Each has a role. This page explains where the boundary sits and why both exist.
+Piko ships two layers for testing. Pikotest runs unit tests against compiled templates without a browser, working directly on the AST (the tree of nodes the compiler builds from a template). The browser harness in `wdk/browser` runs the full compiled server and drives it from a real headless browser, usually Chrome through Chromedp. Each layer has a role, and this page explains where the boundary sits and why both exist.
 
-## The fast layer and the true layer
+## The fast layer and the realistic layer
 
-Pikotest is fast. A test renders a component's AST, asserts on the structure, and moves on. No browser boots, no server starts, no network round-trip. A table-driven pikotest pass over twenty scenarios runs in milliseconds. The cost is that pikotest does not exercise the client-side runtime. PKC reactive state, the event bus, partial refresh, and server actions do not run under pikotest.
+The two layers trade speed against realism. A pikotest test renders a component's AST, asserts on the structure and moves on, and it is fast because no browser boots, no server starts and nothing crosses the network, so a table-driven pass over twenty scenarios runs in milliseconds. The cost is that pikotest does not exercise the client-side runtime, which means PKC reactive state, the event bus, partial refresh and server actions do not run under it.
 
-The browser harness is slow. A single test compiles the project, starts the server, boots Chrome, loads a page, runs scripts, and asserts against the rendered DOM. Round-trip time for one assertion is hundreds of milliseconds even on a fast machine. The cost buys truth. The test exercises the real browser on the real server.
+The browser harness is slow by comparison. A single test compiles the project, starts the server, boots the browser, loads a page, runs scripts and asserts against the rendered DOM, so one assertion takes hundreds of milliseconds even on a fast machine. That cost buys realism, because the test exercises the real browser against the real server.
 
-The trade-off is familiar from other testing disciplines. Unit tests are fast and local, integration tests are slow and global, and most codebases need both. Pikotest handles the unit layer. The browser harness handles the integration layer.
+The trade-off is familiar from other kinds of testing, where unit tests are fast and local, integration tests are slow and global, and most codebases need both. Pikotest handles the unit layer and the browser harness handles the integration layer.
 
 ## Where each layer shines
 
-Pikotest shines for:
+Each layer suits a different kind of question. Pikotest works best for:
 
 - Assertions about what the template produces for a given data shape. "Given this customer, the customer card renders with their name and their plan."
 - Branching logic that would be tedious to cover at the browser level. "Given an empty list, the empty state shows. Given one item, the singular-item layout shows. Given five items, the list layout shows."
 - Action validation. "Given this input, the action returns a field-level error on `email`."
 - Metadata assertions. "Given this page, the `<title>` and Open Graph tags are correct."
 
-The browser harness shines for:
+The browser harness works best for:
 
 - PKC component behaviour. "When the user clicks the button, the counter increments and the DOM reflects the change."
 - End-to-end flows. "The user fills the form, submits, sees a toast, and lands on the success page."
@@ -37,68 +37,68 @@ The browser harness shines for:
 - Cross-page navigation with state. "The user logs in, visits a protected page, logs out, and the protected page now redirects."
 - DOM regression. "The dashboard markup at this breakpoint matches the reference HTML snapshot."
 
-The boundary works in practice as follows. If a test answers itself from the AST without running JavaScript, use pikotest. If the answer requires the runtime, use the browser harness.
+In practice the boundary is simple. If a test can find its answer in the AST without running JavaScript, pikotest is the right layer, and if the answer needs the runtime, the browser harness is.
 
 ## Why the harness is separate from pikotest
 
-Pikotest runs in-process with the server code. A pikotest fails fast because it does not go through the network. Adding browser support to pikotest would pull Chromedp into the unit-test dependency tree, which in turn drags a Chrome installation into every build. The dependency cost is too high for the volume of unit tests Piko wants to encourage.
+Pikotest runs in the same process as the server code, so a failing test reports quickly without going through the network. Adding browser support to pikotest would pull Chromedp into the unit-test dependencies, which in turn would require a Chrome installation for every build. That cost is too high for the number of unit tests Piko wants to encourage.
 
-Keeping the harness separate makes the trade explicit at the import level. A package that imports `pikotest` runs fast tests. A package that imports `wdk/browser` runs slow tests. Build engineers can split the two into separate CI jobs, or run pikotest on every commit and browser tests on pull requests.
+Keeping the harness separate makes the trade-off visible in the imports, because a package that imports `pikotest` runs fast tests and a package that imports `wdk/browser` runs slow ones. Build engineers can then split the two into separate CI jobs, or run pikotest on every commit and browser tests on pull requests.
 
 ## Declarative specs as the cheap starting point
 
-The programmatic Page API is expressive. Every assertion is Go code, every condition a Go expression. But writing Go for a test that is a linear script (navigate, fill, click, assert) feels heavy. The declarative `TestSpec` JSON format is a cheaper option for those cases.
+The programmatic Page API is expressive, because every assertion is Go code and every condition is a Go expression. Writing Go for a test that is a linear script (navigate, fill, click, assert) feels heavy, though, so the declarative `TestSpec` JSON format offers a cheaper option for those cases.
 
-A spec is a list of steps. Each step names an action and its arguments. Step actions cover navigation and interaction (`navigate`, `click`, `fill`, `setValue`, `submit`, `setFiles`, `triggerBusEvent`, `pikoBusEmit`, `pikoPartialReload`, `waitForSelector`, `waitForText`, `setViewport`, and so on). Assertions use the `checkText`, `checkTextContains`, and `checkTextNotContains` family. A QA engineer without deep Go knowledge can write a spec after seeing one example. A non-technical product owner can often read one and understand what the test does. Specs live as data files in `testdata/`.
+Store linear browser scenarios as JSON files in `testdata/`. Each step names an operation and its arguments. For example, navigate to a form, fill and submit it, then check the result with `checkText`.
 
-The term "gateway drug" is deliberate. Specs work for linear flows. When a test needs branching, conditional assertions, or loops, it needs the full Page API. Starting with a spec and promoting to Go is a natural path. Starting with Go is the right default for complex flows.
+Specs suit linear flows. When a test needs branching, conditional assertions or loops, it needs the full Page API, so a natural path is to start with a spec and move to Go once the test outgrows it. For complex flows, Go is the better starting point.
 
-Piko registers the spec runner against the same Chromedp action and assertion handlers the Page API drives, but neither vocabulary auto-generates from the other. Adding new step or assertion handlers requires an explicit entry in the dispatch table, so the spec surface grows deliberately. Notably the spec layer does not expose the golden assertion. HTML snapshot comparisons are only available from Go.
+A `captureDOM` step and a Go test using `MatchGolden` can compare against the same HTML file.
 
 ## Goldens as regression triggers
 
-Structural regression is a class of bug where the code looks correct but the rendered DOM is wrong. A template tweak reorders elements. A refactor drops an attribute. A partial omits a slot. Unit tests do not always catch these. They pass because the data shape stays the same while the markup that surrounds it shifts.
+Structural regression is a class of bug where the code looks correct but the rendered DOM is wrong, for example when a template tweak reorders elements, a refactor drops an attribute or a partial omits a slot. Unit tests often miss these, because the data stays the same while the surrounding markup shifts.
 
-Golden files are pre-recorded HTML snapshots compared on each run. The harness fetches the matched element, runs it through `NormaliseDOM` (which strips volatile attributes and collapses whitespace), and diffs the result against the file on disk. A failing golden test is a strong signal that the markup changed.
+Golden files are pre-recorded HTML snapshots that the harness compares on each run. The harness fetches the matched element, runs it through `NormaliseDOM` (which strips volatile attributes and collapses whitespace), and compares the result with the file on disk, so a failing golden test is a strong signal that the markup changed.
 
-Piko's golden support is deliberately simple. `MatchGolden(selector, name)` captures the normalised HTML of the element identified by `selector` and compares it against `testdata/golden/<name>.html` relative to the test working directory. Regeneration uses the `PIKO_UPDATE_GOLDEN=1` environment variable (the test runner also accepts `-update-goldens` as a flag), which writes the current DOM into the golden file. There is no built-in diff viewer. Teams usually rely on whatever their version control system produces.
+`MatchGolden(selector, name)` compares the selected element with `testdata/golden/<name>.html` under the test working directory. Set `PIKO_UPDATE_GOLDEN=1` or pass `-update-goldens` to write the current snapshot. A declarative spec can also use `WithUpdateGoldens(true)`. Review the resulting diff before accepting it.
 
-Because the comparison is HTML instead of a screenshot, the harness is blind to purely visual regressions (CSS-only changes that do not alter the markup). Use a dedicated screenshot tool when pixel fidelity matters.
+Because the comparison uses HTML instead of a screenshot, the harness cannot see purely visual regressions (CSS-only changes that do not alter the markup), so a dedicated screenshot tool is the better choice when exact pixels matter.
 
-Common failure modes:
+Golden tests tend to fail for three reasons, and each has a standard remedy:
 
-- **Flaky goldens**. Time-sensitive content rendered into the DOM (a "last updated" timestamp) fails every run. Fix: either freeze time in the test environment, or scope the golden to a stable subtree.
-- **Order-sensitive markup**. Maps and other unordered collections may serialise differently. Fix: have the template render in a deterministic order before the assertion.
-- **Viewport-sensitive markup**. Some templates omit nodes at certain breakpoints. Fix: always apply a viewport preset before the assertion.
+- **Flaky goldens**. Time-sensitive content rendered into the DOM (a "last updated" timestamp) fails every run. To avoid this, freeze time in the test environment or scope the golden to a stable subtree.
+- **Order-sensitive markup**. Maps and other unordered collections may serialise in a different order each time. To avoid this, make the template render in a deterministic order.
+- **Viewport-sensitive markup**. Some templates omit nodes at certain breakpoints. To avoid this, apply a viewport preset before the assertion.
 
 ## Piko-specific hooks
 
-The harness exposes methods starting with `Piko*` that reach into Piko's client runtime. These are pragmatic concessions. Testing a PKC component's reactive state is much easier if the test can inspect the state directly. The test can also trigger a bus event from the harness or watch the event log.
+The harness exposes methods starting with `Piko*` that reach into Piko's client runtime. They are a practical concession, because testing a PKC component's reactive state is much easier when the test can inspect that state directly, trigger a bus event from the harness or watch the event log.
 
-The alternative would be to test only through observable DOM behaviour. That works for most assertions but becomes awkward when the test wants to verify that a specific event fired even though the DOM response is subtle. The `PikoBus*` and `PikoPartial*` helpers cut through the indirection.
+The alternative would be to test only through observable DOM behaviour. That works for most assertions, but it becomes awkward when the test needs to confirm that a specific event fired and the DOM response is subtle, which is where the `PikoBus*` and `PikoPartial*` helpers save effort.
 
-Using the hooks has a cost. A test that asserts on bus events takes a dependency on Piko's event model. If the event model changes, the test has to change. This is acceptable because the test is Piko-aware by its nature. It tests Piko behaviour, not browser behaviour in general.
+Using the hooks has a cost, because a test that asserts on bus events depends on Piko's event model and has to change when that model changes. The cost is acceptable, since such a test checks Piko behaviour rather than browser behaviour in general.
 
 ## The cost of keeping the harness running
 
-A browser test is a wall-clock budget. Ten browser tests that each take two seconds cost twenty seconds. A hundred such tests cost over three minutes, which starts to hurt developer iteration. Two mitigations ship with the harness:
+Every browser test spends real time. Ten browser tests that each take two seconds cost twenty seconds, and a hundred such tests cost over three minutes, which starts to slow developers down. The harness ships two ways to reduce that cost:
 
-- Shared harness. `TestMain` sets up one harness for the whole package. Every test reuses the compiled binary, the running server, and the browser process. Setup cost amortises over the full test list.
-- `WithSkipBuild(true)`. If the binary is already built, skip the recompile. Useful when iterating on test code without touching application code.
+- A shared harness, where `TestMain` sets up one harness for the whole package and every test reuses the compiled binary, the running server and the browser process, so the set-up cost is spread across the full test list.
+- `WithSkipBuild(true)`, which skips the recompile when the binary is already built and helps when you change test code without touching application code.
 
-Watch the longer-term cost. A thousand browser tests that each take two seconds run for over half an hour. At that scale, split the suite and run most tests on pull requests and a smaller smoke subset on every commit.
+The longer-term cost also grows, because a thousand browser tests that each take two seconds run for over half an hour. At that scale it pays to split the suite, running most tests on pull requests and a smaller smoke subset on every commit.
 
 ## When not to reach for the browser harness
 
-Interactive debugging of a broken page is usually faster in a real browser than in the harness. The `-interactive` flag opens a TUI that pauses at each step, but the browser's dev tools (breakpoint in JavaScript, inspect DOM, live-edit CSS) still offer more control. Use the harness for automated assertions, not for exploratory debugging.
+The browser harness is the wrong tool for some jobs. Interactive debugging of a broken page is usually faster in a real browser than in the harness, because although the `-interactive` flag opens a TUI (a terminal interface) that pauses at each step, the browser's developer tools (JavaScript breakpoints, DOM inspection, live CSS editing) still offer more control. The harness is best kept for automated assertions rather than exploratory debugging.
 
-Load testing is a different discipline. A browser harness measures correctness, not performance. A single browser driving a Piko server does not produce the concurrency profile of production traffic. For load testing use a dedicated tool (k6, vegeta, ab) against the HTTP endpoint.
+Load testing needs a different tool, because a browser harness measures correctness rather than performance, and a single browser driving a Piko server cannot reproduce the concurrency of production traffic. A dedicated tool such as k6, vegeta or ab, pointed at the HTTP endpoint, does that job.
 
-Accessibility testing through the harness is possible but partial. Automated accessibility checks (axe-core run from the browser) catch a wide class of violations. They do not replace a manual screen-reader walkthrough, and a clean automated pass does not imply an accessible page.
+Accessibility testing through the harness is possible but partial. Automated accessibility checks (axe-core run from the browser) catch a wide range of violations, but they do not replace a manual screen-reader walkthrough, and a clean automated pass does not mean the page is accessible.
 
 ## See also
 
-- [Browser testing harness reference](../reference/browser-testing.md) for the complete Page, Harness, and Spec API.
-- [How to browser testing](../how-to/browser-testing.md) for scaffolding a first test, using device emulation, writing a spec file, and refreshing goldens.
+- [Browser testing harness reference](../reference/browser-testing.md) for the complete Page, Harness and Spec API.
+- [How to browser testing](../how-to/browser-testing.md) for scaffolding a first test, using device emulation, writing a spec file and refreshing goldens.
 - [Testing API reference](../reference/testing-api.md) for the AST-level pikotest surface.
 - [How to testing](../how-to/testing.md) for pikotest recipes.

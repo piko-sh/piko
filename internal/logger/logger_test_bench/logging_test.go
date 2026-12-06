@@ -60,7 +60,7 @@ func setupSlogBaseline(b *testing.B) *slog.Logger {
 	return slog.New(slog.NewJSONHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug}))
 }
 
-func setupGossrLogger(b *testing.B, handlers ...slog.Handler) logger_domain.Logger {
+func setupGossrLogger(b *testing.B, handlers ...slog.Handler) *logger_domain.Logger {
 	b.Helper()
 	otel.SetTracerProvider(noopTracerProvider())
 
@@ -99,7 +99,7 @@ func BenchmarkFastPath_DisabledLevel(b *testing.B) {
 
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
-			log.Debug("this message should be discarded", preMadeAttrs...)
+			log.Debug(context.Background(), "this message should be discarded", preMadeAttrs...)
 		}
 	})
 }
@@ -112,7 +112,7 @@ func BenchmarkSimpleHandler_Overhead(b *testing.B) {
 
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
-			log.Info("this is a benchmark log message", preMadeAttrs...)
+			log.Info(context.Background(), "this is a benchmark log message", preMadeAttrs...)
 		}
 	})
 }
@@ -125,7 +125,7 @@ func BenchmarkWith_Contextual(b *testing.B) {
 
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
-			log.Info("request processed", preMadeAttrs...)
+			log.Info(context.Background(), "request processed", preMadeAttrs...)
 		}
 	})
 }
@@ -141,7 +141,7 @@ func BenchmarkWith_Chained(b *testing.B) {
 			log := baseLogger.
 				With(slog.String("tenant_id", "tenant-123")).
 				With(slog.String("data_center", "us-east-1"))
-			log.Info("data ingested", preMadeAttrs...)
+			log.Info(context.Background(), "data ingested", preMadeAttrs...)
 		}
 	})
 }
@@ -159,7 +159,7 @@ func BenchmarkMultiHandler_Scaling(b *testing.B) {
 
 		b.RunParallel(func(pb *testing.PB) {
 			for pb.Next() {
-				log.Error("critical system alert", preMadeAttrs...)
+				log.Error(context.Background(), "critical system alert", preMadeAttrs...)
 			}
 		})
 	}
@@ -214,7 +214,7 @@ func BenchmarkNotificationHandler_Contention(b *testing.B) {
 				attrs = []slog.Attr{slog.Int("error_code", i)}
 			}
 			attrs[0].Value = slog.IntValue(i)
-			log.Error("unique error event", attrs...)
+			log.Error(context.Background(), "unique error event", attrs...)
 			errorPool.Put(attrs)
 			i++
 		}
@@ -234,7 +234,7 @@ func BenchmarkFileIO_Realistic(b *testing.B) {
 
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
-			log.Info("this is a benchmark log message", preMadeAttrs...)
+			log.Info(context.Background(), "this is a benchmark log message", preMadeAttrs...)
 		}
 	})
 }
@@ -253,7 +253,7 @@ func BenchmarkFullStack_NoOp(b *testing.B) {
 
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
-			benchLogger.Info("this is a benchmark log message", preMadeAttrs...)
+			benchLogger.Info(context.Background(), "this is a benchmark log message", preMadeAttrs...)
 		}
 	})
 }
@@ -270,7 +270,7 @@ func BenchmarkPrettyHandler_Overhead(b *testing.B) {
 
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
-			log.Info("this is a benchmark log message", preMadeAttrs...)
+			log.Info(context.Background(), "this is a benchmark log message", preMadeAttrs...)
 		}
 	})
 }

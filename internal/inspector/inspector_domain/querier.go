@@ -18,10 +18,6 @@
 
 package inspector_domain
 
-// This file contains the core query engine for the querier. It operates on pre-processed,
-// cached type data and is responsible for resolving types, fields, and methods from Go
-// source code ASTs.
-
 import (
 	"context"
 	goast "go/ast"
@@ -30,6 +26,7 @@ import (
 	"piko.sh/goastutil"
 	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/typefacts/typesubst"
 )
 
 const (
@@ -52,18 +49,18 @@ var (
 	}
 )
 
-// namedTypeCacheKey identifies a type lookup within a specific file context. It keeps
-// memoisation file-scoped and avoids repeated lookups.
+// namedTypeCacheKey identifies a named-type lookup by declaring package path and type
+// name.
 type namedTypeCacheKey struct {
+	// packagePath is the import path the qualifier resolved to.
+	packagePath string
+
 	// typeName is the simple name of the type, for example "User".
 	typeName string
 
-	// typePackageAlias is the package name as written in the source code (e.g. "models").
+	// typePackageAlias keeps the written qualifier so a lookup through an import alias
+	// retains that alias.
 	typePackageAlias string
-
-	// importerFilePath is the path to the file that imports the type, such as
-	// "/path/to/pages/users.pk". This is needed for file-specific resolution.
-	importerFilePath string
 }
 
 // namedTypeCacheValue stores the cached result of a named type lookup.
@@ -75,30 +72,11 @@ type namedTypeCacheValue struct {
 	PackageName string
 }
 
-// underlyingASTCacheKey identifies a type alias resolution query. Used by
-// ResolveToUnderlyingAST to store results and avoid repeated work.
-type underlyingASTCacheKey struct {
-	// typeExprString is the text form of the input type expression.
-	typeExprString string
-
-	// filePath is the path to the file, used for import resolution.
-	filePath string
-}
-
-// underlyingASTCacheValue stores the cached result of alias resolution.
-type underlyingASTCacheValue struct {
-	// resolvedExprString is the string form of the resolved type expression.
-	resolvedExprString string
-
-	// resolvedFilePath is the path to the file where the resolved type is defined.
-	resolvedFilePath string
-}
-
 // TypeQuerier provides the main query engine for Go type information. It implements
 // fieldSegmentFinder and is safe for concurrent use after creation.
 type TypeQuerier struct {
-	// localPackageFiles maps file paths to their parsed AST files.
-	localPackageFiles map[string]*goast.File
+	// localFiles provides the overlay files' syntax trees, parsed eagerly or on first use.
+	localFiles *localFileSource
 
 	// typeData holds package and type information for cross-reference lookups.
 	typeData *inspector_dto.TypeData
@@ -110,11 +88,20 @@ type TypeQuerier struct {
 	// typeHierarchyIndex maps types to their embedded types; built on first use.
 	typeHierarchyIndex *TypeHierarchyIndex
 
+	// layers names the layers of a layered build, whose derived indexes are composed from
+	// per-layer partials, or nil for a build of its whole closure.
+	layers *querierLayers
+
 	// namedTypeCache stores resolved named types to avoid repeated lookups.
 	namedTypeCache sync.Map
 
-	// underlyingASTCache stores resolved type expressions keyed by type and file path.
+	// underlyingASTCache stores resolved type expressions keyed by the expression and the
+	// packages its names resolve to. See underlyingASTCacheKey.
 	underlyingASTCache sync.Map
+
+	// localAliasFiles records, per overlay file path, whether the file declares a type
+	// alias.
+	localAliasFiles sync.Map
 
 	// cachedSymbols stores the collected workspace symbols from all packages.
 	cachedSymbols []inspector_dto.WorkspaceSymbol
@@ -147,18 +134,33 @@ func NewTypeQuerier(
 	config inspector_dto.Config,
 ) *TypeQuerier {
 	return &TypeQuerier{
-		localPackageFiles:   allScriptBlocksByFile,
+		localFiles:          newEagerLocalFiles(allScriptBlocksByFile),
 		typeData:            typeData,
 		Config:              config,
 		namedTypeCache:      sync.Map{},
 		underlyingASTCache:  sync.Map{},
+		localAliasFiles:     sync.Map{},
 		implementationIndex: nil,
 		typeHierarchyIndex:  nil,
+		layers:              nil,
 		cachedSymbols:       nil,
 		implIndexOnce:       sync.Once{},
 		typeHierarchyOnce:   sync.Once{},
 		symbolsOnce:         sync.Once{},
 	}
+}
+
+// newLazyTypeQuerier creates a querier whose overlay files are parsed on first use.
+//
+// Takes overlay (map[string][]byte) which is the build's overlay. It must not change.
+// Takes typeData (*inspector_dto.TypeData) which contains the type information.
+// Takes config (inspector_dto.Config) which holds the module settings.
+//
+// Returns *TypeQuerier which is ready for use.
+func newLazyTypeQuerier(overlay map[string][]byte, typeData *inspector_dto.TypeData, config inspector_dto.Config) *TypeQuerier {
+	querier := NewTypeQuerier(nil, typeData, config)
+	querier.localFiles = newLazyLocalFiles(overlay)
+	return querier
 }
 
 // ResolveExprToNamedType resolves an AST expression to a canonical type DTO. This is the
@@ -202,8 +204,11 @@ func (ti *TypeQuerier) ResolveExprToNamedType(expression goast.Expr, importerPac
 	return ti.findNamedType(typeName, pkgAlias, importerPackagePath, importerFilePath)
 }
 
-// ResolveExprToNamedTypeWithMemoization wraps ResolveExprToNamedType with thread-safe
-// memoisation. This eliminates redundant type lookups during semantic analysis.
+// ResolveExprToNamedTypeWithMemoization caches qualified type lookups across concurrent
+// callers.
+//
+// Each lookup resolves the qualifier in the importing file before consulting the cache.
+// Unqualified names bypass the cache.
 //
 // Takes typeExpr (goast.Expr) which is the type expression to resolve.
 // Takes importerPackagePath (string) which is the package path of the importer.
@@ -212,13 +217,6 @@ func (ti *TypeQuerier) ResolveExprToNamedType(expression goast.Expr, importerPac
 // Returns *inspector_dto.Type which is the resolved named type, or nil if resolution
 // fails.
 // Returns string which is the package name where the type is defined.
-//
-// The cache lives in TypeQuerier (not TypeResolver) because TypeQuerier is reused across
-// hot reloads when scripts do not change. TypeResolver is recreated every pass, so
-// caching there would provide zero benefit.
-//
-// Cache key includes importerFilePath, preventing cross-file contamination. Safe for
-// concurrent use via sync.Map.
 func (ti *TypeQuerier) ResolveExprToNamedTypeWithMemoization(
 	ctx context.Context,
 	typeExpr goast.Expr,
@@ -228,20 +226,25 @@ func (ti *TypeQuerier) ResolveExprToNamedTypeWithMemoization(
 	_, l := logger_domain.From(ctx, log)
 	typeName, pkgAlias, ok := DeconstructTypeExpr(typeExpr)
 	if !ok {
-		if l.Enabled(logger_domain.LevelTrace) {
-			l.Trace("Type expression could not be deconstructed, bypassing cache",
-				logger_domain.String(logKeyImporterFile, importerFilePath))
-		}
+		l.Trace(ctx, "Type expression could not be deconstructed, bypassing cache",
+			logger_domain.String(logKeyImporterFile, importerFilePath))
 		return ti.ResolveExprToNamedType(typeExpr, importerPackagePath, importerFilePath)
 	}
 
-	key := namedTypeCacheKey{typeName: typeName, typePackageAlias: pkgAlias, importerFilePath: importerFilePath}
+	if pkgAlias == "" || ti.typeData == nil || ti.typeData.Packages == nil {
+		return ti.ResolveExprToNamedType(typeExpr, importerPackagePath, importerFilePath)
+	}
+	packagePath, pathFound := ti.resolvePackagePath(pkgAlias, importerPackagePath, importerFilePath)
+	if !pathFound {
+		return nil, ""
+	}
 
+	key := namedTypeCacheKey{packagePath: packagePath, typeName: typeName, typePackageAlias: pkgAlias}
 	if cached, hit := ti.checkNamedTypeCache(ctx, key); hit {
 		return cached.Type, cached.PackageName
 	}
 
-	namedType, packageName := ti.ResolveExprToNamedType(typeExpr, importerPackagePath, importerFilePath)
+	namedType, packageName := ti.lookupTypeInPackage(typeName, pkgAlias, packagePath)
 	ti.storeNamedTypeCache(ctx, key, namedType, packageName)
 	return namedType, packageName
 }
@@ -257,6 +260,10 @@ type aliasResolver struct {
 
 	// currentFilePath is the path to the file where the current expression is defined.
 	currentFilePath string
+
+	// filePathResolved is set once a resolution step assigns currentFilePath, after which
+	// the result no longer belongs to the importer's file.
+	filePathResolved bool
 }
 
 // ResolveToUnderlyingAST recursively resolves a type expression through local and
@@ -267,27 +274,23 @@ type aliasResolver struct {
 // Takes currentFilePath (string) which is the file path for resolving imports.
 //
 // Returns goast.Expr which is the resolved non-alias type definition.
-func (ti *TypeQuerier) ResolveToUnderlyingAST(typeExpr goast.Expr, currentFilePath string) goast.Expr {
-	resolvedExpr, _ := ti.ResolveToUnderlyingASTWithContext(context.Background(), typeExpr, currentFilePath)
+func (ti *TypeQuerier) ResolveToUnderlyingAST(ctx context.Context, typeExpr goast.Expr, currentFilePath string) goast.Expr {
+	resolvedExpr, _ := ti.ResolveToUnderlyingASTWithContext(ctx, typeExpr, currentFilePath)
 	return resolvedExpr
 }
 
-// ResolveToUnderlyingASTWithContext resolves a type expression through local and
-// cross-package type aliases until it reaches a non-alias type definition.
+// ResolveToUnderlyingASTWithContext follows type aliases and returns the file in which to
+// interpret the result.
 //
-// Unlike ResolveToUnderlyingAST, this also returns the final file path context where the
-// resolved type should be interpreted. This is critical for correctly resolving package
-// references in the returned expression (e.g., ensuring "runtime.SearchResult" is
-// interpreted relative to the alias definition context, not the original caller context).
+// Equivalent lookups can share cached results. If resolution stays in the importer's
+// file, the result uses the caller's file. If no rewrite is needed, the result is the
+// caller's expression.
 //
 // Takes typeExpr (goast.Expr) which is the type expression to resolve.
 // Takes currentFilePath (string) which is the file context for resolution.
 //
 // Returns goast.Expr which is the resolved non-alias type expression.
 // Returns string which is the file path context for interpreting the result.
-//
-// Uses memoisation to cache results, as type alias resolution is expensive (recursive
-// with AST parsing) and called repeatedly with the same inputs.
 func (ti *TypeQuerier) ResolveToUnderlyingASTWithContext(ctx context.Context, typeExpr goast.Expr, currentFilePath string) (goast.Expr, string) {
 	_, l := logger_domain.From(ctx, log)
 	if typeExpr == nil {
@@ -296,21 +299,19 @@ func (ti *TypeQuerier) ResolveToUnderlyingASTWithContext(ctx context.Context, ty
 
 	typeExprString := goastutil.ASTToTypeString(typeExpr)
 
-	cacheKey := underlyingASTCacheKey{
-		typeExprString: typeExprString,
-		filePath:       currentFilePath,
-	}
+	cacheKey := ti.underlyingASTCacheKeyOf(typeExpr, typeExprString, currentFilePath)
 	if cachedVal, cacheOk := ti.underlyingASTCache.Load(cacheKey); cacheOk {
 		if cached, typeOk := cachedVal.(underlyingASTCacheValue); typeOk {
-			if l.Enabled(logger_domain.LevelTrace) {
-				l.Trace("ResolveToUnderlyingASTWithContext: CACHE HIT",
-					logger_domain.String("typeExprString", typeExprString),
-					logger_domain.String("currentFilePath", currentFilePath),
-					logger_domain.String("cached.resolvedExprString", cached.resolvedExprString),
-					logger_domain.String("cached.resolvedFilePath", cached.resolvedFilePath),
-				)
+			l.Trace(ctx, "ResolveToUnderlyingASTWithContext: CACHE HIT",
+				logger_domain.String("typeExprString", typeExprString),
+				logger_domain.String("currentFilePath", currentFilePath),
+				logger_domain.String("cached.resolvedExprString", cached.resolvedExprString),
+				logger_domain.String("cached.resolvedFilePath", cached.filePathFor(currentFilePath)),
+			)
+			if cached.unchanged {
+				return typeExpr, currentFilePath
 			}
-			return goastutil.TypeStringToAST(cached.resolvedExprString), cached.resolvedFilePath
+			return ParseTypeExpression(cached.resolvedExprString), cached.filePathFor(currentFilePath)
 		}
 	}
 
@@ -323,18 +324,15 @@ func (ti *TypeQuerier) ResolveToUnderlyingASTWithContext(ctx context.Context, ty
 	finalFilePath := resolver.currentFilePath
 
 	resolvedExprString := goastutil.ASTToTypeString(finalExpr)
-	if l.Enabled(logger_domain.LevelTrace) {
-		l.Trace("ResolveToUnderlyingASTWithContext: CACHE STORE",
-			logger_domain.String("typeExprString", typeExprString),
-			logger_domain.String("currentFilePath", currentFilePath),
-			logger_domain.String("resolvedExprString", resolvedExprString),
-			logger_domain.String("finalFilePath", finalFilePath),
-		)
-	}
-	ti.underlyingASTCache.Store(cacheKey, underlyingASTCacheValue{
-		resolvedExprString: resolvedExprString,
-		resolvedFilePath:   finalFilePath,
-	})
+	l.Trace(ctx, "ResolveToUnderlyingASTWithContext: CACHE STORE",
+		logger_domain.String("typeExprString", typeExprString),
+		logger_domain.String("currentFilePath", currentFilePath),
+		logger_domain.String("resolvedExprString", resolvedExprString),
+		logger_domain.String("finalFilePath", finalFilePath),
+	)
+	ti.underlyingASTCache.Store(cacheKey, newUnderlyingASTCacheValue(
+		resolvedExprString, finalFilePath, !resolver.filePathResolved, finalExpr == typeExpr,
+	))
 
 	return finalExpr, finalFilePath
 }
@@ -350,7 +348,7 @@ func (r *aliasResolver) resolve(ctx context.Context) goast.Expr {
 
 		originalBaseType := extractBaseTypeExpr(r.currentExpr)
 
-		if resolvedComposite, changed := r.ti.resolveCompositeInnerTypes(r.currentExpr, r.currentFilePath); changed {
+		if resolvedComposite, changed := r.ti.resolveCompositeInnerTypes(ctx, r.currentExpr, r.currentFilePath); changed {
 			r.currentExpr = resolvedComposite
 			changedInIteration = true
 			r.updateFilePathFromOriginalBase(originalBaseType)
@@ -387,15 +385,12 @@ func (r *aliasResolver) updateFilePathFromOriginalBase(originalBaseType goast.Ex
 	}
 
 	baseTypeString := goastutil.ASTToTypeString(originalBaseType)
-	cacheKey := underlyingASTCacheKey{
-		typeExprString: baseTypeString,
-		filePath:       r.currentFilePath,
-	}
+	cacheKey := r.ti.underlyingASTCacheKeyOf(originalBaseType, baseTypeString, r.currentFilePath)
 
 	if cachedVal, cacheOk := r.ti.underlyingASTCache.Load(cacheKey); cacheOk {
 		if cached, typeOk := cachedVal.(underlyingASTCacheValue); typeOk {
-			if cached.resolvedFilePath != "" && cached.resolvedFilePath != r.currentFilePath {
-				r.currentFilePath = cached.resolvedFilePath
+			if !cached.inImporterFile && cached.resolvedFilePath != "" && cached.resolvedFilePath != r.currentFilePath {
+				r.setFilePath(cached.resolvedFilePath)
 				return
 			}
 		}
@@ -404,8 +399,16 @@ func (r *aliasResolver) updateFilePathFromOriginalBase(originalBaseType goast.Ex
 	packagePath := r.ti.lookupPackagePathForFile(r.currentFilePath)
 	namedType, _ := r.ti.ResolveExprToNamedType(originalBaseType, packagePath, r.currentFilePath)
 	if namedType != nil && namedType.DefinedInFilePath != "" {
-		r.currentFilePath = namedType.DefinedInFilePath
+		r.setFilePath(namedType.DefinedInFilePath)
 	}
+}
+
+// setFilePath moves resolution to the file a resolution step reached.
+//
+// Takes filePath (string) which is the file the current expression is now read in.
+func (r *aliasResolver) setFilePath(filePath string) {
+	r.currentFilePath = filePath
+	r.filePathResolved = true
 }
 
 // resolveNextAlias tries to resolve an alias using a two-step approach.
@@ -436,7 +439,7 @@ func (r *aliasResolver) tryResolveLocalAlias() bool {
 	}
 
 	r.currentExpr = nextExpr
-	r.currentFilePath = nextFilePath
+	r.setFilePath(nextFilePath)
 	return true
 }
 
@@ -451,8 +454,8 @@ func (r *aliasResolver) tryResolveDTOAlias(ctx context.Context) bool {
 	if namedType == nil || !namedType.IsAlias {
 		return false
 	}
-	if l.Enabled(logger_domain.LevelTrace) {
-		l.Trace("tryResolveDTOAlias: found alias",
+	if l.Enabled(ctx, logger_domain.LevelTrace) {
+		l.Trace(ctx, "tryResolveDTOAlias: found alias",
 			logger_domain.String("currentExpr", goastutil.ASTToTypeString(r.currentExpr)),
 			logger_domain.String("namedType.TypeString", namedType.TypeString),
 			logger_domain.String("namedType.DefinedInFilePath", namedType.DefinedInFilePath),
@@ -460,49 +463,48 @@ func (r *aliasResolver) tryResolveDTOAlias(ctx context.Context) bool {
 		)
 	}
 
-	resolvedTypeString := r.resolveGenericAliasTypeString(namedType)
-	r.currentExpr = goastutil.TypeStringToAST(resolvedTypeString)
-	r.updateFilePathForResolvedAlias(ctx, namedType)
+	aliasTarget := AliasTargetExpression(namedType)
+	r.currentExpr = r.instantiateAliasTarget(namedType, aliasTarget)
+	r.updateFilePathForResolvedAlias(ctx, namedType, aliasTarget)
 	return true
 }
 
-// resolveGenericAliasTypeString resolves the type string for a generic alias by replacing
-// type parameters with their actual type arguments.
+// instantiateAliasTarget replaces a generic alias's type parameters in its target with
+// the type arguments written on the current expression.
 //
-// Takes namedType (*inspector_dto.Type) which provides the generic type to resolve.
+// Takes namedType (*inspector_dto.Type) which is the alias being resolved.
+// Takes aliasTarget (goast.Expr) which is the alias's target, parsed once from its type
+// string.
 //
-// Returns string which is the resolved type string with type parameters replaced by
-// actual arguments.
-// Returns the original type string if the number of arguments does not match the number
-// of parameters.
-func (r *aliasResolver) resolveGenericAliasTypeString(namedType *inspector_dto.Type) string {
+// Returns goast.Expr which is the instantiated target, or aliasTarget unchanged when the
+// alias is not generic or the number of arguments does not match the number of
+// parameters.
+func (r *aliasResolver) instantiateAliasTarget(namedType *inspector_dto.Type, aliasTarget goast.Expr) goast.Expr {
 	if len(namedType.TypeParams) == 0 {
-		return namedType.TypeString
+		return aliasTarget
 	}
 	typeArgs := extractGenericTypeArguments(r.currentExpr)
 	if len(typeArgs) != len(namedType.TypeParams) {
-		return namedType.TypeString
+		return aliasTarget
 	}
 
 	substMap := make(map[string]goast.Expr, len(namedType.TypeParams))
 	for i, paramName := range namedType.TypeParams {
 		substMap[paramName] = typeArgs[i]
 	}
-	resolvedAST := goastutil.TypeStringToAST(namedType.TypeString)
-	substitutedAST := applyGenericSubstitutions(resolvedAST, substMap)
-	return goastutil.ASTToTypeString(substitutedAST)
+	return typesubst.Type(aliasTarget, substMap)
 }
 
 // updateFilePathForResolvedAlias updates the file path to point to where the resolved
 // alias type is defined.
 //
 // Takes namedType (*inspector_dto.Type) which is the alias type to resolve.
-func (r *aliasResolver) updateFilePathForResolvedAlias(ctx context.Context, namedType *inspector_dto.Type) {
+// Takes aliasTypeAST (goast.Expr) which is the alias's target as declared.
+func (r *aliasResolver) updateFilePathForResolvedAlias(ctx context.Context, namedType *inspector_dto.Type, aliasTypeAST goast.Expr) {
 	_, l := logger_domain.From(ctx, log)
-	aliasTypeAST := goastutil.TypeStringToAST(namedType.TypeString)
 	aliasPackagePath := r.ti.lookupPackagePathForFile(namedType.DefinedInFilePath)
-	if l.Enabled(logger_domain.LevelTrace) {
-		l.Trace("tryResolveDTOAlias: resolving target type",
+	if l.Enabled(ctx, logger_domain.LevelTrace) {
+		l.Trace(ctx, "tryResolveDTOAlias: resolving target type",
 			logger_domain.String("aliasTypeAST", goastutil.ASTToTypeString(aliasTypeAST)),
 			logger_domain.String("aliasPackagePath", aliasPackagePath),
 			logger_domain.String("namedType.DefinedInFilePath", namedType.DefinedInFilePath),
@@ -510,12 +512,10 @@ func (r *aliasResolver) updateFilePathForResolvedAlias(ctx context.Context, name
 	}
 
 	resolvedType, _ := r.ti.ResolveExprToNamedType(aliasTypeAST, aliasPackagePath, namedType.DefinedInFilePath)
-	r.currentFilePath = r.determineResolvedFilePath(ctx, resolvedType, namedType)
-	if l.Enabled(logger_domain.LevelTrace) {
-		l.Trace("tryResolveDTOAlias: updated file path",
-			logger_domain.String("r.currentFilePath", r.currentFilePath),
-		)
-	}
+	r.setFilePath(r.determineResolvedFilePath(ctx, resolvedType, namedType))
+	l.Trace(ctx, "tryResolveDTOAlias: updated file path",
+		logger_domain.String("r.currentFilePath", r.currentFilePath),
+	)
 }
 
 // determineResolvedFilePath finds the best file path for the resolved alias.
@@ -528,20 +528,16 @@ func (r *aliasResolver) updateFilePathForResolvedAlias(ctx context.Context, name
 func (*aliasResolver) determineResolvedFilePath(ctx context.Context, resolvedType, namedType *inspector_dto.Type) string {
 	_, l := logger_domain.From(ctx, log)
 	if resolvedType != nil && resolvedType.DefinedInFilePath != "" {
-		if l.Enabled(logger_domain.LevelTrace) {
-			l.Trace("tryResolveDTOAlias: resolved target type",
-				logger_domain.String("resolvedType.Name", resolvedType.Name),
-				logger_domain.String("resolvedType.DefinedInFilePath", resolvedType.DefinedInFilePath),
-			)
-		}
+		l.Trace(ctx, "tryResolveDTOAlias: resolved target type",
+			logger_domain.String("resolvedType.Name", resolvedType.Name),
+			logger_domain.String("resolvedType.DefinedInFilePath", resolvedType.DefinedInFilePath),
+		)
 		return resolvedType.DefinedInFilePath
 	}
 	if namedType.DefinedInFilePath != "" {
-		if l.Enabled(logger_domain.LevelTrace) {
-			l.Trace("tryResolveDTOAlias: fallback to alias defining file",
-				logger_domain.String("namedType.DefinedInFilePath", namedType.DefinedInFilePath),
-			)
-		}
+		l.Trace(ctx, "tryResolveDTOAlias: fallback to alias defining file",
+			logger_domain.String("namedType.DefinedInFilePath", namedType.DefinedInFilePath),
+		)
 		return namedType.DefinedInFilePath
 	}
 	return ""
@@ -600,8 +596,7 @@ func (r *aliasResolver) fullyQualifyCurrentExpression(expression goast.Expr) goa
 		return expression
 	}
 
-	qualifiedString := goastutil.ASTToTypeString(expression, pkg.Name)
-	return goastutil.TypeStringToAST(qualifiedString)
+	return qualifyTypeExpression(expression, pkg.Name)
 }
 
 // GetAllSymbols returns all symbols (types, functions, methods) from all packages in the
@@ -615,14 +610,11 @@ func (ti *TypeQuerier) GetAllSymbols() []inspector_dto.WorkspaceSymbol {
 	}
 
 	ti.symbolsOnce.Do(func() {
-		symbols := make([]inspector_dto.WorkspaceSymbol, 0, estimateSymbolCount(ti.typeData))
-		for packagePath, pkg := range ti.typeData.Packages {
-			if pkg == nil {
-				continue
-			}
-			symbols = collectPackageSymbols(symbols, pkg, packagePath)
+		if ti.layers != nil {
+			ti.cachedSymbols = ti.layers.allSymbols()
+			return
 		}
-		ti.cachedSymbols = symbols
+		ti.cachedSymbols = collectSortedSymbols(ti.typeData.Packages)
 	})
 	return ti.cachedSymbols
 }
@@ -633,6 +625,10 @@ func (ti *TypeQuerier) GetAllSymbols() []inspector_dto.WorkspaceSymbol {
 // Returns *ImplementationIndex which provides interface implementation lookups.
 func (ti *TypeQuerier) GetImplementationIndex() *ImplementationIndex {
 	ti.implIndexOnce.Do(func() {
+		if ti.layers != nil {
+			ti.implementationIndex = ti.layers.implementationIndex()
+			return
+		}
 		ti.implementationIndex = NewImplementationIndex(ti.typeData)
 	})
 	return ti.implementationIndex
@@ -644,6 +640,10 @@ func (ti *TypeQuerier) GetImplementationIndex() *ImplementationIndex {
 // Returns *TypeHierarchyIndex which provides type embedding lookups.
 func (ti *TypeQuerier) GetTypeHierarchyIndex() *TypeHierarchyIndex {
 	ti.typeHierarchyOnce.Do(func() {
+		if ti.layers != nil {
+			ti.typeHierarchyIndex = ti.layers.typeHierarchyIndex(ti.typeData)
+			return
+		}
 		ti.typeHierarchyIndex = NewTypeHierarchyIndex(ti.typeData)
 	})
 	return ti.typeHierarchyIndex
@@ -660,12 +660,10 @@ func (ti *TypeQuerier) checkNamedTypeCache(ctx context.Context, key namedTypeCac
 	cachedVal, cacheOk := ti.namedTypeCache.Load(key)
 	if !cacheOk {
 		QuerierCacheMissCount.Add(ctx, 1)
-		if l.Enabled(logger_domain.LevelTrace) {
-			l.Trace("Cache MISS for type resolution",
-				logger_domain.String("type_name", key.typeName),
-				logger_domain.String("pkg_alias", key.typePackageAlias),
-				logger_domain.String(logKeyImporterFile, key.importerFilePath))
-		}
+		l.Trace(ctx, "Cache MISS for type resolution",
+			logger_domain.String("type_name", key.typeName),
+			logger_domain.String("pkg_alias", key.typePackageAlias),
+			logger_domain.String("package_path", key.packagePath))
 		return namedTypeCacheValue{}, false
 	}
 
@@ -676,13 +674,11 @@ func (ti *TypeQuerier) checkNamedTypeCache(ctx context.Context, key namedTypeCac
 	}
 
 	QuerierCacheHitCount.Add(ctx, 1)
-	if l.Enabled(logger_domain.LevelTrace) {
-		l.Trace("Cache HIT for type resolution",
-			logger_domain.String("type_name", key.typeName),
-			logger_domain.String("pkg_alias", key.typePackageAlias),
-			logger_domain.String(logKeyImporterFile, key.importerFilePath),
-			logger_domain.String("resolved_pkg", cached.PackageName))
-	}
+	l.Trace(ctx, "Cache HIT for type resolution",
+		logger_domain.String("type_name", key.typeName),
+		logger_domain.String("pkg_alias", key.typePackageAlias),
+		logger_domain.String("package_path", key.packagePath),
+		logger_domain.String("resolved_pkg", cached.PackageName))
 	return cached, true
 }
 
@@ -694,51 +690,34 @@ func (ti *TypeQuerier) checkNamedTypeCache(ctx context.Context, key namedTypeCac
 func (ti *TypeQuerier) storeNamedTypeCache(ctx context.Context, key namedTypeCacheKey, namedType *inspector_dto.Type, packageName string) {
 	_, l := logger_domain.From(ctx, log)
 	ti.namedTypeCache.Store(key, namedTypeCacheValue{Type: namedType, PackageName: packageName})
-	if l.Enabled(logger_domain.LevelTrace) {
-		l.Trace("Cache entry stored",
-			logger_domain.String("type_name", key.typeName),
-			logger_domain.String("pkg_alias", key.typePackageAlias),
-			logger_domain.String(logKeyImporterFile, key.importerFilePath),
-			logger_domain.String("resolved_pkg", packageName))
-	}
+	l.Trace(ctx, "Cache entry stored",
+		logger_domain.String("type_name", key.typeName),
+		logger_domain.String("pkg_alias", key.typePackageAlias),
+		logger_domain.String("package_path", key.packagePath),
+		logger_domain.String("resolved_pkg", packageName))
 }
 
-// resolveCompositeInnerTypes routes a type expression to the correct helper function
-// based on its kind.
+// resolveCompositeInnerTypes resolves aliases in pointer, slice, array, map and
+// instantiated types. It leaves function, channel, struct and interface literals
+// unchanged.
 //
 // Takes expression (goast.Expr) which is the type expression to resolve.
 // Takes filePath (string) which identifies the source file for context.
 //
 // Returns goast.Expr which is the resolved type expression.
 // Returns bool which indicates whether the type was resolved.
-func (ti *TypeQuerier) resolveCompositeInnerTypes(expression goast.Expr, filePath string) (goast.Expr, bool) {
+func (ti *TypeQuerier) resolveCompositeInnerTypes(ctx context.Context, expression goast.Expr, filePath string) (goast.Expr, bool) {
 	switch t := expression.(type) {
 	case *goast.StarExpr:
-		return ti.resolveStarExprInner(t, filePath)
+		return ti.resolveStarExprInner(ctx, t, filePath)
 	case *goast.ArrayType:
-		return ti.resolveArrayTypeInner(t, filePath)
+		return ti.resolveArrayTypeInner(ctx, t, filePath)
 	case *goast.MapType:
-		return ti.resolveMapTypeInner(t, filePath)
-	case *goast.ChanType:
-		return ti.resolveChanTypeInner(t, filePath)
+		return ti.resolveMapTypeInner(ctx, t, filePath)
 	case *goast.IndexExpr:
-		return ti.resolveIndexExprInner(t, filePath)
+		return ti.resolveIndexExprInner(ctx, t, filePath)
 	case *goast.IndexListExpr:
-		return ti.resolveIndexListExprInner(t, filePath)
-	case *goast.FuncType:
-		return ti.resolveFuncTypeInner(t, filePath)
-	case *goast.StructType:
-		return ti.resolveStructTypeInner(t, filePath)
-	case *goast.InterfaceType:
-		return ti.resolveInterfaceTypeInner(t, filePath)
-	case *goast.ParenExpr:
-		return ti.resolveParenExprInner(t, filePath)
-	case *goast.Ellipsis:
-		return ti.resolveEllipsisInner(t, filePath)
-	case *goast.CallExpr:
-		return ti.resolveCallExprInner(t, filePath)
-	case *goast.TypeAssertExpr:
-		return ti.resolveTypeAssertExprInner(t, filePath)
+		return ti.resolveIndexListExprInner(ctx, t, filePath)
 	}
 	return expression, false
 }
@@ -751,8 +730,8 @@ func (ti *TypeQuerier) resolveCompositeInnerTypes(expression goast.Expr, filePat
 // Returns goast.Expr which is the resolved expression, possibly with a new underlying
 // type.
 // Returns bool which is true if the inner expression was resolved to a different type.
-func (ti *TypeQuerier) resolveStarExprInner(t *goast.StarExpr, filePath string) (goast.Expr, bool) {
-	x := ti.ResolveToUnderlyingAST(t.X, filePath)
+func (ti *TypeQuerier) resolveStarExprInner(ctx context.Context, t *goast.StarExpr, filePath string) (goast.Expr, bool) {
+	x := ti.ResolveToUnderlyingAST(ctx, t.X, filePath)
 	if x != t.X {
 		return &goast.StarExpr{X: x}, true
 	}
@@ -766,8 +745,8 @@ func (ti *TypeQuerier) resolveStarExprInner(t *goast.StarExpr, filePath string) 
 //
 // Returns goast.Expr which is the resolved array type expression.
 // Returns bool which indicates whether the element type was resolved.
-func (ti *TypeQuerier) resolveArrayTypeInner(t *goast.ArrayType, filePath string) (goast.Expr, bool) {
-	elt := ti.ResolveToUnderlyingAST(t.Elt, filePath)
+func (ti *TypeQuerier) resolveArrayTypeInner(ctx context.Context, t *goast.ArrayType, filePath string) (goast.Expr, bool) {
+	elt := ti.ResolveToUnderlyingAST(ctx, t.Elt, filePath)
 	if elt != t.Elt {
 		return &goast.ArrayType{Len: t.Len, Elt: elt}, true
 	}
@@ -781,26 +760,11 @@ func (ti *TypeQuerier) resolveArrayTypeInner(t *goast.ArrayType, filePath string
 //
 // Returns goast.Expr which is the resolved map type expression.
 // Returns bool which is true when either the key or value type was resolved.
-func (ti *TypeQuerier) resolveMapTypeInner(t *goast.MapType, filePath string) (goast.Expr, bool) {
-	key := ti.ResolveToUnderlyingAST(t.Key, filePath)
-	value := ti.ResolveToUnderlyingAST(t.Value, filePath)
+func (ti *TypeQuerier) resolveMapTypeInner(ctx context.Context, t *goast.MapType, filePath string) (goast.Expr, bool) {
+	key := ti.ResolveToUnderlyingAST(ctx, t.Key, filePath)
+	value := ti.ResolveToUnderlyingAST(ctx, t.Value, filePath)
 	if key != t.Key || value != t.Value {
 		return &goast.MapType{Key: key, Value: value}, true
-	}
-	return t, false
-}
-
-// resolveChanTypeInner resolves the element type of a channel type.
-//
-// Takes t (*goast.ChanType) which is the channel type to resolve.
-// Takes filePath (string) which identifies the file containing the type.
-//
-// Returns goast.Expr which is the resolved channel type expression.
-// Returns bool which indicates whether the type was changed.
-func (ti *TypeQuerier) resolveChanTypeInner(t *goast.ChanType, filePath string) (goast.Expr, bool) {
-	value := ti.ResolveToUnderlyingAST(t.Value, filePath)
-	if value != t.Value {
-		return &goast.ChanType{Dir: t.Dir, Value: value}, true
 	}
 	return t, false
 }
@@ -812,9 +776,9 @@ func (ti *TypeQuerier) resolveChanTypeInner(t *goast.ChanType, filePath string) 
 //
 // Returns goast.Expr which is the resolved expression with type arguments replaced.
 // Returns bool which is true when the resolution changed the expression.
-func (ti *TypeQuerier) resolveIndexExprInner(t *goast.IndexExpr, filePath string) (goast.Expr, bool) {
-	x := ti.ResolveToUnderlyingAST(t.X, filePath)
-	index := ti.ResolveToUnderlyingAST(t.Index, filePath)
+func (ti *TypeQuerier) resolveIndexExprInner(ctx context.Context, t *goast.IndexExpr, filePath string) (goast.Expr, bool) {
+	x := ti.ResolveToUnderlyingAST(ctx, t.X, filePath)
+	index := ti.ResolveToUnderlyingAST(ctx, t.Index, filePath)
 
 	if resolvedIndexX, ok := x.(*goast.IndexExpr); ok {
 		return &goast.IndexExpr{X: resolvedIndexX.X, Index: index}, true
@@ -837,12 +801,12 @@ func (ti *TypeQuerier) resolveIndexExprInner(t *goast.IndexExpr, filePath string
 //
 // Returns goast.Expr which is the resolved expression with substituted types.
 // Returns bool which indicates whether any resolution occurred.
-func (ti *TypeQuerier) resolveIndexListExprInner(t *goast.IndexListExpr, filePath string) (goast.Expr, bool) {
-	x := ti.ResolveToUnderlyingAST(t.X, filePath)
+func (ti *TypeQuerier) resolveIndexListExprInner(ctx context.Context, t *goast.IndexListExpr, filePath string) (goast.Expr, bool) {
+	x := ti.ResolveToUnderlyingAST(ctx, t.X, filePath)
 	changed := x != t.X
 	indices := make([]goast.Expr, len(t.Indices))
 	for i, a := range t.Indices {
-		ra := ti.ResolveToUnderlyingAST(a, filePath)
+		ra := ti.ResolveToUnderlyingAST(ctx, a, filePath)
 		if ra != a {
 			changed = true
 		}
@@ -862,146 +826,6 @@ func (ti *TypeQuerier) resolveIndexListExprInner(t *goast.IndexListExpr, filePat
 	return t, false
 }
 
-// resolveFuncTypeInner resolves type aliases within a function signature.
-//
-// Takes t (*goast.FuncType) which is the function type to process.
-// Takes filePath (string) which identifies the source file for resolution.
-//
-// Returns goast.Expr which is the updated function type.
-// Returns bool which is true if any types were changed.
-func (ti *TypeQuerier) resolveFuncTypeInner(t *goast.FuncType, filePath string) (goast.Expr, bool) {
-	changed := false
-	if t.Params != nil {
-		for _, f := range t.Params.List {
-			originalType := f.Type
-			f.Type = ti.ResolveToUnderlyingAST(f.Type, filePath)
-			if f.Type != originalType {
-				changed = true
-			}
-		}
-	}
-	if t.Results != nil {
-		for _, f := range t.Results.List {
-			originalType := f.Type
-			f.Type = ti.ResolveToUnderlyingAST(f.Type, filePath)
-			if f.Type != originalType {
-				changed = true
-			}
-		}
-	}
-	return t, changed
-}
-
-// resolveStructTypeInner resolves field types within a struct type.
-//
-// Takes t (*goast.StructType) which is the struct type to process.
-// Takes filePath (string) which identifies the source file for import resolution.
-//
-// Returns goast.Expr which is the processed struct type.
-// Returns bool which is true when any field types were changed.
-func (ti *TypeQuerier) resolveStructTypeInner(t *goast.StructType, filePath string) (goast.Expr, bool) {
-	changed := false
-	if t.Fields != nil {
-		for _, f := range t.Fields.List {
-			originalType := f.Type
-			f.Type = ti.ResolveToUnderlyingAST(f.Type, filePath)
-			if f.Type != originalType {
-				changed = true
-			}
-		}
-	}
-	return t, changed
-}
-
-// resolveInterfaceTypeInner resolves embedded types within an interface type.
-//
-// Takes t (*goast.InterfaceType) which is the interface type to process.
-// Takes filePath (string) which identifies the source file for resolution.
-//
-// Returns goast.Expr which is the modified interface type.
-// Returns bool which indicates whether any embedded types were resolved.
-func (ti *TypeQuerier) resolveInterfaceTypeInner(t *goast.InterfaceType, filePath string) (goast.Expr, bool) {
-	changed := false
-	if t.Methods != nil {
-		for _, f := range t.Methods.List {
-			originalType := f.Type
-			f.Type = ti.ResolveToUnderlyingAST(f.Type, filePath)
-			if f.Type != originalType {
-				changed = true
-			}
-		}
-	}
-	return t, changed
-}
-
-// resolveParenExprInner unwraps a parenthesised expression and resolves its inner
-// expression to its underlying type.
-//
-// Takes t (*goast.ParenExpr) which is the parenthesised expression to resolve.
-// Takes filePath (string) which identifies the source file for type lookup.
-//
-// Returns goast.Expr which is the resolved expression, possibly with a new inner type.
-// Returns bool which is true if the inner expression was resolved to a different type.
-func (ti *TypeQuerier) resolveParenExprInner(t *goast.ParenExpr, filePath string) (goast.Expr, bool) {
-	x := ti.ResolveToUnderlyingAST(t.X, filePath)
-	if x != t.X {
-		return &goast.ParenExpr{Lparen: t.Lparen, X: x, Rparen: t.Rparen}, true
-	}
-	return t, false
-}
-
-// resolveEllipsisInner resolves the element type within an ellipsis expression.
-//
-// Takes t (*goast.Ellipsis) which is the ellipsis expression to resolve.
-// Takes filePath (string) which identifies the source file for resolution.
-//
-// Returns goast.Expr which is the resolved ellipsis expression.
-// Returns bool which is true when the element type was successfully resolved.
-func (ti *TypeQuerier) resolveEllipsisInner(t *goast.Ellipsis, filePath string) (goast.Expr, bool) {
-	if t.Elt != nil {
-		elt := ti.ResolveToUnderlyingAST(t.Elt, filePath)
-		if elt != t.Elt {
-			return &goast.Ellipsis{Ellipsis: t.Ellipsis, Elt: elt}, true
-		}
-	}
-	return t, false
-}
-
-// resolveCallExprInner resolves the function in a call expression.
-//
-// Takes t (*goast.CallExpr) which is the call expression to resolve.
-// Takes filePath (string) which is the source file path for context.
-//
-// Returns goast.Expr which is a new call expression with the resolved function, or the
-// original expression if unchanged.
-// Returns bool which is true when the function was resolved.
-func (ti *TypeQuerier) resolveCallExprInner(t *goast.CallExpr, filePath string) (goast.Expr, bool) {
-	fun := ti.ResolveToUnderlyingAST(t.Fun, filePath)
-	if fun != t.Fun {
-		return &goast.CallExpr{Fun: fun, Lparen: t.Lparen, Args: t.Args, Ellipsis: t.Ellipsis, Rparen: t.Rparen}, true
-	}
-	return t, false
-}
-
-// resolveTypeAssertExprInner resolves the asserted type in a type assertion expression to
-// its underlying AST form.
-//
-// Takes t (*goast.TypeAssertExpr) which is the type assertion to resolve.
-// Takes filePath (string) which identifies the file containing the expression.
-//
-// Returns goast.Expr which is a new expression with the resolved type, or the original if
-// no resolution occurred.
-// Returns bool which indicates whether the type was resolved to a different form.
-func (ti *TypeQuerier) resolveTypeAssertExprInner(t *goast.TypeAssertExpr, filePath string) (goast.Expr, bool) {
-	if t.Type != nil {
-		typ := ti.ResolveToUnderlyingAST(t.Type, filePath)
-		if typ != t.Type {
-			return &goast.TypeAssertExpr{X: t.X, Lparen: t.Lparen, Type: typ, Rparen: t.Rparen}, true
-		}
-	}
-	return t, false
-}
-
 // getAliasResolver gets an aliasResolver from the pool and sets it up for use.
 //
 // Takes ti (*TypeQuerier) which provides type query methods.
@@ -1017,6 +841,7 @@ func getAliasResolver(ti *TypeQuerier, expression goast.Expr, filePath string) *
 	r.ti = ti
 	r.currentExpr = expression
 	r.currentFilePath = filePath
+	r.filePathResolved = false
 	return r
 }
 
@@ -1027,6 +852,7 @@ func putAliasResolver(r *aliasResolver) {
 	r.ti = nil
 	r.currentExpr = nil
 	r.currentFilePath = ""
+	r.filePathResolved = false
 	aliasResolverPool.Put(r)
 }
 

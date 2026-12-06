@@ -10,19 +10,21 @@ nav:
 
 # Watchdog API
 
-The watchdog is a runtime supervisor that monitors heap, RSS, goroutines, file descriptors, and scheduler latency, and captures diagnostic profiles when thresholds breach. The application configures it under `WithMonitoring`. It exposes its state to `piko tui` and the `piko watchdog` CLI through the gRPC monitoring transport. For the design rationale see [about the watchdog](../explanation/about-the-watchdog.md). For task recipes see [how to configure the watchdog](../how-to/observability/configure-watchdog.md). Source: [`options.go`](https://github.com/piko-sh/piko/blob/master/options.go), [`cmd_watchdog.go`](https://github.com/piko-sh/piko/blob/master/cmd/piko/internal/cli/cmd_watchdog.go).
+The watchdog is a runtime supervisor that monitors heap, RSS, goroutines, file descriptors, and scheduler latency, and captures diagnostic profiles when thresholds breach. The application configures it under `WithMonitoring`, and it exposes its state to `piko tui` and the `piko watchdog` CLI through the gRPC monitoring transport. For the design rationale, see [about the watchdog](../explanation/about-the-watchdog.md), and for task recipes, see [how to configure the watchdog](../how-to/observability/configure-watchdog.md). The source lives in [`options.go`](https://github.com/piko-sh/piko/blob/master/options.go), [`cmd_watchdog.go`](https://github.com/piko-sh/piko/blob/master/cmd/piko/internal/cli/cmd_watchdog.go).
 
 ## Bootstrap entry point
+
+One option turns the watchdog on, and it has the following signature:
 
 ```go
 func WithMonitoringWatchdog(opts ...WatchdogOption) MonitoringOption
 ```
 
-Enables the watchdog inside the monitoring service. Without this option the watchdog never starts and `piko watchdog` calls fail with a "service not registered" gRPC error.
+`WithMonitoringWatchdog` enables the watchdog inside the monitoring service. Without this option, the watchdog never starts and `piko watchdog` calls fail with a "service not registered" gRPC error.
 
-> **Note:** This option must sit *inside* `WithMonitoring(...)`, not alongside it. The signature returns `MonitoringOption` (not `Option`); placing it at the top level fails to compile.
+> **Note:** This option must sit *inside* `WithMonitoring(...)`, not alongside it. The function returns a `MonitoringOption`, not an `Option`, so placing it at the top level fails to compile.
 
-> **Prerequisite:** Pair this with `WithMonitoringProfiling()`. The watchdog's capture paths (continuous, threshold-triggered, pre-death, contention) all dispatch through the profiling controller that option constructs. Without it, every capture silently no-ops and the profile directory only ever contains `startup_history.json`. Piko emits a startup `WARN` when this dependency is missing.
+> **Prerequisite:** Pair this with `WithMonitoringProfiling()`. The watchdog's capture paths (continuous, threshold-triggered, pre-death and contention) all dispatch through the profiling controller that this option constructs. Without it, every capture does nothing, and the profile directory only ever contains `startup_history.json`. Piko logs a `WARN` at startup when this dependency is missing.
 
 ```go
 piko.WithMonitoring(
@@ -46,7 +48,7 @@ piko.WithMonitoring(
 | `WithWatchdogFDPressureThresholdPercent(p)` | `0.80` | File-descriptor fraction of soft `RLIMIT_NOFILE`. Pass `0` to disable. |
 | `WithWatchdogSchedulerLatencyP99Threshold(d)` | `10ms` | p99 scheduler latency. Pass zero to disable. |
 
-Floating-point thresholds use the `0.0-1.0` range. Counts and durations use their native types.
+Floating-point thresholds use the `0.0-1.0` range, while counts and durations use their native types.
 
 ## Loop, capture, and budget options
 
@@ -54,37 +56,39 @@ Floating-point thresholds use the `0.0-1.0` range. Counts and durations use thei
 |---|---|---|
 | `WithWatchdogCheckInterval(d)` | `500ms` | Tick frequency for threshold evaluation. |
 | `WithWatchdogCooldown(d)` | `2m` | Minimum gap between captures for the same metric type. |
-| `WithWatchdogMaxProfilesPerType(n)` | `5` | Files retained per profile type. Oldest rotates out. |
+| `WithWatchdogMaxProfilesPerType(n)` | `5` | Files retained per profile type, with the oldest rotating out. |
 | `WithWatchdogMaxWarningsPerWindow(n)` | `10` | Warning-only events permitted per capture window. |
 | `WithWatchdogProfileDirectory(dir)` | `os.TempDir()/piko-watchdog` | Local directory for profile, sidecar, and history files. |
 | `WithWatchdogDeltaProfiling()` | off | Stores a baseline heap snapshot beside each capture for `pprof -diff_base`. |
+| `WithWatchdogIncludeGoroutineStacks(enabled)` | off | Writes a readable `.stacks.txt` sidecar with the full stack of every goroutine beside each goroutine profile. The sidecar can reach tens of megabytes for processes with many goroutines. |
 
-When the application calls `WithDiagnosticDirectory` on the container, profile files land at `<dir>/profiles/` only when the application has not called `WithWatchdogProfileDirectory`. `WithWatchdogProfileDirectory` takes precedence. The diagnostic-directory override only kicks in when the watchdog profile directory is empty.
+When the application calls `WithDiagnosticDirectory` on the container, profile files land at `<dir>/profiles/`, but only when the application has not called `WithWatchdogProfileDirectory`, which takes precedence.
 
 ## Continuous profiling
 
-A separate routine loop captures profiles at a fixed interval, independent of any threshold breach.
+A separate routine loop captures profiles at a fixed interval, independent of any threshold breach, and the following options configure it:
 
 | Option | Default | Purpose |
 |---|---|---|
 | `WithWatchdogContinuousProfiling()` | off | Enables the routine loop. |
 | `WithWatchdogContinuousProfilingInterval(d)` | `10m` | Period between routine captures. Minimum `1m`. |
-| `WithWatchdogContinuousProfilingTypes(t...)` | `["heap"]` | Profile types per interval. Allowed: `heap`, `goroutine`, `allocs`. |
+| `WithWatchdogContinuousProfilingTypes(t...)` | `["heap"]` | Profile types per interval, from `heap`, `goroutine` and `allocs`. |
 | `WithWatchdogContinuousProfilingRetention(n)` | `6` | Files retained per type. |
 | `WithWatchdogContinuousProfilingNotify()` | off | Emits informational notifications for each routine capture. |
+| `WithWatchdogContinuousProfilingUpload()` | off | Sends each routine capture through the profile uploader as well as storing it locally. |
 
 ## Contention diagnostic
 
-A short-window diagnostic that flips block and mutex profiling on at configurable rates, captures the resulting profiles, and turns them off again.
+The contention diagnostic is a short-window capture that turns block and mutex profiling on at configurable rates, captures the resulting profiles, and turns them off again. The following options configure it:
 
 | Option | Default | Purpose |
 |---|---|---|
-| `WithWatchdogContentionDiagnosticWindow(d)` | `60s` | Time block + mutex profiling stays active. Range `1s-5m`. |
+| `WithWatchdogContentionDiagnosticWindow(d)` | `60s` | How long block and mutex profiling stay active, in the range `1s-5m`. |
 | `WithWatchdogContentionDiagnosticAutoFire()` | off | Fires automatically on repeated scheduler-latency events. |
 | `WithWatchdogContentionDiagnosticBlockProfileRate(rate)` | `1e6` | Runtime block profile rate (one sample per `rate` ns of blocking). |
 | `WithWatchdogContentionDiagnosticMutexProfileFraction(frac)` | `100` | Runtime mutex profile fraction (1 in `frac` events sampled). |
 
-The diagnostic is a one-shot, blocking call when triggered manually:
+A manual trigger runs the diagnostic once and blocks until the window ends:
 
 ```bash
 piko watchdog contention-diagnostic
@@ -92,29 +96,18 @@ piko watchdog contention-diagnostic
 
 ## Notifier and uploader
 
-These two ports plug into the monitoring level (not inside `WithMonitoringWatchdog`), so every watchdog notification flows through the same notifier.
-
-```go
-type WatchdogNotifier        = monitoring_domain.WatchdogNotifier
-type WatchdogProfileUploader = monitoring_domain.WatchdogProfileUploader
-```
+Two interfaces, `piko.WatchdogNotifier` and `piko.WatchdogProfileUploader`, plug into the monitoring level rather than into `WithMonitoringWatchdog`, so every watchdog notification flows through the same notifier. The following options register them:
 
 | Option | Purpose |
 |---|---|
 | `WithWatchdogNotifier(notifier)` | Delivers `WatchdogEvent`s to an external system (Slack, PagerDuty, email). |
 | `WithWatchdogProfileUploader(uploader)` | Uploads each captured profile to remote storage after the local write. |
 
-The notifier receives every event the watchdog emits, including the typed event categories below.
+The notifier receives every event that the watchdog emits, including the event types below.
 
 ## Event types
 
-```go
-type WatchdogEvent         = monitoring_domain.WatchdogEvent
-type WatchdogEventType     = monitoring_domain.WatchdogEventType
-type WatchdogEventPriority = monitoring_domain.WatchdogEventPriority
-```
-
-Priorities:
+The notifier receives each event as a `piko.WatchdogEvent`, which carries a `piko.WatchdogEventType` and a `piko.WatchdogEventPriority`. The priority takes one of the following constants:
 
 | Constant | Meaning |
 |---|---|
@@ -122,44 +115,45 @@ Priorities:
 | `WatchdogPriorityHigh` | Warrants prompt investigation. |
 | `WatchdogPriorityCritical` | Imminent system instability. |
 
-The CLI's `piko watchdog events --type <type>` flag filters by `WatchdogEventType`. The full set of constants in `internal/monitoring/monitoring_domain/watchdog_notifier.go` is:
+A `WatchdogEventType` is a string, and the CLI's `piko watchdog events --type <type>` flag filters by it. The watchdog emits the following values:
 
-| Constant | String value |
+| Value | Emitted when |
 |---|---|
-| `WatchdogEventHeapThresholdExceeded` | `heap_threshold_exceeded` |
-| `WatchdogEventRSSThresholdExceeded` | `rss_threshold_exceeded` |
-| `WatchdogEventGoroutineThresholdExceeded` | `goroutine_threshold_exceeded` |
-| `WatchdogEventGoroutineSafetyCeiling` | `goroutine_safety_ceiling` |
-| `WatchdogEventGCPressureWarning` | `gc_pressure_warning` |
-| `WatchdogEventCaptureError` | `capture_error` |
-| `WatchdogEventGomemlimitNotConfigured` | `gomemlimit_not_configured` |
-| `WatchdogEventMemProfileRateDisabled` | `memprofilerate_disabled` |
-| `WatchdogEventHeapTrendWarning` | `heap_trend_warning` |
-| `WatchdogEventGoroutineLeakDetected` | `goroutine_leak_detected` |
-| `WatchdogEventPreDeathSnapshot` | `pre_death_snapshot` |
-| `WatchdogEventLoopPanicked` | `loop_panicked` |
-| `WatchdogEventFDPressureExceeded` | `fd_pressure_exceeded` |
-| `WatchdogEventSchedulerLatencyHigh` | `scheduler_latency_high` |
-| `WatchdogEventCrashLoopDetected` | `crash_loop_detected` |
-| `WatchdogEventPreviousCrashClassified` | `previous_crash_classified` |
-| `WatchdogEventRoutineProfileCaptured` | `routine_profile_captured` |
-| `WatchdogEventContentionDiagnostic` | `contention_diagnostic` |
+| `heap_threshold_exceeded` | The heap passes its threshold and the watchdog captures a profile. |
+| `rss_threshold_exceeded` | RSS approaches the cgroup memory limit. |
+| `goroutine_threshold_exceeded` | The goroutine count passes its threshold and the watchdog captures a profile. |
+| `goroutine_safety_ceiling` | The goroutine count passes the safety ceiling, so the watchdog suppresses the capture. |
+| `gc_pressure_warning` | The garbage collector's CPU fraction passes its threshold. |
+| `capture_error` | A profile capture or storage operation fails. |
+| `gomemlimit_not_configured` | `GOMEMLIMIT` is unset at startup. |
+| `memprofilerate_disabled` | `runtime.MemProfileRate` is zero at startup, which disarms heap and allocs captures. |
+| `heap_trend_warning` | The heap growth rate projects a breach within the warning horizon. |
+| `goroutine_leak_detected` | The goroutine leak profile finds unreachable blocked goroutines. |
+| `pre_death_snapshot` | The watchdog captures a diagnostic snapshot before shutdown. |
+| `loop_panicked` | The evaluation loop panics. The loop does not restart. |
+| `fd_pressure_exceeded` | The open file-descriptor count approaches the soft `RLIMIT_NOFILE`. |
+| `scheduler_latency_high` | The p99 scheduler latency passes its threshold. |
+| `crash_loop_detected` | The startup history shows several unclean exits in a short window. |
+| `previous_crash_classified` | The most recent startup-history entry has no clean stop marker. |
+| `routine_profile_captured` | A continuous-profiling capture completes, when notification is on. |
+| `contention_diagnostic` | A contention diagnostic starts or ends. |
+| `watchdog_config` | The watchdog starts and reports its effective configuration. It never indicates a problem. |
 
 ## CLI: `piko watchdog`
 
-Connects to the monitoring transport (default `127.0.0.1:9091`) and operates on the running process's watchdog state.
+The `piko watchdog` command connects to the monitoring transport (default `127.0.0.1:9091`) and operates on the running process's watchdog state through the following subcommands:
 
 | Subcommand | Purpose |
 |---|---|
-| `piko watchdog status` | Prints lifecycle, thresholds, crash-loop, continuous-profiling, and contention-diagnostic configuration. |
-| `piko watchdog list [--type <type>]` | Lists stored profiles. Type, timestamp, size, filename. |
-| `piko watchdog download [<filename> \| --latest --type <type>] [--output <dir>] [--skip-sidecar]` | Downloads a profile file (and its JSON sidecar by default) to the local directory. |
-| `piko watchdog prune [--type <type>]` | Removes stored profiles. Without `--type` removes everything. |
+| `piko watchdog status` | Prints lifecycle, thresholds, crash-loop, continuous-profiling and contention-diagnostic configuration. |
+| `piko watchdog list [--type <type>]` | Lists stored profiles with their type, timestamp, size and filename. |
+| `piko watchdog download [<filename> \| --latest --type <type>] [--dir <dir>] [--skip-sidecar]` | Downloads a profile file (and its JSON sidecar by default) to `--dir` (short form `-d`), which defaults to the current directory. `--output <dir>` also sets the directory when its value is not an output format. |
+| `piko watchdog prune [--type <type>]` | Removes stored profiles, or every profile when `--type` is absent. |
 | `piko watchdog history` | Prints the startup-history ring (process ID, started, stopped, reason, host, version). |
 | `piko watchdog events [--since <duration>] [--type <type>] [--limit <n>] [--tail]` | Lists or streams events from the in-memory ring. `--tail` subscribes to new events as they fire. |
-| `piko watchdog contention-diagnostic` | Runs a one-shot contention diagnostic. Blocks for the configured window. |
+| `piko watchdog contention-diagnostic` | Runs a one-shot contention diagnostic and blocks for the configured window. |
 
-The global flags from [CLI reference](cli.md#global-flags-monitoring-commands) (`-e/--endpoint`, `-o/--output`, `--no-colour`, etc.) apply.
+The global flags from the [CLI reference](cli.md#global-flags-monitoring-commands), such as `-e/--endpoint`, `-o/--output` and `--no-colour`, also apply.
 
 ## Examples
 
@@ -171,7 +165,7 @@ piko watchdog events --type heap_threshold_exceeded
 piko watchdog list
 
 # Download the most recent heap profile and inspect it
-piko watchdog download --latest --type heap --output ./pprof
+piko watchdog download --latest --type heap --dir ./pprof
 go tool pprof ./pprof/heap-<timestamp>.pprof
 
 # Watch for new events live

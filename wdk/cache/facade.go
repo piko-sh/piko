@@ -24,6 +24,7 @@ import (
 	"fmt"
 
 	"piko.sh/piko/internal/bootstrap"
+	"piko.sh/piko/internal/cache/cache_adapters/provider_otter"
 	"piko.sh/piko/internal/cache/cache_domain"
 	"piko.sh/piko/internal/cache/cache_dto"
 )
@@ -155,6 +156,17 @@ type Provider = cache_domain.Provider
 // ProviderPort is the driven port interface that all cache providers must implement.
 // Implement it to create custom cache providers.
 type ProviderPort[K comparable, V any] = cache_domain.ProviderPort[K, V]
+
+// Transactional is an optional interface for cache providers that support multi-operation
+// rollback. A custom provider implements it to supply its own transaction semantics to
+// BeginTransaction.
+type Transactional[K comparable, V any] = cache_domain.Transactional[K, V]
+
+// TransactionCache exposes cache operations that can be committed or rolled back.
+type TransactionCache[K comparable, V any] = cache_domain.TransactionCache[K, V]
+
+// TransactionOption configures a transaction started by BeginTransaction.
+type TransactionOption = cache_domain.TransactionOption
 
 // EncoderPort defines how to encode and decode values of type V. Implement it to create
 // custom encoders for cache changes.
@@ -509,6 +521,7 @@ func NewService(defaultProvider string) Service {
 //	opts := cache.Options[string, User]{MaximumEntries: 10000}
 //	userCache, err := cache.CreateNamespace[string, User](service, "redis", "users", opts)
 func CreateNamespace[K comparable, V any](ctx context.Context, service Service, providerName, namespace string, options Options[K, V]) (Cache[K, V], error) {
+	provider_otter.RegisterTypes[K, V]()
 	return cache_domain.CreateNamespace[K, V](ctx, service, providerName, namespace, options)
 }
 
@@ -530,33 +543,52 @@ func CreateNamespace[K comparable, V any](ctx context.Context, service Service, 
 //	}
 //	myCache, err := cache.NewCache(service, opts)
 func NewCache[K comparable, V any](service Service, options Options[K, V]) (Cache[K, V], error) {
+	provider_otter.RegisterTypes[K, V]()
 	return cache_domain.NewCache[K, V](service, options)
 }
 
-// NewCacheBuilder creates a cache builder.
+// NewCacheBuilder creates a builder for a typed cache. To use Compression or
+// Encryption, import the corresponding cache transformer package for its registration
+// side effect.
 //
-// Takes service (Service) which manages cache providers and creation.
+// Takes service (Service) which manages cache providers.
 //
-// Returns *Builder[K, V] which provides a fluent interface for configuring a cache.
+// Returns *Builder[K, V] which configures the cache.
 // Returns error when service is nil.
-//
-// Example:
-//
-//	builder, err := cache.NewCacheBuilder[string, []byte](service)
-//	if err != nil {
-//	    return err
-//	}
-//	myCache, err := builder.
-//	    Provider("redis").
-//	    Namespace("products").
-//	    MaximumEntries(10000).
-//	    Compression().
-//	    Build(ctx)
 func NewCacheBuilder[K comparable, V any](service Service) (*Builder[K, V], error) {
 	if service == nil {
 		return nil, errors.New("cache: service must not be nil")
 	}
+	provider_otter.RegisterTypes[K, V]()
 	return cache_domain.NewCacheBuilder[K, V](service), nil
+}
+
+// BeginTransaction starts a cache transaction and uses the provider's native
+// transaction support when available.
+//
+// The caller must finish with Commit or Rollback. The fallback journal applies writes
+// immediately and restores entries with their remaining lifetimes on rollback. Use the
+// journal from a single goroutine.
+//
+// The fallback journal skips asynchronous Refresh and BulkRefresh writes and rejects
+// InvalidateAll and InvalidateByTags.
+//
+// Takes c (ProviderPort[K, V]) which supplies the cache.
+// Takes options (...TransactionOption) which configure the fallback journal only.
+//
+// Returns TransactionCache[K, V] which provides transactional cache operations.
+func BeginTransaction[K comparable, V any](ctx context.Context, c ProviderPort[K, V], options ...TransactionOption) TransactionCache[K, V] {
+	return cache_domain.BeginTransaction(ctx, c, options...)
+}
+
+// WithTransactionClock sets the clock used to restore remaining entry lifetimes on
+// rollback. Use the cache's clock when it differs from the system clock.
+//
+// Takes clock (Clock) which supplies the time, or nil to use the system clock.
+//
+// Returns TransactionOption which sets the journal clock.
+func WithTransactionClock(clock Clock) TransactionOption {
+	return cache_domain.WithTransactionClock(clock)
 }
 
 // NewEncodingRegistry creates a new encoding registry with an optional default encoder.

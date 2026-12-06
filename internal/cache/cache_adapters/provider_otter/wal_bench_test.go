@@ -574,7 +574,7 @@ func benchmarkCheckpoint(b *testing.B, stateSize int) {
 		b.StartTimer()
 
 		cache.checkpointMu.Lock()
-		cache.performCheckpointLocked()
+		cache.performCheckpointLocked(b.Context())
 		cache.checkpointMu.Unlock()
 
 		b.StopTimer()
@@ -634,7 +634,7 @@ func benchmarkRecovery(b *testing.B, entryCount int, withSnapshot bool) {
 
 		if withSnapshot {
 			cache1.checkpointMu.Lock()
-			cache1.performCheckpointLocked()
+			cache1.performCheckpointLocked(b.Context())
 			cache1.checkpointMu.Unlock()
 		}
 

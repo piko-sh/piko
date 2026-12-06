@@ -10,13 +10,15 @@ nav:
 
 # Analytics API
 
-Piko emits backend analytics events automatically (page views, action invocations) and lets application code emit custom events. A project registers one or more collectors via the bootstrap option [`WithBackendAnalytics`](bootstrap-options.md#analytics) and Piko fan-outs each event to every collector. This page documents the API. Source of truth: [`analytics.go`](https://github.com/piko-sh/piko/blob/master/analytics.go).
+Register collectors with [`WithBackendAnalytics`](bootstrap-options.md#analytics) to receive page views, action calls and custom events. Piko sends each event to every registered collector.
 
 ## Interface
 
+Every backend analytics collector implements one interface, which Piko calls at each stage of the collector's life.
+
 ### `AnalyticsCollector`
 
-Type alias for `analytics_domain.Collector`. A collector receives every analytics event and is responsible for forwarding it to its destination (Google Analytics, Plausible, Mixpanel, stdout, a webhook).
+The interface that every backend analytics collector implements. A collector receives every analytics event and forwards it to its destination, such as Google Analytics, Plausible, Mixpanel, stdout or a webhook.
 
 Implementers must satisfy five methods:
 
@@ -28,39 +30,43 @@ Implementers must satisfy five methods:
 | `Close(ctx) error` | Release resources. Called once after `Flush` during shutdown. |
 | `Name() string` | Human-readable identifier for logging and metrics. |
 
-Application code does NOT call these directly. Use `piko.TrackAnalyticsEvent(ctx, event)` and the helpers below - Piko fans out to every registered collector through `Collect`.
+Application code does not call these methods. It calls `piko.TrackAnalyticsEvent(ctx, event)` and the helpers below, and Piko passes each event to every registered collector through `Collect`.
 
 ## Types
 
+Two types describe an event and its kind.
+
 ### `AnalyticsEvent`
 
-Type alias for `analytics_dto.Event`. Carries the data for a single event:
+The data for a single event, held in these fields:
 
-- `Type` (`AnalyticsEventType`): event kind.
-- `EventName` (`string`): explicit name for custom events (separate from `ActionName` which identifies a server action).
-- `ActionName` (`string`): server action name; populated automatically for `EventAction` events.
+- `Type` (`AnalyticsEventType`): the kind of event.
+- `EventName` (`string`): the explicit name of a custom event, which is separate from `ActionName`, the field that identifies a server action.
+- `ActionName` (`string`): the server action name, which Piko fills in automatically for `EventAction` events.
 - `Timestamp` (`time.Time`): when the event occurred.
-- `ClientIP`, `Locale`, `Hostname`, `UserID`, `MatchedPattern`, `URL`, `Path`, `Method`, `UserAgent`, `Referrer` (`string`): enriched automatically from the request context when available.
-- `Duration` (`time.Duration`): request handling time.
-- `StatusCode` (`int`): HTTP response status code.
-- `Properties` (`map[string]string`): custom key-value pairs (max 64).
-- `Revenue` (`*maths.Money`): optional monetary value.
+- `ClientIP`, `Locale`, `Hostname`, `UserID`, `MatchedPattern`, `URL`, `Path`, `Method`, `UserAgent`, `Referrer` (`string`): filled in automatically from the request context when one is available.
+- `Duration` (`time.Duration`): the time spent handling the request.
+- `StatusCode` (`int`): the HTTP response status code.
+- `Properties` (`map[string]string`): custom key-value pairs, up to 64 of them.
+- `Revenue` (`*maths.Money`): an optional monetary value.
 
 ### `AnalyticsEventType`
 
-Type alias for `analytics_dto.EventType`. Values:
+The kind of event, which takes one of these values:
 
 | Constant | When fired |
 |---|---|
 | `EventPageView` | Automatic, once per page request. |
 | `EventAction` | Automatic, once per action invocation. |
-| `EventCustom` | Fired manually with `TrackAnalyticsEvent` or by promoting the current pageview via `SetAnalyticsEventName`. |
+| `EventCustom` | Fired manually with `TrackAnalyticsEvent`, or by promoting the current page view with `SetAnalyticsEventName`. |
 
 ## Functions
 
+These functions send custom events or add data to the automatic event for the current request.
+
 ### `TrackAnalyticsEvent(ctx, event)`
 
-Sends a custom event to every registered collector. Piko enriches the event from the current request context (client IP, locale, matched route pattern, authenticated user ID) when one is available. Calling this outside a request, or when the project registers no collectors, is a no-op.
+Sends a custom event to every registered collector. When a request context is available, Piko fills in the event's empty fields from it, such as the client IP, locale, matched route pattern and authenticated user ID. When the project registers no collectors, the call does nothing. Outside a request, Piko still sends the event, but it cannot fill in the request fields.
 
 ```go
 event := &piko.AnalyticsEvent{
@@ -73,7 +79,7 @@ piko.TrackAnalyticsEvent(ctx, event)
 
 ### `SetAnalyticsRevenue(ctx, revenue)`
 
-Attaches revenue data to the current request's automatic event. No-op outside a request context.
+Attaches revenue data to the current request's automatic event. Outside a request context, the call does nothing.
 
 ```go
 piko.SetAnalyticsRevenue(ctx, maths.NewMoneyFromMinorInt(2999, "GBP"))
@@ -81,15 +87,21 @@ piko.SetAnalyticsRevenue(ctx, maths.NewMoneyFromMinorInt(2999, "GBP"))
 
 ### `AddAnalyticsProperty(ctx, key, value)`
 
-Attaches a custom property to the current request's automatic event. Silently drops the property when the event already holds 64 properties. No-op outside a request context.
+Attaches a custom property to the current request's automatic event. An event accepts up to 64 distinct keys. At the limit, Piko still updates existing keys but drops new keys and logs a warning. Outside a request context, the call does nothing.
 
 ### `SetAnalyticsEventName(ctx, name)`
 
-Promotes the automatic pageview event to a named custom event. No-op outside a request context.
+Promotes the automatic page-view event to a named custom event. Outside a request context, the call does nothing.
 
 ```go
 piko.SetAnalyticsEventName(ctx, "search.submitted")
 ```
+
+### `SetAnalyticsActionName(ctx, name)`
+
+Attributes the request's automatic event to a named action, which promotes it from a page view to an action event. Outside a request context, the call does nothing.
+
+Both setters truncate names longer than 256 bytes at a UTF-8 boundary and log a warning.
 
 ## Enrichment
 
@@ -101,13 +113,14 @@ Every event sent through `TrackAnalyticsEvent` has its empty fields filled in fr
 | `Locale` | Current request locale. |
 | `Hostname` | Request host. |
 | `MatchedPattern` | The matched route pattern (for example `/blog/{slug}`). |
-| `UserID` | The authenticated user ID if an auth guard has populated one. |
+| `UserID` | The authenticated user ID, if an auth guard has set one. |
+| `ActionName` | The action name set for the current request. |
 
 Piko preserves any field that the caller sets explicitly.
 
 ## Registration
 
-Collectors register at bootstrap:
+Collectors register at bootstrap, as in this example:
 
 ```go
 import (
@@ -131,18 +144,19 @@ ssr := piko.New(
 )
 ```
 
-Shipped collector packages:
+Piko ships these collector packages:
 
 | Package | Constructor | Use |
 |---|---|---|
-| `analytics_collector_stdout` | `NewCollector()` | Logs events to stdout. Useful in dev. |
+| `analytics_collector_stdout` | `NewCollector()` | Logs events to stdout, which is useful during development. |
 | `analytics_collector_ga4` | `NewCollector(measurementID, apiSecret, opts...)` | Google Analytics 4. |
 | `analytics_collector_plausible` | `NewCollector(domain, opts...)` | Plausible. |
-| `analytics_collector_webhook` | `NewCollector(url, opts...)` | Generic webhook POST. |
+| `analytics_collector_webhook` | `NewCollector(url, opts...)` | Sends batches of events to a webhook as a JSON `POST`. |
+| `analytics_collector_grpcfb` | `New(client, opts...)` | Streams events to a telemetry gRPC endpoint through a shared `telemetry_grpcfb` client, hashing the client IP and user agent by default. |
 
 ## See also
 
-- [How to analytics](../how-to/analytics.md) for collector implementation and custom-event patterns.
-- [About analytics](../explanation/about-analytics.md) for the collector-interface rationale and frontend/backend split.
+- [How to wire backend analytics](../how-to/analytics.md) for collector implementation and custom-event patterns.
+- [About analytics](../explanation/about-analytics.md) for why collectors use an interface and how the frontend and backend split the work.
 - [Bootstrap options reference](bootstrap-options.md) for `WithBackendAnalytics`.
 - Source: [`analytics.go`](https://github.com/piko-sh/piko/blob/master/analytics.go).

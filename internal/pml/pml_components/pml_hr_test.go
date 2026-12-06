@@ -197,9 +197,9 @@ func TestThematicBreak_Transform_PreservesPikoDirectives(t *testing.T) {
 		WithTagName("pml-hr").
 		Build()
 
-	node.DirIf = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 		Expression: &ast_domain.Identifier{Name: "showDivider"},
-	}
+	})
 
 	ctx := NewTestContext().Build(node, hr)
 
@@ -208,10 +208,10 @@ func TestThematicBreak_Transform_PreservesPikoDirectives(t *testing.T) {
 	require.Nil(t, errs)
 
 	pNode := result.Children[0]
-	assert.NotNil(t, pNode.DirIf)
-	assert.Equal(t, "showDivider", pNode.DirIf.Expression.(*ast_domain.Identifier).Name)
+	assert.NotNil(t, pNode.GetDirective(ast_domain.DirectiveIf))
+	assert.Equal(t, "showDivider", pNode.GetDirective(ast_domain.DirectiveIf).Expression.(*ast_domain.Identifier).Name)
 
-	assert.Nil(t, node.DirIf)
+	assert.Nil(t, node.GetDirective(ast_domain.DirectiveIf))
 }
 
 func TestBuildHRParagraphStyles_DefaultValues(t *testing.T) {

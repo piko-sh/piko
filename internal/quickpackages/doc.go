@@ -12,16 +12,19 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// This project stands against fascism, authoritarianism, and all
-// forms of oppression. We built this to empower people, not to
-// enable those who would strip others of their rights and dignity.
+// This project stands against fascism, authoritarianism, and all forms of
+// oppression. We built this to empower people, not to enable those who would
+// strip others of their rights and dignity.
 
-// Package quickpackages provides a performance-optimised replacement for
-// golang.org/x/tools/go/packages.
+// Package quickpackages loads Go packages from source and cached export data.
 //
-// [Load] returns []*packages.Package for drop-in compatibility but uses a custom pipeline
-// that loads dependency packages from pre-compiled export data when available, skipping
-// TypesInfo and function-body type-checking for non-root packages. Root packages get full
-// Syntax, TypesInfo, and type-checking. The result is significantly faster load times for
-// large dependency graphs.
+// Root packages have syntax and type information by default. Indirect dependencies may
+// contain only declarations referenced by a direct import. [CompletePackages] loads
+// missing declarations in a private type universe.
+//
+// Loads for relative directory patterns can share cached go list results across processes
+// while the inputs match. A [Session] can reuse a listing after edits, including changes
+// to imports, build constraints or the files in a root package. Pass changed paths from a
+// file watcher to limit disk reads. On [ErrSessionStale], reload the packages and seed a
+// new session.
 package quickpackages

@@ -211,13 +211,13 @@ func (s *orchestratorService) RegisterExecutor(ctx context.Context, name string,
 
 	if _, exists := s.executors[name]; exists {
 		err := fmt.Errorf("executor with name '%s' already registered", name)
-		l.ReportError(span, err, "Executor already registered")
+		l.ReportError(ctx, span, err, "Executor already registered")
 		ExecutorRegistrationErrorCount.Add(ctx, 1)
 		return err
 	}
 
 	s.executors[name] = executor
-	l.Internal("Executor registered successfully", logger_domain.Int("totalExecutors", len(s.executors)))
+	l.Internal(ctx, "Executor registered successfully", logger_domain.Int("totalExecutors", len(s.executors)))
 	ExecutorRegistrationCount.Add(ctx, 1)
 	return nil
 }
@@ -263,18 +263,18 @@ func (s *orchestratorService) Dispatch(ctx context.Context, task *Task) (*Workfl
 	if s.taskInsertClosed {
 		s.removeReceipt(receipt)
 		span.SetStatus(codes.Error, "Refusing dispatch during shutdown")
-		l.Trace("Refusing dispatch during shutdown", logger_domain.String(attributeKeyTaskID, task.ID))
+		l.Trace(ctx, "Refusing dispatch during shutdown", logger_domain.String(attributeKeyTaskID, task.ID))
 		TaskFailureCount.Add(ctx, 1)
 		return nil, fmt.Errorf("dispatching task %q: %w", task.ID, ErrOrchestratorShuttingDown)
 	}
 
 	select {
 	case s.taskInsertChan <- task:
-		l.Trace("Task queued for batch insertion", logger_domain.String(attributeKeyTaskID, task.ID))
+		l.Trace(ctx, "Task queued for batch insertion", logger_domain.String(attributeKeyTaskID, task.ID))
 	default:
 		s.removeReceipt(receipt)
 		err := errors.New("orchestrator overloaded: task insertion queue is full")
-		l.ReportError(span, err, "Failed to dispatch task due to backpressure")
+		l.ReportError(ctx, span, err, "Failed to dispatch task due to backpressure")
 		TaskFailureCount.Add(ctx, 1)
 		return nil, err
 	}
@@ -327,7 +327,7 @@ func (s *orchestratorService) DispatchDirect(ctx context.Context, task *Task) (*
 	})
 	if err != nil {
 		s.removeReceipt(receipt)
-		l.ReportError(span, err, "Failed to persist task and receipt")
+		l.ReportError(ctx, span, err, "Failed to persist task and receipt")
 		TaskFailureCount.Add(ctx, 1)
 		return nil, fmt.Errorf("dispatching task directly: %w", err)
 	}
@@ -336,13 +336,13 @@ func (s *orchestratorService) DispatchDirect(ctx context.Context, task *Task) (*
 
 	if s.taskDispatcher != nil {
 		if err := s.taskDispatcher.Dispatch(ctx, task); err != nil {
-			l.Warn("Failed to dispatch task to dispatcher",
+			l.Warn(ctx, "Failed to dispatch task to dispatcher",
 				logger_domain.Error(err),
 				logger_domain.String(attributeKeyTaskID, task.ID))
 		}
 	}
 
-	l.Trace("Task dispatched directly", logger_domain.String(attributeKeyTaskID, task.ID))
+	l.Trace(ctx, "Task dispatched directly", logger_domain.String(attributeKeyTaskID, task.ID))
 	TaskDispatchDuration.Record(ctx, float64(s.clock.Now().Sub(startTime).Milliseconds()))
 	return receipt, nil
 }
@@ -392,20 +392,20 @@ func (s *orchestratorService) Schedule(ctx context.Context, task *Task, executeA
 	if s.taskInsertClosed {
 		s.removeReceipt(receipt)
 		span.SetStatus(codes.Error, "Refusing schedule during shutdown")
-		l.Trace("Refusing schedule during shutdown", logger_domain.String(attributeKeyTaskID, task.ID))
+		l.Trace(ctx, "Refusing schedule during shutdown", logger_domain.String(attributeKeyTaskID, task.ID))
 		TaskFailureCount.Add(ctx, 1)
 		return nil, fmt.Errorf("scheduling task %q: %w", task.ID, ErrOrchestratorShuttingDown)
 	}
 
 	select {
 	case s.taskInsertChan <- task:
-		l.Trace("Scheduled task queued for batch insertion",
+		l.Trace(ctx, "Scheduled task queued for batch insertion",
 			logger_domain.String(attributeKeyTaskID, task.ID),
 			logger_domain.Float64("delaySeconds", delay.Seconds()))
 	default:
 		s.removeReceipt(receipt)
 		err := errors.New("orchestrator overloaded: task insertion queue is full")
-		l.ReportError(span, err, "Failed to schedule task due to backpressure")
+		l.ReportError(ctx, span, err, "Failed to schedule task due to backpressure")
 		TaskFailureCount.Add(ctx, 1)
 		return nil, err
 	}
@@ -425,12 +425,12 @@ func (s *orchestratorService) Run(ctx context.Context) {
 	defer span.End()
 
 	if !s.beginRun(ctx) {
-		l.Internal("Orchestrator Service was stopped before it started")
+		l.Internal(ctx, "Orchestrator Service was stopped before it started")
 		return
 	}
 	defer s.wg.Done()
 
-	l.Internal("Starting Orchestrator Service with TaskDispatcher")
+	l.Internal(ctx, "Starting Orchestrator Service with TaskDispatcher")
 
 	if s.taskDispatcher != nil {
 		s.executorsMutex.RLock()
@@ -441,7 +441,7 @@ func (s *orchestratorService) Run(ctx context.Context) {
 
 		s.wg.Go(func() {
 			if err := s.taskDispatcher.Start(s.runCtx); err != nil {
-				l.Error("TaskDispatcher exited with error", logger_domain.Error(err))
+				l.Error(ctx, "TaskDispatcher exited with error", logger_domain.Error(err))
 			}
 		})
 	}
@@ -450,15 +450,15 @@ func (s *orchestratorService) Run(ctx context.Context) {
 	s.wg.Go(s.schedulerLoop)
 	s.wg.Go(s.receiptMaintenanceLoop)
 	if local, ok := s.taskDispatcher.(LocalCompletions); ok && local.DeliverCompletionsTo(s.onLocalCompletion) {
-		l.Internal("Task completions are delivered in-process")
+		l.Internal(ctx, "Task completions are delivered in-process")
 	} else {
 		s.wg.Go(s.subscribeToCompletionEvents)
 	}
 
-	l.Internal("Orchestrator Service started successfully")
+	l.Internal(ctx, "Orchestrator Service started successfully")
 
 	<-s.runCtx.Done()
-	l.Internal("Orchestrator Service shutting down",
+	l.Internal(ctx, "Orchestrator Service shutting down",
 		logger_domain.String("reason", s.runCtx.Err().Error()))
 }
 
@@ -478,15 +478,15 @@ func (s *orchestratorService) Stop() {
 	if runCtx == nil {
 		runCtx = context.Background()
 	}
-	_, stl := logger_domain.From(context.WithoutCancel(runCtx), log)
-	stl.Internal("Orchestrator Service stopping")
+	ctx, stl := logger_domain.From(context.WithoutCancel(runCtx), log)
+	stl.Internal(ctx, "Orchestrator Service stopping")
 
 	if cancel != nil {
 		cancel(errors.New("orchestrator service stopped"))
 	}
 
 	s.wg.Wait()
-	stl.Internal("Orchestrator Service stopped gracefully")
+	stl.Internal(ctx, "Orchestrator Service stopped gracefully")
 }
 
 // beginRun registers an active Run call unless the service has already stopped.
@@ -514,12 +514,12 @@ func (s *orchestratorService) schedulerLoop() {
 	defer ticker.Stop()
 
 	ctx, scl := logger_domain.From(s.runCtx, log)
-	scl.Internal("Scheduler loop started", logger_domain.Duration("interval", s.schedulerInterval))
+	scl.Internal(ctx, "Scheduler loop started", logger_domain.Duration("interval", s.schedulerInterval))
 
 	for {
 		select {
 		case <-ctx.Done():
-			scl.Internal("Scheduler loop shutting down.")
+			scl.Internal(ctx, "Scheduler loop shutting down.")
 			return
 		case <-ticker.C():
 			s.promoteScheduledTasks(ctx)
@@ -535,13 +535,13 @@ func (s *orchestratorService) promoteScheduledTasks(ctx context.Context) {
 	defer span.End()
 
 	startTime := s.clock.Now()
-	l.Trace("Checking for scheduled tasks to promote")
+	l.Trace(ctx, "Checking for scheduled tasks to promote")
 
 	promotedCount, err := s.taskStore.PromoteScheduledTasks(ctx)
 	if err != nil {
-		l.ReportError(span, err, "Failed to promote scheduled tasks")
+		l.ReportError(ctx, span, err, "Failed to promote scheduled tasks")
 	} else if promotedCount > 0 {
-		l.Trace("Promoted scheduled tasks to pending", logger_domain.Int("count", promotedCount))
+		l.Trace(ctx, "Promoted scheduled tasks to pending", logger_domain.Int("count", promotedCount))
 	}
 
 	SchedulerPromotionDuration.Record(ctx, float64(s.clock.Now().Sub(startTime).Milliseconds()))
@@ -676,8 +676,8 @@ func NewService(ctx context.Context, store TaskStore, eventBus EventBus, opts ..
 	taskDispatcher := config.TaskDispatcher
 	clk := serviceClock(config, taskDispatcher)
 	if taskDispatcher == nil {
-		nl.Warn("No TaskDispatcher injected. " +
-			"Use orchestrator_adapters.CreateTaskDispatcher() with WithTaskDispatcher() " +
+		nl.Warn(ctx, "No TaskDispatcher injected. "+
+			"Use orchestrator_adapters.CreateTaskDispatcher() with WithTaskDispatcher() "+
 			"for task processing. Task dispatch will not function without a dispatcher.")
 	}
 

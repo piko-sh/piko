@@ -165,7 +165,7 @@ func (p *mistralProvider) Complete(ctx context.Context, request *llm_dto.Complet
 
 	apiReq := p.buildRequest(request, model, false)
 
-	l.Debug("Sending Mistral completion request",
+	l.Debug(ctx, "Sending Mistral completion request",
 		logger.String("model", model),
 		logger.Int("message_count", len(request.Messages)),
 	)
@@ -589,7 +589,7 @@ func (p *mistralProvider) Embed(ctx context.Context, request *llm_dto.EmbeddingR
 		model = p.defaultEmbeddingModel
 	}
 
-	l.Debug("Sending Mistral embedding request",
+	l.Debug(ctx, "Sending Mistral embedding request",
 		logger.String("model", model),
 		logger.Int("input_count", len(request.Input)),
 	)

@@ -90,7 +90,7 @@ func (p *openaiProvider) Stream(ctx context.Context, request *llm_dto.Completion
 		}
 	}
 
-	l.Debug("Starting OpenAI streaming completion",
+	l.Debug(ctx, "Starting OpenAI streaming completion",
 		logger.String("model", model),
 		logger.Int("message_count", len(request.Messages)),
 	)

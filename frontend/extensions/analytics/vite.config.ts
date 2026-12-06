@@ -19,7 +19,7 @@
 import { defineConfig } from 'vite';
 import terser from '@rollup/plugin-terser';
 import { compression } from 'vite-plugin-compression2';
-import sriPlugin from '../../core/vite-plugin-sri';
+import sriPlugin from '../../core/vite-plugin-sri.ts';
 import * as path from 'path';
 
 export default defineConfig({
@@ -78,17 +78,19 @@ export default defineConfig({
       fileName: (format) => `ppframework.analytics.${format}.js`
     },
 
-    rollupOptions: {
+    rolldownOptions: {
       external: [],
       output: [
         {
           format: 'es',
           entryFileNames: 'ppframework.analytics.es.js',
+          comments: { jsdoc: false },
           plugins: [],
         },
         {
           format: 'es',
           entryFileNames: 'ppframework.analytics.min.es.js',
+          minify: false,
           plugins: [terser({
             compress: {
               defaults: true,
@@ -103,6 +105,8 @@ export default defineConfig({
           format: 'iife',
           entryFileNames: 'ppframework.analytics.min.js',
           name: 'PPAnalytics',
+          strict: true,
+          minify: false,
           plugins: [terser({
             compress: {
               defaults: true,

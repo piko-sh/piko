@@ -244,8 +244,8 @@ func projection(nodes []*ast_domain.TemplateNode) []observedNode {
 			attribute := &templateNode.Attributes[index]
 			node.Attributes = append(node.Attributes, "static/"+attribute.Name+"="+attribute.Value)
 		}
-		for index := range templateNode.DynamicAttributes {
-			attribute := &templateNode.DynamicAttributes[index]
+		for index := range templateNode.DynamicAttributes() {
+			attribute := &templateNode.DynamicAttributes()[index]
 			node.Attributes = append(node.Attributes, "dynamic/"+attribute.Name+"="+attribute.RawExpression)
 		}
 		for kind := ast_domain.DirectiveIf; kind <= ast_domain.DirectiveTimeline; kind++ {

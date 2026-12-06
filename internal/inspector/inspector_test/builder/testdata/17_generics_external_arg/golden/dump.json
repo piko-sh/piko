@@ -13,6 +13,8 @@
           "defined_in_file_path": "17_generics_external_arg/src/main.go",
           "type_string": "main.Request",
           "underlying_type_string": "struct{IDWrapper main.Wrapper[uuid.UUID]}",
+          "canonical_type_string": "testcase_17_generics_external_arg.Request",
+          "canonical_underlying_type_string": "struct{IDWrapper testcase_17_generics_external_arg.Wrapper[github.com/google/uuid.UUID]}",
           "fields": [
             {
               "definition_file_path": "17_generics_external_arg/src/main.go",
@@ -22,11 +24,13 @@
               "declaring_type_name": "Request",
               "name": "IDWrapper",
               "type_string": "main.Wrapper[uuid.UUID]",
+              "canonical_type_string": "testcase_17_generics_external_arg.Wrapper[github.com/google/uuid.UUID]",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "generic_arg",
                   "type_string": "uuid.UUID",
+                  "canonical_type_string": "github.com/google/uuid.UUID",
                   "role": "generic_arg_0",
                   "underlying_type_string": "[16]byte",
                   "pkg_path": "github.com/google/uuid",
@@ -34,6 +38,7 @@
                     {
                       "type": "element",
                       "type_string": "byte",
+                      "canonical_type_string": "byte",
                       "role": "element",
                       "underlying_type_string": "byte",
                       "pkg_path": "",
@@ -70,6 +75,8 @@
           "defined_in_file_path": "17_generics_external_arg/src/main.go",
           "type_string": "main.Wrapper[T]",
           "underlying_type_string": "struct{Value T}",
+          "canonical_type_string": "testcase_17_generics_external_arg.Wrapper[T]",
+          "canonical_underlying_type_string": "struct{Value T}",
           "fields": [
             {
               "declaring_pkg_path": "testcase_17_generics_external_arg",
@@ -78,6 +85,7 @@
               "declaring_type_name": "Wrapper",
               "name": "Value",
               "type_string": "T",
+              "canonical_type_string": "T",
               "raw_tag": "",
               "is_internal_type": false,
               "is_embedded": false,

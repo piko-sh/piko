@@ -25,15 +25,7 @@ import (
 	"strings"
 	"sync"
 
-	"piko.sh/piko/internal/logger/logger_domain"
-)
-
-const (
-	// ModuleAliasPrefix is the prefix used to reference the current module in import paths.
-	// When a developer writes `@/partials/card.pk`, it expands to
-	// `<module-name>/partials/card.pk` where <module-name> is determined from the go.mod of
-	// the file containing the import.
-	ModuleAliasPrefix = "@/"
+	"piko.sh/piko/internal/assetpath"
 )
 
 var (
@@ -59,7 +51,7 @@ var (
 // Returns string which is the expanded path with the module name substituted.
 // Returns error when containingFilePath is empty or the module cannot be found.
 func ExpandModuleAlias(importPath string, containingFilePath string) (string, error) {
-	if !strings.HasPrefix(importPath, ModuleAliasPrefix) {
+	if !strings.HasPrefix(importPath, assetpath.ModuleAliasPrefix) {
 		return importPath, nil
 	}
 
@@ -80,17 +72,7 @@ func ExpandModuleAlias(importPath string, containingFilePath string) (string, er
 		)
 	}
 
-	expandedPath := moduleName + "/" + strings.TrimPrefix(importPath, ModuleAliasPrefix)
-
-	_, l := logger_domain.From(context.Background(), log)
-	l.Trace("Expanded module alias",
-		logger_domain.String("original", importPath),
-		logger_domain.String("expanded", expandedPath),
-		logger_domain.String("containingFile", containingFilePath),
-		logger_domain.String("moduleName", moduleName),
-	)
-
-	return expandedPath, nil
+	return moduleName + "/" + strings.TrimPrefix(importPath, assetpath.ModuleAliasPrefix), nil
 }
 
 // findModuleNameForPath looks up the module name for a given file path.
@@ -141,7 +123,7 @@ func findModuleNameForPath(filePath string) (string, error) {
 //
 // Takes path (string) which is the path to check for the alias prefix.
 //
-// Returns bool which is true if the path begins with ModuleAliasPrefix.
+// Returns bool which is true if the path begins with assetpath.ModuleAliasPrefix.
 func hasModuleAliasPrefix(path string) bool {
-	return strings.HasPrefix(path, ModuleAliasPrefix)
+	return strings.HasPrefix(path, assetpath.ModuleAliasPrefix)
 }

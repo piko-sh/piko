@@ -75,7 +75,7 @@ func (c *Container) createDefaultCacheService() {
 	if c.cacheService != nil {
 		return
 	}
-	_, l := logger_domain.From(c.GetAppContext(), log)
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
 
 	defaultProviderName := c.cacheDefaultProvider
 	if defaultProviderName == "" && len(c.cacheProviders) > 0 {
@@ -89,7 +89,7 @@ func (c *Container) createDefaultCacheService() {
 
 	for name, provider := range c.cacheProviders {
 		if err := c.cacheService.RegisterProvider(c.GetAppContext(), name, provider); err != nil {
-			l.Error("Failed to register cache provider",
+			l.Error(ctx, "Failed to register cache provider",
 				logger_domain.String("provider_name", name),
 				logger_domain.Error(err))
 			c.cacheErr = err
@@ -99,7 +99,7 @@ func (c *Container) createDefaultCacheService() {
 
 	if c.cacheDefaultProvider != "" {
 		if err := c.cacheService.SetDefaultProvider(c.GetAppContext(), c.cacheDefaultProvider); err != nil {
-			l.Error("Failed to set default cache provider",
+			l.Error(ctx, "Failed to set default cache provider",
 				logger_domain.String("provider_name", c.cacheDefaultProvider),
 				logger_domain.Error(err))
 			c.cacheErr = err
@@ -117,31 +117,31 @@ func (c *Container) createDefaultCacheService() {
 		return c.cacheService.Close(ctx)
 	})
 
-	l.Internal("Cache service created successfully")
+	l.Internal(ctx, "Cache service created successfully")
 }
 
 // registerDefaultOtterProvider registers the built-in Otter provider as default.
 //
 // Returns error when provider registration or default setting fails.
 func (c *Container) registerDefaultOtterProvider() error {
-	_, l := logger_domain.From(c.GetAppContext(), log)
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
 
 	otterProvider := cache_adapters_otter.NewOtterProvider()
 	if err := c.cacheService.RegisterProvider(c.GetAppContext(), defaultCacheProviderName, otterProvider); err != nil {
 		_ = otterProvider.Close()
-		l.Error("Failed to register Otter provider", logger_domain.Error(err))
+		l.Error(ctx, "Failed to register Otter provider", logger_domain.Error(err))
 		c.cacheErr = err
 		return fmt.Errorf("registering default Otter cache provider: %w", err)
 	}
 
 	if err := c.cacheService.SetDefaultProvider(c.GetAppContext(), defaultCacheProviderName); err != nil {
 		_ = otterProvider.Close()
-		l.Error("Failed to set default Otter provider", logger_domain.Error(err))
+		l.Error(ctx, "Failed to set default Otter provider", logger_domain.Error(err))
 		c.cacheErr = err
 		return fmt.Errorf("setting default Otter cache provider: %w", err)
 	}
 
-	l.Internal("Using default Otter cache provider (no custom providers registered)")
+	l.Internal(ctx, "Using default Otter cache provider (no custom providers registered)")
 	return nil
 }
 

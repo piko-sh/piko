@@ -21,23 +21,24 @@ package runtime
 import (
 	"context"
 	"fmt"
+	"reflect"
+	"unicode/utf8"
+
 	"piko.sh/piko/internal/ast/ast_adapters"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/bootstrap/embedregistry"
 	"piko.sh/piko/internal/collection/collection_domain"
 	"piko.sh/piko/internal/collection/collection_dto"
-	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/generator/generator_helpers"
 	"piko.sh/piko/internal/i18n/i18n_domain"
 	"piko.sh/piko/internal/markdown/markdown_dto"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 	"piko.sh/piko/internal/search/search_adapters"
 	"piko.sh/piko/internal/search/search_domain"
 	"piko.sh/piko/internal/search/search_dto"
 	"piko.sh/piko/internal/templater/templater_domain"
 	"piko.sh/piko/internal/templater/templater_dto"
 	"piko.sh/safeconv"
-	"reflect"
-	"unicode/utf8"
 )
 
 // SearchMode defines how much text analysis is applied during search.
@@ -68,20 +69,20 @@ type (
 	InternalMetadata = templater_dto.InternalMetadata
 
 	// AssetRef represents a static asset needed by a component, used for preloading.
-	AssetRef = templater_dto.AssetRef
+	AssetRef = pagecontract_dto.AssetRef
 
 	// ActionPayload is the serialisable structure for a client-side action call.
-	ActionPayload = templater_dto.ActionPayload
+	ActionPayload = pagecontract_dto.ActionPayload
 
 	// ActionArgument represents a single argument within an ActionPayload.
-	ActionArgument = templater_dto.ActionArgument
+	ActionArgument = pagecontract_dto.ActionArgument
 
 	// RuntimeDiagnostic represents a warning or error that occurs during the execution of
 	// the generated code (e.g., a nil-pointer access).
-	RuntimeDiagnostic = generator_dto.RuntimeDiagnostic
+	RuntimeDiagnostic = pagecontract_dto.RuntimeDiagnostic
 
 	// Severity defines the level of a RuntimeDiagnostic (e.g., Warning, Error).
-	Severity = generator_dto.Severity
+	Severity = pagecontract_dto.Severity
 
 	// DirectWriter holds structured writer parts for zero-allocation rendering. Used by
 	// generated code to build hierarchical p-key values without string concatenation.
@@ -217,16 +218,16 @@ const (
 	WriterPartBytes = ast_domain.WriterPartBytes
 
 	// Debug is the debug log level from the generator DTO package.
-	Debug = generator_dto.Debug
+	Debug = pagecontract_dto.Debug
 
 	// Info is an alias for the generator DTO info constant.
-	Info = generator_dto.Info
+	Info = pagecontract_dto.Info
 
 	// Warning is the log level for warning messages that indicate potential issues.
-	Warning = generator_dto.Warning
+	Warning = pagecontract_dto.Warning
 
 	// Error is the generator error constant from the DTO package.
-	Error = generator_dto.Error
+	Error = pagecontract_dto.Error
 
 	// httpStatusNotFound is the HTTP 404 status code returned for missing collection items.
 	httpStatusNotFound = 404
@@ -438,6 +439,9 @@ var (
 	// MergeClassesBytesArena is an arena-aware variant of MergeClassesBytes.
 	MergeClassesBytesArena = generator_helpers.MergeClassesBytesArena
 
+	// ClassIf returns the class when the condition holds.
+	ClassIf = generator_helpers.ClassIf
+
 	// BuildClassBytes2Arena builds a class string from 2 parts using arena allocation.
 	BuildClassBytes2Arena = generator_helpers.BuildClassBytes2Arena
 
@@ -462,6 +466,16 @@ var (
 
 	// MergeStylesBytesArena is an arena-aware variant of MergeStylesBytes.
 	MergeStylesBytesArena = generator_helpers.MergeStylesBytesArena
+
+	// StyleDeclarations2Arena writes up to two build-time sorted style declarations.
+	StyleDeclarations2Arena = generator_helpers.StyleDeclarations2Arena
+
+	// StyleDeclarations4Arena writes up to four build-time sorted style declarations.
+	StyleDeclarations4Arena = generator_helpers.StyleDeclarations4Arena
+
+	// StyleDeclarationsVArena writes build-time sorted style declarations given as
+	// alternating names and values.
+	StyleDeclarationsVArena = generator_helpers.StyleDeclarationsVArena
 
 	// BuildStyleStringBytes2Arena builds a style string from 2 parts using arena allocation.
 	BuildStyleStringBytes2Arena = generator_helpers.BuildStyleStringBytes2Arena
@@ -505,12 +519,12 @@ var (
 	// AppendDiagnostic is the helper function used to report warnings or errors during the
 	// running of the generated BuildAST function.
 	AppendDiagnostic = func(
-		diagnostics []*generator_dto.RuntimeDiagnostic,
-		severity generator_dto.Severity,
+		diagnostics []*pagecontract_dto.RuntimeDiagnostic,
+		severity pagecontract_dto.Severity,
 		message, code, sourcePath, expression string,
 		line, column int,
-	) []*generator_dto.RuntimeDiagnostic {
-		return generator_helpers.AppendDiagnostic(diagnostics, &generator_dto.RuntimeDiagnostic{
+	) []*pagecontract_dto.RuntimeDiagnostic {
+		return generator_helpers.AppendDiagnostic(diagnostics, &pagecontract_dto.RuntimeDiagnostic{
 			Severity:   severity,
 			Message:    message,
 			Code:       code,
@@ -633,6 +647,10 @@ var (
 	// 	    pikoruntime.RegisterEmbeddedRuntime(context.Background(), sub, embeddedManifest)
 	// 	}
 	RegisterEmbeddedRuntime = embedregistry.Register
+
+	// RegisterEmbeddedModuleName records the module used to resolve @/ aliases in an
+	// embedded build regardless of the working directory.
+	RegisterEmbeddedModuleName = embedregistry.RegisterModuleName
 )
 
 // I18nConfig contains the internationalisation configuration for generating SEO metadata.
@@ -890,7 +908,7 @@ func (e *collectionNotFoundError) Unwrap() error { return e.cause }
 //
 //piko:link GetDataLink
 func GetData[T any](r *templater_dto.RequestData) T {
-	return generator_helpers.GetData[T](r)
+	return templater_domain.GetData[T](r)
 }
 
 // GetDataLink is the //piko:link sibling for GetData. The interpreter dispatches to
@@ -904,7 +922,7 @@ func GetData[T any](r *templater_dto.RequestData) T {
 // Returns a reflect.Value of concrete type tType, either populated from the collection's
 // "page" map or a zero value when conversion fails.
 func GetDataLink(tType reflect.Type, r *templater_dto.RequestData) reflect.Value {
-	value, _ := generator_helpers.GetDataReflect(r, tType)
+	value, _ := templater_domain.GetDataReflect(r, tType)
 	return value
 }
 

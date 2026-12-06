@@ -186,8 +186,24 @@ func (rcv *Type) MutateDefinitionColumn(n int32) bool {
 	return rcv._tab.MutateInt32Slot(26, n)
 }
 
+func (rcv *Type) CanonicalTypeString() []byte {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(28))
+	if o != 0 {
+		return rcv._tab.ByteVector(o + rcv._tab.Pos)
+	}
+	return nil
+}
+
+func (rcv *Type) CanonicalUnderlyingTypeString() []byte {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(30))
+	if o != 0 {
+		return rcv._tab.ByteVector(o + rcv._tab.Pos)
+	}
+	return nil
+}
+
 func TypeStart(builder *flatbuffers.Builder) {
-	builder.StartObject(12)
+	builder.StartObject(14)
 }
 func TypeAddName(builder *flatbuffers.Builder, name flatbuffers.UOffsetT) {
 	builder.PrependUOffsetTSlot(0, flatbuffers.UOffsetT(name), 0)
@@ -233,6 +249,12 @@ func TypeAddDefinitionLine(builder *flatbuffers.Builder, definitionLine int32) {
 }
 func TypeAddDefinitionColumn(builder *flatbuffers.Builder, definitionColumn int32) {
 	builder.PrependInt32Slot(11, definitionColumn, 0)
+}
+func TypeAddCanonicalTypeString(builder *flatbuffers.Builder, canonicalTypeString flatbuffers.UOffsetT) {
+	builder.PrependUOffsetTSlot(12, flatbuffers.UOffsetT(canonicalTypeString), 0)
+}
+func TypeAddCanonicalUnderlyingTypeString(builder *flatbuffers.Builder, canonicalUnderlyingTypeString flatbuffers.UOffsetT) {
+	builder.PrependUOffsetTSlot(13, flatbuffers.UOffsetT(canonicalUnderlyingTypeString), 0)
 }
 func TypeEnd(builder *flatbuffers.Builder) flatbuffers.UOffsetT {
 	return builder.EndObject()

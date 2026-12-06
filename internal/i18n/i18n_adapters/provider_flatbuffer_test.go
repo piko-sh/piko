@@ -87,7 +87,7 @@ func TestFlatBufferProvider_Load_PluralFormParseFailures(t *testing.T) {
 			defer func() { _ = sandbox.Close() }()
 
 			store := i18n_domain.NewStore("en-GB")
-			store.AddLocale("en-GB", map[string]*i18n_domain.Entry{
+			store.AddLocale(t.Context(), "en-GB", map[string]*i18n_domain.Entry{
 				"items": {
 					Template:         "unused",
 					Parts:            storedParts,
@@ -162,4 +162,61 @@ func partKinds(parts []i18n_domain.TemplatePart) []i18n_domain.PartKind {
 		kinds = append(kinds, part.Kind)
 	}
 	return kinds
+}
+
+func TestFlatBufferProvider_Load_ParsesEveryExpressionBeforeRendering(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name        string
+		template    string
+		parts       func(entry *i18n_domain.Entry) [][]i18n_domain.TemplatePart
+		wantSources []string
+	}{
+		{
+			name:     "the parts of a plain entry",
+			template: "Hello, ${name}! You have ${count} messages.",
+			parts: func(entry *i18n_domain.Entry) [][]i18n_domain.TemplatePart {
+				return [][]i18n_domain.TemplatePart{entry.Parts}
+			},
+			wantSources: []string{"name", "count"},
+		},
+		{
+			name:        "every plural form of a plural entry",
+			template:    "one ${thing}|${count} ${things}",
+			parts:       func(entry *i18n_domain.Entry) [][]i18n_domain.TemplatePart { return entry.PluralFormsParts },
+			wantSources: []string{"thing", "count", "things"},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			sandbox, err := safedisk.NewNoOpSandbox(t.TempDir(), safedisk.ModeReadWrite)
+			require.NoError(t, err)
+			defer func() { _ = sandbox.Close() }()
+
+			store := i18n_domain.NewStore("en-GB")
+			store.AddTranslations(t.Context(), "en-GB", map[string]string{"key": tc.template})
+			require.NoError(t, NewFlatBufferEmitter(sandbox).Emit(t.Context(), store, "en-GB", "i18n.bin"))
+
+			loadedStore, err := newFlatBufferProvider(sandbox, "i18n.bin").load(t.Context())
+			require.NoError(t, err)
+
+			entry, found := loadedStore.Get("en-GB", "key")
+			require.True(t, found)
+			var sources []string
+			for _, parts := range tc.parts(entry) {
+				for _, part := range parts {
+					if part.Kind != i18n_domain.PartExpression {
+						continue
+					}
+					sources = append(sources, part.ExprSource)
+					assert.NotNil(t, part.Expression, "expression %q is parsed when the manifest loads", part.ExprSource)
+				}
+			}
+			assert.Equal(t, tc.wantSources, sources)
+		})
+	}
 }

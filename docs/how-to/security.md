@@ -1,27 +1,29 @@
 ---
-title: How to configure security headers
-description: Configure content security policy, trusted proxies, CSRF, and rate limiting.
+title: How to harden a Piko site for production
+description: Configure the content security policy, trusted proxies, CSRF protection, rate limiting, TLS and secrets.
 nav:
   sidebar:
     section: "how-to"
-    subsection: "operations"
-    order: 80
+    subsection: "security"
+    order: 10
 ---
 
-# How to configure security headers
+# How to harden a Piko site for production
 
-Piko ships defaults for CSRF, rate limiting, and content security policy (CSP). This guide covers how to pick the right policy for a project and how to harden the configuration for production. See the [bootstrap options reference](../reference/bootstrap-options.md) for the full option list.
+Piko ships defaults for CSRF protection, rate limiting and the content security policy (CSP). This guide shows how to pick the right policy for a project and how to harden the configuration for production, and the [bootstrap options reference](../reference/bootstrap-options.md) lists every option. In a project created with the Piko wizard, the options in this guide go in `baseOptions` in `internal/piko.go`.
 
 ## Pick a CSP preset
 
-CSP controls which resources a page can load. Piko offers four presets:
+The CSP controls which resources a page can load, and Piko offers four presets:
 
 | Option | Use when |
 |---|---|
-| `piko.WithPikoDefaultCSP()` | Default balance of safety and convenience. Recommended starting point. |
+| `piko.WithPikoDefaultCSP()` | A balance of safety and convenience, and the recommended starting point. |
 | `piko.WithStrictCSP()` | Production sites with no inline scripts, no `eval`, and a locked-down allow-list. |
-| `piko.WithRelaxedCSP()` | Legacy content that cannot meet the strict rules. Use it while migrating. |
-| `piko.WithAPICSP()` | API-only deployments with no HTML output; minimal policy. |
+| `piko.WithRelaxedCSP()` | Older content that cannot meet the strict rules, while you migrate it. |
+| `piko.WithAPICSP()` | API-only deployments with no HTML output, which need only a minimal policy. |
+
+To use a preset, pass it when you create the server:
 
 ```go
 ssr := piko.New(
@@ -29,11 +31,11 @@ ssr := piko.New(
 )
 ```
 
-With the strict preset, only scripts and styles that carry the response's token may run. Piko adds the token to the scripts and styles it writes. In your own templates, add `{{ .CSPTokenAttr }}` to inline `<script>` and `<style>` elements, and move `style="..."` attributes into a `<style>` block or a stylesheet, because the preset blocks them. The static page cache is off under this preset (see [How to set a cache policy](routing/cache-policy.md)).
+With the strict preset, only scripts and styles that carry the response's token may run. Piko adds the token to the scripts and styles it writes. In your own templates, add `{{ .CSPTokenAttr }}` to inline `<script>` and `<style>` elements, and move `style="..."` attributes into a `<style>` block or a stylesheet, because the preset blocks them. The static page cache is off under this preset, as [How to set a cache policy](routing/cache-policy.md) explains.
 
 ## Customise the CSP
 
-For fine-grained control, use `piko.WithCSP(configure)` and build the policy programmatically:
+For fine-grained control, use `piko.WithCSP(configure)` and build the policy in code:
 
 ```go
 ssr := piko.New(
@@ -47,28 +49,30 @@ ssr := piko.New(
 )
 ```
 
-CSP source helpers cover the common keywords and host patterns: `piko.CSPSelf`, `piko.CSPNone`, `piko.CSPUnsafeInline`, `piko.CSPUnsafeEval`, `piko.CSPData`, `piko.CSPBlob`, `piko.CSPHTTPS`, plus `piko.CSPHost("cdn.example.com")` and `piko.CSPScheme("wss:")` for explicit hosts and schemes. Each source is a value of the named type `Source`. Passing raw strings does not compile.
+The CSP source helpers cover the common keywords, which are `piko.CSPSelf`, `piko.CSPNone`, `piko.CSPUnsafeInline`, `piko.CSPUnsafeEval`, `piko.CSPData`, `piko.CSPBlob` and `piko.CSPHTTPS`. For explicit hosts and schemes, use `piko.CSPHost("cdn.example.com")` and `piko.CSPScheme("wss:")`. Each source is a value of the named type `Source`, so passing a raw string does not compile.
 
-Or pass a raw policy string with `piko.WithCSPString(policy)`.
+If you already have a policy string, pass it with `piko.WithCSPString(policy)` instead.
 
 ## Report CSP violations
 
-Route violation reports to an endpoint:
+To collect violation reports, define a reporting endpoint with `piko.WithReportingEndpoints` and name it in the policy with `ReportToDirective`, because the browser only reports to an endpoint that the CSP names:
 
 ```go
 ssr := piko.New(
-    piko.WithStrictCSP(),
+    piko.WithCSP(func(b *piko.CSPBuilder) {
+        b.WithStrictPolicy().ReportToDirective("csp-endpoint")
+    }),
     piko.WithReportingEndpoints(
         piko.ReportingEndpoint{Name: "csp-endpoint", URL: "https://reports.example.com/csp"},
     ),
 )
 ```
 
-The browser sends `report-to` POSTs to the endpoint for every blocked resource. Log them, alert on new patterns, and tighten the policy as the noise drops.
+`WithStrictPolicy()` gives the same policy as `piko.WithStrictCSP()`. The browser then sends a report to the endpoint for every blocked resource. Log the reports, alert on new patterns, and tighten the policy as the noise drops.
 
-## Trusted proxies
+## Trust your proxies
 
-If Piko sits behind a reverse proxy (Caddy, nginx, Cloudflare), tell it which proxies to trust so `r.ClientIP()` resolves correctly:
+If Piko sits behind a reverse proxy such as Caddy, nginx or Cloudflare, tell it which proxies to trust so that `r.ClientIP()` returns the real client address:
 
 ```go
 ssr := piko.New(
@@ -80,7 +84,7 @@ ssr := piko.New(
 )
 ```
 
-For Cloudflare specifically:
+For Cloudflare, turn on its dedicated support instead:
 
 ```go
 ssr := piko.New(
@@ -88,11 +92,11 @@ ssr := piko.New(
 )
 ```
 
-This enables trust of the `CF-Connecting-IP` header in addition to the trusted-proxy chain.
+Piko then trusts the `CF-Connecting-IP` header as well as the trusted-proxy chain.
 
-## CSRF
+## Configure CSRF protection
 
-Piko validates CSRF tokens on every action request. Configure the signing secret and token lifetime:
+Piko checks a cross-site request forgery (CSRF) token on every action request. Configure the signing secret and the token lifetime:
 
 ```go
 ssr := piko.New(
@@ -102,13 +106,13 @@ ssr := piko.New(
 )
 ```
 
-- `WithCSRFSecret` takes a random 32-byte key. Generate once and store in your secret manager.
-- `WithCSRFTokenMaxAge` defaults to a sensible production value; shorten for extra safety, lengthen for long-running SPA sessions.
-- `WithCSRFSecFetchSiteEnforcement` adds `Sec-Fetch-Site` header checks on top of the token. Requires modern browsers; leave enabled unless you need to support legacy user agents.
+- `WithCSRFSecret` takes a random 32-byte key, which you generate once and keep in your secret manager.
+- `WithCSRFTokenMaxAge` defaults to 30 days, so shorten it for extra safety or lengthen it for long-running single-page sessions.
+- `WithCSRFSecFetchSiteEnforcement` adds `Sec-Fetch-Site` header checks on top of the token. Because only modern browsers send this header, leave it on unless you must support older browsers.
 
-## Rate limiting
+## Limit request rates
 
-Enable the built-in limiter:
+To protect actions from floods of requests, turn on the built-in rate limiter:
 
 ```go
 ssr := piko.New(
@@ -116,13 +120,13 @@ ssr := piko.New(
 )
 ```
 
-The limiter applies to the action dispatch path. Actions can declare their own limits by implementing `piko.RateLimitable`. See the [server actions reference](../reference/server-actions.md).
+The limiter applies to action requests, and an action can declare its own limits by implementing `piko.RateLimitable`, as the [server actions reference](../reference/server-actions.md) describes.
 
 To enforce one limit across instances, [share rate limiter state](actions/rate-limiting.md#share-limits-across-instances) through a remote cache provider.
 
-## Cross-Origin Resource Policy
+## Set the Cross-Origin Resource Policy
 
-Set the `Cross-Origin-Resource-Policy` header for images, fonts, and other subresources:
+The `Cross-Origin-Resource-Policy` header controls which sites may load your images, fonts and other subresources. Set it with `WithCrossOriginResourcePolicy`:
 
 ```go
 ssr := piko.New(
@@ -130,11 +134,11 @@ ssr := piko.New(
 )
 ```
 
-Values: `"same-site"`, `"same-origin"`, `"cross-origin"`. Most projects want `"same-origin"`.
+The header accepts `"same-site"`, `"same-origin"` or `"cross-origin"`, and most projects want `"same-origin"`.
 
-## TLS and HSTS
+## Configure TLS and HSTS
 
-For direct HTTPS termination:
+To serve HTTPS directly from Piko, configure TLS with your certificate and key:
 
 ```go
 ssr := piko.New(
@@ -148,16 +152,16 @@ ssr := piko.New(
 )
 ```
 
-For HSTS, add the header through your CSP builder or your reverse proxy. Most production Piko deployments terminate TLS at a reverse proxy (Caddy, nginx, a load balancer) instead of in-process. Choose based on operational preference.
+HTTP Strict Transport Security (HSTS) tells browsers to use only HTTPS for your site. To send it, turn on `piko.WithForceHTTPS(true)`, and Piko adds `Strict-Transport-Security: max-age=31536000; includeSubDomains` to every response. Change the value through the `StrictTransportSecurity` field of `piko.WithSecurityHeaders(...)`, or set the header at your reverse proxy if it terminates TLS. Most production Piko deployments terminate TLS at a reverse proxy, such as Caddy, nginx or a load balancer, instead of in the Piko process, so choose whichever suits how you operate.
 
-## Secrets
+## Keep secrets out of the code
 
-Never embed credentials in source code or in any committed file. Use `Secret[T]` with a resolver and load the placeholder reference from your environment or secret store. See the [secrets how-to](secrets.md).
+Never embed credentials in source code or in any committed file. Use `Secret[T]` with a resolver, and load the placeholder reference from your environment or secret store, as [How to load secrets lazily with Secret[T]](secrets.md) shows.
 
 ## See also
 
 - [Bootstrap options reference: Security](../reference/bootstrap-options.md#security).
 - [Server actions reference](../reference/server-actions.md) for per-action rate limiting and captcha protection.
-- [How to secrets](secrets.md).
+- [How to load secrets lazily with Secret[T]](secrets.md).
 - [Scenario 013: TLS and HTTPS](../../examples/scenarios/013_tls_https/) for a runnable TLS setup.
-- [How to frontend analytics](frontend-analytics.md) for GA4/GTM CSP recipes that extend the strict baseline.
+- [How to wire frontend analytics](frontend-analytics.md) for GA4 and GTM CSP recipes that extend the strict baseline.

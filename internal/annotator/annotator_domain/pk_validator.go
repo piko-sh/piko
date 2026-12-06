@@ -18,10 +18,6 @@
 
 package annotator_domain
 
-// Validates PK event handlers by checking that referenced functions exist in the client
-// script exports. Provides compile-time safety for p-on event bindings by verifying
-// function names and async compatibility.
-
 import (
 	"fmt"
 	"strings"

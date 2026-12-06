@@ -9,8 +9,10 @@
           "name": "User",
           "package_path": "testcase_lite_01",
           "defined_in_file_path": "01_simple_struct/src/main.go",
-          "type_string": "User",
+          "type_string": "main.User",
           "underlying_type_string": "struct{...}",
+          "canonical_type_string": "testcase_lite_01.User",
+          "canonical_underlying_type_string": "struct{...}",
           "fields": [
             {
               "definition_file_path": "01_simple_struct/src/main.go",
@@ -18,6 +20,7 @@
               "underlying_type_string": "string",
               "name": "Name",
               "type_string": "string",
+              "canonical_type_string": "string",
               "raw_tag": "",
               "definition_line": 22,
               "definition_column": 2,
@@ -32,6 +35,7 @@
               "underlying_type_string": "int",
               "name": "Age",
               "type_string": "int",
+              "canonical_type_string": "int",
               "raw_tag": "",
               "definition_line": 23,
               "definition_column": 2,

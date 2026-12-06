@@ -1,5 +1,5 @@
 ---
-title: About Server-Side Rendering
+title: About server-side rendering
 description: Why Piko renders HTML on the server by default, and what that choice costs.
 nav:
   sidebar:
@@ -8,13 +8,13 @@ nav:
     order: 25
 ---
 
-# About Server-Side Rendering
+# About server-side rendering
 
-A Piko page is a server-side rendered page until we say otherwise. The browser receives HTML that is already complete. JavaScript does not compose the page. At most it sprinkles reactivity onto islands inside the page. This is different from the dominant SPA model, and the difference is deliberate. This page explains where Piko comes out on the rendering-model debate and what each choice costs.
+Piko renders page HTML on the server. A page can include client components that manage their own rendering and interaction in the browser.
 
 ## The starting question
 
-Where does the HTML get built? Three common answers exist. A pure SPA ships an empty shell and lets the browser render everything from JavaScript. A hydration framework (Next.js, Nuxt) renders once on the server and again on the client, then reconciles. A pure server-side toolkit (Rails, Django, Piko) builds the HTML on the server and sends it as-is.
+There are three common answers to the question of where the HTML is built. A pure SPA ships an empty shell and lets the browser render everything from JavaScript. A hydration framework such as Next.js or Nuxt renders once on the server and again on the client, and then reconciles the two. A pure server-side toolkit such as Rails, Django or Piko builds the HTML on the server and sends it as it is.
 
 <p align="center">
   <img src="../diagrams/rendering-models-comparison.svg"
@@ -22,43 +22,43 @@ Where does the HTML get built? Three common answers exist. A pure SPA ships an e
        width="600"/>
 </p>
 
-Each answer has consequences for SEO, time-to-first-paint, bundle size, state management, and developer ergonomics. The Piko answer is the third one, with a small concession for client-side islands.
+Each answer has consequences for search engine optimisation (SEO), the time until the first paint, bundle size, state management and the developer's experience. Piko's answer is the third one, with a small allowance for client-side islands.
 
-## What "the server renders the page" gets us
+## What server rendering gives you
 
-A request arrives. The router finds the page file. The page's `Render` function runs, reads data, and returns a typed `(Response, piko.Metadata, error)` tuple. The template engine substitutes the response into the `.pk` template and produces HTML, attaching the metadata as `<head>` tags and using the error to set the status code. The HTTP handler writes the HTML back.
+When a request arrives, the router finds the page file and runs its `Render` function, which reads data and returns three values, a typed `Response`, a `piko.Metadata` and an `error`. The template engine substitutes the response into the `.pk` template to produce HTML, adds the metadata as `<head>` tags and uses the error to set the status code, and then the HTTP handler writes the HTML back.
 
-Four things fall out of this. Search engines see the real content because the HTML is real content on first request, not a loading spinner. The browser paints the page as soon as bytes arrive because no JavaScript has to run before layout. Social-sharing previews work because Open Graph tags sit in the first response. Assistive technologies read the page because screen readers do not need to wait for a JavaScript frame.
+Four benefits follow from this. Search engines see the real content, because the first response already contains it rather than a loading spinner. The browser paints the page as soon as the bytes arrive, because no JavaScript has to run before layout. Previews on social media work, because the Open Graph tags sit in the first response. Assistive technologies such as screen readers can read the page straight away, because they do not have to wait for JavaScript to build it.
 
-Access patterns get simpler. The page runs as a Go function. Data fetching is a function call, not a client-side hook with its own lifecycle. The `Render` function owns its request context, so anything the request provides (locale, auth, cookies) flows naturally into the data fetch. Open Graph tags, the canonical URL, and status-code controls live on `piko.Metadata`. See [metadata fields reference](../reference/metadata-fields.md).
+Fetching data also gets simpler, because the page runs as a Go function. Data fetching is a function call rather than a client-side hook with its own lifecycle, and since the `Render` function owns its request context, anything the request provides (locale, authentication, cookies) flows naturally into the data fetch. Open Graph tags, the canonical URL and status-code controls live on `piko.Metadata`, which the [metadata fields reference](../reference/metadata-fields.md) describes.
 
-## What "the server renders the page" costs
+## What server rendering costs
 
-Interactivity that depends on reactive state cannot live in the page template. A counter, a modal, a typeahead search, a drag handle, all of those want to re-render locally without a server round-trip. Pure server-side rendering cannot answer that need.
+Interactivity that depends on reactive state cannot live in the page template. A counter, a modal, a typeahead search and a drag handle all need to re-render locally without a round trip to the server, and pure server-side rendering cannot meet that need.
 
-Piko addresses the gap with PKC files. A PKC component compiles to a Web Component, ships to the browser as JavaScript, and handles its own reactivity after the initial page load. The page template places the component inline (`<pp-counter>`), the server renders the placeholder HTML, and the browser boots the component on arrival. See [client components reference](../reference/client-components.md) for the PKC file specification.
+Piko fills the gap with PKC files. A PKC component compiles to a Web Component, ships to the browser as JavaScript and handles its own reactivity after the initial page load. The page template places the component inline (`<pp-counter>`), the server renders the placeholder HTML, and the browser starts the component when it arrives. The [client components reference](../reference/client-components.md) gives the PKC file specification.
 
-The division of labour is explicit. PK files render server-side. PKC files render client-side. Neither hydrates the other. The browser does not re-run the page template. The server does not run the PKC component. The seam is the HTML the PK file emits with PKC custom elements already in place. See [about reactivity](about-reactivity.md) for the full PK/PKC split and why islands work.
+The division of labour is explicit, because PK files render on the server and PKC files render in the browser, and neither hydrates the other. The browser never re-runs the page template, and the server never runs a PKC component, so the only seam is the HTML the PK file emits with the PKC custom elements already in place. [About reactivity](about-reactivity.md) covers the full PK and PKC split and why islands work.
 
-This is narrower than the hydration model. A Nuxt page where every button, link, and form field participates in a reactive tree across the wire has no direct equivalent in Piko. If a project wants that shape, Piko is the wrong tool. For projects where most of the page is static content with specific interactive regions, the split works.
+This is narrower than the hydration model. A Nuxt page where every button, link and form field takes part in one reactive tree that spans server and client has no direct equivalent in Piko, so if a project needs that design, Piko is the wrong tool. For projects where most of the page is static content with specific interactive regions, the split works well.
 
 ## Why Piko rejects hydration
 
-Hydration is the middle path between SPA and server rendering. The server emits HTML. The client re-runs the same component tree and wires event listeners. The attractive bit is code-sharing, with one component model and one reactivity graph. The costly bit is that every page ships the JavaScript that re-renders it, and every component pays for both renders.
+Hydration is the middle path between an SPA and server rendering. The server emits HTML, and then the client re-runs the same component tree and attaches event listeners. Its appeal is shared code, with one component model and one reactivity graph. Its cost is that every page ships the JavaScript that re-renders it, and every component pays for both renders.
 
-We rejected hydration for two reasons.
+Piko rejects hydration for two reasons.
 
-The first is type safety. Hydration works when both sides speak the same language. Piko's server is Go. Hydrating the server's render on a JavaScript client would mean one of two things. The first option would run a Go-to-JS compiler over every page, which is expensive and noisy. The second option would run a separate JavaScript component model for hydration, which loses the compile-time checks the server render provides. Neither trade is attractive.
+The first is type safety. Hydration works when both sides speak the same language, but Piko's server is Go, so hydrating the server's render on a JavaScript client would mean one of two things. Piko would either have to run a Go-to-JavaScript compiler over every page, which is expensive and produces bulky output, or run a separate JavaScript component model for hydration, which loses the compile-time checks that the server render provides. Neither trade is attractive.
 
-The second is footprint. A Piko page that needs no interactivity ships no JavaScript. A hydration framework ships the hydration runtime on every page even when the page does not need it. For the sites Piko targets (content-heavy pages with localised interactivity) the runtime would be dead weight.
+The second is download size. A Piko page that needs no interactivity ships only Piko's small core script, which handles navigation and server actions, and no component code. A hydration framework ships the code to re-render every page, even when the page does not need it. For the sites Piko targets, which are pages heavy with content and with interactivity in a few places, that code would be dead weight.
 
-Islands architecture, which is what Piko practises, keeps the hydration cost where the interactivity actually lives. A PKC component pays for its own boot. A page without PKC components pays nothing.
+Islands architecture, which Piko follows, confines the JavaScript cost to the parts of the page that are interactive. Each PKC component pays for its own start-up, and a page without PKC components ships no component JavaScript.
 
 ## What the compiler sees
 
-Since the page renders on the server, the page's template compiles against the `Response` struct's fields. A rename of `Title` to `Heading` in the struct is a compile error if the template still uses `state.Title`. A stale reference does not reach production.
+Because the generator compiles each page's template against its `Response` struct, renaming `Title` to `Heading` in the struct is a compile error while the template still uses `state.Title`, so a stale reference cannot reach production.
 
-This is invisible to the reader of the final HTML, but it changes the developer's working loop. Template edits fail at build time, not at request time. Type errors surface in the compiler output, not in a browser console.
+This is invisible to anyone reading the final HTML, but it changes the developer's working loop, because a broken template edit fails at build time rather than at request time, and type errors appear in the compiler output rather than in a browser console.
 
 ## See also
 

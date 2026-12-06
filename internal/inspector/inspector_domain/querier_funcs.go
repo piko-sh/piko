@@ -21,7 +21,6 @@ package inspector_domain
 import (
 	goast "go/ast"
 
-	"piko.sh/goastutil"
 	"piko.sh/piko/internal/inspector/inspector_dto"
 )
 
@@ -78,11 +77,7 @@ func (ti *TypeQuerier) FindFuncReturnType(
 ) goast.Expr {
 	sig := ti.FindFuncSignature(pkgAlias, functionName, importerPackagePath, importerFilePath)
 
-	if sig != nil && len(sig.Results) > 0 {
-		return goastutil.TypeStringToAST(sig.Results[0])
-	}
-
-	return nil
+	return FirstResultExpression(sig)
 }
 
 // FindFuncInfo finds a top-level function and returns the full Function DTO including

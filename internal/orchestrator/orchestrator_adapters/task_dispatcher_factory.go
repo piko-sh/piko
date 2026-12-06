@@ -43,11 +43,11 @@ func CreateTaskDispatcher(
 ) orchestrator_domain.TaskDispatcher {
 	ctx, fl := logger_domain.From(ctx, log)
 	if eventBus == nil {
-		fl.Error("EventBus is nil, cannot create TaskDispatcher")
+		fl.Error(ctx, "EventBus is nil, cannot create TaskDispatcher")
 		return nil
 	}
 
-	fl.Internal("Creating Watermill-based task dispatcher for distributed processing",
+	fl.Internal(ctx, "Creating Watermill-based task dispatcher for distributed processing",
 		logger_domain.Int("highHandlers", config.WatermillHighHandlers),
 		logger_domain.Int("normalHandlers", config.WatermillNormalHandlers),
 		logger_domain.Int("lowHandlers", config.WatermillLowHandlers))

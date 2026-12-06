@@ -1029,7 +1029,7 @@ func TestLink_WithSimpleAST(t *testing.T) {
 					{
 						NodeType: ast_domain.NodeElement,
 						TagName:  "div",
-						Location: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+						Location: ast_domain.Location{Line: 1, Column: 1},
 					},
 				},
 			},

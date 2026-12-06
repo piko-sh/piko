@@ -10,7 +10,7 @@ nav:
 
 # How to apply middleware to a page
 
-Pages attach standard `func(http.Handler) http.Handler` middleware to their route by exporting a `Middlewares` function from the Go script block. Piko wraps the page handler in the returned slice. For the routing primitives see [routing rules reference](../../reference/routing-rules.md).
+A page attaches standard `func(http.Handler) http.Handler` middleware to its route by exporting a `Middlewares` function from its Go script block, and Piko wraps the page handler in the returned slice.
 
 <p align="center">
   <img src="../../diagrams/page-middleware-chain.svg"
@@ -19,6 +19,8 @@ Pages attach standard `func(http.Handler) http.Handler` middleware to their rout
 </p>
 
 ## Define Middlewares on the page
+
+Return the middleware slice from a `Middlewares` function in the page's Go block:
 
 ```piko
 <template>
@@ -49,7 +51,7 @@ func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, e
 }
 
 // Middlewares returns HTTP middleware applied to this route.
-// Order in the slice is application order; the first entry wraps the rest.
+// The first entry in the slice is the outermost wrapper and runs first.
 func Middlewares() []func(http.Handler) http.Handler {
     return []func(http.Handler) http.Handler{
         auth.RequireAuthenticated,
@@ -61,9 +63,7 @@ func Middlewares() []func(http.Handler) http.Handler {
 
 ## Understand the execution order
 
-> **Note:** Piko wraps from the last slice entry inward, so index `[0]` is the outermost layer and the last entry is closest to `Render`. Treat the first entry as the layer that sees requests first and responses last (auth, logging belong here); treat the last entry as the layer closest to the page logic.
-
-Piko wraps the handler from the **last** entry to the **first**, so the first entry in the slice runs first on the request and last on the response:
+Piko wraps the handler from the **last** entry to the **first**, so index `[0]` is the outermost layer and the last entry sits closest to `Render`. The first entry therefore sees the request first and the response last, which makes it the place for authentication and logging:
 
 ```go
 func Middlewares() []func(http.Handler) http.Handler {
@@ -75,11 +75,11 @@ func Middlewares() []func(http.Handler) http.Handler {
 }
 ```
 
-This matches the standard Go HTTP middleware idiom (`m1(m2(m3(handler)))`).
+This matches the usual Go HTTP middleware idiom, `m1(m2(m3(handler)))`.
 
 ## Common middleware patterns
 
-Authentication gate:
+Two patterns cover most pages. An authentication gate redirects visitors who are not signed in and stores the user on the context:
 
 ```go
 func RequireAuthenticated(next http.Handler) http.Handler {
@@ -95,14 +95,14 @@ func RequireAuthenticated(next http.Handler) http.Handler {
 }
 ```
 
-Request logging:
+A request logger records the path and duration of each request after the page has rendered:
 
 ```go
 func RequestLogger(next http.Handler) http.Handler {
     return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
         start := time.Now()
         next.ServeHTTP(w, r)
-        log.Info("Request completed",
+        log.Info(r.Context(), "Request completed",
             logger.String("path", r.URL.Path),
             logger.Duration("duration", time.Since(start)),
         )
@@ -115,4 +115,4 @@ func RequestLogger(next http.Handler) http.Handler {
 - [Routing rules reference](../../reference/routing-rules.md) for path matching and priority.
 - [About routing](../../explanation/about-routing.md) for where middleware sits in the request lifecycle.
 - [How to set a cache policy on a page](cache-policy.md) for the matching cache hook.
-- [How to security](../security.md) for the wider authentication and CSRF picture.
+- [How to harden a Piko site for production](../security.md) for the wider authentication and CSRF picture.

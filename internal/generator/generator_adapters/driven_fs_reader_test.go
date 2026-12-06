@@ -21,6 +21,7 @@ package generator_adapters
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"testing"
@@ -149,6 +150,33 @@ func TestFSReader_ReadFile_ExternalNoModuleRoot(t *testing.T) {
 	_, err := reader.ReadFile(context.Background(), orphanPath)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, errNoModuleRoot)
+}
+
+func TestFSReader_StatFile(t *testing.T) {
+	t.Parallel()
+
+	projectDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(projectDir, "logo.svg"), []byte("<svg/>"), 0o600))
+	moduleDir := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(moduleDir, "go.mod"), []byte("module example.com/ui\n\ngo 1.26\n"), 0o600))
+	require.NoError(t, os.WriteFile(filepath.Join(moduleDir, "icon.svg"), []byte("<svg></svg>"), 0o600))
+
+	sandbox, err := safedisk.NewSandbox(projectDir, safedisk.ModeReadOnly)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = sandbox.Close() })
+	reader := NewFSReader(sandbox)
+	t.Cleanup(func() { _ = reader.Close() })
+
+	info, err := reader.StatFile(t.Context(), filepath.Join(projectDir, "logo.svg"))
+	require.NoError(t, err)
+	assert.Equal(t, int64(len("<svg/>")), info.Size())
+
+	info, err = reader.StatFile(t.Context(), filepath.Join(moduleDir, "icon.svg"))
+	require.NoError(t, err)
+	assert.Equal(t, int64(len("<svg></svg>")), info.Size())
+
+	_, err = reader.StatFile(t.Context(), filepath.Join(projectDir, "missing.svg"))
+	assert.ErrorIs(t, err, fs.ErrNotExist)
 }
 
 func TestFindModuleRoot(t *testing.T) {

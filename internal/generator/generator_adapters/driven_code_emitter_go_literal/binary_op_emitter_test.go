@@ -30,6 +30,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
+	"piko.sh/piko/internal/typefacts"
 )
 
 func TestEmit_ArithmeticOperations(t *testing.T) {
@@ -395,77 +396,6 @@ func TestIsArithmeticOperator(t *testing.T) {
 			t.Parallel()
 			got := IsArithmeticOperator(tc.operator)
 			assert.Equal(t, tc.want, got)
-		})
-	}
-}
-
-func TestTypePromotion_Comprehensive(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		name      string
-		leftType  string
-		rightType string
-		wantLeft  bool
-	}{
-
-		{name: "float64 + float32", leftType: "float64", rightType: "float32", wantLeft: true},
-		{name: "float64 + int", leftType: "float64", rightType: "int", wantLeft: true},
-
-		{name: "float32 + int", leftType: "float32", rightType: "int", wantLeft: true},
-
-		{name: "int64 + int32", leftType: "int64", rightType: "int32", wantLeft: true},
-		{name: "int64 + int", leftType: "int64", rightType: "int", wantLeft: true},
-
-		{name: "int + int", leftType: "int", rightType: "int", wantLeft: true},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			leftInfo := &ast_domain.ResolvedTypeInfo{TypeExpression: cachedIdent(tc.leftType)}
-			rightInfo := &ast_domain.ResolvedTypeInfo{TypeExpression: cachedIdent(tc.rightType)}
-
-			promoted := promoteNumericTypes(leftInfo, rightInfo)
-
-			if tc.wantLeft {
-				assert.Equal(t, leftInfo, promoted, "Should promote to left type")
-			} else {
-				assert.Equal(t, rightInfo, promoted, "Should promote to right type")
-			}
-		})
-	}
-}
-
-func TestGetNumericRank(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		typeName string
-		wantRank int
-	}{
-		{typeName: "float64", wantRank: NumericRankFloat64},
-		{typeName: "float32", wantRank: NumericRankFloat32},
-		{typeName: "int64", wantRank: NumericRankInt64},
-		{typeName: "uint64", wantRank: NumericRankInt64},
-		{typeName: "int", wantRank: NumericRankInt},
-		{typeName: "uint", wantRank: NumericRankInt},
-		{typeName: "int32", wantRank: NumericRankInt32},
-		{typeName: "rune", wantRank: NumericRankInt32},
-		{typeName: "int16", wantRank: NumericRankInt16},
-		{typeName: "int8", wantRank: NumericRankInt8},
-		{typeName: "byte", wantRank: NumericRankInt8},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.typeName, func(t *testing.T) {
-			t.Parallel()
-
-			typeInfo := &ast_domain.ResolvedTypeInfo{TypeExpression: cachedIdent(tc.typeName)}
-			rank := getNumericRank(typeInfo)
-
-			assert.Equal(t, tc.wantRank, rank)
 		})
 	}
 }
@@ -871,121 +801,6 @@ func TestWrapWithTypeAssertion(t *testing.T) {
 	}
 }
 
-func TestGetNumericRank_Extended(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		typeInfo *ast_domain.ResolvedTypeInfo
-		name     string
-		wantRank int
-	}{
-		{
-			name:     "nil typeInfo returns unknown",
-			typeInfo: nil,
-			wantRank: NumericRankUnknown,
-		},
-		{
-			name:     "nil TypeExpr returns unknown",
-			typeInfo: &ast_domain.ResolvedTypeInfo{},
-			wantRank: NumericRankUnknown,
-		},
-		{
-			name:     "float64 returns NumericRankFloat64",
-			typeInfo: &ast_domain.ResolvedTypeInfo{TypeExpression: cachedIdent("float64")},
-			wantRank: NumericRankFloat64,
-		},
-		{
-			name:     "float32 returns NumericRankFloat32",
-			typeInfo: &ast_domain.ResolvedTypeInfo{TypeExpression: cachedIdent("float32")},
-			wantRank: NumericRankFloat32,
-		},
-		{
-			name:     "int64 returns NumericRankInt64",
-			typeInfo: &ast_domain.ResolvedTypeInfo{TypeExpression: cachedIdent("int64")},
-			wantRank: NumericRankInt64,
-		},
-		{
-			name:     "uint64 returns NumericRankInt64",
-			typeInfo: &ast_domain.ResolvedTypeInfo{TypeExpression: cachedIdent("uint64")},
-			wantRank: NumericRankInt64,
-		},
-		{
-			name:     "int returns NumericRankInt",
-			typeInfo: &ast_domain.ResolvedTypeInfo{TypeExpression: cachedIdent("int")},
-			wantRank: NumericRankInt,
-		},
-		{
-			name:     "uint returns NumericRankInt",
-			typeInfo: &ast_domain.ResolvedTypeInfo{TypeExpression: cachedIdent("uint")},
-			wantRank: NumericRankInt,
-		},
-		{
-			name:     "uintptr returns NumericRankInt",
-			typeInfo: &ast_domain.ResolvedTypeInfo{TypeExpression: cachedIdent("uintptr")},
-			wantRank: NumericRankInt,
-		},
-		{
-			name:     "int32 returns NumericRankInt32",
-			typeInfo: &ast_domain.ResolvedTypeInfo{TypeExpression: cachedIdent("int32")},
-			wantRank: NumericRankInt32,
-		},
-		{
-			name:     "uint32 returns NumericRankInt32",
-			typeInfo: &ast_domain.ResolvedTypeInfo{TypeExpression: cachedIdent("uint32")},
-			wantRank: NumericRankInt32,
-		},
-		{
-			name:     "rune returns NumericRankInt32",
-			typeInfo: &ast_domain.ResolvedTypeInfo{TypeExpression: cachedIdent("rune")},
-			wantRank: NumericRankInt32,
-		},
-		{
-			name:     "int16 returns NumericRankInt16",
-			typeInfo: &ast_domain.ResolvedTypeInfo{TypeExpression: cachedIdent("int16")},
-			wantRank: NumericRankInt16,
-		},
-		{
-			name:     "uint16 returns NumericRankInt16",
-			typeInfo: &ast_domain.ResolvedTypeInfo{TypeExpression: cachedIdent("uint16")},
-			wantRank: NumericRankInt16,
-		},
-		{
-			name:     "int8 returns NumericRankInt8",
-			typeInfo: &ast_domain.ResolvedTypeInfo{TypeExpression: cachedIdent("int8")},
-			wantRank: NumericRankInt8,
-		},
-		{
-			name:     "uint8 returns NumericRankInt8",
-			typeInfo: &ast_domain.ResolvedTypeInfo{TypeExpression: cachedIdent("uint8")},
-			wantRank: NumericRankInt8,
-		},
-		{
-			name:     "byte returns NumericRankInt8",
-			typeInfo: &ast_domain.ResolvedTypeInfo{TypeExpression: cachedIdent("byte")},
-			wantRank: NumericRankInt8,
-		},
-		{
-			name:     "unknown type returns NumericRankUnknown",
-			typeInfo: &ast_domain.ResolvedTypeInfo{TypeExpression: cachedIdent("string")},
-			wantRank: NumericRankUnknown,
-		},
-		{
-			name:     "custom type returns NumericRankUnknown",
-			typeInfo: &ast_domain.ResolvedTypeInfo{TypeExpression: cachedIdent("MyType")},
-			wantRank: NumericRankUnknown,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			rank := getNumericRank(tc.typeInfo)
-			assert.Equal(t, tc.wantRank, rank)
-		})
-	}
-}
-
 func TestCoerceToNumber(t *testing.T) {
 	t.Parallel()
 
@@ -1072,16 +887,6 @@ func BenchmarkEmit_SimpleAddition(b *testing.B) {
 	}
 }
 
-func BenchmarkTypePromotion(b *testing.B) {
-	leftInfo := &ast_domain.ResolvedTypeInfo{TypeExpression: cachedIdent("int32")}
-	rightInfo := &ast_domain.ResolvedTypeInfo{TypeExpression: cachedIdent("int64")}
-
-	b.ResetTimer()
-	for b.Loop() {
-		_ = promoteNumericTypes(leftInfo, rightInfo)
-	}
-}
-
 func TestIsComparablePrimitiveUnderlying(t *testing.T) {
 	t.Parallel()
 
@@ -1119,7 +924,7 @@ func TestIsComparablePrimitiveUnderlying(t *testing.T) {
 		t.Run(tc.underlying, func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, tc.want, isComparablePrimitiveUnderlying(tc.underlying))
+			assert.Equal(t, tc.want, typefacts.IsComparablePrimitive(tc.underlying))
 		})
 	}
 }

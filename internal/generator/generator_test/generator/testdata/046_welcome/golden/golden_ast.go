@@ -87,7 +87,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 												},
 												DeclarationLocation: ast_domain.Location{
 													Line:   61,
-													Column: 23,
+													Column: 5,
 												},
 											},
 											PropDataSource: &ast_domain.PropDataSource{
@@ -104,7 +104,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 													},
 													DeclarationLocation: ast_domain.Location{
 														Line:   61,
-														Column: 23,
+														Column: 5,
 													},
 												},
 												BaseCodeGenVarName: new("pageData"),
@@ -135,7 +135,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 											},
 											DeclarationLocation: ast_domain.Location{
 												Line:   61,
-												Column: 23,
+												Column: 5,
 											},
 										},
 										PropDataSource: &ast_domain.PropDataSource{
@@ -152,7 +152,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 												},
 												DeclarationLocation: ast_domain.Location{
 													Line:   61,
-													Column: 23,
+													Column: 5,
 												},
 											},
 											BaseCodeGenVarName: new("pageData"),
@@ -182,7 +182,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 										},
 										DeclarationLocation: ast_domain.Location{
 											Line:   61,
-											Column: 23,
+											Column: 5,
 										},
 									},
 									PropDataSource: &ast_domain.PropDataSource{
@@ -199,7 +199,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 											},
 											DeclarationLocation: ast_domain.Location{
 												Line:   61,
-												Column: 23,
+												Column: 5,
 											},
 										},
 										BaseCodeGenVarName: new("pageData"),
@@ -932,7 +932,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																		},
 																		DeclarationLocation: ast_domain.Location{
 																			Line:   61,
-																			Column: 23,
+																			Column: 5,
 																		},
 																	},
 																	BaseCodeGenVarName:  new("pageData"),
@@ -961,7 +961,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																	},
 																	DeclarationLocation: ast_domain.Location{
 																		Line:   61,
-																		Column: 23,
+																		Column: 5,
 																	},
 																},
 																BaseCodeGenVarName:  new("pageData"),
@@ -984,7 +984,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																},
 																DeclarationLocation: ast_domain.Location{
 																	Line:   61,
-																	Column: 23,
+																	Column: 5,
 																},
 															},
 															BaseCodeGenVarName:  new("pageData"),
@@ -1450,8 +1450,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																			Column: 15,
 																		},
 																		DeclarationLocation: ast_domain.Location{
-																			Line:   65,
-																			Column: 2,
+																			Line:   67,
+																			Column: 5,
 																		},
 																	},
 																	BaseCodeGenVarName:  new("partials_layout_ee037d9aData_layout_page_title_state_title_3ee24b3e"),
@@ -1479,8 +1479,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																		Column: 15,
 																	},
 																	DeclarationLocation: ast_domain.Location{
-																		Line:   65,
-																		Column: 2,
+																		Line:   67,
+																		Column: 5,
 																	},
 																},
 																BaseCodeGenVarName:  new("partials_layout_ee037d9aData_layout_page_title_state_title_3ee24b3e"),
@@ -1502,8 +1502,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																	Column: 15,
 																},
 																DeclarationLocation: ast_domain.Location{
-																	Line:   65,
-																	Column: 2,
+																	Line:   67,
+																	Column: 5,
 																},
 															},
 															BaseCodeGenVarName:  new("partials_layout_ee037d9aData_layout_page_title_state_title_3ee24b3e"),

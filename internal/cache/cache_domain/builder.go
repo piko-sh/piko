@@ -220,7 +220,11 @@ func (b *CacheBuilder[K, V]) Namespace(namespace string) *CacheBuilder[K, V] {
 // how to create typed caches for its specific types.
 //
 // Do not use FactoryBlueprint with Provider or MultiLevel. The factory blueprint handles
-// provider selection internally.
+// provider selection internally. A blueprint builds a cache that stores V values
+// directly, so it cannot be combined with Compression, Encryption, Transformer, Encoder
+// or DefaultEncoder, which need a byte-level store. Build returns an error for that
+// combination rather than dropping those settings. Use Provider with those options
+// instead.
 //
 // Takes name (string) which identifies the registered factory blueprint.
 //
@@ -380,6 +384,10 @@ func (b *CacheBuilder[K, V]) Transformer(name string, transformerConfig ...any) 
 // Compression adds zstd compression to the cache values. This is a convenience method
 // that configures the zstd transformer automatically.
 //
+// The zstd transformer registers itself when its package is imported, so the application
+// needs the blank import _ "piko.sh/piko/wdk/cache/cache_transformer_zstd". Without it
+// Build fails with an error naming that import.
+//
 // Returns *CacheBuilder[K, V] for method chaining.
 func (b *CacheBuilder[K, V]) Compression() *CacheBuilder[K, V] {
 	b.transformers = append(b.transformers, transformerSpec{
@@ -395,6 +403,9 @@ func (b *CacheBuilder[K, V]) Compression() *CacheBuilder[K, V] {
 // build time.
 //
 // For explicit crypto service injection (e.g. in tests), use EncryptionWithService.
+//
+// The crypto transformer registers itself when its package is imported, so the
+// application needs the blank import _ "piko.sh/piko/wdk/cache/cache_transformer_crypto".
 //
 // Returns *CacheBuilder[K, V] for method chaining.
 func (b *CacheBuilder[K, V]) Encryption() *CacheBuilder[K, V] {
@@ -795,6 +806,10 @@ func (b *CacheBuilder[K, V]) Build(ctx context.Context) (Cache[K, V], error) {
 		return nil, err
 	}
 
+	if err := b.validateBlueprintCompatibility(); err != nil {
+		return nil, err
+	}
+
 	if b.factoryBlueprint != "" {
 		return b.buildFromBlueprint(ctx)
 	}
@@ -848,6 +863,25 @@ func (b *CacheBuilder[K, V]) validateMultiLevelCompatibility() error {
 		errInvalidConfiguration, strings.Join(unsupported, ", "))
 }
 
+// validateBlueprintCompatibility reports transformer and encoder settings that a factory
+// blueprint build would otherwise drop without a word.
+//
+// A blueprint returns a cache typed for V, so there is no byte-level store for the
+// transformer wrapper to sit on.
+//
+// Returns error when FactoryBlueprint is combined with transformers or encoders, or nil
+// otherwise.
+func (b *CacheBuilder[K, V]) validateBlueprintCompatibility() error {
+	if b.factoryBlueprint == "" || !b.needsWrapper() {
+		return nil
+	}
+	return fmt.Errorf(
+		"%w: transformers/encoders (Compression, Encryption, Transformer, Encoder, "+
+			"DefaultEncoder) cannot be used with FactoryBlueprint %q, which builds a cache "+
+			"that stores values unencoded; use Provider with these options instead",
+		errInvalidConfiguration, b.factoryBlueprint)
+}
+
 // buildFromBlueprint creates a cache using a registered factory blueprint. This enables
 // domain-specific type support without circular dependencies.
 //
@@ -865,7 +899,7 @@ func (b *CacheBuilder[K, V]) buildFromBlueprint(ctx context.Context) (Cache[K, V
 		)
 	}
 
-	builderLog.Internal("Creating cache using factory blueprint",
+	builderLog.Internal(ctx, "Creating cache using factory blueprint",
 		logger_domain.String("blueprint", b.factoryBlueprint),
 		logger_domain.String("namespace", b.namespace))
 
@@ -902,7 +936,7 @@ func (b *CacheBuilder[K, V]) buildFromBlueprint(ctx context.Context) (Cache[K, V
 		)
 	}
 
-	builderLog.Internal("Cache created from factory blueprint",
+	builderLog.Internal(ctx, "Cache created from factory blueprint",
 		logger_domain.String("blueprint", b.factoryBlueprint),
 		logger_domain.String("namespace", b.namespace))
 
@@ -1198,8 +1232,8 @@ func (b *CacheBuilder[K, V]) createMultiLevelAdapter(
 	if !ok {
 		return nil, errors.New(
 			"multi-level adapter constructor is not registered - " +
-				"ensure provider_multilevel package is imported in your application " +
-				"(use blank import: _ \"piko.sh/piko/internal/cache/cache_adapters/provider_multilevel\")",
+				"ensure the multi-level provider package is imported in your application " +
+				"(use blank import: _ \"piko.sh/piko/wdk/cache/cache_provider_multilevel\")",
 		)
 	}
 
@@ -1221,7 +1255,7 @@ func (b *CacheBuilder[K, V]) createMultiLevelAdapter(
 	}
 
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("Multi-level cache created successfully",
+	l.Internal(ctx, "Multi-level cache created successfully",
 		logger_domain.String("l1_provider", b.l1ProviderName),
 		logger_domain.String("l2_provider", b.l2ProviderName),
 		logger_domain.Int("l2_max_failures", b.l2MaxFailures),
@@ -1263,13 +1297,13 @@ func (b *CacheBuilder[K, V]) warnAboutTransformerLimitations(ctx context.Context
 	_, l := logger_domain.From(ctx, log)
 
 	if b.searchSchema != nil {
-		l.Warn("Searchable is not supported when transformers are used",
+		l.Warn(ctx, "Searchable is not supported when transformers are used",
 			logger_domain.String(logKeyReason, "search requires structured values, not encoded bytes"),
 			logger_domain.String("behaviour", "Search() and Query() will return ErrSearchNotSupported"))
 	}
 
 	if b.maximumWeight > 0 && b.weigher == nil {
-		l.Warn("MaximumWeight is set but no weigher is configured",
+		l.Warn(ctx, "MaximumWeight is set but no weigher is configured",
 			logger_domain.String("behaviour", "the provider weighs every entry as 1, so the bound counts entries"))
 	}
 }
@@ -1323,7 +1357,8 @@ func (b *CacheBuilder[K, V]) validateTransformerCompatibility() error {
 func (*CacheBuilder[K, V]) resolveConvenienceTransformer(name string, config any) (CacheTransformerPort, error) {
 	factory, exists := getTransformerBlueprint(name)
 	if !exists {
-		return nil, fmt.Errorf("transformer '%s' is not registered in the blueprint registry", name)
+		return nil, fmt.Errorf("transformer '%s' is not registered in the blueprint registry%s",
+			name, transformerImportHint(name))
 	}
 
 	transformer, err := factory(config)
@@ -1476,6 +1511,24 @@ func getMultiLevelAdapterConstructor() (MultiLevelAdapterConstructor, bool) {
 	multiLevelAdapterMutex.RLock()
 	defer multiLevelAdapterMutex.RUnlock()
 	return multiLevelAdapterConstructor, multiLevelAdapterConstructor != nil
+}
+
+// transformerImportHint names the public package whose blank import registers a built-in
+// transformer blueprint.
+//
+// Takes name (string) which is the transformer blueprint name.
+//
+// Returns string which is a hint suffix for an error message. It names the package to
+// import for a built-in transformer, and otherwise asks for the registering package.
+func transformerImportHint(name string) string {
+	switch name {
+	case "zstd":
+		return ` - add the blank import _ "piko.sh/piko/wdk/cache/cache_transformer_zstd"`
+	case "crypto-service":
+		return ` - add the blank import _ "piko.sh/piko/wdk/cache/cache_transformer_crypto"`
+	default:
+		return ` - ensure the package that registers it is imported`
+	}
 }
 
 // getTransformerBlueprint retrieves a registered transformer factory by name.

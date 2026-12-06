@@ -4,7 +4,7 @@
 
 **Drop your JavaScript frontend. Ship one Go binary.**
 
-Piko compiles .pk templates to typed Go code. No Node.js. No runtime template parsing. One `go build` finishes the job.
+Piko compiles `.pk` templates to typed Go code. Build and deploy your site as one binary with `piko build`. No Node.js toolchain is required.
 
 <img src="docs/images/mascot.png" alt="Piko" width="480"/>
 
@@ -38,7 +38,7 @@ Piko removes the frontend codebase. You write `.pk` templates alongside your Go 
 
 <img src="docs/diagrams/one-binary.svg" alt="Architecture: before (Go API + Next.js + CORS + two deploys) vs after (one Piko binary)" width="600"/>
 
-A Piko application is a Go program you control:
+A Piko application starts in an ordinary Go `main` function.
 
 ```go
 func main() {
@@ -62,7 +62,7 @@ func main() {
 
 ## How it works
 
-<img src="docs/diagrams/how-it-works.svg" alt="Pipeline: write .pk, run piko generate, get Go source, run go build, ship binary" width="700"/>
+<img src="docs/diagrams/how-it-works.svg" alt="Piko generates Go source from .pk files and compiles the site into a deployable binary." width="700"/>
 
 ### .pk templates compile to Go
 
@@ -70,7 +70,7 @@ func main() {
 
 The Piko generator statically analyses your Go types and compiles each template into Go source code. A `p-if` becomes a Go `if`. A `p-for` becomes a Go `for`. A comparison like `state.Count == 1` compiles to a direct integer comparison because the generator already knows the type. The generated code has no reflection and no `interface{}` boxing.
 
-If you rename a field or change a type, you get a compile error. Not a broken page in production. See a [full .pk file in action](#pages) below.
+If you rename a field or change its type, the compiler identifies templates that still use the old definition. See the [complete page example](#pages).
 
 <img src="docs/diagrams/types-flow.svg" alt="Go struct flows into .pk template, compiles to generated Go with full type information" width="500"/>
 
@@ -107,7 +107,7 @@ cd my-app
 air   # Compiles .pk templates and starts the dev server with hot reload
 ```
 
-[air](https://github.com/air-verse/air) runs the generator and server together. You can also run them separately with `go run ./cmd/generator/main.go all` and `go run ./cmd/main/main.go dev`.
+[Air](https://github.com/air-verse/air) runs the generator and development server together. To run them separately, use `go run ./cmd/generator/main.go all` and `go run ./cmd/main/main.go dev`.
 
 ---
 
@@ -132,7 +132,7 @@ The template directives (`p-if`, `p-for`, `p-key`, `:class`, `p-on:click`) look 
           p-key="customer.ID"
           :class="{ 'highlight': customer.IsVIP }">
         {{ customer.Name }} - {{ customer.Email }}
-        <button p-on:click="action.customer.delete(customer.ID)">Remove</button>
+        <button p-on:click="action.customer.Delete(customer.ID)">Remove</button>
       </li>
     </ul>
 
@@ -180,19 +180,19 @@ The `Render` function runs on the server. Its return value is available in the t
 
 The `layout "my-app/partials/layout.pk"` import looks unusual, but the generator rewrites it into a standard Go import of the layout's generated package. This means you can import public types and functions from other `.pk` files the same way you would between normal Go packages.
 
-Templates support conditionals, loops, two-way binding, event handling, slots, and more. See the [full directive reference](docs/) for the complete list.
+See the [directive reference](docs/reference/directives.md) for conditionals, loops, two-way binding and event handling.
 
 ### Actions
 
-Actions are RPC-style calls from the frontend to the server. Your template calls a Go function directly, with the same arguments and return types on both sides. No REST endpoints to define, no fetch calls to write. Piko generates the dispatch code:
+Actions let templates call Go methods on the server. Piko generates the client and dispatches each call to its Go method.
 
-<img src="docs/diagrams/actions-rpc.svg" alt="Left: .pk template calling action.customer.create with name and email. Right: Go method receiving those same arguments. No REST layer in between." width="600"/>
+<img src="docs/diagrams/actions-rpc.svg" alt="A template calls action.customer.Create with a name and email. The Go method receives both arguments." width="600"/>
 
-Actions support multiple transports (HTTP, SSE), structured error types that map to HTTP status codes (`ValidationError` -> 422, `NotFoundError` -> 404, `ForbiddenError` -> 403), file uploads, and per-action middleware.
+Actions accept file uploads and can stream results with server-sent events. They map structured errors to HTTP status codes, including 422 for validation errors, 404 for missing resources and 403 for forbidden requests. Each action can opt into rate limiting, caching, CAPTCHA checks and resource limits.
 
 ### Email templates
 
-Email templates are `.pk` files with the same structure you already know. The only difference is you use PML layout elements (`pml-row`, `pml-col`, `pml-button`) instead of HTML. Piko produces Outlook-compliant output with VML fallbacks:
+Email templates use the same `.pk` format as pages. PML elements such as `pml-row`, `pml-col` and `pml-button` produce email layouts with Outlook fallbacks.
 
 ```html
 <!-- emails/welcome.pk -->
@@ -235,20 +235,20 @@ func Render(r *piko.RequestData, props WelcomeProps) (piko.NoResponse, piko.Meta
 </script>
 ```
 
-Loose content is automatically wrapped in the required `pml-row`/`pml-col` structure, so you can write flat markup without boilerplate.
+Piko wraps loose content in the required `pml-row` and `pml-col` structure, so you can write flat markup without boilerplate.
 
 ---
 
 ## IDE support
 
-Piko includes IDE plugins and a language server for `.pk` templates. Because the generator statically analyses your Go types, the IDE can provide hover documentation, completions, and diagnostics inside your templates, the same way it would in a normal Go file.
+The `pikopls` language server provides hover documentation, completions and diagnostics for Go types in Piko templates.
 
-- **VS Code** - Syntax colouring, completions, and diagnostics ([plugin](plugins/vscode/))
-- **Zed** - Syntax colouring, completions, and diagnostics ([plugin](plugins/zed/))
-- **JetBrains** - Full support for JetBrains IDEs ([plugin](plugins/idea/))
-- **Language Server** - LSP implementation for any compatible editor
+- **VS Code**, with syntax colouring, completions and diagnostics ([plugin](plugins/vscode/))
+- **Zed**, with syntax colouring, completions and diagnostics ([plugin](plugins/zed/))
+- **JetBrains IDEs**, through the [Piko plugin](plugins/idea/) and LSP4IJ
+- **Any LSP-compatible editor**, through the `pikopls` language server
 
-The LSP currently requires around 512 MB to 1 GB of RAM. JetBrains users should install [LSP4IJ](https://plugins.jetbrains.com/plugin/23257-lsp4ij) and use GoLand or IntelliJ IDEA, as the plugin embeds their Go language system for full type support.
+See [language server setup](docs/how-to/lsp-setup.md) for installation instructions and editor settings.
 
 ### Hover documentation
 
@@ -258,20 +258,19 @@ Hover over `props` or `state` references in a template to see the full Go struct
 
 ### Autocomplete
 
-Get context-aware completions for all available properties, with their types displayed inline.
+Completions list every property available in the current context, with its type shown inline.
 
 <img src="docs/images/ide-2.png" alt="IDE autocomplete dropdown listing available props fields - BasePath (string), CurrentPage (int), ItemsPerPage (int), QueryParams (string), TotalItems (int), TotalPages (int)" width="830"/>
 
 ### Property validation
 
-Reference a property that does not exist and the IDE flags it.
+When you reference a property that does not exist, the IDE flags it.
 
 <img src="docs/images/ide-3.png" alt="IDE error tooltip showing 'Property DoesNotExist does not exist on type partials_pagination Props' when accessing an invalid property in a template" width="830"/>
 
 ### Type checking
 
-The compiler flags type mismatches in template expressions at compile time.  
-Here, comparing a `string` field to an `int` field produces an inline diagnostic.
+Comparing a `string` field with an `int` field produces an inline type diagnostic.
 
 <img src="docs/images/ide-4.png" alt="IDE error tooltip showing 'Invalid operation: cannot strictly compare type string to int' when comparing two props of different types in a template expression" width="830"/>
 
@@ -283,6 +282,6 @@ Contributions are welcome. Read the [Contributing Guide](CONTRIBUTING.md) for de
 
 ---
 
-## License
+## Licence
 
 Distributed under the Apache 2.0 License. See [LICENSE](LICENSE) for more information.

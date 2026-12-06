@@ -11,6 +11,8 @@
           "defined_in_file_path": "46_slice_of_generic_interface/src/main.go",
           "type_string": "main.Document",
           "underlying_type_string": "struct{Content []main.Printable[string]}",
+          "canonical_type_string": "testcase_46_slice_of_generic_interface.Document",
+          "canonical_underlying_type_string": "struct{Content []testcase_46_slice_of_generic_interface.Printable[string]}",
           "fields": [
             {
               "definition_file_path": "46_slice_of_generic_interface/src/main.go",
@@ -20,11 +22,13 @@
               "declaring_type_name": "Document",
               "name": "Content",
               "type_string": "[]main.Printable[string]",
+              "canonical_type_string": "[]testcase_46_slice_of_generic_interface.Printable[string]",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "element",
                   "type_string": "main.Printable[string]",
+                  "canonical_type_string": "testcase_46_slice_of_generic_interface.Printable[string]",
                   "role": "element",
                   "underlying_type_string": "interface{Print() string}",
                   "pkg_path": "testcase_46_slice_of_generic_interface",
@@ -32,6 +36,7 @@
                     {
                       "type": "generic_arg",
                       "type_string": "string",
+                      "canonical_type_string": "string",
                       "role": "generic_arg_0",
                       "underlying_type_string": "string",
                       "pkg_path": "",
@@ -68,6 +73,8 @@
           "defined_in_file_path": "46_slice_of_generic_interface/src/main.go",
           "type_string": "main.Printable[T]",
           "underlying_type_string": "interface{Print() T}",
+          "canonical_type_string": "testcase_46_slice_of_generic_interface.Printable[T]",
+          "canonical_underlying_type_string": "interface{Print() T}",
           "fields": null,
           "methods": [
             {
@@ -80,6 +87,9 @@
               "signature": {
                 "params": null,
                 "results": [
+                  "T"
+                ],
+                "canonical_results": [
                   "T"
                 ]
               },

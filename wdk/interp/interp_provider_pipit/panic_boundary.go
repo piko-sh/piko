@@ -45,7 +45,7 @@ var (
 // Returns error which wraps errInterpreterPanic.
 func interpreterPanicError(ctx context.Context, operation string, recovered any) error {
 	_, l := logger_domain.From(ctx, log)
-	l.Warn("Interpreter panicked",
+	l.Warn(ctx, "Interpreter panicked",
 		logger_domain.String("operation", operation),
 		logger_domain.String("recovered", fmt.Sprintf("%v", recovered)),
 		logger_domain.String("stack", string(debug.Stack())),

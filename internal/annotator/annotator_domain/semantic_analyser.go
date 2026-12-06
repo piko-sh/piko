@@ -39,9 +39,6 @@ const (
 	// initialSemanticDiagnosticsCapacity is the starting size for the diagnostics slice used
 	// during semantic analysis.
 	initialSemanticDiagnosticsCapacity = 8
-
-	// initialAnalysisMapCapacity is the initial size for the analysis map.
-	initialAnalysisMapCapacity = 64
 )
 
 // SemanticAnalyserConfig holds settings for the SemanticAnalyser.
@@ -82,9 +79,6 @@ type SemanticAnalyser struct {
 	// partialInvocationMap indexes ancestor invocations by partial hash.
 	partialInvocationMap map[string]*ast_domain.PartialInvocationInfo
 
-	// analysisMap links each TemplateNode to its AnalysisContext.
-	analysisMap map[*ast_domain.TemplateNode]*AnalysisContext
-
 	// depth tracks how deep the current node is in the template tree.
 	depth int
 }
@@ -97,8 +91,8 @@ type SemanticAnalyser struct {
 // Takes actions (map[string]ActionInfoProvider) which maps action names to their
 // providers.
 // Takes virtualModule (*annotator_dto.VirtualModule) which allows context switching.
-// Takes analysisMap (map[*ast_domain.TemplateNode]*AnalysisContext) which stores analysis
-// results for each template node.
+// Takes scopes (*scopeRecorder) which records the editor scope frames, or is nil when
+// none are wanted.
 // Takes config (SemanticAnalyserConfig) which holds PK settings.
 //
 // Returns *SemanticAnalyser which is set up and ready to use.
@@ -108,10 +102,11 @@ func NewSemanticAnalyser(
 	pInfo *ast_domain.PartialInvocationInfo,
 	actions map[string]ActionInfoProvider,
 	virtualModule *annotator_dto.VirtualModule,
-	analysisMap map[*ast_domain.TemplateNode]*AnalysisContext,
+	scopes *scopeRecorder,
 	config SemanticAnalyserConfig,
 ) *SemanticAnalyser {
 	contextManager := newContextManager(resolver, virtualModule)
+	contextManager.scopes = scopes
 	keyAnalyser := newKeyAnalyser(resolver)
 	attributeManager := newAttributeAnalyser(resolver, actions, contextManager, config.MainComponentHash, config.PKValidator)
 	internalsManager := newInternalsAnalyser(resolver)
@@ -126,7 +121,6 @@ func NewSemanticAnalyser(
 		ctx:                  initialCtx,
 		currentPartialInfo:   pInfo,
 		partialInvocationMap: make(map[string]*ast_domain.PartialInvocationInfo, initialPartialInvocationMapCapacity),
-		analysisMap:          analysisMap,
 		depth:                0,
 	}
 }
@@ -144,17 +138,12 @@ func (sa *SemanticAnalyser) Enter(ctx context.Context, node *ast_domain.Template
 		return nil, nil
 	}
 
-	if isPartialInvocationNode(node) && node.DirFor != nil {
+	if isPartialInvocationNode(node) && node.GetDirective(ast_domain.DirectiveFor) != nil {
 		sa.resolveForDirectiveInContext(ctx, node, sa.ctx)
 	}
 
-	frame := sa.currentPartialInfo
-	if ann := node.GoAnnotations; ann != nil && ann.PartialInfo == nil && ann.OriginalPackageAlias != nil {
-		if owner := sa.partialInvocationMap[*ann.OriginalPackageAlias]; owner != nil {
-			frame = owner
-		}
-	}
-	ctxForThisNode, activePInfo := sa.contextManager.DetermineNodeContext(node, sa.ctx, frame, sa.depth)
+	ctxForThisNode, activePInfo := sa.contextManager.DetermineNodeContext(
+		ctx, node, sa.ctx, authoringInvocation(node, sa.currentPartialInfo, sa.partialInvocationMap), sa.depth)
 
 	if node.GoAnnotations != nil && node.GoAnnotations.PartialInfo != nil {
 		sa.attributeManager.MarkPartialRendered(node.GoAnnotations.PartialInfo.PartialAlias)
@@ -165,21 +154,17 @@ func (sa *SemanticAnalyser) Enter(ctx context.Context, node *ast_domain.Template
 		return nil, fmt.Errorf("handling for-directive on tag %q: %w", node.TagName, err)
 	}
 
-	partialMap := sa.buildPartialInvocationMap(activePInfo)
-	sa.attributeManager.AnalyseNodeAttributes(ctx, node, ctxForAttributes, activePInfo, partialMap)
+	sa.attributeManager.AnalyseNodeAttributes(ctx, node, ctxForAttributes, activePInfo, withPartialInvocation(sa.partialInvocationMap, activePInfo))
 
 	ctxForInternalsAndChildren := ctxForAttributes
 
-	if node.DirIf != nil && node.DirIf.Expression != nil {
-		guards := ExtractNilGuardsFromCondition(node.DirIf.Expression)
+	if node.GetDirective(ast_domain.DirectiveIf) != nil && node.GetDirective(ast_domain.DirectiveIf).Expression != nil {
+		guards := ExtractNilGuardsFromCondition(node.GetDirective(ast_domain.DirectiveIf).Expression)
 		if len(guards) > 0 {
 			ctxForInternalsAndChildren = ctxForAttributes.ForChildScopeWithNilGuards(guards)
 		}
 	}
 
-	if sa.analysisMap != nil {
-		sa.analysisMap[node] = ctxForInternalsAndChildren
-	}
 	sa.internalsManager.AnalyseInternalExpressions(ctx, node, ctxForInternalsAndChildren, activePInfo)
 
 	effectiveKeyForChildren := determineEffectiveKeyForChildren(node)
@@ -202,13 +187,6 @@ func (*SemanticAnalyser) Exit(_ context.Context, _ *ast_domain.TemplateNode) err
 //
 // Returns *SemanticAnalyser which is the new visitor for the child scope.
 func (sa *SemanticAnalyser) newVisitorForChild(newCtx *AnalysisContext, pInfo *ast_domain.PartialInvocationInfo, parentKey ast_domain.Expression) *SemanticAnalyser {
-	partialMap := sa.partialInvocationMap
-	if pInfo != nil && pInfo.PartialPackageName != "" {
-		partialMap = make(map[string]*ast_domain.PartialInvocationInfo, len(sa.partialInvocationMap)+1)
-		maps.Copy(partialMap, sa.partialInvocationMap)
-		partialMap[pInfo.PartialPackageName] = pInfo
-	}
-
 	return &SemanticAnalyser{
 		parentEffectiveKey:   parentKey,
 		typeResolver:         sa.typeResolver,
@@ -218,8 +196,7 @@ func (sa *SemanticAnalyser) newVisitorForChild(newCtx *AnalysisContext, pInfo *a
 		internalsManager:     sa.internalsManager,
 		ctx:                  newCtx,
 		currentPartialInfo:   pInfo,
-		partialInvocationMap: partialMap,
-		analysisMap:          sa.analysisMap,
+		partialInvocationMap: withPartialInvocation(sa.partialInvocationMap, pInfo),
 		depth:                sa.depth + 1,
 	}
 }
@@ -230,23 +207,23 @@ func (sa *SemanticAnalyser) newVisitorForChild(newCtx *AnalysisContext, pInfo *a
 // Takes node (*ast_domain.TemplateNode) which contains the directive to resolve.
 // Takes analysisContext (*AnalysisContext) which provides the context for resolution.
 func (sa *SemanticAnalyser) resolveForDirectiveInContext(ctx context.Context, node *ast_domain.TemplateNode, analysisContext *AnalysisContext) {
-	if node.DirFor == nil {
+	if node.GetDirective(ast_domain.DirectiveFor) == nil {
 		return
 	}
 
-	resolveAndValidate(ctx, node.DirFor, analysisContext, sa.typeResolver, validateForDirective)
+	resolveAndValidate(ctx, node.GetDirective(ast_domain.DirectiveFor), analysisContext, sa.typeResolver, validateForDirective)
 
-	if forExpr, ok := node.DirFor.Expression.(*ast_domain.ForInExpression); ok {
+	if forExpr, ok := node.GetDirective(ast_domain.DirectiveFor).Expression.(*ast_domain.ForInExpression); ok {
 		loopVarManager := getLoopVariableManager(analysisContext)
 		if forExpr.ItemVariable != nil {
-			loopVarManager.ValidateLoopVariable(forExpr.ItemVariable, node.DirFor)
+			loopVarManager.ValidateLoopVariable(forExpr.ItemVariable, node.GetDirective(ast_domain.DirectiveFor))
 		}
 		if forExpr.IndexVariable != nil {
-			loopVarManager.ValidateLoopVariable(forExpr.IndexVariable, node.DirFor)
+			loopVarManager.ValidateLoopVariable(forExpr.IndexVariable, node.GetDirective(ast_domain.DirectiveFor))
 		}
 		putLoopVariableManager(loopVarManager)
 
-		sa.keyAnalyser.AnalyseAndSetEffectiveKey(node, sa.parentEffectiveKey, analysisContext, sa.depth)
+		sa.keyAnalyser.AnalyseAndSetEffectiveKey(ctx, node, sa.parentEffectiveKey, analysisContext, sa.depth)
 	}
 }
 
@@ -259,45 +236,28 @@ func (sa *SemanticAnalyser) resolveForDirectiveInContext(ctx context.Context, no
 // Returns *AnalysisContext which is the loop scope context for analysing attributes.
 // Returns error when the loop context cannot be created.
 func (sa *SemanticAnalyser) handleForDirective(ctx context.Context, node *ast_domain.TemplateNode, ctxForThisNode *AnalysisContext) (*AnalysisContext, error) {
-	if node.DirFor == nil {
+	if node.GetDirective(ast_domain.DirectiveFor) == nil {
 		return ctxForThisNode, nil
 	}
 
 	if !isPartialInvocationNode(node) {
-		resolveAndValidate(ctx, node.DirFor, ctxForThisNode, sa.typeResolver, validateForDirective)
+		resolveAndValidate(ctx, node.GetDirective(ast_domain.DirectiveFor), ctxForThisNode, sa.typeResolver, validateForDirective)
 
-		if forExpr, ok := node.DirFor.Expression.(*ast_domain.ForInExpression); ok {
+		if forExpr, ok := node.GetDirective(ast_domain.DirectiveFor).Expression.(*ast_domain.ForInExpression); ok {
 			loopVarManager := getLoopVariableManager(ctxForThisNode)
 			if forExpr.ItemVariable != nil {
-				loopVarManager.ValidateLoopVariable(forExpr.ItemVariable, node.DirFor)
+				loopVarManager.ValidateLoopVariable(forExpr.ItemVariable, node.GetDirective(ast_domain.DirectiveFor))
 			}
 			if forExpr.IndexVariable != nil {
-				loopVarManager.ValidateLoopVariable(forExpr.IndexVariable, node.DirFor)
+				loopVarManager.ValidateLoopVariable(forExpr.IndexVariable, node.GetDirective(ast_domain.DirectiveFor))
 			}
 			putLoopVariableManager(loopVarManager)
 
-			sa.keyAnalyser.AnalyseAndSetEffectiveKey(node, sa.parentEffectiveKey, ctxForThisNode, sa.depth)
+			sa.keyAnalyser.AnalyseAndSetEffectiveKey(ctx, node, sa.parentEffectiveKey, ctxForThisNode, sa.depth)
 		}
 	}
 
 	return sa.contextManager.CreateForLoopContext(ctx, node, ctxForThisNode)
-}
-
-// buildPartialInvocationMap creates the partial invocation map for a node.
-//
-// Takes activePInfo (*ast_domain.PartialInvocationInfo) which specifies the active
-// partial invocation to include in the map, or nil to use the existing map unchanged.
-//
-// Returns map[string]*ast_domain.PartialInvocationInfo which maps package names to their
-// partial invocation info.
-func (sa *SemanticAnalyser) buildPartialInvocationMap(activePInfo *ast_domain.PartialInvocationInfo) map[string]*ast_domain.PartialInvocationInfo {
-	partialMap := sa.partialInvocationMap
-	if activePInfo != nil && activePInfo.PartialPackageName != "" {
-		partialMap = make(map[string]*ast_domain.PartialInvocationInfo, len(sa.partialInvocationMap)+1)
-		maps.Copy(partialMap, sa.partialInvocationMap)
-		partialMap[activePInfo.PartialPackageName] = activePInfo
-	}
-	return partialMap
 }
 
 // Annotate performs semantic analysis on a linked AST, resolving types, validating
@@ -311,9 +271,10 @@ func (sa *SemanticAnalyser) buildPartialInvocationMap(activePInfo *ast_domain.Pa
 // validation.
 // Takes globalTranslationKeys (map[string]struct{}) which holds the project-level
 // translation keys available to T(). Pass nil when no project translations are loaded.
+// Takes recordScopes (bool) which is true when the editor needs the nodes' scopes.
 //
-// Returns *annotator_dto.AnnotationResult which contains the annotated AST and analysis
-// context map.
+// Returns *annotator_dto.AnnotationResult which contains the annotated AST and, for
+// editor requests, the frames the nodes' scopes are computed from.
 // Returns []*ast_domain.Diagnostic which contains any semantic warnings or errors found.
 // Returns error when the AST traversal fails or the main component cannot be found.
 func Annotate(
@@ -323,61 +284,75 @@ func Annotate(
 	entryPointPath string,
 	actions map[string]ActionInfoProvider,
 	globalTranslationKeys map[string]struct{},
+	recordScopes bool,
 ) (*annotator_dto.AnnotationResult, []*ast_domain.Diagnostic, error) {
 	ctx, l := logger_domain.From(ctx, log)
 	ctx, span, l := l.Span(ctx, "Annotate")
 	defer span.End()
 
-	l.Internal("--- [ANNOTATOR START] --- Starting Semantic Analysis Stage ---")
+	l.Internal(ctx, "--- [ANNOTATOR START] --- Starting Semantic Analysis Stage ---")
 	diagnostics := make([]*ast_domain.Diagnostic, 0, initialSemanticDiagnosticsCapacity)
 	flattenedAST := linkingResult.LinkedAST
 	virtualModule := linkingResult.VirtualModule
-
-	if flattenedAST == nil || len(flattenedAST.RootNodes) == 0 {
-		l.Internal("[ANNOTATOR] AST is empty, skipping analysis.")
-		return createEmptyAnnotationResult(flattenedAST, diagnostics)
-	}
 
 	mainVirtualComponent, err := findMainComponent(ctx, virtualModule, entryPointPath)
 	if err != nil {
 		return nil, nil, fmt.Errorf("finding main component for %q: %w", entryPointPath, err)
 	}
 
+	if flattenedAST == nil || len(flattenedAST.RootNodes) == 0 {
+		l.Internal(ctx, "[ANNOTATOR] AST is empty, skipping analysis.")
+		return createEmptyAnnotationResult(flattenedAST, linkingResult, mainVirtualComponent, entryPointPath), diagnostics, nil
+	}
+
 	rootCtx := setupAndPopulateRootContext(ctx, mainVirtualComponent, resolver, &diagnostics, globalTranslationKeys)
-	analysisMap := make(map[*ast_domain.TemplateNode]*AnalysisContext, initialAnalysisMapCapacity)
+	scopes := newScopeRecorder(recordScopes)
+	scopes.recordRoot(mainVirtualComponent.HashedName, rootCtx)
 	pkValidator := createPKValidator(ctx, mainVirtualComponent)
 
-	initialVisitor := NewSemanticAnalyser(resolver, rootCtx, nil, actions, virtualModule, analysisMap, SemanticAnalyserConfig{
+	initialVisitor := NewSemanticAnalyser(resolver, rootCtx, nil, actions, virtualModule, scopes, SemanticAnalyserConfig{
 		MainComponentHash: mainVirtualComponent.HashedName,
 		PKValidator:       pkValidator,
 	})
 
 	if err := runASTTraversal(ctx, flattenedAST, initialVisitor); err != nil {
-		l.Error("AST traversal failed with an error.", logger_domain.Error(err))
+		l.Error(ctx, "AST traversal failed with an error.", logger_domain.Error(err))
 		return nil, diagnostics, fmt.Errorf("semantic analysis walk failed: %w", err)
 	}
 
 	runPostTraversalValidation(pkValidator, rootCtx, mainVirtualComponent, virtualModule, &diagnostics)
 
-	result := buildAnnotationResult(flattenedAST, virtualModule, linkingResult, analysisMap, mainVirtualComponent)
-	l.Internal("--- [ANNOTATOR END] --- Semantic Analysis Stage Completed ---", logger_domain.Int("diagnostics_found", len(diagnostics)))
+	result := buildAnnotationResult(flattenedAST, virtualModule, linkingResult, scopes.finish(), mainVirtualComponent)
+	l.Internal(ctx, "--- [ANNOTATOR END] --- Semantic Analysis Stage Completed ---", logger_domain.Int("diagnostics_found", len(diagnostics)))
 	return result, diagnostics, nil
 }
 
-// createEmptyAnnotationResult creates a default AnnotationResult for empty ASTs.
+// createEmptyAnnotationResult creates the AnnotationResult for a component whose template
+// is empty, such as a script-only or comment-only component. It carries the virtual
+// module and main component data like a full result, so later stages can find the
+// component, and gives a missing AST the entry point's source path.
 //
-// Takes flattenedAST (*ast_domain.TemplateAST) which provides the AST structure to wrap.
-// Takes diagnostics ([]*ast_domain.Diagnostic) which contains any diagnostic messages to
-// include.
+// Takes flattenedAST (*ast_domain.TemplateAST) which is the empty AST, or nil.
+// Takes linkingResult (*annotator_dto.LinkingResult) which holds the virtual module and
+// combined CSS.
+// Takes mainComponent (*annotator_dto.VirtualComponent) which is the entry point
+// component.
+// Takes entryPointPath (string) which is the entry point's source path.
 //
-// Returns *annotator_dto.AnnotationResult which contains the wrapped AST with nil values
-// for all optional fields.
-// Returns []*ast_domain.Diagnostic which is the unchanged diagnostics slice.
-// Returns error which is always nil here.
-func createEmptyAnnotationResult(flattenedAST *ast_domain.TemplateAST, diagnostics []*ast_domain.Diagnostic) (*annotator_dto.AnnotationResult, []*ast_domain.Diagnostic, error) {
-	result := annotator_dto.AnnotationResult{}
-	result.AnnotatedAST = flattenedAST
-	return &result, diagnostics, nil
+// Returns *annotator_dto.AnnotationResult which wraps the empty AST.
+func createEmptyAnnotationResult(
+	flattenedAST *ast_domain.TemplateAST,
+	linkingResult *annotator_dto.LinkingResult,
+	mainComponent *annotator_dto.VirtualComponent,
+	entryPointPath string,
+) *annotator_dto.AnnotationResult {
+	if flattenedAST == nil {
+		flattenedAST = &ast_domain.TemplateAST{}
+	}
+	if flattenedAST.SourcePath == nil {
+		flattenedAST.SourcePath = &entryPointPath
+	}
+	return buildAnnotationResult(flattenedAST, linkingResult.VirtualModule, linkingResult, nil, mainComponent)
 }
 
 // setupAndPopulateRootContext creates and fills the root analysis context with debug
@@ -398,15 +373,15 @@ func setupAndPopulateRootContext(
 	globalTranslationKeys map[string]struct{},
 ) *AnalysisContext {
 	ctx, l := logger_domain.From(ctx, log)
-	if l.Enabled(logger_domain.LevelTrace) {
-		l.Trace("--- [TYPE INSPECTOR STATE SNAPSHOT] ---")
+	if l.Enabled(ctx, logger_domain.LevelTrace) {
+		l.Trace(ctx, "--- [TYPE INSPECTOR STATE SNAPSHOT] ---")
 		for _, line := range resolver.inspector.Debug(mainVirtualComponent.CanonicalGoPackagePath, mainVirtualComponent.VirtualGoFilePath) {
-			l.Trace(line)
+			l.Trace(ctx, line)
 		}
-		l.Trace("--- [END SNAPSHOT] ---")
+		l.Trace(ctx, "--- [END SNAPSHOT] ---")
 	}
 
-	l.Trace("[ANNOTATOR] Creating root analysis context.",
+	l.Trace(ctx, "[ANNOTATOR] Creating root analysis context.",
 		logger_domain.String("packagePath", mainVirtualComponent.CanonicalGoPackagePath),
 		logger_domain.String("packageName", mainVirtualComponent.RewrittenScriptAST.Name.Name),
 		logger_domain.String("sourcePath", mainVirtualComponent.Source.SourcePath),
@@ -419,13 +394,12 @@ func setupAndPopulateRootContext(
 		mainVirtualComponent.VirtualGoFilePath,
 		mainVirtualComponent.Source.SourcePath,
 	)
-	rootCtx.Logger = l
 
 	rootCtx.TranslationKeys = buildTranslationKeySet(mainVirtualComponent, globalTranslationKeys)
 
-	PopulateRootContext(rootCtx, resolver, mainVirtualComponent)
-	l.Trace("[SA-DEBUG] TOP-LEVEL: Populated Root Context")
-	logAnalysisContext(rootCtx, "Initial Root Context")
+	PopulateRootContext(ctx, rootCtx, resolver, mainVirtualComponent)
+	l.Trace(ctx, "[SA-DEBUG] TOP-LEVEL: Populated Root Context")
+	logAnalysisContext(ctx, rootCtx, "Initial Root Context")
 
 	return rootCtx
 }
@@ -504,11 +478,11 @@ func findMainComponent(ctx context.Context, virtualModule *annotator_dto.Virtual
 	if !ok {
 		return nil, fmt.Errorf("internal consistency error: entry point path '%s' not found in component graph", entryPointPath)
 	}
-	l.Trace("[ANNOTATOR] Entry point component identified.", logger_domain.String("HashedName", mainComponentHashedName))
+	l.Trace(ctx, "[ANNOTATOR] Entry point component identified.", logger_domain.String("HashedName", mainComponentHashedName))
 
 	mainVirtualComponent, ok := virtualModule.ComponentsByHash[mainComponentHashedName]
 	if !ok {
-		l.Error("FATAL: Inconsistency detected. Cannot find main component in VirtualModule.ComponentsByHash.",
+		l.Error(ctx, "FATAL: Inconsistency detected. Cannot find main component in VirtualModule.ComponentsByHash.",
 			logger_domain.String("lookupKey", mainComponentHashedName),
 		)
 		return nil, fmt.Errorf("internal consistency error: could not find main virtual component for hash '%s'", mainComponentHashedName)
@@ -538,7 +512,7 @@ func createPKValidator(ctx context.Context, comp *annotator_dto.VirtualComponent
 	}
 	validator.RegisterImportedPartials(partialAliases)
 
-	l.Internal("[ANNOTATOR] Created PK validator for client script exports.")
+	l.Internal(ctx, "[ANNOTATOR] Created PK validator for client script exports.")
 	return validator
 }
 
@@ -550,9 +524,9 @@ func createPKValidator(ctx context.Context, comp *annotator_dto.VirtualComponent
 // Returns error when the traversal fails.
 func runASTTraversal(ctx context.Context, ast *ast_domain.TemplateAST, visitor *SemanticAnalyser) error {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("[ANNOTATOR] Starting AST traversal with visitor...")
+	l.Internal(ctx, "[ANNOTATOR] Starting AST traversal with visitor...")
 	err := ast.Accept(ctx, visitor)
-	l.Internal("[ANNOTATOR] AST traversal complete.")
+	l.Internal(ctx, "[ANNOTATOR] AST traversal complete.")
 	if err != nil {
 		return fmt.Errorf("traversing AST: %w", err)
 	}
@@ -591,8 +565,8 @@ func runPostTraversalValidation(
 // Takes virtualModule (*annotator_dto.VirtualModule) which holds the module data.
 // Takes linkingResult (*annotator_dto.LinkingResult) which contains the CSS and
 // invocation data.
-// Takes analysisMap (map[*ast_domain.TemplateNode]*AnalysisContext) which maps nodes to
-// their analysis results.
+// Takes scopes (*annotator_dto.EditorScopeFrames) which holds the recorded editor scope
+// frames, nil outside editor requests.
 // Takes mainComp (*annotator_dto.VirtualComponent) which provides the entry point style
 // blocks and client script.
 //
@@ -602,24 +576,30 @@ func buildAnnotationResult(
 	flattenedAST *ast_domain.TemplateAST,
 	virtualModule *annotator_dto.VirtualModule,
 	linkingResult *annotator_dto.LinkingResult,
-	analysisMap map[*ast_domain.TemplateNode]*AnalysisContext,
+	scopes *annotator_dto.EditorScopeFrames,
 	mainComp *annotator_dto.VirtualComponent,
 ) *annotator_dto.AnnotationResult {
 	return &annotator_dto.AnnotationResult{
 		AnnotatedAST:          flattenedAST,
+		ModalFacts:            nil,
+		SrcsetVariants:        nil,
+		Identity:              nextAnnotationIdentity(),
 		VirtualModule:         virtualModule,
 		StyleBlock:            linkingResult.CombinedCSS,
 		AssetRefs:             nil,
 		CustomTags:            nil,
 		UniqueInvocations:     linkingResult.UniqueInvocations,
 		AssetDependencies:     nil,
-		AnalysisMap:           analysisMap,
+		EditorScopes:          scopes,
 		EntryPointStyleBlocks: mainComp.Source.StyleBlocks,
 		ClientScript:          mainComp.Source.ClientScript,
+		ClientScriptFacts:     buildClientScriptFacts(flattenedAST, virtualModule, mainComp),
 		SitemapImageURLs:      nil,
 		ImportedStylePaths:    nil,
+		CheckedAssets:         nil,
 		UsesCaptcha:           false,
 		SitemapNoindex:        false,
+		TreeReleased:          false,
 	}
 }
 
@@ -695,17 +675,18 @@ func isIterable(typeInfo *ast_domain.ResolvedTypeInfo) bool {
 
 // logAnalysisContext writes the current analysis context state to the log.
 //
-// Takes ctx (*AnalysisContext) which provides the context to log.
+// Takes analysisContext (*AnalysisContext) which provides the context to log.
 // Takes title (string) which labels the log entry.
-func logAnalysisContext(ctx *AnalysisContext, title string) {
-	if ctx == nil || !ctx.Logger.Enabled(logger_domain.LevelTrace) {
+func logAnalysisContext(ctx context.Context, analysisContext *AnalysisContext, title string) {
+	ctx, l := logger_domain.From(ctx, log)
+	if analysisContext == nil || !l.Enabled(ctx, logger_domain.LevelTrace) {
 		return
 	}
-	ctx.Logger.Trace(title,
-		logger_domain.String("CurrentGoFullPackagePath", ctx.CurrentGoFullPackagePath),
-		logger_domain.String("CurrentGoPackageName", ctx.CurrentGoPackageName),
-		logger_domain.String("SFCSourcePath", ctx.SFCSourcePath),
-		logger_domain.String("SymbolsInScope", strings.Join(ctx.Symbols.AllSymbolNames(), ", ")),
+	l.Trace(ctx, title,
+		logger_domain.String("CurrentGoFullPackagePath", analysisContext.CurrentGoFullPackagePath),
+		logger_domain.String("CurrentGoPackageName", analysisContext.CurrentGoPackageName),
+		logger_domain.String("SFCSourcePath", analysisContext.SFCSourcePath),
+		logger_domain.String("SymbolsInScope", strings.Join(analysisContext.Symbols.AllSymbolNames(), ", ")),
 	)
 }
 
@@ -719,7 +700,54 @@ func logAnalysisContext(ctx *AnalysisContext, title string) {
 // no location is found.
 func getClientScriptLocation(vc *annotator_dto.VirtualComponent) ast_domain.Location {
 	if vc == nil || vc.Source == nil {
-		return ast_domain.Location{Line: 1, Column: 1, Offset: 0}
+		return ast_domain.Location{Line: 1, Column: 1}
 	}
-	return ast_domain.Location{Line: 1, Column: 1, Offset: 0}
+	return ast_domain.Location{Line: 1, Column: 1}
+}
+
+// authoringInvocation identifies the invocation that supplies a node's props and state.
+//
+// A projected slot uses its author's invocation. Other nodes use their enclosing
+// invocation.
+//
+// Takes node (*ast_domain.TemplateNode) which is the node.
+// Takes current (*ast_domain.PartialInvocationInfo) which is the enclosing invocation, or
+// nil.
+// Takes partialMap (map[string]*ast_domain.PartialInvocationInfo) which indexes the
+// ancestor invocations by partial hash.
+//
+// Returns *ast_domain.PartialInvocationInfo which is the invocation, or nil.
+func authoringInvocation(
+	node *ast_domain.TemplateNode,
+	current *ast_domain.PartialInvocationInfo,
+	partialMap map[string]*ast_domain.PartialInvocationInfo,
+) *ast_domain.PartialInvocationInfo {
+	if ann := node.GoAnnotations; ann != nil && ann.PartialInfo == nil && ann.OriginalPackageAlias != nil {
+		if owner := partialMap[*ann.OriginalPackageAlias]; owner != nil {
+			return owner
+		}
+	}
+	return current
+}
+
+// withPartialInvocation returns the ancestor invocation index seen below a node whose
+// active invocation is pInfo. The index given is never written.
+//
+// Takes partialMap (map[string]*ast_domain.PartialInvocationInfo) which indexes the
+// ancestor invocations by partial hash.
+// Takes pInfo (*ast_domain.PartialInvocationInfo) which is the active invocation, or nil.
+//
+// Returns map[string]*ast_domain.PartialInvocationInfo which is partialMap itself when
+// pInfo adds nothing new, otherwise a copy holding pInfo.
+func withPartialInvocation(
+	partialMap map[string]*ast_domain.PartialInvocationInfo,
+	pInfo *ast_domain.PartialInvocationInfo,
+) map[string]*ast_domain.PartialInvocationInfo {
+	if pInfo == nil || pInfo.PartialPackageName == "" || partialMap[pInfo.PartialPackageName] == pInfo {
+		return partialMap
+	}
+	extended := make(map[string]*ast_domain.PartialInvocationInfo, len(partialMap)+1)
+	maps.Copy(extended, partialMap)
+	extended[pInfo.PartialPackageName] = pInfo
+	return extended
 }

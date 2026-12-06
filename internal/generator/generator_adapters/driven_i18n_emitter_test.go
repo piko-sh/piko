@@ -19,7 +19,6 @@
 package generator_adapters
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -36,10 +35,8 @@ func TestNewDrivenI18nEmitter(t *testing.T) {
 	config := I18nEmitterConfig{}
 	sourceSandbox := safedisk.NewMockSandbox("/source", safedisk.ModeReadOnly)
 	defer sourceSandbox.Close()
-	outputSandbox := safedisk.NewMockSandbox("/output", safedisk.ModeReadWrite)
-	defer outputSandbox.Close()
 
-	emitter := NewDrivenI18nEmitter(config, sourceSandbox, outputSandbox)
+	emitter := NewDrivenI18nEmitter(config, sourceSandbox)
 
 	require.NotNil(t, emitter)
 
@@ -55,20 +52,18 @@ func TestDrivenI18nEmitter_EmitI18n(t *testing.T) {
 		config := I18nEmitterConfig{}
 		sourceSandbox := safedisk.NewMockSandbox("/source", safedisk.ModeReadOnly)
 		defer sourceSandbox.Close()
-		outputSandbox := safedisk.NewMockSandbox("/output", safedisk.ModeReadWrite)
-		defer outputSandbox.Close()
 
-		emitter := NewDrivenI18nEmitter(config, sourceSandbox, outputSandbox)
-		err := emitter.EmitI18n(context.Background(), "i18n.bin")
+		emitter := NewDrivenI18nEmitter(config, sourceSandbox)
+		encoded, err := emitter.EmitI18n(t.Context())
 
 		require.NoError(t, err)
+		assert.Nil(t, encoded)
 	})
 
 	t.Run("directory does not exist skips emission", func(t *testing.T) {
 		t.Parallel()
 
 		sourceDir := t.TempDir()
-		outputDir := t.TempDir()
 
 		config := I18nEmitterConfig{
 			I18nSourceDir: "nonexistent",
@@ -78,21 +73,17 @@ func TestDrivenI18nEmitter_EmitI18n(t *testing.T) {
 		require.NoError(t, err)
 		defer sourceSandbox.Close()
 
-		outputSandbox, err := safedisk.NewSandbox(outputDir, safedisk.ModeReadWrite)
-		require.NoError(t, err)
-		defer outputSandbox.Close()
-
-		emitter := NewDrivenI18nEmitter(config, sourceSandbox, outputSandbox)
-		emitErr := emitter.EmitI18n(context.Background(), "i18n.bin")
+		emitter := NewDrivenI18nEmitter(config, sourceSandbox)
+		encoded, emitErr := emitter.EmitI18n(t.Context())
 
 		require.NoError(t, emitErr)
+		assert.Nil(t, encoded)
 	})
 
 	t.Run("empty directory with no JSON files skips", func(t *testing.T) {
 		t.Parallel()
 
 		sourceDir := t.TempDir()
-		outputDir := t.TempDir()
 
 		localesDir := filepath.Join(sourceDir, "locales")
 		require.NoError(t, os.MkdirAll(localesDir, 0750))
@@ -105,21 +96,17 @@ func TestDrivenI18nEmitter_EmitI18n(t *testing.T) {
 		require.NoError(t, err)
 		defer sourceSandbox.Close()
 
-		outputSandbox, err := safedisk.NewSandbox(outputDir, safedisk.ModeReadWrite)
-		require.NoError(t, err)
-		defer outputSandbox.Close()
-
-		emitter := NewDrivenI18nEmitter(config, sourceSandbox, outputSandbox)
-		emitErr := emitter.EmitI18n(context.Background(), "i18n.bin")
+		emitter := NewDrivenI18nEmitter(config, sourceSandbox)
+		encoded, emitErr := emitter.EmitI18n(t.Context())
 
 		require.NoError(t, emitErr)
+		assert.Nil(t, encoded)
 	})
 
 	t.Run("directory with only non-JSON files skips", func(t *testing.T) {
 		t.Parallel()
 
 		sourceDir := t.TempDir()
-		outputDir := t.TempDir()
 
 		localesDir := filepath.Join(sourceDir, "locales")
 		require.NoError(t, os.MkdirAll(localesDir, 0750))
@@ -133,21 +120,17 @@ func TestDrivenI18nEmitter_EmitI18n(t *testing.T) {
 		require.NoError(t, err)
 		defer sourceSandbox.Close()
 
-		outputSandbox, err := safedisk.NewSandbox(outputDir, safedisk.ModeReadWrite)
-		require.NoError(t, err)
-		defer outputSandbox.Close()
-
-		emitter := NewDrivenI18nEmitter(config, sourceSandbox, outputSandbox)
-		emitErr := emitter.EmitI18n(context.Background(), "i18n.bin")
+		emitter := NewDrivenI18nEmitter(config, sourceSandbox)
+		encoded, emitErr := emitter.EmitI18n(t.Context())
 
 		require.NoError(t, emitErr)
+		assert.Nil(t, encoded)
 	})
 
 	t.Run("single locale file generates output", func(t *testing.T) {
 		t.Parallel()
 
 		sourceDir := t.TempDir()
-		outputDir := t.TempDir()
 
 		localesDir := filepath.Join(sourceDir, "locales")
 		require.NoError(t, os.MkdirAll(localesDir, 0750))
@@ -166,25 +149,17 @@ func TestDrivenI18nEmitter_EmitI18n(t *testing.T) {
 		require.NoError(t, err)
 		defer sourceSandbox.Close()
 
-		outputSandbox, err := safedisk.NewSandbox(outputDir, safedisk.ModeReadWrite)
-		require.NoError(t, err)
-		defer outputSandbox.Close()
-
-		emitter := NewDrivenI18nEmitter(config, sourceSandbox, outputSandbox)
-		emitErr := emitter.EmitI18n(context.Background(), "i18n.bin")
+		emitter := NewDrivenI18nEmitter(config, sourceSandbox)
+		encoded, emitErr := emitter.EmitI18n(t.Context())
 
 		require.NoError(t, emitErr)
-
-		outputData, readErr := outputSandbox.ReadFile("i18n.bin")
-		require.NoError(t, readErr)
-		assert.NotEmpty(t, outputData)
+		assert.NotEmpty(t, encoded, "the encoded binary is returned for staging, not written")
 	})
 
 	t.Run("BaseDir set resolves path with prefix", func(t *testing.T) {
 		t.Parallel()
 
 		sourceDir := t.TempDir()
-		outputDir := t.TempDir()
 
 		localesDir := filepath.Join(sourceDir, "myproject", "locales")
 		require.NoError(t, os.MkdirAll(localesDir, 0750))
@@ -203,21 +178,17 @@ func TestDrivenI18nEmitter_EmitI18n(t *testing.T) {
 		require.NoError(t, err)
 		defer sourceSandbox.Close()
 
-		outputSandbox, err := safedisk.NewSandbox(outputDir, safedisk.ModeReadWrite)
-		require.NoError(t, err)
-		defer outputSandbox.Close()
-
-		emitter := NewDrivenI18nEmitter(config, sourceSandbox, outputSandbox)
-		emitErr := emitter.EmitI18n(context.Background(), "i18n.bin")
+		emitter := NewDrivenI18nEmitter(config, sourceSandbox)
+		encoded, emitErr := emitter.EmitI18n(t.Context())
 
 		require.NoError(t, emitErr)
+		assert.NotEmpty(t, encoded)
 	})
 
 	t.Run("BaseDir dot does not prefix path", func(t *testing.T) {
 		t.Parallel()
 
 		sourceDir := t.TempDir()
-		outputDir := t.TempDir()
 
 		localesDir := filepath.Join(sourceDir, "locales")
 		require.NoError(t, os.MkdirAll(localesDir, 0750))
@@ -236,21 +207,17 @@ func TestDrivenI18nEmitter_EmitI18n(t *testing.T) {
 		require.NoError(t, err)
 		defer sourceSandbox.Close()
 
-		outputSandbox, err := safedisk.NewSandbox(outputDir, safedisk.ModeReadWrite)
-		require.NoError(t, err)
-		defer outputSandbox.Close()
-
-		emitter := NewDrivenI18nEmitter(config, sourceSandbox, outputSandbox)
-		emitErr := emitter.EmitI18n(context.Background(), "i18n.bin")
+		emitter := NewDrivenI18nEmitter(config, sourceSandbox)
+		encoded, emitErr := emitter.EmitI18n(t.Context())
 
 		require.NoError(t, emitErr)
+		assert.NotEmpty(t, encoded)
 	})
 
 	t.Run("empty default locale falls back to en", func(t *testing.T) {
 		t.Parallel()
 
 		sourceDir := t.TempDir()
-		outputDir := t.TempDir()
 
 		localesDir := filepath.Join(sourceDir, "locales")
 		require.NoError(t, os.MkdirAll(localesDir, 0750))
@@ -269,21 +236,17 @@ func TestDrivenI18nEmitter_EmitI18n(t *testing.T) {
 		require.NoError(t, err)
 		defer sourceSandbox.Close()
 
-		outputSandbox, err := safedisk.NewSandbox(outputDir, safedisk.ModeReadWrite)
-		require.NoError(t, err)
-		defer outputSandbox.Close()
-
-		emitter := NewDrivenI18nEmitter(config, sourceSandbox, outputSandbox)
-		emitErr := emitter.EmitI18n(context.Background(), "i18n.bin")
+		emitter := NewDrivenI18nEmitter(config, sourceSandbox)
+		encoded, emitErr := emitter.EmitI18n(t.Context())
 
 		require.NoError(t, emitErr)
+		assert.NotEmpty(t, encoded)
 	})
 
 	t.Run("invalid JSON file is handled gracefully", func(t *testing.T) {
 		t.Parallel()
 
 		sourceDir := t.TempDir()
-		outputDir := t.TempDir()
 
 		localesDir := filepath.Join(sourceDir, "locales")
 		require.NoError(t, os.MkdirAll(localesDir, 0750))
@@ -301,21 +264,17 @@ func TestDrivenI18nEmitter_EmitI18n(t *testing.T) {
 		require.NoError(t, err)
 		defer sourceSandbox.Close()
 
-		outputSandbox, err := safedisk.NewSandbox(outputDir, safedisk.ModeReadWrite)
-		require.NoError(t, err)
-		defer outputSandbox.Close()
-
-		emitter := NewDrivenI18nEmitter(config, sourceSandbox, outputSandbox)
-		emitErr := emitter.EmitI18n(context.Background(), "i18n.bin")
+		emitter := NewDrivenI18nEmitter(config, sourceSandbox)
+		encoded, emitErr := emitter.EmitI18n(t.Context())
 
 		require.NoError(t, emitErr)
+		assert.Nil(t, encoded)
 	})
 
 	t.Run("subdirectories in locales directory are skipped", func(t *testing.T) {
 		t.Parallel()
 
 		sourceDir := t.TempDir()
-		outputDir := t.TempDir()
 
 		localesDir := filepath.Join(sourceDir, "locales")
 		require.NoError(t, os.MkdirAll(filepath.Join(localesDir, "subdir"), 0750))
@@ -333,13 +292,10 @@ func TestDrivenI18nEmitter_EmitI18n(t *testing.T) {
 		require.NoError(t, err)
 		defer sourceSandbox.Close()
 
-		outputSandbox, err := safedisk.NewSandbox(outputDir, safedisk.ModeReadWrite)
-		require.NoError(t, err)
-		defer outputSandbox.Close()
-
-		emitter := NewDrivenI18nEmitter(config, sourceSandbox, outputSandbox)
-		emitErr := emitter.EmitI18n(context.Background(), "i18n.bin")
+		emitter := NewDrivenI18nEmitter(config, sourceSandbox)
+		encoded, emitErr := emitter.EmitI18n(t.Context())
 
 		require.NoError(t, emitErr)
+		assert.NotEmpty(t, encoded)
 	})
 }

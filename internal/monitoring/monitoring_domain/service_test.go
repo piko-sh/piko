@@ -19,14 +19,19 @@
 package monitoring_domain
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"piko.sh/piko/internal/logger/logger_domain"
 )
 
 type mockSpanProcessor struct{}
@@ -635,4 +640,36 @@ func TestDefaultServiceConfig(t *testing.T) {
 	assert.Nil(t, config.WatchdogConfig)
 	assert.False(t, config.ProfilingEnabled)
 	assert.False(t, config.AutoNextPort)
+}
+
+func TestService_StartReportsAWatchdogThatCouldNotBeCreated(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		watchdogConfig *WatchdogConfig
+		name           string
+		wantWarning    bool
+	}{
+		{name: "no watchdog configured logs nothing", watchdogConfig: nil, wantWarning: false},
+		{name: "a disabled watchdog logs nothing", watchdogConfig: &WatchdogConfig{Enabled: false}, wantWarning: false},
+		{name: "an invalid enabled watchdog is reported at start", watchdogConfig: &WatchdogConfig{Enabled: true, HeapThresholdPercent: 2}, wantWarning: true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			service := NewService(MonitoringDependencies{}, newTestFactories(&mockSpanProcessor{}, &mockMetricsCollectorAdapter{}),
+				func(config *ServiceConfig) { config.WatchdogConfig = tc.watchdogConfig })
+			assert.Nil(t, service.watchdog)
+			var buffer bytes.Buffer
+			ctx, cancel := context.WithCancelCause(logger_domain.WithLogger(t.Context(), logger_domain.New(slog.New(slog.NewJSONHandler(&buffer, &slog.HandlerOptions{Level: slog.LevelDebug})), "test")))
+			cancel(errors.New("test finished"))
+
+			require.Error(t, service.Start(ctx))
+			service.Stop(ctx)
+
+			assert.Equal(t, tc.wantWarning, strings.Contains(buffer.String(), "Failed to initialise runtime watchdog"))
+		})
+	}
 }

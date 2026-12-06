@@ -161,32 +161,32 @@ type Config struct {
 	Debug bool
 }
 
-// Enable sets up the Sentry SDK and adds Sentry as a log handler. Uses sync.Once to
-// ensure Sentry is only set up once, even if called multiple times.
-//
-// Use Enable from your func main to set up Sentry.
+// Enable attempts to initialise Sentry and install its log handler on the first call.
+// Later calls have no effect even when initialisation failed.
 //
 // Takes config (Config) which specifies the Sentry configuration settings.
 func Enable(config Config) {
 	sentryInitOnce.Do(func() {
-		log.Info("Sentry integration enabled. Initialising Sentry SDK...")
+		log.Info(context.Background(), "Sentry integration enabled. Initialising Sentry SDK...")
 
 		integration := logger_domain.GetIntegration("sentry")
 		if integration == nil {
-			log.Error("Sentry integration not registered - this should not happen")
+			log.Error(context.Background(), "Sentry integration not registered - this should not happen")
 			return
 		}
 
 		handler, err := integration.CreateHandler(config)
 		if err != nil {
-			log.Error("Failed to initialise Sentry handler", logger_domain.Error(err))
+			log.Error(context.Background(), "Failed to initialise Sentry handler", logger_domain.Error(err))
 			return
 		}
 
 		if handler != nil {
 			logger_state.AddHandler(handler, nil)
-			log.Debug("Sentry handler added to logger")
+			log.Debug(context.Background(), "Sentry handler added to logger")
 		}
+
+		logger_domain.MarkIntegrationEnabled(integration.Type())
 	})
 }
 

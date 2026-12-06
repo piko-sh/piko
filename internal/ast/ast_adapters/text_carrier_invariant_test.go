@@ -64,7 +64,7 @@ func TestCheckSingleTextCarrier(t *testing.T) {
 		},
 		{
 			name:    "rich text only",
-			node:    &ast_domain.TemplateNode{NodeType: ast_domain.NodeText, RichText: richTextHolding("hello")},
+			node:    (&ast_domain.TemplateNode{NodeType: ast_domain.NodeText}).SetRichText(richTextHolding("hello")),
 			wantErr: false,
 		},
 		{
@@ -77,11 +77,10 @@ func TestCheckSingleTextCarrier(t *testing.T) {
 		},
 		{
 			name: "rich text and writer together are rejected",
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				NodeType:          ast_domain.NodeText,
-				RichText:          richTextHolding("authored"),
 				TextContentWriter: writerHolding("evaluated"),
-			},
+			}).SetRichText(richTextHolding("authored")),
 			wantErr: true,
 		},
 		{
@@ -95,11 +94,10 @@ func TestCheckSingleTextCarrier(t *testing.T) {
 		},
 		{
 			name: "static text and rich text together are rejected",
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				NodeType:    ast_domain.NodeText,
 				TextContent: "static",
-				RichText:    richTextHolding("authored"),
-			},
+			}).SetRichText(richTextHolding("authored")),
 			wantErr: true,
 		},
 		{
@@ -133,11 +131,10 @@ func TestUnpackTemplateNode_RejectsConflictingTextCarriers(t *testing.T) {
 	t.Parallel()
 
 	tree := &ast_domain.TemplateAST{
-		RootNodes: []*ast_domain.TemplateNode{{
+		RootNodes: []*ast_domain.TemplateNode{(&ast_domain.TemplateNode{
 			NodeType:    ast_domain.NodeText,
 			TextContent: "static",
-			RichText:    richTextHolding("authored"),
-		}},
+		}).SetRichText(richTextHolding("authored"))},
 	}
 
 	encoded, err := EncodeAST(tree)
@@ -153,10 +150,9 @@ func TestUnpackTemplateNode_AcceptsASingleTextCarrier(t *testing.T) {
 	t.Parallel()
 
 	tree := &ast_domain.TemplateAST{
-		RootNodes: []*ast_domain.TemplateNode{{
+		RootNodes: []*ast_domain.TemplateNode{(&ast_domain.TemplateNode{
 			NodeType: ast_domain.NodeText,
-			RichText: richTextHolding("authored"),
-		}},
+		}).SetRichText(richTextHolding("authored"))},
 	}
 
 	encoded, err := EncodeAST(tree)

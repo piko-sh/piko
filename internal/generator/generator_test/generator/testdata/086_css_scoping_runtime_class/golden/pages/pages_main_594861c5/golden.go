@@ -99,99 +99,29 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 }
 
 var (
-	staticAttrs_1                []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 22
-	staticAttrs_2                []pikoruntime.HTMLAttribute // SOURCE: partials/modal-wrapper.pk, LINE: 22
-	staticNode_1                 *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 23
-	staticNode_1_child_0         *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 23
-	staticNode_2                 *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 24
-	staticNode_2_child_0         *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 24
-	staticNode_3                 *pikoruntime.TemplateNode   // SOURCE: partials/modal-wrapper.pk, LINE: 23
-	staticNode_4                 *pikoruntime.TemplateNode   // SOURCE: partials/modal-wrapper.pk, LINE: 24
-	staticNode_4_child_0         *pikoruntime.TemplateNode   // SOURCE: partials/modal-wrapper.pk, LINE: 25
-	staticNode_4_child_0_child_0 *pikoruntime.TemplateNode   // SOURCE: partials/modal-wrapper.pk, LINE: 25
-	staticNode_4_child_1         *pikoruntime.TemplateNode   // SOURCE: partials/modal-wrapper.pk, LINE: 26
-	staticNode_4_child_1_child_0 *pikoruntime.TemplateNode   // SOURCE: partials/modal-wrapper.pk, LINE: 26
-	staticNode_4_child_2         *pikoruntime.TemplateNode   // SOURCE: partials/modal-wrapper.pk, LINE: 27
-	staticNode_4_child_2_child_0 *pikoruntime.TemplateNode   // SOURCE: partials/modal-wrapper.pk, LINE: 27
+	staticAttrs_1 []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 22
+	staticAttrs_2 []pikoruntime.HTMLAttribute // SOURCE: partials/modal-wrapper.pk, LINE: 22
+	staticNode_1  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 23
+	staticNode_2  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 24
+	staticNode_3  *pikoruntime.TemplateNode   // SOURCE: partials/modal-wrapper.pk, LINE: 23
+	staticNode_4  *pikoruntime.TemplateNode   // SOURCE: partials/modal-wrapper.pk, LINE: 24
 )
 
 func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
-	staticNode_1.TagName = "h1"
-	staticNode_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0"})
-	staticNode_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_0.TextContent = "CSS Scoping Runtime Class Test"
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_0)
+	staticNode_1.PrerenderedHTML = []byte("<h1 partial=\"pages_main_594861c5\" p-key=\"r.0:0\">CSS Scoping Runtime Class Test</h1>")
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
-	staticNode_2.TagName = "p"
-	staticNode_2.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"})
-	staticNode_2.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_2_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_2_child_0.NodeType = pikoruntime.NodeText
-	staticNode_2_child_0.TextContent = "Tests that CSS rules with runtime-added classes are scoped correctly."
-	staticNode_2.Children = append(staticNode_2.Children, staticNode_2_child_0)
+	staticNode_2.PrerenderedHTML = []byte("<p partial=\"pages_main_594861c5\" p-key=\"r.0:1\">Tests that CSS rules with runtime-added classes are scoped correctly.</p>")
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_modal_wrapper_d5dc2916"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "modal-wrapper"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2"}, pikoruntime.HTMLAttribute{Name: "class", Value: "modal-wrapper"}}
 	staticNode_3 = &pikoruntime.TemplateNode{}
 	staticNode_3.NodeType = pikoruntime.NodeElement
-	staticNode_3.TagName = "div"
-	staticNode_3.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
-	staticNode_3.Attributes = append(staticNode_3.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_modal_wrapper_d5dc2916"})
-	staticNode_3.Attributes = append(staticNode_3.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2:0"})
-	staticNode_3.Attributes = append(staticNode_3.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "modal-backdrop"})
+	staticNode_3.PrerenderedHTML = []byte("<div partial=\"partials_modal_wrapper_d5dc2916\" p-key=\"r.0:2:0\" class=\"modal-backdrop\"></div>")
 	staticNode_4 = &pikoruntime.TemplateNode{}
 	staticNode_4.NodeType = pikoruntime.NodeElement
-	staticNode_4.TagName = "div"
-	staticNode_4.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
-	staticNode_4.Attributes = append(staticNode_4.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_modal_wrapper_d5dc2916"})
-	staticNode_4.Attributes = append(staticNode_4.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2:1"})
-	staticNode_4.Attributes = append(staticNode_4.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "modal-content"})
-	staticNode_4.Children = make([]*pikoruntime.TemplateNode, 0, 3)
-	staticNode_4_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_4_child_0.NodeType = pikoruntime.NodeElement
-	staticNode_4_child_0.TagName = "h2"
-	staticNode_4_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_4_child_0.Attributes = append(staticNode_4_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_modal_wrapper_d5dc2916"})
-	staticNode_4_child_0.Attributes = append(staticNode_4_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2:1:0"})
-	staticNode_4_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_4_child_0_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_4_child_0_child_0.NodeType = pikoruntime.NodeText
-	staticNode_4_child_0_child_0.TextContent = "Modal Title"
-	staticNode_4_child_0.Children = append(staticNode_4_child_0.Children, staticNode_4_child_0_child_0)
-	staticNode_4.Children = append(staticNode_4.Children, staticNode_4_child_0)
-	staticNode_4_child_1 = &pikoruntime.TemplateNode{}
-	staticNode_4_child_1.NodeType = pikoruntime.NodeElement
-	staticNode_4_child_1.TagName = "p"
-	staticNode_4_child_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_4_child_1.Attributes = append(staticNode_4_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_modal_wrapper_d5dc2916"})
-	staticNode_4_child_1.Attributes = append(staticNode_4_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2:1:1"})
-	staticNode_4_child_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_4_child_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_4_child_1_child_0.NodeType = pikoruntime.NodeText
-	staticNode_4_child_1_child_0.TextContent = "Modal content goes here."
-	staticNode_4_child_1.Children = append(staticNode_4_child_1.Children, staticNode_4_child_1_child_0)
-	staticNode_4.Children = append(staticNode_4.Children, staticNode_4_child_1)
-	staticNode_4_child_2 = &pikoruntime.TemplateNode{}
-	staticNode_4_child_2.NodeType = pikoruntime.NodeElement
-	staticNode_4_child_2.TagName = "button"
-	staticNode_4_child_2.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
-	staticNode_4_child_2.Attributes = append(staticNode_4_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_modal_wrapper_d5dc2916"})
-	staticNode_4_child_2.Attributes = append(staticNode_4_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2:1:2"})
-	staticNode_4_child_2.Attributes = append(staticNode_4_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "p-on:click", Value: "eyJmIjoiY2xvc2VNb2RhbCIsImEiOltdfQ"})
-	staticNode_4_child_2.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_4_child_2_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_4_child_2_child_0.NodeType = pikoruntime.NodeText
-	staticNode_4_child_2_child_0.TextContent = "Close"
-	staticNode_4_child_2.Children = append(staticNode_4_child_2.Children, staticNode_4_child_2_child_0)
-	staticNode_4.Children = append(staticNode_4.Children, staticNode_4_child_2)
+	staticNode_4.PrerenderedHTML = []byte("<div partial=\"partials_modal_wrapper_d5dc2916\" p-key=\"r.0:2:1\" class=\"modal-content\"><h2 partial=\"partials_modal_wrapper_d5dc2916\" p-key=\"r.0:2:1:0\">Modal Title</h2><p partial=\"partials_modal_wrapper_d5dc2916\" p-key=\"r.0:2:1:1\">Modal content goes here.</p><button partial=\"partials_modal_wrapper_d5dc2916\" p-key=\"r.0:2:1:2\" p-on:click=\"eyJmIjoiY2xvc2VNb2RhbCIsImEiOltdfQ\">Close</button></div>")
 }
 func init() {
 	pikoruntime.RegisterASTFunc("testcase_086_css_scoping_runtime_class/dist/pages/pages_main_594861c5", BuildAST)

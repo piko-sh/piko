@@ -11,6 +11,8 @@
           "defined_in_file_path": "29_method_returning_generic/src/main.go",
           "type_string": "main.Box[T]",
           "underlying_type_string": "struct{}",
+          "canonical_type_string": "testcase_29_method_returning_generic.Box[T]",
+          "canonical_underlying_type_string": "struct{}",
           "fields": [],
           "methods": [],
           "type_params": [
@@ -27,6 +29,8 @@
           "defined_in_file_path": "29_method_returning_generic/src/main.go",
           "type_string": "main.Factory[T]",
           "underlying_type_string": "struct{}",
+          "canonical_type_string": "testcase_29_method_returning_generic.Factory[T]",
+          "canonical_underlying_type_string": "struct{}",
           "fields": [],
           "methods": [
             {
@@ -40,6 +44,9 @@
                 "params": null,
                 "results": [
                   "main.Box[T]"
+                ],
+                "canonical_results": [
+                  "testcase_29_method_returning_generic.Box[T]"
                 ]
               },
               "definition_line": 25,

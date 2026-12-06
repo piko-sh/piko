@@ -10,9 +10,11 @@ nav:
 
 # Clock API
 
-Piko injects time through a `Clock` interface so tests can drive code that depends on deadlines, timers, or wall-clock time deterministically. Production code receives the real system clock. Tests receive `MockClock` and advance time explicitly. Source file: [`wdk/clock/clock.go`](https://github.com/piko-sh/piko/blob/master/wdk/clock/clock.go).
+Piko injects time through a `Clock` interface, so tests can drive code that depends on deadlines, timers or wall-clock time in a predictable way. Production code receives the real system clock, while tests receive a `MockClock` and move time forward themselves.
 
 ## Interfaces
+
+The package defines a `Clock` interface and the timer and ticker types it returns:
 
 ```go
 type Clock interface {
@@ -40,12 +42,16 @@ type Ticker interface {
 
 ## Constructors
 
+`RealClock` returns the system clock, and `NewMockClock` returns a mock clock that starts at the given time:
+
 ```go
 func RealClock() Clock
 func NewMockClock(startTime time.Time) *MockClock
 ```
 
 ## `MockClock`
+
+`MockClock` implements `Clock` and adds methods that control time:
 
 ```go
 func (m *MockClock) Now() time.Time
@@ -60,8 +66,17 @@ func (m *MockClock) TimerCount() int64
 func (m *MockClock) AwaitTimerSetup(baseline int64, timeout time.Duration) bool
 ```
 
-`Advance` moves the clock forward and fires all scheduled timers whose deadlines fall inside the interval. Fires execute inline, not on new goroutines. `AwaitTimerSetup` is the synchronisation primitive for tests where the code under test schedules a timer on a goroutine.
+| Method | Behaviour |
+|---|---|
+| `Set(t)` | Moves the clock to `t` without firing any timer. |
+| `Advance(d)` | Moves the clock forward by `d` and fires every timer, channel timer and ticker whose deadline falls inside that interval. Timer callbacks run on the goroutine that calls `Advance`. |
+| `Rewind(d)` | Moves the clock back by `d`. |
+| `Freeze()` | Returns the current mock time. |
+| `TimerCount()` | Returns how many timer set-up events (`NewTimer`, `AfterFunc`, `NewTicker` and `Reset` calls) have happened on the clock. |
+| `AwaitTimerSetup(baseline, timeout)` | Blocks until a timer set-up event happens after the `baseline` count from `TimerCount`, or until `timeout` of real time passes. It returns `false` on timeout. |
+
+`TimerCount` and `AwaitTimerSetup` work together when the code under test schedules a timer on another goroutine. The test reads `TimerCount`, starts the operation, waits with `AwaitTimerSetup`, and only then calls `Advance`.
 
 ## See also
 
-- [How to testing](../how-to/testing.md) for using `MockClock` in action tests.
+- [How to test pages, components, and actions](../how-to/testing.md) for using `MockClock` in action tests.

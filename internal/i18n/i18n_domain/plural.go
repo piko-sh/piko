@@ -49,6 +49,17 @@ const (
 	pluralOther
 )
 
+// pluralRule is one language's plural rule, which both selects a count's category and
+// says how a three-form plural string is read.
+type pluralRule struct {
+	// category finds the CLDR plural category of a count.
+	category func(count int) pluralCategory
+
+	// hasFew marks a language whose rules have a "few" category, so a three-form string is
+	// read as one|few|other rather than zero|one|other.
+	hasFew bool
+}
+
 const (
 	// mod10Divisor is used to get the last digit of a number.
 	mod10Divisor = 10
@@ -81,7 +92,8 @@ const (
 	// arabicManyEnd is the upper limit for the Arabic plural many category.
 	arabicManyEnd = 99
 
-	// formCount3 is three plural forms: zero/one, few, and other.
+	// formCount3 is three plural forms. Languages whose rules have a "few" category read
+	// them as one|few|other, and every other language reads them as zero|one|other.
 	formCount3 = 3
 
 	// formCount4 is a plural form count for languages with four grammatical forms.
@@ -89,6 +101,40 @@ const (
 
 	// formCount6 is the full CLDR plural form count: zero, one, two, few, many, other.
 	formCount6 = 6
+)
+
+var (
+	// simplePluralRule is the one/other rule of English and of any language the table does
+	// not list.
+	simplePluralRule = pluralRule{category: getSimplePlural, hasFew: false}
+
+	// slavicPluralRule is the one/few/many rule shared by the East and South Slavic
+	// languages.
+	slavicPluralRule = pluralRule{category: getSlavicPlural, hasFew: true}
+
+	// invariantPluralRule is the rule of languages that do not inflect for number.
+	invariantPluralRule = pluralRule{category: getInvariantPlural, hasFew: false}
+
+	// pluralRules maps a base language to its plural rule. A language it does not list uses
+	// simplePluralRule.
+	pluralRules = map[string]pluralRule{
+		"fr": {category: getFrenchPlural, hasFew: false},
+		"ru": slavicPluralRule,
+		"uk": slavicPluralRule,
+		"be": slavicPluralRule,
+		"sr": slavicPluralRule,
+		"hr": slavicPluralRule,
+		"bs": slavicPluralRule,
+		"pl": {category: getPolishPlural, hasFew: true},
+		"ar": {category: getArabicPlural, hasFew: true},
+		"zh": invariantPluralRule,
+		"ja": invariantPluralRule,
+		"ko": invariantPluralRule,
+		"vi": invariantPluralRule,
+		"th": invariantPluralRule,
+		"id": invariantPluralRule,
+		"ms": invariantPluralRule,
+	}
 )
 
 // SplitPluralForms splits a template by pipe separator into plural forms.
@@ -189,12 +235,63 @@ func selectPluralFormIndex(count int, locale string, formCount int) int {
 	}
 
 	category := getPluralCategory(count, locale)
-	index := categoryToIndex(category, formCount)
+
+	var index int
+	if formCount == formCount3 && !localeHasFewCategory(locale) {
+		index = zeroOneOtherIndex(count, category)
+	} else {
+		index = categoryToIndex(category, formCount)
+	}
 
 	if index >= formCount {
 		return formCount - 1
 	}
 	return index
+}
+
+// zeroOneOtherIndex selects a form from a three-form zero|one|other string.
+//
+// This convention applies to languages whose plural rules have no "few" category, such as
+// English, German, French or Japanese. A count of exactly zero selects the first form,
+// the CLDR "one" category selects the second form, and every other count selects the
+// third form.
+//
+// Takes count (int) which is the number to select the plural form for.
+// Takes category (pluralCategory) which is the CLDR category of count.
+//
+// Returns int which is the index into the three plural forms.
+func zeroOneOtherIndex(count int, category pluralCategory) int {
+	if count == 0 {
+		return 0
+	}
+	if category == pluralOne {
+		return 1
+	}
+	return 2
+}
+
+// localeHasFewCategory reports whether the locale's plural rules have a "few" category,
+// which decides how a three-form plural string is read.
+//
+// Takes locale (string) which is the language code (e.g. "ru", "pl-PL").
+//
+// Returns bool which is true for the Slavic languages, Polish and Arabic, whose
+// three-form strings are read as one|few|other.
+func localeHasFewCategory(locale string) bool {
+	return pluralRuleFor(locale).hasFew
+}
+
+// BaseLanguage returns the language subtag of a locale code.
+//
+// Takes locale (string) which is the locale code (e.g. "en-GB").
+//
+// Returns string which is the part before the first hyphen (e.g. "en"), or the whole
+// locale when it has no hyphen.
+func BaseLanguage(locale string) string {
+	if lang, _, found := strings.Cut(locale, "-"); found {
+		return lang
+	}
+	return locale
 }
 
 // getPluralCategory finds the CLDR plural category for a number and locale.
@@ -204,33 +301,41 @@ func selectPluralFormIndex(count int, locale string, formCount int) int {
 //
 // Returns pluralCategory which is the correct plural form to use.
 func getPluralCategory(count int, locale string) pluralCategory {
-	baseLang := locale
-	if lang, _, found := strings.Cut(locale, "-"); found {
-		baseLang = lang
+	return pluralRuleFor(locale).category(count)
+}
+
+// pluralRuleFor finds the plural rule of a locale's base language.
+//
+// Takes locale (string) which is the language code (e.g. "en", "en-GB").
+//
+// Returns pluralRule which is the language's rule, or the one/other rule for a language
+// the table does not list.
+func pluralRuleFor(locale string) pluralRule {
+	if rule, found := pluralRules[BaseLanguage(locale)]; found {
+		return rule
 	}
+	return simplePluralRule
+}
 
-	switch baseLang {
-	case "fr":
-		if count == 0 || count == 1 {
-			return pluralOne
-		}
-		return pluralOther
-
-	case "ru", "uk", "be", "sr", "hr", "bs":
-		return getSlavicPlural(count)
-
-	case "pl":
-		return getPolishPlural(count)
-
-	case "ar":
-		return getArabicPlural(count)
-
-	case "zh", "ja", "ko", "vi", "th", "id", "ms":
-		return pluralOther
-
-	default:
-		return getSimplePlural(count)
+// getFrenchPlural returns the plural category for French, where zero and one are both
+// singular.
+//
+// Takes count (int) which is the number to check for plurality.
+//
+// Returns pluralCategory which is pluralOne for zero and one, or pluralOther otherwise.
+func getFrenchPlural(count int) pluralCategory {
+	if count == 0 || count == 1 {
+		return pluralOne
 	}
+	return pluralOther
+}
+
+// getInvariantPlural returns the plural category for languages without plural forms, such
+// as Chinese and Japanese.
+//
+// Returns pluralCategory which is always pluralOther.
+func getInvariantPlural(int) pluralCategory {
+	return pluralOther
 }
 
 // getSimplePlural returns the plural category for languages with simple one/other rules.
@@ -331,6 +436,10 @@ func getArabicPlural(count int) pluralCategory {
 
 // categoryToIndex maps a plural category to an array index based on the number of
 // available forms.
+//
+// Three forms are read here as one|few|other. selectPluralFormIndex uses this mapping for
+// three forms only when the locale has a "few" category, and reads three forms as
+// zero|one|other for every other locale.
 //
 // Takes category (pluralCategory) which is the CLDR plural category to map.
 // Takes formCount (int) which is the number of plural forms available.

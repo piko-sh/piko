@@ -25,7 +25,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"piko.sh/piko"
 
-	empty "testcase_12_edge_cases/pages/pages_empty_54bb9383"
+	empty "testcase_12_edge_cases/dist/pages/pages_empty_061d668f"
 )
 
 func TestEdgeCases_EmptyList(t *testing.T) {
@@ -160,7 +160,7 @@ func TestEdgeCases_ChainedAssertionsOnMissingElement(t *testing.T) {
 
 	view.QueryAST(".non-existent").
 		NotExists().
-		AssertCount(0)
+		Count(0)
 }
 
 func TestEdgeCases_Metadata(t *testing.T) {

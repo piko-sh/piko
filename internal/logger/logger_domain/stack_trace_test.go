@@ -22,6 +22,7 @@ package logger_domain_test
 
 import (
 	"bytes"
+	"context"
 	"log/slog"
 	"strings"
 	"testing"
@@ -120,7 +121,7 @@ func TestLogger_WithMockStackTraceProvider(t *testing.T) {
 		mockProvider,
 	)
 
-	logger.Error("test error")
+	logger.Error(context.Background(), "test error")
 
 	output := buffer.String()
 	assert.Contains(t, output, "/mock/test.go:100", "should use mock stack trace")
@@ -140,9 +141,7 @@ func TestLogger_StackTraceProvider_PropagatedToWithLogger(t *testing.T) {
 		mockProvider,
 	).With(logger_domain.String("key", "value"))
 
-	derivedWithHandler.(interface {
-		Error(string, ...logger_domain.Attr)
-	}).Error("test")
+	derivedWithHandler.Error(context.Background(), "test")
 
 	output := buffer.String()
 	assert.Contains(t, output, "/test.go:1", "derived logger should use same provider")
@@ -156,7 +155,7 @@ func TestLogger_ErrorLogging_UsesStackTrace(t *testing.T) {
 
 	logger := logger_domain.NewLogger(baseLogger, otel.Tracer("test"))
 
-	logger.Error("test error message", logger_domain.String("key", "value"))
+	logger.Error(context.Background(), "test error message", logger_domain.String("key", "value"))
 
 	output := buffer.String()
 	assert.Contains(t, output, "test error message", "should contain error message")
@@ -171,7 +170,7 @@ func TestLogger_InfoLogging_NoStackTrace(t *testing.T) {
 
 	logger := logger_domain.NewLogger(baseLogger, otel.Tracer("test"))
 
-	logger.Info("test info message")
+	logger.Info(context.Background(), "test info message")
 
 	output := buffer.String()
 	assert.Contains(t, output, "test info message", "should contain info message")
@@ -195,7 +194,7 @@ func TestLogger_PanicLogging_UsesStackTrace(t *testing.T) {
 		assert.Contains(t, output, "stack_trace", "panic should include stack trace")
 	}()
 
-	logger.Panic("test panic")
+	logger.Panic(context.Background(), "test panic")
 }
 
 func TestStackTrace_EmptyProvider(t *testing.T) {
@@ -212,7 +211,7 @@ func TestStackTrace_EmptyProvider(t *testing.T) {
 		emptyProvider,
 	)
 
-	logger.Error("error with empty stack")
+	logger.Error(context.Background(), "error with empty stack")
 
 	output := buffer.String()
 	assert.Contains(t, output, "error with empty stack", "should still log the message")

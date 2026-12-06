@@ -63,8 +63,8 @@ func (m *AuthMiddleware) Handler(next http.Handler) http.Handler {
 
 		auth, err := m.provider.Authenticate(request.Context(), request)
 		if err != nil {
-			_, l := logger_domain.From(request.Context(), log)
-			l.Warn("Auth provider returned error",
+			ctx, l := logger_domain.From(request.Context(), log)
+			l.Warn(ctx, "Auth provider returned error",
 				logger_domain.Error(err),
 			)
 			next.ServeHTTP(writer, request)

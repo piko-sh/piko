@@ -19,7 +19,6 @@
 package builder_lite_test
 
 import (
-	"context"
 	"flag"
 	"os"
 	"path/filepath"
@@ -91,6 +90,7 @@ func TestLiteBuilder_Integration(t *testing.T) {
 }
 
 func runLiteBuilderTestCase(t *testing.T, tc testCase) {
+	t.Helper()
 
 	specPath := filepath.Join(tc.Path, "testspec.json")
 	specBytes, err := os.ReadFile(specPath)
@@ -113,7 +113,7 @@ func runLiteBuilderTestCase(t *testing.T, tc testCase) {
 	builder, err := inspector_domain.NewLiteBuilder(testStdlibData, config)
 	require.NoError(t, err, "Failed to create LiteBuilder")
 
-	err = builder.Build(context.Background(), sourceContents)
+	build, err := builder.Build(t.Context(), sourceContents)
 
 	if spec.ShouldError {
 		require.Error(t, err, "Expected builder.Build() to fail")
@@ -124,8 +124,7 @@ func runLiteBuilderTestCase(t *testing.T, tc testCase) {
 	}
 	require.NoError(t, err, "builder.Build() failed unexpectedly")
 
-	typeData, err := builder.GetTypeData()
-	require.NoError(t, err, "Failed to get TypeData")
+	typeData := build.TypeData()
 
 	goldenDir := filepath.Join(tc.Path, "golden")
 	require.NoError(t, os.MkdirAll(goldenDir, 0755))
@@ -166,6 +165,7 @@ func filterTypeData(data *inspector_dto.TypeData, prefix string) *inspector_dto.
 }
 
 func checkGoldenFile(t *testing.T, testName, goldenPath, actualContent string) {
+	t.Helper()
 	if !strings.HasSuffix(actualContent, "\n") {
 		actualContent += "\n"
 	}
@@ -185,6 +185,7 @@ func checkGoldenFile(t *testing.T, testName, goldenPath, actualContent string) {
 }
 
 func getAllGoSource(t *testing.T, srcDir string) map[string][]byte {
+	t.Helper()
 	sources := make(map[string][]byte)
 	absSrcDir, err := filepath.Abs(srcDir)
 	require.NoError(t, err)
@@ -248,6 +249,7 @@ func sanitisePath(path, prefix string) string {
 }
 
 func assertOnJSON(t *testing.T, jsonData any, assertion JSONAssertion) {
+	t.Helper()
 	segments := strings.Split(assertion.Select, ".")
 	var current = jsonData
 

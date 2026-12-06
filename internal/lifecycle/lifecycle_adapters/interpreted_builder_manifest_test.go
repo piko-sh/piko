@@ -20,6 +20,8 @@ package lifecycle_adapters
 
 import (
 	"maps"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -28,14 +30,15 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
-	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/config"
+	"piko.sh/piko/internal/generator/generator_domain"
 )
 
 const (
 	manifestTestCardJS = "pk-js/partials/card.js"
 )
 
-func newManifestTestArtefact(projectRoot, moduleName, relativePath, componentType, content string) *generator_dto.GeneratedArtefact {
+func newManifestTestArtefact(projectRoot, moduleName, relativePath, componentType, content string) *generator_domain.EmittedComponent {
 	artefact := newTestArtefact(projectRoot, moduleName, relativePath, content)
 	artefact.Component.IsPublic = true
 	artefact.Component.IsPage = componentType == "page"
@@ -49,7 +52,7 @@ func newManifestTestArtefact(projectRoot, moduleName, relativePath, componentTyp
 	return artefact
 }
 
-func newPartialProjectResult(rebuilt []*generator_dto.GeneratedArtefact, all ...*generator_dto.GeneratedArtefact) *annotator_dto.ProjectAnnotationResult {
+func newPartialProjectResult(rebuilt []*generator_domain.EmittedComponent, all ...*generator_domain.EmittedComponent) *annotator_dto.ProjectAnnotationResult {
 	result := newProjectResult(all...)
 	seedArtefacts(result, rebuilt)
 	result.ComponentResults = make(map[string]*annotator_dto.AnnotationResult, len(rebuilt))
@@ -59,7 +62,7 @@ func newPartialProjectResult(rebuilt []*generator_dto.GeneratedArtefact, all ...
 	return result
 }
 
-func newFullProjectResult(artefacts ...*generator_dto.GeneratedArtefact) *annotator_dto.ProjectAnnotationResult {
+func newFullProjectResult(artefacts ...*generator_domain.EmittedComponent) *annotator_dto.ProjectAnnotationResult {
 	return newPartialProjectResult(artefacts, artefacts...)
 }
 
@@ -75,13 +78,13 @@ func TestMarkDirtyMergesAPartialResultIntoTheManifest(t *testing.T) {
 	orchestrator, projectRoot := newTestOrchestrator(t, moduleName, &fakePool{interpreter: &fakeInterpreter{compile: registeringCompile}}, nil)
 	home := newManifestTestArtefact(projectRoot, moduleName, "pages/home.pk", "page", "package home\n")
 	about := newManifestTestArtefact(projectRoot, moduleName, "pages/about.pk", "page", "package about\n")
-	_, err := orchestrator.BuildRunner(t.Context(), newFullProjectResult(home, about))
+	_, err := orchestrator.BuildRunner(t.Context(), newFullProjectResult(home, about), anyBuild)
 	require.NoError(t, err)
 	require.Equal(t, []string{"pages/about.pk", "pages/home.pk"}, cachedPageKeys(orchestrator))
 
 	editedAbout := newManifestTestArtefact(projectRoot, moduleName, "pages/about.pk", "page", "package about // edited\n")
 	require.NoError(t, orchestrator.MarkDirty(t.Context(), newPartialProjectResult(
-		[]*generator_dto.GeneratedArtefact{editedAbout}, home, editedAbout)))
+		[]*generator_domain.EmittedComponent{editedAbout}, home, editedAbout), anyBuild))
 
 	assert.Equal(t, []string{"pages/about.pk", "pages/home.pk"}, cachedPageKeys(orchestrator),
 		"a result that rebuilt only some components must not drop the others' routes")
@@ -94,10 +97,10 @@ func TestMarkDirtyReplacesTheManifestForAFullResult(t *testing.T) {
 	orchestrator, projectRoot := newTestOrchestrator(t, moduleName, &fakePool{interpreter: &fakeInterpreter{compile: registeringCompile}}, nil)
 	home := newManifestTestArtefact(projectRoot, moduleName, "pages/home.pk", "page", "package home\n")
 	about := newManifestTestArtefact(projectRoot, moduleName, "pages/about.pk", "page", "package about\n")
-	_, err := orchestrator.BuildRunner(t.Context(), newFullProjectResult(home, about))
+	_, err := orchestrator.BuildRunner(t.Context(), newFullProjectResult(home, about), anyBuild)
 	require.NoError(t, err)
 
-	require.NoError(t, orchestrator.MarkDirty(t.Context(), newFullProjectResult(home)))
+	require.NoError(t, orchestrator.MarkDirty(t.Context(), newFullProjectResult(home), anyBuild))
 
 	assert.Equal(t, []string{"pages/home.pk"}, cachedPageKeys(orchestrator),
 		"a result covering its whole virtual module is authoritative")
@@ -109,14 +112,14 @@ func TestMarkDirtyRebuildsTheReverseDependencyMap(t *testing.T) {
 	orchestrator, projectRoot := newTestOrchestrator(t, moduleName, &fakePool{interpreter: &fakeInterpreter{compile: registeringCompile}}, nil)
 	card := newManifestTestArtefact(projectRoot, moduleName, "partials/card.pk", "partial", "package card\n")
 	home := newManifestTestArtefact(projectRoot, moduleName, "pages/home.pk", "page", "package home\n")
-	_, err := orchestrator.BuildRunner(t.Context(), newFullProjectResult(card, home))
+	_, err := orchestrator.BuildRunner(t.Context(), newFullProjectResult(card, home), anyBuild)
 	require.NoError(t, err)
 	require.Empty(t, orchestrator.GetAffectedComponents("partials/card.pk"))
 
 	homeImportingCard := withPikoImports(newManifestTestArtefact(projectRoot, moduleName, "pages/home.pk", "page", "package home // imports card\n"),
 		moduleName+"/partials/card.pk")
 	require.NoError(t, orchestrator.MarkDirty(t.Context(), newPartialProjectResult(
-		[]*generator_dto.GeneratedArtefact{homeImportingCard}, card, homeImportingCard)))
+		[]*generator_domain.EmittedComponent{homeImportingCard}, card, homeImportingCard), anyBuild))
 
 	assert.Equal(t, []string{"pages/home.pk"}, orchestrator.GetAffectedComponents("partials/card.pk"),
 		"an import added by the edit must be followed by later targeted rebuilds")
@@ -127,16 +130,16 @@ func TestMarkComponentsDirtyKeepsPartialScriptsOfARebuiltPage(t *testing.T) {
 	const moduleName = "mark_components_dirty_partial_js"
 	orchestrator, projectRoot := newTestOrchestrator(t, moduleName, &fakePool{interpreter: &fakeInterpreter{compile: registeringCompile}}, nil)
 	card := newManifestTestArtefact(projectRoot, moduleName, "partials/card.pk", "partial", "package card\n")
-	newHome := func(content string) *generator_dto.GeneratedArtefact {
+	newHome := func(content string) *generator_domain.EmittedComponent {
 		return withPikoImports(newManifestTestArtefact(projectRoot, moduleName, "pages/home.pk", "page", content), moduleName+"/partials/card.pk")
 	}
-	_, err := orchestrator.BuildRunner(t.Context(), newFullProjectResult(card, newHome("package home\n")))
+	_, err := orchestrator.BuildRunner(t.Context(), newFullProjectResult(card, newHome("package home\n")), anyBuild)
 	require.NoError(t, err)
 	require.Equal(t, []string{manifestTestCardJS}, orchestrator.cachedManifest.Pages["pages/home.pk"].JSArtefactIDs)
 
 	editedHome := newHome("package home // style edit\n")
 	require.NoError(t, orchestrator.MarkComponentsDirty(t.Context(), newPartialProjectResult(
-		[]*generator_dto.GeneratedArtefact{editedHome}, card, editedHome)))
+		[]*generator_domain.EmittedComponent{editedHome}, card, editedHome), anyBuild))
 
 	orchestrator.stateLock.RLock()
 	defer orchestrator.stateLock.RUnlock()
@@ -153,7 +156,7 @@ func TestRemoveComponentDropsItsManifestEntries(t *testing.T) {
 	card := newManifestTestArtefact(projectRoot, moduleName, "partials/card.pk", "partial", "package card\n")
 	home := newManifestTestArtefact(projectRoot, moduleName, "pages/home.pk", "page", "package home\n")
 	old := newManifestTestArtefact(projectRoot, moduleName, "pages/old.pk", "page", "package old\n")
-	_, err := orchestrator.BuildRunner(t.Context(), newFullProjectResult(card, home, old))
+	_, err := orchestrator.BuildRunner(t.Context(), newFullProjectResult(card, home, old), anyBuild)
 	require.NoError(t, err)
 
 	orchestrator.RemoveComponent(t.Context(), "pages/old.pk")
@@ -162,4 +165,59 @@ func TestRemoveComponentDropsItsManifestEntries(t *testing.T) {
 	assert.Equal(t, []string{"pages/home.pk"}, cachedPageKeys(orchestrator),
 		"merging partial builds never drops entries, so removal must")
 	assert.NotContains(t, orchestrator.cachedManifest.Partials, "partials/card.pk")
+}
+
+func newWebsiteConfigOrchestrator(t *testing.T, moduleName string, websiteConfig config.WebsiteConfig) (*InterpretedBuildOrchestrator, string) {
+	t.Helper()
+	projectRoot := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(projectRoot, "config.json"),
+		[]byte(`{"i18n":{"defaultLocale":"en","strategy":"prefix","locales":["en","de"]}}`), 0o600))
+	return NewInterpretedBuildOrchestrator(&InterpretedBuildOrchestratorDependencies{
+		InterpreterPool: &fakePool{interpreter: &fakeInterpreter{compile: registeringCompile}},
+		ModuleName:      moduleName,
+		ProjectRoot:     projectRoot,
+		Emission:        seededEmission{},
+		PathsConfig:     generator_domain.GeneratorPathsConfig{PagesSourceDir: "pages"},
+		WebsiteConfig:   websiteConfig,
+	}), projectRoot
+}
+
+func TestInterpretedManifestRoutesFollowTheWebsiteConfigValue(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		websiteConfig config.WebsiteConfig
+		wantPatterns  map[string]string
+		name          string
+		moduleName    string
+	}{
+		{
+			name:          "the resolved value gives prefixed routes",
+			moduleName:    "dev_i_website_config_value",
+			websiteConfig: config.WebsiteConfig{I18n: config.I18nConfig{DefaultLocale: "en", Strategy: "prefix", Locales: []string{"en", "fr"}}},
+			wantPatterns:  map[string]string{"en": "/en/home", "fr": "/fr/home"},
+		},
+		{
+			name:          "config.json is never read beside the value",
+			moduleName:    "dev_i_website_config_no_file",
+			websiteConfig: config.WebsiteConfig{},
+			wantPatterns:  map[string]string{"en": "/home"},
+		},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			orchestrator, projectRoot := newWebsiteConfigOrchestrator(t, tc.moduleName, tc.websiteConfig)
+			home := newManifestTestArtefact(projectRoot, tc.moduleName, "pages/home.pk", "page", "package home\n")
+			home.Component.Source.Script.HasSupportedLocales = true
+
+			_, err := orchestrator.BuildRunner(t.Context(), newFullProjectResult(home), anyBuild)
+			require.NoError(t, err)
+
+			orchestrator.stateLock.RLock()
+			defer orchestrator.stateLock.RUnlock()
+			assert.Equal(t, tc.wantPatterns, orchestrator.cachedManifest.Pages["pages/home.pk"].RoutePatterns)
+		})
+	}
 }

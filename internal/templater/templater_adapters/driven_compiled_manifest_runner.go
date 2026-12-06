@@ -95,7 +95,7 @@ func (r *CompiledManifestRunner) RunPartial(
 ) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, string, error) {
 	ctx, l := logger_domain.From(ctx, log)
 
-	l.Trace("Delegating partial run to page run logic",
+	l.Trace(ctx, "Delegating partial run to page run logic",
 		logger_domain.String(logFieldPath, pageDef.OriginalPath))
 	return r.RunPage(ctx, pageDef, request)
 }
@@ -127,7 +127,7 @@ func (r *CompiledManifestRunner) RunPartialWithProps(
 
 	pageEntry, err := r.GetPageEntry(ctx, pageDef.OriginalPath)
 	if err != nil {
-		l.Error("Failed to get page entry from manifest store",
+		l.Error(ctx, "Failed to get page entry from manifest store",
 			logger_domain.Error(err),
 			logger_domain.String(logFieldPath, pageDef.OriginalPath))
 		CompiledManifestRunnerRunPageErrorCount.Add(ctx, 1)
@@ -136,7 +136,7 @@ func (r *CompiledManifestRunner) RunPartialWithProps(
 
 	reqData, err := templater_domain.ParseRequestData(request, r.defaultLocale)
 	if err != nil {
-		l.Error("Failed to parse incoming request data",
+		l.Error(ctx, "Failed to parse incoming request data",
 			logger_domain.Error(err),
 			logger_domain.String("path", pageDef.NormalisedPath))
 		CompiledManifestRunnerRunPageErrorCount.Add(ctx, 1)
@@ -179,7 +179,7 @@ func (r *CompiledManifestRunner) GetPageEntry(ctx context.Context, manifestKey s
 	pageEntry, found := r.store.GetPageEntry(manifestKey)
 	if !found {
 		err := fmt.Errorf("component with key '%s' not found in manifest", manifestKey)
-		l.Warn("Component not found in manifest store",
+		l.Warn(ctx, "Component not found in manifest store",
 			logger_domain.Error(err),
 			logger_domain.String("key", manifestKey))
 		CompiledManifestRunnerGetPageEntryErrorCount.Add(ctx, 1)
@@ -223,7 +223,7 @@ func (r *CompiledManifestRunner) runPageWithRedirectLoop(
 	}
 	defer reqData.Release()
 
-	l.Trace("Executing compiled BuildAST function for page",
+	l.Trace(ctx, "Executing compiled BuildAST function for page",
 		logger_domain.String(logFieldPath, pageDef.OriginalPath))
 	astRoot, internalMetadata := pageEntry.GetASTRoot(reqData)
 	internalMetadata.JSScriptMetas = pageEntry.GetJSScriptMetas()
@@ -254,7 +254,7 @@ func (*CompiledManifestRunner) handleRedirectLoopError(
 	ctx, l := logger_domain.From(ctx, log)
 
 	err := fmt.Errorf("maximum server redirect hops (%d) exceeded for %s", maxServerRedirectHops, originalPath)
-	l.Error("Server redirect loop detected",
+	l.Error(ctx, "Server redirect loop detected",
 		logger_domain.Error(err),
 		logger_domain.String("path", originalPath))
 	CompiledManifestRunnerRunPageErrorCount.Add(ctx, 1)
@@ -278,7 +278,7 @@ func (r *CompiledManifestRunner) preparePageExecution(
 
 	pageEntry, err := r.GetPageEntry(ctx, pageDef.OriginalPath)
 	if err != nil {
-		l.Error("Failed to get page entry from manifest store",
+		l.Error(ctx, "Failed to get page entry from manifest store",
 			logger_domain.Error(err),
 			logger_domain.String(logFieldPath, pageDef.OriginalPath))
 		CompiledManifestRunnerRunPageErrorCount.Add(ctx, 1)
@@ -287,7 +287,7 @@ func (r *CompiledManifestRunner) preparePageExecution(
 
 	reqData, err := templater_domain.ParseRequestData(request, r.defaultLocale)
 	if err != nil {
-		l.Error("Failed to parse incoming request data",
+		l.Error(ctx, "Failed to parse incoming request data",
 			logger_domain.Error(err),
 			logger_domain.String("path", pageDef.NormalisedPath))
 		CompiledManifestRunnerRunPageErrorCount.Add(ctx, 1)
@@ -320,20 +320,7 @@ func (r *CompiledManifestRunner) handleServerRedirect(
 	request *http.Request,
 	hopCount int,
 ) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, string, error) {
-	ctx, l := logger_domain.From(ctx, log)
-
-	l.Trace("ServerRedirect detected, fetching alternate page",
-		logger_domain.String("targetURL", redirectURL),
-		logger_domain.Int("currentHop", hopCount))
-
-	redirectPath := normaliseServerRedirectPath(redirectURL)
-	newPageDef := templater_dto.PageDefinition{
-		OriginalPath:   redirectPath,
-		NormalisedPath: redirectURL,
-		TemplateHTML:   "",
-	}
-
-	return r.runPageWithRedirectLoop(ctx, newPageDef, request, hopCount+1)
+	return r.runPageWithRedirectLoop(ctx, serverRedirectPage(ctx, redirectURL, hopCount), request, hopCount+1)
 }
 
 // NewCompiledManifestRunner creates a new production runner. Its sole dependency is the
@@ -353,6 +340,26 @@ func NewCompiledManifestRunner(store templater_domain.ManifestStoreView, i18nSer
 		store:         store,
 		i18nService:   i18nService,
 		defaultLocale: defaultLocale,
+	}
+}
+
+// serverRedirectPage traces a server-side redirect and returns the definition of the page
+// it fetches.
+//
+// Takes redirectURL (string) which is the target URL to redirect to.
+// Takes hopCount (int) which is the current redirect depth.
+//
+// Returns templater_dto.PageDefinition which identifies the target page.
+func serverRedirectPage(ctx context.Context, redirectURL string, hopCount int) templater_dto.PageDefinition {
+	ctx, l := logger_domain.From(ctx, log)
+	l.Trace(ctx, "ServerRedirect detected, fetching alternate page",
+		logger_domain.String("targetURL", redirectURL),
+		logger_domain.Int("currentHop", hopCount))
+
+	return templater_dto.PageDefinition{
+		OriginalPath:   normaliseServerRedirectPath(redirectURL),
+		NormalisedPath: redirectURL,
+		TemplateHTML:   "",
 	}
 }
 

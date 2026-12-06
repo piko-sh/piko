@@ -20,12 +20,11 @@ package driven_code_emitter_go_literal
 
 import (
 	"context"
-	"slices"
 
 	goast "go/ast"
 
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/generator/generator_domain"
+	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 )
 
 // nodeEmissionParams groups parameters for creating a nodeEmissionContext. Field ordering
@@ -37,7 +36,8 @@ type nodeEmissionParams struct {
 	// ParentSliceExpression is the slice expression to which emitted nodes are appended.
 	ParentSliceExpression goast.Expr
 
-	// PartialScopeID is the HashedName of the current partial for CSS scoping.
+	// PartialScopeID is the CSS scope chain the node's parent hands its children. The node's
+	// attribute plan derives the node's own scope from it.
 	PartialScopeID string
 
 	// MainComponentScope is the hashed name of the main component being built.
@@ -48,9 +48,6 @@ type nodeEmissionParams struct {
 
 	// Index is the position of this node among its siblings.
 	Index int
-
-	// IsRootNode indicates whether this node is at the top level of the template.
-	IsRootNode bool
 }
 
 // nodeEmissionContext holds the data needed to emit a single template node.
@@ -61,9 +58,9 @@ type nodeEmissionContext struct {
 	// node is the template node being emitted.
 	node *ast_domain.TemplateNode
 
-	// partialScopeID holds the HashedName of the current partial for CSS scoping. Element
-	// nodes in a partial use this as their `partial` attribute value; empty string for pages
-	// (no scoping).
+	// partialScopeID holds the CSS scope chain the node's parent hands its children. The
+	// node's attribute plan derives the node's own scope, and its `partial` attribute, from
+	// it exactly once.
 	partialScopeID string
 
 	// mainComponentScope is the HashedName of the main component being generated. Used to
@@ -81,9 +78,6 @@ type nodeEmissionContext struct {
 
 	// index is the position of the current node within its siblings.
 	index int
-
-	// isRootNode indicates whether this node is at the top level of the template.
-	isRootNode bool
 }
 
 // emitNode is the main recursive function that chooses which emitter to use.
@@ -110,124 +104,14 @@ func (b *astBuilder) emitNodeWithContext(ctx context.Context, emitCtx *nodeEmiss
 		return b.emitContentTag(ctx, emitCtx.node, emitCtx.parentSliceExpr)
 	}
 
-	nodeForEmission := b.prepareNodeForEmission(emitCtx)
-	if diagnostic := b.validateNodeForEmission(emitCtx.node, nodeForEmission); diagnostic != nil {
-		return nil, 1, []*ast_domain.Diagnostic{diagnostic}
-	}
-
-	return b.dispatchNodeEmission(ctx, emitCtx, nodeForEmission)
-}
-
-// prepareNodeForEmission prepares a node for emission by adding partial metadata if
-// needed. Uses the context to avoid a flag parameter.
-//
-// Takes emitCtx (*nodeEmissionContext) which provides the emission context.
-//
-// Returns *ast_domain.TemplateNode which is the prepared node, either the original or
-// with partial metadata added.
-func (b *astBuilder) prepareNodeForEmission(emitCtx *nodeEmissionContext) *ast_domain.TemplateNode {
-	if !b.shouldAddPartialMetadata(emitCtx) {
-		return emitCtx.node
-	}
-
-	return b.addPartialMetadataToNode(emitCtx.node)
-}
-
-// shouldAddPartialMetadata determines if partial metadata should be added to a node.
-//
-// Uses context instead of a separate isRootNode flag. Always returns true for root
-// element nodes in non-page partials, even if the node has PartialInfo from a nested
-// partial. In that case, both partial IDs are accumulated.
-//
-// Takes emitCtx (*nodeEmissionContext) which provides the emission context including root
-// node status.
-//
-// Returns bool which indicates whether partial metadata should be added.
-func (b *astBuilder) shouldAddPartialMetadata(emitCtx *nodeEmissionContext) bool {
-	return !b.emitter.config.IsPage && emitCtx.isRootNode && emitCtx.node.NodeType == ast_domain.NodeElement
-}
-
-// addPartialMetadataToNode clones a node and adds partial metadata attributes.
-//
-// When the node has nested PartialInfo (i.e., it is a partial's root that is itself
-// another partial), the attributes accumulate values in space-separated format: "outer
-// inner". This enables CSS selectors using [partial~=name] to match any partial in the
-// chain.
-//
-// Takes node (*ast_domain.TemplateNode) which is the template node to clone and augment
-// with partial metadata.
-//
-// Returns *ast_domain.TemplateNode which is a deep clone of the input node with partial,
-// partial_name, and optionally partial_src attributes added.
-func (b *astBuilder) addPartialMetadataToNode(node *ast_domain.TemplateNode) *ast_domain.TemplateNode {
-	nodeForEmission := node.DeepClone()
-
-	mainComponent, err := generator_domain.GetMainComponent(b.emitter.AnnotationResult)
-	if err != nil {
-		return nodeForEmission
-	}
-
-	partialValue := mainComponent.HashedName
-	partialNameValue := mainComponent.PartialName
-	partialSrcValue := mainComponent.PartialSrc
-
-	if node.GoAnnotations != nil && node.GoAnnotations.PartialInfo != nil {
-		nestedPackage := node.GoAnnotations.PartialInfo.PartialPackageName
-		if nestedVC, ok := b.emitter.AnnotationResult.VirtualModule.ComponentsByHash[nestedPackage]; ok {
-			partialValue += " " + nestedVC.HashedName
-			partialNameValue += " " + nestedVC.PartialName
-			if nestedVC.IsPublic {
-				partialSrcValue += " " + nestedVC.PartialSrc
-			}
-		}
-	}
-
-	nodeForEmission.Attributes = append(nodeForEmission.Attributes,
-		newSyntheticAttribute("partial", partialValue),
-		newSyntheticAttribute("partial_name", partialNameValue),
-	)
-
-	if mainComponent.IsPublic {
-		nodeForEmission.Attributes = append(nodeForEmission.Attributes, newSyntheticAttribute("partial_src", partialSrcValue))
-	}
-
-	return nodeForEmission
-}
-
-// validateNodeForEmission checks whether a node can be emitted after preparation.
-//
-// Takes originalNode (*ast_domain.TemplateNode) which is the node before preparation.
-// Takes preparedNode (*ast_domain.TemplateNode) which is the node after preparation.
-//
-// Returns *ast_domain.Diagnostic which describes any error found, or nil if the node is
-// valid.
-func (b *astBuilder) validateNodeForEmission(
-	originalNode *ast_domain.TemplateNode,
-	preparedNode *ast_domain.TemplateNode,
-) *ast_domain.Diagnostic {
-	if preparedNode == originalNode {
-		return nil
-	}
-
-	_, err := generator_domain.GetMainComponent(b.emitter.AnnotationResult)
-	if err != nil {
-		return ast_domain.NewDiagnostic(
-			ast_domain.Error,
-			"Internal Emitter Error: "+err.Error(),
-			originalNode.TagName,
-			originalNode.Location,
-			"",
-		)
-	}
-
-	return nil
+	return b.dispatchNodeEmission(ctx, emitCtx)
 }
 
 // dispatchNodeEmission sends a template node to the right emitter based on its type and
 // directives.
 //
-// Takes emitCtx (*nodeEmissionContext) which holds the current emission state.
-// Takes nodeForEmission (*ast_domain.TemplateNode) which is the node to emit.
+// Takes emitCtx (*nodeEmissionContext) which holds the current emission state and the
+// node to emit.
 //
 // Returns []goast.Stmt which contains the generated Go statements.
 // Returns int which shows how many sibling nodes were used.
@@ -235,64 +119,45 @@ func (b *astBuilder) validateNodeForEmission(
 func (b *astBuilder) dispatchNodeEmission(
 	ctx context.Context,
 	emitCtx *nodeEmissionContext,
-	nodeForEmission *ast_domain.TemplateNode,
 ) ([]goast.Stmt, int, []*ast_domain.Diagnostic) {
-	if nodeForEmission.DirFor != nil {
+	if emitCtx.node.GetDirective(ast_domain.DirectiveFor) != nil {
 		if emitCtx.loopIterInfo != nil {
 			statements, diagnostics := b.forEmitter.emitWithExtractedIterable(
-				ctx, nodeForEmission, emitCtx.parentSliceExpr,
+				ctx, emitCtx.node, emitCtx.parentSliceExpr,
 				emitCtx.loopIterInfo, emitCtx.partialScopeID, emitCtx.mainComponentScope,
 			)
 			return statements, 1, diagnostics
 		}
-		statements, diagnostics := b.forEmitter.emit(ctx, nodeForEmission, emitCtx.parentSliceExpr, emitCtx.partialScopeID, emitCtx.mainComponentScope)
+		statements, diagnostics := b.forEmitter.emit(ctx, emitCtx.node, emitCtx.parentSliceExpr, emitCtx.partialScopeID, emitCtx.mainComponentScope)
 		return statements, 1, diagnostics
 	}
 
-	if nodeForEmission.DirIf != nil {
-		return b.ifEmitter.emitChain(ctx, nodeForEmission, emitCtx.siblings, emitCtx.index, emitCtx.parentSliceExpr, emitCtx.partialScopeID, emitCtx.mainComponentScope)
+	if emitCtx.node.GetDirective(ast_domain.DirectiveIf) != nil {
+		return b.ifEmitter.emitChain(ctx, emitCtx.node, emitCtx.siblings, emitCtx.index, emitCtx.parentSliceExpr, emitCtx.partialScopeID, emitCtx.mainComponentScope)
 	}
 
-	if b.isElseClauseNode(emitCtx.node, nodeForEmission) {
+	if isElseClauseNode(emitCtx.node) {
 		return nil, 1, nil
 	}
 
-	if b.canEmitAsStatic(nodeForEmission) {
-		return b.emitStaticNode(ctx, nodeForEmission, emitCtx.parentSliceExpr, emitCtx.partialScopeID)
+	if emitCtx.node.IsHoisted {
+		return b.emitStaticNode(ctx, emitCtx.node, emitCtx.parentSliceExpr, emitCtx.partialScopeID)
 	}
 
-	if nodeForEmission.NodeType == ast_domain.NodeFragment {
-		return b.emitFragment(ctx, emitCtx, nodeForEmission)
+	if emitCtx.node.NodeType == ast_domain.NodeFragment {
+		return b.emitFragment(ctx, emitCtx, emitCtx.node)
 	}
 
-	return b.emitDynamicNode(ctx, nodeForEmission, emitCtx.parentSliceExpr, emitCtx.partialScopeID)
+	return b.emitDynamicNode(ctx, emitCtx.node, emitCtx.parentSliceExpr, emitCtx.partialScopeID)
 }
 
 // isElseClauseNode checks if a node is an else or else-if clause.
 //
-// Takes original (*ast_domain.TemplateNode) which is the original node to check.
-// Takes prepared (*ast_domain.TemplateNode) which is the prepared node to check.
-//
-// Returns bool which is true if either node has an else or else-if directive.
-func (*astBuilder) isElseClauseNode(original, prepared *ast_domain.TemplateNode) bool {
-	return original.DirElseIf != nil || original.DirElse != nil ||
-		prepared.DirElseIf != nil || prepared.DirElse != nil
-}
-
-// canEmitAsStatic determines if a node can be emitted as a static node. Nodes with srcset
-// data must go through dynamic emission to generate srcset attributes.
-//
 // Takes node (*ast_domain.TemplateNode) which is the node to check.
 //
-// Returns bool which is true if the node can be emitted statically.
-func (b *astBuilder) canEmitAsStatic(node *ast_domain.TemplateNode) bool {
-	return b.emitter.config.EnableStaticHoisting &&
-		node.GoAnnotations != nil &&
-		node.GoAnnotations.IsStatic &&
-		!b.nodeContainsForLoops(node) &&
-		!b.nodeContainsPikoContent(node) &&
-		!b.nodeContainsRichText(node) &&
-		len(node.GoAnnotations.Srcset) == 0
+// Returns bool which is true if the node has an else or else-if directive.
+func isElseClauseNode(node *ast_domain.TemplateNode) bool {
+	return node.GetDirective(ast_domain.DirectiveElseIf) != nil || node.GetDirective(ast_domain.DirectiveElse) != nil
 }
 
 // emitStaticNode outputs a template node as a static node.
@@ -330,26 +195,15 @@ func (b *astBuilder) emitFragment(
 	emitCtx *nodeEmissionContext,
 	nodeForEmission *ast_domain.TemplateNode,
 ) ([]goast.Stmt, int, []*ast_domain.Diagnostic) {
-	if b.fragmentHasDynamicFeatures(nodeForEmission) {
+	if optimisation.FragmentNeedsOwnNode(nodeForEmission) {
 		return b.emitDynamicNode(ctx, nodeForEmission, emitCtx.parentSliceExpr, emitCtx.partialScopeID)
 	}
 
 	return b.emitFragmentChildren(ctx, emitCtx, nodeForEmission)
 }
 
-// fragmentHasDynamicFeatures checks if a fragment has dynamic features requiring special
-// handling.
-//
-// Takes node (*ast_domain.TemplateNode) which is the template node to check.
-//
-// Returns bool which is true if the node has partial info annotations or dynamic
-// attributes.
-func (*astBuilder) fragmentHasDynamicFeatures(node *ast_domain.TemplateNode) bool {
-	return (node.GoAnnotations != nil && node.GoAnnotations.PartialInfo != nil) ||
-		len(node.DynamicAttributes) > 0
-}
-
-// emitFragmentChildren emits all children of a fragment node.
+// emitFragmentChildren emits all children of a fragment node, handing them the scope the
+// fragment would hand its children if it had a node of its own.
 //
 // Takes emitCtx (*nodeEmissionContext) which provides the emission context.
 // Takes nodeForEmission (*ast_domain.TemplateNode) which is the fragment node whose
@@ -365,6 +219,8 @@ func (b *astBuilder) emitFragmentChildren(
 ) ([]goast.Stmt, int, []*ast_domain.Diagnostic) {
 	var allStmts []goast.Stmt
 	var allDiags []*ast_domain.Diagnostic
+	planner := b.emitter.planner()
+	childScopeID := planner.ChildContextScopeID(nodeForEmission, planner.EffectiveScopeID(nodeForEmission, emitCtx.partialScopeID))
 
 	i := 0
 	for i < len(nodeForEmission.Children) {
@@ -374,8 +230,7 @@ func (b *astBuilder) emitFragmentChildren(
 			ParentSliceExpression: emitCtx.parentSliceExpr,
 			Index:                 i,
 			Siblings:              nodeForEmission.Children,
-			IsRootNode:            emitCtx.isRootNode,
-			PartialScopeID:        emitCtx.partialScopeID,
+			PartialScopeID:        childScopeID,
 			MainComponentScope:    emitCtx.mainComponentScope,
 		})
 		childStmts, consumed, childDiags := b.emitNode(ctx, childCtx)
@@ -408,65 +263,6 @@ func (b *astBuilder) emitDynamicNode(
 	return nodeStmts, 1, nodeDiags
 }
 
-// nodeContainsForLoops checks if a node or any of its descendants contain a p-for
-// directive. This prevents treating nodes with internal loops as static, which would
-// cause issues with dynamic key expressions.
-//
-// Takes node (*ast_domain.TemplateNode) which is the root node to check.
-//
-// Returns bool which is true if a p-for directive is found in the subtree.
-func (b *astBuilder) nodeContainsForLoops(node *ast_domain.TemplateNode) bool {
-	if node == nil {
-		return false
-	}
-
-	if node.DirFor != nil {
-		return true
-	}
-
-	return slices.ContainsFunc(node.Children, b.nodeContainsForLoops)
-}
-
-// nodeContainsPikoContent checks if a node or any of its descendants contain a
-// <piko:content /> tag.
-//
-// This prevents treating nodes with piko:content children as static, since piko:content
-// requires runtime fetching of contentAST from CollectionData.
-//
-// Takes node (*ast_domain.TemplateNode) which is the root node to check.
-//
-// Returns bool which is true if a piko:content tag is found.
-func (b *astBuilder) nodeContainsPikoContent(node *ast_domain.TemplateNode) bool {
-	if node == nil {
-		return false
-	}
-
-	if node.TagName == "piko:content" {
-		return true
-	}
-
-	return slices.ContainsFunc(node.Children, b.nodeContainsPikoContent)
-}
-
-// nodeContainsRichText checks if a node or any of its descendants contain RichText
-// (interpolations). This prevents treating nodes with dynamic interpolations as static,
-// since RichText requires runtime evaluation of expressions like {{ state.Query }}.
-//
-// Takes node (*ast_domain.TemplateNode) which is the root node to check.
-//
-// Returns bool which is true if the node or any descendant contains RichText.
-func (b *astBuilder) nodeContainsRichText(node *ast_domain.TemplateNode) bool {
-	if node == nil {
-		return false
-	}
-
-	if len(node.RichText) > 0 {
-		return true
-	}
-
-	return slices.ContainsFunc(node.Children, b.nodeContainsRichText)
-}
-
 // newNodeEmissionContext creates a context for template node emission.
 //
 // Takes params (nodeEmissionParams) which holds the emission settings.
@@ -481,23 +277,5 @@ func newNodeEmissionContext(params nodeEmissionParams) *nodeEmissionContext {
 		mainComponentScope: params.MainComponentScope,
 		loopIterInfo:       nil,
 		index:              params.Index,
-		isRootNode:         params.IsRootNode,
-	}
-}
-
-// newSyntheticAttribute creates a static HTML attribute that the generator adds to a node
-// and that has no position in the original source.
-//
-// Takes name (string) which is the attribute name.
-// Takes value (string) which is the attribute value.
-//
-// Returns ast_domain.HTMLAttribute which carries zero source locations.
-func newSyntheticAttribute(name, value string) ast_domain.HTMLAttribute {
-	return ast_domain.HTMLAttribute{
-		Name:           name,
-		Value:          value,
-		Location:       ast_domain.Location{},
-		NameLocation:   ast_domain.Location{},
-		AttributeRange: ast_domain.Range{},
 	}
 }

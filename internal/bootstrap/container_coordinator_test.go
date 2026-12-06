@@ -19,13 +19,32 @@
 package bootstrap
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
+	"strconv"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"piko.sh/piko/internal/config"
+	"piko.sh/piko/internal/coordinator/coordinator_adapters"
+	"piko.sh/piko/internal/coordinator/coordinator_domain"
+	"piko.sh/piko/internal/generator/generator_domain"
+	"piko.sh/safedisk"
 )
+
+type closeCountingSandbox struct {
+	safedisk.Sandbox
+	closes int
+}
+
+func (s *closeCountingSandbox) Close() error {
+	s.closes++
+	return s.Sandbox.Close()
+}
 
 func TestResolveTypeInspectorCacheDir_ProjectBase(t *testing.T) {
 	t.Parallel()
@@ -102,4 +121,164 @@ func TestContainerGetResolverDetectsModule(t *testing.T) {
 			assert.Equal(t, "example.com/app", resolver.GetModuleName())
 		})
 	}
+}
+
+func TestBuildModeConfig_LimitDefaultsMatchTheCode(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		field string
+		want  int
+	}{
+		{field: "PageOutputMaxRecords", want: generator_domain.DefaultMaxPageOutputRecords},
+		{field: "GenerationCommitMaxFiles", want: generator_domain.DefaultMaxJournalEntries},
+		{field: "ClientScriptCompileMemoBytes", want: generator_domain.DefaultCompileMemoBytes},
+		{field: "CoordinatorShutdownTimeout", want: int(coordinator_domain.DefaultShutdownTimeout / time.Second)},
+		{field: "CollectionContentMaxFileBytes", want: coordinator_adapters.DefaultContentVersionFileLimit},
+		{field: "GenerationCommitMaxJournalBytes", want: int(generator_domain.DefaultMaxJournalBytes)},
+		{field: "GenerationMaxStagedBytes", want: int(generator_domain.DefaultMaxStagedBytes)},
+		{field: "TypeCacheMaxFileBytes", want: int(safedisk.DefaultReadFileMaxBytes)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.field, func(t *testing.T) {
+			t.Parallel()
+			field, found := reflect.TypeFor[config.BuildModeConfig]().FieldByName(tt.field)
+			require.True(t, found)
+			tagged, err := strconv.Atoi(field.Tag.Get("default"))
+			require.NoError(t, err)
+			assert.Equal(t, tt.want, tagged, "the default tag on %s matches the generator's own default", tt.field)
+		})
+	}
+}
+
+func TestRecentContentsBytes_TheEditorRemembersLess(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, int64(coordinator_domain.EditorRecentContentsBytes), (&Container{typeOrigin: typeOriginEditor}).recentContentsBytes())
+	assert.Equal(t, int64(coordinator_domain.DefaultRecentContentsBytes), (&Container{typeOrigin: typeOriginBuild}).recentContentsBytes())
+}
+
+func TestEntryResultCacheBytes_TheEditorRemembersLess(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, int64(coordinator_domain.EditorEntryResultCacheBytes), (&Container{typeOrigin: typeOriginEditor}).entryResultCacheBytes())
+	assert.Equal(t, int64(coordinator_domain.DefaultEntryResultCacheBytes), (&Container{typeOrigin: typeOriginBuild}).entryResultCacheBytes())
+	assert.Equal(t, int64(4096), NewContainer(WithEntryResultCacheBytes(4096)).entryResultCacheBytes(), "a configured bound overrides the origin's default")
+}
+
+func TestTypeInspectorConfig_CarriesTheLoadLimits(t *testing.T) {
+	t.Parallel()
+
+	c := NewContainer()
+	c.serverConfig.Build.TypeExportCacheDirectory = new("/configured/exportdata")
+	c.serverConfig.Build.TypeExportCacheMaxBytes = new(int64(1 << 20))
+	c.serverConfig.Build.TypeLoadGoListTimeout = new(90)
+	c.serverConfig.Build.TypeLoadMaxGoListOutputBytes = new(4096)
+	c.serverConfig.Build.TypeLoadWorkers = new(3)
+	c.serverConfig.Build.TypeLoadDisableListingCache = new(true)
+
+	inspectorConfig := c.typeInspectorConfig(".", "example.com/site")
+
+	assert.Equal(t, "/configured/exportdata", inspectorConfig.ExportCacheDirectory)
+	assert.Equal(t, int64(1<<20), inspectorConfig.MaxExportCacheBytes)
+	assert.Equal(t, 90*time.Second, inspectorConfig.GoListTimeout)
+	assert.Equal(t, 4096, inspectorConfig.MaxGoListOutputBytes)
+	assert.Equal(t, 3, inspectorConfig.LoadWorkers)
+	assert.True(t, inspectorConfig.DisableListingCache)
+
+	optionDirectory := t.TempDir()
+	withOption := NewContainer(WithTypeExportCacheDirectory(optionDirectory))
+	withOption.serverConfig.Build.TypeExportCacheDirectory = new("/configured/exportdata")
+	assert.Equal(t, optionDirectory, withOption.typeInspectorConfig(".", "example.com/site").ExportCacheDirectory,
+		"the option takes precedence over the configured directory")
+}
+
+func TestTypeCacheMaxFileBytes_ReadsTheConfiguredBound(t *testing.T) {
+	t.Parallel()
+
+	c := NewContainer()
+	assert.Zero(t, c.typeCacheMaxFileBytes(), "an unset bound keeps the cache's default")
+	c.serverConfig.Build.TypeCacheMaxFileBytes = new(int64(2048))
+	assert.Equal(t, int64(2048), c.typeCacheMaxFileBytes())
+}
+
+func TestCreateGeneratorSandboxesClosesSourceWhenBaseFails(t *testing.T) {
+	t.Parallel()
+
+	baseErr := errors.New("base sandbox refused")
+	var source *closeCountingSandbox
+	c := NewContainer(WithSandboxFactory(func(name, baseDir string, mode safedisk.Mode) (safedisk.Sandbox, error) {
+		if name == "generator-base" {
+			return nil, baseErr
+		}
+		inner, err := safedisk.NewNoOpSandbox(baseDir, mode)
+		if err != nil {
+			return nil, err
+		}
+		source = &closeCountingSandbox{Sandbox: inner}
+		return source, nil
+	}))
+	c.serverConfig.Paths.BaseDir = new(t.TempDir())
+
+	sandboxes, err := c.createGeneratorSandboxes(&c.serverConfig)
+
+	require.ErrorIs(t, err, baseErr)
+	assert.Nil(t, sandboxes)
+	require.NotNil(t, source)
+	assert.Equal(t, 1, source.closes)
+}
+
+func TestCreateDefaultGeneratorServiceClosesSandboxesOnFailure(t *testing.T) {
+	t.Parallel()
+
+	coordinatorErr := errors.New("coordinator unavailable")
+	var opened []*closeCountingSandbox
+	c := NewContainer(WithSandboxFactory(func(_, baseDir string, mode safedisk.Mode) (safedisk.Sandbox, error) {
+		inner, err := safedisk.NewNoOpSandbox(baseDir, mode)
+		if err != nil {
+			return nil, err
+		}
+		sandbox := &closeCountingSandbox{Sandbox: inner}
+		opened = append(opened, sandbox)
+		return sandbox, nil
+	}))
+	c.serverConfig.Paths.BaseDir = new(t.TempDir())
+	c.coordinatorOnce.Do(func() { c.coordinatorErr = coordinatorErr })
+
+	c.createDefaultGeneratorService()
+
+	require.ErrorIs(t, c.generatorErr, coordinatorErr)
+	assert.Nil(t, c.generatorService)
+	require.Len(t, opened, 2)
+	for _, sandbox := range opened {
+		assert.Equal(t, 1, sandbox.closes)
+	}
+	assert.Empty(t, c.resettableClosers)
+}
+
+func TestGeneratorSandboxesCloseReleasesPageOutputs(t *testing.T) {
+	t.Parallel()
+
+	baseDir := t.TempDir()
+	open := func(mode safedisk.Mode) *closeCountingSandbox {
+		inner, err := safedisk.NewNoOpSandbox(baseDir, mode)
+		require.NoError(t, err)
+		return &closeCountingSandbox{Sandbox: inner}
+	}
+	source, base, pageOutputs := open(safedisk.ModeReadOnly), open(safedisk.ModeReadWrite), open(safedisk.ModeReadWrite)
+	sandboxes := &generatorSandboxes{source: source, base: base, pageOutputs: pageOutputs}
+
+	require.NoError(t, sandboxes.close())
+
+	assert.Equal(t, 1, source.closes)
+	assert.Equal(t, 1, base.closes)
+	assert.Equal(t, 1, pageOutputs.closes)
+}
+
+func TestBuildResultCacheOptions_OnlyTheEditorKeepsAHistory(t *testing.T) {
+	t.Parallel()
+
+	assert.Len(t, (&Container{typeOrigin: typeOriginEditor}).buildResultCacheOptions(), 1)
+	assert.Empty(t, (&Container{typeOrigin: typeOriginBuild}).buildResultCacheOptions())
+	assert.Empty(t, (&Container{}).buildResultCacheOptions())
 }

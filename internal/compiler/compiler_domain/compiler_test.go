@@ -855,15 +855,14 @@ func TestBuildVDOMRenderMethod(t *testing.T) {
 	t.Run("a render method that cannot be built fails the build", func(t *testing.T) {
 		t.Parallel()
 		cc := newContext(t, `class RenderWidgetElement extends PPElement {}`)
-		node := &ast_domain.TemplateNode{
+		node := (&ast_domain.TemplateNode{
 			NodeType: ast_domain.NodeElement,
 			TagName:  "li",
 			Key:      &ast_domain.StringLiteral{Value: "0"},
-			DirFor: &ast_domain.Directive{
-				Type:       ast_domain.DirectiveFor,
-				Expression: &ast_domain.StringLiteral{Value: "not a loop"},
-			},
-		}
+		}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+			Type:       ast_domain.DirectiveFor,
+			Expression: &ast_domain.StringLiteral{Value: "not a loop"},
+		})
 
 		err := cc.buildVDOMRenderMethod(context.Background(), divTemplate(node), "")
 		require.Error(t, err)
@@ -882,18 +881,17 @@ func TestBuildVDOMRenderMethod(t *testing.T) {
 	t.Run("event bindings with no constructor to hold them fail the build", func(t *testing.T) {
 		t.Parallel()
 		cc := newContext(t, `class RenderWidgetElement extends PPElement {}`)
-		node := &ast_domain.TemplateNode{
+		node := (&ast_domain.TemplateNode{
 			NodeType: ast_domain.NodeElement,
 			TagName:  "button",
-			OnEvents: map[string][]ast_domain.Directive{
-				"click": {{
-					Type:          ast_domain.DirectiveOn,
-					Arg:           "click",
-					RawExpression: "handleClick",
-					Expression:    &ast_domain.Identifier{Name: "handleClick"},
-				}},
-			},
-		}
+		}).SetOnEvents(map[string][]ast_domain.Directive{
+			"click": {{
+				Type:          ast_domain.DirectiveOn,
+				Arg:           "click",
+				RawExpression: "handleClick",
+				Expression:    &ast_domain.Identifier{Name: "handleClick"},
+			}},
+		})
 
 		err := cc.buildVDOMRenderMethod(context.Background(), divTemplate(node), "")
 		require.Error(t, err)
@@ -1046,13 +1044,13 @@ func TestPreProcessStyles(t *testing.T) {
 			stylesDefault:   "@import './foo.css';",
 			sourceFilename:  "components/widget.pkc",
 			cssPreProcessor: preProcessor,
-			stylesLocation:  ast_domain.Location{Line: 12, Column: 3, Offset: 0},
+			stylesLocation:  ast_domain.Location{Line: 12, Column: 3},
 		}
 
 		require.NoError(t, cc.preProcessStyles(ctx))
 
-		assert.Equal(t, 12, preProcessor.gotLocation.Line)
-		assert.Equal(t, 3, preProcessor.gotLocation.Column)
+		assert.Equal(t, int32(12), preProcessor.gotLocation.Line)
+		assert.Equal(t, int32(3), preProcessor.gotLocation.Column)
 	})
 }
 

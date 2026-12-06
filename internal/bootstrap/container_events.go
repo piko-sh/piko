@@ -41,21 +41,21 @@ import (
 // Returns error when the underlying events provider cannot be initialised.
 func (c *Container) GetEventBus() (orchestrator_domain.EventBus, error) {
 	c.eventBusOnce.Do(func() {
-		_, l := logger_domain.From(c.GetAppContext(), log)
+		ctx, l := logger_domain.From(c.GetAppContext(), log)
 		if c.eventBusOverride != nil {
-			l.Internal("Using provided EventBus override.")
+			l.Internal(ctx, "Using provided EventBus override.")
 			c.eventBus = c.eventBusOverride
 			return
 		}
 
 		provider, err := c.GetEventsProvider()
 		if err != nil {
-			l.Error("Failed to get events provider", logger_domain.Error(err))
+			l.Error(ctx, "Failed to get events provider", logger_domain.Error(err))
 			c.eventBusErr = fmt.Errorf("initialising event bus: events provider unavailable: %w", err)
 			return
 		}
 
-		l.Internal("Creating EventBus using Watermill provider...")
+		l.Internal(ctx, "Creating EventBus using Watermill provider...")
 		var opts []orchestrator_adapters.WatermillEventBusOption
 		if locality, ok := provider.(orchestrator_domain.NodeLocality); ok && !locality.NodeLocal() {
 			opts = append(opts, orchestrator_adapters.WithDistributedTransport())
@@ -83,9 +83,9 @@ func (c *Container) GetEventBus() (orchestrator_domain.EventBus, error) {
 // Returns error when the provider could not be created.
 func (c *Container) GetEventsProvider() (events_domain.Provider, error) {
 	c.eventsProviderOnce.Do(func() {
-		_, l := logger_domain.From(c.GetAppContext(), log)
+		ctx, l := logger_domain.From(c.GetAppContext(), log)
 		if c.eventsProviderOverride != nil && !c.buildRefusesProvider(c.eventsProviderOverride) {
-			l.Internal("Using provided EventsProvider override.")
+			l.Internal(ctx, "Using provided EventsProvider override.")
 			c.eventsProvider = c.eventsProviderOverride
 			return
 		}
@@ -109,8 +109,8 @@ func (c *Container) buildRefusesProvider(provider events_domain.Provider) bool {
 	if !ok || locality.NodeLocal() {
 		return false
 	}
-	_, l := logger_domain.From(c.GetAppContext(), log)
-	l.Notice("Building with the in-process events provider; the configured provider carries messages between processes, which a build cannot use")
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
+	l.Notice(ctx, "Building with the in-process events provider; the configured provider carries messages between processes, which a build cannot use")
 	return true
 }
 
@@ -126,22 +126,22 @@ func (c *Container) SetEventsProvider(provider events_domain.Provider) {
 func (c *Container) createDefaultEventsProvider() {
 	ctx := c.GetAppContext()
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("Creating default EventsProvider (GoChannel)...")
+	l.Internal(ctx, "Creating default EventsProvider (GoChannel)...")
 
 	config := events_provider_gochannel.DefaultConfig()
 	provider, err := events_provider_gochannel.NewGoChannelProvider(config)
 	if err != nil {
 		c.eventsProviderErr = fmt.Errorf("failed to create GoChannel provider: %w", err)
-		l.Error("Failed to create events provider", logger_domain.Error(err))
+		l.Error(ctx, "Failed to create events provider", logger_domain.Error(err))
 		return
 	}
 
 	if err := provider.Start(ctx); err != nil {
 		if closeErr := provider.Close(); closeErr != nil {
-			l.Warn("Failed to close events provider during cleanup", logger_domain.Error(closeErr))
+			l.Warn(ctx, "Failed to close events provider during cleanup", logger_domain.Error(closeErr))
 		}
 		c.eventsProviderErr = fmt.Errorf("failed to start GoChannel provider: %w", err)
-		l.Error("Failed to start events provider", logger_domain.Error(err))
+		l.Error(ctx, "Failed to start events provider", logger_domain.Error(err))
 		return
 	}
 
@@ -151,6 +151,6 @@ func (c *Container) createDefaultEventsProvider() {
 		return provider.Close()
 	})
 
-	l.Internal("Events provider started",
+	l.Internal(ctx, "Events provider started",
 		logger_domain.Bool("blockPublishUntilSubscriberAck", config.BlockPublishUntilSubscriberAck))
 }

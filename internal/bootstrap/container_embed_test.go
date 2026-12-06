@@ -20,6 +20,7 @@ package bootstrap
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"testing"
@@ -27,6 +28,8 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"piko.sh/piko/internal/resolver/resolver_domain"
 )
 
 func TestEmitEmbeddedRuntime_RejectsUnsupportedScopes(t *testing.T) {
@@ -76,4 +79,29 @@ func TestCreateManifestProvider_RequiresTheManifestInEmbeddedMode(t *testing.T) 
 	require.Error(t, err)
 	assert.Nil(t, provider)
 	assert.Contains(t, err.Error(), "WithEmbeddedPikoFolder requires WithEmbeddedManifest")
+}
+
+func TestEmbedModuleName(t *testing.T) {
+	t.Parallel()
+
+	detected := &resolver_domain.MockResolver{GetModuleNameFunc: func() string { return "example.com/detected" }}
+
+	t.Run("an explicit module name wins", func(t *testing.T) {
+		t.Parallel()
+		c := NewContainer(WithResolver(detected), WithModuleName("example.com/explicit"))
+		assert.Equal(t, "example.com/explicit", c.embedModuleName(t.Context()))
+	})
+
+	t.Run("the resolver supplies the detected module", func(t *testing.T) {
+		t.Parallel()
+		c := NewContainer(WithResolver(detected))
+		assert.Equal(t, "example.com/detected", c.embedModuleName(t.Context()))
+	})
+
+	t.Run("a resolver failure records no module", func(t *testing.T) {
+		t.Parallel()
+		c := NewContainer()
+		c.resolverOnce.Do(func() { c.resolverErr = errors.New("no go.mod") })
+		assert.Empty(t, c.embedModuleName(t.Context()))
+	})
 }

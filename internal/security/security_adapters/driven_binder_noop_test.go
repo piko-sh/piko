@@ -33,7 +33,7 @@ func TestNoOpBinderAdapter_GetBindingIdentifier(t *testing.T) {
 	t.Run("valid request returns context_none", func(t *testing.T) {
 		t.Parallel()
 
-		r := httptest.NewRequest("GET", "/", nil)
+		r := httptest.NewRequestWithContext(t.Context(), "GET", "/", nil)
 		result := adapter.GetBindingIdentifier(r)
 		assert.Equal(t, "context_none", result)
 	})

@@ -70,6 +70,10 @@ type collectionService struct {
 	// cache stores content items by provider and collection name.
 	cache map[string][]collection_dto.ContentItem
 
+	// providerLocks serialises directive expansion for providers that are not declared safe
+	// for concurrent calls.
+	providerLocks providerLocks
+
 	// externalSandboxes tracks sandboxes created for external module content sources so they
 	// can be closed when the service shuts down.
 	externalSandboxes []safedisk.Sandbox
@@ -100,7 +104,7 @@ func (s *collectionService) ProcessCollectionDirective(
 	directive *collection_dto.CollectionDirectiveInfo,
 ) ([]*collection_dto.CollectionEntryPoint, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("Processing collection directive",
+	l.Internal(ctx, "Processing collection directive",
 		logger_domain.String(logKeyProvider, directive.ProviderName),
 		logger_domain.String(logKeyCollection, directive.CollectionName),
 		logger_domain.String("layout", directive.LayoutPath))
@@ -115,6 +119,12 @@ func (s *collectionService) ProcessCollectionDirective(
 			availableProviders,
 		)
 	}
+
+	unlock, err := s.providerLocks.serialise(ctx, provider)
+	if err != nil {
+		return nil, err
+	}
+	defer unlock()
 
 	switch provider.Type() {
 	case ProviderTypeStatic:
@@ -158,7 +168,7 @@ func (s *collectionService) ProcessGetCollectionCall(
 	optionsRaw any,
 ) (*ast_domain.GoGeneratorAnnotation, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("Processing GetCollection() call",
+	l.Internal(ctx, "Processing GetCollection() call",
 		logger_domain.String(logKeyCollection, collectionName),
 		logger_domain.String("targetType", targetTypeName))
 
@@ -198,11 +208,11 @@ func (s *collectionService) ValidateConfiguration(
 ) error {
 	ctx, l := logger_domain.From(ctx, log)
 	if config == nil {
-		l.Internal("No configuration provided, skipping validation")
+		l.Internal(ctx, "No configuration provided, skipping validation")
 		return nil
 	}
 
-	l.Internal("Validating collection configuration",
+	l.Internal(ctx, "Validating collection configuration",
 		logger_domain.String("default_provider", config.DefaultProvider),
 		logger_domain.Int("provider_count", len(config.Providers)),
 		logger_domain.Int("collection_count", len(config.Collections)))
@@ -216,7 +226,7 @@ func (s *collectionService) ValidateConfiguration(
 		return s.reportValidationErrors(ctx, validationErrors)
 	}
 
-	l.Internal("Collection configuration validation successful")
+	l.Internal(ctx, "Collection configuration validation successful")
 	return nil
 }
 
@@ -331,10 +341,10 @@ func (s *collectionService) validateCollectionProvider(
 // Returns error when called, with the error count in the message.
 func (*collectionService) reportValidationErrors(ctx context.Context, errors []string) error {
 	_, l := logger_domain.From(ctx, log)
-	l.Error("Collection configuration validation failed",
+	l.Error(ctx, "Collection configuration validation failed",
 		logger_domain.Int("error_count", len(errors)))
 	for _, err := range errors {
-		l.Error("Validation error", logger_domain.String("error", err))
+		l.Error(ctx, "Validation error", logger_domain.String("error", err))
 	}
 	return fmt.Errorf("collection configuration validation failed: %d error(s)", len(errors))
 }
@@ -413,7 +423,7 @@ func (*collectionService) resolveProviderName(ctx context.Context, options *coll
 		return options.ProviderName
 	}
 
-	l.Internal("No provider specified, using default", logger_domain.String("provider", "markdown"))
+	l.Internal(ctx, "No provider specified, using default", logger_domain.String("provider", "markdown"))
 	return "markdown"
 }
 
@@ -495,6 +505,7 @@ func NewCollectionService(
 		defaultSandbox:    nil,
 		resolver:          nil,
 		externalSandboxes: nil,
+		providerLocks:     providerLocks{mu: sync.Mutex{}, locks: nil},
 		sandboxMutex:      sync.Mutex{},
 	}
 

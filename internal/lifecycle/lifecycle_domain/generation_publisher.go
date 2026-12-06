@@ -297,7 +297,7 @@ func (p *GenerationPublisher) apply(ctx context.Context, update GenerationUpdate
 // Concurrency: The caller holds the publication gate. The state lock protects the
 // installed runner.
 func (p *GenerationPublisher) applyInitial(ctx context.Context, update GenerationUpdate) (bool, error) {
-	runner, err := p.orchestrator.BuildRunner(ctx, update.Result)
+	runner, err := p.orchestrator.BuildRunner(ctx, update.Result, update.Generation)
 	if err != nil {
 		return false, fmt.Errorf("building the interpreted runner: %w", err)
 	}
@@ -323,7 +323,7 @@ func (p *GenerationPublisher) applyInitial(ctx context.Context, update Generatio
 // Returns bool which is true once the code is marked dirty.
 // Returns error when the code cannot be marked dirty or the routes cannot be rebuilt.
 func (p *GenerationPublisher) applyIncremental(ctx context.Context, update GenerationUpdate) (bool, error) {
-	if err := p.orchestrator.MarkDirty(ctx, update.Result); err != nil {
+	if err := p.orchestrator.MarkDirty(ctx, update.Result, update.Generation); err != nil {
 		return false, fmt.Errorf("marking components dirty: %w", err)
 	}
 	p.dropRemovedPages(ctx)
@@ -339,7 +339,7 @@ func (p *GenerationPublisher) applyIncremental(ctx context.Context, update Gener
 // Returns bool which is true once the code is marked dirty.
 // Returns error when the code cannot be marked dirty or the routes cannot be rebuilt.
 func (p *GenerationPublisher) applyTargeted(ctx context.Context, update GenerationUpdate) (bool, error) {
-	if err := p.orchestrator.MarkComponentsDirty(ctx, update.Result); err != nil {
+	if err := p.orchestrator.MarkComponentsDirty(ctx, update.Result, update.Generation); err != nil {
 		return false, fmt.Errorf("marking components dirty after a targeted build: %w", err)
 	}
 	p.dropRemovedPages(ctx)
@@ -355,7 +355,7 @@ func (p *GenerationPublisher) applyTargeted(ctx context.Context, update Generati
 func (p *GenerationPublisher) recompile(ctx context.Context) {
 	if err := p.orchestrator.ProactiveRecompile(ctx); err != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Error("Proactive recompile failed", logger_domain.Error(err))
+		l.Error(ctx, "Proactive recompile failed", logger_domain.Error(err))
 	}
 }
 

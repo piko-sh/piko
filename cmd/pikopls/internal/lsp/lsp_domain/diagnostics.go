@@ -29,9 +29,8 @@ import (
 	"piko.sh/safeconv"
 )
 
-// convertDiagnosticsToLSP converts AST diagnostics to LSP protocol format. It filters to
-// include only diagnostics for the given file path and removes duplicates based on
-// message, position, and severity.
+// convertDiagnosticsToLSP selects diagnostics for a file and removes duplicates by path,
+// message, position and severity.
 //
 // Takes allDiagnostics ([]*ast_domain.Diagnostic) which contains the source diagnostics
 // to convert.
@@ -44,11 +43,11 @@ func convertDiagnosticsToLSP(ctx context.Context, allDiagnostics []*ast_domain.D
 	seen := make(map[string]struct{}, len(allDiagnostics))
 
 	for _, d := range allDiagnostics {
-		if isDuplicateDiagnostic(d, seen) {
+		if !shouldIncludeDiagnostic(ctx, d, absPath) {
 			continue
 		}
 
-		if !shouldIncludeDiagnostic(ctx, d, absPath) {
+		if isDuplicateDiagnostic(d, seen) {
 			continue
 		}
 
@@ -66,7 +65,7 @@ func convertDiagnosticsToLSP(ctx context.Context, allDiagnostics []*ast_domain.D
 //
 // Returns bool which is true if the diagnostic was already seen.
 func isDuplicateDiagnostic(d *ast_domain.Diagnostic, seen map[string]struct{}) bool {
-	key := fmt.Sprintf("%s:%d:%d:%d", d.Message, d.Location.Line, d.Location.Column, d.Severity)
+	key := fmt.Sprintf("%s\x1f%s\x1f%d:%d:%d", d.SourcePath, d.Message, d.Location.Line, d.Location.Column, d.Severity)
 	if _, exists := seen[key]; exists {
 		return true
 	}
@@ -85,14 +84,14 @@ func shouldIncludeDiagnostic(ctx context.Context, d *ast_domain.Diagnostic, absP
 	_, l := logger_domain.From(ctx, log)
 
 	if d.SourcePath != absPath {
-		l.Info("Diagnostic filtered out (path mismatch)",
+		l.Trace(ctx, "Diagnostic filtered out (path mismatch)",
 			logger_domain.String("diagnosticPath", d.SourcePath),
 			logger_domain.String("targetPath", absPath),
 			logger_domain.String("message", d.Message))
 		return false
 	}
 
-	l.Info("Diagnostic INCLUDED",
+	l.Trace(ctx, "Diagnostic included",
 		logger_domain.String("diagnosticPath", d.SourcePath),
 		logger_domain.Bool("emptyPath", d.SourcePath == ""),
 		logger_domain.String("message", d.Message))
@@ -120,11 +119,11 @@ func buildLSPDiagnostic(d *ast_domain.Diagnostic) protocol.Diagnostic {
 	return protocol.Diagnostic{
 		Range: protocol.Range{
 			Start: protocol.Position{
-				Line:      safeconv.IntToUint32(d.Location.Line - 1),
-				Character: safeconv.IntToUint32(d.Location.Column - 1),
+				Line:      safeconv.Int32ToUint32(d.Location.Line - 1),
+				Character: safeconv.Int32ToUint32(d.Location.Column - 1),
 			},
 			End: protocol.Position{
-				Line:      safeconv.IntToUint32(d.Location.Line - 1),
+				Line:      safeconv.Int32ToUint32(d.Location.Line - 1),
 				Character: safeconv.IntToUint32(endChar),
 			},
 		},
@@ -146,7 +145,7 @@ func buildLSPDiagnostic(d *ast_domain.Diagnostic) protocol.Diagnostic {
 // Returns int which is the end character position. When the expression is empty, adds one
 // to ensure at least one character is highlighted.
 func calculateEndChar(d *ast_domain.Diagnostic) int {
-	endChar := d.Location.Column - 1 + len(d.Expression)
+	endChar := int(d.Location.Column-1) + len(d.Expression)
 	if len(d.Expression) == 0 {
 		endChar++
 	}
@@ -189,12 +188,12 @@ func convertRelatedInfoToLSP(d *ast_domain.Diagnostic) []protocol.DiagnosticRela
 				URI: documentURIForPath(d.SourcePath),
 				Range: protocol.Range{
 					Start: protocol.Position{
-						Line:      safeconv.IntToUint32(ri.Location.Line - 1),
-						Character: safeconv.IntToUint32(ri.Location.Column - 1),
+						Line:      safeconv.Int32ToUint32(ri.Location.Line - 1),
+						Character: safeconv.Int32ToUint32(ri.Location.Column - 1),
 					},
 					End: protocol.Position{
-						Line:      safeconv.IntToUint32(ri.Location.Line - 1),
-						Character: safeconv.IntToUint32(ri.Location.Column),
+						Line:      safeconv.Int32ToUint32(ri.Location.Line - 1),
+						Character: safeconv.Int32ToUint32(ri.Location.Column),
 					},
 				},
 			},

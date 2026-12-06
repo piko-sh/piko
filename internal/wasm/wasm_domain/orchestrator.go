@@ -939,18 +939,13 @@ func runAnalysis(ctx context.Context, stdlibData *inspector_dto.TypeData, source
 		return newAnalyseErrorResponse(fmt.Sprintf("failed to create lite builder: %v", err), nil), nil
 	}
 
-	if err := builder.Build(ctx, sourceBytes); err != nil {
+	build, err := builder.Build(ctx, sourceBytes)
+	if err != nil {
 		analyseErrorCount.Add(ctx, 1)
 		return newAnalyseErrorResponse(fmt.Sprintf("analysis failed: %v", err), errorToDiagnostics(err)), nil
 	}
 
-	typeData, err := builder.GetTypeData()
-	if err != nil {
-		analyseErrorCount.Add(ctx, 1)
-		return newAnalyseErrorResponse(fmt.Sprintf("failed to get type data: %v", err), nil), nil
-	}
-
-	response := typeDataToResponse(typeData, moduleName)
+	response := typeDataToResponse(build.TypeData(), moduleName)
 	response.Success = true
 	return response, nil
 }

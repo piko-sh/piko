@@ -19,7 +19,6 @@
 package lsp_domain
 
 import (
-	"context"
 	"testing"
 
 	protocol "github.com/politepixels/golang-language-server"
@@ -249,7 +248,7 @@ func TestGetMonikers_GuardClauses(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			monikers, err := tc.document.GetMonikers(context.Background(), protocol.Position{})
+			monikers, err := tc.document.GetMonikers(t.Context(), protocol.Position{})
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -298,7 +297,7 @@ func TestBuildMonikerFromAnnotation(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			monikers, err := document.buildMonikerFromAnnotation(context.Background(), tc.ann, tc.expression)
+			monikers, err := document.buildMonikerFromAnnotation(t.Context(), tc.ann, tc.expression)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}

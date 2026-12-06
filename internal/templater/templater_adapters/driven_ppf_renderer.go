@@ -79,8 +79,10 @@ func (r *DrivenRenderer) RenderPartial(ctx context.Context, params templater_dom
 // Takes params (templater_domain.RenderEmailParams) which contains the email template and
 // rendering configuration.
 //
+// Returns []*email_dto.EmailAssetRequest which lists the assets this render needs
+// embedded by Content-ID.
 // Returns error when the render service fails to produce the email output.
-func (r *DrivenRenderer) RenderEmail(ctx context.Context, params templater_domain.RenderEmailParams) error {
+func (r *DrivenRenderer) RenderEmail(ctx context.Context, params templater_domain.RenderEmailParams) ([]*email_dto.EmailAssetRequest, error) {
 	return r.renderService.RenderEmail(ctx, params.Writer, params.Request, render_domain.RenderEmailOptions{
 		PageID:           params.PageID,
 		Template:         params.TemplateAST,
@@ -122,15 +124,6 @@ func (r *DrivenRenderer) RenderASTToPlainText(
 	templateAST *ast_domain.TemplateAST,
 ) (string, error) {
 	return r.renderService.RenderASTToPlainText(ctx, templateAST)
-}
-
-// GetLastEmailAssetRequests retrieves the last batch of email asset requests for
-// debugging.
-//
-// Returns []*email_dto.EmailAssetRequest which contains the most recent batch of asset
-// requests made during email rendering.
-func (r *DrivenRenderer) GetLastEmailAssetRequests() []*email_dto.EmailAssetRequest {
-	return r.renderService.GetLastEmailAssetRequests()
 }
 
 // NewDrivenRenderer creates a new production renderer adapter.

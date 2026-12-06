@@ -24,7 +24,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/annotator/annotator_dto"
-	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 )
 
 func TestExtractPackageName(t *testing.T) {
@@ -127,16 +127,16 @@ func TestCreatePageEntryFromManifest(t *testing.T) {
 	t.Run("returns page entry for existing page", func(t *testing.T) {
 		t.Parallel()
 
-		manifest := &generator_dto.Manifest{
-			Pages: map[string]generator_dto.ManifestPageEntry{
+		manifest := &pagecontract_dto.Manifest{
+			Pages: map[string]pagecontract_dto.ManifestPageEntry{
 				"pages/home.pk": {
 					PackagePath:        "example.com/project/pages/home",
 					OriginalSourcePath: "pages/home.pk",
 					RoutePatterns:      map[string]string{"": "/"},
 				},
 			},
-			Partials: map[string]generator_dto.ManifestPartialEntry{},
-			Emails:   map[string]generator_dto.ManifestEmailEntry{},
+			Partials: map[string]pagecontract_dto.ManifestPartialEntry{},
+			Emails:   map[string]pagecontract_dto.ManifestEmailEntry{},
 		}
 
 		result := createPageEntryFromManifest(manifest, "pages/home.pk")
@@ -149,16 +149,16 @@ func TestCreatePageEntryFromManifest(t *testing.T) {
 	t.Run("returns page entry for existing partial", func(t *testing.T) {
 		t.Parallel()
 
-		manifest := &generator_dto.Manifest{
-			Pages: map[string]generator_dto.ManifestPageEntry{},
-			Partials: map[string]generator_dto.ManifestPartialEntry{
+		manifest := &pagecontract_dto.Manifest{
+			Pages: map[string]pagecontract_dto.ManifestPageEntry{},
+			Partials: map[string]pagecontract_dto.ManifestPartialEntry{
 				"partials/header.pk": {
 					PackagePath:        "example.com/project/partials/header",
 					OriginalSourcePath: "partials/header.pk",
 					PartialSrc:         "/_partials/header",
 				},
 			},
-			Emails: map[string]generator_dto.ManifestEmailEntry{},
+			Emails: map[string]pagecontract_dto.ManifestEmailEntry{},
 		}
 
 		result := createPageEntryFromManifest(manifest, "partials/header.pk")
@@ -171,10 +171,10 @@ func TestCreatePageEntryFromManifest(t *testing.T) {
 	t.Run("returns page entry for existing email", func(t *testing.T) {
 		t.Parallel()
 
-		manifest := &generator_dto.Manifest{
-			Pages:    map[string]generator_dto.ManifestPageEntry{},
-			Partials: map[string]generator_dto.ManifestPartialEntry{},
-			Emails: map[string]generator_dto.ManifestEmailEntry{
+		manifest := &pagecontract_dto.Manifest{
+			Pages:    map[string]pagecontract_dto.ManifestPageEntry{},
+			Partials: map[string]pagecontract_dto.ManifestPartialEntry{},
+			Emails: map[string]pagecontract_dto.ManifestEmailEntry{
 				"emails/welcome.pk": {
 					PackagePath:         "example.com/project/emails/welcome",
 					OriginalSourcePath:  "emails/welcome.pk",
@@ -193,10 +193,10 @@ func TestCreatePageEntryFromManifest(t *testing.T) {
 	t.Run("returns nil for non-existent path", func(t *testing.T) {
 		t.Parallel()
 
-		manifest := &generator_dto.Manifest{
-			Pages:    map[string]generator_dto.ManifestPageEntry{},
-			Partials: map[string]generator_dto.ManifestPartialEntry{},
-			Emails:   map[string]generator_dto.ManifestEmailEntry{},
+		manifest := &pagecontract_dto.Manifest{
+			Pages:    map[string]pagecontract_dto.ManifestPageEntry{},
+			Partials: map[string]pagecontract_dto.ManifestPartialEntry{},
+			Emails:   map[string]pagecontract_dto.ManifestEmailEntry{},
 		}
 
 		result := createPageEntryFromManifest(manifest, "unknown/path.pk")
@@ -207,8 +207,8 @@ func TestCreatePageEntryFromManifest(t *testing.T) {
 	t.Run("carries the same partial fields as the compiled store", func(t *testing.T) {
 		t.Parallel()
 
-		manifest := &generator_dto.Manifest{
-			Partials: map[string]generator_dto.ManifestPartialEntry{
+		manifest := &pagecontract_dto.Manifest{
+			Partials: map[string]pagecontract_dto.ManifestPartialEntry{
 				"partials/card.pk": {
 					PackagePath:        "example.com/project/partials/card",
 					OriginalSourcePath: "partials/card.pk",
@@ -231,8 +231,8 @@ func TestCreatePageEntryFromManifest(t *testing.T) {
 	t.Run("carries the email preview flag", func(t *testing.T) {
 		t.Parallel()
 
-		manifest := &generator_dto.Manifest{
-			Emails: map[string]generator_dto.ManifestEmailEntry{
+		manifest := &pagecontract_dto.Manifest{
+			Emails: map[string]pagecontract_dto.ManifestEmailEntry{
 				"emails/welcome.pk": {
 					PackagePath:        "example.com/project/emails/welcome",
 					OriginalSourcePath: "emails/welcome.pk",
@@ -250,8 +250,8 @@ func TestCreatePageEntryFromManifest(t *testing.T) {
 	t.Run("returns page entry for existing pdf", func(t *testing.T) {
 		t.Parallel()
 
-		manifest := &generator_dto.Manifest{
-			Pdfs: map[string]generator_dto.ManifestPdfEntry{
+		manifest := &pagecontract_dto.Manifest{
+			Pdfs: map[string]pagecontract_dto.ManifestPdfEntry{
 				"pdfs/invoice.pk": {
 					PackagePath:         "example.com/project/pdfs/invoice",
 					OriginalSourcePath:  "pdfs/invoice.pk",
@@ -274,18 +274,18 @@ func TestCreatePageEntryFromManifest(t *testing.T) {
 	t.Run("prioritises pages over partials with same path", func(t *testing.T) {
 		t.Parallel()
 
-		manifest := &generator_dto.Manifest{
-			Pages: map[string]generator_dto.ManifestPageEntry{
+		manifest := &pagecontract_dto.Manifest{
+			Pages: map[string]pagecontract_dto.ManifestPageEntry{
 				"shared/component.pk": {
 					PackagePath: "example.com/project/pages/component",
 				},
 			},
-			Partials: map[string]generator_dto.ManifestPartialEntry{
+			Partials: map[string]pagecontract_dto.ManifestPartialEntry{
 				"shared/component.pk": {
 					PackagePath: "example.com/project/partials/component",
 				},
 			},
-			Emails: map[string]generator_dto.ManifestEmailEntry{},
+			Emails: map[string]pagecontract_dto.ManifestEmailEntry{},
 		}
 
 		result := createPageEntryFromManifest(manifest, "shared/component.pk")
@@ -303,7 +303,7 @@ func TestNewInterpretedBuildOrchestrator(t *testing.T) {
 		t.Parallel()
 
 		orchestrator := NewInterpretedBuildOrchestrator(
-			InterpretedBuildOrchestratorDependencies{
+			&InterpretedBuildOrchestratorDependencies{
 				I18nDefaultLocale: "en-GB",
 				ModuleName:        "example.com/project",
 				ProjectRoot:       "/home/user/project",
@@ -327,7 +327,7 @@ func TestInterpretedBuildOrchestrator_IsInitialised(t *testing.T) {
 		t.Parallel()
 
 		orchestrator := NewInterpretedBuildOrchestrator(
-			InterpretedBuildOrchestratorDependencies{
+			&InterpretedBuildOrchestratorDependencies{
 				ModuleName:  "module",
 				ProjectRoot: "/root",
 			},
@@ -344,7 +344,7 @@ func TestInterpretedBuildOrchestrator_getDefaultLocale(t *testing.T) {
 		t.Parallel()
 
 		orchestrator := NewInterpretedBuildOrchestrator(
-			InterpretedBuildOrchestratorDependencies{
+			&InterpretedBuildOrchestratorDependencies{
 				I18nDefaultLocale: "de-DE",
 				ModuleName:        "module",
 				ProjectRoot:       "/root",
@@ -358,7 +358,7 @@ func TestInterpretedBuildOrchestrator_getDefaultLocale(t *testing.T) {
 		t.Parallel()
 
 		orchestrator := NewInterpretedBuildOrchestrator(
-			InterpretedBuildOrchestratorDependencies{
+			&InterpretedBuildOrchestratorDependencies{
 				ModuleName:  "module",
 				ProjectRoot: "/root",
 			},
@@ -372,7 +372,7 @@ func TestInterpretedBuildOrchestrator_isEmptyVirtualModule(t *testing.T) {
 	t.Parallel()
 
 	orchestrator := NewInterpretedBuildOrchestrator(
-		InterpretedBuildOrchestratorDependencies{
+		&InterpretedBuildOrchestratorDependencies{
 			ModuleName:  "module",
 			ProjectRoot: "/root",
 		},
@@ -420,7 +420,7 @@ func TestInterpretedBuildOrchestrator_GetCachedEntry(t *testing.T) {
 		t.Parallel()
 
 		orchestrator := NewInterpretedBuildOrchestrator(
-			InterpretedBuildOrchestratorDependencies{
+			&InterpretedBuildOrchestratorDependencies{
 				ModuleName:  "module",
 				ProjectRoot: "/root",
 			},
@@ -440,7 +440,7 @@ func TestInterpretedBuildOrchestrator_GetAllCachedKeys(t *testing.T) {
 		t.Parallel()
 
 		orchestrator := NewInterpretedBuildOrchestrator(
-			InterpretedBuildOrchestratorDependencies{
+			&InterpretedBuildOrchestratorDependencies{
 				ModuleName:  "module",
 				ProjectRoot: "/root",
 			},
@@ -459,7 +459,7 @@ func TestInterpretedBuildOrchestrator_isComponentDirty(t *testing.T) {
 		t.Parallel()
 
 		orchestrator := NewInterpretedBuildOrchestrator(
-			InterpretedBuildOrchestratorDependencies{
+			&InterpretedBuildOrchestratorDependencies{
 				ModuleName:  "module",
 				ProjectRoot: "/root",
 			},
@@ -472,7 +472,7 @@ func TestInterpretedBuildOrchestrator_isComponentDirty(t *testing.T) {
 		t.Parallel()
 
 		orchestrator := NewInterpretedBuildOrchestrator(
-			InterpretedBuildOrchestratorDependencies{
+			&InterpretedBuildOrchestratorDependencies{
 				ModuleName:  "module",
 				ProjectRoot: "/root",
 			},

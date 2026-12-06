@@ -8,7 +8,7 @@ import (
 	"strings"
 )
 
-const createtask = `INSERT INTO orchestrator_tasks (
+const createTask = `INSERT INTO orchestrator_tasks (
     id, workflow_id, executor, priority, payload, config, status, execute_at, attempt, created_at, updated_at,
     deduplication_key, build_tag, is_fatal, scheduled_execute_at, background, owner_instance, last_error, result
 ) VALUES (
@@ -38,11 +38,11 @@ type CreateTaskParams struct {
 }
 
 func (queries *Queries) CreateTask(ctx context.Context, params CreateTaskParams) error {
-	_, err := queries.writer.ExecContext(ctx, createtask, params.ID, params.WorkflowID, params.Executor, params.Priority, params.Payload, params.Config, params.Status, params.ExecuteAt, params.Attempt, params.CreatedAt, params.UpdatedAt, params.DeduplicationKey, params.BuildTag, params.IsFatal, params.ScheduledExecuteAt, params.Background, params.OwnerInstance, params.LastError, params.Result)
+	_, err := queries.writer.ExecContext(ctx, createTask, params.ID, params.WorkflowID, params.Executor, params.Priority, params.Payload, params.Config, params.Status, params.ExecuteAt, params.Attempt, params.CreatedAt, params.UpdatedAt, params.DeduplicationKey, params.BuildTag, params.IsFatal, params.ScheduledExecuteAt, params.Background, params.OwnerInstance, params.LastError, params.Result)
 	return err
 }
 
-const createtasksbatch = `INSERT INTO orchestrator_tasks (
+const createTasksBatch = `INSERT INTO orchestrator_tasks (
     id, workflow_id, executor, priority, payload, config, status,
     execute_at, attempt, created_at, updated_at, deduplication_key,
     build_tag, is_fatal, scheduled_execute_at, background, owner_instance, last_error, result
@@ -74,68 +74,128 @@ func (queries *Queries) CreateTasksBatch(ctx context.Context, params []CreateTas
 	if len(params) == 0 {
 		return nil
 	}
+	var query string
 	for offset := 0; offset < len(params); offset += 3449 {
 		end := min(offset+3449, len(params))
 		chunk := params[offset:end]
-		args := make([]any, 0, len(chunk)*19)
-		var values strings.Builder
-		values.Grow(271 + len(chunk)*154)
-		values.WriteString(createtasksbatch[:270])
-		for i, item := range chunk {
-			if i > 0 {
-				values.WriteString(", ")
+		args := make([]any, len(chunk)*19)
+		pikoBulkColumn(args, chunk, 0, 19, func(item CreateTasksBatchParams) string {
+			return item.ID
+		})
+		pikoBulkColumn(args, chunk, 1, 19, func(item CreateTasksBatchParams) string {
+			return item.WorkflowID
+		})
+		pikoBulkColumn(args, chunk, 2, 19, func(item CreateTasksBatchParams) string {
+			return item.Executor
+		})
+		pikoBulkColumn(args, chunk, 3, 19, func(item CreateTasksBatchParams) int32 {
+			return item.Priority
+		})
+		pikoBulkColumn(args, chunk, 4, 19, func(item CreateTasksBatchParams) string {
+			return item.Payload
+		})
+		pikoBulkColumn(args, chunk, 5, 19, func(item CreateTasksBatchParams) string {
+			return item.Config
+		})
+		pikoBulkColumn(args, chunk, 6, 19, func(item CreateTasksBatchParams) string {
+			return item.Status
+		})
+		pikoBulkColumn(args, chunk, 7, 19, func(item CreateTasksBatchParams) int64 {
+			return item.ExecuteAt
+		})
+		pikoBulkColumn(args, chunk, 8, 19, func(item CreateTasksBatchParams) int32 {
+			return item.Attempt
+		})
+		pikoBulkColumn(args, chunk, 9, 19, func(item CreateTasksBatchParams) int64 {
+			return item.CreatedAt
+		})
+		pikoBulkColumn(args, chunk, 10, 19, func(item CreateTasksBatchParams) int64 {
+			return item.UpdatedAt
+		})
+		pikoBulkColumn(args, chunk, 11, 19, func(item CreateTasksBatchParams) Null[string] {
+			return item.DeduplicationKey
+		})
+		pikoBulkColumn(args, chunk, 12, 19, func(item CreateTasksBatchParams) string {
+			return item.BuildTag
+		})
+		pikoBulkColumn(args, chunk, 13, 19, func(item CreateTasksBatchParams) bool {
+			return item.IsFatal
+		})
+		pikoBulkColumn(args, chunk, 14, 19, func(item CreateTasksBatchParams) int64 {
+			return item.ScheduledExecuteAt
+		})
+		pikoBulkColumn(args, chunk, 15, 19, func(item CreateTasksBatchParams) bool {
+			return item.Background
+		})
+		pikoBulkColumn(args, chunk, 16, 19, func(item CreateTasksBatchParams) string {
+			return item.OwnerInstance
+		})
+		pikoBulkColumn(args, chunk, 17, 19, func(item CreateTasksBatchParams) Null[string] {
+			return item.LastError
+		})
+		pikoBulkColumn(args, chunk, 18, 19, func(item CreateTasksBatchParams) Null[string] {
+			return item.Result
+		})
+		if offset == 0 || len(chunk) < 3449 {
+			var values strings.Builder
+			values.Grow(271 + len(chunk)*154)
+			values.WriteString(createTasksBatch[:270])
+			for i := range chunk {
+				if i > 0 {
+					values.WriteString(", ")
+				}
+				var digits [20]byte
+				values.WriteString("($")
+				values.Write(strconv.AppendInt(digits[:0], int64(i*19+1), 10))
+				values.WriteString(", $")
+				values.Write(strconv.AppendInt(digits[:0], int64(i*19+2), 10))
+				values.WriteString(", $")
+				values.Write(strconv.AppendInt(digits[:0], int64(i*19+3), 10))
+				values.WriteString(", $")
+				values.Write(strconv.AppendInt(digits[:0], int64(i*19+4), 10))
+				values.WriteString(", $")
+				values.Write(strconv.AppendInt(digits[:0], int64(i*19+5), 10))
+				values.WriteString(", $")
+				values.Write(strconv.AppendInt(digits[:0], int64(i*19+6), 10))
+				values.WriteString(", $")
+				values.Write(strconv.AppendInt(digits[:0], int64(i*19+7), 10))
+				values.WriteString(", $")
+				values.Write(strconv.AppendInt(digits[:0], int64(i*19+8), 10))
+				values.WriteString(", $")
+				values.Write(strconv.AppendInt(digits[:0], int64(i*19+9), 10))
+				values.WriteString(", $")
+				values.Write(strconv.AppendInt(digits[:0], int64(i*19+10), 10))
+				values.WriteString(", $")
+				values.Write(strconv.AppendInt(digits[:0], int64(i*19+11), 10))
+				values.WriteString(", $")
+				values.Write(strconv.AppendInt(digits[:0], int64(i*19+12), 10))
+				values.WriteString(", $")
+				values.Write(strconv.AppendInt(digits[:0], int64(i*19+13), 10))
+				values.WriteString(", $")
+				values.Write(strconv.AppendInt(digits[:0], int64(i*19+14), 10))
+				values.WriteString(", $")
+				values.Write(strconv.AppendInt(digits[:0], int64(i*19+15), 10))
+				values.WriteString(", $")
+				values.Write(strconv.AppendInt(digits[:0], int64(i*19+16), 10))
+				values.WriteString(", $")
+				values.Write(strconv.AppendInt(digits[:0], int64(i*19+17), 10))
+				values.WriteString(", $")
+				values.Write(strconv.AppendInt(digits[:0], int64(i*19+18), 10))
+				values.WriteString(", $")
+				values.Write(strconv.AppendInt(digits[:0], int64(i*19+19), 10))
+				values.WriteString(")")
 			}
-			var digits [20]byte
-			values.WriteString("($")
-			values.Write(strconv.AppendInt(digits[:0], int64(i*19+1), 10))
-			values.WriteString(", $")
-			values.Write(strconv.AppendInt(digits[:0], int64(i*19+2), 10))
-			values.WriteString(", $")
-			values.Write(strconv.AppendInt(digits[:0], int64(i*19+3), 10))
-			values.WriteString(", $")
-			values.Write(strconv.AppendInt(digits[:0], int64(i*19+4), 10))
-			values.WriteString(", $")
-			values.Write(strconv.AppendInt(digits[:0], int64(i*19+5), 10))
-			values.WriteString(", $")
-			values.Write(strconv.AppendInt(digits[:0], int64(i*19+6), 10))
-			values.WriteString(", $")
-			values.Write(strconv.AppendInt(digits[:0], int64(i*19+7), 10))
-			values.WriteString(", $")
-			values.Write(strconv.AppendInt(digits[:0], int64(i*19+8), 10))
-			values.WriteString(", $")
-			values.Write(strconv.AppendInt(digits[:0], int64(i*19+9), 10))
-			values.WriteString(", $")
-			values.Write(strconv.AppendInt(digits[:0], int64(i*19+10), 10))
-			values.WriteString(", $")
-			values.Write(strconv.AppendInt(digits[:0], int64(i*19+11), 10))
-			values.WriteString(", $")
-			values.Write(strconv.AppendInt(digits[:0], int64(i*19+12), 10))
-			values.WriteString(", $")
-			values.Write(strconv.AppendInt(digits[:0], int64(i*19+13), 10))
-			values.WriteString(", $")
-			values.Write(strconv.AppendInt(digits[:0], int64(i*19+14), 10))
-			values.WriteString(", $")
-			values.Write(strconv.AppendInt(digits[:0], int64(i*19+15), 10))
-			values.WriteString(", $")
-			values.Write(strconv.AppendInt(digits[:0], int64(i*19+16), 10))
-			values.WriteString(", $")
-			values.Write(strconv.AppendInt(digits[:0], int64(i*19+17), 10))
-			values.WriteString(", $")
-			values.Write(strconv.AppendInt(digits[:0], int64(i*19+18), 10))
-			values.WriteString(", $")
-			values.Write(strconv.AppendInt(digits[:0], int64(i*19+19), 10))
-			values.WriteString(")")
-			args = append(args, item.ID, item.WorkflowID, item.Executor, item.Priority, item.Payload, item.Config, item.Status, item.ExecuteAt, item.Attempt, item.CreatedAt, item.UpdatedAt, item.DeduplicationKey, item.BuildTag, item.IsFatal, item.ScheduledExecuteAt, item.Background, item.OwnerInstance, item.LastError, item.Result)
+			values.WriteString(createTasksBatch[356:])
+			query = values.String()
 		}
-		values.WriteString(createtasksbatch[356:])
-		if _, err := queries.writer.ExecContext(ctx, values.String(), args...); err != nil {
+		if _, err := queries.writer.ExecContext(ctx, query, args...); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
-const gettasksbyid = `SELECT
+const getTasksByID = `SELECT
     id, workflow_id, executor, priority,
     payload, config,
     result, status, execute_at, attempt, last_error, created_at, updated_at, deduplication_key,
@@ -175,7 +235,7 @@ type GetTasksByIDRow struct {
 }
 
 func (queries *Queries) GetTasksByID(ctx context.Context, params GetTasksByIDParams) ([]GetTasksByIDRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, gettasksbyid, pikoArrayLiteral(params.IDs))
+	rows, err := queries.reader.QueryContext(ctx, getTasksByID, pikoArrayLiteral(params.IDs))
 	if err != nil {
 		return nil, err
 	}
@@ -198,7 +258,7 @@ func (queries *Queries) GetTasksByID(ctx context.Context, params GetTasksByIDPar
 	return results, nil
 }
 
-const updatetask = `UPDATE orchestrator_tasks
+const updateTask = `UPDATE orchestrator_tasks
 SET
     status = $1, priority = $2, execute_at = $3, attempt = $4, last_error = $5, result = $6, payload = $7, config = $8, updated_at = $9,
     build_tag = $10, is_fatal = $11, scheduled_execute_at = $12, background = $13, owner_instance = $14
@@ -224,7 +284,7 @@ type UpdateTaskParams struct {
 }
 
 func (queries *Queries) UpdateTask(ctx context.Context, params UpdateTaskParams) (int64, error) {
-	results, err := queries.writer.ExecContext(ctx, updatetask, params.Status, params.Priority, params.ExecuteAt, params.Attempt, params.LastError, params.Result, params.Payload, params.Config, params.UpdatedAt, params.BuildTag, params.IsFatal, params.ScheduledExecuteAt, params.Background, params.OwnerInstance, params.ID)
+	results, err := queries.writer.ExecContext(ctx, updateTask, params.Status, params.Priority, params.ExecuteAt, params.Attempt, params.LastError, params.Result, params.Payload, params.Config, params.UpdatedAt, params.BuildTag, params.IsFatal, params.ScheduledExecuteAt, params.Background, params.OwnerInstance, params.ID)
 	if err != nil {
 		return 0, err
 	}

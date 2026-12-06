@@ -51,10 +51,10 @@ func MinifyCSS() capabilities_domain.CapabilityFunc {
 		)
 		defer span.End()
 
-		l.Trace("Minifying CSS with esbuild (including nesting lowering)")
+		l.Trace(ctx, "Minifying CSS with esbuild (including nesting lowering)")
 
 		if err := ctx.Err(); err != nil {
-			l.Warn("Context cancelled during execution setup", logger_domain.Error(err))
+			l.Warn(ctx, "Context cancelled during execution setup", logger_domain.Error(err))
 			span.RecordError(err)
 			span.SetStatus(codes.Error, "Context cancelled")
 			return nil, fmt.Errorf("context cancelled before CSS minification: %w", err)
@@ -62,7 +62,7 @@ func MinifyCSS() capabilities_domain.CapabilityFunc {
 
 		minifiedBytes, duration, err := executeCSSMinification(ctx, inputData)
 		if err != nil {
-			l.ReportError(span, err, "Failed to minify CSS")
+			l.ReportError(ctx, span, err, "Failed to minify CSS")
 			return nil, fmt.Errorf("executing CSS minification: %w", err)
 		}
 
@@ -83,7 +83,7 @@ func executeCSSMinification(ctx context.Context, inputData io.Reader) ([]byte, t
 	var minifiedBytes []byte
 	var duration time.Duration
 
-	err := l.RunInSpan(ctx, "MinifyCSS", func(_ context.Context, _ logger_domain.Logger) error {
+	err := l.RunInSpan(ctx, "MinifyCSS", func(_ context.Context) error {
 		startTime := time.Now()
 
 		inputBytes, err := io.ReadAll(inputData)
@@ -177,5 +177,5 @@ func recordCSSMinificationSuccess(ctx context.Context, span trace.Span, minified
 		attribute.Int("outputSize", len(minifiedBytes)),
 	)
 	span.SetStatus(codes.Ok, "CSS minified successfully")
-	l.Trace("CSS minified successfully with nesting lowering", logger_domain.Int("outputSize", len(minifiedBytes)))
+	l.Trace(ctx, "CSS minified successfully with nesting lowering", logger_domain.Int("outputSize", len(minifiedBytes)))
 }

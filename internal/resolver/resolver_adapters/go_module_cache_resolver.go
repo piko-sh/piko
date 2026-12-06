@@ -486,7 +486,7 @@ func (gmcr *GoModuleCacheResolver) loadKnownModulesFromGoMod(ctx context.Context
 	gmcr.replaceDirs = replaceDirs
 	gmcr.mu.Unlock()
 
-	l.Internal("Loaded known modules from go.mod",
+	l.Internal(ctx, "Loaded known modules from go.mod",
 		logger_domain.Int("moduleCount", len(modules)),
 		logger_domain.Int("replaceDirCount", len(replaceDirs)),
 		logger_domain.String("goModPath", goModPath),
@@ -540,14 +540,14 @@ func (gmcr *GoModuleCacheResolver) parseImportPath(ctx context.Context, importPa
 	modulePath, filePathInModule, err = gmcr.findModulePath(importPath)
 	if err != nil {
 		goModuleCacheResolutionErrorCount.Add(ctx, 1)
-		l.Trace("Failed to parse module path from import",
+		l.Trace(ctx, "Failed to parse module path from import",
 			logger_domain.String(logKeyImportPath, importPath),
 			logger_domain.Error(err),
 		)
 		return "", "", fmt.Errorf("could not parse module path from import '%s': %w", importPath, err)
 	}
 
-	l.Trace("Parsed import path",
+	l.Trace(ctx, "Parsed import path",
 		logger_domain.String(logKeyModulePath, modulePath),
 		logger_domain.String("filePathInModule", filePathInModule),
 	)
@@ -578,7 +578,7 @@ func (*GoModuleCacheResolver) constructAndValidatePKPath(ctx context.Context, mo
 		return "", fmt.Errorf("resolved path is not a .pk file (%s)", absolutePath)
 	}
 
-	l.Trace("Resolved PK path from Go module cache",
+	l.Trace(ctx, "Resolved PK path from Go module cache",
 		logger_domain.String(logKeyImportPath, importPath),
 		logger_domain.String("absolutePath", absolutePath),
 	)
@@ -630,7 +630,7 @@ func (gmcr *GoModuleCacheResolver) resolveModuleDir(ctx context.Context, moduleP
 
 	ctx, l := logger_domain.From(ctx, log)
 	goModuleCacheMissCount.Add(ctx, 1)
-	l.Trace("Go module cache miss, loading module", logger_domain.String(logKeyModulePath, modulePath))
+	l.Trace(ctx, "Go module cache miss, loading module", logger_domain.String(logKeyModulePath, modulePath))
 
 	directory, err, _ := gmcr.resolveGroup.Do(modulePath, func() (any, error) {
 		return gmcr.loadModuleDirFromCache(ctx, modulePath)
@@ -682,7 +682,7 @@ func (gmcr *GoModuleCacheResolver) getCachedModuleDir(ctx context.Context, modul
 	if directory, ok := gmcr.dirCache[modulePath]; ok {
 		goModuleCacheHitCount.Add(ctx, 1)
 		_, l := logger_domain.From(ctx, log)
-		l.Trace("Go module cache hit", logger_domain.String(logKeyModulePath, modulePath))
+		l.Trace(ctx, "Go module cache hit", logger_domain.String(logKeyModulePath, modulePath))
 		return directory, true
 	}
 	return "", false
@@ -838,7 +838,7 @@ func (gmcr *GoModuleCacheResolver) cacheModuleDir(ctx context.Context, modulePat
 	defer gmcr.mu.Unlock()
 
 	gmcr.dirCache[modulePath] = moduleDir
-	l.Trace("Cached module directory",
+	l.Trace(ctx, "Cached module directory",
 		logger_domain.String(logKeyModulePath, modulePath),
 		logger_domain.String(logKeyModuleDir, moduleDir),
 	)

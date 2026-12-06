@@ -60,6 +60,6 @@ func Apply(otelConfig driver_handlers.OtelSetupConfig) error {
 		logger_state.AddShutdownHook(otelShutdown)
 	}
 
-	logger_domain.GetLogger("logger").Debug("Server configuration applied to logger")
+	logger_domain.GetLogger("logger").Debug(context.Background(), "Server configuration applied to logger")
 	return nil
 }

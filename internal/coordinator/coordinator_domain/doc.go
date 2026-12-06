@@ -18,22 +18,6 @@
 
 // Package coordinator_domain schedules and caches project annotation builds.
 //
-// Requests with matching inputs can share a build. Targeted builds preserve the last full
-// result. Each build receives a generation before reading its sources, including builds
-// served from the annotation cache.
-//
-// # Two-tier caching system
-//
-// Tier 1 caches type information for the project's Go files, scripts, type environment
-// and template inputs to introspection. When an edit changes those inputs, the
-// coordinator repeats introspection. Tier 2 caches complete annotation results by
-// request, source and imported stylesheet.
-//
-// Hashing and annotation share a source snapshot. On first read, a file must match any
-// hash previously trusted from its metadata. The coordinator retries a changed source
-// with a fresh snapshot.
-//
-// # Thread safety
-//
-// The coordinator serialises builds and notifies callers waiting for matching inputs.
+// Matching requests may share a build. Builds run in FIFO order within each module and
+// can run concurrently across modules. Targeted builds preserve the last full result.
 package coordinator_domain

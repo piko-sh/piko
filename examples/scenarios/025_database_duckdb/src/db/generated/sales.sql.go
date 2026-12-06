@@ -8,7 +8,7 @@ import (
 	"piko.sh/piko/wdk/maths"
 )
 
-const monthlysales = `SELECT
+const monthlySales = `SELECT
   strftime('%Y-%m', sold_at)  AS month,
   CAST(SUM(amount * quantity)::DECIMAL(12, 2) AS VARCHAR)  AS revenue,
   SUM(quantity)::INTEGER                  AS units
@@ -17,13 +17,13 @@ GROUP BY month
 ORDER BY month;`
 
 type MonthlySalesRow struct {
-	Month   string         `json:"month"`
-	Revenue *maths.Decimal `json:"revenue"`
-	Units   *int32         `json:"units"`
+	Month   string              `json:"month"`
+	Revenue Null[maths.Decimal] `json:"revenue"`
+	Units   Null[int32]         `json:"units"`
 }
 
 func (queries *Queries) MonthlySales(ctx context.Context) ([]MonthlySalesRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, monthlysales)
+	rows, err := queries.reader.QueryContext(ctx, monthlySales)
 	if err != nil {
 		return nil, err
 	}
@@ -42,22 +42,22 @@ func (queries *Queries) MonthlySales(ctx context.Context) ([]MonthlySalesRow, er
 	return results, nil
 }
 
-const revenuebycategory = `SELECT
+const revenueByCategory = `SELECT
   category,
-  CAST(SUM(amount * quantity)::DECIMAL(12, 2) AS VARCHAR)  AS revenue,
+  SUM(amount * quantity)::DECIMAL(12, 2)  AS revenue,
   SUM(quantity)::INTEGER                  AS units_sold
 FROM sales
 GROUP BY category
 ORDER BY revenue DESC;`
 
 type RevenueByCategoryRow struct {
-	Category  string         `json:"category"`
-	Revenue   *maths.Decimal `json:"revenue"`
-	UnitsSold *int32         `json:"units_sold"`
+	Category  string              `json:"category"`
+	Revenue   Null[maths.Decimal] `json:"revenue"`
+	UnitsSold Null[int32]         `json:"units_sold"`
 }
 
 func (queries *Queries) RevenueByCategory(ctx context.Context) ([]RevenueByCategoryRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, revenuebycategory)
+	rows, err := queries.reader.QueryContext(ctx, revenueByCategory)
 	if err != nil {
 		return nil, err
 	}
@@ -65,7 +65,7 @@ func (queries *Queries) RevenueByCategory(ctx context.Context) ([]RevenueByCateg
 	var results []RevenueByCategoryRow
 	for rows.Next() {
 		var row RevenueByCategoryRow
-		if err := rows.Scan(&row.Category, &row.Revenue, &row.UnitsSold); err != nil {
+		if err := rows.Scan(&row.Category, pikoScanDriverComposite(&row.Revenue), &row.UnitsSold); err != nil {
 			return nil, err
 		}
 		results = append(results, row)
@@ -76,22 +76,22 @@ func (queries *Queries) RevenueByCategory(ctx context.Context) ([]RevenueByCateg
 	return results, nil
 }
 
-const revenuebyregion = `SELECT
+const revenueByRegion = `SELECT
   region,
-  CAST(SUM(amount * quantity)::DECIMAL(12, 2) AS VARCHAR)  AS revenue,
+  SUM(amount * quantity)::DECIMAL(12, 2)  AS revenue,
   COUNT(*)::INTEGER                       AS order_count
 FROM sales
 GROUP BY region
 ORDER BY revenue DESC;`
 
 type RevenueByRegionRow struct {
-	Region     string         `json:"region"`
-	Revenue    *maths.Decimal `json:"revenue"`
-	OrderCount int32          `json:"order_count"`
+	Region     string              `json:"region"`
+	Revenue    Null[maths.Decimal] `json:"revenue"`
+	OrderCount int32               `json:"order_count"`
 }
 
 func (queries *Queries) RevenueByRegion(ctx context.Context) ([]RevenueByRegionRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, revenuebyregion)
+	rows, err := queries.reader.QueryContext(ctx, revenueByRegion)
 	if err != nil {
 		return nil, err
 	}
@@ -99,7 +99,7 @@ func (queries *Queries) RevenueByRegion(ctx context.Context) ([]RevenueByRegionR
 	var results []RevenueByRegionRow
 	for rows.Next() {
 		var row RevenueByRegionRow
-		if err := rows.Scan(&row.Region, &row.Revenue, &row.OrderCount); err != nil {
+		if err := rows.Scan(&row.Region, pikoScanDriverComposite(&row.Revenue), &row.OrderCount); err != nil {
 			return nil, err
 		}
 		results = append(results, row)
@@ -110,7 +110,7 @@ func (queries *Queries) RevenueByRegion(ctx context.Context) ([]RevenueByRegionR
 	return results, nil
 }
 
-const summarystats = `SELECT
+const summaryStats = `SELECT
   COUNT(*)::INTEGER                         AS total_orders,
   CAST(SUM(amount * quantity)::DECIMAL(12, 2) AS VARCHAR)    AS total_revenue,
   CAST((AVG(amount * quantity))::DECIMAL(10, 2) AS VARCHAR)  AS avg_order_value,
@@ -118,51 +118,54 @@ const summarystats = `SELECT
 FROM sales;`
 
 type SummaryStatsRow struct {
-	TotalOrders    int32          `json:"total_orders"`
-	TotalRevenue   *maths.Decimal `json:"total_revenue"`
-	AvgOrderValue  *maths.Decimal `json:"avg_order_value"`
-	UniqueProducts int32          `json:"unique_products"`
+	TotalOrders    int32               `json:"total_orders"`
+	TotalRevenue   Null[maths.Decimal] `json:"total_revenue"`
+	AvgOrderValue  Null[maths.Decimal] `json:"avg_order_value"`
+	UniqueProducts int32               `json:"unique_products"`
 }
 
 func (queries *Queries) SummaryStats(ctx context.Context) (SummaryStatsRow, error) {
 	var row SummaryStatsRow
-	err := queries.reader.QueryRowContext(ctx, summarystats).Scan(&row.TotalOrders, &row.TotalRevenue, &row.AvgOrderValue, &row.UniqueProducts)
+	err := queries.reader.QueryRowContext(ctx, summaryStats).Scan(&row.TotalOrders, &row.TotalRevenue, &row.AvgOrderValue, &row.UniqueProducts)
 	if err != nil {
 		return SummaryStatsRow{}, err
 	}
 	return row, nil
 }
 
-const topproducts = `SELECT
+const topProducts = `SELECT
   product,
   category,
   SUM(quantity)::INTEGER                  AS total_units,
-  CAST(SUM(amount * quantity)::DECIMAL(12, 2) AS VARCHAR)  AS total_revenue
+  SUM(amount * quantity)::DECIMAL(12, 2)  AS total_revenue
 FROM sales
 GROUP BY product, category
 ORDER BY total_revenue DESC
 LIMIT 5;`
 
 type TopProductsRow struct {
-	Product      string         `json:"product"`
-	Category     string         `json:"category"`
-	TotalUnits   *int32         `json:"total_units"`
-	TotalRevenue *maths.Decimal `json:"total_revenue"`
+	Product      string              `json:"product"`
+	Category     string              `json:"category"`
+	TotalUnits   Null[int32]         `json:"total_units"`
+	TotalRevenue Null[maths.Decimal] `json:"total_revenue"`
 }
 
 func (queries *Queries) TopProducts(ctx context.Context) ([]TopProductsRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, topproducts)
+	rows, err := queries.reader.QueryContext(ctx, topProducts)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var results []TopProductsRow
-	for rows.Next() {
-		var row TopProductsRow
-		if err := rows.Scan(&row.Product, &row.Category, &row.TotalUnits, &row.TotalRevenue); err != nil {
-			return nil, err
+	if rows.Next() {
+		results = make([]TopProductsRow, 0, 5)
+		for more := true; more; more = rows.Next() {
+			var row TopProductsRow
+			if err := rows.Scan(&row.Product, &row.Category, &row.TotalUnits, pikoScanDriverComposite(&row.TotalRevenue)); err != nil {
+				return nil, err
+			}
+			results = append(results, row)
 		}
-		results = append(results, row)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

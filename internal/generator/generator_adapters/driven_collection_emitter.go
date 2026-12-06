@@ -21,6 +21,7 @@ package generator_adapters
 import (
 	"context"
 	"fmt"
+	"path"
 	"path/filepath"
 
 	"piko.sh/goastutil"
@@ -29,14 +30,9 @@ import (
 	"piko.sh/piko/internal/generator/generator_domain"
 	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
-	"piko.sh/safedisk"
 )
 
 const (
-	// dirPermission is the default permission for directories created by generator adapters.
-	// Uses 0750 to restrict access to owner and group only.
-	dirPermission = 0750
-
 	// collectionsDirName is the directory under the output directory that holds one
 	// generated Go package per static collection.
 	collectionsDirName = "collections"
@@ -49,20 +45,14 @@ const (
 
 // DrivenCollectionEmitter implements CollectionEmitterPort.
 //
-// This adapter creates static collection files. It turns collection items into FlatBuffer
-// binary format, writes the binary to dist/collections/{name}/, and creates a Go wrapper
-// file with an embed directive. It uses ports for both serialisation and file writing to
-// keep the generator separate from the FlatBuffers details. All file operations use a
-// sandbox to prevent path traversal attacks.
+// This adapter produces static collection files. It turns collection items into
+// FlatBuffer binary format and creates a Go wrapper file with an embed directive, staging
+// both for dist/collections/{package}/. It writes nothing. The generation commit does. It
+// uses a port for serialisation to keep the generator separate from the FlatBuffers
+// details.
 type DrivenCollectionEmitter struct {
 	// encoder converts collection items to binary format.
 	encoder collection_domain.CollectionEncoderPort
-
-	// fsWriter writes generated files to the filesystem.
-	fsWriter generator_domain.FSWriterPort
-
-	// sandbox provides safe file path handling and file system operations.
-	sandbox safedisk.Sandbox
 
 	// moduleName is the Go module name from go.mod (e.g. a GitHub-hosted module path such as
 	// "example.com/user/project").
@@ -71,85 +61,71 @@ type DrivenCollectionEmitter struct {
 
 // NewDrivenCollectionEmitter creates a new collection emitter instance.
 //
-// Takes encoder (CollectionEncoderPort) which provides encoding from the collection
-// hexagon.
-// Takes fsWriter (FSWriterPort) which handles filesystem write operations.
-// Takes sandbox (Sandbox) which provides sandboxed filesystem access for directory
-// operations.
+// Takes encoder (collection_domain.CollectionEncoderPort) which encodes collection data.
 // Takes moduleName (string) which specifies the Go module name for import paths.
 //
 // Returns *DrivenCollectionEmitter which is the configured emitter ready for use.
 func NewDrivenCollectionEmitter(
 	encoder collection_domain.CollectionEncoderPort,
-	fsWriter generator_domain.FSWriterPort,
-	sandbox safedisk.Sandbox,
 	moduleName string,
 ) *DrivenCollectionEmitter {
 	return &DrivenCollectionEmitter{
 		encoder:    encoder,
-		fsWriter:   fsWriter,
-		sandbox:    sandbox,
 		moduleName: moduleName,
 	}
 }
 
-// EmitCollection generates the binary and Go wrapper files for a static collection.
+// EmitCollection produces the binary and Go wrapper files for a static collection.
 //
 // Workflow:
-//  1. Create output directory (dist/collections/{collectionName}/)
-//  2. Serialise items to binary using serialiser port
-//  3. Write binary to data.bin
-//  4. Generate Go wrapper file with //go:embed and init()
-//  5. Write wrapper to generated.go
+//  1. Serialise items to binary using the encoder port
+//  2. Stage the binary as data.bin
+//  3. Generate the Go wrapper file with //go:embed and init()
+//  4. Stage the wrapper as generated.go
 //
 // Takes collectionName (string) which identifies the collection to generate.
 // Takes items ([]collection_dto.ContentItem) which contains the data to embed.
-// Takes outputDir (string) which specifies the base output directory.
 //
-// Returns string which is the full Go package path for the generated collection.
-// Returns error when any step in the generation workflow fails.
+// Returns generator_domain.EmittedCollection which holds the full Go package path and the
+// staged files.
+// Returns error when encoding fails.
 func (e *DrivenCollectionEmitter) EmitCollection(
 	ctx context.Context,
 	collectionName string,
 	items []collection_dto.ContentItem,
-	outputDir string,
-) (string, error) {
-	ctx, l := logger_domain.From(ctx, log)
+) (generator_domain.EmittedCollection, error) {
+	_, l := logger_domain.From(ctx, log)
 
 	packageName, renamed := collectionPackageName(collectionName)
 	if renamed {
-		l.Warn("Collection name is not usable as a Go package name; the generated package and directory were renamed",
+		l.Warn(ctx, "Collection name is not usable as a Go package name; the generated package and directory were renamed",
 			logger_domain.String("collection", collectionName),
 			logger_domain.String("package", packageName))
 	}
 
-	relOutputDir := e.sandbox.RelPath(outputDir)
-	collectionDir := filepath.Join(relOutputDir, collectionsDirName, packageName)
-	dataFilePath := filepath.Join(collectionDir, "data.bin")
-	goFilePath := filepath.Join(collectionDir, "generated.go")
-
-	if err := e.sandbox.MkdirAll(collectionDir, dirPermission); err != nil {
-		return "", fmt.Errorf("failed to create collection directory %s: %w", collectionDir, err)
-	}
-
 	binaryData, err := e.encoder.EncodeCollection(items)
 	if err != nil {
-		return "", fmt.Errorf("failed to encode collection %q: %w", collectionName, err)
+		return generator_domain.EmittedCollection{}, fmt.Errorf("failed to encode collection %q: %w", collectionName, err)
 	}
 
-	if err := e.fsWriter.WriteFile(ctx, dataFilePath, binaryData); err != nil {
-		return "", fmt.Errorf("failed to write binary data for collection %q: %w", collectionName, err)
-	}
+	collectionDir := collectionStagedDir(packageName)
+	return generator_domain.EmittedCollection{
+		PackagePath: filepath.Join(e.moduleName, "dist", collectionsDirName, packageName),
+		Files: []generator_domain.StagedFile{
+			{Path: path.Join(collectionDir, "data.bin"), Content: binaryData},
+			{Path: path.Join(collectionDir, "generated.go"), Content: []byte(e.generateGoWrapper(packageName, collectionName))},
+		},
+	}, nil
+}
 
-	goCode := e.generateGoWrapper(packageName, collectionName)
-
-	if err := e.fsWriter.WriteFile(ctx, goFilePath, []byte(goCode)); err != nil {
-		return "", fmt.Errorf("failed to write Go wrapper for collection %q: %w", collectionName, err)
-	}
-
-	packagePath := filepath.Join(e.moduleName, "dist", collectionsDirName, packageName)
-
-	return packagePath, nil
+// collectionStagedDir returns the staged directory of a collection package, relative to
+// the project root.
+//
+// Takes packageName (string) which is the collection's Go package name.
+//
+// Returns string which is dist/collections/{packageName}.
+func collectionStagedDir(packageName string) string {
+	return path.Join("dist", collectionsDirName, packageName)
 }
 
 // collectionPackageName maps a collection name onto the Go package name, and the

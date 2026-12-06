@@ -38,8 +38,8 @@ func TestInMemoryProvider_New(t *testing.T) {
 	})
 
 	t.Run("non-nil initial data is used", func(t *testing.T) {
-		initial := map[string]*inspector_dto.TypeData{
-			"key1": {Packages: map[string]*inspector_dto.Package{"pkg": {Name: "test"}}},
+		initial := map[string]inspector_dto.TypeCacheEntry{
+			"key1": {TypeData: &inspector_dto.TypeData{Packages: map[string]*inspector_dto.Package{"pkg": {Name: "test"}}}},
 		}
 		p := NewInMemoryProvider(initial)
 		if len(p.data) != 1 {
@@ -53,12 +53,12 @@ func TestInMemoryProvider_GetTypeData(t *testing.T) {
 	td := &inspector_dto.TypeData{Packages: map[string]*inspector_dto.Package{"pkg": {Name: "test"}}}
 
 	t.Run("cache hit", func(t *testing.T) {
-		p := NewInMemoryProvider(map[string]*inspector_dto.TypeData{"key": td})
+		p := NewInMemoryProvider(map[string]inspector_dto.TypeCacheEntry{"key": {TypeData: td}})
 		got, err := p.GetTypeData(ctx, "key")
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if got != td {
+		if got.TypeData != td {
 			t.Error("expected same TypeData pointer")
 		}
 	})
@@ -72,7 +72,7 @@ func TestInMemoryProvider_GetTypeData(t *testing.T) {
 	})
 
 	t.Run("returns error when err is set", func(t *testing.T) {
-		p := NewInMemoryProvider(map[string]*inspector_dto.TypeData{"key": td})
+		p := NewInMemoryProvider(map[string]inspector_dto.TypeCacheEntry{"key": {TypeData: td}})
 		testErr := errors.New("forced error")
 		p.err = testErr
 
@@ -89,14 +89,14 @@ func TestInMemoryProvider_SaveTypeData(t *testing.T) {
 
 	t.Run("success", func(t *testing.T) {
 		p := NewInMemoryProvider(nil)
-		if err := p.SaveTypeData(ctx, "key", td); err != nil {
+		if err := p.SaveTypeData(ctx, "key", inspector_dto.TypeCacheEntry{TypeData: td}); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		got, err := p.GetTypeData(ctx, "key")
 		if err != nil {
 			t.Fatalf("unexpected error on get: %v", err)
 		}
-		if got != td {
+		if got.TypeData != td {
 			t.Error("expected same TypeData pointer")
 		}
 	})
@@ -106,7 +106,7 @@ func TestInMemoryProvider_SaveTypeData(t *testing.T) {
 		testErr := errors.New("forced save error")
 		p.err = testErr
 
-		err := p.SaveTypeData(ctx, "key", td)
+		err := p.SaveTypeData(ctx, "key", inspector_dto.TypeCacheEntry{TypeData: td})
 		if !errors.Is(err, testErr) {
 			t.Fatalf("expected forced error, got: %v", err)
 		}
@@ -118,7 +118,7 @@ func TestInMemoryProvider_InvalidateCache(t *testing.T) {
 	td := &inspector_dto.TypeData{Packages: map[string]*inspector_dto.Package{"pkg": {Name: "test"}}}
 
 	t.Run("removes existing key", func(t *testing.T) {
-		p := NewInMemoryProvider(map[string]*inspector_dto.TypeData{"key": td})
+		p := NewInMemoryProvider(map[string]inspector_dto.TypeCacheEntry{"key": {TypeData: td}})
 		if err := p.InvalidateCache(ctx, "key"); err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -152,9 +152,9 @@ func TestInMemoryProvider_ClearCache(t *testing.T) {
 
 	t.Run("clears all entries", func(t *testing.T) {
 		td := &inspector_dto.TypeData{Packages: map[string]*inspector_dto.Package{"pkg": {Name: "test"}}}
-		p := NewInMemoryProvider(map[string]*inspector_dto.TypeData{
-			"key1": td,
-			"key2": td,
+		p := NewInMemoryProvider(map[string]inspector_dto.TypeCacheEntry{
+			"key1": {TypeData: td},
+			"key2": {TypeData: td},
 		})
 		if err := p.ClearCache(ctx); err != nil {
 			t.Fatalf("unexpected error: %v", err)

@@ -109,7 +109,7 @@ func TestResolvedSymbolClone(t *testing.T) {
 		clone.ReferenceLocation.Line = 999
 
 		assert.Equal(t, "originalName", original.Name)
-		assert.Equal(t, 10, original.ReferenceLocation.Line)
+		assert.Equal(t, int32(10), original.ReferenceLocation.Line)
 	})
 }
 
@@ -369,8 +369,8 @@ func TestDiagnosticClone(t *testing.T) {
 		require.NotNil(t, clone)
 		assert.Equal(t, Error, clone.Severity)
 		assert.Equal(t, "test error", clone.Message)
-		assert.Equal(t, 5, clone.Location.Line)
-		assert.Equal(t, 10, clone.Location.Column)
+		assert.Equal(t, int32(5), clone.Location.Line)
+		assert.Equal(t, int32(10), clone.Location.Column)
 		assert.Equal(t, "test.pkc", clone.SourcePath)
 		assert.Equal(t, 3, clone.SourceLength)
 		assert.NotSame(t, original, clone)

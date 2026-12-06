@@ -46,6 +46,42 @@ func TestNewTransformerRegistry(t *testing.T) {
 	require.NotNil(t, registry, "expected non-nil transformer registry")
 }
 
+func TestTransformerConstructors_RegisterUnderDocumentedNames(t *testing.T) {
+	compress, err := pdf.NewCompressTransformer()
+	require.NoError(t, err)
+
+	transformers := map[string]pdf.TransformerPort{
+		"watermark":       pdf.NewWatermarkTransformer(),
+		"pdfa-convert":    pdf.NewPdfATransformer(),
+		"pdfua-enhance":   pdf.NewPdfUATransformer(),
+		"linearise":       pdf.NewLineariseTransformer(),
+		"objstm-compress": pdf.NewObjStmTransformer(pdf.WithObjStmMaxDecompressedStreamSize(1 << 20)),
+		"flatten":         pdf.NewFlattenTransformer(),
+		"redaction": pdf.NewRedactionTransformer(
+			pdf.WithRedactionMaxPatternLength(128),
+			pdf.WithRedactionMaxPatternCount(8),
+			pdf.WithRedactionCancellationCheckEvery(16),
+			pdf.WithRedactionStringFields(false),
+		),
+		"compress":    compress,
+		"pdf-encrypt": pdf.NewEncryptTransformer(),
+		"pades-sign":  pdf.NewPadesSignTransformer(),
+	}
+
+	registry := pdf.NewTransformerRegistry()
+	for name, transformer := range transformers {
+		require.NotNil(t, transformer, name)
+		assert.Equal(t, name, transformer.Name())
+		require.NoError(t, registry.Register(transformer))
+	}
+	for name := range transformers {
+		assert.True(t, registry.Has(name), name)
+	}
+
+	_, err = registry.Get("does-not-exist")
+	require.ErrorIs(t, err, pdf.ErrTransformerNotFound)
+}
+
 func TestConstants(t *testing.T) {
 
 	levels := []pdf.PdfALevel{pdf.PdfA2B, pdf.PdfA2U, pdf.PdfA2A}

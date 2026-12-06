@@ -21,14 +21,12 @@ package generator_adapters
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	goast "go/ast"
 	"go/format"
 	"go/printer"
 	"go/token"
-	"io/fs"
-	"path/filepath"
+	"path"
 	"strconv"
 
 	"piko.sh/piko/internal/collection/collection_dto"
@@ -36,7 +34,7 @@ import (
 	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/search/search_domain"
 	"piko.sh/piko/internal/search/search_schema/search_schema_gen"
-	"piko.sh/safedisk"
+	"piko.sh/piko/internal/typefacts"
 )
 
 const (
@@ -44,27 +42,11 @@ const (
 	printerTabwidth = 4
 )
 
-// DrivenSearchIndexEmitter implements SearchIndexEmitterPort.
-//
-// This adapter orchestrates the generation of search index binary artefacts:
-//  1. Builds inverted indexes (Fast and/or Smart modes)
-//  2. Writes binaries to dist/collections/{name}/search_{mode}.bin
-//  3. Updates Go wrapper to embed and register search indexes
-//
-// Architecture:
-//   - Uses IndexBuilderPort from search hexagon for index construction
-//   - Uses FSWriterPort for file I/O
-//   - Supports parallel generation of both Fast and Smart indexes
-//   - All file operations are sandboxed to prevent path traversal attacks
+// DrivenSearchIndexEmitter stages a collection's search indexes and the Go wrapper that
+// embeds them.
 type DrivenSearchIndexEmitter struct {
 	// indexBuilder builds search index data for a collection.
 	indexBuilder search_domain.IndexBuilderPort
-
-	// fsWriter writes generated files to the filesystem.
-	fsWriter generator_domain.FSWriterPort
-
-	// sandbox provides safe file system access with path checking.
-	sandbox safedisk.Sandbox
 
 	// moduleName is the Go module name from go.mod.
 	moduleName string
@@ -77,9 +59,6 @@ type DrivenSearchIndexEmitter struct {
 //
 // Takes indexBuilder (search_domain.IndexBuilderPort) which builds the search index
 // entries.
-// Takes fsWriter (generator_domain.FSWriterPort) which writes files to the output
-// directory.
-// Takes sandbox (safedisk.Sandbox) which provides safe file system access.
 // Takes moduleName (string) which specifies the Go module being documented.
 // Takes manifestFormat (string) which defines the output format for the index.
 //
@@ -87,104 +66,83 @@ type DrivenSearchIndexEmitter struct {
 // files.
 func NewDrivenSearchIndexEmitter(
 	indexBuilder search_domain.IndexBuilderPort,
-	fsWriter generator_domain.FSWriterPort,
-	sandbox safedisk.Sandbox,
 	moduleName string,
 	manifestFormat string,
 ) *DrivenSearchIndexEmitter {
 	return &DrivenSearchIndexEmitter{
 		indexBuilder:   indexBuilder,
-		fsWriter:       fsWriter,
-		sandbox:        sandbox,
 		moduleName:     moduleName,
 		manifestFormat: manifestFormat,
 	}
 }
 
-// EmitSearchIndex generates search index binaries and updates the collection wrapper.
+// EmitSearchIndex produces the search index binaries of a collection and the wrapper that
+// embeds them.
 //
 // Takes collectionName (string) which identifies the target collection.
 // Takes items ([]collection_dto.ContentItem) which provides the content to index.
-// Takes outputDir (string) which specifies where to write generated files.
 // Takes modes ([]string) which lists the search modes to generate (fast, smart).
 //
-// Returns error when the collection directory does not exist, an unknown mode is
-// specified, or writing fails.
-//
-// Workflow:
-//  1. Validate that collection directory exists
-//  2. For each requested mode (Fast/Smart): a. Build inverted index using IndexBuilder b.
-//     Write binary to search_{mode}.bin
-//  3. Update generated.go to embed and register search indexes
-//
-// May be called multiple times for different modes, or once with multiple modes to
-// generate all indexes in a single call.
+// Returns []generator_domain.StagedFile which holds the index files and the wrapper,
+// which replaces the wrapper the collection emitter staged.
+// Returns error when an unknown mode is specified or an index or the wrapper cannot be
+// built.
 func (e *DrivenSearchIndexEmitter) EmitSearchIndex(
 	ctx context.Context,
 	collectionName string,
 	items []collection_dto.ContentItem,
-	outputDir string,
 	modes []string,
-) error {
-	relOutputDir := e.sandbox.RelPath(outputDir)
-
+) ([]generator_domain.StagedFile, error) {
 	packageName, _ := collectionPackageName(collectionName)
-	collectionDir := filepath.Join(relOutputDir, collectionsDirName, packageName)
+	collectionDir := collectionStagedDir(packageName)
 
-	if _, err := e.sandbox.Stat(collectionDir); errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("collection directory does not exist: %s (run CollectionEmitter first)", collectionDir)
-	}
-
+	files := make([]generator_domain.StagedFile, 0, len(modes)+1)
 	var fastIndexGenerated, smartIndexGenerated bool
 
 	for _, mode := range modes {
+		var searchMode search_schema_gen.SearchMode
 		switch mode {
 		case "fast":
-			if err := e.emitModeIndex(ctx, collectionName, items, collectionDir, search_schema_gen.SearchModeFast); err != nil {
-				return fmt.Errorf("failed to emit Fast mode index: %w", err)
-			}
+			searchMode = search_schema_gen.SearchModeFast
 			fastIndexGenerated = true
-
 		case "smart":
-			if err := e.emitModeIndex(ctx, collectionName, items, collectionDir, search_schema_gen.SearchModeSmart); err != nil {
-				return fmt.Errorf("failed to emit Smart mode index: %w", err)
-			}
+			searchMode = search_schema_gen.SearchModeSmart
 			smartIndexGenerated = true
-
 		default:
-			return fmt.Errorf("unknown search mode: %s (valid: fast, smart)", mode)
+			return nil, fmt.Errorf("unknown search mode: %s (valid: fast, smart)", mode)
 		}
+		file, err := e.emitModeIndex(ctx, collectionName, items, collectionDir, searchMode)
+		if err != nil {
+			return nil, fmt.Errorf("failed to emit %s mode index: %w", mode, err)
+		}
+		files = append(files, file)
 	}
 
-	goFilePath := filepath.Join(collectionDir, "generated.go")
 	goCode, err := e.generateGoWrapper(packageName, collectionName, fastIndexGenerated, smartIndexGenerated)
 	if err != nil {
-		return fmt.Errorf("failed to generate Go wrapper for collection %q: %w", collectionName, err)
+		return nil, fmt.Errorf("failed to generate Go wrapper for collection %q: %w", collectionName, err)
 	}
+	files = append(files, generator_domain.StagedFile{Path: path.Join(collectionDir, "generated.go"), Content: goCode})
 
-	if err := e.fsWriter.WriteFile(ctx, goFilePath, goCode); err != nil {
-		return fmt.Errorf("failed to write Go wrapper for collection %q: %w", collectionName, err)
-	}
-
-	return nil
+	return files, nil
 }
 
-// emitModeIndex builds and writes a single search index for a given mode.
+// emitModeIndex builds a single search index for a given mode.
 //
 // Takes collectionName (string) which names the collection to index.
 // Takes items ([]collection_dto.ContentItem) which holds the content to index.
-// Takes collectionDir (string) which gives the output folder path.
+// Takes collectionDir (string) which is the staged collection directory.
 // Takes mode (search_schema_gen.SearchMode) which sets the indexing method.
 //
-// Returns error when the mode is not supported, index building fails, or the file cannot
-// be written.
+// Returns generator_domain.StagedFile which is the staged index file.
+// Returns error when the mode is not supported or index building fails.
 func (e *DrivenSearchIndexEmitter) emitModeIndex(
 	ctx context.Context,
 	collectionName string,
 	items []collection_dto.ContentItem,
 	collectionDir string,
 	mode search_schema_gen.SearchMode,
-) error {
+) (generator_domain.StagedFile, error) {
 	fileExt := ".bin"
 	if e.manifestFormat == "json" {
 		fileExt = ".json"
@@ -197,10 +155,8 @@ func (e *DrivenSearchIndexEmitter) emitModeIndex(
 	case search_schema_gen.SearchModeSmart:
 		fileName = "search_smart" + fileExt
 	default:
-		return fmt.Errorf("unsupported search mode: %d", mode)
+		return generator_domain.StagedFile{}, fmt.Errorf("unsupported search mode: %d", mode)
 	}
-
-	filePath := filepath.Join(collectionDir, fileName)
 
 	config := search_domain.DefaultIndexBuildConfig()
 	config.AnalysisMode = mode
@@ -208,14 +164,10 @@ func (e *DrivenSearchIndexEmitter) emitModeIndex(
 
 	indexData, err := e.indexBuilder.BuildIndex(ctx, collectionName, items, mode, config)
 	if err != nil {
-		return fmt.Errorf("failed to build %s index: %w", fileName, err)
+		return generator_domain.StagedFile{}, fmt.Errorf("failed to build %s index: %w", fileName, err)
 	}
 
-	if err := e.fsWriter.WriteFile(ctx, filePath, indexData); err != nil {
-		return fmt.Errorf("failed to write %s: %w", fileName, err)
-	}
-
-	return nil
+	return generator_domain.StagedFile{Path: path.Join(collectionDir, fileName), Content: indexData}, nil
 }
 
 // generateGoWrapper creates Go source code for a collection and search index wrapper
@@ -384,7 +336,7 @@ func buildEmbedVarDecl(embedPath, varName string) *goast.GenDecl {
 			&goast.ValueSpec{
 				Names: []*goast.Ident{goast.NewIdent(varName)},
 				Type: &goast.ArrayType{
-					Elt: goast.NewIdent("byte"),
+					Elt: goast.NewIdent(typefacts.NameByte),
 				},
 			},
 		},

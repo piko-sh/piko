@@ -315,17 +315,15 @@ func (b *RenderBuilder) Untagged() *RenderBuilder {
 
 // PdfA enables PDF/A conformance output at the specified level.
 //
-// This adds an sRGB ICC output intent, XMP metadata, and PDF/A identification. For
-// PdfA2A, tagged PDF is automatically enabled.
+// This adds an sRGB ICC output intent, XMP metadata, and PDF/A identification. For the
+// accessible levels PdfA2A and PdfA3A, tagged PDF is always enabled, even when Untagged
+// is called before or after, because conformance level "a" requires a structure tree.
 //
 // Takes level (PdfALevel) which specifies the conformance level.
 //
 // Returns *RenderBuilder for method chaining.
 func (b *RenderBuilder) PdfA(level PdfALevel) *RenderBuilder {
 	b.pdfaConfig = &PdfAConfig{Level: level}
-	if level == PdfA2A {
-		b.tagged = true
-	}
 	return b
 }
 
@@ -411,18 +409,18 @@ func (b *RenderBuilder) Do(ctx context.Context) (result *pdfwriter_dto.PdfResult
 	defer func() { StorePanicAsError(ctx, "PDF render", recover(), &err) }()
 
 	if b.templatePath == "" {
-		l.ReportError(span, ErrTemplatePath, "Missing template path")
+		l.ReportError(ctx, span, ErrTemplatePath, "Missing template path")
 		return nil, ErrTemplatePath
 	}
 
 	if limitErr := b.checkEmbeddedDataLimits(); limitErr != nil {
-		l.ReportError(span, limitErr, "Embedded data exceeds configured limits")
+		l.ReportError(ctx, span, limitErr, "Embedded data exceeds configured limits")
 		return nil, limitErr
 	}
 
 	templateAST, styling, err := b.service.templateRunner.RunPdfWithProps(ctx, b.templatePath, b.request, b.props)
 	if err != nil {
-		l.ReportError(span, err, "Failed to run PDF template")
+		l.ReportError(ctx, span, err, "Failed to run PDF template")
 		return nil, fmt.Errorf("failed to run PDF template '%s': %w", b.templatePath, err)
 	}
 	if templateAST == nil {
@@ -434,7 +432,7 @@ func (b *RenderBuilder) Do(ctx context.Context) (result *pdfwriter_dto.PdfResult
 	layoutConfig.Page = applyPageCSS(styling, layoutConfig.Page)
 	layoutResult, err := b.service.layouter.Layout(ctx, templateAST, styling, layoutConfig)
 	if err != nil {
-		l.ReportError(span, err, "Layout failed for PDF template")
+		l.ReportError(ctx, span, err, "Layout failed for PDF template")
 		return nil, fmt.Errorf("layout failed for PDF template '%s': %w", b.templatePath, err)
 	}
 
@@ -447,13 +445,13 @@ func (b *RenderBuilder) Do(ctx context.Context) (result *pdfwriter_dto.PdfResult
 
 	pdfBytes, err = b.applyTransforms(ctx, pdfBytes)
 	if err != nil {
-		l.ReportError(span, err, "PDF post-processing failed")
+		l.ReportError(ctx, span, err, "PDF post-processing failed")
 		return nil, fmt.Errorf("PDF post-processing failed for template '%s': %w", b.templatePath, err)
 	}
 
 	layoutDump := layoutDumpFor(layoutResult)
 
-	l.Trace("Successfully rendered PDF template via builder",
+	l.Trace(ctx, "Successfully rendered PDF template via builder",
 		logger_domain.String("templatePath", b.templatePath),
 		logger_domain.Int("pdfSizeBytes", len(pdfBytes)),
 		logger_domain.Int("pageCount", pageCount),
@@ -464,6 +462,15 @@ func (b *RenderBuilder) Do(ctx context.Context) (result *pdfwriter_dto.PdfResult
 		PageCount:  pageCount,
 		LayoutDump: layoutDump,
 	}, nil
+}
+
+// effectiveTagged reports whether the render will produce a tagged PDF, forcing tagging
+// on when the configured PDF/A level requires a structure tree so the result does not
+// depend on the order of Untagged and PdfA calls.
+//
+// Returns bool which is true when structure tagging is enabled.
+func (b *RenderBuilder) effectiveTagged() bool {
+	return b.tagged || (b.pdfaConfig != nil && b.pdfaConfig.requiresTagging())
 }
 
 // checkEmbeddedDataLimits validates the embedded files and structured metadata against
@@ -578,7 +585,7 @@ func (b *RenderBuilder) paintPDF(
 		PdfAConfig:     b.pdfaConfig,
 		SVGWriter:      b.svgWriter,
 		SVGData:        b.svgData,
-		Tagged:         b.tagged,
+		Tagged:         b.effectiveTagged(),
 		EmitXMP:        true,
 		EmbeddedFiles:  b.embeddedFiles,
 		Clock:          nil,

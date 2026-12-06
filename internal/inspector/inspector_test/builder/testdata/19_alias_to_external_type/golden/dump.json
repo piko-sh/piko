@@ -13,6 +13,8 @@
           "defined_in_file_path": "19_alias_to_external_type/src/main.go",
           "type_string": "uuid.UUID",
           "underlying_type_string": "[16]byte",
+          "canonical_type_string": "github.com/google/uuid.UUID",
+          "canonical_underlying_type_string": "[16]byte",
           "fields": [],
           "methods": [
             {
@@ -26,10 +28,13 @@
                 "params": null,
                 "results": [
                   "int"
+                ],
+                "canonical_results": [
+                  "int"
                 ]
               },
               "definition_line": 132,
-              "definition_column": 1,
+              "definition_column": 18,
               "is_pointer_receiver": false
             },
             {
@@ -43,10 +48,13 @@
                 "params": null,
                 "results": [
                   "uuid.Domain"
+                ],
+                "canonical_results": [
+                  "github.com/google/uuid.Domain"
                 ]
               },
               "definition_line": 60,
-              "definition_column": 1,
+              "definition_column": 18,
               "is_pointer_receiver": false
             },
             {
@@ -60,10 +68,13 @@
                 "params": null,
                 "results": [
                   "uint32"
+                ],
+                "canonical_results": [
+                  "uint32"
                 ]
               },
               "definition_line": 66,
-              "definition_column": 1,
+              "definition_column": 18,
               "is_pointer_receiver": false
             },
             {
@@ -78,10 +89,14 @@
                 "results": [
                   "[]byte",
                   "error"
+                ],
+                "canonical_results": [
+                  "[]byte",
+                  "error"
                 ]
               },
               "definition_line": 27,
-              "definition_column": 1,
+              "definition_column": 18,
               "is_pointer_receiver": false
             },
             {
@@ -96,10 +111,14 @@
                 "results": [
                   "[]byte",
                   "error"
+                ],
+                "canonical_results": [
+                  "[]byte",
+                  "error"
                 ]
               },
               "definition_line": 10,
-              "definition_column": 1,
+              "definition_column": 18,
               "is_pointer_receiver": false
             },
             {
@@ -113,10 +132,13 @@
                 "params": null,
                 "results": [
                   "[]byte"
+                ],
+                "canonical_results": [
+                  "[]byte"
                 ]
               },
               "definition_line": 86,
-              "definition_column": 1,
+              "definition_column": 18,
               "is_pointer_receiver": false
             },
             {
@@ -135,10 +157,16 @@
                 ],
                 "results": [
                   "error"
+                ],
+                "canonical_params": [
+                  "interface{}"
+                ],
+                "canonical_results": [
+                  "error"
                 ]
               },
               "definition_line": 15,
-              "definition_column": 1,
+              "definition_column": 19,
               "is_pointer_receiver": true
             },
             {
@@ -152,10 +180,13 @@
                 "params": null,
                 "results": [
                   "string"
+                ],
+                "canonical_results": [
+                  "string"
                 ]
               },
               "definition_line": 244,
-              "definition_column": 1,
+              "definition_column": 18,
               "is_pointer_receiver": false
             },
             {
@@ -169,10 +200,13 @@
                 "params": null,
                 "results": [
                   "uuid.Time"
+                ],
+                "canonical_results": [
+                  "github.com/google/uuid.Time"
                 ]
               },
               "definition_line": 112,
-              "definition_column": 1,
+              "definition_column": 18,
               "is_pointer_receiver": false
             },
             {
@@ -186,10 +220,13 @@
                 "params": null,
                 "results": [
                   "string"
+                ],
+                "canonical_results": [
+                  "string"
                 ]
               },
               "definition_line": 252,
-              "definition_column": 1,
+              "definition_column": 18,
               "is_pointer_receiver": false
             },
             {
@@ -208,10 +245,16 @@
                 ],
                 "results": [
                   "error"
+                ],
+                "canonical_params": [
+                  "[]byte"
+                ],
+                "canonical_results": [
+                  "error"
                 ]
               },
               "definition_line": 32,
-              "definition_column": 1,
+              "definition_column": 19,
               "is_pointer_receiver": true
             },
             {
@@ -230,10 +273,16 @@
                 ],
                 "results": [
                   "error"
+                ],
+                "canonical_params": [
+                  "[]byte"
+                ],
+                "canonical_results": [
+                  "error"
                 ]
               },
               "definition_line": 17,
-              "definition_column": 1,
+              "definition_column": 19,
               "is_pointer_receiver": true
             },
             {
@@ -248,10 +297,14 @@
                 "results": [
                   "driver.Value",
                   "error"
+                ],
+                "canonical_results": [
+                  "database/sql/driver.Value",
+                  "error"
                 ]
               },
               "definition_line": 57,
-              "definition_column": 1,
+              "definition_column": 18,
               "is_pointer_receiver": false
             },
             {
@@ -265,10 +318,13 @@
                 "params": null,
                 "results": [
                   "uuid.Variant"
+                ],
+                "canonical_results": [
+                  "github.com/google/uuid.Variant"
                 ]
               },
               "definition_line": 272,
-              "definition_column": 1,
+              "definition_column": 18,
               "is_pointer_receiver": false
             },
             {
@@ -282,10 +338,13 @@
                 "params": null,
                 "results": [
                   "uuid.Version"
+                ],
+                "canonical_results": [
+                  "github.com/google/uuid.Version"
                 ]
               },
               "definition_line": 286,
-              "definition_column": 1,
+              "definition_column": 18,
               "is_pointer_receiver": false
             }
           ],
@@ -301,6 +360,8 @@
           "defined_in_file_path": "19_alias_to_external_type/src/main.go",
           "type_string": "main.Object",
           "underlying_type_string": "struct{ObjectID uuid.UUID}",
+          "canonical_type_string": "testcase_19_alias_to_external_type.Object",
+          "canonical_underlying_type_string": "struct{ObjectID github.com/google/uuid.UUID}",
           "fields": [
             {
               "definition_file_path": "19_alias_to_external_type/src/main.go",
@@ -310,11 +371,13 @@
               "declaring_type_name": "Object",
               "name": "ObjectID",
               "type_string": "main.MyUUID",
+              "canonical_type_string": "testcase_19_alias_to_external_type.MyUUID",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "element",
                   "type_string": "byte",
+                  "canonical_type_string": "byte",
                   "role": "element",
                   "underlying_type_string": "byte",
                   "pkg_path": "",

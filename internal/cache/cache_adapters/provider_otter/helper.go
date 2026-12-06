@@ -23,40 +23,63 @@ import (
 	"fmt"
 	"reflect"
 
+	"piko.sh/piko/internal/cache/cache_domain"
 	"piko.sh/piko/internal/cache/cache_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
 )
+
+var (
+	// typedFactories holds the namespace constructors for K/V pairs registered through
+	// RegisterTypes.
+	typedFactories cache_domain.TypedNamespaceFactories[*OtterProvider]
+)
+
+// RegisterTypes makes the Otter provider able to create caches for the K/V pair.
+//
+// Go cannot instantiate a generic function from a type-erased value, so the provider's
+// type-erased CreateNamespaceTyped needs each K/V pair to be seen once by code that knows
+// the types statically. The public generic entry points in piko.sh/piko/wdk/cache
+// (CreateNamespace, NewCache, NewCacheBuilder and their FromDefault variants) call this
+// for every K/V they are given, so any comparable key and any value type work through
+// them. Calling it again for the same pair is cheap and has no further effect.
+func RegisterTypes[K comparable, V any]() {
+	cache_domain.RegisterTypedNamespaceFactory(&typedFactories, createNamespaceGeneric[K, V])
+}
 
 // createOtterCacheGeneric uses type assertions to call the Otter cache factory with the
 // correct types, making it possible to work with type-erased Options[K, V] and still
 // create properly typed caches.
 //
+// Takes provider (*OtterProvider) which owns the namespace.
 // Takes namespace (string) which identifies the cache namespace.
 // Takes optionsAny (any) which provides type-erased cache options.
 //
 // Returns any which is the created cache instance.
-// Returns error when the factory function fails to create the cache.
-func createOtterCacheGeneric(ctx context.Context, namespace string, optionsAny any) (any, error) {
-	cache, err := callOtterFactory(optionsAny)
+// Returns error when the K/V pair is unknown or the factory fails to create the cache.
+func createOtterCacheGeneric(ctx context.Context, provider *OtterProvider, namespace string, optionsAny any) (any, error) {
+	cache, err := callOtterFactory(provider, namespace, optionsAny)
 	if err != nil {
-		return nil, fmt.Errorf("creating otter cache for namespace %q: %w", namespace, err)
+		return nil, err
 	}
 
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("Created new Otter namespace",
+	l.Internal(ctx, "Created new Otter namespace",
 		logger_domain.String("namespace", namespace))
 
 	return cache, nil
 }
 
 // callOtterFactory calls OtterProviderFactory using type assertion on the options
-// parameter. It falls back to reflection for unsupported type pairs.
+// parameter. Common K/V pairs are handled by a type switch, any pair registered through
+// RegisterTypes is handled by its stored constructor, and anything else is an error.
 //
+// Takes provider (*OtterProvider) which owns the namespace.
+// Takes namespace (string) which identifies the cache namespace.
 // Takes optionsAny (any) which contains cache options with generic type parameters.
 //
 // Returns any which is the created cache provider.
-// Returns error when the factory fails to create the provider.
-func callOtterFactory(optionsAny any) (any, error) {
+// Returns error when the K/V pair is unknown or the factory fails to create the provider.
+func callOtterFactory(provider *OtterProvider, namespace string, optionsAny any) (any, error) {
 	switch opts := optionsAny.(type) {
 	case cache_dto.Options[string, []byte]:
 		return OtterProviderFactory[string, []byte](opts)
@@ -72,39 +95,44 @@ func callOtterFactory(optionsAny any) (any, error) {
 		return OtterProviderFactory[int, int](opts)
 	case cache_dto.Options[int, any]:
 		return OtterProviderFactory[int, any](opts)
-	default:
-		return callFactoryViaReflection(optionsAny)
 	}
+	if created, found, err := typedFactories.Create(provider, namespace, optionsAny); found {
+		return created, err
+	}
+	return nil, unsupportedTypeError(optionsAny)
 }
 
-// callFactoryViaReflection returns an error for unsupported cache types.
+// createNamespaceGeneric builds an Otter cache for one K/V pair. It is the constructor
+// RegisterTypes stores for the pair.
 //
-// Go's type system makes it hard to create generic functions using reflection. For custom
-// domain types, there are two suggested approaches:
+// Takes options (cache_dto.Options[K, V]) which configures the cache.
 //
-// 1. Use Cache[string, any] with type assertions in the adapter layer. The current
-// approach for ArtefactMeta. It allows resource sharing, avoids circular dependencies,
-// and is simple. The trade-off is that type safety happens at runtime rather than compile
-// time.
+// Returns cache_domain.Cache[K, V] which is the created cache.
+// Returns error when the options are invalid or the cache cannot be created.
+func createNamespaceGeneric[K comparable, V any](
+	_ *OtterProvider,
+	_ string,
+	options cache_dto.Options[K, V],
+) (cache_domain.Cache[K, V], error) {
+	return OtterProviderFactory[K, V](options)
+}
+
+// unsupportedTypeError returns the error for a K/V pair that was never registered.
 //
-// 2. Register a ProviderFactoryBlueprint using cache_domain.RegisterProviderFactory. This
-// gives full compile-time type safety and works with CacheBuilder, but needs init()
-// registration.
+// This is reached only when code passes a type-erased options value whose K/V pair was
+// not seen by a public wdk/cache generic entry point. Such callers should use those entry
+// points, call RegisterTypes for the pair, or register a ProviderFactoryBlueprint via
+// cache.RegisterProviderFactory.
 //
-// For most cases, approach one is best. The type assertions stay in a single adapter
-// layer, and users of that adapter still get full compile-time type safety.
+// Takes optionsAny (any) which is the cache options that no constructor handles.
 //
-// Takes optionsAny (any) which is the cache options to check.
-//
-// Returns any which is always nil; only the error result is meaningful.
-// Returns error when the type is not in the predefined type switch.
-func callFactoryViaReflection(optionsAny any) (any, error) {
-	optionsType := reflect.TypeOf(optionsAny)
-	return nil, fmt.Errorf(
-		"unsupported cache type %v - this type is not in the predefined type switch. "+
-			"\n\nRecommended solution: Use Cache[string, any] with type assertions in your adapter. "+
-			"See internal/registry/registry_adapters/driven_metadata_cache.go for an example. "+
-			"\n\nAlternative: Register a ProviderFactoryBlueprint via cache_domain.RegisterProviderFactory()",
-		optionsType,
+// Returns error which names the unsupported options type.
+func unsupportedTypeError(optionsAny any) error {
+	return fmt.Errorf(
+		"unsupported cache type %v for the otter provider: create the cache through "+
+			"piko.sh/piko/wdk/cache (CreateNamespace, NewCache or NewCacheBuilder), which "+
+			"registers the key and value types automatically, or register a factory with "+
+			"cache.RegisterProviderFactory",
+		reflect.TypeOf(optionsAny),
 	)
 }

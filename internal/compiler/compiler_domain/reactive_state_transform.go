@@ -160,7 +160,7 @@ func (rtc *reactiveTransformContext) extractStateAndFunctions(ctx context.Contex
 		var parseErr error
 		rtc.initialStateObject, _, parseErr = parseStateObjectLiteral(rtc.stateDeclaration)
 		if parseErr != nil {
-			l.Warn("Failed to parse 'state' object literal.", logger_domain.String(logKeyError, parseErr.Error()))
+			l.Warn(ctx, "Failed to parse 'state' object literal.", logger_domain.String(logKeyError, parseErr.Error()))
 		}
 	}
 
@@ -288,7 +288,7 @@ func ReactiveStateTransform(
 	ASTTransformationCount.Add(ctx, 1)
 
 	if componentAST == nil || len(getStmtsFromAST(componentAST)) == 0 {
-		l.Trace("No statements in AST for ReactiveStateTransform, skipping.")
+		l.Trace(ctx, "No statements in AST for ReactiveStateTransform, skipping.")
 		return nil, nil
 	}
 
@@ -312,25 +312,25 @@ func ReactiveStateTransform(
 	}
 
 	if err := rtc.extractStateAndFunctions(ctx); err != nil {
-		l.ReportError(span, err, "Failed to extract state and functions")
+		l.ReportError(ctx, span, err, "Failed to extract state and functions")
 		return nil, fmt.Errorf("extracting state and functions: %w", err)
 	}
 
 	instanceFunction, err := rtc.buildAndInjectInstanceFunction()
 	if err != nil {
-		l.ReportError(span, err, "Failed to build instance function AST")
+		l.ReportError(ctx, span, err, "Failed to build instance function AST")
 		return nil, fmt.Errorf("building instance function: %w", err)
 	}
 
 	if err := rtc.findOrCreateTargetClass(ctx); err != nil {
-		l.ReportError(span, err, "Failed to find/create target class")
+		l.ReportError(ctx, span, err, "Failed to find/create target class")
 		return nil, fmt.Errorf("finding or creating target class: %w", err)
 	}
 
 	rtc.injectBehavioursAndProperties(ctx)
 	rtc.finaliseAST(instanceFunction)
 
-	l.Trace("Reactive state transformation completed successfully")
+	l.Trace(ctx, "Reactive state transformation completed successfully")
 	return &ReactiveTransformResult{
 		InstanceProperties: rtc.instanceProps,
 		BooleanProperties:  rtc.metadata.BooleanProps,
@@ -567,17 +567,17 @@ func injectStaticProperty(ctx context.Context, classNode *js_ast.Class, propName
 	parser := NewTypeScriptParser()
 	parsedAST, err := parser.ParseTypeScript(dummyClassSnippet, "snippet.ts")
 	if err != nil {
-		l.Error("Failed to parse static property snippet", logger_domain.String("snippet", propSnippet), logger_domain.Error(err))
+		l.Error(ctx, "Failed to parse static property snippet", logger_domain.String("snippet", propSnippet), logger_domain.Error(err))
 		return
 	}
 	statements := getStmtsFromAST(parsedAST)
 	if len(statements) == 0 {
-		l.Error("Failed to parse static property snippet: no statements produced", logger_domain.String("snippet", propSnippet))
+		l.Error(ctx, "Failed to parse static property snippet: no statements produced", logger_domain.String("snippet", propSnippet))
 		return
 	}
 	tempClass, ok := statements[0].Data.(*js_ast.SClass)
 	if !ok || len(tempClass.Class.Properties) == 0 {
-		l.Error("Could not extract static property from parsed dummy class", logger_domain.String("snippet", propSnippet))
+		l.Error(ctx, "Could not extract static property from parsed dummy class", logger_domain.String("snippet", propSnippet))
 		return
 	}
 	staticFieldElement := tempClass.Class.Properties[0]
@@ -913,16 +913,16 @@ func ensureConstructorHandlesInstance(ctx context.Context, classDeclaration *js_
 
 	_, err := EnsureStandardConstructor(ctx, classDeclaration, registry)
 	if err != nil {
-		logInstance.Warn("Failed to ensure standard constructor", logger_domain.String(logKeyError, err.Error()))
+		logInstance.Warn(ctx, "Failed to ensure standard constructor", logger_domain.String(logKeyError, err.Error()))
 	}
 
 	ccb, cbErr := EnsureConnectedCallback(ctx, classDeclaration, registry)
 	if cbErr != nil {
-		logInstance.Warn("Failed to ensure connectedCallback", logger_domain.String(logKeyError, cbErr.Error()))
+		logInstance.Warn(ctx, "Failed to ensure connectedCallback", logger_domain.String(logKeyError, cbErr.Error()))
 	}
 
 	if injectErr := InjectInitIntoConnectedCallback(ctx, ccb); injectErr != nil {
-		logInstance.Warn("Failed to inject init into connectedCallback", logger_domain.String(logKeyError, injectErr.Error()))
+		logInstance.Warn(ctx, "Failed to inject init into connectedCallback", logger_domain.String(logKeyError, injectErr.Error()))
 	}
 }
 
@@ -1041,7 +1041,7 @@ func parseGetterSnippet(ctx context.Context, getterName, getterSnippet string) (
 	tempAST, parseErr := parser.ParseTypeScript(fullClassSnippet, "snippet.ts")
 
 	if parseErr != nil {
-		l.Warn("Failed to parse static getter snippet.",
+		l.Warn(ctx, "Failed to parse static getter snippet.",
 			logger_domain.String(propGetterName, getterName),
 			logger_domain.String(logKeyError, parseErr.Error()))
 		return nil, fmt.Errorf("parsing getter snippet %q: %w", getterName, parseErr)
@@ -1049,14 +1049,14 @@ func parseGetterSnippet(ctx context.Context, getterName, getterSnippet string) (
 
 	tempStmts := getStmtsFromAST(tempAST)
 	if tempAST == nil || len(tempStmts) == 0 {
-		l.Warn("Parsed static getter snippet is empty.",
+		l.Warn(ctx, "Parsed static getter snippet is empty.",
 			logger_domain.String(propGetterName, getterName))
 		return nil, nil
 	}
 
 	tempClassNode, isClass := tempStmts[0].Data.(*js_ast.SClass)
 	if !isClass || len(tempClassNode.Class.Properties) == 0 {
-		l.Warn("Could not find class declaration in static getter snippet.",
+		l.Warn(ctx, "Could not find class declaration in static getter snippet.",
 			logger_domain.String(propGetterName, getterName))
 		return nil, nil
 	}
@@ -1072,5 +1072,5 @@ func parseGetterSnippet(ctx context.Context, getterName, getterSnippet string) (
 func updateClassWithGetter(ctx context.Context, classNode *js_ast.Class, getterName string, parsedGetter js_ast.Property) {
 	ctx, l := logger_domain.From(ctx, log)
 	classNode.Properties = append(classNode.Properties, parsedGetter)
-	l.Trace("Added static getter to class.", logger_domain.String(propGetterName, getterName))
+	l.Trace(ctx, "Added static getter to class.", logger_domain.String(propGetterName, getterName))
 }

@@ -135,7 +135,7 @@ func TestParseRequestData_DetectLocale_Priority(t *testing.T) {
 				require.NoError(t, err, tc.description)
 			})
 
-			request := httptest.NewRequest("GET", tc.path, nil)
+			request := httptest.NewRequestWithContext(t.Context(), "GET", tc.path, nil)
 			request = tc.setupRequest(request)
 
 			rr := httptest.NewRecorder()
@@ -201,7 +201,7 @@ func TestParseRequestData_ExtractPathParams(t *testing.T) {
 				require.NoError(t, err)
 			})
 
-			request := httptest.NewRequest("GET", tc.requestPath, nil)
+			request := httptest.NewRequestWithContext(t.Context(), "GET", tc.requestPath, nil)
 			rr := httptest.NewRecorder()
 			router.ServeHTTP(rr, request)
 
@@ -293,7 +293,7 @@ func TestParseRequestData_ExtractQueryParams(t *testing.T) {
 				require.NoError(t, err, tc.description)
 			})
 
-			request := httptest.NewRequest("GET", "/test"+tc.queryString, nil)
+			request := httptest.NewRequestWithContext(t.Context(), "GET", "/test"+tc.queryString, nil)
 			rr := httptest.NewRecorder()
 			router.ServeHTTP(rr, request)
 
@@ -320,7 +320,7 @@ func TestParseRequestData_ParseFormData(t *testing.T) {
 			name: "url-encoded form data",
 			setupRequest: func() *http.Request {
 				body := strings.NewReader("username=testuser&email=test@example.com")
-				request := httptest.NewRequest("POST", "/", body)
+				request := httptest.NewRequestWithContext(t.Context(), "POST", "/", body)
 				request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 				return request
 			},
@@ -340,7 +340,7 @@ func TestParseRequestData_ParseFormData(t *testing.T) {
 					"Content-Disposition: form-data; name=\"field2\"\r\n\r\n" +
 					"value2\r\n" +
 					"--boundary--\r\n")
-				request := httptest.NewRequest("POST", "/", body)
+				request := httptest.NewRequestWithContext(t.Context(), "POST", "/", body)
 				request.Header.Set("Content-Type", "multipart/form-data; boundary=boundary")
 				return request
 			},
@@ -353,7 +353,7 @@ func TestParseRequestData_ParseFormData(t *testing.T) {
 		{
 			name: "no form data for GET request",
 			setupRequest: func() *http.Request {
-				return httptest.NewRequest("GET", "/", nil)
+				return httptest.NewRequestWithContext(t.Context(), "GET", "/", nil)
 			},
 			expectedForm: map[string][]string{},
 			expectError:  false,
@@ -362,7 +362,7 @@ func TestParseRequestData_ParseFormData(t *testing.T) {
 			name: "no form data for JSON content type",
 			setupRequest: func() *http.Request {
 				body := strings.NewReader(`{"key":"value"}`)
-				request := httptest.NewRequest("POST", "/", body)
+				request := httptest.NewRequestWithContext(t.Context(), "POST", "/", body)
 				request.Header.Set("Content-Type", "application/json")
 				return request
 			},
@@ -408,7 +408,7 @@ func TestParseRequestDataWithLimit_HonoursCallerLimit(t *testing.T) {
 		"Content-Disposition: form-data; name=\"field1\"\r\n\r\n" +
 		"value1\r\n" +
 		"--boundary--\r\n")
-	request := httptest.NewRequest("POST", "/", body)
+	request := httptest.NewRequestWithContext(t.Context(), "POST", "/", body)
 	request.Header.Set("Content-Type", "multipart/form-data; boundary=boundary")
 
 	router := chi.NewRouter()
@@ -433,7 +433,7 @@ func TestParseRequestDataWithLimit_NonPositiveFallsBack(t *testing.T) {
 		"Content-Disposition: form-data; name=\"field1\"\r\n\r\n" +
 		"value1\r\n" +
 		"--boundary--\r\n")
-	request := httptest.NewRequest("POST", "/", body)
+	request := httptest.NewRequestWithContext(t.Context(), "POST", "/", body)
 	request.Header.Set("Content-Type", "multipart/form-data; boundary=boundary")
 
 	router := chi.NewRouter()
@@ -458,7 +458,7 @@ func TestParseRequestDataWithLimit_AcceptsWithinLimit(t *testing.T) {
 		"Content-Disposition: form-data; name=\"field1\"\r\n\r\n" +
 		"value1\r\n" +
 		"--boundary--\r\n")
-	request := httptest.NewRequest("POST", "/", body)
+	request := httptest.NewRequestWithContext(t.Context(), "POST", "/", body)
 	request.Header.Set("Content-Type", "multipart/form-data; boundary=boundary")
 
 	router := chi.NewRouter()
@@ -489,7 +489,7 @@ func TestParseRequestData_FullRequest(t *testing.T) {
 	})
 
 	body := strings.NewReader("title=My+Post&content=Post+content")
-	request := httptest.NewRequest("POST", "/users/42/posts?page=1&limit=10", body)
+	request := httptest.NewRequestWithContext(t.Context(), "POST", "/users/42/posts?page=1&limit=10", body)
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	request.Header.Set("Accept-Language", "fr-FR")
 	request.AddCookie(&http.Cookie{Name: "piko_locale", Value: "en_US"})
@@ -541,7 +541,7 @@ func TestNewRequestDataFromAction(t *testing.T) {
 	})
 
 	body := strings.NewReader("field1=value1&field2=value2")
-	request := httptest.NewRequest("POST", "/actions/submit?ref=homepage", body)
+	request := httptest.NewRequestWithContext(t.Context(), "POST", "/actions/submit?ref=homepage", body)
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	request.Header.Set("Accept-Language", "de-DE")
 
@@ -640,7 +640,7 @@ func TestParseCustomParams(t *testing.T) {
 				require.NoError(t, err, tc.description)
 			})
 
-			request := httptest.NewRequest("GET", "/test?params="+url.QueryEscape(tc.input), nil)
+			request := httptest.NewRequestWithContext(t.Context(), "GET", "/test?params="+url.QueryEscape(tc.input), nil)
 			rr := httptest.NewRecorder()
 			router.ServeHTTP(rr, request)
 
@@ -667,7 +667,7 @@ func TestParseRequestData_EdgeCases(t *testing.T) {
 			require.NoError(t, err)
 		})
 
-		request := httptest.NewRequest("GET", "/test", nil)
+		request := httptest.NewRequestWithContext(t.Context(), "GET", "/test", nil)
 		rr := httptest.NewRecorder()
 		router.ServeHTTP(rr, request)
 
@@ -691,7 +691,7 @@ func TestParseRequestData_EdgeCases(t *testing.T) {
 			require.NoError(t, err)
 		})
 
-		request := httptest.NewRequest("GET", "/test", nil)
+		request := httptest.NewRequestWithContext(t.Context(), "GET", "/test", nil)
 		ctx := context.WithValue(request.Context(), customKey, customValue)
 		request = request.WithContext(ctx)
 
@@ -714,7 +714,7 @@ func TestParseRequestData_EdgeCases(t *testing.T) {
 			require.NoError(t, err)
 		})
 
-		request := httptest.NewRequest("GET", "/search?q=hello+world&tag=go%2Ftesting", nil)
+		request := httptest.NewRequestWithContext(t.Context(), "GET", "/search?q=hello+world&tag=go%2Ftesting", nil)
 		rr := httptest.NewRecorder()
 		router.ServeHTTP(rr, request)
 
@@ -759,7 +759,7 @@ func TestParseRequestData_DefaultLocale_UsedInBuilder(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	request := httptest.NewRequest("GET", "/test", nil)
+	request := httptest.NewRequestWithContext(t.Context(), "GET", "/test", nil)
 	request.Header.Set("Accept-Language", "de-DE")
 	rr := httptest.NewRecorder()
 	router.ServeHTTP(rr, request)
@@ -781,7 +781,7 @@ func TestParseRequestData_DefaultLocale_Empty_FallsBack(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	request := httptest.NewRequest("GET", "/test", nil)
+	request := httptest.NewRequestWithContext(t.Context(), "GET", "/test", nil)
 	rr := httptest.NewRecorder()
 	router.ServeHTTP(rr, request)
 
@@ -801,7 +801,7 @@ func TestParseRequestData_AcceptLanguage_SingleLocale(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	request := httptest.NewRequest("GET", "/test", nil)
+	request := httptest.NewRequestWithContext(t.Context(), "GET", "/test", nil)
 	request.Header.Set("Accept-Language", "es-ES")
 	rr := httptest.NewRecorder()
 	router.ServeHTTP(rr, request)
@@ -822,7 +822,7 @@ func TestNewRequestDataFromAction_NoQueryString(t *testing.T) {
 	})
 
 	body := strings.NewReader("field=value")
-	request := httptest.NewRequest("POST", "/actions/42", body)
+	request := httptest.NewRequestWithContext(t.Context(), "POST", "/actions/42", body)
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rr := httptest.NewRecorder()
 	router.ServeHTTP(rr, request)
@@ -851,7 +851,7 @@ func TestNewRequestDataFromAction_WithMultipartForm(t *testing.T) {
 	_ = writer.WriteField("description", "a test upload")
 	_ = writer.Close()
 
-	request := httptest.NewRequest("POST", "/upload?ref=main", strings.NewReader(body.String()))
+	request := httptest.NewRequestWithContext(t.Context(), "POST", "/upload?ref=main", strings.NewReader(body.String()))
 	request.Header.Set("Content-Type", writer.FormDataContentType())
 	rr := httptest.NewRecorder()
 	router.ServeHTTP(rr, request)
@@ -873,7 +873,7 @@ func TestNewRequestDataFromAction_NoForm(t *testing.T) {
 		capturedRD = templater_domain.NewRequestDataFromAction(r)
 	})
 
-	request := httptest.NewRequest("GET", "/action", nil)
+	request := httptest.NewRequestWithContext(t.Context(), "GET", "/action", nil)
 	rr := httptest.NewRecorder()
 	router.ServeHTTP(rr, request)
 
@@ -892,7 +892,7 @@ func TestNewRequestDataFromAction_LocaleFromCookie(t *testing.T) {
 		capturedRD = templater_domain.NewRequestDataFromAction(r)
 	})
 
-	request := httptest.NewRequest("POST", "/action", nil)
+	request := httptest.NewRequestWithContext(t.Context(), "POST", "/action", nil)
 	request.AddCookie(&http.Cookie{Name: "piko_locale", Value: "pt_BR"})
 	rr := httptest.NewRecorder()
 	router.ServeHTTP(rr, request)
@@ -915,7 +915,7 @@ func TestNewRequestDataFromAction_LocaleFromRouteContext(t *testing.T) {
 		capturedRD = templater_domain.NewRequestDataFromAction(r)
 	})
 
-	request := httptest.NewRequest("POST", "/action?locale=query_locale", nil)
+	request := httptest.NewRequestWithContext(t.Context(), "POST", "/action?locale=query_locale", nil)
 	request.AddCookie(&http.Cookie{Name: "piko_locale", Value: "cookie_locale"})
 	rr := httptest.NewRecorder()
 	router.ServeHTTP(rr, request)
@@ -935,7 +935,7 @@ func TestParseRequestData_MultipartFormError(t *testing.T) {
 	})
 
 	body := strings.NewReader("this is not valid multipart data")
-	request := httptest.NewRequest("POST", "/test", body)
+	request := httptest.NewRequestWithContext(t.Context(), "POST", "/test", body)
 	request.Header.Set("Content-Type", "multipart/form-data; boundary=boundary")
 	rr := httptest.NewRecorder()
 	router.ServeHTTP(rr, request)
@@ -962,7 +962,7 @@ func TestParseRequestData_URLEncodedFormError(t *testing.T) {
 		_, capturedErr = templater_domain.ParseRequestData(r, "")
 	})
 
-	request := httptest.NewRequest("POST", "/test", nil)
+	request := httptest.NewRequestWithContext(t.Context(), "POST", "/test", nil)
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rr := httptest.NewRecorder()
 	router.ServeHTTP(rr, request)
@@ -983,7 +983,7 @@ func TestParseRequestData_HostPreserved(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	request := httptest.NewRequest("GET", "/test", nil)
+	request := httptest.NewRequestWithContext(t.Context(), "GET", "/test", nil)
 	rr := httptest.NewRecorder()
 	router.ServeHTTP(rr, request)
 
@@ -1022,7 +1022,7 @@ func TestParseRequestData_MethodPreserved(t *testing.T) {
 				router.Patch("/test", handler)
 			}
 
-			request := httptest.NewRequest(method, "/test", nil)
+			request := httptest.NewRequestWithContext(t.Context(), method, "/test", nil)
 			rr := httptest.NewRecorder()
 			router.ServeHTTP(rr, request)
 
@@ -1087,7 +1087,7 @@ func TestParseCustomParams_EdgeCases(t *testing.T) {
 				require.NoError(t, err)
 			})
 
-			request := httptest.NewRequest("GET", "/test?params="+url.QueryEscape(tc.input), nil)
+			request := httptest.NewRequestWithContext(t.Context(), "GET", "/test?params="+url.QueryEscape(tc.input), nil)
 			rr := httptest.NewRecorder()
 			router.ServeHTTP(rr, request)
 
@@ -1109,7 +1109,7 @@ func TestNewRequestDataFromAction_QueryParamsIncludesParams(t *testing.T) {
 		capturedRD = templater_domain.NewRequestDataFromAction(r)
 	})
 
-	request := httptest.NewRequest("GET", "/action?params=test&other=val", nil)
+	request := httptest.NewRequestWithContext(t.Context(), "GET", "/action?params=test&other=val", nil)
 	rr := httptest.NewRecorder()
 	router.ServeHTTP(rr, request)
 
@@ -1130,7 +1130,7 @@ func TestParseRequestData_EmptyCookieIgnored(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	request := httptest.NewRequest("GET", "/test", nil)
+	request := httptest.NewRequestWithContext(t.Context(), "GET", "/test", nil)
 	request.AddCookie(&http.Cookie{Name: "piko_locale", Value: ""})
 	request.Header.Set("Accept-Language", "ja-JP")
 	rr := httptest.NewRecorder()
@@ -1152,7 +1152,7 @@ func TestParseRequestData_ForwardsCookies(t *testing.T) {
 		require.NoError(t, err)
 	})
 
-	request := httptest.NewRequest("GET", "/test", nil)
+	request := httptest.NewRequestWithContext(t.Context(), "GET", "/test", nil)
 	request.AddCookie(&http.Cookie{Name: "session_id", Value: "abc123"})
 	request.AddCookie(&http.Cookie{Name: "theme", Value: "dark"})
 
@@ -1189,7 +1189,7 @@ func TestParseURLEncodedFormData_RejectsOversizedBody(t *testing.T) {
 
 	pad := strings.Repeat("a", 256)
 	body := strings.NewReader("field=" + pad)
-	request := httptest.NewRequest("POST", "/test", body)
+	request := httptest.NewRequestWithContext(t.Context(), "POST", "/test", body)
 	request.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 
 	rr := httptest.NewRecorder()

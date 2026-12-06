@@ -10,11 +10,11 @@ nav:
 
 # How to mount custom HTTP handlers
 
-Some paths do not fit a PK page (which renders HTML), a server action (which expects typed JSON), or a partial (which expects a fragment). XML feeds, OAuth callbacks, third-party webhooks, well-known files, machine-to-machine endpoints, and reverse-proxy paths all want a raw `http.Handler`. Piko exposes its underlying chi router for exactly this case. See [about routing](../../explanation/about-routing.md#mounting-raw-http-handlers) for when this is the right tool.
+Some paths do not fit a PK page (which renders HTML), a server action (which expects typed JSON) or a partial (which expects a fragment). XML feeds, OAuth callbacks, third-party webhooks, well-known files, machine-to-machine endpoints and reverse-proxy paths all need a raw `http.Handler`, so Piko exposes its underlying chi router for them.
 
 ## The router
 
-`SSRServer.AppRouter` is a public exported `*chi.Mux` field. The router is [chi](https://github.com/go-chi/chi). The full chi API is available without any wrapper.
+`SSRServer.AppRouter` is an exported `*chi.Mux` field, so the full [chi](https://github.com/go-chi/chi) API is available without any wrapper. Register a handler on it after `piko.New`:
 
 ```go
 import "piko.sh/piko"
@@ -32,9 +32,11 @@ func main() {
 }
 ```
 
-Register handlers before calling `ssr.Run`. Routes added after the server starts are subject to chi's standard goroutine-safety rules. They may not pick up middleware applied at startup. Treat the bootstrap phase as the registration window.
+Register handlers before calling `ssr.Run`. Routes added after the server starts are subject to chi's usual goroutine-safety rules and may not pick up the middleware applied at startup, so do all registration during bootstrap.
 
 ## Serve an XML feed
+
+Write a standard handler that builds the feed and sets the headers that feed readers expect:
 
 ```go
 func feedHandler(w http.ResponseWriter, r *http.Request) {
@@ -53,7 +55,7 @@ func feedHandler(w http.ResponseWriter, r *http.Request) {
 }
 ```
 
-`r.Context()` carries the per-request context the rest of the runtime uses. Pass it through to your data layer.
+`r.Context()` carries the per-request context that the rest of the runtime uses, so pass it through to your data layer.
 
 ## Accept a webhook
 
@@ -84,7 +86,7 @@ ssr.AppRouter.Post("/webhooks/stripe", func(w http.ResponseWriter, r *http.Reque
 
 ## Use URL parameters
 
-chi's path parameters work directly:
+chi's path parameters work directly, so read them with `chi.URLParam`:
 
 ```go
 ssr.AppRouter.Get("/api/v1/properties/{id}", func(w http.ResponseWriter, r *http.Request) {
@@ -108,7 +110,7 @@ ssr.AppRouter.Route("/api/v1", func(r chi.Router) {
 })
 ```
 
-The middleware chain composes on top of any global middleware Piko already applies (CSRF, logging, request ID).
+This middleware runs on top of the global middleware that Piko already applies, such as CSRF protection, logging and request IDs.
 
 ## Mount a third-party handler
 
@@ -121,7 +123,7 @@ ssr.AppRouter.Mount("/debug", middleware.Profiler())
 
 ## Serve a static file
 
-For one-off static responses (`humans.txt`, `.well-known/*`):
+For a one-off static response such as `humans.txt`, register a handler that writes the body:
 
 ```go
 ssr.AppRouter.Get("/humans.txt", func(w http.ResponseWriter, r *http.Request) {
@@ -130,9 +132,9 @@ ssr.AppRouter.Get("/humans.txt", func(w http.ResponseWriter, r *http.Request) {
 })
 ```
 
-`/robots.txt` and `/sitemap.xml` are not available this way. Piko registers them as exact routes on the main router and mounts the application router beneath, so a handler you register for either path never runs. Configure them through [`piko.WithSEO`](../metadata-seo/sitemap-and-robots.md) instead.
+`/robots.txt` and `/sitemap.xml` are not available this way, because Piko registers them as exact routes on the main router and mounts the application router beneath them, so a handler you register for either path never runs. Configure them through [`piko.WithSEO`](../metadata-seo/sitemap-and-robots.md) instead.
 
-For a directory of static assets, use `http.FileServer` mounted with `chi`:
+For a directory of static assets, such as `.well-known/`, mount an `http.FileServer` on the router:
 
 ```go
 ssr.AppRouter.Mount("/.well-known/", http.StripPrefix("/.well-known/", http.FileServer(http.Dir("./well-known"))))
@@ -141,5 +143,5 @@ ssr.AppRouter.Mount("/.well-known/", http.StripPrefix("/.well-known/", http.File
 ## See also
 
 - [About routing](../../explanation/about-routing.md#mounting-raw-http-handlers) for when to use this and when not to.
-- [How to apply page middleware](page-middleware.md) for middleware on file-based pages.
+- [How to apply middleware to a page](page-middleware.md) for middleware on file-based pages.
 - [chi documentation](https://github.com/go-chi/chi) for the full router API.

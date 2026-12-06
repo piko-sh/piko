@@ -19,6 +19,11 @@
 package driven_code_emitter_go_literal
 
 import (
+	"go/constant"
+	"go/printer"
+	"go/token"
+	"go/types"
+	"strings"
 	"testing"
 
 	goast "go/ast"
@@ -26,6 +31,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/generator/generator_domain/optimisation"
+	"piko.sh/piko/internal/generator/generator_helpers"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 )
 
 func TestBuildSingleActionArgument(t *testing.T) {
@@ -242,77 +250,6 @@ func TestEmitActionArgumentValue_Extended(t *testing.T) {
 	}
 }
 
-func TestNormaliseToCallExpr(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		expression ast_domain.Expression
-		name       string
-		wantArgs   int
-		wantNil    bool
-	}{
-		{
-			name: "CallExpr passed through unchanged",
-			expression: &ast_domain.CallExpression{
-				Callee: &ast_domain.Identifier{Name: "doSomething"},
-				Args: []ast_domain.Expression{
-					&ast_domain.StringLiteral{Value: "arg1"},
-				},
-			},
-			wantNil:  false,
-			wantArgs: 1,
-		},
-		{
-			name:       "Identifier wrapped in CallExpr with implicit $event",
-			expression: &ast_domain.Identifier{Name: "handleClick"},
-			wantNil:    false,
-			wantArgs:   1,
-		},
-		{
-			name: "BinaryExpression returns nil",
-			expression: &ast_domain.BinaryExpression{
-				Operator: ast_domain.OpPlus,
-				Left:     &ast_domain.IntegerLiteral{Value: 1},
-				Right:    &ast_domain.IntegerLiteral{Value: 2},
-			},
-			wantNil: true,
-		},
-		{
-			name:       "StringLiteral returns nil",
-			expression: &ast_domain.StringLiteral{Value: "not a call"},
-			wantNil:    true,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			result := normaliseToCallExpr(tc.expression)
-
-			if tc.wantNil {
-				assert.Nil(t, result)
-				return
-			}
-
-			require.NotNil(t, result)
-			assert.Len(t, result.Args, tc.wantArgs)
-
-			if ce, ok := tc.expression.(*ast_domain.CallExpression); ok {
-				assert.Same(t, ce, result, "CallExpr should be passed through without wrapping")
-			}
-
-			if identifier, ok := tc.expression.(*ast_domain.Identifier); ok {
-				assert.Same(t, identifier, result.Callee, "callee should be the original identifier")
-				require.Len(t, result.Args, 1)
-				eventArg, ok := result.Args[0].(*ast_domain.Identifier)
-				require.True(t, ok, "implicit argument should be an Identifier")
-				assert.Equal(t, "$event", eventArg.Name)
-			}
-		})
-	}
-}
-
 func TestBuildSingleActionArgument_NilAnnotation(t *testing.T) {
 	t.Parallel()
 
@@ -344,4 +281,77 @@ func TestBuildSingleActionArgument_NilAnnotation(t *testing.T) {
 	typeKV := requireKeyValueExpr(t, comp.Elts[0], "Type key-value")
 	typeVal := requireBasicLit(t, typeKV.Value, "Type value")
 	assert.Equal(t, "\"v\"", typeVal.Value, "should be variable type for expression")
+}
+
+func TestEmitActionArgumentValue_LiteralsMatchTheBuildTimeEncoding(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		argument ast_domain.Expression
+		name     string
+	}{
+		{name: "string", argument: &ast_domain.StringLiteral{Value: `say "hi" & 42`}},
+		{name: "integer", argument: &ast_domain.IntegerLiteral{Value: 42}},
+		{name: "negative integer", argument: &ast_domain.IntegerLiteral{Value: -7}},
+		{name: "float", argument: &ast_domain.FloatLiteral{Value: 1.5}},
+		{name: "whole float", argument: &ast_domain.FloatLiteral{Value: 3}},
+		{name: "large float", argument: &ast_domain.FloatLiteral{Value: 1e21}},
+		{name: "true", argument: &ast_domain.BooleanLiteral{Value: true}},
+		{name: "false", argument: &ast_domain.BooleanLiteral{Value: false}},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			directive := ast_domain.Directive{
+				Type:          ast_domain.DirectiveOn,
+				Modifier:      "action",
+				IsStaticEvent: true,
+				Expression:    &ast_domain.CallExpression{Callee: &ast_domain.Identifier{Name: "handle"}, Args: []ast_domain.Expression{testCase.argument}},
+			}
+			node := (&ast_domain.TemplateNode{NodeType: ast_domain.NodeElement, TagName: "button"}).SetOnEvents(map[string][]ast_domain.Directive{"click": {directive}})
+			plan := optimisation.NewPlanner(optimisation.PlanContext{}).PlanMaterialised(materialised(t, node, optimisation.Input{}), "")
+			require.Len(t, plan.Slots, 1)
+			require.Equal(t, optimisation.AttributeSlotStatic, plan.Slots[0].Kind)
+
+			ae := &attributeEmitter{emitter: &emitter{config: EmitterConfig{}, ctx: NewEmitterContext()}, expressionEmitter: &mockExpressionEmitter{}}
+			argType, value, prereqs, diagnostics := ae.emitActionArgumentValue(testCase.argument)
+			require.Empty(t, diagnostics)
+			require.Empty(t, prereqs)
+			renderTime := pagecontract_dto.ActionArgument{Type: argType, Value: evaluateLiteralExpression(t, value)}
+
+			assert.Equal(t,
+				plan.Slots[0].Value,
+				generator_helpers.EncodeStaticActionPayload(pagecontract_dto.ActionPayload{Function: "handle", Args: []pagecontract_dto.ActionArgument{renderTime}}),
+			)
+		})
+	}
+}
+
+func evaluateLiteralExpression(t *testing.T, expression goast.Expr) any {
+	t.Helper()
+	var source strings.Builder
+	require.NoError(t, printer.Fprint(&source, token.NewFileSet(), expression))
+	typeAndValue, err := types.Eval(token.NewFileSet(), nil, token.NoPos, source.String())
+	require.NoError(t, err)
+	require.NotNil(t, typeAndValue.Value, "the emitted argument %s is not a constant", source.String())
+
+	basic, ok := typeAndValue.Type.Underlying().(*types.Basic)
+	require.True(t, ok)
+	switch {
+	case basic.Info()&types.IsString != 0:
+		return constant.StringVal(typeAndValue.Value)
+	case basic.Info()&types.IsBoolean != 0:
+		return constant.BoolVal(typeAndValue.Value)
+	case basic.Kind() == types.Int64:
+		integer, exact := constant.Int64Val(typeAndValue.Value)
+		require.True(t, exact)
+		return integer
+	case basic.Kind() == types.Float64:
+		float, _ := constant.Float64Val(typeAndValue.Value)
+		return float
+	}
+	require.Failf(t, "unsupported argument type", "%s", typeAndValue.Type)
+	return nil
 }

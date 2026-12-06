@@ -168,7 +168,7 @@ func TestLogBatchFailedLogWriteLeavesCacheUnchanged(t *testing.T) {
 	adapter := openArticleLog(t, t.TempDir())
 	defer func() { _ = adapter.Close(ctx) }()
 
-	require.NoError(t, adapter.wal.Close(), "close the log underneath the cache")
+	require.NoError(t, adapter.wal.Close(t.Context()), "close the log underneath the cache")
 
 	assert.Error(t, adapter.Set(ctx, "lost", article("lost")), "a write the log refuses must fail")
 	assert.False(t, present(adapter, "lost"), "a write the log refused must not reach the cache")

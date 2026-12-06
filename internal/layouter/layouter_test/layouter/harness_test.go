@@ -22,6 +22,7 @@ import (
 	"context"
 	"encoding/json"
 	"flag"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -30,6 +31,7 @@ import (
 
 	"piko.sh/piko/internal/annotator/annotator_adapters"
 	"piko.sh/piko/internal/annotator/annotator_domain"
+	"piko.sh/piko/internal/annotator/annotator_test/annotatortest"
 	esbuildconfig "piko.sh/piko/internal/esbuild/config"
 	"piko.sh/piko/internal/inspector/inspector_adapters"
 	"piko.sh/piko/internal/inspector/inspector_domain"
@@ -38,6 +40,7 @@ import (
 	"piko.sh/piko/internal/layouter/layouter_domain"
 	"piko.sh/piko/internal/layouter/layouter_dto"
 	"piko.sh/piko/internal/resolver/resolver_adapters"
+	"piko.sh/piko/internal/sourceset/sourceset_adapters"
 )
 
 var (
@@ -56,6 +59,10 @@ type realFSReader struct{}
 
 func (*realFSReader) ReadFile(_ context.Context, filePath string) ([]byte, error) {
 	return os.ReadFile(filePath)
+}
+
+func (*realFSReader) StatFile(_ context.Context, filePath string) (fs.FileInfo, error) {
+	return os.Stat(filePath)
 }
 
 func runLayoutTest(t *testing.T, testDirectory string) {
@@ -97,19 +104,22 @@ func runLayoutTest(t *testing.T, testDirectory string) {
 
 	cache := annotator_adapters.NewComponentCache()
 	annotatorService := annotator_domain.NewAnnotatorService(&annotator_domain.AnnotatorServiceConfig{
-		Resolver:            resolver,
-		FSReader:            &realFSReader{},
-		TypeInspector:       annotator_domain.NewTypeInspectorBuilderAdapter(inspectorManager),
+		Resolver:      resolver,
+		FSReader:      &realFSReader{},
+		TypeInspector: annotator_domain.NewTypeInspectorBuilderAdapter(inspectorManager.PrepareForBuild),
+		TypeInspectorConfig: func(baseDir, moduleName string) inspector_dto.Config {
+			return inspector_dto.Config{BaseDir: baseDir, ModuleName: moduleName}
+		},
 		CSSProcessor:        cssProcessor,
 		PathsConfig:         annotator_domain.AnnotatorPathsConfig{},
 		Cache:               cache,
 		CompilationLogLevel: slog.LevelInfo,
-	})
+	}, annotator_domain.WithGoSourceTree(sourceset_adapters.NewReadOnlyDiskTree))
 
 	moduleName := resolver.GetModuleName()
 	entryPointModulePath := filepath.ToSlash(filepath.Join(moduleName, "main.pk"))
 
-	annotationResult, _, annotateError := annotatorService.Annotate(ctx, entryPointModulePath, true)
+	annotationResult, _, _, annotateError := annotatortest.AnnotateEntry(ctx, annotatorService, resolver, entryPointModulePath)
 	if annotateError != nil {
 		if spec.ShouldError {
 			return

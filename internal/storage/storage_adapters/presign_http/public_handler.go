@@ -86,7 +86,7 @@ func (h *PublicDownloadHandler) ServeHTTP(w http.ResponseWriter, r *http.Request
 	}
 
 	if !h.storageService.IsPublicRepository(repository) {
-		l.Warn("Attempted access to non-public repository",
+		l.Warn(ctx, "Attempted access to non-public repository",
 			logger_domain.String("repository", repository))
 		h.writeError(w, http.StatusForbidden, "not_public", "This repository does not allow public access")
 		return
@@ -144,7 +144,7 @@ func (h *PublicDownloadHandler) streamFile(ctx context.Context, w http.ResponseW
 		TransformConfig: nil,
 	})
 	if err != nil {
-		l.Error("Failed to retrieve file", logger_domain.Error(err))
+		l.Error(ctx, "Failed to retrieve file", logger_domain.Error(err))
 		h.writeError(w, http.StatusInternalServerError, "retrieval_failed", "Failed to retrieve file")
 		return
 	}

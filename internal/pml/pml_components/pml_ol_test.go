@@ -360,9 +360,9 @@ func TestOrderedList_Transform_PreservesPikoDirectives(t *testing.T) {
 		WithChildren(liNode).
 		Build()
 
-	node.DirIf = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 		Expression: &ast_domain.Identifier{Name: "showList"},
-	}
+	})
 
 	ctx := NewTestContext().Build(node, ol)
 
@@ -370,10 +370,10 @@ func TestOrderedList_Transform_PreservesPikoDirectives(t *testing.T) {
 
 	require.Nil(t, errs)
 
-	assert.NotNil(t, result.DirIf)
-	assert.Equal(t, "showList", result.DirIf.Expression.(*ast_domain.Identifier).Name)
+	assert.NotNil(t, result.GetDirective(ast_domain.DirectiveIf))
+	assert.Equal(t, "showList", result.GetDirective(ast_domain.DirectiveIf).Expression.(*ast_domain.Identifier).Name)
 
-	assert.Nil(t, node.DirIf)
+	assert.Nil(t, node.GetDirective(ast_domain.DirectiveIf))
 }
 
 func TestOrderedList_Transform_MultipleListItems(t *testing.T) {

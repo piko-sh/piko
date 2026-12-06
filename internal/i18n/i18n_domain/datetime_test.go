@@ -263,7 +263,7 @@ func TestFormatDateTime_TimeFormats(t *testing.T) {
 
 func TestRender_DateTime(t *testing.T) {
 	store := NewStore("en-GB")
-	store.AddTranslations("en-GB", map[string]string{
+	store.AddTranslations(t.Context(), "en-GB", map[string]string{
 		"event": "Event on ${date}",
 	})
 
@@ -274,13 +274,13 @@ func TestRender_DateTime(t *testing.T) {
 		"date": testTime,
 	}
 
-	result := Render(entry, vars, nil, "en-GB", buffer)
+	result := Render(t.Context(), entry, vars, nil, "en-GB", buffer)
 	assert.Equal(t, "Event on 15 Jan 2024 14:30:45", result)
 }
 
 func TestRender_DateTimeWithStyle(t *testing.T) {
 	store := NewStore("en-GB")
-	store.AddTranslations("en-GB", map[string]string{
+	store.AddTranslations(t.Context(), "en-GB", map[string]string{
 		"event": "Event on ${date}",
 	})
 
@@ -291,13 +291,13 @@ func TestRender_DateTimeWithStyle(t *testing.T) {
 		"date": NewDateTime(testTime).Short().DateOnly(),
 	}
 
-	result := Render(entry, vars, nil, "en-GB", buffer)
+	result := Render(t.Context(), entry, vars, nil, "en-GB", buffer)
 	assert.Equal(t, "Event on 15/01/2024", result)
 }
 
 func TestRender_DateTimeUS(t *testing.T) {
 	store := NewStore("en-US")
-	store.AddTranslations("en-US", map[string]string{
+	store.AddTranslations(t.Context(), "en-US", map[string]string{
 		"event": "Event on ${date}",
 	})
 
@@ -308,13 +308,13 @@ func TestRender_DateTimeUS(t *testing.T) {
 		"date": NewDateTime(testTime).Short().DateOnly(),
 	}
 
-	result := Render(entry, vars, nil, "en-US", buffer)
+	result := Render(t.Context(), entry, vars, nil, "en-US", buffer)
 	assert.Equal(t, "Event on 01/15/2024", result)
 }
 
 func TestTranslation_TimeVar(t *testing.T) {
 	store := NewStore("en-GB")
-	store.AddTranslations("en-GB", map[string]string{
+	store.AddTranslations(t.Context(), "en-GB", map[string]string{
 		"message": "Created at ${timestamp}",
 	})
 	pool := NewStrBufPool(64)
@@ -329,7 +329,7 @@ func TestTranslation_TimeVar(t *testing.T) {
 
 func TestTranslation_DateTimeVar(t *testing.T) {
 	store := NewStore("en-GB")
-	store.AddTranslations("en-GB", map[string]string{
+	store.AddTranslations(t.Context(), "en-GB", map[string]string{
 		"message": "Event: ${when}",
 	})
 	pool := NewStrBufPool(64)
@@ -344,7 +344,7 @@ func TestTranslation_DateTimeVar(t *testing.T) {
 
 func TestTranslation_DateTimeVarUS(t *testing.T) {
 	store := NewStore("en-US")
-	store.AddTranslations("en-US", map[string]string{
+	store.AddTranslations(t.Context(), "en-US", map[string]string{
 		"message": "Event: ${when}",
 	})
 	pool := NewStrBufPool(64)
@@ -359,7 +359,7 @@ func TestTranslation_DateTimeVarUS(t *testing.T) {
 
 func TestTranslation_DateTimeVarFull(t *testing.T) {
 	store := NewStore("en-GB")
-	store.AddTranslations("en-GB", map[string]string{
+	store.AddTranslations(t.Context(), "en-GB", map[string]string{
 		"message": "Meeting: ${when}",
 	})
 	pool := NewStrBufPool(64)
@@ -399,7 +399,7 @@ func BenchmarkDateTime_FluentAPI(b *testing.B) {
 
 func BenchmarkRender_WithDateTime(b *testing.B) {
 	store := NewStore("en-GB")
-	store.AddTranslations("en-GB", map[string]string{
+	store.AddTranslations(b.Context(), "en-GB", map[string]string{
 		"event": "Event on ${date}",
 	})
 	buffer := NewStrBuf(64)
@@ -410,6 +410,6 @@ func BenchmarkRender_WithDateTime(b *testing.B) {
 	b.ResetTimer()
 
 	for b.Loop() {
-		_ = Render(entry, vars, nil, "en-GB", buffer)
+		_ = Render(b.Context(), entry, vars, nil, "en-GB", buffer)
 	}
 }

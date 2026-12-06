@@ -94,99 +94,85 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 			tempVar5 := arena.GetNode()
 			tempVar5.NodeType = pikoruntime.NodeElement
 			tempVar5.TagName = "li"
-			_, tempVar6Slice := arena.GetAttrSlice(4)
-			tempVar5.Attributes = tempVar6Slice
-			_, tempVar7Slice := arena.GetAttrWriterSlice(1)
-			tempVar5.AttributeWriters = tempVar7Slice
-			_, tempVar8Slice := arena.GetChildSlice(3)
-			tempVar5.Children = tempVar8Slice
-			tempVar5.Attributes = append(tempVar5.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_tasks_7938d96c"})
-			tempVar5.Attributes = append(tempVar5.Attributes, pikoruntime.HTMLAttribute{Name: "data-status", Value: "{{ task.Status }}"})
-			tempVar5.Attributes = append(tempVar5.Attributes, pikoruntime.HTMLAttribute{Name: "data-priority", Value: "{{ task.Priority }}"})
-			tempVar5.Attributes = append(tempVar5.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "task-item"})
-			tempVar9 := arena.GetDirectWriter()
-			tempVar9.SetName("p-key")
-			tempVar9.AppendString("r.0:1:0.")
-			tempVar9.AppendFNVString(pikoruntime.ValueToString(__pikoLoopIdx))
-			tempVar5.AttributeWriters = append(tempVar5.AttributeWriters, tempVar9)
+			tempVar5.Attributes = staticAttrs_3
+			_, tempVar6Slice := arena.GetAttrWriterSlice(1)
+			tempVar5.AttributeWriters = tempVar6Slice
+			_, tempVar7Slice := arena.GetChildSlice(3)
+			tempVar5.Children = tempVar7Slice
+			tempVar8 := arena.GetDirectWriter()
+			tempVar8.SetName("p-key")
+			tempVar8.AppendString("r.0:1:0.")
+			tempVar8.AppendInt(int64(__pikoLoopIdx))
+			tempVar5.AttributeWriters = append(tempVar5.AttributeWriters, tempVar8)
 			// line pages/tasks.pk:56
-			tempVar10 := arena.GetNode()
-			tempVar10.NodeType = pikoruntime.NodeElement
-			tempVar10.TagName = "span"
-			_, tempVar11Slice := arena.GetAttrSlice(2)
-			tempVar10.Attributes = tempVar11Slice
-			_, tempVar12Slice := arena.GetAttrWriterSlice(1)
-			tempVar10.AttributeWriters = tempVar12Slice
-			_, tempVar13Slice := arena.GetChildSlice(1)
-			tempVar10.Children = tempVar13Slice
-			tempVar10.Attributes = append(tempVar10.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_tasks_7938d96c"})
-			tempVar10.Attributes = append(tempVar10.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "task-title"})
+			tempVar9 := arena.GetNode()
+			tempVar9.NodeType = pikoruntime.NodeElement
+			tempVar9.TagName = "span"
+			tempVar9.Attributes = staticAttrs_4
+			_, tempVar10Slice := arena.GetAttrWriterSlice(1)
+			tempVar9.AttributeWriters = tempVar10Slice
+			_, tempVar11Slice := arena.GetChildSlice(1)
+			tempVar9.Children = tempVar11Slice
+			tempVar12 := arena.GetDirectWriter()
+			tempVar12.SetName("p-key")
+			tempVar12.AppendString("r.0:1:0.")
+			tempVar12.AppendInt(int64(__pikoLoopIdx))
+			tempVar12.AppendString(":0")
+			tempVar9.AttributeWriters = append(tempVar9.AttributeWriters, tempVar12)
+			// line pages/tasks.pk:56
+			tempVar13 := arena.GetNode()
+			tempVar13.NodeType = pikoruntime.NodeText
 			tempVar14 := arena.GetDirectWriter()
-			tempVar14.SetName("p-key")
-			tempVar14.AppendString("r.0:1:0.")
-			tempVar14.AppendFNVString(pikoruntime.ValueToString(task))
-			tempVar14.AppendString(":0")
-			tempVar10.AttributeWriters = append(tempVar10.AttributeWriters, tempVar14)
-			// line pages/tasks.pk:56
+			tempVar14.AppendEscapeString(task.Title)
+			tempVar13.TextContentWriter = tempVar14
+			tempVar9.Children = append(tempVar9.Children, tempVar13)
+			tempVar5.Children = append(tempVar5.Children, tempVar9)
+			// line pages/tasks.pk:57
 			tempVar15 := arena.GetNode()
-			tempVar15.NodeType = pikoruntime.NodeText
-			tempVar16 := arena.GetDirectWriter()
-			tempVar16.AppendEscapeString(task.Title)
-			tempVar15.TextContentWriter = tempVar16
-			tempVar10.Children = append(tempVar10.Children, tempVar15)
-			tempVar5.Children = append(tempVar5.Children, tempVar10)
+			tempVar15.NodeType = pikoruntime.NodeElement
+			tempVar15.TagName = "span"
+			tempVar15.Attributes = staticAttrs_5
+			_, tempVar16Slice := arena.GetAttrWriterSlice(1)
+			tempVar15.AttributeWriters = tempVar16Slice
+			_, tempVar17Slice := arena.GetChildSlice(1)
+			tempVar15.Children = tempVar17Slice
+			tempVar18 := arena.GetDirectWriter()
+			tempVar18.SetName("p-key")
+			tempVar18.AppendString("r.0:1:0.")
+			tempVar18.AppendInt(int64(__pikoLoopIdx))
+			tempVar18.AppendString(":1")
+			tempVar15.AttributeWriters = append(tempVar15.AttributeWriters, tempVar18)
 			// line pages/tasks.pk:57
-			tempVar17 := arena.GetNode()
-			tempVar17.NodeType = pikoruntime.NodeElement
-			tempVar17.TagName = "span"
-			_, tempVar18Slice := arena.GetAttrSlice(2)
-			tempVar17.Attributes = tempVar18Slice
-			_, tempVar19Slice := arena.GetAttrWriterSlice(1)
-			tempVar17.AttributeWriters = tempVar19Slice
-			_, tempVar20Slice := arena.GetChildSlice(1)
-			tempVar17.Children = tempVar20Slice
-			tempVar17.Attributes = append(tempVar17.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_tasks_7938d96c"})
-			tempVar17.Attributes = append(tempVar17.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "task-status status-{{ task.Status }}"})
-			tempVar21 := arena.GetDirectWriter()
-			tempVar21.SetName("p-key")
-			tempVar21.AppendString("r.0:1:0.")
-			tempVar21.AppendFNVString(pikoruntime.ValueToString(task))
-			tempVar21.AppendString(":1")
-			tempVar17.AttributeWriters = append(tempVar17.AttributeWriters, tempVar21)
-			// line pages/tasks.pk:57
-			tempVar22 := arena.GetNode()
-			tempVar22.NodeType = pikoruntime.NodeText
-			tempVar23 := arena.GetDirectWriter()
-			tempVar23.AppendEscapeString(task.Status)
-			tempVar22.TextContentWriter = tempVar23
-			tempVar17.Children = append(tempVar17.Children, tempVar22)
-			tempVar5.Children = append(tempVar5.Children, tempVar17)
+			tempVar19 := arena.GetNode()
+			tempVar19.NodeType = pikoruntime.NodeText
+			tempVar20 := arena.GetDirectWriter()
+			tempVar20.AppendEscapeString(task.Status)
+			tempVar19.TextContentWriter = tempVar20
+			tempVar15.Children = append(tempVar15.Children, tempVar19)
+			tempVar5.Children = append(tempVar5.Children, tempVar15)
 			// line pages/tasks.pk:58
-			tempVar24 := arena.GetNode()
-			tempVar24.NodeType = pikoruntime.NodeElement
-			tempVar24.TagName = "span"
-			_, tempVar25Slice := arena.GetAttrSlice(2)
-			tempVar24.Attributes = tempVar25Slice
-			_, tempVar26Slice := arena.GetAttrWriterSlice(1)
-			tempVar24.AttributeWriters = tempVar26Slice
-			_, tempVar27Slice := arena.GetChildSlice(1)
-			tempVar24.Children = tempVar27Slice
-			tempVar24.Attributes = append(tempVar24.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_tasks_7938d96c"})
-			tempVar24.Attributes = append(tempVar24.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "task-priority priority-{{ task.Priority }}"})
-			tempVar28 := arena.GetDirectWriter()
-			tempVar28.SetName("p-key")
-			tempVar28.AppendString("r.0:1:0.")
-			tempVar28.AppendFNVString(pikoruntime.ValueToString(task))
-			tempVar28.AppendString(":2")
-			tempVar24.AttributeWriters = append(tempVar24.AttributeWriters, tempVar28)
+			tempVar21 := arena.GetNode()
+			tempVar21.NodeType = pikoruntime.NodeElement
+			tempVar21.TagName = "span"
+			tempVar21.Attributes = staticAttrs_6
+			_, tempVar22Slice := arena.GetAttrWriterSlice(1)
+			tempVar21.AttributeWriters = tempVar22Slice
+			_, tempVar23Slice := arena.GetChildSlice(1)
+			tempVar21.Children = tempVar23Slice
+			tempVar24 := arena.GetDirectWriter()
+			tempVar24.SetName("p-key")
+			tempVar24.AppendString("r.0:1:0.")
+			tempVar24.AppendInt(int64(__pikoLoopIdx))
+			tempVar24.AppendString(":2")
+			tempVar21.AttributeWriters = append(tempVar21.AttributeWriters, tempVar24)
 			// line pages/tasks.pk:58
-			tempVar29 := arena.GetNode()
-			tempVar29.NodeType = pikoruntime.NodeText
-			tempVar30 := arena.GetDirectWriter()
-			tempVar30.AppendEscapeString(task.Priority)
-			tempVar29.TextContentWriter = tempVar30
-			tempVar24.Children = append(tempVar24.Children, tempVar29)
-			tempVar5.Children = append(tempVar5.Children, tempVar24)
+			tempVar25 := arena.GetNode()
+			tempVar25.NodeType = pikoruntime.NodeText
+			tempVar26 := arena.GetDirectWriter()
+			tempVar26.AppendEscapeString(task.Priority)
+			tempVar25.TextContentWriter = tempVar26
+			tempVar21.Children = append(tempVar21.Children, tempVar25)
+			tempVar5.Children = append(tempVar5.Children, tempVar21)
 			tempVar3.Children = append(tempVar3.Children, tempVar5)
 		}
 	}
@@ -202,6 +188,10 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 var (
 	staticAttrs_1        []pikoruntime.HTMLAttribute // SOURCE: pages/tasks.pk, LINE: 52
 	staticAttrs_2        []pikoruntime.HTMLAttribute // SOURCE: pages/tasks.pk, LINE: 54
+	staticAttrs_3        []pikoruntime.HTMLAttribute // SOURCE: pages/tasks.pk, LINE: 55
+	staticAttrs_4        []pikoruntime.HTMLAttribute // SOURCE: pages/tasks.pk, LINE: 56
+	staticAttrs_5        []pikoruntime.HTMLAttribute // SOURCE: pages/tasks.pk, LINE: 57
+	staticAttrs_6        []pikoruntime.HTMLAttribute // SOURCE: pages/tasks.pk, LINE: 58
 	staticNode_1         *pikoruntime.TemplateNode   // SOURCE: pages/tasks.pk, LINE: 53
 	staticNode_1_child_0 *pikoruntime.TemplateNode   // SOURCE: pages/tasks.pk, LINE: 53
 )
@@ -220,6 +210,10 @@ func init() {
 	staticNode_1_child_0.TextContent = "Tasks"
 	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_0)
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_tasks_7938d96c"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"}}
+	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_tasks_7938d96c"}, pikoruntime.HTMLAttribute{Name: "class", Value: "task-item"}, pikoruntime.HTMLAttribute{Name: "data-status", Value: "{{ task.Status }}"}, pikoruntime.HTMLAttribute{Name: "data-priority", Value: "{{ task.Priority }}"}}
+	staticAttrs_4 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_tasks_7938d96c"}, pikoruntime.HTMLAttribute{Name: "class", Value: "task-title"}}
+	staticAttrs_5 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_tasks_7938d96c"}, pikoruntime.HTMLAttribute{Name: "class", Value: "task-status status-{{ task.Status }}"}}
+	staticAttrs_6 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_tasks_7938d96c"}, pikoruntime.HTMLAttribute{Name: "class", Value: "task-priority priority-{{ task.Priority }}"}}
 }
 func init() {
 	pikoruntime.RegisterASTFunc("testcase_08_ast_filtering/dist/pages/pages_tasks_7938d96c", BuildAST)

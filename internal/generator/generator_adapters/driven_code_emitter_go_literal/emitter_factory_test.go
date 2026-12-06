@@ -23,13 +23,15 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/generator/generator_domain"
+	"piko.sh/piko/internal/generator/generator_dto"
 )
 
 func TestNewEmitterFactory(t *testing.T) {
 	t.Parallel()
 
-	factory := NewEmitterFactory(nil)
+	factory := NewEmitterFactory()
 
 	require.NotNil(t, factory, "NewEmitterFactory should return non-nil")
 }
@@ -37,7 +39,7 @@ func TestNewEmitterFactory(t *testing.T) {
 func TestEmitterFactory_ImplementsCodeEmitterFactoryPort(t *testing.T) {
 	t.Parallel()
 
-	factory := NewEmitterFactory(nil)
+	factory := NewEmitterFactory()
 
 	var _ generator_domain.CodeEmitterFactoryPort = factory
 	assert.NotNil(t, factory)
@@ -46,7 +48,7 @@ func TestEmitterFactory_ImplementsCodeEmitterFactoryPort(t *testing.T) {
 func TestEmitterFactory_NewEmitter(t *testing.T) {
 	t.Parallel()
 
-	factory := NewEmitterFactory(nil)
+	factory := NewEmitterFactory()
 
 	em := factory.NewEmitter()
 
@@ -58,7 +60,7 @@ func TestEmitterFactory_NewEmitter(t *testing.T) {
 func TestEmitterFactory_NewEmitter_ReturnsNewInstances(t *testing.T) {
 	t.Parallel()
 
-	factory := NewEmitterFactory(nil)
+	factory := NewEmitterFactory()
 
 	emitter1 := factory.NewEmitter()
 	emitter2 := factory.NewEmitter()
@@ -66,4 +68,15 @@ func TestEmitterFactory_NewEmitter_ReturnsNewInstances(t *testing.T) {
 	require.NotNil(t, emitter1)
 	require.NotNil(t, emitter2)
 	assert.NotSame(t, emitter1, emitter2, "Each call should return a new instance")
+}
+
+func TestEmitter_EmissionWithoutTheStageResultIsAnError(t *testing.T) {
+	t.Parallel()
+
+	em := NewEmitterFactory().NewEmitter()
+	request := generator_dto.GenerateRequest{SourcePath: "/project/pages/main.pk"}
+
+	_, _, err := em.EmitCode(t.Context(), &annotator_dto.AnnotationResult{}, nil, request)
+
+	require.ErrorIs(t, err, errNoOptimisedTemplate)
 }

@@ -26,7 +26,7 @@ func BenchmarkResolveClient_DirectConnection(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	request := httptest.NewRequest("GET", "/", nil)
+	request := httptest.NewRequestWithContext(b.Context(), "GET", "/", nil)
 	request.RemoteAddr = "192.168.1.100:54321"
 
 	b.ReportAllocs()
@@ -41,7 +41,7 @@ func BenchmarkResolveClient_TrustedProxyXFF(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	request := httptest.NewRequest("GET", "/", nil)
+	request := httptest.NewRequestWithContext(b.Context(), "GET", "/", nil)
 	request.RemoteAddr = "10.0.0.1:54321"
 	request.Header.Set("X-Forwarded-For", "203.0.113.50, 10.0.0.1")
 
@@ -57,7 +57,7 @@ func BenchmarkResolveClient_TrustedProxyCF(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	request := httptest.NewRequest("GET", "/", nil)
+	request := httptest.NewRequestWithContext(b.Context(), "GET", "/", nil)
 	request.RemoteAddr = "10.0.0.1:54321"
 	request.Header.Set("CF-Connecting-IP", "203.0.113.50")
 
@@ -73,7 +73,7 @@ func BenchmarkResolveClient_TrustedProxyXRealIP(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	request := httptest.NewRequest("GET", "/", nil)
+	request := httptest.NewRequestWithContext(b.Context(), "GET", "/", nil)
 	request.RemoteAddr = "10.0.0.1:54321"
 	request.Header.Set("X-Real-IP", "203.0.113.50")
 
@@ -89,7 +89,7 @@ func BenchmarkResolveClient_XFF_MultiHop(b *testing.B) {
 	if err != nil {
 		b.Fatal(err)
 	}
-	request := httptest.NewRequest("GET", "/", nil)
+	request := httptest.NewRequestWithContext(b.Context(), "GET", "/", nil)
 	request.RemoteAddr = "10.0.0.1:54321"
 	request.Header.Set("X-Forwarded-For", "spoofed, 203.0.113.50, 10.0.0.2, 10.0.0.3")
 

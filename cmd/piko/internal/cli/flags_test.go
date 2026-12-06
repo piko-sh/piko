@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestParseGlobalFlags_Defaults(t *testing.T) {
@@ -234,4 +235,67 @@ func TestParseGlobalFlags_CertsDefault_Empty(t *testing.T) {
 	opts, _ := parseGlobalFlags([]string{"health"})
 
 	assert.Empty(t, opts.CertsDir, "CertsDir = %q, want empty", opts.CertsDir)
+}
+
+func TestResolveOutputDirectory(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name          string
+		output        string
+		directory     string
+		wantDirectory string
+		wantOutput    string
+		wantErr       string
+		directorySet  bool
+	}{
+		{
+			name:          "an explicit directory keeps the output format",
+			output:        "json",
+			directory:     "./pprof",
+			directorySet:  true,
+			wantDirectory: "./pprof",
+			wantOutput:    "json",
+		},
+		{
+			name:          "a directory in the output flag becomes the directory",
+			output:        "./pprof",
+			directory:     ".",
+			wantDirectory: "./pprof",
+			wantOutput:    defaultOutputFormat,
+		},
+		{
+			name:          "the default directory applies without either flag",
+			output:        defaultOutputFormat,
+			directory:     ".",
+			wantDirectory: ".",
+			wantOutput:    defaultOutputFormat,
+		},
+		{
+			name:         "an unsupported format alongside a directory is rejected",
+			output:       "yaml",
+			directory:    "./pprof",
+			directorySet: true,
+			wantErr:      "unsupported output format",
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			opts := &GlobalOptions{Output: testCase.output}
+
+			directory, err := resolveOutputDirectory(opts, testCase.directory, testCase.directorySet,
+				"watchdog download", directoryCommandFormats)
+
+			if testCase.wantErr != "" {
+				require.ErrorContains(t, err, testCase.wantErr)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, testCase.wantDirectory, directory)
+			assert.Equal(t, testCase.wantOutput, opts.Output)
+		})
+	}
 }

@@ -457,7 +457,7 @@ func (m *SummaryMemory) AddMessage(ctx context.Context, conversationID string, m
 	if len(state.Messages) > m.config.BufferSize*2 {
 		err = m.summariseOldMessages(ctx, state)
 		if err != nil {
-			l.Warn("Failed to summarise conversation history",
+			l.Warn(ctx, "Failed to summarise conversation history",
 				logger_domain.Error(err),
 			)
 		}

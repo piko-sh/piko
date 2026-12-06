@@ -326,8 +326,7 @@ func TestSourceLength_AllExpressionTypes(t *testing.T) {
 				"SourceLength mismatch for input: %s\nExpected: %d\nActual: %d",
 				tc.input, tc.expectedSourceLen, actualLen)
 
-			loc := expression.GetRelativeLocation()
-			require.GreaterOrEqual(t, loc.Offset, 0, "Offset should be non-negative")
+			require.Positive(t, expression.GetRelativeLocation().Column, "Column should be one-based")
 
 			if tc.additionalChecks != nil {
 				tc.additionalChecks(t, expression)
@@ -408,12 +407,8 @@ func TestLocation_Offset(t *testing.T) {
 			require.Empty(t, diagnostics)
 			require.NotNil(t, expression)
 
-			loc := expression.GetRelativeLocation()
-			require.GreaterOrEqual(t, loc.Offset, 0)
-
-			expectedEndOffset := len(tc.input)
-			actualEndOffset := loc.Offset + expression.GetSourceLength()
-			require.LessOrEqual(t, actualEndOffset, expectedEndOffset,
+			require.Positive(t, expression.GetRelativeLocation().Column)
+			require.LessOrEqual(t, expression.GetSourceLength(), len(tc.input),
 				"Expression span should not exceed input length")
 		})
 	}
@@ -433,17 +428,17 @@ func TestSourceLength_Encoding(t *testing.T) {
 	var expressions []ast_domain.Expression
 	for node := range ast.Nodes() {
 
-		if node.DirIf != nil && node.DirIf.Expression != nil {
-			expressions = append(expressions, node.DirIf.Expression)
+		if node.GetDirective(ast_domain.DirectiveIf) != nil && node.GetDirective(ast_domain.DirectiveIf).Expression != nil {
+			expressions = append(expressions, node.GetDirective(ast_domain.DirectiveIf).Expression)
 		}
-		if node.DirFor != nil && node.DirFor.Expression != nil {
-			expressions = append(expressions, node.DirFor.Expression)
+		if node.GetDirective(ast_domain.DirectiveFor) != nil && node.GetDirective(ast_domain.DirectiveFor).Expression != nil {
+			expressions = append(expressions, node.GetDirective(ast_domain.DirectiveFor).Expression)
 		}
-		if node.DirClass != nil && node.DirClass.Expression != nil {
-			expressions = append(expressions, node.DirClass.Expression)
+		if node.GetDirective(ast_domain.DirectiveClass) != nil && node.GetDirective(ast_domain.DirectiveClass).Expression != nil {
+			expressions = append(expressions, node.GetDirective(ast_domain.DirectiveClass).Expression)
 		}
 
-		for _, handlers := range node.OnEvents {
+		for _, handlers := range node.OnEvents() {
 			for _, handler := range handlers {
 				if handler.Expression != nil {
 					expressions = append(expressions, handler.Expression)
@@ -451,7 +446,7 @@ func TestSourceLength_Encoding(t *testing.T) {
 			}
 		}
 
-		for _, part := range node.RichText {
+		for _, part := range node.RichText() {
 			if !part.IsLiteral && part.Expression != nil {
 				expressions = append(expressions, part.Expression)
 			}
@@ -461,14 +456,14 @@ func TestSourceLength_Encoding(t *testing.T) {
 	require.NotEmpty(t, expressions, "Should have collected expressions from AST")
 
 	type expressionSnapshot struct {
+		location     ast_domain.Location
 		sourceLength int
-		offset       int
 	}
 	originalValues := make([]expressionSnapshot, len(expressions))
 	for i, expression := range expressions {
 		originalValues[i] = expressionSnapshot{
+			location:     expression.GetRelativeLocation(),
 			sourceLength: expression.GetSourceLength(),
-			offset:       expression.GetRelativeLocation().Offset,
 		}
 	}
 
@@ -481,23 +476,23 @@ func TestSourceLength_Encoding(t *testing.T) {
 
 	var rtExpressions []ast_domain.Expression
 	for node := range roundTripped.Nodes() {
-		if node.DirIf != nil && node.DirIf.Expression != nil {
-			rtExpressions = append(rtExpressions, node.DirIf.Expression)
+		if node.GetDirective(ast_domain.DirectiveIf) != nil && node.GetDirective(ast_domain.DirectiveIf).Expression != nil {
+			rtExpressions = append(rtExpressions, node.GetDirective(ast_domain.DirectiveIf).Expression)
 		}
-		if node.DirFor != nil && node.DirFor.Expression != nil {
-			rtExpressions = append(rtExpressions, node.DirFor.Expression)
+		if node.GetDirective(ast_domain.DirectiveFor) != nil && node.GetDirective(ast_domain.DirectiveFor).Expression != nil {
+			rtExpressions = append(rtExpressions, node.GetDirective(ast_domain.DirectiveFor).Expression)
 		}
-		if node.DirClass != nil && node.DirClass.Expression != nil {
-			rtExpressions = append(rtExpressions, node.DirClass.Expression)
+		if node.GetDirective(ast_domain.DirectiveClass) != nil && node.GetDirective(ast_domain.DirectiveClass).Expression != nil {
+			rtExpressions = append(rtExpressions, node.GetDirective(ast_domain.DirectiveClass).Expression)
 		}
-		for _, handlers := range node.OnEvents {
+		for _, handlers := range node.OnEvents() {
 			for _, handler := range handlers {
 				if handler.Expression != nil {
 					rtExpressions = append(rtExpressions, handler.Expression)
 				}
 			}
 		}
-		for _, part := range node.RichText {
+		for _, part := range node.RichText() {
 			if !part.IsLiteral && part.Expression != nil {
 				rtExpressions = append(rtExpressions, part.Expression)
 			}
@@ -509,12 +504,11 @@ func TestSourceLength_Encoding(t *testing.T) {
 
 	for i := range rtExpressions {
 		actualLen := rtExpressions[i].GetSourceLength()
-		actualOffset := rtExpressions[i].GetRelativeLocation().Offset
 
 		require.Equal(t, originalValues[i].sourceLength, actualLen,
 			"SourceLength should be preserved after round-trip for expression %d", i)
-		require.Equal(t, originalValues[i].offset, actualOffset,
-			"Offset should be preserved after round-trip for expression %d", i)
+		require.Equal(t, originalValues[i].location, rtExpressions[i].GetRelativeLocation(),
+			"Location should be preserved after round-trip for expression %d", i)
 	}
 }
 

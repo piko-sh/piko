@@ -13,6 +13,8 @@
           "defined_in_file_path": "16_transitive_dependency/src/main.go",
           "type_string": "main.Request",
           "underlying_type_string": "struct{RequestedItem lib.Item}",
+          "canonical_type_string": "testcase_16_transitive_dependency.Request",
+          "canonical_underlying_type_string": "struct{RequestedItem testcase_16_transitive_dependency/lib.Item}",
           "fields": [
             {
               "definition_file_path": "16_transitive_dependency/src/main.go",
@@ -22,6 +24,7 @@
               "declaring_type_name": "Request",
               "name": "RequestedItem",
               "type_string": "lib.Item",
+              "canonical_type_string": "testcase_16_transitive_dependency/lib.Item",
               "raw_tag": "",
               "definition_line": 24,
               "definition_column": 2,
@@ -55,6 +58,8 @@
           "defined_in_file_path": "16_transitive_dependency/src/lib/types.go",
           "type_string": "lib.Item",
           "underlying_type_string": "struct{ItemID uuid.UUID}",
+          "canonical_type_string": "testcase_16_transitive_dependency/lib.Item",
+          "canonical_underlying_type_string": "struct{ItemID github.com/google/uuid.UUID}",
           "fields": [
             {
               "definition_file_path": "16_transitive_dependency/src/lib/types.go",
@@ -64,11 +69,13 @@
               "declaring_type_name": "Item",
               "name": "ItemID",
               "type_string": "uuid.UUID",
+              "canonical_type_string": "github.com/google/uuid.UUID",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "element",
                   "type_string": "byte",
+                  "canonical_type_string": "byte",
                   "role": "element",
                   "underlying_type_string": "byte",
                   "pkg_path": "",

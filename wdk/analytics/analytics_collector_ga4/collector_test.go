@@ -19,10 +19,12 @@
 package analytics_collector_ga4
 
 import (
+	"bytes"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -35,6 +37,8 @@ import (
 
 	"piko.sh/json"
 	"piko.sh/piko/internal/analytics/analytics_dto"
+	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/wdk/analytics"
 	"piko.sh/piko/wdk/clock"
 	"piko.sh/piko/wdk/maths"
 )
@@ -549,6 +553,80 @@ func TestNewCollector_RejectsMissingCredentials(t *testing.T) {
 			_, err := NewCollector(testCase.measurementID, testCase.apiSecret)
 			require.Error(t, err)
 			assert.Contains(t, err.Error(), testCase.expectedError)
+		})
+	}
+}
+
+func TestNewCollector_RejectsOptionsThatAreNotPositive(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		wantErr error
+		name    string
+		options []Option
+	}{
+		{name: "positive values are accepted", options: []Option{WithBatchSize(5), WithFlushInterval(time.Second), WithTimeout(time.Second)}, wantErr: nil},
+		{name: "a zero batch size is rejected", options: []Option{WithBatchSize(0)}, wantErr: analytics.ErrNonPositiveBatchSize},
+		{name: "a negative batch size is rejected", options: []Option{WithBatchSize(-2)}, wantErr: analytics.ErrNonPositiveBatchSize},
+		{name: "a zero flush interval is rejected", options: []Option{WithFlushInterval(0)}, wantErr: analytics.ErrNonPositiveFlushInterval},
+		{name: "a negative timeout is rejected", options: []Option{WithTimeout(-time.Second)}, wantErr: analytics.ErrNonPositiveTimeout},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			collector, err := NewCollector("G-TEST", "secret", tc.options...)
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+				assert.Nil(t, collector)
+				return
+			}
+			require.NoError(t, err)
+			require.NoError(t, collector.Close(t.Context()))
+		})
+	}
+}
+
+func TestMapRevenue_LogsUnreadableRevenueThroughTheContextLogger(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		wantParams  map[string]any
+		name        string
+		wantMessage string
+		revenue     maths.Money
+	}{
+		{
+			name:        "a valid amount fills the currency and value",
+			revenue:     maths.NewMoneyFromString("49.99", "GBP"),
+			wantParams:  map[string]any{"currency": "GBP", "value": 49.99},
+			wantMessage: "",
+		},
+		{
+			name:        "an unreadable amount is logged and left out",
+			revenue:     maths.NewMoneyFromString("not a number", "GBP"),
+			wantParams:  map[string]any{},
+			wantMessage: "Analytics GA4 revenue currency code extraction failed",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var buffer bytes.Buffer
+			ctx := logger_domain.WithLogger(t.Context(), logger_domain.New(slog.New(slog.NewJSONHandler(&buffer, &slog.HandlerOptions{Level: slog.LevelDebug})), "test"))
+			params := map[string]any{}
+
+			mapRevenue(ctx, params, &tc.revenue)
+
+			assert.Equal(t, tc.wantParams, params)
+			if tc.wantMessage == "" {
+				assert.Empty(t, buffer.String())
+				return
+			}
+			assert.Contains(t, buffer.String(), tc.wantMessage)
 		})
 	}
 }

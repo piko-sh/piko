@@ -40,12 +40,43 @@ type MockTypeQuerier struct {
 	// ResolveExprToNamedTypeFunc is called by ResolveExprToNamedType when set.
 	ResolveExprToNamedTypeFunc func(expression goast.Expr, importerPackagePath, importerFilePath string) (*inspector_dto.Type, string)
 
+	// LookupNamedFunc is called by LookupNamed when set.
+	LookupNamedFunc func(packagePath, typeName string) *inspector_dto.Type
+
+	// LookupCanonicalFunc is called by LookupCanonical when set.
+	LookupCanonicalFunc func(canonical string) *inspector_dto.Type
+
+	// ResolveCanonicalNamedTypeFunc is called by ResolveCanonicalNamedType when set.
+	ResolveCanonicalNamedTypeFunc func(expression goast.Expr, canonical string) (*inspector_dto.Type, string, bool)
+
+	// ResolveCanonicalUnderlyingASTFunc is called by ResolveCanonicalUnderlyingAST when set.
+	ResolveCanonicalUnderlyingASTFunc func(expression goast.Expr, canonical string) (goast.Expr, bool)
+
+	// ResolveCanonicalUnderlyingASTWithContextFunc is called by
+	// ResolveCanonicalUnderlyingASTWithContext when set.
+	ResolveCanonicalUnderlyingASTWithContextFunc func(expression goast.Expr, canonical, importerFilePath string) (goast.Expr, string, bool)
+
+	// FindMethodInfoCanonicalFunc is called by FindMethodInfoCanonical when set. When nil,
+	// FindMethodInfoCanonical delegates to FindMethodInfo.
+	FindMethodInfoCanonicalFunc func(ctx context.Context, baseType goast.Expr, canonical, methodName, importerPackagePath, importerFilePath string) *inspector_dto.Method
+
+	// FindMethodSignatureCanonicalFunc is called by FindMethodSignatureCanonical when set.
+	// When nil, FindMethodSignatureCanonical delegates to FindMethodSignature.
+	FindMethodSignatureCanonicalFunc func(ctx context.Context, baseType goast.Expr, canonical, methodName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature
+
+	// CanonicalTypeStringOfFunc is called by CanonicalTypeStringOf when set.
+	CanonicalTypeStringOfFunc func(expression goast.Expr, importerPackagePath, importerFilePath string) string
+
+	// FindFieldInfoCanonicalFunc is called by FindFieldInfoCanonical when set. When nil,
+	// FindFieldInfoCanonical delegates to FindFieldInfo.
+	FindFieldInfoCanonicalFunc func(ctx context.Context, baseType goast.Expr, canonical, fieldName, importerPackagePath, importerFilePath string) *inspector_dto.FieldInfo
+
 	// ResolveExprToNamedTypeWithMemoizationFunc is the mock implementation for resolving
 	// type expressions to named types with caching.
 	ResolveExprToNamedTypeWithMemoizationFunc func(ctx context.Context, typeExpr goast.Expr, importerPackagePath, importerFilePath string) (*inspector_dto.Type, string)
 
 	// ResolveToUnderlyingASTFunc is called by ResolveToUnderlyingAST when set.
-	ResolveToUnderlyingASTFunc func(typeExpr goast.Expr, currentFilePath string) goast.Expr
+	ResolveToUnderlyingASTFunc func(ctx context.Context, typeExpr goast.Expr, currentFilePath string) goast.Expr
 
 	// ResolveToUnderlyingASTWithContextFunc is called by ResolveToUnderlyingASTWithContext
 	// to resolve a type expression to its underlying AST representation; nil uses the
@@ -66,7 +97,7 @@ type MockTypeQuerier struct {
 	FindFieldInfoFunc func(ctx context.Context, baseType goast.Expr, fieldName, importerPackagePath, importerFilePath string) *inspector_dto.FieldInfo
 
 	// FindFieldTypeFunc is called by FindFieldType to resolve field types.
-	FindFieldTypeFunc func(baseType goast.Expr, fieldName, importerPackagePath, importerFilePath string) goast.Expr
+	FindFieldTypeFunc func(ctx context.Context, baseType goast.Expr, fieldName, importerPackagePath, importerFilePath string) goast.Expr
 
 	// FindFuncSignatureFunc is called by FindFuncSignature when set; returns nil otherwise.
 	FindFuncSignatureFunc func(pkgAlias, functionName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature
@@ -79,14 +110,14 @@ type MockTypeQuerier struct {
 	FindFuncInfoFunc func(pkgAlias, functionName, importerPackagePath, importerFilePath string) *inspector_dto.Function
 
 	// FindMethodSignatureFunc is called by FindMethodSignature when set.
-	FindMethodSignatureFunc func(baseType goast.Expr, methodName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature
+	FindMethodSignatureFunc func(ctx context.Context, baseType goast.Expr, methodName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature
 
 	// FindMethodReturnTypeFunc is called by FindMethodReturnType to return the result type
 	// of a method call; nil means return nil.
-	FindMethodReturnTypeFunc func(baseType goast.Expr, methodName, importerPackagePath, importerFilePath string) goast.Expr
+	FindMethodReturnTypeFunc func(ctx context.Context, baseType goast.Expr, methodName, importerPackagePath, importerFilePath string) goast.Expr
 
 	// FindMethodInfoFunc is called by FindMethodInfo to look up method details.
-	FindMethodInfoFunc func(baseType goast.Expr, methodName, importerPackagePath, importerFilePath string) *inspector_dto.Method
+	FindMethodInfoFunc func(ctx context.Context, baseType goast.Expr, methodName, importerPackagePath, importerFilePath string) *inspector_dto.Method
 
 	// ResolvePackageAliasFunc is called by ResolvePackageAlias when set.
 	ResolvePackageAliasFunc func(aliasToResolve, importerPackagePath, importerFilePath string) string
@@ -112,7 +143,7 @@ type MockTypeQuerier struct {
 	FindPropsTypeFunc func(filePath string) goast.Expr
 
 	// GetAllFieldsAndMethodsFunc is called by GetAllFieldsAndMethods when set.
-	GetAllFieldsAndMethodsFunc func(baseType goast.Expr, importerPackagePath, importerFilePath string) []string
+	GetAllFieldsAndMethodsFunc func(ctx context.Context, baseType goast.Expr, importerPackagePath, importerFilePath string) []string
 
 	// FindFileWithImportAliasFunc is called by FindFileWithImportAlias to find a file using
 	// the given import alias; nil uses default behaviour.
@@ -156,6 +187,31 @@ func (m *MockTypeQuerier) ResolveExprToNamedType(expression goast.Expr, importer
 	return nil, ""
 }
 
+// LookupNamed delegates to LookupNamedFunc if set, otherwise returns nil.
+//
+// Takes packagePath (string) which is the declaring package's import path.
+// Takes typeName (string) which is the type's name.
+//
+// Returns *inspector_dto.Type which is the declared type, or nil.
+func (m *MockTypeQuerier) LookupNamed(packagePath, typeName string) *inspector_dto.Type {
+	if m.LookupNamedFunc != nil {
+		return m.LookupNamedFunc(packagePath, typeName)
+	}
+	return nil
+}
+
+// LookupCanonical delegates to LookupCanonicalFunc if set, otherwise returns nil.
+//
+// Takes canonical (string) which is a canonical type string.
+//
+// Returns *inspector_dto.Type which is the declared type, or nil.
+func (m *MockTypeQuerier) LookupCanonical(canonical string) *inspector_dto.Type {
+	if m.LookupCanonicalFunc != nil {
+		return m.LookupCanonicalFunc(canonical)
+	}
+	return nil
+}
+
 // ResolveExprToNamedTypeWithMemoization delegates to
 // ResolveExprToNamedTypeWithMemoizationFunc if set, otherwise returns (nil, "").
 //
@@ -179,9 +235,9 @@ func (m *MockTypeQuerier) ResolveExprToNamedTypeWithMemoization(ctx context.Cont
 // Takes currentFilePath (string) which is the path of the file being analysed.
 //
 // Returns goast.Expr which is the resolved underlying type expression.
-func (m *MockTypeQuerier) ResolveToUnderlyingAST(typeExpr goast.Expr, currentFilePath string) goast.Expr {
+func (m *MockTypeQuerier) ResolveToUnderlyingAST(ctx context.Context, typeExpr goast.Expr, currentFilePath string) goast.Expr {
 	if m.ResolveToUnderlyingASTFunc != nil {
-		return m.ResolveToUnderlyingASTFunc(typeExpr, currentFilePath)
+		return m.ResolveToUnderlyingASTFunc(ctx, typeExpr, currentFilePath)
 	}
 	return typeExpr
 }
@@ -259,9 +315,9 @@ func (m *MockTypeQuerier) FindFieldInfo(ctx context.Context, baseType goast.Expr
 // Takes importerFilePath (string) which is the file path of the importer.
 //
 // Returns goast.Expr which is the field's type, or nil if not found.
-func (m *MockTypeQuerier) FindFieldType(baseType goast.Expr, fieldName, importerPackagePath, importerFilePath string) goast.Expr {
+func (m *MockTypeQuerier) FindFieldType(ctx context.Context, baseType goast.Expr, fieldName, importerPackagePath, importerFilePath string) goast.Expr {
 	if m.FindFieldTypeFunc != nil {
-		return m.FindFieldTypeFunc(baseType, fieldName, importerPackagePath, importerFilePath)
+		return m.FindFieldTypeFunc(ctx, baseType, fieldName, importerPackagePath, importerFilePath)
 	}
 	return nil
 }
@@ -322,9 +378,9 @@ func (m *MockTypeQuerier) FindFuncInfo(pkgAlias, functionName, importerPackagePa
 //
 // Returns *inspector_dto.FunctionSignature which is the method signature, or nil if the
 // delegate is not set.
-func (m *MockTypeQuerier) FindMethodSignature(baseType goast.Expr, methodName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature {
+func (m *MockTypeQuerier) FindMethodSignature(ctx context.Context, baseType goast.Expr, methodName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature {
 	if m.FindMethodSignatureFunc != nil {
-		return m.FindMethodSignatureFunc(baseType, methodName, importerPackagePath, importerFilePath)
+		return m.FindMethodSignatureFunc(ctx, baseType, methodName, importerPackagePath, importerFilePath)
 	}
 	return nil
 }
@@ -338,9 +394,9 @@ func (m *MockTypeQuerier) FindMethodSignature(baseType goast.Expr, methodName, i
 // Takes importerFilePath (string) which is the file path of the importer.
 //
 // Returns goast.Expr which is the return type of the method, or nil if not found.
-func (m *MockTypeQuerier) FindMethodReturnType(baseType goast.Expr, methodName, importerPackagePath, importerFilePath string) goast.Expr {
+func (m *MockTypeQuerier) FindMethodReturnType(ctx context.Context, baseType goast.Expr, methodName, importerPackagePath, importerFilePath string) goast.Expr {
 	if m.FindMethodReturnTypeFunc != nil {
-		return m.FindMethodReturnTypeFunc(baseType, methodName, importerPackagePath, importerFilePath)
+		return m.FindMethodReturnTypeFunc(ctx, baseType, methodName, importerPackagePath, importerFilePath)
 	}
 	return nil
 }
@@ -354,9 +410,9 @@ func (m *MockTypeQuerier) FindMethodReturnType(baseType goast.Expr, methodName, 
 //
 // Returns *inspector_dto.Method which contains the method information, or nil if
 // FindMethodInfoFunc is not set or the method is not found.
-func (m *MockTypeQuerier) FindMethodInfo(baseType goast.Expr, methodName, importerPackagePath, importerFilePath string) *inspector_dto.Method {
+func (m *MockTypeQuerier) FindMethodInfo(ctx context.Context, baseType goast.Expr, methodName, importerPackagePath, importerFilePath string) *inspector_dto.Method {
 	if m.FindMethodInfoFunc != nil {
-		return m.FindMethodInfoFunc(baseType, methodName, importerPackagePath, importerFilePath)
+		return m.FindMethodInfoFunc(ctx, baseType, methodName, importerPackagePath, importerFilePath)
 	}
 	return nil
 }
@@ -469,9 +525,9 @@ func (m *MockTypeQuerier) FindPropsType(filePath string) goast.Expr {
 //
 // Returns []string which contains the field and method names, or nil if no function is
 // set.
-func (m *MockTypeQuerier) GetAllFieldsAndMethods(baseType goast.Expr, importerPackagePath, importerFilePath string) []string {
+func (m *MockTypeQuerier) GetAllFieldsAndMethods(ctx context.Context, baseType goast.Expr, importerPackagePath, importerFilePath string) []string {
 	if m.GetAllFieldsAndMethodsFunc != nil {
-		return m.GetAllFieldsAndMethodsFunc(baseType, importerPackagePath, importerFilePath)
+		return m.GetAllFieldsAndMethodsFunc(ctx, baseType, importerPackagePath, importerFilePath)
 	}
 	return nil
 }

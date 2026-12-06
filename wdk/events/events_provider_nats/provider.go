@@ -29,6 +29,8 @@ import (
 	"github.com/ThreeDotsLabs/watermill-nats/v2/pkg/nats"
 	"github.com/ThreeDotsLabs/watermill/message"
 	nc "github.com/nats-io/nats.go"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 	"piko.sh/piko/wdk/events"
 	"piko.sh/piko/wdk/goroutine"
 	"piko.sh/piko/wdk/logger"
@@ -60,8 +62,8 @@ type Config struct {
 	// Default: "piko".
 	QueueGroupPrefix string
 
-	// NATSOptions provides extra NATS connection options. These are added after the default
-	// options.
+	// NATSOptions appends client options after the defaults for every connection,
+	// including the Watermill publisher and subscribers.
 	NATSOptions []nc.Option
 
 	// JetStream holds settings for NATS JetStream messaging.
@@ -190,7 +192,7 @@ func (p *NATSProvider) Start(ctx context.Context) error {
 	alreadyRunning := p.running
 	p.runningMutex.RUnlock()
 	if alreadyRunning {
-		l.Internal("NATS provider already running")
+		l.Internal(ctx, "NATS provider already running")
 		return nil
 	}
 
@@ -296,13 +298,13 @@ func (p *NATSProvider) Close() error {
 	p.runningMutex.Lock()
 	if !p.running {
 		p.runningMutex.Unlock()
-		l.Internal("NATS provider already closed")
+		l.Internal(ctx, "NATS provider already closed")
 		return nil
 	}
 	p.running = false
 	p.runningMutex.Unlock()
 
-	l.Internal("Closing NATS provider")
+	l.Internal(ctx, "Closing NATS provider")
 
 	if p.cancel != nil {
 		p.cancel(errors.New("NATS event provider closed"))
@@ -314,7 +316,7 @@ func (p *NATSProvider) Close() error {
 	providerCloseDuration.Record(ctx, float64(duration.Milliseconds()))
 	providerCloseCount.Add(ctx, 1)
 
-	l.Internal("NATS provider closed",
+	l.Internal(ctx, "NATS provider closed",
 		logger.Int64("durationMs", duration.Milliseconds()))
 
 	return nil
@@ -327,28 +329,28 @@ func (p *NATSProvider) closeComponents(ctx context.Context) {
 
 	if p.router != nil {
 		if err := p.router.Close(); err != nil {
-			l.Error("Error closing Watermill router", logger.Error(err))
+			l.Error(ctx, "Error closing Watermill router", logger.Error(err))
 			providerCloseErrorCount.Add(ctx, 1)
 		}
 	}
 
 	if p.subscriber != nil {
 		if err := p.subscriber.Close(); err != nil {
-			l.Error("Error closing NATS subscriber", logger.Error(err))
+			l.Error(ctx, "Error closing NATS subscriber", logger.Error(err))
 			providerCloseErrorCount.Add(ctx, 1)
 		}
 	}
 
 	if p.broadcastSubscriber != nil {
 		if err := p.broadcastSubscriber.Close(); err != nil {
-			l.Error("Error closing NATS broadcast subscriber", logger.Error(err))
+			l.Error(ctx, "Error closing NATS broadcast subscriber", logger.Error(err))
 			providerCloseErrorCount.Add(ctx, 1)
 		}
 	}
 
 	if p.publisher != nil {
 		if err := p.publisher.Close(); err != nil {
-			l.Error("Error closing NATS publisher", logger.Error(err))
+			l.Error(ctx, "Error closing NATS publisher", logger.Error(err))
 			providerCloseErrorCount.Add(ctx, 1)
 		}
 	}
@@ -361,7 +363,7 @@ func (p *NATSProvider) closeComponents(ctx context.Context) {
 // logStarting logs that the provider is starting with its settings.
 func (p *NATSProvider) logStarting(ctx context.Context) {
 	_, l := logger.From(ctx, log)
-	l.Internal("Starting NATS provider",
+	l.Internal(ctx, "Starting NATS provider",
 		logger.String("url", p.config.URL),
 		logger.String("clusterID", p.config.ClusterID),
 		logger.Bool("jetStreamEnabled", !p.config.JetStream.Disabled))
@@ -373,19 +375,19 @@ func (p *NATSProvider) logStarting(ctx context.Context) {
 func (p *NATSProvider) connect(ctx context.Context) error {
 	ctx, l := logger.From(ctx, log)
 
-	natsOpts := p.buildNATSOptions(ctx)
+	natsOpts := p.buildNATSOptions(ctx, p.config.ClusterID)
 
 	conn, err := nc.Connect(p.config.URL, natsOpts...)
 	if err != nil {
-		l.Error("Failed to connect to NATS", logger.Error(err))
+		l.Error(ctx, "Failed to connect to NATS", logger.Error(err))
 		providerStartErrorCount.Add(ctx, 1)
 		providerConnectionErrors.Add(ctx, 1)
 		return fmt.Errorf("connecting to NATS at %s: %w", p.config.URL, err)
 	}
 	p.conn = conn
 
-	l.Internal("Connected to NATS",
-		logger.String("connectedURL", conn.ConnectedUrl()),
+	l.Internal(ctx, "Connected to NATS",
+		logger.String("connectedURL", conn.ConnectedUrlRedacted()),
 		logger.String("serverID", conn.ConnectedServerId()))
 	return nil
 }
@@ -396,31 +398,31 @@ func (p *NATSProvider) connect(ctx context.Context) error {
 func (p *NATSProvider) initialisePubSub(ctx context.Context) error {
 	ctx, l := logger.From(ctx, log)
 
-	publisher, err := p.createPublisher()
+	publisher, err := p.createPublisher(ctx)
 	if err != nil {
 		p.conn.Close()
-		l.Error("Failed to create NATS publisher", logger.Error(err))
+		l.Error(ctx, "Failed to create NATS publisher", logger.Error(err))
 		providerStartErrorCount.Add(ctx, 1)
 		return fmt.Errorf("creating NATS publisher: %w", err)
 	}
 	p.publisher = publisher
 
-	subscriber, err := p.createSubscriber()
+	subscriber, err := p.createSubscriber(ctx)
 	if err != nil {
 		_ = p.publisher.Close()
 		p.conn.Close()
-		l.Error("Failed to create NATS subscriber", logger.Error(err))
+		l.Error(ctx, "Failed to create NATS subscriber", logger.Error(err))
 		providerStartErrorCount.Add(ctx, 1)
 		return fmt.Errorf("creating NATS subscriber: %w", err)
 	}
 	p.subscriber = subscriber
 
-	broadcastSubscriber, err := p.createBroadcastSubscriber()
+	broadcastSubscriber, err := p.createBroadcastSubscriber(ctx)
 	if err != nil {
 		_ = p.subscriber.Close()
 		_ = p.publisher.Close()
 		p.conn.Close()
-		l.Error("Failed to create NATS broadcast subscriber", logger.Error(err))
+		l.Error(ctx, "Failed to create NATS broadcast subscriber", logger.Error(err))
 		providerStartErrorCount.Add(ctx, 1)
 		return fmt.Errorf("creating NATS broadcast subscriber: %w", err)
 	}
@@ -445,7 +447,7 @@ func (p *NATSProvider) initialiseRouter(ctx context.Context) error {
 		_ = p.subscriber.Close()
 		_ = p.publisher.Close()
 		p.conn.Close()
-		l.Error("Failed to create Watermill router", logger.Error(err))
+		l.Error(ctx, "Failed to create Watermill router", logger.Error(err))
 		providerStartErrorCount.Add(ctx, 1)
 		return fmt.Errorf("creating watermill router: %w", err)
 	}
@@ -464,13 +466,13 @@ func (p *NATSProvider) startRouterGoroutine(ctx context.Context) {
 	go func() {
 		defer goroutine.RecoverPanic(p.ctx, "events.natsRouter")
 
-		l.Internal("Watermill router starting")
+		l.Internal(ctx, "Watermill router starting")
 		if err := p.router.Run(p.ctx); err != nil {
 			if p.ctx.Err() == nil {
-				l.Error("Watermill router exited with error", logger.Error(err))
+				l.Error(ctx, "Watermill router exited with error", logger.Error(err))
 			}
 		}
-		l.Internal("Watermill router stopped")
+		l.Internal(ctx, "Watermill router stopped")
 
 		p.runningMutex.Lock()
 		p.running = false
@@ -488,40 +490,54 @@ func (p *NATSProvider) recordStartMetrics(ctx context.Context, startTime time.Ti
 	providerStartDuration.Record(ctx, float64(duration.Milliseconds()))
 	providerStartCount.Add(ctx, 1)
 
-	l.Internal("NATS provider started",
+	l.Internal(ctx, "NATS provider started",
 		logger.Int64("durationMs", duration.Milliseconds()),
-		logger.String("connectedURL", p.conn.ConnectedUrl()))
+		logger.String("connectedURL", p.conn.ConnectedUrlRedacted()))
 }
 
-// buildNATSOptions builds the NATS connection options.
+// buildNATSOptions configures a NATS connection and labels its logs and metrics with
+// the connection name.
 //
-// Returns []nc.Option which contains the connection options, including handlers for
-// reconnection, disconnection, and errors.
-func (p *NATSProvider) buildNATSOptions(ctx context.Context) []nc.Option {
+// Takes name (string) which identifies the client to the server.
+//
+// Returns []nc.Option which contains the default connection settings and event handlers
+// followed by the configured NATSOptions.
+func (p *NATSProvider) buildNATSOptions(ctx context.Context, name string) []nc.Option {
 	ctx, l := logger.From(ctx, log)
+
+	connectionField := logger.String("connection", name)
+	connectionAttributes := metric.WithAttributeSet(attribute.NewSet(attribute.String("connection", name)))
 
 	opts := make([]nc.Option, 0, defaultNATSOptionCount+len(p.config.NATSOptions))
 	opts = append(opts,
-		nc.Name(p.config.ClusterID),
+		nc.Name(name),
 		nc.ReconnectWait(2*time.Second),
 		nc.MaxReconnects(-1),
 		nc.ReconnectHandler(func(conn *nc.Conn) {
-			l.Internal("Reconnected to NATS",
-				logger.String("url", conn.ConnectedUrl()))
-			providerReconnections.Add(ctx, 1)
+			l.Internal(ctx, "Reconnected to NATS",
+				connectionField,
+				logger.String("url", conn.ConnectedUrlRedacted()))
+			providerReconnections.Add(ctx, 1, connectionAttributes)
 		}),
 		nc.DisconnectErrHandler(func(_ *nc.Conn, err error) {
-			if err != nil {
-				l.Warn("Disconnected from NATS",
-					logger.Error(err))
-				providerConnectionErrors.Add(ctx, 1)
+			if err == nil {
+				return
 			}
+			l.Warn(ctx, "Disconnected from NATS",
+				connectionField,
+				logger.Error(err))
+			providerConnectionErrors.Add(ctx, 1, connectionAttributes)
 		}),
 		nc.ErrorHandler(func(_ *nc.Conn, sub *nc.Subscription, err error) {
-			l.Error("NATS error",
+			subject := ""
+			if sub != nil {
+				subject = sub.Subject
+			}
+			l.Error(ctx, "NATS error",
+				connectionField,
 				logger.Error(err),
-				logger.String("subject", sub.Subject))
-			providerConnectionErrors.Add(ctx, 1)
+				logger.String("subject", subject))
+			providerConnectionErrors.Add(ctx, 1, connectionAttributes)
 		}),
 	)
 
@@ -534,15 +550,20 @@ func (p *NATSProvider) buildNATSOptions(ctx context.Context) []nc.Option {
 //
 // Returns message.Publisher which is the configured publisher ready for use.
 // Returns error when the publisher cannot be created.
-func (p *NATSProvider) createPublisher() (message.Publisher, error) {
+func (p *NATSProvider) createPublisher(ctx context.Context) (message.Publisher, error) {
+	return nats.NewPublisher(p.publisherConfig(ctx), p.logger)
+}
+
+// publisherConfig builds the Watermill publisher configuration.
+//
+// Returns nats.PublisherConfig which carries the shared connection options.
+func (p *NATSProvider) publisherConfig(ctx context.Context) nats.PublisherConfig {
 	marshaler := &nats.NATSMarshaler{}
 
 	pubConfig := nats.PublisherConfig{
-		URL:       p.config.URL,
-		Marshaler: marshaler,
-		NatsOptions: []nc.Option{
-			nc.Name(p.config.ClusterID + "-publisher"),
-		},
+		URL:         p.config.URL,
+		Marshaler:   marshaler,
+		NatsOptions: p.buildNATSOptions(ctx, p.config.ClusterID+"-publisher"),
 	}
 
 	if !p.config.JetStream.Disabled {
@@ -558,14 +579,21 @@ func (p *NATSProvider) createPublisher() (message.Publisher, error) {
 		}
 	}
 
-	return nats.NewPublisher(pubConfig, p.logger)
+	return pubConfig
 }
 
 // createSubscriber creates a NATS subscriber based on the provider settings.
 //
 // Returns message.Subscriber which handles incoming messages from NATS.
 // Returns error when the subscriber cannot be created.
-func (p *NATSProvider) createSubscriber() (message.Subscriber, error) {
+func (p *NATSProvider) createSubscriber(ctx context.Context) (message.Subscriber, error) {
+	return nats.NewSubscriber(p.subscriberConfig(ctx), p.logger)
+}
+
+// subscriberConfig builds the Watermill queue-group subscriber configuration.
+//
+// Returns nats.SubscriberConfig which carries the shared connection options.
+func (p *NATSProvider) subscriberConfig(ctx context.Context) nats.SubscriberConfig {
 	unmarshaler := &nats.NATSMarshaler{}
 
 	subConfig := nats.SubscriberConfig{
@@ -575,9 +603,7 @@ func (p *NATSProvider) createSubscriber() (message.Subscriber, error) {
 		CloseTimeout:     p.config.CloseTimeout,
 		AckWaitTimeout:   p.config.AckWaitTimeout,
 		Unmarshaler:      unmarshaler,
-		NatsOptions: []nc.Option{
-			nc.Name(p.config.ClusterID + "-subscriber"),
-		},
+		NatsOptions:      p.buildNATSOptions(ctx, p.config.ClusterID+"-subscriber"),
 	}
 
 	if !p.config.JetStream.Disabled {
@@ -594,7 +620,7 @@ func (p *NATSProvider) createSubscriber() (message.Subscriber, error) {
 		}
 	}
 
-	return nats.NewSubscriber(subConfig, p.logger)
+	return subConfig
 }
 
 // createBroadcastSubscriber creates a NATS subscriber that joins no queue group and keeps
@@ -602,7 +628,14 @@ func (p *NATSProvider) createSubscriber() (message.Subscriber, error) {
 //
 // Returns message.Subscriber which delivers every message to every subscription.
 // Returns error when the subscriber cannot be created.
-func (p *NATSProvider) createBroadcastSubscriber() (message.Subscriber, error) {
+func (p *NATSProvider) createBroadcastSubscriber(ctx context.Context) (message.Subscriber, error) {
+	return nats.NewSubscriber(p.broadcastSubscriberConfig(ctx), p.logger)
+}
+
+// broadcastSubscriberConfig builds the Watermill broadcast subscriber configuration.
+//
+// Returns nats.SubscriberConfig which carries the shared connection options.
+func (p *NATSProvider) broadcastSubscriberConfig(ctx context.Context) nats.SubscriberConfig {
 	subConfig := nats.SubscriberConfig{
 		URL:              p.config.URL,
 		QueueGroupPrefix: "",
@@ -610,10 +643,8 @@ func (p *NATSProvider) createBroadcastSubscriber() (message.Subscriber, error) {
 		CloseTimeout:     p.config.CloseTimeout,
 		AckWaitTimeout:   p.config.AckWaitTimeout,
 		Unmarshaler:      &nats.NATSMarshaler{},
-		NatsOptions: []nc.Option{
-			nc.Name(p.config.ClusterID + "-broadcast-subscriber"),
-		},
-		JetStream: nats.JetStreamConfig{Disabled: true},
+		NatsOptions:      p.buildNATSOptions(ctx, p.config.ClusterID+"-broadcast-subscriber"),
+		JetStream:        nats.JetStreamConfig{Disabled: true},
 	}
 	if !p.config.JetStream.Disabled {
 		subConfig.JetStream = nats.JetStreamConfig{
@@ -622,7 +653,7 @@ func (p *NATSProvider) createBroadcastSubscriber() (message.Subscriber, error) {
 			AckAsync:      p.config.JetStream.AckAsync,
 		}
 	}
-	return nats.NewSubscriber(subConfig, p.logger)
+	return subConfig
 }
 
 // DefaultConfig returns settings suited for production use with reliable message

@@ -28,6 +28,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"piko.sh/safeconv"
 )
 
 func TestSeverity_String(t *testing.T) {
@@ -182,7 +183,7 @@ func TestFormatDiagnostics(t *testing.T) {
 			var diagnostics []*Diagnostic
 			if tc.isSyntheticWarning {
 				diagnostics = []*Diagnostic{
-					NewDiagnostic(Warning, tc.expectMessageContains, tc.syntheticExpression, Location{Line: tc.expectLine, Column: tc.expectColumn}, "test"),
+					NewDiagnostic(Warning, tc.expectMessageContains, tc.syntheticExpression, Location{Line: safeconv.IntToInt32(tc.expectLine), Column: safeconv.IntToInt32(tc.expectColumn)}, "test"),
 				}
 			} else {
 				tree, err := ParseAndTransform(context.Background(), tc.source, "test")
@@ -464,7 +465,7 @@ func TestDiagnostic_SourceLength(t *testing.T) {
 			Error,
 			"Type error in expression",
 			expression,
-			Location{Line: 10, Column: 5, Offset: 100},
+			Location{Line: 10, Column: 5},
 			"test.pkc",
 		)
 
@@ -517,17 +518,17 @@ func TestLocation_IsSynthetic(t *testing.T) {
 	}{
 		{
 			name:     "line zero is synthetic",
-			location: Location{Line: 0, Column: 1, Offset: 0},
+			location: Location{Line: 0, Column: 1},
 			expected: true,
 		},
 		{
 			name:     "line one is not synthetic",
-			location: Location{Line: 1, Column: 1, Offset: 0},
+			location: Location{Line: 1, Column: 1},
 			expected: false,
 		},
 		{
 			name:     "line greater than zero is not synthetic",
-			location: Location{Line: 10, Column: 5, Offset: 100},
+			location: Location{Line: 10, Column: 5},
 			expected: false,
 		},
 		{
@@ -557,15 +558,15 @@ func TestLocation_Add(t *testing.T) {
 	}{
 		{
 			name:     "other is synthetic (line 0) returns base",
-			base:     Location{Line: 5, Column: 10, Offset: 50},
-			other:    Location{Line: 0, Column: 1, Offset: 0},
-			expected: Location{Line: 5, Column: 10, Offset: 50},
+			base:     Location{Line: 5, Column: 10},
+			other:    Location{Line: 0, Column: 1},
+			expected: Location{Line: 5, Column: 10},
 		},
 		{
 			name:     "base is synthetic (line 0) returns other",
-			base:     Location{Line: 0, Column: 1, Offset: 0},
-			other:    Location{Line: 3, Column: 7, Offset: 30},
-			expected: Location{Line: 3, Column: 7, Offset: 30},
+			base:     Location{Line: 0, Column: 1},
+			other:    Location{Line: 3, Column: 7},
+			expected: Location{Line: 3, Column: 7},
 		},
 		{
 			name:     "both synthetic returns base",
@@ -575,27 +576,27 @@ func TestLocation_Add(t *testing.T) {
 		},
 		{
 			name:     "other on same line adds columns",
-			base:     Location{Line: 5, Column: 10, Offset: 50},
-			other:    Location{Line: 1, Column: 5, Offset: 0},
-			expected: Location{Line: 5, Column: 14, Offset: 0},
+			base:     Location{Line: 5, Column: 10},
+			other:    Location{Line: 1, Column: 5},
+			expected: Location{Line: 5, Column: 14},
 		},
 		{
 			name:     "other on different line uses other column",
-			base:     Location{Line: 5, Column: 10, Offset: 50},
-			other:    Location{Line: 3, Column: 7, Offset: 0},
-			expected: Location{Line: 7, Column: 7, Offset: 0},
+			base:     Location{Line: 5, Column: 10},
+			other:    Location{Line: 3, Column: 7},
+			expected: Location{Line: 7, Column: 7},
 		},
 		{
 			name:     "adds lines correctly",
-			base:     Location{Line: 10, Column: 5, Offset: 100},
-			other:    Location{Line: 5, Column: 15, Offset: 0},
-			expected: Location{Line: 14, Column: 15, Offset: 0},
+			base:     Location{Line: 10, Column: 5},
+			other:    Location{Line: 5, Column: 15},
+			expected: Location{Line: 14, Column: 15},
 		},
 		{
 			name:     "single line addition",
-			base:     Location{Line: 1, Column: 1, Offset: 0},
-			other:    Location{Line: 1, Column: 10, Offset: 0},
-			expected: Location{Line: 1, Column: 10, Offset: 0},
+			base:     Location{Line: 1, Column: 1},
+			other:    Location{Line: 1, Column: 10},
+			expected: Location{Line: 1, Column: 10},
 		},
 	}
 
@@ -679,8 +680,8 @@ func TestNewDiagnosticWithCode(t *testing.T) {
 		assert.Equal(t, "Variable is undefined", diagnostic.Message)
 		assert.Equal(t, "myVar", diagnostic.Expression)
 		assert.Equal(t, "undefined-variable", diagnostic.Code)
-		assert.Equal(t, 10, diagnostic.Location.Line)
-		assert.Equal(t, 5, diagnostic.Location.Column)
+		assert.Equal(t, int32(10), diagnostic.Location.Line)
+		assert.Equal(t, int32(5), diagnostic.Location.Column)
 		assert.Equal(t, "test.pkc", diagnostic.SourcePath)
 		assert.NotNil(t, diagnostic.Data, "Data map should be initialised")
 		assert.Empty(t, diagnostic.Data, "Data map should be empty")
@@ -729,8 +730,8 @@ func TestNewDiagnosticWithData(t *testing.T) {
 		assert.Equal(t, "Package not imported", diagnostic.Message)
 		assert.Equal(t, "pkg.Function()", diagnostic.Expression)
 		assert.Equal(t, "missing-import", diagnostic.Code)
-		assert.Equal(t, 15, diagnostic.Location.Line)
-		assert.Equal(t, 10, diagnostic.Location.Column)
+		assert.Equal(t, int32(15), diagnostic.Location.Line)
+		assert.Equal(t, int32(10), diagnostic.Location.Column)
 		assert.Equal(t, "main.pkc", diagnostic.SourcePath)
 		require.NotNil(t, diagnostic.Data)
 		assert.Equal(t, "Add import statement", diagnostic.Data["suggestedFix"])

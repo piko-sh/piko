@@ -111,13 +111,13 @@ func (p *OtterProvider) CreateNamespaceTyped(namespace string, options any) (any
 	defer p.mu.Unlock()
 
 	if existing, exists := p.namespaces[namespace]; exists {
-		_, l := logger_domain.From(context.Background(), log)
-		l.Internal("Reusing existing Otter namespace",
+		ctx, l := logger_domain.From(context.Background(), log)
+		l.Internal(ctx, "Reusing existing Otter namespace",
 			logger_domain.String(logKeyNamespace, namespace))
 		return existing, nil
 	}
 
-	cache, err := createOtterCacheGeneric(context.Background(), namespace, options)
+	cache, err := createOtterCacheGeneric(context.Background(), p, namespace, options)
 	if err != nil {
 		return nil, fmt.Errorf("creating otter cache for namespace %q: %w", namespace, err)
 	}
@@ -162,24 +162,24 @@ func (p *OtterProvider) Close() error {
 			Close(context.Context) error
 		})
 		if !ok {
-			l.Warn("Otter namespace instance does not implement Close(ctx); its goroutines cannot be stopped",
+			l.Warn(ctx, "Otter namespace instance does not implement Close(ctx); its goroutines cannot be stopped",
 				logger_domain.String(logKeyNamespace, namespace))
 			continue
 		}
 
 		if err := closer.Close(ctx); err != nil {
 			errs = append(errs, fmt.Errorf("closing otter namespace %q: %w", namespace, err))
-			l.Error("Failed to close Otter namespace",
+			l.Error(ctx, "Failed to close Otter namespace",
 				logger_domain.String(logKeyNamespace, namespace), logger_domain.Error(err))
 			continue
 		}
 
-		l.Internal("Closed Otter namespace", logger_domain.String(logKeyNamespace, namespace))
+		l.Internal(ctx, "Closed Otter namespace", logger_domain.String(logKeyNamespace, namespace))
 	}
 
 	p.namespaces = make(map[string]any)
 
-	l.Internal("Closed Otter provider")
+	l.Internal(ctx, "Closed Otter provider")
 
 	if len(errs) > 0 {
 		return fmt.Errorf("closing otter provider namespaces: %w", errors.Join(errs...))

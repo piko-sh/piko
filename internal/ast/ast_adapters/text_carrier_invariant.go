@@ -35,7 +35,7 @@ func checkSingleTextCarrier(node *ast_domain.TemplateNode) error {
 	if node.TextContent != "" {
 		carriers++
 	}
-	if len(node.RichText) > 0 {
+	if len(node.RichText()) > 0 {
 		carriers++
 	}
 	if node.TextContentWriter.HasParts() {

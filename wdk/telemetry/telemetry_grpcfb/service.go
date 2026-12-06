@@ -163,8 +163,8 @@ func ingestHandler(server any, stream grpc.ServerStream) error {
 func recoverStreamInterceptor(server any, stream grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) (err error) {
 	defer func() {
 		if r := recover(); r != nil {
-			_, l := logger_domain.From(stream.Context(), log)
-			l.Error("recovered from ingest handler panic", logger_domain.String("panic", fmt.Sprint(r)),
+			ctx, l := logger_domain.From(stream.Context(), log)
+			l.Error(ctx, "recovered from ingest handler panic", logger_domain.String("panic", fmt.Sprint(r)),
 				logger_domain.String("method", info.FullMethod), logger_domain.String("stack", string(debug.Stack())))
 			err = status.Error(codes.Internal, "internal error")
 		}

@@ -1,0 +1,8 @@
+{
+  "description": "Renders a page whose partial invocation is a fragment with attributes and static children, with experimental prerendering enabled. The fragment's children must render as full elements carrying the fragment's attributes, never as a tagless stub.",
+  "requestURL": "/main",
+  "expectedStatus": 200,
+  "shouldError": false,
+  "isFragment": false,
+  "experimentalPrerendering": true
+}

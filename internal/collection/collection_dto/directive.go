@@ -18,6 +18,13 @@
 
 package collection_dto
 
+import (
+	"fmt"
+	"strconv"
+
+	"github.com/cespare/xxhash/v2"
+)
+
 // CollectionDirectiveInfo contains parsed information from a p-collection directive.
 //
 // This DTO is passed from the Annotator to the CollectionService when expanding
@@ -106,4 +113,21 @@ type CollectionEntryPoint struct {
 	// when the configured TTL expires. This combines the performance of static generation
 	// with the freshness of dynamic content.
 	IsHybrid bool
+}
+
+// DirectiveIdentity hashes every directive field, including filters and cache settings.
+//
+// Takes directive (*CollectionDirectiveInfo) which is the directive.
+//
+// Returns string which is the hexadecimal digest.
+// Returns error when the directive is nil or a filter value cannot be encoded.
+func DirectiveIdentity(directive *CollectionDirectiveInfo) (string, error) {
+	if directive == nil {
+		return "", ErrNilDirective
+	}
+	encoded, err := identityAPI.Marshal(directive)
+	if err != nil {
+		return "", fmt.Errorf("encoding the collection directive %q: %w", directive.CollectionName, err)
+	}
+	return strconv.FormatUint(xxhash.Sum64(encoded), 16), nil
 }

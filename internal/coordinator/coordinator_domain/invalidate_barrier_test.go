@@ -68,8 +68,7 @@ func newBarrierTestService(t *testing.T, annotator *mockAnnotator) *coordinatorS
 		},
 		applyCoordinatorOptions(WithBaseDirSandbox(sandbox), WithMaxBuildWaitDuration(10*time.Second)),
 	)
-	service.wg.Add(1)
-	go service.buildLoop(context.Background())
+	service.startBuildLoop(t.Context())
 	return service
 }
 
@@ -156,7 +155,7 @@ func TestShutdown_ReleasesWaiters(t *testing.T) {
 		waited <- err
 	}()
 	require.Eventually(t, func() bool {
-		_, registered := service.waiters.Load("queued-hash")
+		_, registered := loadWaiter(service, "queued-hash")
 		return registered
 	}, 5*time.Second, time.Millisecond)
 
@@ -168,4 +167,28 @@ func TestShutdown_ReleasesWaiters(t *testing.T) {
 	case <-time.After(5 * time.Second):
 		t.Fatal("waiter was not released by Shutdown")
 	}
+}
+
+func TestShutdown_CancelsTheRunningBuildAndPublishesNothing(t *testing.T) {
+	t.Parallel()
+
+	annotator := &mockAnnotator{ResultToReturn: &annotator_dto.ProjectAnnotationResult{}, BuildDelay: time.Hour}
+	service := newBarrierTestService(t, annotator)
+	service.triggerBuild(t.Context(), barrierTestRequest(0))
+	require.Eventually(t, func() bool { return annotator.GetCallCount() == 1 }, 5*time.Second, time.Millisecond)
+
+	stopped := make(chan struct{})
+	go func() {
+		service.Shutdown(t.Context())
+		close(stopped)
+	}()
+
+	select {
+	case <-stopped:
+	case <-time.After(10 * time.Second):
+		require.Fail(t, "Shutdown waited for a build it should have cancelled")
+	}
+	service.mu.Lock()
+	defer service.mu.Unlock()
+	assert.Nil(t, service.status.Result, "a build cancelled by shutdown publishes nothing")
 }

@@ -6,9 +6,6 @@
   </div>
 </template>
 
-<!-- Hosts the pp-todo-list PKC component. The component handles all
-     state and interaction in the browser via Shadow DOM.
-     See https://piko.sh/docs/guide/client-components -->
 <script type="application/x-go">
 package main
 

@@ -33,11 +33,10 @@ import (
 
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/daemon/daemon_dto"
-	"piko.sh/piko/internal/generator/generator_domain"
-	"piko.sh/piko/internal/generator/generator_dto"
-	"piko.sh/piko/internal/generator/generator_helpers"
 	"piko.sh/piko/internal/i18n/i18n_domain"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/pagecontract/pagecontract_domain"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 	"piko.sh/piko/internal/templater/templater_domain"
 	"piko.sh/piko/internal/templater/templater_dto"
 )
@@ -207,7 +206,7 @@ type PageEntry struct {
 	cachedJSScriptMetas []templater_dto.JSScriptMeta
 
 	// ManifestPageEntry contains static metadata loaded from the manifest file.
-	generator_dto.ManifestPageEntry
+	pagecontract_dto.ManifestPageEntry
 
 	// cachedStaticMetadata holds pre-computed static metadata (AssetRefs, CustomTags,
 	// SupportedLocales) to avoid per-request allocations.
@@ -241,7 +240,7 @@ type ManifestStoreOption func(*ManifestStore)
 //
 // Returns *ManifestStore which contains the linked manifest entries.
 // Returns error when the manifest cannot be loaded from the provider.
-func NewManifestStore(ctx context.Context, provider generator_domain.ManifestProviderPort, opts ...ManifestStoreOption) (*ManifestStore, error) {
+func NewManifestStore(ctx context.Context, provider pagecontract_domain.ManifestProviderPort, opts ...ManifestStoreOption) (*ManifestStore, error) {
 	manifest, err := provider.Load(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load manifest: %w", err)
@@ -266,13 +265,13 @@ func NewManifestStore(ctx context.Context, provider generator_domain.ManifestPro
 	}
 
 	processPartials(store, manifest.Partials)
-	processPages(store, manifest.Pages)
+	processPages(ctx, store, manifest.Pages)
 	processEmails(store, manifest.Emails)
 	processPdfs(store, manifest.Pdfs)
 	processErrorPages(store, manifest.ErrorPages)
 
 	sortKeysByRouteSpecificity(store)
-	warnUnlinkedPages(store)
+	warnUnlinkedPages(ctx, store)
 	return store, nil
 }
 
@@ -347,9 +346,11 @@ func (pe *PageEntry) SetJSArtefactToPartialNameMap(m map[string]string) {
 // This must be called during entry setup for pages and emails that use component-scoped
 // i18n. Templates that cannot be parsed render as literal text; they are reported as
 // warnings when the component is compiled, so loading stays silent.
-func (pe *PageEntry) InitialiseLocalStore() {
+func (pe *PageEntry) InitialiseLocalStore(ctx context.Context) {
 	if len(pe.LocalTranslations) > 0 {
-		pe.localStore = i18n_domain.NewStoreFromTranslations(pe.LocalTranslations, "")
+		store := i18n_domain.NewStore("")
+		store.AddAllTranslations(ctx, pe.LocalTranslations)
+		pe.localStore = store
 	}
 }
 
@@ -560,8 +561,8 @@ func (pe *PageEntry) GetStyling() string {
 
 // GetAssetRefs returns the static list of asset references.
 //
-// Returns []templater_dto.AssetRef which contains the page's asset references.
-func (pe *PageEntry) GetAssetRefs() []templater_dto.AssetRef {
+// Returns []pagecontract_dto.AssetRef which contains the page's asset references.
+func (pe *PageEntry) GetAssetRefs() []pagecontract_dto.AssetRef {
 	return pe.AssetRefs
 }
 
@@ -696,24 +697,24 @@ func (pe *PageEntry) GetIsE2EOnly() bool {
 // Errors include formatted details on stderr. Warnings include diagnostic codes and a
 // documentation link.
 //
-// Takes diagnostics ([]*generator_dto.RuntimeDiagnostic) which are the render diagnostics
-// to log.
-func (pe *PageEntry) logRenderDiagnostics(ctx context.Context, diagnostics []*generator_dto.RuntimeDiagnostic) {
+// Takes diagnostics ([]*pagecontract_dto.RuntimeDiagnostic) which are the render
+// diagnostics to log.
+func (pe *PageEntry) logRenderDiagnostics(ctx context.Context, diagnostics []*pagecontract_dto.RuntimeDiagnostic) {
 	_, l := logger_domain.From(ctx, log)
 	diagnosticCount := logger_domain.Int("diagnostic_count", len(diagnostics))
 
-	if maxDiagnosticSeverity(diagnostics) >= generator_dto.Error {
-		l.Error("Error running AST function", diagnosticCount)
-		_, _ = fmt.Fprintf(os.Stderr, "\n%s\n", generator_helpers.FormatRuntimeDiagnostics(diagnostics, pe.baseDir))
+	if maxDiagnosticSeverity(diagnostics) >= pagecontract_dto.Error {
+		l.Error(ctx, "Error running AST function", diagnosticCount)
+		_, _ = fmt.Fprintf(os.Stderr, "\n%s\n", pagecontract_domain.FormatRuntimeDiagnostics(diagnostics, pe.baseDir))
 		return
 	}
 
 	first := firstDiagnostic(diagnostics)
 	if first == nil {
-		l.Warn("AST function reported diagnostics", diagnosticCount)
+		l.Warn(ctx, "AST function reported diagnostics", diagnosticCount)
 		return
 	}
-	l.Warn("AST function reported diagnostics",
+	l.Warn(ctx, "AST function reported diagnostics",
 		diagnosticCount,
 		logger_domain.String("codes", strings.Join(diagnosticCodes(diagnostics), ",")),
 		logger_domain.String("first", fmt.Sprintf("%s:%d:%d: %s", first.SourcePath, first.Line, first.Column, first.Message)),
@@ -844,7 +845,8 @@ func (s *ManifestStore) findCatchAllErrorPage(requestPath string) (templater_dom
 // hints at a missing dist import.
 //
 // Takes store (*ManifestStore) which is the manifest store to inspect for unlinked pages.
-func warnUnlinkedPages(store *ManifestStore) {
+func warnUnlinkedPages(ctx context.Context, store *ManifestStore) {
+	ctx, l := logger_domain.From(ctx, log)
 	var unlinked []string
 	for key, entry := range store.pages {
 		if entry.astFunc == nil {
@@ -861,7 +863,7 @@ func warnUnlinkedPages(store *ManifestStore) {
 	}
 
 	if len(registry.List()) == 0 {
-		log.Warn(
+		l.Warn(ctx,
 			"No component functions are registered in the runtime registry. "+
 				"This usually means the generated dist package is not imported. "+
 				"Add a blank import to your main.go:  _ \"<module>/dist\"",
@@ -875,7 +877,7 @@ func warnUnlinkedPages(store *ManifestStore) {
 			len(unlinked),
 		)
 	} else {
-		log.Warn(
+		l.Warn(ctx,
 			"Some pages could not be linked to their compiled AST functions. "+
 				"The generated code in dist/ may be out of date; try re-running the generator.",
 			logger_domain.Int("unlinked_page_count", len(unlinked)),
@@ -912,13 +914,13 @@ func withRegistry(registry templater_domain.FunctionRegistry) ManifestStoreOptio
 // processPages loads and links all page entries from the manifest.
 //
 // Takes store (*ManifestStore) which receives the processed page entries.
-// Takes pages (map[string]generator_dto.ManifestPageEntry) which contains the raw
+// Takes pages (map[string]pagecontract_dto.ManifestPageEntry) which contains the raw
 // manifest page data to process.
-func processPages(store *ManifestStore, pages map[string]generator_dto.ManifestPageEntry) {
+func processPages(ctx context.Context, store *ManifestStore, pages map[string]pagecontract_dto.ManifestPageEntry) {
 	for key := range pages {
 		entry := NewPageEntry(pages[key])
 		entry.jsArtefactToPartialName = store.jsArtefactToPartialName
-		entry.InitialiseLocalStore()
+		entry.InitialiseLocalStore(ctx)
 		store.linkEntry(entry)
 		store.pages[key] = entry
 		store.keys = append(store.keys, key)
@@ -931,9 +933,9 @@ func processPages(store *ManifestStore, pages map[string]generator_dto.ManifestP
 // Partials use single-pattern routing with query-only locale detection.
 //
 // Takes store (*ManifestStore) which receives the processed partial entries.
-// Takes partials (map[string]generator_dto.ManifestPartialEntry) which provides the raw
-// partial data to process.
-func processPartials(store *ManifestStore, partials map[string]generator_dto.ManifestPartialEntry) {
+// Takes partials (map[string]pagecontract_dto.ManifestPartialEntry) which provides the
+// raw partial data to process.
+func processPartials(store *ManifestStore, partials map[string]pagecontract_dto.ManifestPartialEntry) {
 	for key, partialData := range partials {
 		entry := NewPartialPageEntry(partialData)
 		entry.jsArtefactToPartialName = store.jsArtefactToPartialName
@@ -947,9 +949,9 @@ func processPartials(store *ManifestStore, partials map[string]generator_dto.Man
 // structure.
 //
 // Takes store (*ManifestStore) which receives the processed email entries.
-// Takes emails (map[string]generator_dto.ManifestEmailEntry) which provides the raw email
-// manifest data to process.
-func processEmails(store *ManifestStore, emails map[string]generator_dto.ManifestEmailEntry) {
+// Takes emails (map[string]pagecontract_dto.ManifestEmailEntry) which provides the raw
+// email manifest data to process.
+func processEmails(store *ManifestStore, emails map[string]pagecontract_dto.ManifestEmailEntry) {
 	for key, emailData := range emails {
 		entry := NewEmailPageEntry(emailData)
 		store.linkEntry(entry)
@@ -958,12 +960,12 @@ func processEmails(store *ManifestStore, emails map[string]generator_dto.Manifes
 	}
 }
 
-// processPdfs loads and links all PDF entries, adapting them to the PageEntry structure.
+// processPdfs loads and links the PDF entries from the manifest.
 //
 // Takes store (*ManifestStore) which receives the processed PDF entries.
-// Takes pdfs (map[string]generator_dto.ManifestPdfEntry) which provides the raw PDF
+// Takes pdfs (map[string]pagecontract_dto.ManifestPdfEntry) which provides the raw PDF
 // manifest data to process.
-func processPdfs(store *ManifestStore, pdfs map[string]generator_dto.ManifestPdfEntry) {
+func processPdfs(store *ManifestStore, pdfs map[string]pagecontract_dto.ManifestPdfEntry) {
 	for key, pdfData := range pdfs {
 		entry := NewPdfPageEntry(pdfData)
 		store.linkEntry(entry)
@@ -977,9 +979,9 @@ func processPdfs(store *ManifestStore, pdfs map[string]generator_dto.ManifestPdf
 // the most specific error page is matched.
 //
 // Takes store (*ManifestStore) which receives the processed error page entries.
-// Takes errorPages (map[string]generator_dto.ManifestErrorPageEntry) which contains the
-// raw error page data to process.
-func processErrorPages(store *ManifestStore, errorPages map[string]generator_dto.ManifestErrorPageEntry) {
+// Takes errorPages (map[string]pagecontract_dto.ManifestErrorPageEntry) which contains
+// the raw error page data to process.
+func processErrorPages(store *ManifestStore, errorPages map[string]pagecontract_dto.ManifestErrorPageEntry) {
 	for key := range errorPages {
 		epData := errorPages[key]
 		entry := NewErrorPageEntry(epData)
@@ -1230,7 +1232,7 @@ func warnMissingAuthPolicy(r *templater_dto.RequestData, packagePath string) {
 		ctx = r.Context()
 	}
 	_, l := logger_domain.From(ctx, log)
-	l.Warn("Page declares an auth policy but no policy function is linked; requiring authentication",
+	l.Warn(ctx, "Page declares an auth policy but no policy function is linked; requiring authentication",
 		logger_domain.String("package_path", packagePath))
 }
 
@@ -1269,13 +1271,13 @@ func buildErrorAST(err error, filePath string) *ast_domain.TemplateAST {
 // maxDiagnosticSeverity returns the highest severity among the diagnostics, or Debug when
 // the slice is empty.
 //
-// Takes diagnostics ([]*generator_dto.RuntimeDiagnostic) which are the diagnostics to
+// Takes diagnostics ([]*pagecontract_dto.RuntimeDiagnostic) which are the diagnostics to
 // scan.
 //
-// Returns generator_dto.Severity which is the highest severity present, or Debug when the
-// slice is empty.
-func maxDiagnosticSeverity(diagnostics []*generator_dto.RuntimeDiagnostic) generator_dto.Severity {
-	highest := generator_dto.Debug
+// Returns pagecontract_dto.Severity which is the highest severity present, or Debug when
+// the slice is empty.
+func maxDiagnosticSeverity(diagnostics []*pagecontract_dto.RuntimeDiagnostic) pagecontract_dto.Severity {
+	highest := pagecontract_dto.Debug
 	for _, diagnostic := range diagnostics {
 		if diagnostic != nil && diagnostic.Severity > highest {
 			highest = diagnostic.Severity
@@ -1287,11 +1289,12 @@ func maxDiagnosticSeverity(diagnostics []*generator_dto.RuntimeDiagnostic) gener
 // firstDiagnostic returns the first diagnostic that carries a code, or nil when none
 // does.
 //
-// Takes diagnostics ([]*generator_dto.RuntimeDiagnostic) which are the diagnostics to
+// Takes diagnostics ([]*pagecontract_dto.RuntimeDiagnostic) which are the diagnostics to
 // scan.
 //
-// Returns *generator_dto.RuntimeDiagnostic which is the first coded diagnostic, or nil.
-func firstDiagnostic(diagnostics []*generator_dto.RuntimeDiagnostic) *generator_dto.RuntimeDiagnostic {
+// Returns *pagecontract_dto.RuntimeDiagnostic which is the first coded diagnostic, or
+// nil.
+func firstDiagnostic(diagnostics []*pagecontract_dto.RuntimeDiagnostic) *pagecontract_dto.RuntimeDiagnostic {
 	for _, diagnostic := range diagnostics {
 		if diagnostic != nil && diagnostic.Code != "" {
 			return diagnostic
@@ -1303,11 +1306,11 @@ func firstDiagnostic(diagnostics []*generator_dto.RuntimeDiagnostic) *generator_
 // diagnosticCodes returns the distinct codes among the diagnostics, in the order they
 // first appear.
 //
-// Takes diagnostics ([]*generator_dto.RuntimeDiagnostic) which are the diagnostics to
+// Takes diagnostics ([]*pagecontract_dto.RuntimeDiagnostic) which are the diagnostics to
 // scan.
 //
 // Returns []string which is the distinct codes.
-func diagnosticCodes(diagnostics []*generator_dto.RuntimeDiagnostic) []string {
+func diagnosticCodes(diagnostics []*pagecontract_dto.RuntimeDiagnostic) []string {
 	var codes []string
 	for _, diagnostic := range diagnostics {
 		if diagnostic != nil && diagnostic.Code != "" && !slices.Contains(codes, diagnostic.Code) {

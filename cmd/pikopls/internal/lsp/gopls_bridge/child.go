@@ -62,6 +62,9 @@ var (
 	// gopls that fails to acknowledge shutdown within the deadline is distinguishable from a
 	// deliberate cancellation when the returned error is inspected.
 	errGoplsShutdownTimeout = errors.New("gopls shutdown deadline exceeded")
+
+	// errGoplsChildClosed marks process cancellation by Child.Close.
+	errGoplsChildClosed = errors.New("gopls child closed")
 )
 
 // DiagnosticsHandler receives gopls diagnostics for a virtual document so the higher
@@ -94,6 +97,10 @@ type Child struct {
 
 	// done is closed once the gopls process has exited.
 	done chan struct{}
+
+	// stopProcess cancels the child process if it still runs. In-memory streams leave
+	// stopProcess nil.
+	stopProcess context.CancelCauseFunc
 
 	// onDead, when set, is invoked after the process exits so the manager can evict it.
 	onDead func(ctx context.Context, moduleRoot string)
@@ -200,6 +207,8 @@ func (c *Child) Server() protocol.Server {
 // Returns true once gopls is ready or the timeout forces overlays anyway, and false when
 // the child has died so callers skip forwarding to a dead process.
 func (c *Child) WaitReady(ctx context.Context) bool {
+	readyTimer := time.NewTimer(goplsReadyTimeout)
+	defer readyTimer.Stop()
 	select {
 	case <-c.handler.ready:
 		return true
@@ -207,9 +216,9 @@ func (c *Child) WaitReady(ctx context.Context) bool {
 		return false
 	case <-ctx.Done():
 		return false
-	case <-time.After(goplsReadyTimeout):
+	case <-readyTimer.C:
 		_, l := logger_domain.From(ctx, log)
-		l.Trace("gopls did not signal workspace-load completion before the ready timeout; forwarding overlays anyway",
+		l.Trace(ctx, "gopls did not signal workspace-load completion before the ready timeout; forwarding overlays anyway",
 			logger_domain.String(logKeyModuleRoot, c.moduleRoot))
 		c.handler.markReady()
 		return true
@@ -243,10 +252,15 @@ func (c *Child) Close(ctx context.Context) error {
 	}
 	if c.command != nil && c.command.Process != nil {
 		closeErrors = append(closeErrors, c.command.Process.Kill())
+		exitTimer := time.NewTimer(goplsShutdownTimeout)
 		select {
 		case <-c.done:
-		case <-time.After(goplsShutdownTimeout):
+		case <-exitTimer.C:
 		}
+		exitTimer.Stop()
+	}
+	if c.stopProcess != nil {
+		c.stopProcess(errGoplsChildClosed)
 	}
 
 	significant := make([]error, 0, len(closeErrors))
@@ -282,7 +296,7 @@ func (c *Child) monitor(ctx context.Context) {
 	c.dead.Store(true)
 
 	if exitErr != nil {
-		l.Internal("gopls child process exited",
+		l.Internal(ctx, "gopls child process exited",
 			logger_domain.String(logKeyModuleRoot, c.moduleRoot),
 			logger_domain.Error(exitErr))
 	}
@@ -330,16 +344,16 @@ func (s *processStream) Close() error {
 	return readErr
 }
 
-// spawnGopls starts a `gopls serve` process for a module root and returns a stream over
-// its stdio plus the command handle for lifecycle control.
+// spawnGopls starts gopls in the module directory and kills the child if ctx ends.
 //
 // Takes goplsPath (string) which is the resolved path to the gopls binary.
 // Takes moduleRoot (string) which is the Go module directory the process serves.
 //
-// Returns the stdio stream, the command handle, then error when a pipe cannot be opened
-// or the process fails to start.
-func spawnGopls(goplsPath, moduleRoot string) (io.ReadWriteCloser, *exec.Cmd, error) {
-	command := exec.Command(goplsPath, "serve")
+// Returns io.ReadWriteCloser which connects to the child's standard input and output.
+// Returns *exec.Cmd which controls the child process.
+// Returns error when opening either pipe or starting the process fails.
+func spawnGopls(ctx context.Context, goplsPath, moduleRoot string) (io.ReadWriteCloser, *exec.Cmd, error) {
+	command := exec.CommandContext(ctx, goplsPath, "serve")
 	command.Dir = moduleRoot
 	command.Stderr = os.Stderr
 
@@ -420,6 +434,7 @@ func dialChild(
 		command:      command,
 		overlays:     make(map[protocol.DocumentURI]*overlayState),
 		done:         make(chan struct{}),
+		stopProcess:  nil,
 		onDead:       onDead,
 		moduleRoot:   moduleRoot,
 		maxOverlays:  0,

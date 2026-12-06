@@ -110,7 +110,7 @@ func (p *SESProvider) Send(ctx context.Context, params *email_dto.SendParams) er
 	startTime := time.Now()
 
 	contextLog := l.With(logger.String("method", "SES.Send"))
-	contextLog.Trace("Sending email via SES",
+	contextLog.Trace(ctx, "Sending email via SES",
 		logger.Strings("to", params.To),
 		logger.String("subject", params.Subject),
 	)
@@ -161,7 +161,7 @@ func (p *SESProvider) SendBulk(ctx context.Context, emails []*email_dto.SendPara
 	}
 
 	contextLog := l.With(logger.String("method", "SES.SendBulk"))
-	contextLog.Trace("Sending emails via AWS SES (individual sends)", logger.Int("count", len(emails)))
+	contextLog.Trace(ctx, "Sending emails via AWS SES (individual sends)", logger.Int("count", len(emails)))
 
 	multiError := p.sendBulkEmails(ctx, emails)
 
@@ -317,7 +317,7 @@ func (p *SESProvider) sendBulkEmails(ctx context.Context, emails []*email_dto.Se
 
 	for i, emailMessage := range emails {
 		if err := p.Send(ctx, emailMessage); err != nil {
-			l.ReportError(nil, err, "Failed to send email in bulk operation",
+			l.ReportError(ctx, nil, err, "Failed to send email in bulk operation",
 				logger.Int("email_index", i),
 				logger.String("subject", emailMessage.Subject))
 
@@ -433,7 +433,7 @@ func createSESClient(ctx context.Context, awsConfig *aws.Config, localEndpoint s
 		clientOptions = append(clientOptions, func(o *ses.Options) {
 			o.BaseEndpoint = aws.String(localEndpoint)
 		})
-		l.Internal("Using LocalStack endpoint for SES", logger.String("endpoint", localEndpoint))
+		l.Internal(ctx, "Using LocalStack endpoint for SES", logger.String("endpoint", localEndpoint))
 	}
 	return ses.NewFromConfig(*awsConfig, clientOptions...)
 }

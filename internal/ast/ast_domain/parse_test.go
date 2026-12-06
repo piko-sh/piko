@@ -20,7 +20,9 @@ package ast_domain
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 	"time"
@@ -28,6 +30,25 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	nethtml "golang.org/x/net/html"
+
+	"piko.sh/piko/internal/testutil/allocbudget"
+)
+
+const (
+	representativeTemplate = `
+<div class="card" :class="{ 'card--active': isActive, 'card--dark': theme == 'dark' }">
+    <h1 p-if="post.title">{{ post.title }}</h1>
+    <article p-html="post.content"></article>
+    <ul p-if="post.comments.length > 0">
+        <li p-for="(comment, index) in post.comments" :key="comment.id">
+            <span>{{ index + 1 }}:</span>
+            <p>{{ comment.body }}</p>
+        </li>
+    </ul>
+    <p p-else>No comments yet.</p>
+    <button p-on:click="upvote(post.id)" :disabled="isVoting">Upvote</button>
+</div>
+`
 )
 
 func TestParse_BasicStructure(t *testing.T) {
@@ -107,50 +128,50 @@ func TestParse_Directives(t *testing.T) {
 		tree := mustParse(t, `<div p-if="user.isActive"></div>`)
 		node := findNodeByTagFromRoots(t, tree.RootNodes, "div")
 
-		require.NotNil(t, node.DirIf)
-		assertExprString(t, "user.isActive", node.DirIf.Expression)
+		require.NotNil(t, node.GetDirective(DirectiveIf))
+		assertExprString(t, "user.isActive", node.GetDirective(DirectiveIf).Expression)
 	})
 
 	t.Run("p-else-if", func(t *testing.T) {
 		tree := mustParse(t, `<i p-if="false"></i><div p-else-if="user.isAdmin"></div>`)
 		node := findNodeByTagFromRoots(t, tree.RootNodes, "div")
 
-		require.NotNil(t, node.DirElseIf, "DirElseIf should be populated")
-		assert.Nil(t, node.DirIf, "DirIf should be nil on an else-if node")
-		assertExprString(t, "user.isAdmin", node.DirElseIf.Expression)
+		require.NotNil(t, node.GetDirective(DirectiveElseIf), "DirElseIf should be populated")
+		assert.Nil(t, node.GetDirective(DirectiveIf), "DirIf should be nil on an else-if node")
+		assertExprString(t, "user.isAdmin", node.GetDirective(DirectiveElseIf).Expression)
 	})
 
 	t.Run("p-else", func(t *testing.T) {
 		tree := mustParse(t, `<i p-if="false"></i><div p-else></div>`)
 		node := findNodeByTagFromRoots(t, tree.RootNodes, "div")
 
-		require.NotNil(t, node.DirElse, "DirElse should be populated")
-		assert.Nil(t, node.DirIf, "DirIf should be nil on an else node")
-		assert.Nil(t, node.DirElse.Expression, "p-else directive should have no expression")
+		require.NotNil(t, node.GetDirective(DirectiveElse), "DirElse should be populated")
+		assert.Nil(t, node.GetDirective(DirectiveIf), "DirIf should be nil on an else node")
+		assert.Nil(t, node.GetDirective(DirectiveElse).Expression, "p-else directive should have no expression")
 	})
 
 	t.Run("p-for", func(t *testing.T) {
 		tree := mustParse(t, `<li p-for="item in items"></li>`)
 		node := findNodeByTagFromRoots(t, tree.RootNodes, "li")
 
-		require.NotNil(t, node.DirFor)
-		assertExprString(t, "item in items", node.DirFor.Expression)
+		require.NotNil(t, node.GetDirective(DirectiveFor))
+		assertExprString(t, "item in items", node.GetDirective(DirectiveFor).Expression)
 	})
 
 	t.Run("p-show", func(t *testing.T) {
 		tree := mustParse(t, `<p p-show="isVisible"></p>`)
 		node := findNodeByTagFromRoots(t, tree.RootNodes, "p")
 
-		require.NotNil(t, node.DirShow)
-		assertExprString(t, "isVisible", node.DirShow.Expression)
+		require.NotNil(t, node.GetDirective(DirectiveShow))
+		assertExprString(t, "isVisible", node.GetDirective(DirectiveShow).Expression)
 	})
 
 	t.Run("p-model", func(t *testing.T) {
 		tree := mustParse(t, `<input p-model="form.name" />`)
 		node := findNodeByTagFromRoots(t, tree.RootNodes, "input")
 
-		require.NotNil(t, node.DirModel)
-		assertExprString(t, "form.name", node.DirModel.Expression)
+		require.NotNil(t, node.GetDirective(DirectiveModel))
+		assertExprString(t, "form.name", node.GetDirective(DirectiveModel).Expression)
 	})
 
 	t.Run("p-ref", func(t *testing.T) {
@@ -158,9 +179,9 @@ func TestParse_Directives(t *testing.T) {
 		tree := mustParse(t, `<canvas p-ref="myCanvas"></canvas>`)
 		node := findNodeByTagFromRoots(t, tree.RootNodes, "canvas")
 
-		require.NotNil(t, node.DirRef)
-		require.Equal(t, "myCanvas", node.DirRef.RawExpression)
-		require.Nil(t, node.DirRef.Expression)
+		require.NotNil(t, node.GetDirective(DirectiveRef))
+		require.Equal(t, "myCanvas", node.GetDirective(DirectiveRef).RawExpression)
+		require.Nil(t, node.GetDirective(DirectiveRef).Expression)
 	})
 
 	t.Run("p-ref validation errors are added to AST diagnostics", func(t *testing.T) {
@@ -207,40 +228,40 @@ func TestParse_Directives(t *testing.T) {
 		require.Empty(t, tree.Diagnostics)
 
 		node := findNodeByTagFromRoots(t, tree.RootNodes, "input")
-		require.NotNil(t, node.DirRef)
-		assert.Equal(t, "myRef", node.DirRef.RawExpression, "RawExpression should be trimmed")
+		require.NotNil(t, node.GetDirective(DirectiveRef))
+		assert.Equal(t, "myRef", node.GetDirective(DirectiveRef).RawExpression, "RawExpression should be trimmed")
 	})
 
 	t.Run("p-class", func(t *testing.T) {
 		tree := mustParse(t, `<div p-class="myClasses"></div>`)
 		node := findNodeByTagFromRoots(t, tree.RootNodes, "div")
 
-		require.NotNil(t, node.DirClass)
-		assertExprString(t, "myClasses", node.DirClass.Expression)
+		require.NotNil(t, node.GetDirective(DirectiveClass))
+		assertExprString(t, "myClasses", node.GetDirective(DirectiveClass).Expression)
 	})
 
 	t.Run("p-style", func(t *testing.T) {
 		tree := mustParse(t, `<div p-style="myStyles"></div>`)
 		node := findNodeByTagFromRoots(t, tree.RootNodes, "div")
 
-		require.NotNil(t, node.DirStyle)
-		assertExprString(t, "myStyles", node.DirStyle.Expression)
+		require.NotNil(t, node.GetDirective(DirectiveStyle))
+		assertExprString(t, "myStyles", node.GetDirective(DirectiveStyle).Expression)
 	})
 
 	t.Run("p-text", func(t *testing.T) {
 		tree := mustParse(t, `<span p-text="user.name"></span>`)
 		node := findNodeByTagFromRoots(t, tree.RootNodes, "span")
 
-		require.NotNil(t, node.DirText)
-		assertExprString(t, "user.name", node.DirText.Expression)
+		require.NotNil(t, node.GetDirective(DirectiveText))
+		assertExprString(t, "user.name", node.GetDirective(DirectiveText).Expression)
 	})
 
 	t.Run("p-html", func(t *testing.T) {
 		tree := mustParse(t, `<div p-html="rawContent"></div>`)
 		node := findNodeByTagFromRoots(t, tree.RootNodes, "div")
 
-		require.NotNil(t, node.DirHTML)
-		assertExprString(t, "rawContent", node.DirHTML.Expression)
+		require.NotNil(t, node.GetDirective(DirectiveHTML))
+		assertExprString(t, "rawContent", node.GetDirective(DirectiveHTML).Expression)
 	})
 }
 
@@ -250,8 +271,8 @@ func TestParse_EventAndBindDirectives(t *testing.T) {
 		tree := mustParse(t, source)
 		node := findNodeByTagFromRoots(t, tree.RootNodes, "button")
 
-		require.Contains(t, node.OnEvents, "click")
-		clickHandlers := node.OnEvents["click"]
+		require.Contains(t, node.OnEvents(), "click")
+		clickHandlers := node.OnEvents()["click"]
 		require.Len(t, clickHandlers, 1)
 
 		directive := clickHandlers[0]
@@ -267,8 +288,8 @@ func TestParse_EventAndBindDirectives(t *testing.T) {
 		tree := mustParse(t, source)
 		node := findNodeByTagFromRoots(t, tree.RootNodes, "form")
 
-		require.Contains(t, node.OnEvents, "submit")
-		submitHandlers := node.OnEvents["submit"]
+		require.Contains(t, node.OnEvents(), "submit")
+		submitHandlers := node.OnEvents()["submit"]
 		require.Len(t, submitHandlers, 1)
 
 		directive := submitHandlers[0]
@@ -284,8 +305,8 @@ func TestParse_EventAndBindDirectives(t *testing.T) {
 		tree := mustParse(t, source)
 		node := findNodeByTagFromRoots(t, tree.RootNodes, "custom-comp")
 
-		require.Contains(t, node.CustomEvents, "update")
-		updateHandlers := node.CustomEvents["update"]
+		require.Contains(t, node.CustomEvents(), "update")
+		updateHandlers := node.CustomEvents()["update"]
 		require.Len(t, updateHandlers, 1)
 
 		directive := updateHandlers[0]
@@ -301,9 +322,9 @@ func TestParse_EventAndBindDirectives(t *testing.T) {
 		tree := mustParse(t, source)
 		node := findNodeByTagFromRoots(t, tree.RootNodes, "rect")
 
-		require.Contains(t, node.OnEvents, "click")
-		require.Len(t, node.OnEvents["click"], 1)
-		assert.Equal(t, "handleClick", node.OnEvents["click"][0].RawExpression)
+		require.Contains(t, node.OnEvents(), "click")
+		require.Len(t, node.OnEvents()["click"], 1)
+		assert.Equal(t, "handleClick", node.OnEvents()["click"][0].RawExpression)
 	})
 
 	t.Run("p-on on an svg element inside p-for", func(t *testing.T) {
@@ -311,9 +332,9 @@ func TestParse_EventAndBindDirectives(t *testing.T) {
 		tree := mustParse(t, source)
 		node := findNodeByTagFromRoots(t, tree.RootNodes, "rect")
 
-		require.Contains(t, node.OnEvents, "click")
-		require.Len(t, node.OnEvents["click"], 1)
-		assert.Equal(t, "handleClick(item)", node.OnEvents["click"][0].RawExpression)
+		require.Contains(t, node.OnEvents(), "click")
+		require.Len(t, node.OnEvents()["click"], 1)
+		assert.Equal(t, "handleClick(item)", node.OnEvents()["click"][0].RawExpression)
 	})
 
 	t.Run("p-event on an svg element", func(t *testing.T) {
@@ -321,9 +342,9 @@ func TestParse_EventAndBindDirectives(t *testing.T) {
 		tree := mustParse(t, source)
 		node := findNodeByTagFromRoots(t, tree.RootNodes, "rect")
 
-		require.Contains(t, node.CustomEvents, "update")
-		require.Len(t, node.CustomEvents["update"], 1)
-		assert.Equal(t, "handleUpdate", node.CustomEvents["update"][0].RawExpression)
+		require.Contains(t, node.CustomEvents(), "update")
+		require.Len(t, node.CustomEvents()["update"], 1)
+		assert.Equal(t, "handleUpdate", node.CustomEvents()["update"][0].RawExpression)
 	})
 
 	t.Run("p-bind single", func(t *testing.T) {
@@ -331,9 +352,9 @@ func TestParse_EventAndBindDirectives(t *testing.T) {
 		tree := mustParse(t, source)
 		node := findNodeByTagFromRoots(t, tree.RootNodes, "a")
 
-		require.NotNil(t, node.Binds, "Binds map should be populated")
-		require.Contains(t, node.Binds, "href")
-		bindDir := node.Binds["href"]
+		require.NotNil(t, node.Binds(), "Binds map should be populated")
+		require.Contains(t, node.Binds(), "href")
+		bindDir := node.Binds()["href"]
 		require.NotNil(t, bindDir)
 		assert.Equal(t, "href", bindDir.Arg)
 		assertExprString(t, "user.url", bindDir.Expression)
@@ -344,14 +365,14 @@ func TestParse_EventAndBindDirectives(t *testing.T) {
 		tree := mustParse(t, source)
 		node := findNodeByTagFromRoots(t, tree.RootNodes, "img")
 
-		require.NotNil(t, node.Binds)
-		require.Len(t, node.Binds, 2)
+		require.NotNil(t, node.Binds())
+		require.Len(t, node.Binds(), 2)
 
-		require.Contains(t, node.Binds, "src")
-		assertExprString(t, "img.src", node.Binds["src"].Expression)
+		require.Contains(t, node.Binds(), "src")
+		assertExprString(t, "img.src", node.Binds()["src"].Expression)
 
-		require.Contains(t, node.Binds, "alt")
-		assertExprString(t, "img.alt", node.Binds["alt"].Expression)
+		require.Contains(t, node.Binds(), "alt")
+		assertExprString(t, "img.alt", node.Binds()["alt"].Expression)
 	})
 }
 
@@ -371,7 +392,7 @@ func TestParse_Attributes(t *testing.T) {
 	require.NotNil(t, disabledAttr)
 	assert.Equal(t, "", disabledAttr.Value)
 
-	require.Len(t, node.DynamicAttributes, 1)
+	require.Len(t, node.DynamicAttributes(), 1)
 	titleAttr := getDynamicAttribute(t, node, "title")
 	require.NotNil(t, titleAttr)
 	assert.Equal(t, "pageTitle", titleAttr.RawExpression)
@@ -414,7 +435,7 @@ func TestParseStaticAttributeCharacterReferences(t *testing.T) {
 
 func TestParseVerbatimTextHasLocation(t *testing.T) {
 	source := "<div>\n  <script>\n  const a = 1 &amp;&amp; b;\n</script>\n</div>"
-	tree, err := ParseWithOptions(t.Context(), source, "verbatim.pk", &Location{Line: 1, Column: 1, Offset: 0}, &ParseOptions{PreserveRawText: true})
+	tree, err := ParseWithOptions(t.Context(), source, "verbatim.pk", &Location{Line: 1, Column: 1}, &ParseOptions{PreserveRawText: true})
 	require.NoError(t, err)
 	require.Len(t, tree.RootNodes, 1)
 	var script *TemplateNode
@@ -428,8 +449,8 @@ func TestParseVerbatimTextHasLocation(t *testing.T) {
 	text := script.Children[0]
 	assert.Equal(t, "\n  const a = 1 &amp;&amp; b;\n", text.TextContent)
 	assert.True(t, text.PreserveWhitespace)
-	assert.Equal(t, 2, text.Location.Line)
-	assert.Equal(t, 11, text.Location.Column)
+	assert.Equal(t, int32(2), text.Location.Line)
+	assert.Equal(t, int32(11), text.Location.Column)
 }
 
 func TestParse_LocationTracking(t *testing.T) {
@@ -447,24 +468,24 @@ func TestParse_LocationTracking(t *testing.T) {
 	tree := mustParse(t, source)
 
 	divNode := findNodeByTagFromRoots(t, tree.RootNodes, "div")
-	assert.Equal(t, 2, divNode.Location.Line, "div tag line")
-	assert.Equal(t, 1, divNode.Location.Column, "div tag column")
+	assert.Equal(t, int32(2), divNode.Location.Line, "div tag line")
+	assert.Equal(t, int32(1), divNode.Location.Column, "div tag column")
 
 	pNode := findNodeByTag(t, divNode, "p")
-	assert.Equal(t, 3, pNode.Location.Line, "p tag line")
-	assert.Equal(t, 3, pNode.Location.Column, "p tag column")
+	assert.Equal(t, int32(3), pNode.Location.Line, "p tag line")
+	assert.Equal(t, int32(3), pNode.Location.Column, "p tag column")
 
 	styleAttr := getDynamicAttribute(t, pNode, "style")
 	require.NotNil(t, styleAttr)
-	assert.Equal(t, 6, styleAttr.Location.Line, ":style line")
-	assert.Equal(t, 13, styleAttr.Location.Column, ":style value column (start of quote)")
+	assert.Equal(t, int32(6), styleAttr.Location.Line, ":style line")
+	assert.Equal(t, int32(13), styleAttr.Location.Column, ":style value column (start of quote)")
 
-	require.NotNil(t, pNode.DirIf, "p-if directive should populate DirIf field after transformation")
-	assert.Equal(t, 5, pNode.DirIf.Location.Line, "p-if line")
-	assert.Equal(t, 11, pNode.DirIf.Location.Column, "p-if value column")
-	assertExprString(t, "user.isActive", pNode.DirIf.Expression)
+	require.NotNil(t, pNode.GetDirective(DirectiveIf), "p-if directive should populate DirIf field after transformation")
+	assert.Equal(t, int32(5), pNode.GetDirective(DirectiveIf).Location.Line, "p-if line")
+	assert.Equal(t, int32(11), pNode.GetDirective(DirectiveIf).Location.Column, "p-if value column")
+	assertExprString(t, "user.isActive", pNode.GetDirective(DirectiveIf).Expression)
 
-	assert.Empty(t, pNode.Directives, "p-if directive should not be in the raw Directives slice after transformation")
+	assert.Empty(t, pNode.Directives(), "p-if directive should not be in the raw Directives slice after transformation")
 }
 
 func TestParse_SingleLineTemplateScalesLikeMultiLine(t *testing.T) {
@@ -484,11 +505,11 @@ func TestParse_SingleLineTemplateScalesLikeMultiLine(t *testing.T) {
 	}
 	require.NotNil(t, lastSpan)
 	elementStartColumn := (count-1)*len(element) + 1
-	assert.Equal(t, 1, lastSpan.Location.Line)
-	assert.Equal(t, elementStartColumn, lastSpan.Location.Column)
-	assert.Equal(t, elementStartColumn+len(`<span class="b" :title="item.name">`), lastSpan.OpeningTagRange.End.Column)
-	require.Len(t, lastSpan.DynamicAttributes, 1)
-	assert.Equal(t, elementStartColumn+len(`<span class="b" :title=`)+1, lastSpan.DynamicAttributes[0].Location.Column)
+	assert.Equal(t, int32(1), lastSpan.Location.Line)
+	assert.Equal(t, elementStartColumn, int(lastSpan.Location.Column))
+	assert.Equal(t, elementStartColumn+len(`<span class="b" :title="item.name">`), int(lastSpan.OpeningTagRange.End.Column))
+	require.Len(t, lastSpan.DynamicAttributes(), 1)
+	assert.Equal(t, elementStartColumn+len(`<span class="b" :title=`)+1, int(lastSpan.DynamicAttributes()[0].Location.Column))
 
 	assert.Less(t, singleLineDuration, 8*multiLineDuration+500*time.Millisecond,
 		"a %d byte single-line template took %v to parse against %v for the same markup over %d lines",
@@ -496,7 +517,7 @@ func TestParse_SingleLineTemplateScalesLikeMultiLine(t *testing.T) {
 }
 
 func TestNewElementNode(t *testing.T) {
-	location := Location{Line: 3, Column: 7, Offset: 0}
+	location := Location{Line: 3, Column: 7}
 	node := newElementNode("section", location)
 
 	assert.Equal(t, NodeElement, node.NodeType)
@@ -516,7 +537,7 @@ func TestParse_TextInterpolation(t *testing.T) {
 		textNode := div.Children[0]
 		assert.Equal(t, NodeText, textNode.NodeType)
 		assert.Equal(t, "Hello World", textNode.TextContent, "Static text should use TextContent field")
-		assert.Nil(t, textNode.RichText, "RichText should be nil for static nodes")
+		assert.Nil(t, textNode.RichText(), "RichText should be nil for static nodes")
 	})
 
 	t.Run("simple interpolation", func(t *testing.T) {
@@ -528,18 +549,18 @@ func TestParse_TextInterpolation(t *testing.T) {
 		textNode := div.Children[0]
 		assert.Equal(t, NodeText, textNode.NodeType)
 		assert.Empty(t, textNode.TextContent, "TextContent should be empty for dynamic nodes")
-		require.NotNil(t, textNode.RichText, "RichText should be populated")
-		require.Len(t, textNode.RichText, 3, "Should have three parts: literal, expression, literal")
+		require.NotNil(t, textNode.RichText(), "RichText should be populated")
+		require.Len(t, textNode.RichText(), 3, "Should have three parts: literal, expression, literal")
 
-		assert.True(t, textNode.RichText[0].IsLiteral)
-		assert.Equal(t, "Hello, ", textNode.RichText[0].Literal)
+		assert.True(t, textNode.RichText()[0].IsLiteral)
+		assert.Equal(t, "Hello, ", textNode.RichText()[0].Literal)
 
-		assert.False(t, textNode.RichText[1].IsLiteral)
-		require.NotNil(t, textNode.RichText[1].Expression)
-		assertExprString(t, "user.name", textNode.RichText[1].Expression)
+		assert.False(t, textNode.RichText()[1].IsLiteral)
+		require.NotNil(t, textNode.RichText()[1].Expression)
+		assertExprString(t, "user.name", textNode.RichText()[1].Expression)
 
-		assert.True(t, textNode.RichText[2].IsLiteral)
-		assert.Equal(t, "!", textNode.RichText[2].Literal)
+		assert.True(t, textNode.RichText()[2].IsLiteral)
+		assert.Equal(t, "!", textNode.RichText()[2].Literal)
 	})
 
 	t.Run("multiple interpolations", func(t *testing.T) {
@@ -549,12 +570,12 @@ func TestParse_TextInterpolation(t *testing.T) {
 		require.Len(t, p.Children, 1)
 
 		textNode := p.Children[0]
-		require.Len(t, textNode.RichText, 4)
+		require.Len(t, textNode.RichText(), 4)
 
-		assert.Equal(t, "User: ", textNode.RichText[0].Literal)
-		assertExprString(t, "user.name", textNode.RichText[1].Expression)
-		assert.Equal(t, ", Age: ", textNode.RichText[2].Literal)
-		assertExprString(t, "(user.age + 1)", textNode.RichText[3].Expression)
+		assert.Equal(t, "User: ", textNode.RichText()[0].Literal)
+		assertExprString(t, "user.name", textNode.RichText()[1].Expression)
+		assert.Equal(t, ", Age: ", textNode.RichText()[2].Literal)
+		assertExprString(t, "(user.age + 1)", textNode.RichText()[3].Expression)
 	})
 
 	t.Run("interpolation at start and end", func(t *testing.T) {
@@ -563,11 +584,11 @@ func TestParse_TextInterpolation(t *testing.T) {
 		require.Len(t, tree.RootNodes, 1)
 
 		textNode := tree.RootNodes[0]
-		require.Len(t, textNode.RichText, 3)
+		require.Len(t, textNode.RichText(), 3)
 
-		assertExprString(t, "greeting", textNode.RichText[0].Expression)
-		assert.Equal(t, " World ", textNode.RichText[1].Literal)
-		assertExprString(t, "punctuation", textNode.RichText[2].Expression)
+		assertExprString(t, "greeting", textNode.RichText()[0].Expression)
+		assert.Equal(t, " World ", textNode.RichText()[1].Literal)
+		assertExprString(t, "punctuation", textNode.RichText()[2].Expression)
 	})
 
 	t.Run("adjacent interpolations", func(t *testing.T) {
@@ -576,10 +597,10 @@ func TestParse_TextInterpolation(t *testing.T) {
 		require.Len(t, tree.RootNodes, 1)
 
 		textNode := tree.RootNodes[0]
-		require.Len(t, textNode.RichText, 2)
+		require.Len(t, textNode.RichText(), 2)
 
-		assertExprString(t, "firstName", textNode.RichText[0].Expression)
-		assertExprString(t, "lastName", textNode.RichText[1].Expression)
+		assertExprString(t, "firstName", textNode.RichText()[0].Expression)
+		assertExprString(t, "lastName", textNode.RichText()[1].Expression)
 	})
 
 	t.Run("empty interpolation is ignored", func(t *testing.T) {
@@ -588,10 +609,10 @@ func TestParse_TextInterpolation(t *testing.T) {
 		require.Len(t, tree.RootNodes, 1)
 
 		textNode := tree.RootNodes[0]
-		require.NotNil(t, textNode.RichText)
-		require.Len(t, textNode.RichText, 2)
-		assert.Equal(t, "Hello", textNode.RichText[0].Literal)
-		assert.Equal(t, "World", textNode.RichText[1].Literal)
+		require.NotNil(t, textNode.RichText())
+		require.Len(t, textNode.RichText(), 2)
+		assert.Equal(t, "Hello", textNode.RichText()[0].Literal)
+		assert.Equal(t, "World", textNode.RichText()[1].Literal)
 	})
 
 	t.Run("interpolation with only whitespace is ignored", func(t *testing.T) {
@@ -600,10 +621,10 @@ func TestParse_TextInterpolation(t *testing.T) {
 		require.Len(t, tree.RootNodes, 1)
 
 		textNode := tree.RootNodes[0]
-		require.NotNil(t, textNode.RichText)
-		require.Len(t, textNode.RichText, 2)
-		assert.Equal(t, "Hello", textNode.RichText[0].Literal)
-		assert.Equal(t, "World", textNode.RichText[1].Literal)
+		require.NotNil(t, textNode.RichText())
+		require.Len(t, textNode.RichText(), 2)
+		assert.Equal(t, "Hello", textNode.RichText()[0].Literal)
+		assert.Equal(t, "World", textNode.RichText()[1].Literal)
 	})
 
 	t.Run("error: unterminated interpolation", func(t *testing.T) {
@@ -616,10 +637,10 @@ func TestParse_TextInterpolation(t *testing.T) {
 		require.Len(t, div.Children, 1)
 		textNode := div.Children[0]
 
-		require.Len(t, textNode.RichText, 2)
-		assert.Equal(t, "Hello ", textNode.RichText[0].Literal)
-		assert.True(t, textNode.RichText[1].IsLiteral, "Fallback should be a literal part")
-		assert.Equal(t, "{{ user.name", textNode.RichText[1].Literal)
+		require.Len(t, textNode.RichText(), 2)
+		assert.Equal(t, "Hello ", textNode.RichText()[0].Literal)
+		assert.True(t, textNode.RichText()[1].IsLiteral, "Fallback should be a literal part")
+		assert.Equal(t, "{{ user.name", textNode.RichText()[1].Literal)
 	})
 
 	t.Run("error: syntax error inside interpolation with correct location", func(t *testing.T) {
@@ -635,8 +656,8 @@ func TestParse_TextInterpolation(t *testing.T) {
 		require.Len(t, tree.Diagnostics, 1)
 		diagnostic := tree.Diagnostics[0]
 
-		assert.Equal(t, 3, diagnostic.Location.Line, "Diagnostic line number is incorrect")
-		assert.Equal(t, 16, diagnostic.Location.Column, "Diagnostic column number is incorrect")
+		assert.Equal(t, int32(3), diagnostic.Location.Line, "Diagnostic line number is incorrect")
+		assert.Equal(t, int32(16), diagnostic.Location.Column, "Diagnostic column number is incorrect")
 	})
 
 	t.Run("error: syntax error inside multi-line interpolation", func(t *testing.T) {
@@ -655,8 +676,8 @@ func TestParse_TextInterpolation(t *testing.T) {
 		require.Len(t, tree.Diagnostics, 1)
 		diagnostic := tree.Diagnostics[0]
 
-		assert.Equal(t, 5, diagnostic.Location.Line, "Diagnostic line number is incorrect for multi-line expression")
-		assert.Equal(t, 9, diagnostic.Location.Column, "Diagnostic column number is incorrect for multi-line expression")
+		assert.Equal(t, int32(5), diagnostic.Location.Line, "Diagnostic line number is incorrect for multi-line expression")
+		assert.Equal(t, int32(9), diagnostic.Location.Column, "Diagnostic column number is incorrect for multi-line expression")
 	})
 }
 
@@ -818,14 +839,14 @@ func TestParse_UTF8AndEntitiesEverywhere(t *testing.T) {
 	require.IsType(t, &StringLiteral{}, dynAttr.Expression)
 	assert.Equal(t, "© © 🚀", dynAttr.Expression.(*StringLiteral).Value)
 
-	require.NotNil(t, divNode.DirIf)
-	assert.Equal(t, "status == 'active-©-🚀'", divNode.DirIf.RawExpression)
-	require.NotNil(t, divNode.DirIf.Expression)
-	assert.Equal(t, "(status == \"active-©-🚀\")", divNode.DirIf.Expression.String())
+	require.NotNil(t, divNode.GetDirective(DirectiveIf))
+	assert.Equal(t, "status == 'active-©-🚀'", divNode.GetDirective(DirectiveIf).RawExpression)
+	require.NotNil(t, divNode.GetDirective(DirectiveIf).Expression)
+	assert.Equal(t, "(status == \"active-©-🚀\")", divNode.GetDirective(DirectiveIf).Expression.String())
 
 	var textNodes []*TemplateNode
 	for _, node := range divNode.Children {
-		if node.NodeType == NodeText && (node.RichText != nil || strings.TrimSpace(node.TextContent) != "") {
+		if node.NodeType == NodeText && (node.RichText() != nil || strings.TrimSpace(node.TextContent) != "") {
 			textNodes = append(textNodes, node)
 		}
 	}
@@ -834,19 +855,19 @@ func TestParse_UTF8AndEntitiesEverywhere(t *testing.T) {
 	theOnlyTextNode := textNodes[0]
 	assert.Equal(t, NodeText, theOnlyTextNode.NodeType)
 	assert.Empty(t, theOnlyTextNode.TextContent, "The single text node is a RichText node, so its TextContent should be empty")
-	require.NotNil(t, theOnlyTextNode.RichText, "The text node must contain RichText parts")
+	require.NotNil(t, theOnlyTextNode.RichText(), "The text node must contain RichText parts")
 
-	require.Len(t, theOnlyTextNode.RichText, 3, "The RichText slice should have three parts")
+	require.Len(t, theOnlyTextNode.RichText(), 3, "The RichText slice should have three parts")
 
-	assert.True(t, theOnlyTextNode.RichText[0].IsLiteral)
+	assert.True(t, theOnlyTextNode.RichText()[0].IsLiteral)
 	expectedTextBefore := "Plain text with © and 🚀. Interpolation:"
-	actualTextBefore := strings.Join(strings.Fields(theOnlyTextNode.RichText[0].Literal), " ")
+	actualTextBefore := strings.Join(strings.Fields(theOnlyTextNode.RichText()[0].Literal), " ")
 	assert.Equal(t, expectedTextBefore, actualTextBefore)
 
-	assert.False(t, theOnlyTextNode.RichText[1].IsLiteral)
-	assert.Equal(t, `("©" + (" & " + "🚀"))`, theOnlyTextNode.RichText[1].Expression.String())
+	assert.False(t, theOnlyTextNode.RichText()[1].IsLiteral)
+	assert.Equal(t, `("©" + (" & " + "🚀"))`, theOnlyTextNode.RichText()[1].Expression.String())
 
-	assert.True(t, theOnlyTextNode.RichText[2].IsLiteral)
+	assert.True(t, theOnlyTextNode.RichText()[2].IsLiteral)
 }
 
 func TestParse_UnicodeAndEntities(t *testing.T) {
@@ -878,10 +899,10 @@ func TestParse_UnicodeAndEntities(t *testing.T) {
 
 		require.Len(t, div.Children, 1)
 		textNode := div.Children[0]
-		require.NotNil(t, textNode.RichText)
-		require.Len(t, textNode.RichText, 2)
-		assert.Equal(t, "اسم المستخدم: ", textNode.RichText[0].Literal)
-		assertExprString(t, "مستخدم.اسم", textNode.RichText[1].Expression)
+		require.NotNil(t, textNode.RichText())
+		require.Len(t, textNode.RichText(), 2)
+		assert.Equal(t, "اسم المستخدم: ", textNode.RichText()[0].Literal)
+		assertExprString(t, "مستخدم.اسم", textNode.RichText()[1].Expression)
 	})
 
 	t.Run("handles right-to-left (RTL) directionality attribute", func(t *testing.T) {
@@ -929,15 +950,15 @@ func TestParse_ZalgoText(t *testing.T) {
 	require.NotNil(t, titleAttr)
 	assert.Equal(t, zalgoText, titleAttr.Value)
 
-	require.NotNil(t, div.DirIf)
-	assert.Equal(t, fmt.Sprintf("%s.isActive", zalgoVar), div.DirIf.Expression.String())
+	require.NotNil(t, div.GetDirective(DirectiveIf))
+	assert.Equal(t, fmt.Sprintf("%s.isActive", zalgoVar), div.GetDirective(DirectiveIf).Expression.String())
 
 	require.Len(t, div.Children, 1)
 	textNode := div.Children[0]
-	require.NotNil(t, textNode.RichText)
-	require.Len(t, textNode.RichText, 1)
-	assert.False(t, textNode.RichText[0].IsLiteral)
-	assert.Equal(t, fmt.Sprintf("%s.name", zalgoVar), textNode.RichText[0].Expression.String())
+	require.NotNil(t, textNode.RichText())
+	require.Len(t, textNode.RichText(), 1)
+	assert.False(t, textNode.RichText()[0].IsLiteral)
+	assert.Equal(t, fmt.Sprintf("%s.name", zalgoVar), textNode.RichText()[0].Expression.String())
 }
 
 func TestHandleRawText(t *testing.T) {
@@ -1169,7 +1190,7 @@ func TestParse_SVGForeignToken(t *testing.T) {
 		circleNode := svgNode.Children[0]
 		assert.Equal(t, "circle", circleNode.TagName)
 
-		require.NotNil(t, circleNode.DirIf, "p-if directive should be parsed on SVG child")
+		require.NotNil(t, circleNode.GetDirective(DirectiveIf), "p-if directive should be parsed on SVG child")
 	})
 
 	t.Run("svg with dynamic attributes", func(t *testing.T) {
@@ -1177,14 +1198,14 @@ func TestParse_SVGForeignToken(t *testing.T) {
 		tree := mustParse(t, source)
 
 		svgNode := tree.RootNodes[0]
-		require.Len(t, svgNode.DynamicAttributes, 1)
-		assert.Equal(t, "class", svgNode.DynamicAttributes[0].Name)
-		assert.Equal(t, "state.svgClass", svgNode.DynamicAttributes[0].RawExpression)
+		require.Len(t, svgNode.DynamicAttributes(), 1)
+		assert.Equal(t, "class", svgNode.DynamicAttributes()[0].Name)
+		assert.Equal(t, "state.svgClass", svgNode.DynamicAttributes()[0].RawExpression)
 
 		circleNode := svgNode.Children[0]
-		require.Len(t, circleNode.DynamicAttributes, 1)
-		assert.Equal(t, "r", circleNode.DynamicAttributes[0].Name)
-		assert.Equal(t, "state.radius", circleNode.DynamicAttributes[0].RawExpression)
+		require.Len(t, circleNode.DynamicAttributes(), 1)
+		assert.Equal(t, "r", circleNode.DynamicAttributes()[0].Name)
+		assert.Equal(t, "state.radius", circleNode.DynamicAttributes()[0].RawExpression)
 	})
 
 	t.Run("svg siblings with html elements", func(t *testing.T) {
@@ -1231,9 +1252,9 @@ func TestParse_MemoDirective(t *testing.T) {
 		require.NotEmpty(t, tree.RootNodes)
 
 		node := tree.RootNodes[0]
-		require.NotNil(t, node.DirMemo)
-		require.NotNil(t, node.DirMemo.Expression, "p-memo carries an expression, not a raw string")
-		assert.Equal(t, DirectiveMemo, node.DirMemo.Type)
+		require.NotNil(t, node.GetDirective(DirectiveMemo))
+		require.NotNil(t, node.GetDirective(DirectiveMemo).Expression, "p-memo carries an expression, not a raw string")
+		assert.Equal(t, DirectiveMemo, node.GetDirective(DirectiveMemo).Type)
 	})
 
 	t.Run("parses an array of dependencies", func(t *testing.T) {
@@ -1241,8 +1262,8 @@ func TestParse_MemoDirective(t *testing.T) {
 
 		tree := parseForValidation(t, `<li p-memo="[row, state.Flag]"></li>`)
 		require.NotEmpty(t, tree.RootNodes)
-		require.NotNil(t, tree.RootNodes[0].DirMemo)
-		require.NotNil(t, tree.RootNodes[0].DirMemo.Expression)
+		require.NotNil(t, tree.RootNodes[0].GetDirective(DirectiveMemo))
+		require.NotNil(t, tree.RootNodes[0].GetDirective(DirectiveMemo).Expression)
 	})
 
 	t.Run("leaves DirMemo nil when absent", func(t *testing.T) {
@@ -1250,7 +1271,7 @@ func TestParse_MemoDirective(t *testing.T) {
 
 		tree := parseForValidation(t, `<li p-for="row in state.Rows" p-key="row.ID"></li>`)
 		require.NotEmpty(t, tree.RootNodes)
-		assert.Nil(t, tree.RootNodes[0].DirMemo)
+		assert.Nil(t, tree.RootNodes[0].GetDirective(DirectiveMemo))
 	})
 }
 
@@ -1270,4 +1291,136 @@ func fastestParse(t *testing.T, source string) (*TemplateAST, time.Duration) {
 		}
 	}
 	return tree, fastest
+}
+
+func TestCheckSourceSize(t *testing.T) {
+	testCases := []struct {
+		name    string
+		size    int
+		refused bool
+	}{
+		{name: "an empty source is accepted", size: 0, refused: false},
+		{name: "the largest addressable source is accepted", size: math.MaxInt32 - 1, refused: false},
+		{name: "a source of math.MaxInt32 bytes is refused", size: math.MaxInt32, refused: true},
+		{name: "a larger source is refused", size: math.MaxInt32 + 1, refused: true},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			err := checkSourceSize(testCase.size)
+			assert.Equal(t, testCase.refused, errors.Is(err, ErrSourceTooLarge))
+			if !testCase.refused {
+				assert.NoError(t, err)
+			}
+		})
+	}
+}
+
+func TestParseAllocationBudget(t *testing.T) {
+	testCases := []struct {
+		name   string
+		source string
+		budget allocbudget.Budget
+	}{
+		{
+			name:   "an element with static attributes",
+			source: `<div class="card" id="main"></div>`,
+			budget: allocbudget.Budget{Allocs: 13.5, Bytes: 1480},
+		},
+		{
+			name:   "an element with one slotted directive costs one allocation for it",
+			source: `<div p-if="visible"></div>`,
+			budget: allocbudget.Budget{Allocs: 12.5, Bytes: 1500},
+		},
+		{
+			name:   "an element with two slotted directives",
+			source: `<li p-for="item in items" p-show="item.on"></li>`,
+			budget: allocbudget.Budget{Allocs: 19.5, Bytes: 2010},
+		},
+		{
+			name:   "an element with an event and a dynamic attribute shares its node and extras",
+			source: `<button p-on:click="save()" :disabled="busy"></button>`,
+			budget: allocbudget.Budget{Allocs: 21.5, Bytes: 2540},
+		},
+		{
+			name:   "interpolated text shares its node and extras",
+			source: `<p>{{ name }}</p>`,
+			budget: allocbudget.Budget{Allocs: 14.5, Bytes: 2060},
+		},
+		{
+			name:   "a representative template",
+			source: representativeTemplate,
+			budget: allocbudget.Budget{Allocs: 115.5, Bytes: 13330},
+		},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			allocbudget.Assert(t, testCase.budget, func() {
+				_, err := Parse(context.Background(), testCase.source, "budget.pk", nil)
+				require.NoError(t, err)
+			})
+		})
+	}
+}
+
+func TestParseLeavesExtrasOnlyOnNodesThatKeepThem(t *testing.T) {
+	testCases := []struct {
+		name       string
+		source     string
+		wantExtras bool
+	}{
+		{name: "a plain element has none", source: `<div class="card"></div>`},
+		{name: "slotted directives keep none", source: `<li p-for="item in items" p-if="item.on"></li>`},
+		{name: "a directive whose expression fails keeps none", source: `<div p-if="(("></div>`},
+		{name: "an event directive keeps them", source: `<button p-on:click="save()"></button>`, wantExtras: true},
+		{name: "a dynamic attribute keeps them", source: `<div :title="name"></div>`, wantExtras: true},
+		{name: "interpolated text keeps them", source: `{{ name }}`, wantExtras: true},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			tree, err := Parse(context.Background(), testCase.source, "extras.pk", nil)
+
+			require.NoError(t, err)
+			require.Len(t, tree.RootNodes, 1)
+			assert.Equal(t, testCase.wantExtras, tree.RootNodes[0].extras != nil)
+		})
+	}
+}
+
+func TestParseCompactsDirectiveSlotsToTheSlottedDirectives(t *testing.T) {
+	testCases := []struct {
+		name      string
+		source    string
+		wantKinds []DirectiveType
+	}{
+		{name: "an event directive leaves no slot", source: `<button p-on:click="save()"></button>`},
+		{
+			name:      "slotted directives keep source order",
+			source:    `<li p-for="item in items" p-on:click="pick(item)" p-if="item.on"></li>`,
+			wantKinds: []DirectiveType{DirectiveFor, DirectiveIf},
+		},
+		{
+			name:      "a repeated directive keeps the first",
+			source:    `<div p-if="first" p-if="second"></div>`,
+			wantKinds: []DirectiveType{DirectiveIf},
+		},
+		{name: "a directive whose expression fails is dropped", source: `<div p-show="(("></div>`},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			tree, err := Parse(context.Background(), testCase.source, "slots.pk", nil)
+			require.NoError(t, err)
+			node := tree.RootNodes[0]
+
+			var kinds []DirectiveType
+			for _, slot := range node.directives {
+				kinds = append(kinds, slot.kind)
+			}
+			assert.Equal(t, testCase.wantKinds, kinds)
+			assert.Equal(t, len(node.directives), cap(node.directives))
+		})
+	}
 }

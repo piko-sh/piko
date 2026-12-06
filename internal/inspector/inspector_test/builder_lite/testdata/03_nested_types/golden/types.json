@@ -9,8 +9,10 @@
           "name": "Container",
           "package_path": "testcase_lite_03",
           "defined_in_file_path": "03_nested_types/src/main.go",
-          "type_string": "Container",
+          "type_string": "main.Container",
           "underlying_type_string": "struct{...}",
+          "canonical_type_string": "testcase_lite_03.Container",
+          "canonical_underlying_type_string": "struct{...}",
           "fields": [
             {
               "definition_file_path": "03_nested_types/src/main.go",
@@ -18,11 +20,13 @@
               "underlying_type_string": "[]string",
               "name": "Items",
               "type_string": "[]string",
+              "canonical_type_string": "[]string",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "string",
                   "type_string": "string",
+                  "canonical_type_string": "string",
                   "role": "element",
                   "underlying_type_string": "string",
                   "pkg_path": "",
@@ -45,11 +49,13 @@
               "underlying_type_string": "map[string]int",
               "name": "Metadata",
               "type_string": "map[string]int",
+              "canonical_type_string": "map[string]int",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "string",
                   "type_string": "string",
+                  "canonical_type_string": "string",
                   "role": "key",
                   "underlying_type_string": "string",
                   "pkg_path": "",
@@ -61,6 +67,7 @@
                 {
                   "type": "int",
                   "type_string": "int",
+                  "canonical_type_string": "int",
                   "role": "value",
                   "underlying_type_string": "int",
                   "pkg_path": "",
@@ -80,16 +87,18 @@
             {
               "definition_file_path": "03_nested_types/src/main.go",
               "pkg_path": "testcase_lite_03",
-              "underlying_type_string": "*Item",
+              "underlying_type_string": "*main.Item",
               "name": "Ref",
-              "type_string": "*Item",
+              "type_string": "*main.Item",
+              "canonical_type_string": "*testcase_lite_03.Item",
               "raw_tag": "",
               "composite_parts": [
                 {
-                  "type": "Item",
-                  "type_string": "Item",
+                  "type": "main.Item",
+                  "type_string": "main.Item",
+                  "canonical_type_string": "testcase_lite_03.Item",
                   "role": "element",
-                  "underlying_type_string": "Item",
+                  "underlying_type_string": "main.Item",
                   "pkg_path": "testcase_lite_03",
                   "index": 0,
                   "is_internal_type": true,
@@ -115,8 +124,10 @@
           "name": "Item",
           "package_path": "testcase_lite_03",
           "defined_in_file_path": "03_nested_types/src/main.go",
-          "type_string": "Item",
+          "type_string": "main.Item",
           "underlying_type_string": "struct{...}",
+          "canonical_type_string": "testcase_lite_03.Item",
+          "canonical_underlying_type_string": "struct{...}",
           "fields": [
             {
               "definition_file_path": "03_nested_types/src/main.go",
@@ -124,6 +135,7 @@
               "underlying_type_string": "int",
               "name": "ID",
               "type_string": "int",
+              "canonical_type_string": "int",
               "raw_tag": "",
               "definition_line": 22,
               "definition_column": 2,
@@ -138,6 +150,7 @@
               "underlying_type_string": "string",
               "name": "Name",
               "type_string": "string",
+              "canonical_type_string": "string",
               "raw_tag": "",
               "definition_line": 23,
               "definition_column": 2,

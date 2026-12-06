@@ -169,7 +169,7 @@ func (s *spamDetectService) probeDetectorHealth(ctx context.Context, name string
 	detector, err := s.registry.GetProvider(ctx, name)
 	if err != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Failed to resolve detector for readiness probe",
+		l.Warn(ctx, "Failed to resolve detector for readiness probe",
 			logger_domain.String(attributeKeyDetector, name),
 			logger_domain.Error(err),
 		)

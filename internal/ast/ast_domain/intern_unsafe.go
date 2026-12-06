@@ -20,10 +20,6 @@
 
 package ast_domain
 
-// Provides the zero-allocation version of string interning using unsafe memory operations
-// for production builds. Creates temporary string views for map lookups without
-// allocating memory, optimising performance for high-frequency string operations.
-
 import (
 	"piko.sh/piko/internal/mem"
 )

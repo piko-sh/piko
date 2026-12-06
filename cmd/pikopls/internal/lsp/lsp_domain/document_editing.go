@@ -33,11 +33,11 @@ import (
 // closing tag names that should be edited together.
 // Returns error when the ranges cannot be determined.
 func (d *document) GetLinkedEditingRanges(position protocol.Position) (*protocol.LinkedEditingRanges, error) {
-	if d.AnnotationResult == nil || d.AnnotationResult.AnnotatedAST == nil {
+	if d.annotation() == nil || d.annotation().AnnotatedAST == nil {
 		return nil, nil
 	}
 
-	targetNode := findNodeAtPosition(d.AnnotationResult.AnnotatedAST, position, d.URI.Filename())
+	targetNode := findNodeAtPosition(d.annotation().AnnotatedAST, position, d.URI.Filename())
 	if targetNode == nil || targetNode.TagName == "" {
 		return nil, nil
 	}
@@ -52,8 +52,8 @@ func (d *document) GetLinkedEditingRanges(position protocol.Position) (*protocol
 
 	ranges := make([]protocol.Range, 0, 2)
 
-	openingTagLine := safeconv.IntToUint32(targetNode.Location.Line - 1)
-	openingTagStartChar := safeconv.IntToUint32(targetNode.Location.Column)
+	openingTagLine := safeconv.Int32ToUint32(targetNode.Location.Line - 1)
+	openingTagStartChar := safeconv.Int32ToUint32(targetNode.Location.Column)
 	openingTagEndChar := openingTagStartChar + safeconv.IntToUint32(len(targetNode.TagName))
 
 	ranges = append(ranges, protocol.Range{
@@ -61,8 +61,8 @@ func (d *document) GetLinkedEditingRanges(position protocol.Position) (*protocol
 		End:   protocol.Position{Line: openingTagLine, Character: openingTagEndChar},
 	})
 
-	closingTagLine := safeconv.IntToUint32(targetNode.ClosingTagRange.Start.Line - 1)
-	closingTagStartChar := safeconv.IntToUint32(targetNode.ClosingTagRange.Start.Column - 1 + 2)
+	closingTagLine := safeconv.Int32ToUint32(targetNode.ClosingTagRange.Start.Line - 1)
+	closingTagStartChar := safeconv.Int32ToUint32(targetNode.ClosingTagRange.Start.Column - 1 + 2)
 	closingTagEndChar := closingTagStartChar + safeconv.IntToUint32(len(targetNode.TagName))
 
 	ranges = append(ranges, protocol.Range{

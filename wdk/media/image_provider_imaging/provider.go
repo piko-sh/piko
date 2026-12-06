@@ -70,9 +70,6 @@ var (
 	// log is the package-level logger for image_provider_imaging.
 	log = logger.GetLogger("piko/media/image_provider_imaging")
 
-	// warnOnce guards single logging of the development-only warning.
-	warnOnce sync.Once
-
 	_ media.ImageTransformerPort = (*Provider)(nil)
 )
 
@@ -93,31 +90,28 @@ type Provider struct {
 
 	// config holds settings for image processing and size limits.
 	config media.ImageServiceConfig
+
+	// developmentWarning reports, on the first transform, that this provider is meant for
+	// development and testing only.
+	developmentWarning sync.Once
 }
 
-// NewProvider creates a pure Go image transformer for development and testing. Unlike
-// VipsTransformer, this requires no external dependencies or setup.
+// NewProvider creates a pure Go image transformer for development and testing. The first
+// Transform logs a warning about production use.
 //
 // Takes config (Config) which specifies the image processing settings.
 //
 // Returns *Provider which is the configured transformer ready for use.
 func NewProvider(config Config) *Provider {
-	warnOnce.Do(func() {
-		_, l := logger.From(context.Background(), log)
-		l.Warn("Using pure Go image transformer (image_provider_imaging). " +
-			"This is intended for development/testing only. " +
-			"For production, use image_provider_vips which provides 10-20x lower memory usage, " +
-			"lossy WebP (smaller files), and AVIF support.")
-	})
-
 	serviceConfig := config.ImageServiceConfig
 	if serviceConfig.MaxFileSizeBytes == 0 {
 		serviceConfig = media.DefaultImageServiceConfig()
 	}
 
 	return &Provider{
-		config:    serviceConfig,
-		semaphore: make(chan struct{}, min(maxConcurrentTransforms, runtime.NumCPU())),
+		config:             serviceConfig,
+		semaphore:          make(chan struct{}, min(maxConcurrentTransforms, runtime.NumCPU())),
+		developmentWarning: sync.Once{},
 	}
 }
 
@@ -137,9 +131,15 @@ func (p *Provider) Transform(
 	output io.Writer,
 	spec media.TransformationSpec,
 ) (string, error) {
-	ctx, l := logger.From(ctx, log)
+	p.developmentWarning.Do(func() {
+		_, l := logger.From(ctx, log)
+		l.Warn(ctx, "Using pure Go image transformer (image_provider_imaging). "+
+			"This is intended for development/testing only. "+
+			"For production, use image_provider_vips which provides 10-20x lower memory usage, "+
+			"lossy WebP (smaller files), and AVIF support.")
+	})
 
-	spec, err := p.validateSpec(ctx, spec, l)
+	spec, err := p.validateSpec(ctx, spec)
 	if err != nil {
 		return "", err
 	}
@@ -151,7 +151,7 @@ func (p *Provider) Transform(
 		return "", ctx.Err()
 	}
 
-	buffered, err := p.bufferAndPeek(ctx, input, l)
+	buffered, err := p.bufferAndPeek(ctx, input)
 	if err != nil {
 		return "", err
 	}
@@ -221,18 +221,18 @@ func (*Provider) GetDimensions(_ context.Context, input io.Reader) (width int, h
 // validateSpec runs the upfront spec and format checks.
 //
 // Takes spec (media.TransformationSpec) which is the incoming spec to validate.
-// Takes l (logger.Logger) which is the request-scoped logger used to surface rejections.
 //
 // Returns media.TransformationSpec which is the validated spec with defaults applied.
 // Returns error which wraps the validation or format-rejection failure.
-func (p *Provider) validateSpec(ctx context.Context, spec media.TransformationSpec, l logger.Logger) (media.TransformationSpec, error) {
+func (p *Provider) validateSpec(ctx context.Context, spec media.TransformationSpec) (media.TransformationSpec, error) {
+	ctx, l := logger.From(ctx, log)
 	validatedSpec, err := image_domain.ValidateTransformationSpec(spec, nil)
 	if err != nil {
 		return spec, fmt.Errorf("invalid transformation spec: %w", err)
 	}
 
 	if err := image_domain.ValidateImageFormat(ctx, validatedSpec.Format, p.config); err != nil {
-		l.Warn("Rejected transformation due to disallowed format",
+		l.Warn(ctx, "Rejected transformation due to disallowed format",
 			logger.String("format", validatedSpec.Format),
 			logger.Error(err))
 		return spec, fmt.Errorf("format validation failed: %w", err)
@@ -241,20 +241,19 @@ func (p *Provider) validateSpec(ctx context.Context, spec media.TransformationSp
 	return validatedSpec, nil
 }
 
-// bufferAndPeek reads input up to MaxFileSizeBytes and rejects the payload when the
-// header-declared dimensions or pixel count exceed configured limits, defending against
-// decompression bombs before imaging.Decode allocates RGBA pixels.
+// bufferAndPeek buffers at most MaxFileSizeBytes and checks dimensions and pixel count
+// before decoding. An unreadable header leaves those checks to the decoder.
 //
 // Takes input (io.Reader) which supplies the encoded image bytes.
-// Takes l (logger.Logger) which is the request-scoped logger used to surface rejections.
 //
 // Returns []byte which is the buffered payload.
 // Returns error which wraps the underlying read or validation failure.
-func (p *Provider) bufferAndPeek(ctx context.Context, input io.Reader, l logger.Logger) ([]byte, error) {
+func (p *Provider) bufferAndPeek(ctx context.Context, input io.Reader) ([]byte, error) {
+	ctx, l := logger.From(ctx, log)
 	buffered, err := io.ReadAll(image_domain.NewLimitedReader(input, p.config.MaxFileSizeBytes))
 	if err != nil {
 		if errors.Is(err, image_domain.ErrSizeLimitExceeded) {
-			l.Warn("Rejected transformation due to file size limit",
+			l.Warn(ctx, "Rejected transformation due to file size limit",
 				logger.Int64("max_bytes", p.config.MaxFileSizeBytes),
 				logger.Error(err))
 		}
@@ -267,14 +266,14 @@ func (p *Provider) bufferAndPeek(ctx context.Context, input io.Reader, l logger.
 	}
 
 	if err := image_domain.ValidateImageDimensions(ctx, config.Width, config.Height, p.config); err != nil {
-		l.Warn("Rejected transformation due to header dimension peek",
+		l.Warn(ctx, "Rejected transformation due to header dimension peek",
 			logger.Int(logKeyWidth, config.Width),
 			logger.Int(logKeyHeight, config.Height),
 			logger.Error(err))
 		return nil, fmt.Errorf("dimension peek failed: %w", err)
 	}
 	if err := image_domain.ValidateImagePixelCount(ctx, config.Width, config.Height, p.config); err != nil {
-		l.Warn("Rejected transformation due to header pixel-count peek",
+		l.Warn(ctx, "Rejected transformation due to header pixel-count peek",
 			logger.Int(logKeyWidth, config.Width),
 			logger.Int(logKeyHeight, config.Height),
 			logger.Error(err))
@@ -295,7 +294,7 @@ func (p *Provider) decodeImage(ctx context.Context, input io.Reader) (image.Imag
 	if err != nil {
 		if errors.Is(err, image_domain.ErrSizeLimitExceeded) {
 			_, l := logger.From(ctx, log)
-			l.Warn("Rejected transformation due to file size limit",
+			l.Warn(ctx, "Rejected transformation due to file size limit",
 				logger.Int64("max_bytes", p.config.MaxFileSizeBytes),
 				logger.Error(err))
 		}
@@ -317,7 +316,7 @@ func (p *Provider) validateImageSecurity(ctx context.Context, img image.Image) e
 	height := bounds.Dy()
 
 	if err := image_domain.ValidateImageDimensions(ctx, width, height, p.config); err != nil {
-		l.Warn("Rejected transformation due to dimension limits",
+		l.Warn(ctx, "Rejected transformation due to dimension limits",
 			logger.Int("width", width),
 			logger.Int("height", height),
 			logger.Error(err))
@@ -325,7 +324,7 @@ func (p *Provider) validateImageSecurity(ctx context.Context, img image.Image) e
 	}
 
 	if err := image_domain.ValidateImagePixelCount(ctx, width, height, p.config); err != nil {
-		l.Warn("Rejected transformation due to pixel count limit",
+		l.Warn(ctx, "Rejected transformation due to pixel count limit",
 			logger.Int("width", width),
 			logger.Int("height", height),
 			logger.Int64("pixels", int64(width)*int64(height)),
@@ -333,7 +332,7 @@ func (p *Provider) validateImageSecurity(ctx context.Context, img image.Image) e
 		return fmt.Errorf("pixel count validation failed: %w", err)
 	}
 
-	l.Trace("Image validation passed",
+	l.Trace(ctx, "Image validation passed",
 		logger.Int("width", width),
 		logger.Int("height", height),
 		logger.Int64("pixels", int64(width)*int64(height)))

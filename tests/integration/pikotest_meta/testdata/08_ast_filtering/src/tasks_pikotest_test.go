@@ -25,7 +25,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"piko.sh/piko"
 
-	tasks "testcase_08_ast_filtering/pages/pages_tasks_37db46f6"
+	tasks "testcase_08_ast_filtering/dist/pages/pages_tasks_7938d96c"
 )
 
 func TestASTFiltering_TotalCount(t *testing.T) {

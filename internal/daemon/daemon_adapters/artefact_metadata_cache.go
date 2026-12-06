@@ -53,10 +53,10 @@ func (c *artefactMetadataCache) Get(ctx context.Context, artefactID string) (*re
 	ctx, l := logger_domain.From(ctx, log)
 	artefact, ok, _ := c.cache.GetIfPresent(ctx, artefactID)
 	if ok {
-		l.Trace("Artefact metadata cache HIT",
+		l.Trace(ctx, "Artefact metadata cache HIT",
 			logger_domain.String("artefactID", artefactID))
 	} else {
-		l.Trace("Artefact metadata cache MISS",
+		l.Trace(ctx, "Artefact metadata cache MISS",
 			logger_domain.String("artefactID", artefactID))
 	}
 	return artefact, ok

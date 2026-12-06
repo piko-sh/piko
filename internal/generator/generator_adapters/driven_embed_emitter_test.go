@@ -184,3 +184,25 @@ func TestEmbedBuildConstraint_CarriesBothTags(t *testing.T) {
 	assert.Contains(t, generator_dto.EmbedBuildConstraint, "piko_embed", "the payload must be opt-in via the piko_embed tag")
 	assert.Contains(t, generator_dto.EmbedBuildConstraint, "!piko_analysis", "the payload must stay out of the analysis pass")
 }
+
+func TestGenerateEmbedGenFile_RecordsModuleName(t *testing.T) {
+	t.Parallel()
+
+	source := GenerateEmbedGenFile("example.com/site")
+	assert.Contains(t, source, `pikoruntime.RegisterEmbeddedModuleName("example.com/site")`,
+		"the generated file must record the project's module name so the binary does not depend on the working directory")
+
+	_, err := parser.ParseFile(token.NewFileSet(), "embed_gen.go", source, parser.AllErrors)
+	require.NoError(t, err, "the generated file must parse as Go")
+}
+
+func TestGenerateEmbedGenFile_OmitsEmptyModuleName(t *testing.T) {
+	t.Parallel()
+
+	source := GenerateEmbedGenFile("")
+	assert.NotContains(t, source, "RegisterEmbeddedModuleName",
+		"an unknown module name must leave runtime detection in place")
+
+	_, err := parser.ParseFile(token.NewFileSet(), "embed_gen.go", source, parser.AllErrors)
+	require.NoError(t, err, "the generated file must parse as Go")
+}

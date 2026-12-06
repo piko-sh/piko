@@ -48,7 +48,7 @@ registerActionFunction('ping.Call', pingCall);
 func transformForTest(t *testing.T, source string, target generator_dto.ClientScriptTarget) string {
 	t.Helper()
 
-	result, err := TransformPKSource(t.Context(), source, target)
+	result, err := transformPKSource(t.Context(), source, target)
 	require.NoError(t, err)
 	return daemon_frontend.StripRuntimeVersion(result)
 }
@@ -708,7 +708,7 @@ func TestTransformPKSource_InvalidTarget(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			result, err := TransformPKSource(t.Context(), "pk.onConnected(() => {});", tt.target)
+			result, err := transformPKSource(t.Context(), "pk.onConnected(() => {});", tt.target)
 
 			require.ErrorIs(t, err, generator_dto.ErrInvalidClientScriptTarget)
 			assert.Empty(t, result)

@@ -42,15 +42,6 @@ var (
 	// CodeEmissionErrorCount counts the number of fatal, unrecoverable errors that occur
 	// during code emission, such as failures to format the final Go code.
 	CodeEmissionErrorCount metric.Int64Counter
-
-	// StaticNodeHoistedCount counts the number of individual static AST nodes that are
-	// successfully hoisted into the init() function. This provides insight into the
-	// effectiveness of the static analysis optimisation.
-	StaticNodeHoistedCount metric.Int64Counter
-
-	// PrerenderedNodeCount counts the number of static nodes that are prerendered to HTML
-	// bytes at generation time. These nodes skip AST walking at runtime.
-	PrerenderedNodeCount metric.Int64Counter
 )
 
 func init() {
@@ -78,24 +69,6 @@ func init() {
 		"piko.generator.emitter.emission.errors",
 		metric.WithDescription("Total number of fatal errors during code emission."),
 		metric.WithUnit("{error}"),
-	)
-	if err != nil {
-		otel.Handle(err)
-	}
-
-	StaticNodeHoistedCount, err = Meter.Int64Counter(
-		"piko.generator.emitter.static_nodes_hoisted",
-		metric.WithDescription("Total number of static AST nodes hoisted into init() functions for optimisation."),
-		metric.WithUnit("{node}"),
-	)
-	if err != nil {
-		otel.Handle(err)
-	}
-
-	PrerenderedNodeCount, err = Meter.Int64Counter(
-		"piko.generator.emitter.prerendered_nodes",
-		metric.WithDescription("Total number of static nodes prerendered to HTML bytes at generation time."),
-		metric.WithUnit("{node}"),
 	)
 	if err != nil {
 		otel.Handle(err)

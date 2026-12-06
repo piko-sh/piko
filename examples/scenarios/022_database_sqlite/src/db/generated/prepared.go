@@ -10,32 +10,18 @@ import (
 	"sync"
 )
 
+const pikoStatementClosed = "sql: statement is closed"
+
+type pikoStaticQuery struct {
+	name string
+	sql  string
+}
 type PreparedDBTX struct {
 	db    *sql.DB
 	stmts map[string]*sql.Stmt
 	mu    sync.RWMutex
 }
 
-func Prepare(ctx context.Context, db *sql.DB) (*PreparedDBTX, error) {
-	staticQueries := []string{createtask, deletetask, listtasks, togglecomplete}
-	stmts := make(map[string]*sql.Stmt, len(staticQueries))
-	for _, query := range staticQueries {
-		statement, err := db.PrepareContext(ctx, query)
-		if err != nil {
-			for _, s := range stmts {
-				s.Close()
-			}
-			return nil, fmt.Errorf("preparing statement: %w", err)
-		}
-		stmts[query] = statement
-	}
-	return &PreparedDBTX{db: db, stmts: stmts}, nil
-}
-func (prepared *PreparedDBTX) cachedStatement(query string) *sql.Stmt {
-	prepared.mu.RLock()
-	defer prepared.mu.RUnlock()
-	return prepared.stmts[query]
-}
 func (prepared *PreparedDBTX) ExecContext(ctx context.Context, query string, arguments ...any) (sql.Result, error) {
 	statement := prepared.cachedStatement(query)
 	if statement == nil {
@@ -69,46 +55,108 @@ func (prepared *PreparedDBTX) UnderlyingDB() *sql.DB {
 func (prepared *PreparedDBTX) Close() error {
 	prepared.mu.Lock()
 	defer prepared.mu.Unlock()
-	var closeErrors []error
-	for _, statement := range prepared.stmts {
-		if err := statement.Close(); err != nil {
-			closeErrors = append(closeErrors, err)
-		}
-	}
+	err := pikoCloseStatements(prepared.stmts)
 	prepared.stmts = make(map[string]*sql.Stmt)
-	return errors.Join(closeErrors...)
+	return err
 }
 func (prepared *PreparedDBTX) WrapDBTX(inner any) any {
 	transaction, ok := inner.(*sql.Tx)
 	if !ok {
 		return inner
 	}
-	return &preparedTx{source: prepared, transaction: transaction}
+	return &preparedTx{source: prepared, transaction: transaction, statements: nil, mu: sync.Mutex{}}
+}
+func (prepared *PreparedDBTX) cachedStatement(query string) *sql.Stmt {
+	prepared.mu.RLock()
+	defer prepared.mu.RUnlock()
+	return prepared.stmts[query]
 }
 
 type preparedTx struct {
 	source      *PreparedDBTX
 	transaction *sql.Tx
+	statements  map[*sql.Stmt]*sql.Stmt
+	mu          sync.Mutex
 }
 
 func (bound *preparedTx) ExecContext(ctx context.Context, query string, arguments ...any) (sql.Result, error) {
-	statement := bound.source.cachedStatement(query)
+	statement, cached := bound.bind(ctx, query)
 	if statement == nil {
 		return bound.transaction.ExecContext(ctx, query, arguments...)
 	}
-	return bound.transaction.StmtContext(ctx, statement).ExecContext(ctx, arguments...)
+	result, err := statement.ExecContext(ctx, arguments...)
+	if pikoEndedWith(err) {
+		return bound.transaction.StmtContext(ctx, cached).ExecContext(ctx, arguments...)
+	}
+	return result, err
 }
 func (bound *preparedTx) QueryContext(ctx context.Context, query string, arguments ...any) (*sql.Rows, error) {
-	statement := bound.source.cachedStatement(query)
+	statement, cached := bound.bind(ctx, query)
 	if statement == nil {
 		return bound.transaction.QueryContext(ctx, query, arguments...)
 	}
-	return bound.transaction.StmtContext(ctx, statement).QueryContext(ctx, arguments...)
+	rows, err := statement.QueryContext(ctx, arguments...)
+	if pikoEndedWith(err) {
+		return bound.transaction.StmtContext(ctx, cached).QueryContext(ctx, arguments...)
+	}
+	return rows, err
 }
 func (bound *preparedTx) QueryRowContext(ctx context.Context, query string, arguments ...any) *sql.Row {
-	statement := bound.source.cachedStatement(query)
+	statement, cached := bound.bind(ctx, query)
 	if statement == nil {
 		return bound.transaction.QueryRowContext(ctx, query, arguments...)
 	}
-	return bound.transaction.StmtContext(ctx, statement).QueryRowContext(ctx, arguments...)
+	row := statement.QueryRowContext(ctx, arguments...)
+	if pikoEndedWith(row.Err()) {
+		return bound.transaction.StmtContext(ctx, cached).QueryRowContext(ctx, arguments...)
+	}
+	return row
+}
+func (bound *preparedTx) bind(ctx context.Context, query string) (transactional, cached *sql.Stmt) {
+	cached = bound.source.cachedStatement(query)
+	if cached == nil {
+		return nil, nil
+	}
+	bound.mu.Lock()
+	transactional, found := bound.statements[cached]
+	bound.mu.Unlock()
+	if found {
+		return transactional, cached
+	}
+
+	fresh := bound.transaction.StmtContext(ctx, cached)
+	bound.mu.Lock()
+	defer bound.mu.Unlock()
+	if transactional, found := bound.statements[cached]; found {
+		return transactional, cached
+	}
+	if bound.statements == nil {
+		bound.statements = make(map[*sql.Stmt]*sql.Stmt)
+	}
+	bound.statements[cached] = fresh
+	return fresh, cached
+}
+func Prepare(ctx context.Context, db *sql.DB) (*PreparedDBTX, error) {
+	staticQueries := []pikoStaticQuery{{name: "CreateTask", sql: createTask}, {name: "DeleteTask", sql: deleteTask}, {name: "ListTasks", sql: listTasks}, {name: "ToggleComplete", sql: toggleComplete}}
+	stmts := make(map[string]*sql.Stmt, len(staticQueries))
+	for _, query := range staticQueries {
+		statement, err := db.PrepareContext(ctx, query.sql)
+		if err != nil {
+			return nil, errors.Join(fmt.Errorf("preparing the statement of query %s: %w", query.name, err), pikoCloseStatements(stmts))
+		}
+		stmts[query.sql] = statement
+	}
+	return &PreparedDBTX{db: db, stmts: stmts, mu: sync.RWMutex{}}, nil
+}
+func pikoCloseStatements(stmts map[string]*sql.Stmt) error {
+	var closeErrors []error
+	for _, statement := range stmts {
+		if err := statement.Close(); err != nil {
+			closeErrors = append(closeErrors, err)
+		}
+	}
+	return errors.Join(closeErrors...)
+}
+func pikoEndedWith(err error) bool {
+	return err != nil && err.Error() == pikoStatementClosed
 }

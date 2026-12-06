@@ -104,25 +104,24 @@ func TestEncodeDecodeAST_Identifier(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			original := &ast_domain.TemplateAST{
 				RootNodes: []*ast_domain.TemplateNode{
-					{
+					(&ast_domain.TemplateNode{
 						NodeType: ast_domain.NodeElement,
 						TagName:  "div",
-						DynamicAttributes: []ast_domain.DynamicAttribute{
-							{
-								Name:       "data-id",
-								Expression: tc.identifier,
-							},
+					}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+						{
+							Name:       "data-id",
+							Expression: tc.identifier,
 						},
-					},
+					}),
 				},
 			}
 
 			decoded := mustRoundTrip(t, original)
 
 			require.Len(t, decoded.RootNodes, 1)
-			require.Len(t, decoded.RootNodes[0].DynamicAttributes, 1)
+			require.Len(t, decoded.RootNodes[0].DynamicAttributes(), 1)
 
-			decodedIdent, ok := decoded.RootNodes[0].DynamicAttributes[0].Expression.(*ast_domain.Identifier)
+			decodedIdent, ok := decoded.RootNodes[0].DynamicAttributes()[0].Expression.(*ast_domain.Identifier)
 			require.True(t, ok, "expected Identifier type")
 			assert.Equal(t, tc.expected.Name, decodedIdent.Name)
 			assert.Equal(t, tc.expected.RelativeLocation, decodedIdent.RelativeLocation)
@@ -234,25 +233,24 @@ func TestEncodeDecodeAST_StringLiteral(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			original := &ast_domain.TemplateAST{
 				RootNodes: []*ast_domain.TemplateNode{
-					{
+					(&ast_domain.TemplateNode{
 						NodeType: ast_domain.NodeElement,
 						TagName:  "div",
-						DynamicAttributes: []ast_domain.DynamicAttribute{
-							{
-								Name:       "value",
-								Expression: tc.literal,
-							},
+					}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+						{
+							Name:       "value",
+							Expression: tc.literal,
 						},
-					},
+					}),
 				},
 			}
 
 			decoded := mustRoundTrip(t, original)
 
 			require.Len(t, decoded.RootNodes, 1)
-			require.Len(t, decoded.RootNodes[0].DynamicAttributes, 1)
+			require.Len(t, decoded.RootNodes[0].DynamicAttributes(), 1)
 
-			decodedLit, ok := decoded.RootNodes[0].DynamicAttributes[0].Expression.(*ast_domain.StringLiteral)
+			decodedLit, ok := decoded.RootNodes[0].DynamicAttributes()[0].Expression.(*ast_domain.StringLiteral)
 			require.True(t, ok, "expected StringLiteral type")
 			assert.Equal(t, tc.expected.Value, decodedLit.Value)
 			assert.Equal(t, tc.expected.RelativeLocation, decodedLit.RelativeLocation)
@@ -338,25 +336,24 @@ func TestEncodeDecodeAST_IntegerLiteral(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			original := &ast_domain.TemplateAST{
 				RootNodes: []*ast_domain.TemplateNode{
-					{
+					(&ast_domain.TemplateNode{
 						NodeType: ast_domain.NodeElement,
 						TagName:  "div",
-						DynamicAttributes: []ast_domain.DynamicAttribute{
-							{
-								Name:       "count",
-								Expression: tc.literal,
-							},
+					}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+						{
+							Name:       "count",
+							Expression: tc.literal,
 						},
-					},
+					}),
 				},
 			}
 
 			decoded := mustRoundTrip(t, original)
 
 			require.Len(t, decoded.RootNodes, 1)
-			require.Len(t, decoded.RootNodes[0].DynamicAttributes, 1)
+			require.Len(t, decoded.RootNodes[0].DynamicAttributes(), 1)
 
-			decodedLit, ok := decoded.RootNodes[0].DynamicAttributes[0].Expression.(*ast_domain.IntegerLiteral)
+			decodedLit, ok := decoded.RootNodes[0].DynamicAttributes()[0].Expression.(*ast_domain.IntegerLiteral)
 			require.True(t, ok, "expected IntegerLiteral type")
 			assert.Equal(t, tc.expected.Value, decodedLit.Value)
 			assert.Equal(t, tc.expected.RelativeLocation, decodedLit.RelativeLocation)
@@ -468,25 +465,24 @@ func TestEncodeDecodeAST_FloatLiteral(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			original := &ast_domain.TemplateAST{
 				RootNodes: []*ast_domain.TemplateNode{
-					{
+					(&ast_domain.TemplateNode{
 						NodeType: ast_domain.NodeElement,
 						TagName:  "div",
-						DynamicAttributes: []ast_domain.DynamicAttribute{
-							{
-								Name:       "ratio",
-								Expression: tc.literal,
-							},
+					}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+						{
+							Name:       "ratio",
+							Expression: tc.literal,
 						},
-					},
+					}),
 				},
 			}
 
 			decoded := mustRoundTrip(t, original)
 
 			require.Len(t, decoded.RootNodes, 1)
-			require.Len(t, decoded.RootNodes[0].DynamicAttributes, 1)
+			require.Len(t, decoded.RootNodes[0].DynamicAttributes(), 1)
 
-			decodedLit, ok := decoded.RootNodes[0].DynamicAttributes[0].Expression.(*ast_domain.FloatLiteral)
+			decodedLit, ok := decoded.RootNodes[0].DynamicAttributes()[0].Expression.(*ast_domain.FloatLiteral)
 			require.True(t, ok, "expected FloatLiteral type")
 			assert.Equal(t, tc.expected.Value, decodedLit.Value)
 			assert.Equal(t, tc.expected.RelativeLocation, decodedLit.RelativeLocation)
@@ -533,25 +529,24 @@ func TestEncodeDecodeAST_BooleanLiteral(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			original := &ast_domain.TemplateAST{
 				RootNodes: []*ast_domain.TemplateNode{
-					{
+					(&ast_domain.TemplateNode{
 						NodeType: ast_domain.NodeElement,
 						TagName:  "div",
-						DynamicAttributes: []ast_domain.DynamicAttribute{
-							{
-								Name:       "enabled",
-								Expression: tc.literal,
-							},
+					}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+						{
+							Name:       "enabled",
+							Expression: tc.literal,
 						},
-					},
+					}),
 				},
 			}
 
 			decoded := mustRoundTrip(t, original)
 
 			require.Len(t, decoded.RootNodes, 1)
-			require.Len(t, decoded.RootNodes[0].DynamicAttributes, 1)
+			require.Len(t, decoded.RootNodes[0].DynamicAttributes(), 1)
 
-			decodedLit, ok := decoded.RootNodes[0].DynamicAttributes[0].Expression.(*ast_domain.BooleanLiteral)
+			decodedLit, ok := decoded.RootNodes[0].DynamicAttributes()[0].Expression.(*ast_domain.BooleanLiteral)
 			require.True(t, ok, "expected BooleanLiteral type")
 			assert.Equal(t, tc.expected.Value, decodedLit.Value)
 			assert.Equal(t, tc.expected.RelativeLocation, decodedLit.RelativeLocation)
@@ -594,25 +589,24 @@ func TestEncodeDecodeAST_NilLiteral(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			original := &ast_domain.TemplateAST{
 				RootNodes: []*ast_domain.TemplateNode{
-					{
+					(&ast_domain.TemplateNode{
 						NodeType: ast_domain.NodeElement,
 						TagName:  "div",
-						DynamicAttributes: []ast_domain.DynamicAttribute{
-							{
-								Name:       "data",
-								Expression: tc.literal,
-							},
+					}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+						{
+							Name:       "data",
+							Expression: tc.literal,
 						},
-					},
+					}),
 				},
 			}
 
 			decoded := mustRoundTrip(t, original)
 
 			require.Len(t, decoded.RootNodes, 1)
-			require.Len(t, decoded.RootNodes[0].DynamicAttributes, 1)
+			require.Len(t, decoded.RootNodes[0].DynamicAttributes(), 1)
 
-			decodedLit, ok := decoded.RootNodes[0].DynamicAttributes[0].Expression.(*ast_domain.NilLiteral)
+			decodedLit, ok := decoded.RootNodes[0].DynamicAttributes()[0].Expression.(*ast_domain.NilLiteral)
 			require.True(t, ok, "expected NilLiteral type")
 			assert.Equal(t, tc.expected.RelativeLocation, decodedLit.RelativeLocation)
 			assert.Equal(t, tc.expected.SourceLength, decodedLit.SourceLength)
@@ -684,25 +678,24 @@ func TestEncodeDecodeAST_DecimalLiteral(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			original := &ast_domain.TemplateAST{
 				RootNodes: []*ast_domain.TemplateNode{
-					{
+					(&ast_domain.TemplateNode{
 						NodeType: ast_domain.NodeElement,
 						TagName:  "div",
-						DynamicAttributes: []ast_domain.DynamicAttribute{
-							{
-								Name:       "amount",
-								Expression: tc.literal,
-							},
+					}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+						{
+							Name:       "amount",
+							Expression: tc.literal,
 						},
-					},
+					}),
 				},
 			}
 
 			decoded := mustRoundTrip(t, original)
 
 			require.Len(t, decoded.RootNodes, 1)
-			require.Len(t, decoded.RootNodes[0].DynamicAttributes, 1)
+			require.Len(t, decoded.RootNodes[0].DynamicAttributes(), 1)
 
-			decodedLit, ok := decoded.RootNodes[0].DynamicAttributes[0].Expression.(*ast_domain.DecimalLiteral)
+			decodedLit, ok := decoded.RootNodes[0].DynamicAttributes()[0].Expression.(*ast_domain.DecimalLiteral)
 			require.True(t, ok, "expected DecimalLiteral type")
 			assert.Equal(t, tc.expected.Value, decodedLit.Value)
 			assert.Equal(t, tc.expected.RelativeLocation, decodedLit.RelativeLocation)
@@ -762,25 +755,24 @@ func TestEncodeDecodeAST_BigIntLiteral(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			original := &ast_domain.TemplateAST{
 				RootNodes: []*ast_domain.TemplateNode{
-					{
+					(&ast_domain.TemplateNode{
 						NodeType: ast_domain.NodeElement,
 						TagName:  "div",
-						DynamicAttributes: []ast_domain.DynamicAttribute{
-							{
-								Name:       "bigNumber",
-								Expression: tc.literal,
-							},
+					}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+						{
+							Name:       "bigNumber",
+							Expression: tc.literal,
 						},
-					},
+					}),
 				},
 			}
 
 			decoded := mustRoundTrip(t, original)
 
 			require.Len(t, decoded.RootNodes, 1)
-			require.Len(t, decoded.RootNodes[0].DynamicAttributes, 1)
+			require.Len(t, decoded.RootNodes[0].DynamicAttributes(), 1)
 
-			decodedLit, ok := decoded.RootNodes[0].DynamicAttributes[0].Expression.(*ast_domain.BigIntLiteral)
+			decodedLit, ok := decoded.RootNodes[0].DynamicAttributes()[0].Expression.(*ast_domain.BigIntLiteral)
 			require.True(t, ok, "expected BigIntLiteral type")
 			assert.Equal(t, tc.expected.Value, decodedLit.Value)
 			assert.Equal(t, tc.expected.RelativeLocation, decodedLit.RelativeLocation)
@@ -879,25 +871,24 @@ func TestEncodeDecodeAST_RuneLiteral(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			original := &ast_domain.TemplateAST{
 				RootNodes: []*ast_domain.TemplateNode{
-					{
+					(&ast_domain.TemplateNode{
 						NodeType: ast_domain.NodeElement,
 						TagName:  "div",
-						DynamicAttributes: []ast_domain.DynamicAttribute{
-							{
-								Name:       "char",
-								Expression: tc.literal,
-							},
+					}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+						{
+							Name:       "char",
+							Expression: tc.literal,
 						},
-					},
+					}),
 				},
 			}
 
 			decoded := mustRoundTrip(t, original)
 
 			require.Len(t, decoded.RootNodes, 1)
-			require.Len(t, decoded.RootNodes[0].DynamicAttributes, 1)
+			require.Len(t, decoded.RootNodes[0].DynamicAttributes(), 1)
 
-			decodedLit, ok := decoded.RootNodes[0].DynamicAttributes[0].Expression.(*ast_domain.RuneLiteral)
+			decodedLit, ok := decoded.RootNodes[0].DynamicAttributes()[0].Expression.(*ast_domain.RuneLiteral)
 			require.True(t, ok, "expected RuneLiteral type")
 			assert.Equal(t, tc.expected.Value, decodedLit.Value)
 			assert.Equal(t, tc.expected.RelativeLocation, decodedLit.RelativeLocation)
@@ -957,25 +948,24 @@ func TestEncodeDecodeAST_DateTimeLiteral(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			original := &ast_domain.TemplateAST{
 				RootNodes: []*ast_domain.TemplateNode{
-					{
+					(&ast_domain.TemplateNode{
 						NodeType: ast_domain.NodeElement,
 						TagName:  "div",
-						DynamicAttributes: []ast_domain.DynamicAttribute{
-							{
-								Name:       "timestamp",
-								Expression: tc.literal,
-							},
+					}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+						{
+							Name:       "timestamp",
+							Expression: tc.literal,
 						},
-					},
+					}),
 				},
 			}
 
 			decoded := mustRoundTrip(t, original)
 
 			require.Len(t, decoded.RootNodes, 1)
-			require.Len(t, decoded.RootNodes[0].DynamicAttributes, 1)
+			require.Len(t, decoded.RootNodes[0].DynamicAttributes(), 1)
 
-			decodedLit, ok := decoded.RootNodes[0].DynamicAttributes[0].Expression.(*ast_domain.DateTimeLiteral)
+			decodedLit, ok := decoded.RootNodes[0].DynamicAttributes()[0].Expression.(*ast_domain.DateTimeLiteral)
 			require.True(t, ok, "expected DateTimeLiteral type")
 			assert.Equal(t, tc.expected.Value, decodedLit.Value)
 			assert.Equal(t, tc.expected.RelativeLocation, decodedLit.RelativeLocation)
@@ -1035,25 +1025,24 @@ func TestEncodeDecodeAST_DateLiteral(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			original := &ast_domain.TemplateAST{
 				RootNodes: []*ast_domain.TemplateNode{
-					{
+					(&ast_domain.TemplateNode{
 						NodeType: ast_domain.NodeElement,
 						TagName:  "div",
-						DynamicAttributes: []ast_domain.DynamicAttribute{
-							{
-								Name:       "date",
-								Expression: tc.literal,
-							},
+					}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+						{
+							Name:       "date",
+							Expression: tc.literal,
 						},
-					},
+					}),
 				},
 			}
 
 			decoded := mustRoundTrip(t, original)
 
 			require.Len(t, decoded.RootNodes, 1)
-			require.Len(t, decoded.RootNodes[0].DynamicAttributes, 1)
+			require.Len(t, decoded.RootNodes[0].DynamicAttributes(), 1)
 
-			decodedLit, ok := decoded.RootNodes[0].DynamicAttributes[0].Expression.(*ast_domain.DateLiteral)
+			decodedLit, ok := decoded.RootNodes[0].DynamicAttributes()[0].Expression.(*ast_domain.DateLiteral)
 			require.True(t, ok, "expected DateLiteral type")
 			assert.Equal(t, tc.expected.Value, decodedLit.Value)
 			assert.Equal(t, tc.expected.RelativeLocation, decodedLit.RelativeLocation)
@@ -1113,25 +1102,24 @@ func TestEncodeDecodeAST_TimeLiteral(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			original := &ast_domain.TemplateAST{
 				RootNodes: []*ast_domain.TemplateNode{
-					{
+					(&ast_domain.TemplateNode{
 						NodeType: ast_domain.NodeElement,
 						TagName:  "div",
-						DynamicAttributes: []ast_domain.DynamicAttribute{
-							{
-								Name:       "time",
-								Expression: tc.literal,
-							},
+					}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+						{
+							Name:       "time",
+							Expression: tc.literal,
 						},
-					},
+					}),
 				},
 			}
 
 			decoded := mustRoundTrip(t, original)
 
 			require.Len(t, decoded.RootNodes, 1)
-			require.Len(t, decoded.RootNodes[0].DynamicAttributes, 1)
+			require.Len(t, decoded.RootNodes[0].DynamicAttributes(), 1)
 
-			decodedLit, ok := decoded.RootNodes[0].DynamicAttributes[0].Expression.(*ast_domain.TimeLiteral)
+			decodedLit, ok := decoded.RootNodes[0].DynamicAttributes()[0].Expression.(*ast_domain.TimeLiteral)
 			require.True(t, ok, "expected TimeLiteral type")
 			assert.Equal(t, tc.expected.Value, decodedLit.Value)
 			assert.Equal(t, tc.expected.RelativeLocation, decodedLit.RelativeLocation)
@@ -1217,25 +1205,24 @@ func TestEncodeDecodeAST_DurationLiteral(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			original := &ast_domain.TemplateAST{
 				RootNodes: []*ast_domain.TemplateNode{
-					{
+					(&ast_domain.TemplateNode{
 						NodeType: ast_domain.NodeElement,
 						TagName:  "div",
-						DynamicAttributes: []ast_domain.DynamicAttribute{
-							{
-								Name:       "timeout",
-								Expression: tc.literal,
-							},
+					}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+						{
+							Name:       "timeout",
+							Expression: tc.literal,
 						},
-					},
+					}),
 				},
 			}
 
 			decoded := mustRoundTrip(t, original)
 
 			require.Len(t, decoded.RootNodes, 1)
-			require.Len(t, decoded.RootNodes[0].DynamicAttributes, 1)
+			require.Len(t, decoded.RootNodes[0].DynamicAttributes(), 1)
 
-			decodedLit, ok := decoded.RootNodes[0].DynamicAttributes[0].Expression.(*ast_domain.DurationLiteral)
+			decodedLit, ok := decoded.RootNodes[0].DynamicAttributes()[0].Expression.(*ast_domain.DurationLiteral)
 			require.True(t, ok, "expected DurationLiteral type")
 			assert.Equal(t, tc.expected.Value, decodedLit.Value)
 			assert.Equal(t, tc.expected.RelativeLocation, decodedLit.RelativeLocation)
@@ -1248,29 +1235,28 @@ func TestEncodeDecodeAST_ArrayLiteral(t *testing.T) {
 	t.Run("empty array", func(t *testing.T) {
 		original := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "div",
-					DynamicAttributes: []ast_domain.DynamicAttribute{
-						{
-							Name: "items",
-							Expression: &ast_domain.ArrayLiteral{
-								Elements:         []ast_domain.Expression{},
-								RelativeLocation: ast_domain.Location{Line: 1, Column: 5},
-								SourceLength:     2,
-							},
+				}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+					{
+						Name: "items",
+						Expression: &ast_domain.ArrayLiteral{
+							Elements:         []ast_domain.Expression{},
+							RelativeLocation: ast_domain.Location{Line: 1, Column: 5},
+							SourceLength:     2,
 						},
 					},
-				},
+				}),
 			},
 		}
 
 		decoded := mustRoundTrip(t, original)
 
 		require.Len(t, decoded.RootNodes, 1)
-		require.Len(t, decoded.RootNodes[0].DynamicAttributes, 1)
+		require.Len(t, decoded.RootNodes[0].DynamicAttributes(), 1)
 
-		decodedLit, ok := decoded.RootNodes[0].DynamicAttributes[0].Expression.(*ast_domain.ArrayLiteral)
+		decodedLit, ok := decoded.RootNodes[0].DynamicAttributes()[0].Expression.(*ast_domain.ArrayLiteral)
 		require.True(t, ok, "expected ArrayLiteral type")
 		assert.Empty(t, decodedLit.Elements)
 		assert.Equal(t, ast_domain.Location{Line: 1, Column: 5}, decodedLit.RelativeLocation)
@@ -1280,32 +1266,31 @@ func TestEncodeDecodeAST_ArrayLiteral(t *testing.T) {
 	t.Run("array with single element", func(t *testing.T) {
 		original := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "div",
-					DynamicAttributes: []ast_domain.DynamicAttribute{
-						{
-							Name: "items",
-							Expression: &ast_domain.ArrayLiteral{
-								Elements: []ast_domain.Expression{
-									&ast_domain.IntegerLiteral{
-										Value:            42,
-										RelativeLocation: ast_domain.Location{Line: 1, Column: 6},
-										SourceLength:     2,
-									},
+				}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+					{
+						Name: "items",
+						Expression: &ast_domain.ArrayLiteral{
+							Elements: []ast_domain.Expression{
+								&ast_domain.IntegerLiteral{
+									Value:            42,
+									RelativeLocation: ast_domain.Location{Line: 1, Column: 6},
+									SourceLength:     2,
 								},
-								RelativeLocation: ast_domain.Location{Line: 1, Column: 5},
-								SourceLength:     4,
 							},
+							RelativeLocation: ast_domain.Location{Line: 1, Column: 5},
+							SourceLength:     4,
 						},
 					},
-				},
+				}),
 			},
 		}
 
 		decoded := mustRoundTrip(t, original)
 
-		decodedLit, ok := decoded.RootNodes[0].DynamicAttributes[0].Expression.(*ast_domain.ArrayLiteral)
+		decodedLit, ok := decoded.RootNodes[0].DynamicAttributes()[0].Expression.(*ast_domain.ArrayLiteral)
 		require.True(t, ok, "expected ArrayLiteral type")
 		require.Len(t, decodedLit.Elements, 1)
 
@@ -1317,42 +1302,41 @@ func TestEncodeDecodeAST_ArrayLiteral(t *testing.T) {
 	t.Run("array with multiple mixed elements", func(t *testing.T) {
 		original := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "div",
-					DynamicAttributes: []ast_domain.DynamicAttribute{
-						{
-							Name: "items",
-							Expression: &ast_domain.ArrayLiteral{
-								Elements: []ast_domain.Expression{
-									&ast_domain.IntegerLiteral{
-										Value:            1,
-										RelativeLocation: ast_domain.Location{Line: 1, Column: 6},
-										SourceLength:     1,
-									},
-									&ast_domain.StringLiteral{
-										Value:            "hello",
-										RelativeLocation: ast_domain.Location{Line: 1, Column: 9},
-										SourceLength:     7,
-									},
-									&ast_domain.BooleanLiteral{
-										Value:            true,
-										RelativeLocation: ast_domain.Location{Line: 1, Column: 18},
-										SourceLength:     4,
-									},
+				}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+					{
+						Name: "items",
+						Expression: &ast_domain.ArrayLiteral{
+							Elements: []ast_domain.Expression{
+								&ast_domain.IntegerLiteral{
+									Value:            1,
+									RelativeLocation: ast_domain.Location{Line: 1, Column: 6},
+									SourceLength:     1,
 								},
-								RelativeLocation: ast_domain.Location{Line: 1, Column: 5},
-								SourceLength:     18,
+								&ast_domain.StringLiteral{
+									Value:            "hello",
+									RelativeLocation: ast_domain.Location{Line: 1, Column: 9},
+									SourceLength:     7,
+								},
+								&ast_domain.BooleanLiteral{
+									Value:            true,
+									RelativeLocation: ast_domain.Location{Line: 1, Column: 18},
+									SourceLength:     4,
+								},
 							},
+							RelativeLocation: ast_domain.Location{Line: 1, Column: 5},
+							SourceLength:     18,
 						},
 					},
-				},
+				}),
 			},
 		}
 
 		decoded := mustRoundTrip(t, original)
 
-		decodedLit, ok := decoded.RootNodes[0].DynamicAttributes[0].Expression.(*ast_domain.ArrayLiteral)
+		decodedLit, ok := decoded.RootNodes[0].DynamicAttributes()[0].Expression.(*ast_domain.ArrayLiteral)
 		require.True(t, ok, "expected ArrayLiteral type")
 		require.Len(t, decodedLit.Elements, 3)
 
@@ -1372,40 +1356,39 @@ func TestEncodeDecodeAST_ArrayLiteral(t *testing.T) {
 	t.Run("nested arrays", func(t *testing.T) {
 		original := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "div",
-					DynamicAttributes: []ast_domain.DynamicAttribute{
-						{
-							Name: "matrix",
-							Expression: &ast_domain.ArrayLiteral{
-								Elements: []ast_domain.Expression{
-									&ast_domain.ArrayLiteral{
-										Elements: []ast_domain.Expression{
-											&ast_domain.IntegerLiteral{Value: 1},
-											&ast_domain.IntegerLiteral{Value: 2},
-										},
-										RelativeLocation: ast_domain.Location{Line: 1, Column: 6},
+				}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+					{
+						Name: "matrix",
+						Expression: &ast_domain.ArrayLiteral{
+							Elements: []ast_domain.Expression{
+								&ast_domain.ArrayLiteral{
+									Elements: []ast_domain.Expression{
+										&ast_domain.IntegerLiteral{Value: 1},
+										&ast_domain.IntegerLiteral{Value: 2},
 									},
-									&ast_domain.ArrayLiteral{
-										Elements: []ast_domain.Expression{
-											&ast_domain.IntegerLiteral{Value: 3},
-											&ast_domain.IntegerLiteral{Value: 4},
-										},
-										RelativeLocation: ast_domain.Location{Line: 1, Column: 14},
-									},
+									RelativeLocation: ast_domain.Location{Line: 1, Column: 6},
 								},
-								RelativeLocation: ast_domain.Location{Line: 1, Column: 5},
+								&ast_domain.ArrayLiteral{
+									Elements: []ast_domain.Expression{
+										&ast_domain.IntegerLiteral{Value: 3},
+										&ast_domain.IntegerLiteral{Value: 4},
+									},
+									RelativeLocation: ast_domain.Location{Line: 1, Column: 14},
+								},
 							},
+							RelativeLocation: ast_domain.Location{Line: 1, Column: 5},
 						},
 					},
-				},
+				}),
 			},
 		}
 
 		decoded := mustRoundTrip(t, original)
 
-		decodedLit, ok := decoded.RootNodes[0].DynamicAttributes[0].Expression.(*ast_domain.ArrayLiteral)
+		decodedLit, ok := decoded.RootNodes[0].DynamicAttributes()[0].Expression.(*ast_domain.ArrayLiteral)
 		require.True(t, ok)
 		require.Len(t, decodedLit.Elements, 2)
 
@@ -1423,26 +1406,25 @@ func TestEncodeDecodeAST_ObjectLiteral(t *testing.T) {
 	t.Run("empty object", func(t *testing.T) {
 		original := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "div",
-					DynamicAttributes: []ast_domain.DynamicAttribute{
-						{
-							Name: "data",
-							Expression: &ast_domain.ObjectLiteral{
-								Pairs:            map[string]ast_domain.Expression{},
-								RelativeLocation: ast_domain.Location{Line: 1, Column: 5},
-								SourceLength:     2,
-							},
+				}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+					{
+						Name: "data",
+						Expression: &ast_domain.ObjectLiteral{
+							Pairs:            map[string]ast_domain.Expression{},
+							RelativeLocation: ast_domain.Location{Line: 1, Column: 5},
+							SourceLength:     2,
 						},
 					},
-				},
+				}),
 			},
 		}
 
 		decoded := mustRoundTrip(t, original)
 
-		decodedLit, ok := decoded.RootNodes[0].DynamicAttributes[0].Expression.(*ast_domain.ObjectLiteral)
+		decodedLit, ok := decoded.RootNodes[0].DynamicAttributes()[0].Expression.(*ast_domain.ObjectLiteral)
 		require.True(t, ok, "expected ObjectLiteral type")
 		assert.Empty(t, decodedLit.Pairs)
 		assert.Equal(t, ast_domain.Location{Line: 1, Column: 5}, decodedLit.RelativeLocation)
@@ -1451,32 +1433,31 @@ func TestEncodeDecodeAST_ObjectLiteral(t *testing.T) {
 	t.Run("object with single pair", func(t *testing.T) {
 		original := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "div",
-					DynamicAttributes: []ast_domain.DynamicAttribute{
-						{
-							Name: "data",
-							Expression: &ast_domain.ObjectLiteral{
-								Pairs: map[string]ast_domain.Expression{
-									"name": &ast_domain.StringLiteral{
-										Value:            "Alice",
-										RelativeLocation: ast_domain.Location{Line: 1, Column: 12},
-										SourceLength:     7,
-									},
+				}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+					{
+						Name: "data",
+						Expression: &ast_domain.ObjectLiteral{
+							Pairs: map[string]ast_domain.Expression{
+								"name": &ast_domain.StringLiteral{
+									Value:            "Alice",
+									RelativeLocation: ast_domain.Location{Line: 1, Column: 12},
+									SourceLength:     7,
 								},
-								RelativeLocation: ast_domain.Location{Line: 1, Column: 5},
-								SourceLength:     20,
 							},
+							RelativeLocation: ast_domain.Location{Line: 1, Column: 5},
+							SourceLength:     20,
 						},
 					},
-				},
+				}),
 			},
 		}
 
 		decoded := mustRoundTrip(t, original)
 
-		decodedLit, ok := decoded.RootNodes[0].DynamicAttributes[0].Expression.(*ast_domain.ObjectLiteral)
+		decodedLit, ok := decoded.RootNodes[0].DynamicAttributes()[0].Expression.(*ast_domain.ObjectLiteral)
 		require.True(t, ok, "expected ObjectLiteral type")
 		require.Len(t, decodedLit.Pairs, 1)
 		require.Contains(t, decodedLit.Pairs, "name")
@@ -1489,38 +1470,37 @@ func TestEncodeDecodeAST_ObjectLiteral(t *testing.T) {
 	t.Run("object with multiple pairs", func(t *testing.T) {
 		original := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "div",
-					DynamicAttributes: []ast_domain.DynamicAttribute{
-						{
-							Name: "user",
-							Expression: &ast_domain.ObjectLiteral{
-								Pairs: map[string]ast_domain.Expression{
-									"name": &ast_domain.StringLiteral{
-										Value:            "Bob",
-										RelativeLocation: ast_domain.Location{Line: 1, Column: 12},
-									},
-									"age": &ast_domain.IntegerLiteral{
-										Value:            30,
-										RelativeLocation: ast_domain.Location{Line: 1, Column: 25},
-									},
-									"active": &ast_domain.BooleanLiteral{
-										Value:            true,
-										RelativeLocation: ast_domain.Location{Line: 1, Column: 40},
-									},
+				}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+					{
+						Name: "user",
+						Expression: &ast_domain.ObjectLiteral{
+							Pairs: map[string]ast_domain.Expression{
+								"name": &ast_domain.StringLiteral{
+									Value:            "Bob",
+									RelativeLocation: ast_domain.Location{Line: 1, Column: 12},
 								},
-								RelativeLocation: ast_domain.Location{Line: 1, Column: 5},
+								"age": &ast_domain.IntegerLiteral{
+									Value:            30,
+									RelativeLocation: ast_domain.Location{Line: 1, Column: 25},
+								},
+								"active": &ast_domain.BooleanLiteral{
+									Value:            true,
+									RelativeLocation: ast_domain.Location{Line: 1, Column: 40},
+								},
 							},
+							RelativeLocation: ast_domain.Location{Line: 1, Column: 5},
 						},
 					},
-				},
+				}),
 			},
 		}
 
 		decoded := mustRoundTrip(t, original)
 
-		decodedLit, ok := decoded.RootNodes[0].DynamicAttributes[0].Expression.(*ast_domain.ObjectLiteral)
+		decodedLit, ok := decoded.RootNodes[0].DynamicAttributes()[0].Expression.(*ast_domain.ObjectLiteral)
 		require.True(t, ok)
 		require.Len(t, decodedLit.Pairs, 3)
 
@@ -1540,37 +1520,36 @@ func TestEncodeDecodeAST_ObjectLiteral(t *testing.T) {
 	t.Run("nested objects", func(t *testing.T) {
 		original := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "div",
-					DynamicAttributes: []ast_domain.DynamicAttribute{
-						{
-							Name: "config",
-							Expression: &ast_domain.ObjectLiteral{
-								Pairs: map[string]ast_domain.Expression{
-									"server": &ast_domain.ObjectLiteral{
-										Pairs: map[string]ast_domain.Expression{
-											"host": &ast_domain.StringLiteral{Value: "localhost"},
-											"port": &ast_domain.IntegerLiteral{Value: 8080},
-										},
-									},
-									"database": &ast_domain.ObjectLiteral{
-										Pairs: map[string]ast_domain.Expression{
-											"name": &ast_domain.StringLiteral{Value: "mydb"},
-										},
+				}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+					{
+						Name: "config",
+						Expression: &ast_domain.ObjectLiteral{
+							Pairs: map[string]ast_domain.Expression{
+								"server": &ast_domain.ObjectLiteral{
+									Pairs: map[string]ast_domain.Expression{
+										"host": &ast_domain.StringLiteral{Value: "localhost"},
+										"port": &ast_domain.IntegerLiteral{Value: 8080},
 									},
 								},
-								RelativeLocation: ast_domain.Location{Line: 1, Column: 5},
+								"database": &ast_domain.ObjectLiteral{
+									Pairs: map[string]ast_domain.Expression{
+										"name": &ast_domain.StringLiteral{Value: "mydb"},
+									},
+								},
 							},
+							RelativeLocation: ast_domain.Location{Line: 1, Column: 5},
 						},
 					},
-				},
+				}),
 			},
 		}
 
 		decoded := mustRoundTrip(t, original)
 
-		configLit, ok := decoded.RootNodes[0].DynamicAttributes[0].Expression.(*ast_domain.ObjectLiteral)
+		configLit, ok := decoded.RootNodes[0].DynamicAttributes()[0].Expression.(*ast_domain.ObjectLiteral)
 		require.True(t, ok)
 		require.Len(t, configLit.Pairs, 2)
 
@@ -1587,30 +1566,29 @@ func TestEncodeDecodeAST_ObjectLiteral(t *testing.T) {
 	t.Run("object with special key names", func(t *testing.T) {
 		original := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "div",
-					DynamicAttributes: []ast_domain.DynamicAttribute{
-						{
-							Name: "data",
-							Expression: &ast_domain.ObjectLiteral{
-								Pairs: map[string]ast_domain.Expression{
-									"key-with-dash":        &ast_domain.IntegerLiteral{Value: 1},
-									"key.with.dots":        &ast_domain.IntegerLiteral{Value: 2},
-									"key_with_underscores": &ast_domain.IntegerLiteral{Value: 3},
-									"123":                  &ast_domain.IntegerLiteral{Value: 4},
-								},
-								RelativeLocation: ast_domain.Location{Line: 1, Column: 5},
+				}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+					{
+						Name: "data",
+						Expression: &ast_domain.ObjectLiteral{
+							Pairs: map[string]ast_domain.Expression{
+								"key-with-dash":        &ast_domain.IntegerLiteral{Value: 1},
+								"key.with.dots":        &ast_domain.IntegerLiteral{Value: 2},
+								"key_with_underscores": &ast_domain.IntegerLiteral{Value: 3},
+								"123":                  &ast_domain.IntegerLiteral{Value: 4},
 							},
+							RelativeLocation: ast_domain.Location{Line: 1, Column: 5},
 						},
 					},
-				},
+				}),
 			},
 		}
 
 		decoded := mustRoundTrip(t, original)
 
-		decodedLit, ok := decoded.RootNodes[0].DynamicAttributes[0].Expression.(*ast_domain.ObjectLiteral)
+		decodedLit, ok := decoded.RootNodes[0].DynamicAttributes()[0].Expression.(*ast_domain.ObjectLiteral)
 		require.True(t, ok)
 		require.Len(t, decodedLit.Pairs, 4)
 		require.Contains(t, decodedLit.Pairs, "key-with-dash")
@@ -1624,32 +1602,31 @@ func TestEncodeDecodeAST_TemplateLiteral(t *testing.T) {
 	t.Run("simple string template", func(t *testing.T) {
 		original := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "div",
-					DynamicAttributes: []ast_domain.DynamicAttribute{
-						{
-							Name: "text",
-							Expression: &ast_domain.TemplateLiteral{
-								Parts: []ast_domain.TemplateLiteralPart{
-									{
-										IsLiteral:        true,
-										Literal:          "Hello, World!",
-										RelativeLocation: ast_domain.Location{Line: 1, Column: 6},
-									},
+				}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+					{
+						Name: "text",
+						Expression: &ast_domain.TemplateLiteral{
+							Parts: []ast_domain.TemplateLiteralPart{
+								{
+									IsLiteral:        true,
+									Literal:          "Hello, World!",
+									RelativeLocation: ast_domain.Location{Line: 1, Column: 6},
 								},
-								RelativeLocation: ast_domain.Location{Line: 1, Column: 5},
-								SourceLength:     15,
 							},
+							RelativeLocation: ast_domain.Location{Line: 1, Column: 5},
+							SourceLength:     15,
 						},
 					},
-				},
+				}),
 			},
 		}
 
 		decoded := mustRoundTrip(t, original)
 
-		decodedLit, ok := decoded.RootNodes[0].DynamicAttributes[0].Expression.(*ast_domain.TemplateLiteral)
+		decodedLit, ok := decoded.RootNodes[0].DynamicAttributes()[0].Expression.(*ast_domain.TemplateLiteral)
 		require.True(t, ok, "expected TemplateLiteral type")
 		require.Len(t, decodedLit.Parts, 1)
 		assert.True(t, decodedLit.Parts[0].IsLiteral)
@@ -1660,46 +1637,45 @@ func TestEncodeDecodeAST_TemplateLiteral(t *testing.T) {
 	t.Run("template with interpolation", func(t *testing.T) {
 		original := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "div",
-					DynamicAttributes: []ast_domain.DynamicAttribute{
-						{
-							Name: "greeting",
-							Expression: &ast_domain.TemplateLiteral{
-								Parts: []ast_domain.TemplateLiteralPart{
-									{
-										IsLiteral:        true,
-										Literal:          "Hello, ",
-										RelativeLocation: ast_domain.Location{Line: 1, Column: 6},
-									},
-									{
-										IsLiteral: false,
-										Expression: &ast_domain.Identifier{
-											Name:             "name",
-											RelativeLocation: ast_domain.Location{Line: 1, Column: 15},
-											SourceLength:     4,
-										},
-										RelativeLocation: ast_domain.Location{Line: 1, Column: 13},
-									},
-									{
-										IsLiteral:        true,
-										Literal:          "!",
-										RelativeLocation: ast_domain.Location{Line: 1, Column: 20},
-									},
+				}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+					{
+						Name: "greeting",
+						Expression: &ast_domain.TemplateLiteral{
+							Parts: []ast_domain.TemplateLiteralPart{
+								{
+									IsLiteral:        true,
+									Literal:          "Hello, ",
+									RelativeLocation: ast_domain.Location{Line: 1, Column: 6},
 								},
-								RelativeLocation: ast_domain.Location{Line: 1, Column: 5},
-								SourceLength:     17,
+								{
+									IsLiteral: false,
+									Expression: &ast_domain.Identifier{
+										Name:             "name",
+										RelativeLocation: ast_domain.Location{Line: 1, Column: 15},
+										SourceLength:     4,
+									},
+									RelativeLocation: ast_domain.Location{Line: 1, Column: 13},
+								},
+								{
+									IsLiteral:        true,
+									Literal:          "!",
+									RelativeLocation: ast_domain.Location{Line: 1, Column: 20},
+								},
 							},
+							RelativeLocation: ast_domain.Location{Line: 1, Column: 5},
+							SourceLength:     17,
 						},
 					},
-				},
+				}),
 			},
 		}
 
 		decoded := mustRoundTrip(t, original)
 
-		decodedLit, ok := decoded.RootNodes[0].DynamicAttributes[0].Expression.(*ast_domain.TemplateLiteral)
+		decodedLit, ok := decoded.RootNodes[0].DynamicAttributes()[0].Expression.(*ast_domain.TemplateLiteral)
 		require.True(t, ok, "expected TemplateLiteral type")
 		require.Len(t, decodedLit.Parts, 3)
 
@@ -1718,46 +1694,45 @@ func TestEncodeDecodeAST_TemplateLiteral(t *testing.T) {
 	t.Run("template with multiple interpolations", func(t *testing.T) {
 		original := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "div",
-					DynamicAttributes: []ast_domain.DynamicAttribute{
-						{
-							Name: "message",
-							Expression: &ast_domain.TemplateLiteral{
-								Parts: []ast_domain.TemplateLiteralPart{
-									{
-										IsLiteral: true,
-										Literal:   "User ",
-									},
-									{
-										IsLiteral:  false,
-										Expression: &ast_domain.Identifier{Name: "name"},
-									},
-									{
-										IsLiteral: true,
-										Literal:   " has ",
-									},
-									{
-										IsLiteral:  false,
-										Expression: &ast_domain.Identifier{Name: "count"},
-									},
-									{
-										IsLiteral: true,
-										Literal:   " items",
-									},
+				}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+					{
+						Name: "message",
+						Expression: &ast_domain.TemplateLiteral{
+							Parts: []ast_domain.TemplateLiteralPart{
+								{
+									IsLiteral: true,
+									Literal:   "User ",
 								},
-								RelativeLocation: ast_domain.Location{Line: 1, Column: 5},
+								{
+									IsLiteral:  false,
+									Expression: &ast_domain.Identifier{Name: "name"},
+								},
+								{
+									IsLiteral: true,
+									Literal:   " has ",
+								},
+								{
+									IsLiteral:  false,
+									Expression: &ast_domain.Identifier{Name: "count"},
+								},
+								{
+									IsLiteral: true,
+									Literal:   " items",
+								},
 							},
+							RelativeLocation: ast_domain.Location{Line: 1, Column: 5},
 						},
 					},
-				},
+				}),
 			},
 		}
 
 		decoded := mustRoundTrip(t, original)
 
-		decodedLit, ok := decoded.RootNodes[0].DynamicAttributes[0].Expression.(*ast_domain.TemplateLiteral)
+		decodedLit, ok := decoded.RootNodes[0].DynamicAttributes()[0].Expression.(*ast_domain.TemplateLiteral)
 		require.True(t, ok)
 		require.Len(t, decodedLit.Parts, 5)
 
@@ -1771,38 +1746,37 @@ func TestEncodeDecodeAST_TemplateLiteral(t *testing.T) {
 	t.Run("template with complex expression", func(t *testing.T) {
 		original := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "div",
-					DynamicAttributes: []ast_domain.DynamicAttribute{
-						{
-							Name: "result",
-							Expression: &ast_domain.TemplateLiteral{
-								Parts: []ast_domain.TemplateLiteralPart{
-									{
-										IsLiteral: true,
-										Literal:   "Total: ",
-									},
-									{
-										IsLiteral: false,
-										Expression: &ast_domain.BinaryExpression{
-											Operator: ast_domain.OpMul,
-											Left:     &ast_domain.Identifier{Name: "price"},
-											Right:    &ast_domain.Identifier{Name: "quantity"},
-										},
+				}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+					{
+						Name: "result",
+						Expression: &ast_domain.TemplateLiteral{
+							Parts: []ast_domain.TemplateLiteralPart{
+								{
+									IsLiteral: true,
+									Literal:   "Total: ",
+								},
+								{
+									IsLiteral: false,
+									Expression: &ast_domain.BinaryExpression{
+										Operator: ast_domain.OpMul,
+										Left:     &ast_domain.Identifier{Name: "price"},
+										Right:    &ast_domain.Identifier{Name: "quantity"},
 									},
 								},
-								RelativeLocation: ast_domain.Location{Line: 1, Column: 5},
 							},
+							RelativeLocation: ast_domain.Location{Line: 1, Column: 5},
 						},
 					},
-				},
+				}),
 			},
 		}
 
 		decoded := mustRoundTrip(t, original)
 
-		decodedLit, ok := decoded.RootNodes[0].DynamicAttributes[0].Expression.(*ast_domain.TemplateLiteral)
+		decodedLit, ok := decoded.RootNodes[0].DynamicAttributes()[0].Expression.(*ast_domain.TemplateLiteral)
 		require.True(t, ok)
 		require.Len(t, decodedLit.Parts, 2)
 
@@ -1816,26 +1790,25 @@ func TestEncodeDecodeAST_TemplateLiteral(t *testing.T) {
 	t.Run("empty template", func(t *testing.T) {
 		original := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "div",
-					DynamicAttributes: []ast_domain.DynamicAttribute{
-						{
-							Name: "empty",
-							Expression: &ast_domain.TemplateLiteral{
-								Parts:            []ast_domain.TemplateLiteralPart{},
-								RelativeLocation: ast_domain.Location{Line: 1, Column: 5},
-								SourceLength:     2,
-							},
+				}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+					{
+						Name: "empty",
+						Expression: &ast_domain.TemplateLiteral{
+							Parts:            []ast_domain.TemplateLiteralPart{},
+							RelativeLocation: ast_domain.Location{Line: 1, Column: 5},
+							SourceLength:     2,
 						},
 					},
-				},
+				}),
 			},
 		}
 
 		decoded := mustRoundTrip(t, original)
 
-		decodedLit, ok := decoded.RootNodes[0].DynamicAttributes[0].Expression.(*ast_domain.TemplateLiteral)
+		decodedLit, ok := decoded.RootNodes[0].DynamicAttributes()[0].Expression.(*ast_domain.TemplateLiteral)
 		require.True(t, ok)
 		assert.Empty(t, decodedLit.Parts)
 	})
@@ -1845,35 +1818,32 @@ func TestEncodeDecodeAST_CombinedLiterals(t *testing.T) {
 	t.Run("all literal types in single AST", func(t *testing.T) {
 		original := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "div",
-					DynamicAttributes: []ast_domain.DynamicAttribute{
-						{Name: "str", Expression: &ast_domain.StringLiteral{Value: "hello"}},
-						{Name: "int", Expression: &ast_domain.IntegerLiteral{Value: 42}},
-						{Name: "float", Expression: &ast_domain.FloatLiteral{Value: 3.14}},
-						{Name: "bool", Expression: &ast_domain.BooleanLiteral{Value: true}},
-						{Name: "nil", Expression: &ast_domain.NilLiteral{}},
-						{Name: "decimal", Expression: &ast_domain.DecimalLiteral{Value: "99.99"}},
-						{Name: "bigint", Expression: &ast_domain.BigIntLiteral{Value: "123456789012345678901234567890"}},
-						{Name: "rune", Expression: &ast_domain.RuneLiteral{Value: 'A'}},
-						{Name: "datetime", Expression: &ast_domain.DateTimeLiteral{Value: "2024-01-15T14:30:00Z"}},
-						{Name: "date", Expression: &ast_domain.DateLiteral{Value: "2024-01-15"}},
-						{Name: "time", Expression: &ast_domain.TimeLiteral{Value: "14:30:00"}},
-						{Name: "duration", Expression: &ast_domain.DurationLiteral{Value: "2h30m"}},
-						{Name: "ident", Expression: &ast_domain.Identifier{Name: "myVar"}},
-					},
-				},
+				}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+					{Name: "str", Expression: &ast_domain.StringLiteral{Value: "hello"}},
+					{Name: "int", Expression: &ast_domain.IntegerLiteral{Value: 42}},
+					{Name: "float", Expression: &ast_domain.FloatLiteral{Value: 3.14}},
+					{Name: "bool", Expression: &ast_domain.BooleanLiteral{Value: true}},
+					{Name: "nil", Expression: &ast_domain.NilLiteral{}},
+					{Name: "decimal", Expression: &ast_domain.DecimalLiteral{Value: "99.99"}},
+					{Name: "bigint", Expression: &ast_domain.BigIntLiteral{Value: "123456789012345678901234567890"}},
+					{Name: "rune", Expression: &ast_domain.RuneLiteral{Value: 'A'}},
+					{Name: "datetime", Expression: &ast_domain.DateTimeLiteral{Value: "2024-01-15T14:30:00Z"}},
+					{Name: "date", Expression: &ast_domain.DateLiteral{Value: "2024-01-15"}},
+					{Name: "time", Expression: &ast_domain.TimeLiteral{Value: "14:30:00"}},
+					{Name: "duration", Expression: &ast_domain.DurationLiteral{Value: "2h30m"}},
+					{Name: "ident", Expression: &ast_domain.Identifier{Name: "myVar"}},
+				}),
 			},
 		}
 
 		decoded := mustRoundTrip(t, original)
 
 		require.Len(t, decoded.RootNodes, 1)
-		attrs := decoded.RootNodes[0].DynamicAttributes
-
 		attributeMap := make(map[string]ast_domain.Expression)
-		for _, attr := range attrs {
+		for _, attr := range decoded.RootNodes[0].DynamicAttributes() {
 			attributeMap[attr.Name] = attr.Expression
 		}
 
@@ -1932,31 +1902,30 @@ func TestEncodeDecodeAST_CombinedLiterals(t *testing.T) {
 	t.Run("array containing all literal types", func(t *testing.T) {
 		original := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "div",
-					DynamicAttributes: []ast_domain.DynamicAttribute{
-						{
-							Name: "mixed",
-							Expression: &ast_domain.ArrayLiteral{
-								Elements: []ast_domain.Expression{
-									&ast_domain.StringLiteral{Value: "text"},
-									&ast_domain.IntegerLiteral{Value: 123},
-									&ast_domain.FloatLiteral{Value: 1.5},
-									&ast_domain.BooleanLiteral{},
-									&ast_domain.NilLiteral{},
-									&ast_domain.Identifier{Name: "x"},
-								},
+				}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+					{
+						Name: "mixed",
+						Expression: &ast_domain.ArrayLiteral{
+							Elements: []ast_domain.Expression{
+								&ast_domain.StringLiteral{Value: "text"},
+								&ast_domain.IntegerLiteral{Value: 123},
+								&ast_domain.FloatLiteral{Value: 1.5},
+								&ast_domain.BooleanLiteral{},
+								&ast_domain.NilLiteral{},
+								&ast_domain.Identifier{Name: "x"},
 							},
 						},
 					},
-				},
+				}),
 			},
 		}
 
 		decoded := mustRoundTrip(t, original)
 
-		arrLit, ok := decoded.RootNodes[0].DynamicAttributes[0].Expression.(*ast_domain.ArrayLiteral)
+		arrLit, ok := decoded.RootNodes[0].DynamicAttributes()[0].Expression.(*ast_domain.ArrayLiteral)
 		require.True(t, ok)
 		require.Len(t, arrLit.Elements, 6)
 
@@ -1982,22 +1951,21 @@ func TestEncodeDecodeAST_CombinedLiterals(t *testing.T) {
 	t.Run("deeply nested structure", func(t *testing.T) {
 		original := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
-				{
+				(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeElement,
 					TagName:  "div",
-					DynamicAttributes: []ast_domain.DynamicAttribute{
-						{
-							Name: "nested",
-							Expression: &ast_domain.ObjectLiteral{
-								Pairs: map[string]ast_domain.Expression{
-									"level1": &ast_domain.ObjectLiteral{
-										Pairs: map[string]ast_domain.Expression{
-											"level2": &ast_domain.ArrayLiteral{
-												Elements: []ast_domain.Expression{
-													&ast_domain.ObjectLiteral{
-														Pairs: map[string]ast_domain.Expression{
-															"level3": &ast_domain.StringLiteral{Value: "deep"},
-														},
+				}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+					{
+						Name: "nested",
+						Expression: &ast_domain.ObjectLiteral{
+							Pairs: map[string]ast_domain.Expression{
+								"level1": &ast_domain.ObjectLiteral{
+									Pairs: map[string]ast_domain.Expression{
+										"level2": &ast_domain.ArrayLiteral{
+											Elements: []ast_domain.Expression{
+												&ast_domain.ObjectLiteral{
+													Pairs: map[string]ast_domain.Expression{
+														"level3": &ast_domain.StringLiteral{Value: "deep"},
 													},
 												},
 											},
@@ -2007,13 +1975,13 @@ func TestEncodeDecodeAST_CombinedLiterals(t *testing.T) {
 							},
 						},
 					},
-				},
+				}),
 			},
 		}
 
 		decoded := mustRoundTrip(t, original)
 
-		obj1, ok := decoded.RootNodes[0].DynamicAttributes[0].Expression.(*ast_domain.ObjectLiteral)
+		obj1, ok := decoded.RootNodes[0].DynamicAttributes()[0].Expression.(*ast_domain.ObjectLiteral)
 		require.True(t, ok)
 
 		obj2, ok := obj1.Pairs["level1"].(*ast_domain.ObjectLiteral)
@@ -2089,23 +2057,21 @@ func TestEncodeDecodeAST_LiteralLocationPreservation(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			original := &ast_domain.TemplateAST{
 				RootNodes: []*ast_domain.TemplateNode{
-					{
+					(&ast_domain.TemplateNode{
 						NodeType: ast_domain.NodeElement,
 						TagName:  "div",
-						DynamicAttributes: []ast_domain.DynamicAttribute{
-							{
-								Name:       "attr",
-								Expression: tc.expression,
-							},
+					}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+						{
+							Name:       "attr",
+							Expression: tc.expression,
 						},
-					},
+					}),
 				},
 			}
 
 			decoded := mustRoundTrip(t, original)
 
-			decodedExpr := decoded.RootNodes[0].DynamicAttributes[0].Expression
-			assert.Equal(t, tc.expectedLocation, decodedExpr.GetRelativeLocation())
+			assert.Equal(t, tc.expectedLocation, decoded.RootNodes[0].DynamicAttributes()[0].Expression.GetRelativeLocation())
 		})
 	}
 }

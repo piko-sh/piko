@@ -24,7 +24,7 @@ import (
 
 	"piko.sh/piko"
 
-	themes "testcase_24_has_class/pages/pages_themes_d1dab74d"
+	themes "testcase_24_has_class/dist/pages/pages_themes_7f68f11d"
 )
 
 func TestHasClass_SingleClass(t *testing.T) {

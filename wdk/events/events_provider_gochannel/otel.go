@@ -21,9 +21,13 @@ package events_provider_gochannel
 import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric"
+	"piko.sh/piko/wdk/logger"
 )
 
 var (
+	// log is the package-level logger for the events_provider_gochannel package.
+	log = logger.GetLogger("piko/wdk/events/events_provider_gochannel")
+
 	// meter is the OpenTelemetry meter for the events_provider_gochannel package.
 	meter = otel.Meter("piko/wdk/events/events_provider_gochannel")
 

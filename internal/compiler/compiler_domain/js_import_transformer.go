@@ -47,7 +47,7 @@ func TransformJSImportPath(ctx context.Context, importPath string, moduleName st
 	}
 
 	if moduleName == "" {
-		l.Warn("Cannot transform @/ import: no module name in context",
+		l.Warn(ctx, "Cannot transform @/ import: no module name in context",
 			logger_domain.String("importPath", importPath))
 		return importPath, nil
 	}
@@ -61,7 +61,7 @@ func TransformJSImportPath(ctx context.Context, importPath string, moduleName st
 		ServedPath:   servedPath,
 	}
 
-	l.Trace("Transformed JS import path",
+	l.Trace(ctx, "Transformed JS import path",
 		logger_domain.String("original", importPath),
 		logger_domain.String("resolved", resolvedPath),
 		logger_domain.String("served", servedPath),

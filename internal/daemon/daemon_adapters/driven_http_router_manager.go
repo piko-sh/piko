@@ -398,6 +398,7 @@ func (rm *RouterManager) buildRouter(ctx context.Context, store templater_domain
 
 	builder := NewHTTPRouterBuilder(rm.artefactCache, rm.instanceRelease)
 	finalRouter, err := builder.BuildRouter(
+		ctx,
 		rm.routerConfig,
 		daemon_domain.RouterDependencies{
 			RegistryService:        rm.registryService,

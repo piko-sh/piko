@@ -24,7 +24,7 @@ import (
 
 	"piko.sh/piko"
 
-	article "testcase_07_metadata_assertions/pages/pages_article_1466cebc"
+	article "testcase_07_metadata_assertions/dist/pages/pages_article_575369db"
 )
 
 func TestMetadata_Title(t *testing.T) {

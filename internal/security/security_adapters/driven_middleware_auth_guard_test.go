@@ -57,7 +57,7 @@ func TestAuthGuardMiddleware_PublicPaths(t *testing.T) {
 			handler := guard.Handler(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 				called = true
 			}))
-			request := httptest.NewRequest(http.MethodGet, testCase.path, nil)
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, testCase.path, nil)
 			recorder := httptest.NewRecorder()
 			handler.ServeHTTP(recorder, request)
 			assert.True(t, called)
@@ -98,7 +98,7 @@ func TestAuthGuardMiddleware_PublicPrefixBoundaries(t *testing.T) {
 			handler := guard.Handler(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
 				called = true
 			}))
-			request := httptest.NewRequest(http.MethodGet, testCase.target, nil)
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, testCase.target, nil)
 			recorder := httptest.NewRecorder()
 			handler.ServeHTTP(recorder, request)
 			assert.Equal(t, testCase.public, called, "target %s", testCase.target)
@@ -119,7 +119,7 @@ func TestAuthGuardMiddleware_ProtectedRoute_Unauthenticated(t *testing.T) {
 		called = true
 	}))
 
-	request := httptest.NewRequest(http.MethodGet, "/dashboard", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/dashboard", nil)
 	recorder := httptest.NewRecorder()
 
 	handler.ServeHTTP(recorder, request)
@@ -147,7 +147,7 @@ func TestAuthGuardMiddleware_ProtectedRoute_Authenticated(t *testing.T) {
 	pctx.CachedAuth = &stubAuthContext{authenticated: true, userID: "user-1"}
 
 	ctx := daemon_dto.WithPikoRequestCtx(context.Background(), pctx)
-	request := httptest.NewRequest(http.MethodGet, "/dashboard", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/dashboard", nil)
 	request = request.WithContext(ctx)
 	recorder := httptest.NewRecorder()
 
@@ -175,7 +175,7 @@ func TestAuthGuardMiddleware_OnUnauthenticated_Callback(t *testing.T) {
 		t.Fatal("handler should not be called")
 	}))
 
-	request := httptest.NewRequest(http.MethodGet, "/protected", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/protected", nil)
 	recorder := httptest.NewRecorder()
 
 	handler.ServeHTTP(recorder, request)
@@ -194,7 +194,7 @@ func TestAuthGuardMiddleware_DefaultLoginPath(t *testing.T) {
 		t.Fatal("handler should not be called")
 	}))
 
-	request := httptest.NewRequest(http.MethodGet, "/secret", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/secret", nil)
 	recorder := httptest.NewRecorder()
 
 	handler.ServeHTTP(recorder, request)
@@ -242,7 +242,7 @@ func TestAuthGuardDoesNotLoopOnItsOwnLoginPage(t *testing.T) {
 			}))
 
 			recorder := httptest.NewRecorder()
-			handler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, testCase.path, nil))
+			handler.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, testCase.path, nil))
 
 			assert.Equal(t, testCase.expectHit, reached,
 				"a guarded login page redirects to itself, which loops until the browser gives up")
@@ -300,7 +300,7 @@ func TestRespondUnauthenticatedNegotiates(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			request := httptest.NewRequest(http.MethodGet, "/dashboard", nil)
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/dashboard", nil)
 			for header, value := range testCase.headers {
 				request.Header.Set(header, value)
 			}
@@ -330,7 +330,7 @@ func TestRespondUnauthenticatedPrefersACustomHandler(t *testing.T) {
 		},
 	}
 
-	request := httptest.NewRequest(http.MethodGet, "/dashboard", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/dashboard", nil)
 	request.Header.Set("Accept", "application/json")
 	recorder := httptest.NewRecorder()
 
@@ -373,7 +373,7 @@ func TestAuthGuardMiddlewareJudgesThePathTheRouterServes(t *testing.T) {
 	}
 	for _, testCase := range tests {
 		t.Run(testCase.name, func(t *testing.T) {
-			request := httptest.NewRequest(http.MethodGet, "http://example.test/", nil)
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "http://example.test/", nil)
 			request.URL = mustParseRequestURI(t, testCase.target)
 			request.RequestURI = testCase.target
 			recorder := httptest.NewRecorder()
@@ -389,7 +389,7 @@ func TestAuthGuardMiddlewareJudgesThePathTheRouterServes(t *testing.T) {
 	}
 
 	for _, target := range []string{"/login", "/static/logo.svg"} {
-		request := httptest.NewRequest(http.MethodGet, target, nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, target, nil)
 		router.ServeHTTP(httptest.NewRecorder(), request)
 		require.Len(t, served, 1, "%s must stay public", target)
 		<-served

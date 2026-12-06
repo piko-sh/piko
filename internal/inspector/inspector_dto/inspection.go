@@ -39,6 +39,10 @@ type FieldInfo struct {
 	// CanonicalPackagePath is the fully qualified import path of the field's type.
 	CanonicalPackagePath string
 
+	// CanonicalTypeString qualifies the field type with full import paths and is empty when
+	// no matching canonical identity is available.
+	CanonicalTypeString string
+
 	// PropName is the name of the field as it appears in the source code.
 	PropName string
 

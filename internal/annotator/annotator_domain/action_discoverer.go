@@ -24,6 +24,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -32,6 +33,7 @@ import (
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/resolver/resolver_domain"
+	"piko.sh/safeconv"
 )
 
 const (
@@ -109,7 +111,7 @@ func (ad *ActionDiscoverer) Discover(
 	manifest := annotator_dto.NewActionManifest()
 
 	if ad.inMemoryMode {
-		l.Internal("Skipping action discovery in in-memory mode")
+		l.Internal(ctx, "Skipping action discovery in in-memory mode")
 		return manifest, nil
 	}
 
@@ -117,7 +119,7 @@ func (ad *ActionDiscoverer) Discover(
 	actionsDir := filepath.Join(baseDir, "actions")
 
 	if _, err := os.Stat(actionsDir); os.IsNotExist(err) {
-		l.Internal("No actions directory found, skipping action discovery",
+		l.Internal(ctx, "No actions directory found, skipping action discovery",
 			logger_domain.String("path", actionsDir),
 		)
 		return manifest, nil
@@ -128,14 +130,14 @@ func (ad *ActionDiscoverer) Discover(
 		return manifest, []*ast_domain.Diagnostic{diagnostic}
 	}
 
-	l.Internal("Scanning actions directory",
+	l.Internal(ctx, "Scanning actions directory",
 		logger_domain.String("path", actionsDir),
 		logger_domain.Int("fileCount", len(goFiles)),
 	)
 
 	diagnostics := ad.processActionFiles(ctx, goFiles, baseDir, actionsDir, manifest)
 
-	l.Internal("Action discovery complete",
+	l.Internal(ctx, "Action discovery complete",
 		logger_domain.Int("actionCount", len(manifest.Actions)),
 	)
 
@@ -166,7 +168,8 @@ func (ad *ActionDiscoverer) scanActionsDirectory(actionsDir string) ([]string, *
 // Takes goFiles ([]string) which lists the Go file paths to parse.
 // Takes baseDir (string) which specifies the base directory for resolution.
 // Takes actionsDir (string) which specifies the actions directory path.
-// Takes manifest (*annotator_dto.ActionManifest) which receives discovered actions.
+// Takes manifest (*annotator_dto.ActionManifest) which receives discovered actions and
+// the Method() receivers declared in the actions directory.
 //
 // Returns []*ast_domain.Diagnostic which contains any issues found during parsing.
 func (ad *ActionDiscoverer) processActionFiles(
@@ -179,10 +182,14 @@ func (ad *ActionDiscoverer) processActionFiles(
 	moduleName := ad.resolver.GetModuleName()
 	claimedNames := make(map[string]string)
 
+	overrides := make(map[string]annotator_dto.HTTPMethodOverride)
+	var accepted []*annotator_dto.ActionCandidate
+
 	ctx, l := logger_domain.From(ctx, log)
 	for _, filePath := range goFiles {
-		candidates, fileDiags := ad.parseFile(ctx, filePath, baseDir, actionsDir, moduleName)
+		candidates, fileOverrides, fileDiags := ad.parseFile(ctx, filePath, baseDir, actionsDir, moduleName)
 		diagnostics = append(diagnostics, fileDiags...)
+		maps.Copy(overrides, fileOverrides)
 
 		for _, candidate := range candidates {
 			if diagnostic := validateActionCandidate(candidate, claimedNames); diagnostic != nil {
@@ -190,17 +197,25 @@ func (ad *ActionDiscoverer) processActionFiles(
 				continue
 			}
 			claimedNames[candidate.ActionName] = candidate.RelativePath
-
-			action := candidateToDefinition(candidate)
-			manifest.AddAction(action)
-
-			l.Internal("Discovered action candidate",
-				logger_domain.String("name", action.Name),
-				logger_domain.String("struct", action.StructName),
-				logger_domain.String("file", action.FilePath),
-			)
+			accepted = append(accepted, candidate)
 		}
 	}
+
+	for _, candidate := range accepted {
+		action := candidateToDefinition(candidate)
+		if diagnostic := applyHTTPMethodOverride(&action, overrides); diagnostic != nil {
+			diagnostics = append(diagnostics, diagnostic)
+		}
+		manifest.AddAction(action)
+
+		l.Internal(ctx, "Discovered action candidate",
+			logger_domain.String("name", action.Name),
+			logger_domain.String("struct", action.StructName),
+			logger_domain.String("method", action.HTTPMethod),
+			logger_domain.String("file", action.FilePath),
+		)
+	}
+	manifest.HTTPMethodOverrides = overrides
 
 	return diagnostics
 }
@@ -258,7 +273,7 @@ func newActionCandidateDiagnostic(candidate *annotator_dto.ActionCandidate, mess
 		message,
 		candidate.StructName,
 		annotator_dto.CodeActionError,
-		ast_domain.Location{Line: candidate.StructLine, Column: 0, Offset: 0},
+		ast_domain.Location{Line: safeconv.IntToInt32(candidate.StructLine), Column: 0},
 		candidate.RelativePath,
 	)
 }
@@ -302,6 +317,8 @@ func (*ActionDiscoverer) findGoFiles(directory string) ([]string, error) {
 //
 // Returns []*annotator_dto.ActionCandidate which contains action candidates found in the
 // file.
+// Returns map[string]annotator_dto.HTTPMethodOverride which holds the Method() receivers
+// declared in the file, keyed by httpMethodOverrideKey.
 // Returns []*ast_domain.Diagnostic which contains any parse errors.
 func (*ActionDiscoverer) parseFile(
 	_ context.Context,
@@ -309,7 +326,7 @@ func (*ActionDiscoverer) parseFile(
 	baseDir string,
 	_ string,
 	moduleName string,
-) ([]*annotator_dto.ActionCandidate, []*ast_domain.Diagnostic) {
+) ([]*annotator_dto.ActionCandidate, map[string]annotator_dto.HTTPMethodOverride, []*ast_domain.Diagnostic) {
 	fset := token.NewFileSet()
 	file, err := parser.ParseFile(fset, filePath, nil, parser.ParseComments)
 	if err != nil {
@@ -318,13 +335,13 @@ func (*ActionDiscoverer) parseFile(
 			"Failed to parse Go file: "+err.Error(),
 			filePath, annotator_dto.CodeActionError, ast_domain.Location{}, "",
 		)
-		return nil, []*ast_domain.Diagnostic{diagnostic}
+		return nil, nil, []*ast_domain.Diagnostic{diagnostic}
 	}
 
 	info := buildFilePathInfo(filePath, baseDir, moduleName)
 	candidates := extractActionCandidates(fset, file, info)
 
-	return candidates, nil
+	return candidates, extractHTTPMethodOverrides(fset, file, info), nil
 }
 
 // filePathInfo holds path details for a Go file being processed.
@@ -355,7 +372,7 @@ func WithActionDiscovererInMemoryMode() ActionDiscovererOption {
 // conversion.
 //
 // Returns annotator_dto.ActionDefinition which contains the converted action with
-// HTTPMethod set to POST.
+// HTTPMethod set to POST, which applyHTTPMethodOverride may then change.
 func candidateToDefinition(candidate *annotator_dto.ActionCandidate) annotator_dto.ActionDefinition {
 	return annotator_dto.ActionDefinition{
 		Name:           candidate.ActionName,

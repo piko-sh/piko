@@ -124,7 +124,7 @@ func (a *driverHTTPServerAdapter) ListenAndServe(
 	)
 	defer span.End()
 
-	l.Internal("Configuring HTTP server")
+	l.Internal(spanCtx, "Configuring HTTP server")
 
 	server := a.buildServer(spanCtx, address, handler)
 	a.server.Store(server)
@@ -170,12 +170,12 @@ func (a *driverHTTPServerAdapter) Shutdown(ctx context.Context) error {
 
 	server := a.server.Load()
 	if server == nil {
-		l.Internal("No server instance to shutdown")
+		l.Internal(ctx, "No server instance to shutdown")
 		span.SetStatus(codes.Ok, "No server instance to shutdown")
 		return nil
 	}
 
-	l.Internal("Shutting down HTTP server")
+	l.Internal(ctx, "Shutting down HTTP server")
 
 	startTime := time.Now()
 	err := server.Shutdown(ctx)
@@ -185,12 +185,12 @@ func (a *driverHTTPServerAdapter) Shutdown(ctx context.Context) error {
 	span.SetAttributes(attribute.Int64("durationMs", duration.Milliseconds()))
 
 	if err != nil {
-		l.Error("Error shutting down HTTP server", logger_domain.String(logger_domain.KeyError, err.Error()))
+		l.Error(ctx, "Error shutting down HTTP server", logger_domain.String(logger_domain.KeyError, err.Error()))
 		span.RecordError(err)
 		span.SetStatus(codes.Error, "Error shutting down HTTP server")
 		serverErrorCount.Add(ctx, 1)
 	} else {
-		l.Internal("HTTP server shutdown completed successfully")
+		l.Internal(ctx, "HTTP server shutdown completed successfully")
 		span.SetStatus(codes.Ok, "HTTP server shutdown completed successfully")
 	}
 	if err != nil {
@@ -340,7 +340,7 @@ func (a *driverHTTPServerAdapter) recordServerSpanAttributes(span trace.Span, se
 // Returns net.Listener which is the bound listener.
 // Returns error when binding fails.
 func (a *driverHTTPServerAdapter) createListener(ctx context.Context, address string) (net.Listener, error) {
-	listener, err := net.Listen("tcp", address)
+	listener, err := new(net.ListenConfig).Listen(ctx, "tcp", address)
 	if err != nil {
 		return nil, fmt.Errorf("binding to address %s: %w", address, err)
 	}
@@ -355,7 +355,7 @@ func (a *driverHTTPServerAdapter) createListener(ctx context.Context, address st
 		}
 		listener = tls.NewListener(listener, tlsConfig)
 		_, l := logger_domain.From(ctx, log)
-		l.Internal("TLS enabled on listener",
+		l.Internal(ctx, "TLS enabled on listener",
 			logger_domain.String("address", address),
 			logger_domain.String("min_version", formatTLSVersion(a.tlsConfig.MinVersion)),
 		)
@@ -372,9 +372,9 @@ func (a *driverHTTPServerAdapter) logServerReady(ctx context.Context, address st
 
 	url := formatServerURL(address, a.tlsConfig != nil)
 	if a.purpose == serverPurposeHealth {
-		l.Internal("Health probe ready", logger_domain.String("url", url))
+		l.Internal(ctx, "Health probe ready", logger_domain.String("url", url))
 	} else {
-		l.Internal("Server ready", logger_domain.String("url", url))
+		l.Internal(ctx, "Server ready", logger_domain.String("url", url))
 	}
 }
 
@@ -413,7 +413,7 @@ func recordServerCompletion(ctx context.Context, span trace.Span, err error) {
 	ctx, l := logger_domain.From(ctx, log)
 
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {
-		l.Error("HTTP server failed", logger_domain.String(logger_domain.KeyError, err.Error()))
+		l.Error(ctx, "HTTP server failed", logger_domain.String(logger_domain.KeyError, err.Error()))
 		span.RecordError(err)
 		span.SetStatus(codes.Error, "HTTP server failed")
 		serverErrorCount.Add(ctx, 1)
@@ -459,9 +459,9 @@ type httpServerErrorWriter struct{}
 func (*httpServerErrorWriter) Write(p []byte) (int, error) {
 	msg := strings.TrimSpace(string(p))
 	if strings.Contains(msg, "TLS handshake error") {
-		log.Internal(msg)
+		log.Internal(context.Background(), msg)
 	} else {
-		log.Warn(msg)
+		log.Warn(context.Background(), msg)
 	}
 	return len(p), nil
 }

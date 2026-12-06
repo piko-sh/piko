@@ -10,43 +10,49 @@ nav:
 
 # Install and run
 
-This page gets a Piko project running on your machine. Expect five minutes from a clean shell to a live dev server. For what to edit first once the server is up see [Your first page](../tutorials/01-your-first-page.md).
+Install the CLI, create a project and start its development server.
 
 ## Prerequisites
 
-Piko targets Go 1.27 or later. Check your version with `go version`. If you do not have Go, install it from [go.dev/dl](https://go.dev/dl/).
+Piko targets Go 1.27 or later, so check your version with `go version` before you start. If you do not have Go, install it from [go.dev/dl](https://go.dev/dl/).
 
 ## Install the CLI
+
+Install the `piko` command with `go install`:
 
 ```bash
 go install piko.sh/piko/cmd/piko@latest
 ```
 
-Confirm the install:
+Confirm the installation:
 
 ```bash
 piko version
 ```
 
-The binary lands in `$GOPATH/bin` (usually `~/go/bin`). Add that to your `PATH` if `piko version` cannot find the command. For every subcommand the CLI supports see the [CLI reference](../reference/cli.md).
+If your shell cannot find `piko`, add the directory printed by `go env GOBIN` to your `PATH`. If `GOBIN` is empty, the binary goes in the first `GOPATH` entry’s `bin` directory, usually `~/go/bin`.
+
+If you install from a prebuilt archive on the [releases page](https://github.com/piko-sh/piko/releases) instead, check the download first, as [How to verify a release download](../how-to/verify-a-release.md) describes.
 
 ## Create a project
+
+Run the project wizard from the folder where you keep your projects:
 
 ```bash
 piko new
 ```
 
-The interactive wizard asks for a project name, location, and Go module path. Answer the prompts and step into the created directory:
+The interactive wizard asks for a project name, a location and a Go module path. Answer the prompts and then move into the new directory:
 
 ```bash
 cd my-project
 ```
 
-The scaffolded tree contains the folders a typical Piko project uses (`pages/`, `components/`, `actions/`, `partials/`, `pkg/`, `lib/icons/`, `dist/`, `e2e/`, `cmd/`, `internal/`). See [Project structure](project-structure.md) for a folder-by-folder map.
+See [Project structure](project-structure.md) for the generated files and directories.
 
 ## Install Air for live reload (optional)
 
-[Air](https://github.com/air-verse/air) rebuilds the binary and restarts the server when source files change. Recommended for day-to-day development:
+[Air](https://github.com/air-verse/air) rebuilds and restarts your server when source files change. Install it with the following command.
 
 ```bash
 go install github.com/air-verse/air@latest
@@ -56,37 +62,39 @@ Piko scaffolds an `.air.toml` configuration so Air knows which files to watch an
 
 ## Start the dev server
 
-With Air:
+You can start the server with Air or with the `piko` command. With Air, run:
 
 ```bash
 air
 ```
 
-Without Air:
+Without Air, run:
 
 ```bash
 piko dev
 ```
 
-`piko dev` is a piko CLI command that generates assets then starts the server; the manual equivalent is `go run ./cmd/generator/main.go all` followed by `go run ./cmd/main/main.go dev`. Do not confuse it with the `dev` run mode below, which is the argument your compiled project binary reads.
+`piko dev` runs the generator and starts the server. To run the same steps separately, use `go run ./cmd/generator/main.go all` and then `go run ./cmd/main/main.go dev`.
 
-Either form listens on `http://localhost:8080` (or the next free port). Open that URL in a browser to confirm the server is up.
+Open the address printed by the server. The scaffold uses `http://localhost:8080` unless that port is busy.
 
 ## Run modes
+
+Pass the run mode as the first argument to the compiled project binary.
 
 | Mode | Command | Purpose |
 |---|---|---|
 | `dev` | `go run ./cmd/main/main.go dev` | Development mode with compiled templates. The scaffolded bootstrap enables the dev widget and hot-reload. |
 | `dev-i` | `go run ./cmd/main/main.go dev-i` | Development mode that runs generated Go through Pipit without rebuilding the server for template edits. Requires an interpreter provider. |
-| `prod` | `go run ./cmd/main/main.go prod` | Production mode. Dev widgets off. |
+| `prod` | `go run ./cmd/main/main.go prod` | Production mode, with the dev widget turned off. |
 
-Without a run-mode argument, the scaffolded `cmd/main/main.go` uses `dev`. Air also uses `dev` by default. To configure the alternative workflow, follow [how to run interpreted mode](../how-to/interpreted-mode.md).
+Without a run-mode argument, the scaffolded `cmd/main/main.go` uses `dev`, and Air also uses `dev` by default. To set up the interpreted workflow instead, follow [how to run interpreted mode](../how-to/interpreted-mode.md).
 
 ## What to do next
 
-With the server running:
+With the server running, pick one of these next steps:
 
-- Read [Concepts](concepts.md) for the Piko vocabulary: PK files, PKC components, actions, partials, collections, the querier, services, i18n.
+- Read [Concepts](concepts.md) for the Piko vocabulary, which covers PK files, PKC components, actions, partials, collections, the querier, services and i18n.
 - Start [Your first page](../tutorials/01-your-first-page.md) to make your first edit with narrative guidance.
 
-For the full CLI surface (every subcommand, flag, and usage pattern) see the [CLI reference](../reference/cli.md).
+For every CLI subcommand, flag and usage pattern, see the [CLI reference](../reference/cli.md).

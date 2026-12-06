@@ -127,13 +127,13 @@ func (d *diskFileHashCache) Load(ctx context.Context) error {
 	defer span.End()
 
 	if d.sandbox == nil {
-		l.Internal("File hash cache sandbox not available, skipping load")
+		l.Internal(ctx, "File hash cache sandbox not available, skipping load")
 		span.SetStatus(codes.Ok, "Sandbox not available - starting fresh")
 		return nil
 	}
 
 	if _, err := d.sandbox.Stat(d.cacheFileName); os.IsNotExist(err) {
-		l.Internal("Cache file does not exist. Starting with empty cache. This is normal on first run.",
+		l.Internal(ctx, "Cache file does not exist. Starting with empty cache. This is normal on first run.",
 			logger_domain.String(logKeyCacheFilePath, d.cacheFileName),
 		)
 		span.SetStatus(codes.Ok, "Cache file not found - starting fresh")
@@ -142,7 +142,7 @@ func (d *diskFileHashCache) Load(ctx context.Context) error {
 
 	data, err := d.sandbox.ReadFile(d.cacheFileName)
 	if err != nil {
-		l.Warn("Failed to read cache file. Starting with empty cache.",
+		l.Warn(ctx, "Failed to read cache file. Starting with empty cache.",
 			logger_domain.Error(err),
 			logger_domain.String(logKeyCacheFilePath, d.cacheFileName),
 		)
@@ -153,7 +153,7 @@ func (d *diskFileHashCache) Load(ctx context.Context) error {
 
 	var loadedCache map[string]cacheEntry
 	if err := cache_domain.CacheAPI.Unmarshal(data, &loadedCache); err != nil {
-		l.Warn("Failed to parse cache file (possibly corrupted). Starting with empty cache.",
+		l.Warn(ctx, "Failed to parse cache file (possibly corrupted). Starting with empty cache.",
 			logger_domain.Error(err),
 			logger_domain.String(logKeyCacheFilePath, d.cacheFileName),
 		)
@@ -166,7 +166,7 @@ func (d *diskFileHashCache) Load(ctx context.Context) error {
 	d.cache = loadedCache
 	d.mu.Unlock()
 
-	l.Internal("File hash cache loaded successfully.",
+	l.Internal(ctx, "File hash cache loaded successfully.",
 		logger_domain.Int("entry_count", len(loadedCache)),
 		logger_domain.String(logKeyCacheFilePath, d.cacheFileName),
 	)
@@ -191,7 +191,7 @@ func (d *diskFileHashCache) Persist(ctx context.Context) error {
 	defer span.End()
 
 	if d.sandbox == nil {
-		l.Internal("File hash cache sandbox not available, skipping persist")
+		l.Internal(ctx, "File hash cache sandbox not available, skipping persist")
 		span.SetStatus(codes.Ok, "Sandbox not available - skipping persist")
 		return nil
 	}
@@ -214,7 +214,7 @@ func (d *diskFileHashCache) Persist(ctx context.Context) error {
 		return fmt.Errorf("writing file hash cache to disk: %w", err)
 	}
 
-	l.Internal("File hash cache persisted successfully.",
+	l.Internal(ctx, "File hash cache persisted successfully.",
 		logger_domain.Int("entry_count", len(snapshot)),
 		logger_domain.String(logKeyCacheFilePath, d.cacheFileName),
 	)
@@ -231,12 +231,12 @@ func (d *diskFileHashCache) Persist(ctx context.Context) error {
 func (d *diskFileHashCache) writeCacheFile(ctx context.Context, data []byte) error {
 	ctx, l := logger_domain.From(ctx, log)
 	if d.sandbox == nil {
-		l.Internal("File hash cache sandbox not available, skipping write")
+		l.Internal(ctx, "File hash cache sandbox not available, skipping write")
 		return nil
 	}
 
 	if err := d.sandbox.MkdirAll(".", cacheDirPermissions); err != nil {
-		l.Error("Failed to create cache directory.",
+		l.Error(ctx, "Failed to create cache directory.",
 			logger_domain.Error(err),
 		)
 		return fmt.Errorf("creating cache directory: %w", err)
@@ -244,7 +244,7 @@ func (d *diskFileHashCache) writeCacheFile(ctx context.Context, data []byte) err
 
 	tmpFile := d.cacheFileName + ".tmp"
 	if err := d.sandbox.WriteFile(tmpFile, data, cacheFilePermissions); err != nil {
-		l.Error("Failed to write cache to temporary file.",
+		l.Error(ctx, "Failed to write cache to temporary file.",
 			logger_domain.Error(err),
 			logger_domain.String("tmp_file", tmpFile),
 		)
@@ -252,7 +252,7 @@ func (d *diskFileHashCache) writeCacheFile(ctx context.Context, data []byte) err
 	}
 
 	if err := d.sandbox.Rename(tmpFile, d.cacheFileName); err != nil {
-		l.Error("Failed to atomically move cache file.",
+		l.Error(ctx, "Failed to atomically move cache file.",
 			logger_domain.Error(err),
 			logger_domain.String("tmp_file", tmpFile),
 			logger_domain.String("target_file", d.cacheFileName),

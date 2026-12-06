@@ -30,6 +30,7 @@ DeadLetterEntry: |- # Kind: Struct
       // Field
       TotalAttempts int
   }
+DefaultPremailerOptions: func() premailer.Options # Kind: Func
 DispatcherConfig: |- # Kind: Struct
   struct {
       // Field
@@ -105,6 +106,36 @@ MultiError: |- # Kind: Struct
       // Method
       Split(time.Time) ([]email_domain.EmailError, []email_domain.EmailError)
   }
+PremailerOptions: |- # Kind: Struct
+  struct {
+      // Field
+      LinkQueryParams map[string]string
+      // Field
+      Theme map[string]string
+      // Field
+      ExternalCSS string
+      // Field
+      KeepBangImportant bool
+      // Field
+      RemoveClasses bool
+      // Field
+      RemoveIDs bool
+      // Field
+      MakeLeftoverImportant bool
+      // Field
+      ExpandShorthands bool
+      // Field
+      ResolvePseudoElements bool
+      // Field
+      SkipEmailValidation bool
+      // Field
+      SkipHTMLAttributeMapping bool
+      // Field
+      SkipStyleExtraction bool
+
+      // Method
+      ToFunctionalOptions() []premailer.Option
+  }
 ProviderPort: |- # Kind: Interface
   interface {
       Close(context.Context) error
@@ -133,3 +164,5 @@ SendParams: |- # Kind: Struct
       // Field
       Attachments []email_dto.Attachment
   }
+WithRateLimit: func(float64, int) func(*email_domain.providerOptions) # Kind: Func
+WithUnlimitedRate: func() func(*email_domain.providerOptions) # Kind: Func

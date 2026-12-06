@@ -4,19 +4,21 @@ description: Capture CPU, heap, goroutine, and trace profiles from a running Pik
 nav:
   sidebar:
     section: "how-to"
-    subsection: "operations"
-    order: 11
+    subsection: "observability"
+    order: 70
 ---
 
 # How to profile a Piko application
 
-Capture CPU, allocation, and trace profiles from a running Piko server or from a generator build, then analyse them with `go tool pprof`. See the [CLI reference](../reference/cli.md) for the `piko profile` command this guide uses.
+This guide shows how to capture CPU, allocation and trace profiles from a running Piko server or from a generator build, and then analyse them with `go tool pprof`.
 
-## Enabling profiling
+## Enable profiling
 
-### Server profiling (long-running applications)
+Piko can profile either a long-running server or a short generator build, and each has its own option.
 
-Add `WithProfiling()` to your application options. This starts a dedicated pprof HTTP server on `localhost:6060` during bootstrap and stops it during graceful shutdown.
+### Profile a running server
+
+Add `WithProfiling()` to your server options, which in a project created with the Piko wizard live in `baseOptions` in `internal/piko.go`. Piko then starts a separate pprof HTTP server on `localhost:6060` at start-up and stops it during graceful shutdown:
 
 ```go
 server := piko.New(
@@ -24,9 +26,9 @@ server := piko.New(
 )
 ```
 
-The profiling server listens on **localhost only** by default. Piko groups all endpoints under the `/_piko/` prefix, making it straightforward to block in production via reverse-proxy rules.
+The profiling server listens on **localhost only** by default. Piko groups all its endpoints under the `/_piko/` prefix, so a single reverse-proxy rule can block them in production.
 
-Available sub-options:
+To change the port, bind address or sampling rates, pass sub-options to `WithProfiling`. The comments in the following example show each default, and the [bootstrap options reference](../reference/bootstrap-options.md#profiling-options) lists every sub-option:
 
 ```go
 server := piko.New(
@@ -37,24 +39,15 @@ server := piko.New(
         piko.WithProfilingMutexFraction(5),            // default: 10 (1/n events)
         piko.WithProfilingMemProfileRate(4096),        // default: 0 (runtime default, 512KB)
         piko.WithProfilingRollingTrace(),              // default: disabled
-        piko.WithProfilingRollingTraceMinAge(30*time.Second),
-        piko.WithProfilingRollingTraceMaxBytes(32*1024*1024),
+        piko.WithProfilingRollingTraceMinAge(30*time.Second),  // default: 15s
+        piko.WithProfilingRollingTraceMaxBytes(32*1024*1024),  // default: 16 MiB
     ),
 )
 ```
 
-| Sub-option | Default | Description |
-|---|---|---|
-| `WithProfilingPort` | `6060` | HTTP port for the pprof server |
-| `WithProfilingBindAddress` | `"localhost"` | Network address to bind to |
-| `WithProfilingBlockRate` | `1000` | Block profiling granularity in nanoseconds |
-| `WithProfilingMutexFraction` | `10` | Fraction of mutex events reported (1/n) |
-| `WithProfilingMemProfileRate` | `0` | Memory sample rate in bytes (0 = runtime default) |
-| `WithProfilingRollingTrace` | disabled | Enables a bounded in-memory rolling execution trace |
-| `WithProfilingRollingTraceMinAge` | `15s` when `WithProfilingRollingTrace()` activates rolling trace | Retention target for the rolling trace window |
-| `WithProfilingRollingTraceMaxBytes` | `16 MiB` when `WithProfilingRollingTrace()` activates rolling trace | Memory budget hint for the rolling trace buffer |
+`WithProfilingRollingTrace()` keeps a bounded execution trace in memory, and the two rolling-trace options set how much of it to keep.
 
-Once you enable it, Piko serves the standard pprof endpoints at:
+Once you enable profiling, Piko serves the standard pprof endpoints at the following addresses:
 
 ```text
 http://localhost:6060/_piko/debug/pprof/          # index
@@ -67,18 +60,18 @@ http://localhost:6060/_piko/debug/pprof/goroutine # goroutine dump
 http://localhost:6060/_piko/debug/pprof/trace     # execution trace
 ```
 
-When you enable rolling trace capture, Piko also exposes:
+When you enable rolling trace capture, Piko also serves two further endpoints:
 
 ```text
 http://localhost:6060/_piko/profiler/status        # profiler capabilities / metadata
 http://localhost:6060/_piko/profiler/trace/recent  # rolling trace snapshot download
 ```
 
-The rolling trace endpoint complements `/debug/pprof/trace`. It lets you dump the most recent in-memory trace window on demand, so you do not have to start a new trace when you notice a problem.
+The rolling trace endpoint complements `/debug/pprof/trace`, because it lets you download the most recent trace window on demand instead of starting a new trace after you notice a problem.
 
-### Generator profiling (build-time)
+### Profile a generator build
 
-For profiling the static site generator (short-lived build process), use `WithGeneratorProfiling()`. This captures CPU, trace, heap, block, mutex, goroutine, and allocs profiles to disk instead of starting an HTTP server.
+To profile the generator, which is a short-lived build process, use `WithGeneratorProfiling()`. It writes CPU, trace, heap, block, mutex, goroutine and allocation profiles to disk instead of starting an HTTP server:
 
 ```go
 server := piko.New(
@@ -86,9 +79,9 @@ server := piko.New(
 )
 ```
 
-Piko writes profiles to `./profiles/` by default. Each profile type produces a separate `.pprof` file that you can analyse with `go tool pprof`.
+Piko writes the profiles to `./profiles/` by default, with a separate `.pprof` file for each profile type that you can analyse with `go tool pprof`.
 
-Available sub-options:
+To change the output directory or sampling rates, pass sub-options to `WithGeneratorProfiling`:
 
 ```go
 server := piko.New(
@@ -101,54 +94,44 @@ server := piko.New(
 )
 ```
 
-## Using `piko profile`
+## Profile under load with `piko profile`
 
-The `piko profile` CLI command automates the entire profiling workflow. It generates sustained HTTP load against your running application while capturing pprof profiles from the profiling server.
+The `piko profile` command automates the whole profiling workflow. It sends sustained HTTP load to your running application while it captures pprof profiles from the profiling server. When the server enables rolling trace capture, `piko profile` also saves the profiler status and the most recent trace alongside the profiles.
 
-It keeps the existing delta-snapshot behaviour for allocation-oriented analysis. When available, it auto-detects profiler capabilities from `/_piko/profiler/status` so it can save extra metadata and rolling trace artefacts without changing the core pprof flow.
+### Before you start
 
-### Prerequisites
+The command needs two things to be true:
 
-1. Your application must have `WithProfiling()` enabled
-2. Your application must be running
+1. Your application has `WithProfiling()` enabled.
+2. Your application is running.
 
-### Basic usage
+### Run a profile
+
+Pass the address of the page to load:
 
 ```bash
 piko profile http://localhost:8080/
 ```
 
-This runs a baseline phase followed by CPU, allocs, heap, mutex, and block profiling phases (each 30 seconds by default), then produces a text report and raw `.pprof` files in `./pprof/`.
+The command runs a baseline phase followed by CPU, allocation, heap, mutex and block profiling phases, each lasting 30 seconds by default. It then writes a text report and the raw `.pprof` files to `./pprof/`.
 
-### Flags
+### Adjust the run
 
-| Flag | Default | Description |
-|---|---|---|
-| `--pprof-port` | `6060` | Port where the server exposes pprof endpoints |
-| `--concurrency` | `100` | Number of concurrent HTTP connections |
-| `--duration` | `30` | Phase duration in seconds |
-| `--output` | `pprof` | Output directory for profiles and report |
-| `--header` | - | HTTP header to send with requests (repeatable) |
-| `--cookie` | - | Cookie header shorthand |
-| `--top` | `60` | Number of top entries per report section |
-| `--focus` | - | Regex filter to focus on matching function names |
-| `--tui` | `false` | Enable live terminal dashboard |
+The [CLI reference](../reference/cli.md) lists every `piko profile` flag with its default, and the following examples show the common adjustments.
 
-### Examples
-
-Profile with the live TUI dashboard:
+To watch the run on a live terminal dashboard, add `--tui`:
 
 ```bash
 piko profile http://localhost:8080/ --tui
 ```
 
-Profile with higher concurrency and longer duration:
+To apply more load for longer, raise the concurrency and duration:
 
 ```bash
 piko profile http://localhost:8080/ --concurrency 200 --duration 60
 ```
 
-Profile a specific page with authentication:
+To profile a page that needs authentication, send a header with each request:
 
 ```bash
 piko profile http://localhost:8080/dashboard \
@@ -156,25 +139,25 @@ piko profile http://localhost:8080/dashboard \
     --duration 30
 ```
 
-Focus the report on rendering functions:
+To focus the report on rendering functions, pass a regular expression:
 
 ```bash
 piko profile http://localhost:8080/ --focus "render"
 ```
 
-Use cookies for session-based auth:
+To authenticate with a session cookie instead, use `--cookie`:
 
 ```bash
 piko profile http://localhost:8080/ --cookie "session_id=abc123"
 ```
 
-### Duration warning
+### Choose a duration
 
-Durations below 30 seconds produce unreliable CPU profile statistics. The CLI warns you when you pass `--duration` below this threshold. Quick sanity checks tolerate shorter runs, but for actionable data use at least 30 seconds.
+Durations below 30 seconds produce unreliable CPU statistics, so the CLI warns when you pass a shorter `--duration`. Use shorter runs only for quick checks.
 
-### TUI dashboard
+### Read the dashboard
 
-The `--tui` flag enables a live terminal dashboard that shows:
+The `--tui` dashboard shows the following panels while the run is in progress:
 
 | Panel | Content |
 |---|---|
@@ -184,9 +167,9 @@ The `--tui` flag enables a live terminal dashboard that shows:
 | Goroutine count | Sparkline of active goroutines, useful for spotting leaks |
 | Totals | Cumulative requests, failures, and bytes received |
 
-### Analysing results
+### Analyse the results
 
-After profiling completes, the output directory contains:
+After profiling completes, the output directory contains the following files:
 
 ```text
 ./pprof/
@@ -212,9 +195,9 @@ After profiling completes, the output directory contains:
   live_performance_report.txt
 ```
 
-`profiler_status.json` records which profiler features were available during the run. `rolling_trace.out` is a raw Go execution trace that you can inspect with `go tool trace`.
+`profiler_status.json` records which profiler features were available during the run, and `rolling_trace.out` is a raw Go execution trace that you can inspect with `go tool trace`.
 
-The text report lists top offenders. For interactive analysis, use Go's built-in tools:
+The text report lists the functions that cost the most. For interactive analysis, use Go's built-in tools:
 
 ```bash
 # Interactive web UI for CPU profile
@@ -230,24 +213,26 @@ go tool pprof -diff_base=./before/cpu.pprof ./after/cpu.pprof
 go tool trace ./pprof/rolling_trace.out
 ```
 
-## Security considerations
+## Keep profiling secure
+
+Profiling endpoints reveal a lot about your application, so follow these rules:
 
 - The profiling server defaults to **localhost only**. It stays off the network unless you explicitly set `WithProfilingBindAddress("0.0.0.0")`.
-- Piko groups profiling endpoints under `/_piko/` so a single reverse-proxy rule (for example `deny /_piko/`) blocks them all.
+- Piko groups the profiling endpoints under `/_piko/`, so a single reverse-proxy rule such as `deny /_piko/` blocks them all.
 - Profiling endpoints expose internal application state. **Never expose them to untrusted networks in production.**
 - For production diagnostics, enable profiling temporarily with localhost binding and use SSH tunnelling or `kubectl port-forward` to reach it.
 
-## Build flag detection
+## Build with optimisations on
 
-When you enable profiling, Piko checks whether the build used optimisation-disabling flags (`-l` or `-N` in `-gcflags`). If it detects them, Piko logs a warning because unoptimised binaries produce misleading profile data. Functions that would normally inline appear as separate call sites, skewing CPU and allocation attribution.
+When you enable profiling, Piko checks whether the build turned off compiler optimisations with `-l` or `-N` in `-gcflags`. If it finds them, Piko logs a warning, because an unoptimised binary produces misleading profiles. Functions that would normally be inlined appear as separate call sites, which skews the CPU and allocation figures.
 
-Build with default optimisations for accurate profiling:
+For accurate profiles, build with the default optimisations:
 
 ```bash
 go build ./cmd/main
 ```
 
-Not with:
+Do not profile a binary built with the debug flags that a debugger set-up uses:
 
 ```bash
 go build -gcflags="all=-N -l" ./cmd/main
@@ -256,5 +241,5 @@ go build -gcflags="all=-N -l" ./cmd/main
 ## See also
 
 - [CLI reference](../reference/cli.md) for the `piko profile` command and its flags.
-- [Monitoring how-to](deployment/monitoring.md) for always-on observability.
+- [How to set up production logging, metrics and alerts](deployment/monitoring.md) for always-on observability.
 - [Bootstrap options reference](../reference/bootstrap-options.md) for `WithProfiling` and `WithGeneratorProfiling`.

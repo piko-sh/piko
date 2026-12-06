@@ -13,6 +13,8 @@
           "defined_in_file_path": "63_embedding_instantiated_generic_map/src/main.go",
           "type_string": "main.Cache[K, V]",
           "underlying_type_string": "map[K]V",
+          "canonical_type_string": "testcase_63_embedding_instantiated_generic_map.Cache[K, V]",
+          "canonical_underlying_type_string": "map[K]V",
           "fields": null,
           "methods": [],
           "type_params": [
@@ -30,6 +32,8 @@
           "defined_in_file_path": "63_embedding_instantiated_generic_map/src/main.go",
           "type_string": "main.Response",
           "underlying_type_string": "struct{main.Cache[keys.SessionKey, int]}",
+          "canonical_type_string": "testcase_63_embedding_instantiated_generic_map.Response",
+          "canonical_underlying_type_string": "struct{testcase_63_embedding_instantiated_generic_map.Cache[testcase_63_embedding_instantiated_generic_map/keys.SessionKey, int]}",
           "fields": [
             {
               "definition_file_path": "63_embedding_instantiated_generic_map/src/main.go",
@@ -39,11 +43,13 @@
               "declaring_type_name": "Response",
               "name": "Cache",
               "type_string": "main.Cache[keys.SessionKey, int]",
+              "canonical_type_string": "testcase_63_embedding_instantiated_generic_map.Cache[testcase_63_embedding_instantiated_generic_map/keys.SessionKey, int]",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "generic_arg",
                   "type_string": "keys.SessionKey",
+                  "canonical_type_string": "testcase_63_embedding_instantiated_generic_map/keys.SessionKey",
                   "role": "generic_arg_0",
                   "underlying_type_string": "struct{ID string}",
                   "pkg_path": "testcase_63_embedding_instantiated_generic_map/keys",
@@ -54,6 +60,7 @@
                 {
                   "type": "generic_arg",
                   "type_string": "int",
+                  "canonical_type_string": "int",
                   "role": "generic_arg_1",
                   "underlying_type_string": "int",
                   "pkg_path": "",
@@ -65,6 +72,7 @@
                 {
                   "type": "key",
                   "type_string": "keys.SessionKey",
+                  "canonical_type_string": "testcase_63_embedding_instantiated_generic_map/keys.SessionKey",
                   "role": "key",
                   "underlying_type_string": "struct{ID string}",
                   "pkg_path": "testcase_63_embedding_instantiated_generic_map/keys",
@@ -75,6 +83,7 @@
                 {
                   "type": "value",
                   "type_string": "int",
+                  "canonical_type_string": "int",
                   "role": "value",
                   "underlying_type_string": "int",
                   "pkg_path": "",
@@ -115,6 +124,8 @@
           "defined_in_file_path": "63_embedding_instantiated_generic_map/src/keys/key.go",
           "type_string": "keys.SessionKey",
           "underlying_type_string": "struct{ID string}",
+          "canonical_type_string": "testcase_63_embedding_instantiated_generic_map/keys.SessionKey",
+          "canonical_underlying_type_string": "struct{ID string}",
           "fields": [
             {
               "definition_file_path": "63_embedding_instantiated_generic_map/src/keys/key.go",
@@ -124,6 +135,7 @@
               "declaring_type_name": "SessionKey",
               "name": "ID",
               "type_string": "string",
+              "canonical_type_string": "string",
               "raw_tag": "",
               "definition_line": 21,
               "definition_column": 25,

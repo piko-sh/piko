@@ -89,9 +89,9 @@ func TestLoggerConfigFromEnvironment(t *testing.T) {
 
 			log := logger_domain.GetLogger("test")
 
-			log.Debug("debug message")
-			log.Info("info message")
-			log.Warn("warn message")
+			log.Debug(ctx, "debug message")
+			log.Info(ctx, "info message")
+			log.Warn(ctx, "warn message")
 
 			if shutdown != nil {
 				_ = shutdown(ctx)

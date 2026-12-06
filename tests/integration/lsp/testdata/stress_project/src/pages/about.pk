@@ -12,18 +12,19 @@ package main
 import (
 	"piko.sh/piko"
 	_ "testcase_lsp_stress/partials/nav.pk"
+	"testcase_lsp_stress/sitetypes"
 )
 
 type AboutResponse struct {
-	Config      SiteConfig
+	Config      sitetypes.SiteConfig
 	Description string
 }
 
 func Render(_ *piko.RequestData, _ piko.NoProps) (AboutResponse, piko.Metadata, error) {
 	return AboutResponse{
-		Config: SiteConfig{
+		Config: sitetypes.SiteConfig{
 			Title: "About",
-			Nav:   []NavItem{{Label: "About", URL: "/about", Active: true}},
+			Nav:   []sitetypes.NavItem{{Label: "About", URL: "/about", Active: true}},
 		},
 		Description: "We build great things.",
 	}, piko.Metadata{}, nil

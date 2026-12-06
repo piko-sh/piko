@@ -157,7 +157,7 @@ func (ob *OutlineBuilder) writeChildren(
 	}
 	if depth >= maxOutlineDepth {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Outline nesting exceeds maximum depth; dropping deeper children",
+		l.Warn(ctx, "Outline nesting exceeds maximum depth; dropping deeper children",
 			logger_domain.Int("max_depth", maxOutlineDepth))
 		return 0, 0, 0
 	}

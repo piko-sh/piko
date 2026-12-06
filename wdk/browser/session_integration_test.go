@@ -26,6 +26,7 @@ import (
 	"errors"
 	"image"
 	"net/http/httptest"
+	"os"
 	"testing"
 	"time"
 
@@ -43,12 +44,20 @@ func openFixtureSession(t *testing.T) (*Session, *httptest.Server, context.Conte
 	ctx, cancel := context.WithTimeoutCause(t.Context(), 30*time.Second, errors.New("session test budget exceeded"))
 	t.Cleanup(cancel)
 	options := DefaultBrowserOptions()
-	options.SocketDir = t.TempDir()
+	options.SocketDir = shortSocketDir(t)
 	session, err := OpenSession(ctx, options)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = session.Close() })
 	session.serverURL = server.URL
 	return session, server, ctx
+}
+
+func shortSocketDir(t *testing.T) string {
+	t.Helper()
+	directory, err := os.MkdirTemp("", "wdk-sock-")
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = os.RemoveAll(directory) })
+	return directory
 }
 
 func TestSessionPageOperations(t *testing.T) {

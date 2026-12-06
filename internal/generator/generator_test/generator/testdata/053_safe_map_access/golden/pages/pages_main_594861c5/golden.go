@@ -94,76 +94,74 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 			tempVar5 := arena.GetNode()
 			tempVar5.NodeType = pikoruntime.NodeElement
 			tempVar5.TagName = "li"
-			_, tempVar6Slice := arena.GetAttrSlice(1)
-			tempVar5.Attributes = tempVar6Slice
-			_, tempVar7Slice := arena.GetAttrWriterSlice(1)
-			tempVar5.AttributeWriters = tempVar7Slice
-			_, tempVar8Slice := arena.GetChildSlice(1)
-			tempVar5.Children = tempVar8Slice
-			tempVar5.Attributes = append(tempVar5.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-			tempVar9 := arena.GetDirectWriter()
-			tempVar9.SetName("p-key")
-			tempVar9.AppendString("r.0:1:0.")
-			tempVar9.AppendFNVString(key)
-			tempVar5.AttributeWriters = append(tempVar5.AttributeWriters, tempVar9)
+			tempVar5.Attributes = staticAttrs_3
+			_, tempVar6Slice := arena.GetAttrWriterSlice(1)
+			tempVar5.AttributeWriters = tempVar6Slice
+			_, tempVar7Slice := arena.GetChildSlice(1)
+			tempVar5.Children = tempVar7Slice
+			tempVar8 := arena.GetDirectWriter()
+			tempVar8.SetName("p-key")
+			tempVar8.AppendString("r.0:1:0.")
+			tempVar8.AppendFNVString(key)
+			tempVar5.AttributeWriters = append(tempVar5.AttributeWriters, tempVar8)
 			// line pages/main.pk:25
-			tempVar10 := arena.GetNode()
-			tempVar10.NodeType = pikoruntime.NodeText
-			tempVar11 := arena.GetDirectWriter()
-			tempVar11.AppendEscapeString(key)
-			tempVar11.AppendString(": ")
-			tempVar11.AppendEscapeString(address.Name)
-			tempVar10.TextContentWriter = tempVar11
-			tempVar5.Children = append(tempVar5.Children, tempVar10)
+			tempVar9 := arena.GetNode()
+			tempVar9.NodeType = pikoruntime.NodeText
+			tempVar10 := arena.GetDirectWriter()
+			tempVar10.AppendEscapeString(key)
+			tempVar10.AppendString(": ")
+			tempVar10.AppendEscapeString(address.Name)
+			tempVar9.TextContentWriter = tempVar10
+			tempVar5.Children = append(tempVar5.Children, tempVar9)
 			tempVar3.Children = append(tempVar3.Children, tempVar5)
 		}
 	}
 	tempVar1.Children = append(tempVar1.Children, tempVar3)
 	tempVar1.Children = append(tempVar1.Children, staticNode_2)
 	// line pages/main.pk:29
-	tempVar12 := arena.GetNode()
-	tempVar12.NodeType = pikoruntime.NodeElement
-	tempVar12.TagName = "p"
-	tempVar12.Attributes = staticAttrs_3
-	_, tempVar13Slice := arena.GetChildSlice(1)
-	tempVar12.Children = tempVar13Slice
+	tempVar11 := arena.GetNode()
+	tempVar11.NodeType = pikoruntime.NodeElement
+	tempVar11.TagName = "p"
+	tempVar11.Attributes = staticAttrs_4
+	_, tempVar12Slice := arena.GetChildSlice(1)
+	tempVar11.Children = tempVar12Slice
 	// line pages/main.pk:29
-	tempVar14 := arena.GetNode()
-	tempVar14.NodeType = pikoruntime.NodeText
-	tempVar15 := arena.GetDirectWriter()
-	tempVar15.AppendString("Home Address: ")
-	tempVar15.AppendEscapeString(func() dto.Address {
+	tempVar13 := arena.GetNode()
+	tempVar13.NodeType = pikoruntime.NodeText
+	tempVar14 := arena.GetDirectWriter()
+	tempVar14.AppendString("Home Address: ")
+	tempVar14.AppendEscapeString(func() dto.Address {
 		if pageData.User.Addresses == nil {
 			diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Warning, "Cannot index a nil slice/map in expression 'state.User.Addresses[\"home\"]'", "R004", "", "state.User.Addresses[\"home\"]", 1, 1)
 			return dto.Address{}
 		}
 		return pageData.User.Addresses["home"]
 	}().Name)
-	tempVar14.TextContentWriter = tempVar15
-	tempVar12.Children = append(tempVar12.Children, tempVar14)
-	tempVar1.Children = append(tempVar1.Children, tempVar12)
+	tempVar13.TextContentWriter = tempVar14
+	tempVar11.Children = append(tempVar11.Children, tempVar13)
+	tempVar1.Children = append(tempVar1.Children, tempVar11)
 	// line pages/main.pk:31
-	tempVar16 := arena.GetNode()
-	tempVar16.NodeType = pikoruntime.NodeElement
-	tempVar16.TagName = "p"
-	tempVar16.Attributes = staticAttrs_4
-	_, tempVar17Slice := arena.GetChildSlice(1)
-	tempVar16.Children = tempVar17Slice
+	tempVar15 := arena.GetNode()
+	tempVar15.NodeType = pikoruntime.NodeElement
+	tempVar15.TagName = "p"
+	tempVar15.Attributes = staticAttrs_5
+	_, tempVar16Slice := arena.GetChildSlice(1)
+	tempVar15.Children = tempVar16Slice
 	// line pages/main.pk:31
-	tempVar18 := arena.GetNode()
-	tempVar18.NodeType = pikoruntime.NodeText
-	tempVar19 := arena.GetDirectWriter()
-	tempVar19.AppendString("Nonexistent Address: ")
-	tempVar19.AppendEscapeString(func() dto.Address {
+	tempVar17 := arena.GetNode()
+	tempVar17.NodeType = pikoruntime.NodeText
+	tempVar18 := arena.GetDirectWriter()
+	tempVar18.AppendString("Nonexistent Address: ")
+	tempVar18.AppendEscapeString(func() dto.Address {
 		if pageData.User.Addresses == nil {
 			diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Warning, "Cannot index a nil slice/map in expression 'state.User.Addresses[\"nonexistent\"]'", "R004", "", "state.User.Addresses[\"nonexistent\"]", 1, 1)
 			return dto.Address{}
 		}
 		return pageData.User.Addresses["nonexistent"]
 	}().Name)
-	tempVar18.TextContentWriter = tempVar19
-	tempVar16.Children = append(tempVar16.Children, tempVar18)
-	tempVar1.Children = append(tempVar1.Children, tempVar16)
+	tempVar17.TextContentWriter = tempVar18
+	tempVar15.Children = append(tempVar15.Children, tempVar17)
+	tempVar1.Children = append(tempVar1.Children, tempVar15)
 	rootAST.RootNodes = append(rootAST.RootNodes, tempVar1)
 	_ = pageData
 	_ = pageMeta
@@ -173,43 +171,27 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 }
 
 var (
-	staticAttrs_1        []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 22
-	staticAttrs_2        []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 24
-	staticAttrs_3        []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 29
-	staticAttrs_4        []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 31
-	staticNode_1         *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 23
-	staticNode_1_child_0 *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 23
-	staticNode_2         *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 28
-	staticNode_2_child_0 *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 28
+	staticAttrs_1 []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 22
+	staticAttrs_2 []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 24
+	staticAttrs_3 []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 25
+	staticAttrs_4 []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 29
+	staticAttrs_5 []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 31
+	staticNode_1  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 23
+	staticNode_2  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 28
 )
 
 func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
-	staticNode_1.TagName = "h1"
-	staticNode_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0"})
-	staticNode_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_0.TextContent = "Users (from p-for loop over map):"
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_0)
+	staticNode_1.PrerenderedHTML = []byte("<h1 partial=\"pages_main_594861c5\" p-key=\"r.0:0\">Users (from p-for loop over map):</h1>")
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"}}
+	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}}
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
-	staticNode_2.TagName = "h1"
-	staticNode_2.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2"})
-	staticNode_2.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_2_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_2_child_0.NodeType = pikoruntime.NodeText
-	staticNode_2_child_0.TextContent = "Direct Access:"
-	staticNode_2.Children = append(staticNode_2.Children, staticNode_2_child_0)
-	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:3"}, pikoruntime.HTMLAttribute{Name: "id", Value: "safe"}}
-	staticAttrs_4 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:4"}, pikoruntime.HTMLAttribute{Name: "id", Value: "unsafe"}}
+	staticNode_2.PrerenderedHTML = []byte("<h1 partial=\"pages_main_594861c5\" p-key=\"r.0:2\">Direct Access:</h1>")
+	staticAttrs_4 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:3"}, pikoruntime.HTMLAttribute{Name: "id", Value: "safe"}}
+	staticAttrs_5 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:4"}, pikoruntime.HTMLAttribute{Name: "id", Value: "unsafe"}}
 }
 func init() {
 	pikoruntime.RegisterASTFunc("testcase_053_safe_map_access/dist/pages/pages_main_594861c5", BuildAST)

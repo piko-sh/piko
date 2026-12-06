@@ -152,9 +152,9 @@ func findNodeByTagFromRoots(t *testing.T, roots []*TemplateNode, tagName string)
 
 func getDynamicAttribute(t *testing.T, node *TemplateNode, name string) *DynamicAttribute {
 	t.Helper()
-	for i := range node.DynamicAttributes {
-		if node.DynamicAttributes[i].Name == name {
-			return &node.DynamicAttributes[i]
+	for i := range node.DynamicAttributes() {
+		if node.DynamicAttributes()[i].Name == name {
+			return &node.DynamicAttributes()[i]
 		}
 	}
 	require.Fail(t, fmt.Sprintf("Failed to find dynamic attribute with name ':%s' on node <%s>", name, node.TagName))

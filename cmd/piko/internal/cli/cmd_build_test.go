@@ -51,8 +51,8 @@ func TestRunGenerate_NotAProject(t *testing.T) {
 func TestRunGenerate_RunsGeneratorWithMode(t *testing.T) {
 	cases := []struct {
 		name      string
-		arguments []string
 		wantMode  string
+		arguments []string
 	}{
 		{name: "default mode", arguments: nil, wantMode: "all"},
 		{name: "explicit mode", arguments: []string{"manifest"}, wantMode: "manifest"},

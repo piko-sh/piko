@@ -18,24 +18,23 @@
 
 package inspector_domain
 
-// This file contains the core business logic for encoding Go source code type information
-// into the DTO format used by the querier.
-
 import (
 	"context"
-	"fmt"
 	"go/token"
 	"go/types"
-	"runtime"
 	"sync"
 
-	"golang.org/x/sync/errgroup"
 	"golang.org/x/tools/go/packages"
 	"piko.sh/goastutil"
 	"piko.sh/piko/internal/inspector/inspector_dto"
+	"piko.sh/piko/internal/workbudget"
 )
 
 const (
+	// registrationPackageDirectory is the module directory of the generated registration
+	// package.
+	registrationPackageDirectory = "dist"
+
 	// initialMethodSetCacheSize is the starting capacity for the method set cache in each
 	// encoder.
 	initialMethodSetCacheSize = 256
@@ -43,6 +42,14 @@ const (
 	// initialPrimitiveGuardSize is the starting capacity for the primitive recursion guard
 	// map in each encoder.
 	initialPrimitiveGuardSize = 16
+
+	// encodeBatchesPerSlot is roughly how many encoding batches each budget slot gets, so a
+	// slot is released several times per encode.
+	encodeBatchesPerSlot = 4
+
+	// maxEncodeBatchSize caps the packages in one encoding batch, bounding how long one task
+	// holds a slot.
+	maxEncodeBatchSize = 64
 )
 
 // processedPackageResult is a small struct to pass results from worker goroutines back to
@@ -74,6 +81,7 @@ var (
 				primitiveGuard: make(map[types.Type]bool, initialPrimitiveGuardSize),
 				allPackages:    nil,
 				arena:          nil,
+				sources:        declarationSources{},
 			}
 		},
 	}
@@ -88,68 +96,50 @@ var (
 )
 
 // encodingPipeline manages the state and execution of concurrent package processing. It
-// encapsulates the complexity of the worker pool, allowing the main extractAndEncode
+// encapsulates the batching and the budgeted tasks, allowing the main extractAndEncode
 // function to remain a simple, high-level orchestrator.
 type encodingPipeline struct {
-	// ctx controls cancellation for worker goroutines.
-	ctx context.Context
+	// budget supplies the encoding tasks' slots, or nil to keep a GOMAXPROCS limit.
+	budget *workbudget.Budget
 
-	// g coordinates worker goroutines and collects their errors.
-	g *errgroup.Group
-
-	// allPackages holds all parsed packages keyed by path for worker processing.
+	// allPackages holds all parsed packages keyed by path for cross-package lookups.
 	allPackages map[string]*packages.Package
 
 	// results is the channel that receives processed package data from workers.
 	results chan processedPackageResult
+
+	// targets lists the packages to encode, each at most once.
+	targets []*packages.Package
 }
 
-// run starts workers simultaneously, feeds them jobs, and waits for completion.
+// run encodes packages in bounded batches and waits for all batches to finish.
 //
-// Returns error when any worker fails or the context is cancelled.
-//
-// Concurrent goroutines are spawned for NumCPU workers plus a feeder, coordinated by an
-// errgroup.
-func (p *encodingPipeline) run() error {
-	jobs := make(chan *packages.Package, len(p.allPackages))
-
-	numWorkers := max(1, min(runtime.NumCPU(), len(p.allPackages)))
-
-	for range numWorkers {
-		p.g.Go(func() error {
-			return p.worker(jobs)
+// Returns error when any task fails or the context ends.
+func (p *encodingPipeline) run(ctx context.Context) error {
+	group, groupCtx := p.budget.NewGroup(ctx)
+	for _, batch := range p.batches() {
+		group.Go(groupCtx, func(taskCtx context.Context) error {
+			return p.encodeBatch(taskCtx, batch)
 		})
 	}
-
-	p.g.Go(func() error {
-		defer close(jobs)
-		return p.feedJobs(jobs)
-	})
-
-	go func() {
-		_ = p.g.Wait()
-		close(p.results)
-	}()
-
-	return p.g.Wait()
+	err := group.Wait()
+	close(p.results)
+	return err
 }
 
-// worker processes packages from a jobs channel and sends results to the results channel.
+// encodeBatch encodes one batch of packages with a single encoder.
 //
-// Takes jobs (<-chan *packages.Package) which provides packages to process.
+// Takes batch ([]*packages.Package) which holds the packages to encode.
 //
-// Returns error when the context is cancelled.
-func (p *encodingPipeline) worker(jobs <-chan *packages.Package) error {
-	s := getEncoder(p.allPackages)
+// Returns error when the context ends before the batch is done.
+func (p *encodingPipeline) encodeBatch(ctx context.Context, batch []*packages.Package) error {
+	s := getEncoder(p.allPackages, len(batch))
 	defer putEncoder(s)
 
-	for pkg := range jobs {
-		select {
-		case <-p.ctx.Done():
-			return p.ctx.Err()
-		default:
+	for _, pkg := range batch {
+		if ctx.Err() != nil {
+			return context.Cause(ctx)
 		}
-
 		processedPackage := s.processSinglePackage(pkg)
 		if processedPackage != nil {
 			p.results <- processedPackageResult{Package: processedPackage}
@@ -158,37 +148,41 @@ func (p *encodingPipeline) worker(jobs <-chan *packages.Package) error {
 	return nil
 }
 
-// feedJobs populates the jobs channel with all packages to be processed.
+// batches splits the packages into encoding batches, about encodeBatchesPerSlot per
+// budget slot and at most maxEncodeBatchSize packages each.
 //
-// Takes jobs (chan<- *packages.Package) which receives packages for processing.
-//
-// Returns error when the context is cancelled before all jobs are sent.
-func (p *encodingPipeline) feedJobs(jobs chan<- *packages.Package) error {
-	for _, pkg := range p.allPackages {
-		select {
-		case jobs <- pkg:
-		case <-p.ctx.Done():
-			return p.ctx.Err()
+// Returns [][]*packages.Package which holds every package exactly once.
+func (p *encodingPipeline) batches() [][]*packages.Package {
+	slots := p.budget.Capacity()
+	if slots == 0 {
+		slots = workbudget.DefaultCapacity()
+	}
+	size := min(maxEncodeBatchSize, max(1, len(p.targets)/(slots*encodeBatchesPerSlot)))
+
+	batches := make([][]*packages.Package, 0, len(p.targets)/size+1)
+	current := make([]*packages.Package, 0, size)
+	for _, pkg := range p.targets {
+		current = append(current, pkg)
+		if len(current) == size {
+			batches = append(batches, current)
+			current = make([]*packages.Package, 0, size)
 		}
 	}
-	return nil
+	if len(current) > 0 {
+		batches = append(batches, current)
+	}
+	return batches
 }
 
-// collectResults drains the results channel and gathers them into the final TypeData DTO.
+// collectPackages drains the results channel into a map keyed by package path.
 //
-// Returns *inspector_dto.TypeData which contains all packages and file mappings.
-func (p *encodingPipeline) collectResults() *inspector_dto.TypeData {
-	typeData := &inspector_dto.TypeData{
-		Packages:      make(map[string]*inspector_dto.Package, len(p.allPackages)),
-		FileToPackage: make(map[string]string),
-	}
+// Returns map[string]*inspector_dto.Package which holds every encoded package.
+func (p *encodingPipeline) collectPackages() map[string]*inspector_dto.Package {
+	encoded := make(map[string]*inspector_dto.Package, len(p.targets))
 	for result := range p.results {
-		typeData.Packages[result.Package.Path] = result.Package
-		for filePath := range result.Package.FileImports {
-			typeData.FileToPackage[filePath] = result.Package.Path
-		}
+		encoded[result.Package.Path] = result.Package
 	}
-	return typeData
+	return encoded
 }
 
 // ExtractAndEncodeForTest provides an exported wrapper for white-box testing of the
@@ -201,17 +195,18 @@ func (p *encodingPipeline) collectResults() *inspector_dto.TypeData {
 //
 // Returns *inspector_dto.TypeData which holds the extracted type information.
 // Returns error when extraction or encoding fails.
-func ExtractAndEncodeForTest(loadedPackages []*packages.Package, moduleName string) (*inspector_dto.TypeData, error) {
-	return extractAndEncode(loadedPackages, moduleName)
+func ExtractAndEncodeForTest(ctx context.Context, loadedPackages []*packages.Package, moduleName string) (*inspector_dto.TypeData, error) {
+	return extractAndEncode(ctx, nil, loadedPackages, moduleName)
 }
 
 // getEncoder retrieves an encoder from the pool and sets it up for use.
 //
 // Takes allPackages (map[string]*packages.Package) which provides the parsed packages for
 // cross-reference lookups.
+// Takes batchPackages (int) which sizes the arena for the batch it encodes.
 //
 // Returns *encoder which is ready for use with the given packages.
-func getEncoder(allPackages map[string]*packages.Package) *encoder {
+func getEncoder(allPackages map[string]*packages.Package, batchPackages int) *encoder {
 	s, ok := encoderPool.Get().(*encoder)
 	if !ok {
 		s = &encoder{
@@ -219,10 +214,11 @@ func getEncoder(allPackages map[string]*packages.Package) *encoder {
 			primitiveGuard: make(map[types.Type]bool, initialPrimitiveGuardSize),
 			allPackages:    nil,
 			arena:          nil,
+			sources:        declarationSources{},
 		}
 	}
 	s.allPackages = allPackages
-	s.arena = newEncoderArena()
+	s.arena = newEncoderArena(batchPackages)
 	return s
 }
 
@@ -232,6 +228,7 @@ func getEncoder(allPackages map[string]*packages.Package) *encoder {
 func putEncoder(s *encoder) {
 	s.allPackages = nil
 	s.arena = nil
+	s.sources.release()
 	clear(s.methodSetCache)
 	clear(s.primitiveGuard)
 	encoderPool.Put(s)
@@ -240,6 +237,8 @@ func putEncoder(s *encoder) {
 // extractAndEncode converts live package data into an encodable DTO format. It
 // orchestrates a concurrent encoding pipeline.
 //
+// Takes budget (*workbudget.Budget) which supplies the encoding tasks' slots, or nil to
+// keep a GOMAXPROCS limit.
 // Takes loadedPackages ([]*packages.Package) which provides the loaded Go packages to
 // process.
 // Takes moduleName (string) which is the user's module path for filtering internal
@@ -247,8 +246,13 @@ func putEncoder(s *encoder) {
 //
 // Returns *inspector_dto.TypeData which contains the encoded type information for all
 // discovered packages.
-// Returns error when the encoding pipeline fails to run.
-func extractAndEncode(loadedPackages []*packages.Package, moduleName string) (*inspector_dto.TypeData, error) {
+// Returns error when completing a partial package or the encoding pipeline fails.
+func extractAndEncode(
+	ctx context.Context,
+	budget *workbudget.Budget,
+	loadedPackages []*packages.Package,
+	moduleName string,
+) (*inspector_dto.TypeData, error) {
 	allPackages := discoverAllPackages(loadedPackages, moduleName)
 	if len(allPackages) == 0 {
 		return &inspector_dto.TypeData{
@@ -257,30 +261,83 @@ func extractAndEncode(loadedPackages []*packages.Package, moduleName string) (*i
 		}, nil
 	}
 
-	pipeline := newEncodingPipeline(allPackages)
-
-	if err := pipeline.run(); err != nil {
-		return nil, fmt.Errorf("running encoding pipeline: %w", err)
+	targets := make([]*packages.Package, 0, len(allPackages))
+	for _, pkg := range allPackages {
+		targets = append(targets, pkg)
 	}
+	encoded, err := encodeCompleting(ctx, budget, allPackages, targets)
+	if err != nil {
+		return nil, err
+	}
+	return typeDataFromPackages(encoded), nil
+}
 
-	return pipeline.collectResults(), nil
+// encodePackages encodes a subset of the discovered packages, resolving cross-package
+// lookups against every discovered package exactly as a whole-closure encode does. A
+// partial package is completed from its export data first.
+//
+// Takes budget (*workbudget.Budget) which supplies the encoding tasks' slots, or nil to
+// keep a GOMAXPROCS limit.
+// Takes allPackages (map[string]*packages.Package) which holds every discovered package.
+// Takes targets ([]*packages.Package) which lists the packages to encode.
+//
+// Returns map[string]*inspector_dto.Package which maps each encoded package's path to its
+// encoding.
+// Returns error when the encoding pipeline fails to run.
+func encodePackages(
+	ctx context.Context,
+	budget *workbudget.Budget,
+	allPackages map[string]*packages.Package,
+	targets []*packages.Package,
+) (map[string]*inspector_dto.Package, error) {
+	return encodeCompleting(ctx, budget, allPackages, targets)
+}
+
+// typeDataFromPackages wraps encoded packages in a TypeData and maps every file with
+// imports to its package.
+//
+// Takes encoded (map[string]*inspector_dto.Package) which holds the packages.
+//
+// Returns *inspector_dto.TypeData which holds the packages and their file mapping.
+func typeDataFromPackages(encoded map[string]*inspector_dto.Package) *inspector_dto.TypeData {
+	typeData := &inspector_dto.TypeData{
+		Packages:      encoded,
+		FileToPackage: make(map[string]string),
+	}
+	for _, pkg := range encoded {
+		for filePath := range pkg.FileImports {
+			typeData.FileToPackage[filePath] = pkg.Path
+		}
+	}
+	return typeData
 }
 
 // newEncodingPipeline creates and initialises a new encoding pipeline.
 //
-// Takes allPackages (map[string]*packages.Package) which provides the packages to
-// process.
+// Takes budget (*workbudget.Budget) which supplies the encoding tasks' slots.
+// Takes allPackages (map[string]*packages.Package) which provides the packages for
+// cross-package lookups.
+// Takes targets ([]*packages.Package) which lists the packages to encode.
 //
 // Returns *encodingPipeline which is the initialised pipeline ready for use.
-func newEncodingPipeline(allPackages map[string]*packages.Package) *encodingPipeline {
-	g, ctx := errgroup.WithContext(context.Background())
-
+func newEncodingPipeline(budget *workbudget.Budget, allPackages map[string]*packages.Package, targets []*packages.Package) *encodingPipeline {
 	return &encodingPipeline{
-		ctx:         ctx,
-		g:           g,
+		budget:      budget,
 		allPackages: allPackages,
-		results:     make(chan processedPackageResult, len(allPackages)),
+		targets:     targets,
+		results:     make(chan processedPackageResult, len(targets)),
 	}
+}
+
+// isRegistrationPackage identifies the generated dist registration package, whose imports
+// are traversed without encoding the package itself.
+//
+// Takes packagePath (string) which is the package's import path.
+// Takes moduleName (string) which is the user module path.
+//
+// Returns bool which is true for the registration package.
+func isRegistrationPackage(packagePath, moduleName string) bool {
+	return moduleName != "" && packagePath == moduleName+"/"+registrationPackageDirectory
 }
 
 // discoverAllPackages finds all unique packages by searching the dependency graph
@@ -313,7 +370,9 @@ func discoverAllPackages(initialPackages []*packages.Package, moduleName string)
 			continue
 		}
 
-		allPackages[pkg.PkgPath] = pkg
+		if !isRegistrationPackage(pkg.PkgPath, moduleName) {
+			allPackages[pkg.PkgPath] = pkg
+		}
 
 		for _, importedPackage := range pkg.Imports {
 			if _, ok := seen[importedPackage.PkgPath]; !ok {

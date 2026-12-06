@@ -24,6 +24,7 @@ import (
 	"context"
 	"hash/maphash"
 	"html"
+	"strings"
 	"sync"
 
 	"github.com/alecthomas/chroma/v2"
@@ -76,8 +77,8 @@ type Config struct {
 	// style). Defaults to "dracula" if empty.
 	Style string
 
-	// WithClasses outputs CSS class names instead of inline styles. When true (the default),
-	// you must include appropriate CSS in your page.
+	// WithClasses outputs CSS class names instead of inline styles. When it is true, the
+	// page must include matching CSS.
 	WithClasses bool
 
 	// WithLineNumbers enables line numbers in the output. Defaults to false.
@@ -98,15 +99,15 @@ type Config struct {
 //
 // Returns *Highlighter which is set up and ready to use.
 func NewChromaHighlighter(config Config) *Highlighter {
-	_, l := logger.From(context.Background(), log)
+	ctx, l := logger.From(context.Background(), log)
 	config.Style = cmp.Or(config.Style, "dracula")
 	config.TabWidth = cmp.Or(config.TabWidth, defaultTabWidth)
 
-	style := styles.Get(config.Style)
-	if style == nil {
-		style = styles.Fallback
-		l.Warn("Unknown Chroma style, using fallback",
-			logger.String("requested_style", config.Style))
+	style, known := lookupStyle(config.Style)
+	if !known {
+		l.Warn(ctx, "Unknown Chroma style, using fallback",
+			logger.String("requested_style", config.Style),
+			logger.String("fallback_style", style.Name))
 	}
 
 	opts := []chromahtml.Option{
@@ -118,7 +119,7 @@ func NewChromaHighlighter(config Config) *Highlighter {
 
 	formatter := chromahtml.New(opts...)
 
-	l.Internal("Created Chroma highlighter",
+	l.Internal(ctx, "Created Chroma highlighter",
 		logger.String("style", config.Style),
 		logger.Bool("with_classes", config.WithClasses),
 		logger.Bool("line_numbers", config.WithLineNumbers))
@@ -157,8 +158,8 @@ func (h *Highlighter) Highlight(code, language string) string {
 
 	iterator, err := lexer.Tokenise(nil, code)
 	if err != nil {
-		_, l := logger.From(context.Background(), log)
-		l.Trace("Tokenisation failed, falling back to plain",
+		ctx, l := logger.From(context.Background(), log)
+		l.Trace(ctx, "Tokenisation failed, falling back to plain",
 			logger.String("language", language),
 			logger.Error(err))
 		return plainCodeBlock(code, language)
@@ -172,8 +173,8 @@ func (h *Highlighter) Highlight(code, language string) string {
 	defer h.bufPool.Put(buf)
 
 	if err := h.formatter.Format(buf, h.style, iterator); err != nil {
-		_, l := logger.From(context.Background(), log)
-		l.Trace("Formatting failed, falling back to plain",
+		ctx, l := logger.From(context.Background(), log)
+		l.Trace(ctx, "Formatting failed, falling back to plain",
 			logger.String("language", language),
 			logger.Error(err))
 		return plainCodeBlock(code, language)
@@ -255,4 +256,18 @@ func plainCodeBlock(code, language string) string {
 	_, _ = buffer.WriteString(html.EscapeString(code))
 	_, _ = buffer.WriteString(`</code></pre>`)
 	return buffer.String()
+}
+
+// lookupStyle finds a registered Chroma style by name.
+//
+// Takes name (string) which identifies the style, ignoring case.
+//
+// Returns *chroma.Style which is the named style, or styles.Fallback for an unknown
+// name.
+// Returns bool which reports whether the name is registered.
+func lookupStyle(name string) (*chroma.Style, bool) {
+	if style, ok := styles.Registry[strings.ToLower(name)]; ok {
+		return style, true
+	}
+	return styles.Fallback, false
 }

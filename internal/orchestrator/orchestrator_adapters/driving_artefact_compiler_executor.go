@@ -156,7 +156,7 @@ func (e *compilerExecutor) Execute(ctx context.Context, payload map[string]any) 
 
 	p, err := e.parsePayload(ctx, payload)
 	if err != nil {
-		l.ReportError(span, err, "Invalid payload for compilerExecutor")
+		l.ReportError(ctx, span, err, "Invalid payload for compilerExecutor")
 		ExecutorCompilationErrorCount.Add(ctx, 1)
 		return nil, fmt.Errorf("invalid payload for compilerExecutor: %w", err)
 	}
@@ -198,14 +198,14 @@ func (e *compilerExecutor) runCompilation(ctx context.Context, span trace.Span, 
 
 	artefact, sourceVariant, desiredProfile, err := e.fetchTaskMetadata(ctx, p)
 	if err != nil {
-		l.ReportError(span, err, "Failed to get task metadata")
+		l.ReportError(ctx, span, err, "Failed to get task metadata")
 		ExecutorCompilationErrorCount.Add(ctx, 1)
 		return nil, fmt.Errorf("fetching task metadata for artefact %q: %w", p.ArtefactID, err)
 	}
 
 	sourceStream, err := e.fetchSourceStream(ctx, sourceVariant)
 	if err != nil {
-		l.ReportError(span, err, "Failed to get source variant stream")
+		l.ReportError(ctx, span, err, "Failed to get source variant stream")
 		ExecutorCompilationErrorCount.Add(ctx, 1)
 		return nil, fmt.Errorf("failed to get source data for variant '%s': %w", sourceVariant.VariantID, err)
 	}
@@ -226,7 +226,7 @@ func (e *compilerExecutor) runCompilation(ctx context.Context, span trace.Span, 
 	}
 
 	if newVariant.SizeBytes <= 0 {
-		l.Trace("Skipping variant registration: capability produced empty output",
+		l.Trace(ctx, "Skipping variant registration: capability produced empty output",
 			logger_domain.String(payloadKeyArtefactID, artefact.ID),
 			logger_domain.String("variantID", newVariant.VariantID),
 		)
@@ -235,7 +235,7 @@ func (e *compilerExecutor) runCompilation(ctx context.Context, span trace.Span, 
 	}
 
 	if err = e.registerVariant(ctx, artefact.ID, &newVariant); err != nil {
-		l.ReportError(span, err, "Failed to add new variant to registry")
+		l.ReportError(ctx, span, err, "Failed to add new variant to registry")
 		return nil, fmt.Errorf("failed to add variant '%s': %w", newVariant.VariantID, err)
 	}
 
@@ -252,7 +252,7 @@ func (e *compilerExecutor) runCompilation(ctx context.Context, span trace.Span, 
 // Returns error which is the wrapped (and optionally fatal) error.
 func (*compilerExecutor) handleCapabilityError(ctx context.Context, span trace.Span, p *compilerPayload, err error) error {
 	ctx, l := logger_domain.From(ctx, log)
-	l.ReportError(span, err, "Capability execution failed")
+	l.ReportError(ctx, span, err, "Capability execution failed")
 	ExecutorCompilationErrorCount.Add(ctx, 1)
 	capErr := fmt.Errorf("capability '%s' failed: %w", p.CapabilityToRun, err)
 	return wrapFatalIfNeeded(err, capErr)
@@ -269,10 +269,10 @@ func (*compilerExecutor) parsePayload(
 	payload map[string]any,
 ) (*compilerPayload, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Trace("Parsing compiler payload")
+	l.Trace(ctx, "Parsing compiler payload")
 
 	var p *compilerPayload
-	err := l.RunInSpan(ctx, "ParseCompilerPayload", func(_ context.Context, _ logger_domain.Logger) error {
+	err := l.RunInSpan(ctx, "ParseCompilerPayload", func(_ context.Context) error {
 		var parseErr error
 		p, parseErr = parseCompilerPayload(payload)
 		return parseErr
@@ -294,13 +294,13 @@ func (e *compilerExecutor) fetchTaskMetadata(
 	p *compilerPayload,
 ) (*registry_dto.ArtefactMeta, *registry_dto.Variant, *registry_dto.DesiredProfile, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Trace("Fetching artefact metadata and source stream")
+	l.Trace(ctx, "Fetching artefact metadata and source stream")
 
 	var artefact *registry_dto.ArtefactMeta
 	var sourceVariant *registry_dto.Variant
 	var desiredProfile *registry_dto.DesiredProfile
 
-	err := l.RunInSpan(ctx, "GetTaskMetadata", func(ctx context.Context, _ logger_domain.Logger) error {
+	err := l.RunInSpan(ctx, "GetTaskMetadata", func(ctx context.Context) error {
 		var metaErr error
 		artefact, sourceVariant, desiredProfile, metaErr = e.getTaskMetadata(ctx, p)
 		return metaErr
@@ -322,7 +322,7 @@ func (e *compilerExecutor) fetchSourceStream(
 	ctx, l := logger_domain.From(ctx, log)
 	var sourceStream io.ReadCloser
 
-	err := l.RunInSpan(ctx, "GetVariantData", func(ctx context.Context, _ logger_domain.Logger) error {
+	err := l.RunInSpan(ctx, "GetVariantData", func(ctx context.Context) error {
 		var streamErr error
 		sourceStream, streamErr = e.registryService.GetVariantData(ctx, sourceVariant)
 		return streamErr
@@ -344,13 +344,13 @@ func (e *compilerExecutor) executeCapability(
 	sourceStream io.Reader,
 ) (io.Reader, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Trace("Executing capability in streaming mode",
+	l.Trace(ctx, "Executing capability in streaming mode",
 		logger_domain.Int("paramCount", len(p.CapabilityParams)))
 
 	var outputStream io.Reader
 	capabilityStartTime := time.Now()
 
-	err := l.RunInSpan(ctx, "ExecuteCapability", func(ctx context.Context, _ logger_domain.Logger) error {
+	err := l.RunInSpan(ctx, "ExecuteCapability", func(ctx context.Context) error {
 		var execErr error
 		outputStream, execErr = e.capabilityService.Execute(ctx, p.CapabilityToRun, sourceStream, p.CapabilityParams)
 		return execErr
@@ -386,7 +386,7 @@ func (e *compilerExecutor) storeAndCreateVariant(
 	storageBackendID, _ := desiredProfile.ResultingTags.GetByName("storageBackendId")
 	blobStore, err := e.getBlobStore(ctx, storageBackendID)
 	if err != nil {
-		l.ReportError(nil, err, "Failed to get blob store")
+		l.ReportError(ctx, nil, err, "Failed to get blob store")
 		return registry_dto.Variant{}, fmt.Errorf("getting blob store for backend %q: %w", storageBackendID, err)
 	}
 
@@ -469,10 +469,10 @@ func (e *compilerExecutor) getBlobStore(
 	storageBackendID string,
 ) (registry_domain.BlobStore, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Trace("Streaming capability output to temporary storage while hashing")
+	l.Trace(ctx, "Streaming capability output to temporary storage while hashing")
 
 	var blobStore registry_domain.BlobStore
-	err := l.RunInSpan(ctx, "GetBlobStore", func(_ context.Context, _ logger_domain.Logger) error {
+	err := l.RunInSpan(ctx, "GetBlobStore", func(_ context.Context) error {
 		var blobErr error
 		blobStore, blobErr = e.registryService.GetBlobStore(storageBackendID)
 		return blobErr
@@ -551,7 +551,7 @@ func (*compilerExecutor) streamToStorage(
 	hashingReader := io.TeeReader(outputStream, io.MultiWriter(sha256Hasher, sha384Hasher))
 	counter := &readCounter{Reader: hashingReader, Count: 0}
 
-	err = l.RunInSpan(ctx, "PutBlob", func(ctx context.Context, _ logger_domain.Logger) error {
+	err = l.RunInSpan(ctx, "PutBlob", func(ctx context.Context) error {
 		return blobStore.Put(ctx, tempStorageKey, counter)
 	})
 
@@ -559,7 +559,7 @@ func (*compilerExecutor) streamToStorage(
 		compilerSHA256Pool.Put(sha256Hasher)
 		compilerSHA384Pool.Put(sha384Hasher)
 		_ = blobStore.Delete(ctx, tempStorageKey)
-		l.ReportError(nil, err, "Failed to write temporary blob")
+		l.ReportError(ctx, nil, err, "Failed to write temporary blob")
 		return streamToStorageResult{}, fmt.Errorf("failed to write temporary blob: %w", err)
 	}
 
@@ -569,7 +569,7 @@ func (*compilerExecutor) streamToStorage(
 	compilerSHA384Pool.Put(sha384Hasher)
 
 	finalSize := counter.Count
-	l.Trace("Finalised stream processing",
+	l.Trace(ctx, "Finalised stream processing",
 		logger_domain.Int64("size", finalSize),
 		logger_domain.String("hash", fmt.Sprintf("%x", finalHash[:shortHashBytes])))
 
@@ -578,17 +578,17 @@ func (*compilerExecutor) streamToStorage(
 	basePath := strings.TrimSuffix(artefact.SourcePath, path.Ext(artefact.SourcePath))
 	finalStorageKey := path.Join("generated", fmt.Sprintf("%s_%s%s", basePath, shortHash, outputExtension))
 
-	l.Trace("Renaming temporary blob to final destination",
+	l.Trace(ctx, "Renaming temporary blob to final destination",
 		logger_domain.String("from", tempStorageKey),
 		logger_domain.String("to", finalStorageKey))
 
-	err = l.RunInSpan(ctx, "RenameBlob", func(ctx context.Context, _ logger_domain.Logger) error {
+	err = l.RunInSpan(ctx, "RenameBlob", func(ctx context.Context) error {
 		return blobStore.Rename(ctx, tempStorageKey, finalStorageKey)
 	})
 
 	if err != nil {
 		_ = blobStore.Delete(ctx, tempStorageKey)
-		l.ReportError(nil, err, "Failed to rename blob")
+		l.ReportError(ctx, nil, err, "Failed to rename blob")
 		return streamToStorageResult{}, fmt.Errorf("failed to rename blob: %w", err)
 	}
 
@@ -612,11 +612,11 @@ func (e *compilerExecutor) registerVariant(
 	newVariant *registry_dto.Variant,
 ) error {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Trace("Adding new variant to artefact",
+	l.Trace(ctx, "Adding new variant to artefact",
 		logger_domain.String("variantID", newVariant.VariantID),
 		logger_domain.Int64("sizeBytes", newVariant.SizeBytes))
 
-	return l.RunInSpan(ctx, "AddVariant", func(ctx context.Context, _ logger_domain.Logger) error {
+	return l.RunInSpan(ctx, "AddVariant", func(ctx context.Context) error {
 		_, addErr := e.registryService.AddVariant(ctx, artefactID, newVariant)
 		return addErr
 	})
@@ -645,32 +645,32 @@ func (e *compilerExecutor) getTaskMetadata(ctx context.Context, p *compilerPaylo
 	var artefact *registry_dto.ArtefactMeta
 	var err error
 
-	err = l.RunInSpan(ctx, "GetArtefact", func(ctx context.Context, _ logger_domain.Logger) error {
+	err = l.RunInSpan(ctx, "GetArtefact", func(ctx context.Context) error {
 		var getErr error
 		artefact, getErr = e.registryService.GetArtefact(ctx, p.ArtefactID)
 		return getErr
 	})
 
 	if err != nil {
-		l.ReportError(span, err, "Failed to get artefact")
+		l.ReportError(ctx, span, err, "Failed to get artefact")
 		return nil, nil, nil, fmt.Errorf("failed to get artefact '%s': %w", p.ArtefactID, err)
 	}
 
 	sourceVariant := findVariantByID(artefact.ActualVariants, p.SourceVariantID)
 	if sourceVariant == nil {
 		err = fmt.Errorf("source variant '%s' not found for artefact '%s'", p.SourceVariantID, p.ArtefactID)
-		l.ReportError(span, err, "Source variant not found")
+		l.ReportError(ctx, span, err, "Source variant not found")
 		return nil, nil, nil, err
 	}
 
 	desiredProfile, ok := artefact.GetProfile(p.DesiredProfileName)
 	if !ok {
 		err = fmt.Errorf("desired profile '%s' not found in artefact '%s'", p.DesiredProfileName, p.ArtefactID)
-		l.ReportError(span, err, "Desired profile not found")
+		l.ReportError(ctx, span, err, "Desired profile not found")
 		return nil, nil, nil, err
 	}
 
-	l.Trace("Metadata retrieved successfully")
+	l.Trace(ctx, "Metadata retrieved successfully")
 	return artefact, sourceVariant, &desiredProfile, nil
 }
 
@@ -732,7 +732,7 @@ func recordCompilationSuccess(
 	duration := time.Since(startTime)
 	ExecutorCompilationDuration.Record(ctx, float64(duration.Milliseconds()))
 
-	l.Trace("Compilation successful",
+	l.Trace(ctx, "Compilation successful",
 		logger_domain.Int64("durationMs", duration.Milliseconds()),
 		logger_domain.Int64("outputSizeBytes", newVariant.SizeBytes),
 		logger_domain.String("status", "SUCCESS"))

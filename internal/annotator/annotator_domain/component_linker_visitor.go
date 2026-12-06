@@ -18,22 +18,23 @@
 
 package annotator_domain
 
-// Implements the AST visitor pattern for the linking phase, walking the template tree
-// with stateful context management. Handles context switches between components, manages
-// scope transitions for partials and loops, and coordinates invocation processing.
-
 import (
 	"context"
 	"fmt"
+	"strings"
+
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/logger/logger_domain"
-	"strings"
 )
 
 // linkingSharedState tracks unique invocations and the order in which they were added
 // during the linking phase.
 type linkingSharedState struct {
+	// analysis shares prop schemas between the components of one run, or nil to collect them
+	// per invocation.
+	analysis *buildAnalysisContext
+
 	// uniqueInvocations maps canonical keys to their partial invocation data.
 	uniqueInvocations map[string]*annotator_dto.PartialInvocation
 
@@ -83,12 +84,14 @@ func (v *linkingVisitor) Enter(ctx context.Context, node *ast_domain.TemplateNod
 	}
 
 	_, l := logger_domain.From(ctx, log)
-	traceEnabled := l.Enabled(logger_domain.LevelTrace)
 	indent := ""
-	if traceEnabled {
+	if l.Enabled(ctx, logger_domain.LevelTrace) {
 		indent = strings.Repeat("  ", v.depth)
-		l.Trace("[Linker.Enter] Visiting node", logger_domain.Int(logKeyDepth, v.depth), logger_domain.String(logKeyTag, node.TagName), logger_domain.String("pkg", v.ctx.CurrentGoFullPackagePath))
-		logAnalysisContext(v.ctx, indent+"  - Incoming Context")
+		l.Trace(ctx, "[Linker.Enter] Visiting node",
+			logger_domain.Int(logKeyDepth, v.depth),
+			logger_domain.String(logKeyTag, node.TagName),
+			logger_domain.String("pkg", v.ctx.CurrentGoFullPackagePath))
+		logAnalysisContext(ctx, v.ctx, indent+"  - Incoming Context")
 	}
 
 	ctxForThisNode := v.handleSlottedContentContextSwitch(ctx, node)
@@ -105,13 +108,13 @@ func (v *linkingVisitor) Enter(ctx context.Context, node *ast_domain.TemplateNod
 
 	ctxForChildren = v.handleForDirective(ctx, node, ctxForThisNode, ctxForChildren, indent)
 
-	if node.DirIf != nil && node.DirIf.Expression != nil {
-		if guards := ExtractNilGuardsFromCondition(node.DirIf.Expression); len(guards) > 0 {
+	if node.GetDirective(ast_domain.DirectiveIf) != nil && node.GetDirective(ast_domain.DirectiveIf).Expression != nil {
+		if guards := ExtractNilGuardsFromCondition(node.GetDirective(ast_domain.DirectiveIf).Expression); len(guards) > 0 {
 			ctxForChildren = ctxForChildren.ForChildScopeWithNilGuards(guards)
 		}
 	}
 
-	l.Trace("[Linker.Exit] Descending to children", logger_domain.Int(logKeyDepth, v.depth), logger_domain.String("pkg", ctxForChildren.CurrentGoFullPackagePath))
+	l.Trace(ctx, "[Linker.Exit] Descending to children", logger_domain.Int(logKeyDepth, v.depth), logger_domain.String("pkg", ctxForChildren.CurrentGoFullPackagePath))
 	return v.newVisitorForChild(ctxForChildren, childInvocationKey), nil
 }
 
@@ -176,7 +179,7 @@ func (v *linkingVisitor) switchToInvokerContext(ctx context.Context, node *ast_d
 	}
 
 	_, l := logger_domain.From(ctx, log)
-	l.Trace("[Linker] PARTIAL INVOCATION - switching to invoker context",
+	l.Trace(ctx, "[Linker] PARTIAL INVOCATION - switching to invoker context",
 		logger_domain.String("from", currentComp.HashedName),
 		logger_domain.String("toInvoker", invokerHash))
 
@@ -225,7 +228,7 @@ func (v *linkingVisitor) switchToOriginContext(ctx context.Context, node *ast_do
 	}
 
 	_, l := logger_domain.From(ctx, log)
-	l.Trace("[Linker] SLOTTED CONTENT DETECTED - switching context",
+	l.Trace(ctx, "[Linker] SLOTTED CONTENT DETECTED - switching context",
 		logger_domain.String("from", currentComp.HashedName),
 		logger_domain.String("to", nodeOriginHash))
 
@@ -274,13 +277,13 @@ func (v *linkingVisitor) handlePartialInvocation(
 ) (*AnalysisContext, string, error) {
 	partialInfo := node.GoAnnotations.PartialInfo
 	_, l := logger_domain.From(ctx, log)
-	l.Trace("Node is a partial invocation", logger_domain.Int(logKeyDepth, v.depth), logger_domain.String("partialAlias", partialInfo.PartialAlias))
+	l.Trace(ctx, "Node is a partial invocation", logger_domain.Int(logKeyDepth, v.depth), logger_domain.String("partialAlias", partialInfo.PartialAlias))
 
 	partialInfo.InvokerInvocationKey = v.currentInvocationKey
 
 	linkerCtx := v.prepareLinkerContext(ctx, node, ctxForThisNode, partialInfo)
 
-	l.Trace("Linking props using context", logger_domain.Int(logKeyDepth, v.depth), logger_domain.String("pkg", linkerCtx.CurrentGoFullPackagePath))
+	l.Trace(ctx, "Linking props using context", logger_domain.Int(logKeyDepth, v.depth), logger_domain.String("pkg", linkerCtx.CurrentGoFullPackagePath))
 	finalised, err := v.processPartialLinking(ctx, partialInfo, linkerCtx)
 	if err != nil {
 		return nil, "", err
@@ -288,12 +291,12 @@ func (v *linkingVisitor) handlePartialInvocation(
 
 	v.storeUniqueInvocation(ctx, node, partialInfo, finalised)
 
-	l.Trace("Context switch for children to partial's scope", logger_domain.Int(logKeyDepth, v.depth), logger_domain.String("partialPackage", partialInfo.PartialPackageName))
+	l.Trace(ctx, "Context switch for children to partial's scope", logger_domain.Int(logKeyDepth, v.depth), logger_domain.String("partialPackage", partialInfo.PartialPackageName))
 	ctxForChildren, err := v.createContextForNode(ctx, node, partialInfo)
 	if err != nil {
 		return nil, "", err
 	}
-	logAnalysisContext(ctxForChildren, indent+"  - New Context for Children (Partial's Context)")
+	logAnalysisContext(ctx, ctxForChildren, indent+"  - New Context for Children (Partial's Context)")
 
 	return ctxForChildren, finalised.canonicalKey, nil
 }
@@ -321,26 +324,26 @@ func (v *linkingVisitor) prepareLinkerContext(
 	_ *ast_domain.PartialInvocationInfo,
 ) *AnalysisContext {
 	linkerCtx := ctxForThisNode
-	if node.DirFor == nil {
+	if node.GetDirective(ast_domain.DirectiveFor) == nil {
 		return linkerCtx
 	}
 
-	forExpr, ok := node.DirFor.Expression.(*ast_domain.ForInExpression)
+	forExpr, ok := node.GetDirective(ast_domain.DirectiveFor).Expression.(*ast_domain.ForInExpression)
 	if !ok {
 		return linkerCtx
 	}
 
 	_, l := logger_domain.From(ctx, log)
-	l.Trace("SPECIAL CASE: p-for and partial on same node. Creating temp context for linking.", logger_domain.Int(logKeyDepth, v.depth))
+	l.Trace(ctx, "SPECIAL CASE: p-for and partial on same node. Creating temp context for linking.", logger_domain.Int(logKeyDepth, v.depth))
 	nestedCtx := linkerCtx.ForChildScope()
-	collectionAnn := v.typeResolver.Resolve(ctx, linkerCtx, forExpr.Collection, node.DirFor.Location)
+	collectionAnn := v.typeResolver.Resolve(ctx, linkerCtx, forExpr.Collection, node.GetDirective(ast_domain.DirectiveFor).Location)
 
 	if forExpr.ItemVariable != nil {
 		itemTypeInfo := v.typeResolver.DetermineIterationItemType(ctx, linkerCtx, forExpr.Collection, collectionAnn.ResolvedType)
 		nestedCtx.Symbols.Define(Symbol{Name: forExpr.ItemVariable.Name, CodeGenVarName: forExpr.ItemVariable.Name, TypeInfo: itemTypeInfo, SourceInvocationKey: ""})
 	}
 	if forExpr.IndexVariable != nil {
-		indexTypeInfo := v.typeResolver.DetermineIterationIndexType(linkerCtx, collectionAnn.ResolvedType)
+		indexTypeInfo := v.typeResolver.DetermineIterationIndexType(ctx, linkerCtx, collectionAnn.ResolvedType)
 		nestedCtx.Symbols.Define(Symbol{Name: forExpr.IndexVariable.Name, CodeGenVarName: forExpr.IndexVariable.Name, TypeInfo: indexTypeInfo, SourceInvocationKey: ""})
 	}
 
@@ -364,13 +367,14 @@ func (v *linkingVisitor) processPartialLinking(
 	if err != nil {
 		return nil, fmt.Errorf("getting invocation linker for partial %q: %w", partialInfo.PartialAlias, err)
 	}
+	linker.analysis = v.state.analysis
 	finalised, err := linker.process(ctx)
 	putInvocationLinker(linker)
 	if err != nil {
 		return nil, fmt.Errorf("processing partial linking for %q: %w", partialInfo.PartialAlias, err)
 	}
 	_, l := logger_domain.From(ctx, log)
-	l.Trace("Linking complete", logger_domain.Int(logKeyDepth, v.depth), logger_domain.String("canonicalKey", finalised.canonicalKey))
+	l.Trace(ctx, "Linking complete", logger_domain.Int(logKeyDepth, v.depth), logger_domain.String("canonicalKey", finalised.canonicalKey))
 	return finalised, nil
 }
 
@@ -397,7 +401,7 @@ func (v *linkingVisitor) storeUniqueInvocation(
 	}
 
 	_, l := logger_domain.From(ctx, log)
-	l.Trace("New unique invocation discovered. Storing.", logger_domain.Int(logKeyDepth, v.depth))
+	l.Trace(ctx, "New unique invocation discovered. Storing.", logger_domain.Int(logKeyDepth, v.depth))
 	invocation := &annotator_dto.PartialInvocation{
 		InvocationKey:        finalised.canonicalKey,
 		PartialAlias:         partialInfo.PartialAlias,
@@ -431,18 +435,18 @@ func (v *linkingVisitor) handleForDirective(
 	ctxForChildren *AnalysisContext,
 	indent string,
 ) *AnalysisContext {
-	if node.DirFor == nil {
+	if node.GetDirective(ast_domain.DirectiveFor) == nil {
 		return ctxForChildren
 	}
 
-	forExpr, ok := node.DirFor.Expression.(*ast_domain.ForInExpression)
+	forExpr, ok := node.GetDirective(ast_domain.DirectiveFor).Expression.(*ast_domain.ForInExpression)
 	if !ok {
 		return ctxForChildren
 	}
 
 	_, l := logger_domain.From(ctx, log)
-	l.Trace("Found p-for. Creating nested scope for children.", logger_domain.Int(logKeyDepth, v.depth))
-	collectionAnn := v.typeResolver.Resolve(ctx, ctxForThisNode, forExpr.Collection, node.DirFor.Location)
+	l.Trace(ctx, "Found p-for. Creating nested scope for children.", logger_domain.Int(logKeyDepth, v.depth))
+	collectionAnn := v.typeResolver.Resolve(ctx, ctxForThisNode, forExpr.Collection, node.GetDirective(ast_domain.DirectiveFor).Location)
 
 	nestedCtx := ctxForChildren.ForChildScope()
 	if forExpr.ItemVariable != nil {
@@ -450,11 +454,11 @@ func (v *linkingVisitor) handleForDirective(
 		nestedCtx.Symbols.Define(Symbol{Name: forExpr.ItemVariable.Name, CodeGenVarName: forExpr.ItemVariable.Name, TypeInfo: itemTypeInfo, SourceInvocationKey: ""})
 	}
 	if forExpr.IndexVariable != nil {
-		indexTypeInfo := v.typeResolver.DetermineIterationIndexType(nestedCtx, collectionAnn.ResolvedType)
+		indexTypeInfo := v.typeResolver.DetermineIterationIndexType(ctx, nestedCtx, collectionAnn.ResolvedType)
 		nestedCtx.Symbols.Define(Symbol{Name: forExpr.IndexVariable.Name, CodeGenVarName: forExpr.IndexVariable.Name, TypeInfo: indexTypeInfo, SourceInvocationKey: ""})
 	}
 
-	logAnalysisContext(nestedCtx, indent+"  - Final Context for Children (with loop vars)")
+	logAnalysisContext(ctx, nestedCtx, indent+"  - Final Context for Children (with loop vars)")
 	return nestedCtx
 }
 
@@ -492,8 +496,8 @@ func (v *linkingVisitor) newVisitorForChild(newCtx *AnalysisContext, invocationK
 func (v *linkingVisitor) createContextForNode(ctx context.Context, node *ast_domain.TemplateNode, partialInfo *ast_domain.PartialInvocationInfo) (*AnalysisContext, error) {
 	_, l := logger_domain.From(ctx, log)
 	if node.GoAnnotations == nil || node.GoAnnotations.OriginalPackageAlias == nil || node.GoAnnotations.OriginalSourcePath == nil {
-		l.Warn("Node is missing origin annotations; falling back to parent context.",
-			logger_domain.String(logKeyTag, node.TagName), logger_domain.Int("line", node.Location.Line))
+		l.Warn(ctx, "Node is missing origin annotations; falling back to parent context.",
+			logger_domain.String(logKeyTag, node.TagName), logger_domain.Int("line", int(node.Location.Line)))
 		return v.ctx, nil
 	}
 
@@ -511,10 +515,9 @@ func (v *linkingVisitor) createContextForNode(ctx context.Context, node *ast_dom
 		vc.VirtualGoFilePath,
 		sfcSourcePath,
 	)
-	newCtx.Logger = l
 
 	if partialInfo != nil {
-		populatePartialContext(newCtx, v.typeResolver, vc, partialInfo)
+		populatePartialContext(ctx, newCtx, v.typeResolver, vc, partialInfo)
 	} else {
 		populateContextForLinking(newCtx, v.typeResolver, vc)
 	}

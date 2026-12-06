@@ -12,6 +12,10 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
+// This project stands against fascism, authoritarianism, and all forms of
+// oppression. We built this to empower people, not to enable those who would
+// strip others of their rights and dignity.
+
 package generator_helpers
 
 import (
@@ -21,7 +25,7 @@ import (
 	"testing"
 
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/templater/templater_dto"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 )
 
 func TestFullBuildRenderPutLifecycle(t *testing.T) {
@@ -229,9 +233,9 @@ func TestActionPayloadLifecycle(t *testing.T) {
 				node.IsPooled = true
 
 				functionName := fmt.Sprintf("handleClick_g%d_i%d", goroutineID, i)
-				payload := templater_dto.ActionPayload{
+				payload := pagecontract_dto.ActionPayload{
 					Function: functionName,
-					Args: []templater_dto.ActionArgument{
+					Args: []pagecontract_dto.ActionArgument{
 						{Type: "s", Value: "arg1"},
 						{Type: "s", Value: i},
 					},

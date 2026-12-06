@@ -18,6 +18,10 @@
 
 package inspector_dto
 
+import (
+	"time"
+)
+
 const (
 	// AnalysisBuildTag is the Go build tag used to exclude physical dist files from
 	// type-checking during LSP analysis. Generated dist files carry the constraint
@@ -57,14 +61,32 @@ type Config struct {
 	// GOMODCACHE is the path to the Go module cache folder.
 	GOMODCACHE string
 
+	// ExportCacheDirectory sets the directory for dependency export data and defaults to
+	// piko/exportdata under the user cache directory.
+	ExportCacheDirectory string
+
 	// BuildFlags specifies extra flags to pass to the Go build system.
 	BuildFlags []string
 
-	// UseStandardLoader causes the inspector to use the standard
-	// golang.org/x/tools/go/packages.Load instead of the faster quickpackages.Load.
-	//
-	// This is slower but always stable, as it is maintained by the Go team. Useful as a
-	// fallback when quickpackages encounters issues with specific dependency configurations.
+	// GoListTimeout limits the duration of a go list invocation when positive.
+	GoListTimeout time.Duration
+
+	// MaxGoListOutputBytes limits JSON output per go list invocation when positive.
+	MaxGoListOutputBytes int
+
+	// LoadWorkers sets the number of concurrent package loaders when positive.
+	LoadWorkers int
+
+	// MaxExportCacheBytes overrides the default disk limit for cached export data when
+	// positive.
+	MaxExportCacheBytes int64
+
+	// DisableListingCache makes every load run go list instead of reusing a listing saved by
+	// an earlier load.
+	DisableListingCache bool
+
+	// UseStandardLoader selects golang.org/x/tools/go/packages.Load as a fallback for
+	// dependency configurations that quickpackages cannot load.
 	UseStandardLoader bool
 
 	// TolerateTypeErrors keeps type introspection best-effort: type and parse errors in the

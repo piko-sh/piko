@@ -83,30 +83,20 @@ type DumpOptions struct {
 	Format DumpFormat
 }
 
-// DumpTypeData generates a string representation of the built TypeData artefact.
+// DumpTypeData generates a string representation of a build's TypeData artefact.
 //
-// Should only be called after a successful Build() operation. It provides multiple
-// formats and options for debugging and testing.
+// It provides multiple formats and options for debugging and testing.
 //
+// Takes prepared (*PreparedTypes) which is the build to dump.
 // Takes opts (DumpOptions) which specifies the output format and filtering options.
 //
 // Returns string which contains the formatted TypeData representation.
-// Returns error when the builder has not been successfully run or serialisation fails.
-//
-// Safe for concurrent use; holds a read lock during execution.
-func (m *TypeBuilder) DumpTypeData(opts DumpOptions) (string, error) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-
-	if m.currentCacheKey == "" {
-		return "", errors.New("cannot dump TypeData: builder has not been successfully run")
+// Returns error when prepared is nil or serialisation fails.
+func DumpTypeData(prepared *PreparedTypes, opts DumpOptions) (string, error) {
+	if prepared == nil || prepared.typeData == nil {
+		return "", errors.New("cannot dump TypeData: no prepared types")
 	}
-	typeData, exists := m.typeDataByKey[m.currentCacheKey]
-	if !exists || typeData == nil {
-		return "", errors.New("cannot dump TypeData: builder has not been successfully run")
-	}
-
-	originalJSON, err := json.Marshal(typeData)
+	originalJSON, err := json.Marshal(prepared.typeData)
 	if err != nil {
 		return "", fmt.Errorf("failed to create temporary copy of TypeData: %w", err)
 	}

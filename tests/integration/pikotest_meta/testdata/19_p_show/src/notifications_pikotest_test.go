@@ -24,7 +24,7 @@ import (
 
 	"piko.sh/piko"
 
-	notifications "testcase_19_p_show/pages/pages_notifications_c7e91f02"
+	notifications "testcase_19_p_show/dist/pages/pages_notifications_fedd5776"
 )
 
 func TestPShow_AllHidden(t *testing.T) {

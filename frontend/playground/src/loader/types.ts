@@ -99,10 +99,20 @@ export interface PikoWasmApi {
   /** Validate code without full analysis. */
   validate(request: ValidateRequest): Promise<ValidateResponse>;
 
-  /** Parse a PK template. */
+  /**
+   * parseTemplate rejects requests because template parsing is unavailable.
+   *
+   * @param request - The template request.
+   * @returns A rejected promise.
+   */
   parseTemplate(request: ParseTemplateRequest): Promise<ParseTemplateResponse>;
 
-  /** Render a template preview. */
+  /**
+   * renderPreview rejects preview requests. Use render to produce HTML.
+   *
+   * @param request - The template request.
+   * @returns A rejected promise.
+   */
   renderPreview(
     request: RenderPreviewRequest
   ): Promise<RenderPreviewResponse>;

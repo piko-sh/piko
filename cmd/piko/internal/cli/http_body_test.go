@@ -21,6 +21,7 @@ package cli
 import (
 	"errors"
 	"io"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -67,14 +68,14 @@ func TestDrainAndClose(t *testing.T) {
 	remaining := strings.NewReader(strings.Repeat("x", 128))
 	body := &closeRecorder{Reader: remaining}
 
-	drainAndClose(body)
+	drainAndClose(&http.Response{Body: body})
 
 	assert.True(t, body.closed)
 	assert.Zero(t, remaining.Len(), "the unread remainder is discarded")
 
 	large := strings.NewReader(strings.Repeat("x", 2*maxDrainBytes))
 	largeBody := &closeRecorder{Reader: large}
-	drainAndClose(largeBody)
+	drainAndClose(&http.Response{Body: largeBody})
 	assert.True(t, largeBody.closed)
 	assert.Equal(t, maxDrainBytes, large.Len(), "draining stops at the cap")
 }

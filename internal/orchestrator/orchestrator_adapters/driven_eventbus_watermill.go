@@ -287,18 +287,18 @@ func (b *watermillEventBus) Publish(ctx context.Context, topic string, event orc
 			topic, len(wmMessage.Payload), maxPayloadBytes, ErrEventPayloadTooLarge)
 	}
 
-	l.Trace("Publishing message to Watermill",
+	l.Trace(ctx, "Publishing message to Watermill",
 		logger_domain.String(logKeyMessageID, wmMessage.UUID),
 		logger_domain.Int(logKeyPayloadSize, len(wmMessage.Payload)))
 
 	if err := b.publisher.Publish(topic, wmMessage); err != nil {
 		WatermillEventBusPublishErrorCount.Add(ctx, 1)
 		if isTemporaryPublishError(err) {
-			l.Trace("Bus is full; the publisher holds the message and retries",
+			l.Trace(ctx, "Bus is full; the publisher holds the message and retries",
 				logger_domain.String(logKeyMessageID, wmMessage.UUID),
 				logger_domain.Error(err))
 		} else {
-			l.ReportError(span, err, "Failed to publish message")
+			l.ReportError(ctx, span, err, "Failed to publish message")
 		}
 		return fmt.Errorf("publishing to watermill: %w", err)
 	}
@@ -307,7 +307,7 @@ func (b *watermillEventBus) Publish(ctx context.Context, topic string, event orc
 	WatermillEventBusPublishDuration.Record(ctx, float64(duration.Milliseconds()))
 	WatermillEventBusPublishedEvents.Add(ctx, 1)
 
-	l.Trace("Event published successfully",
+	l.Trace(ctx, "Event published successfully",
 		logger_domain.Int64(logKeyDurationMs, duration.Milliseconds()),
 		logger_domain.String(logKeyMessageID, wmMessage.UUID))
 
@@ -346,7 +346,7 @@ func (b *watermillEventBus) Subscribe(ctx context.Context, topic string) (<-chan
 
 	outputChan, subCtx := b.createSubscription(ctx, topic)
 
-	l.Internal("Creating Watermill subscription handler")
+	l.Internal(ctx, "Creating Watermill subscription handler")
 	handlerName := fmt.Sprintf("eventbus_%s_%s", topic, watermill.NewShortUUID())
 
 	b.router.AddConsumerHandler(
@@ -362,7 +362,7 @@ func (b *watermillEventBus) Subscribe(ctx context.Context, topic string) (<-chan
 	WatermillEventBusSubscribeDuration.Record(ctx, float64(duration.Milliseconds()))
 	WatermillEventBusSubscriberCount.Add(ctx, 1)
 
-	l.Internal("Subscription created",
+	l.Internal(ctx, "Subscription created",
 		logger_domain.Int64(logKeyDurationMs, duration.Milliseconds()),
 		logger_domain.Int("bufferSize", eventBusSubscriptionBufferSize))
 
@@ -473,11 +473,11 @@ func (b *watermillEventBus) Close(ctx context.Context) error {
 	startTime := time.Now()
 
 	if !b.markAsClosed() {
-		l.Internal("Event bus already closed")
+		l.Internal(ctx, "Event bus already closed")
 		return nil
 	}
 
-	l.Internal("Closing Watermill event bus")
+	l.Internal(ctx, "Closing Watermill event bus")
 
 	subscriptionCount := b.closeAllSubscriptions(ctx)
 	closeErr := b.closeWatermillComponents(ctx, span)
@@ -488,7 +488,7 @@ func (b *watermillEventBus) Close(ctx context.Context) error {
 	duration := time.Since(startTime)
 	WatermillEventBusCloseDuration.Record(ctx, float64(duration.Milliseconds()))
 
-	l.Internal("Watermill event bus closed",
+	l.Internal(ctx, "Watermill event bus closed",
 		logger_domain.Int64(logKeyDurationMs, duration.Milliseconds()),
 		logger_domain.Int("closedSubscriptions", subscriptionCount))
 
@@ -521,16 +521,16 @@ func (b *watermillEventBus) subscribeWithHandler(
 		return fmt.Errorf("checking event bus state before handler subscribe: %w", err)
 	}
 
-	l.Internal("Creating direct subscription to topic")
+	l.Internal(ctx, "Creating direct subscription to topic")
 
 	messages, err := subscriber.Subscribe(ctx, topic)
 	if err != nil {
-		l.ReportError(span, err, "Failed to subscribe to topic")
+		l.ReportError(ctx, span, err, "Failed to subscribe to topic")
 		WatermillEventBusSubscribeErrorCount.Add(ctx, 1)
 		return fmt.Errorf("subscribing to topic %q: %w", topic, err)
 	}
 
-	l.Internal("Direct subscription established",
+	l.Internal(ctx, "Direct subscription established",
 		logger_domain.String(logKeyTopic, topic))
 
 	b.startMessageProcessor(ctx, topic, messages, handler)
@@ -539,7 +539,7 @@ func (b *watermillEventBus) subscribeWithHandler(
 	WatermillEventBusSubscribeDuration.Record(ctx, float64(duration.Milliseconds()))
 	WatermillEventBusSubscriberCount.Add(ctx, 1)
 
-	l.Internal("Handler subscription created",
+	l.Internal(ctx, "Handler subscription created",
 		logger_domain.Int64(logKeyDurationMs, duration.Milliseconds()))
 
 	return nil
@@ -580,8 +580,8 @@ func (b *watermillEventBus) checkNotClosed(ctx context.Context, span trace.Span)
 	defer b.closeMutex.RUnlock()
 
 	if b.isClosed {
-		l.Warn("Attempted to operate on closed event bus")
-		l.ReportError(span, orchestrator_domain.ErrServiceClosed, "Attempted to operate on closed event bus")
+		l.Warn(ctx, "Attempted to operate on closed event bus")
+		l.ReportError(ctx, span, orchestrator_domain.ErrServiceClosed, "Attempted to operate on closed event bus")
 		return orchestrator_domain.ErrServiceClosed
 	}
 	return nil
@@ -602,7 +602,7 @@ func (*watermillEventBus) createMessage(
 	ctx, l := logger_domain.From(ctx, log)
 	payload, err := json.Marshal(event)
 	if err != nil {
-		l.ReportError(span, err, "Failed to marshal event")
+		l.ReportError(ctx, span, err, "Failed to marshal event")
 		return nil, fmt.Errorf("marshalling event: %w", err)
 	}
 
@@ -677,7 +677,7 @@ func (b *watermillEventBus) createChannelMessageHandler(
 		if int64(len(wmMessage.Payload)) > maxPayloadBytes {
 			oversizeErr := fmt.Errorf("payload size %d exceeds limit %d: %w",
 				len(wmMessage.Payload), maxPayloadBytes, ErrEventPayloadTooLarge)
-			msgLog.ReportError(msgSpan, oversizeErr, "Rejecting oversize watermill payload")
+			msgLog.ReportError(msgCtx, msgSpan, oversizeErr, "Rejecting oversize watermill payload")
 			WatermillEventBusMessageUnmarshalErrorCount.Add(msgCtx, 1)
 			wmMessage.Ack()
 			return nil
@@ -685,13 +685,13 @@ func (b *watermillEventBus) createChannelMessageHandler(
 
 		var event orchestrator_domain.Event
 		if err := json.Unmarshal(wmMessage.Payload, &event); err != nil {
-			msgLog.ReportError(msgSpan, err, "Failed to unmarshal event from message")
+			msgLog.ReportError(msgCtx, msgSpan, err, "Failed to unmarshal event from message")
 			WatermillEventBusMessageUnmarshalErrorCount.Add(msgCtx, 1)
 			wmMessage.Ack()
 			return nil
 		}
 
-		msgLog.Trace("Received event from Watermill",
+		msgLog.Trace(msgCtx, "Received event from Watermill",
 			logger_domain.String("eventType", string(event.Type)),
 			logger_domain.Int(logKeyPayloadSize, len(event.Payload)))
 
@@ -725,7 +725,7 @@ func (b *watermillEventBus) deliverWithBackpressure(
 		wmMessage.Ack()
 		return
 	case <-subCtx.Done():
-		msgLog.Trace("Subscription cancelled, not sending event")
+		msgLog.Trace(msgCtx, "Subscription cancelled, not sending event")
 		wmMessage.Nack()
 		return
 	default:
@@ -735,7 +735,7 @@ func (b *watermillEventBus) deliverWithBackpressure(
 	case BackpressureDropOldest:
 		select {
 		case dropped := <-outputChan:
-			msgLog.Warn("Output channel full, dropping oldest event",
+			msgLog.Warn(msgCtx, "Output channel full, dropping oldest event",
 				logger_domain.String("droppedEventType", string(dropped.Type)))
 			WatermillEventBusDroppedEvents.Add(msgCtx, 1)
 		default:
@@ -745,7 +745,7 @@ func (b *watermillEventBus) deliverWithBackpressure(
 			WatermillEventBusReceivedEvents.Add(msgCtx, 1)
 			wmMessage.Ack()
 		case <-subCtx.Done():
-			msgLog.Trace("Subscription cancelled, not sending event")
+			msgLog.Trace(msgCtx, "Subscription cancelled, not sending event")
 			wmMessage.Nack()
 		}
 	case BackpressureBlock:
@@ -754,13 +754,13 @@ func (b *watermillEventBus) deliverWithBackpressure(
 			WatermillEventBusReceivedEvents.Add(msgCtx, 1)
 			wmMessage.Ack()
 		case <-subCtx.Done():
-			msgLog.Trace("Subscription cancelled, not sending event")
+			msgLog.Trace(msgCtx, "Subscription cancelled, not sending event")
 			wmMessage.Nack()
 		}
 	case BackpressureDropNewest:
 		fallthrough
 	default:
-		msgLog.Warn("Output channel full, dropping event")
+		msgLog.Warn(msgCtx, "Output channel full, dropping event")
 		WatermillEventBusDroppedEvents.Add(msgCtx, 1)
 		wmMessage.Ack()
 	}
@@ -784,13 +784,13 @@ func (b *watermillEventBus) monitorContextCancellation(ctx context.Context, topi
 		<-ctx.Done()
 
 		_, bl := logger_domain.From(context.WithoutCancel(ctx), log)
-		_, bgSpan, bgLog := bl.Span(context.WithoutCancel(ctx), "WatermillEventBus.ContextCancellation",
+		spanCtx, bgSpan, bgLog := bl.Span(context.WithoutCancel(ctx), "WatermillEventBus.ContextCancellation",
 			logger_domain.String(logKeyTopic, topic),
 			logger_domain.String("cancelReason", context.Cause(ctx).Error()),
 		)
 		defer bgSpan.End()
 
-		bgLog.Trace("Context done, cleaning up subscription",
+		bgLog.Trace(spanCtx, "Context done, cleaning up subscription",
 			logger_domain.String("cancelReason", context.Cause(ctx).Error()))
 
 		b.unsubscribe(ctx, topic)
@@ -821,17 +821,17 @@ func (b *watermillEventBus) startMessageProcessor(
 			logger_domain.String(logKeyTopic, topic),
 			logger_domain.String("component", "SubscribeWithHandler.processor"),
 		)
-		processorLog.Internal("Message processor started")
+		processorLog.Internal(ctx, "Message processor started")
 		close(ready)
 
 		for {
 			select {
 			case <-ctx.Done():
-				processorLog.Trace("Context cancelled, stopping message processor")
+				processorLog.Trace(ctx, "Context cancelled, stopping message processor")
 				return
 			case wmMessage, ok := <-messages:
 				if !ok {
-					processorLog.Trace("Message channel closed, stopping processor")
+					processorLog.Trace(ctx, "Message channel closed, stopping processor")
 					return
 				}
 				if ctx.Err() != nil {
@@ -868,14 +868,14 @@ func (b *watermillEventBus) processMessage(
 	)
 	defer msgSpan.End()
 
-	msgLog.Trace("Processing message",
+	msgLog.Trace(msgCtx, "Processing message",
 		logger_domain.String(logKeyMessageID, wmMessage.UUID))
 
 	maxPayloadBytes := b.effectiveMaxPayloadBytes()
 	if int64(len(wmMessage.Payload)) > maxPayloadBytes {
 		oversizeErr := fmt.Errorf("payload size %d exceeds limit %d: %w",
 			len(wmMessage.Payload), maxPayloadBytes, ErrEventPayloadTooLarge)
-		msgLog.ReportError(msgSpan, oversizeErr, "Rejecting oversize watermill payload")
+		msgLog.ReportError(msgCtx, msgSpan, oversizeErr, "Rejecting oversize watermill payload")
 		WatermillEventBusMessageUnmarshalErrorCount.Add(msgCtx, 1)
 		wmMessage.Ack()
 		return
@@ -883,20 +883,20 @@ func (b *watermillEventBus) processMessage(
 
 	var event orchestrator_domain.Event
 	if err := json.Unmarshal(wmMessage.Payload, &event); err != nil {
-		msgLog.ReportError(msgSpan, err, "Failed to unmarshal event from message")
+		msgLog.ReportError(msgCtx, msgSpan, err, "Failed to unmarshal event from message")
 		WatermillEventBusMessageUnmarshalErrorCount.Add(msgCtx, 1)
 		wmMessage.Ack()
 		return
 	}
 
-	msgLog.Trace("Calling event handler",
+	msgLog.Trace(msgCtx, "Calling event handler",
 		logger_domain.String("eventType", string(event.Type)),
 		logger_domain.Int(logKeyPayloadSize, len(event.Payload)))
 
 	handlerStartTime := time.Now()
 
 	if err := handler(msgCtx, event); err != nil {
-		msgLog.ReportError(msgSpan, err, "Handler returned error, message Nacked")
+		msgLog.ReportError(msgCtx, msgSpan, err, "Handler returned error, message Nacked")
 		WatermillEventBusDroppedEvents.Add(msgCtx, 1)
 
 		timer := time.NewTimer(handlerErrorRetryDelay)
@@ -910,7 +910,7 @@ func (b *watermillEventBus) processMessage(
 	}
 
 	handlerDuration := time.Since(handlerStartTime)
-	msgLog.Trace("Handler completed successfully",
+	msgLog.Trace(msgCtx, "Handler completed successfully",
 		logger_domain.Int64(logKeyDurationMs, handlerDuration.Milliseconds()))
 
 	WatermillEventBusReceivedEvents.Add(msgCtx, 1)
@@ -944,7 +944,7 @@ func (b *watermillEventBus) closeAllSubscriptions(ctx context.Context) int {
 	b.subscriptionsMutex.Lock()
 	subscriptionCount := len(b.subscriptions)
 	for topic, sub := range b.subscriptions {
-		l.Trace("Closing subscription", logger_domain.String(logKeyTopic, topic))
+		l.Trace(ctx, "Closing subscription", logger_domain.String(logKeyTopic, topic))
 		sub.cancelFunc(errors.New("event bus closing all subscriptions"))
 		sub.closeChannel()
 	}
@@ -969,26 +969,26 @@ func (b *watermillEventBus) closeWatermillComponents(ctx context.Context, span t
 	ctx, l := logger_domain.From(ctx, log)
 	var aggregated error
 	if err := b.router.Close(); err != nil {
-		l.ReportError(span, err, "Error closing Watermill router")
+		l.ReportError(ctx, span, err, "Error closing Watermill router")
 		WatermillEventBusCloseErrorCount.Add(ctx, 1)
 		aggregated = errors.Join(aggregated, fmt.Errorf("closing Watermill router: %w", err))
 	}
 
 	if err := b.publisher.Close(); err != nil {
-		l.ReportError(span, err, "Error closing Watermill publisher")
+		l.ReportError(ctx, span, err, "Error closing Watermill publisher")
 		WatermillEventBusCloseErrorCount.Add(ctx, 1)
 		aggregated = errors.Join(aggregated, fmt.Errorf("closing Watermill publisher: %w", err))
 	}
 
 	if err := b.subscriber.Close(); err != nil {
-		l.ReportError(span, err, "Error closing Watermill subscriber")
+		l.ReportError(ctx, span, err, "Error closing Watermill subscriber")
 		WatermillEventBusCloseErrorCount.Add(ctx, 1)
 		aggregated = errors.Join(aggregated, fmt.Errorf("closing Watermill subscriber: %w", err))
 	}
 
 	if b.broadcastSubscriber != nil {
 		if err := b.broadcastSubscriber.Close(); err != nil {
-			l.ReportError(span, err, "Error closing Watermill broadcast subscriber")
+			l.ReportError(ctx, span, err, "Error closing Watermill broadcast subscriber")
 			WatermillEventBusCloseErrorCount.Add(ctx, 1)
 			aggregated = errors.Join(aggregated, fmt.Errorf("closing Watermill broadcast subscriber: %w", err))
 		}
@@ -1013,11 +1013,11 @@ func (b *watermillEventBus) unsubscribe(ctx context.Context, topic string) {
 
 	sub, exists := b.subscriptions[topic]
 	if !exists {
-		l.Trace("Subscription not found")
+		l.Trace(ctx, "Subscription not found")
 		return
 	}
 
-	l.Internal("Unsubscribing from topic")
+	l.Internal(ctx, "Unsubscribing from topic")
 
 	sub.cancelFunc(errors.New("event bus subscription unsubscribed"))
 	sub.closeChannel()
@@ -1025,7 +1025,7 @@ func (b *watermillEventBus) unsubscribe(ctx context.Context, topic string) {
 
 	WatermillEventBusSubscriberCount.Add(ctx, -1)
 
-	l.Internal("Unsubscribed from topic",
+	l.Internal(ctx, "Unsubscribed from topic",
 		logger_domain.Int("remainingSubscriptions", len(b.subscriptions)))
 }
 

@@ -736,8 +736,37 @@ func (rcv *TemplateNodeFB) DirectiveMemo(obj *DirectiveFB) *DirectiveFB {
 	return nil
 }
 
+func (rcv *TemplateNodeFB) TimelineDirectives(obj *BindEntryFB, j int) bool {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(96))
+	if o != 0 {
+		x := rcv._tab.Vector(o)
+		x += flatbuffers.UOffsetT(j) * 4
+		x = rcv._tab.Indirect(x)
+		obj.Init(rcv._tab.Bytes, x)
+		return true
+	}
+	return false
+}
+
+func (rcv *TemplateNodeFB) TimelineDirectivesByKey(obj *BindEntryFB, key string) bool {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(96))
+	if o != 0 {
+		x := rcv._tab.Vector(o)
+		return obj.LookupByKey(key, x, rcv._tab.Bytes)
+	}
+	return false
+}
+
+func (rcv *TemplateNodeFB) TimelineDirectivesLength() int {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(96))
+	if o != 0 {
+		return rcv._tab.VectorLen(o)
+	}
+	return 0
+}
+
 func TemplateNodeFBStart(builder *flatbuffers.Builder) {
-	builder.StartObject(46)
+	builder.StartObject(47)
 }
 func TemplateNodeFBAddNodeType(builder *flatbuffers.Builder, nodeType NodeType) {
 	builder.PrependByteSlot(0, byte(nodeType), 0)
@@ -909,6 +938,12 @@ func TemplateNodeFBAddPreserveWhitespace(builder *flatbuffers.Builder, preserveW
 }
 func TemplateNodeFBAddDirectiveMemo(builder *flatbuffers.Builder, directiveMemo flatbuffers.UOffsetT) {
 	builder.PrependUOffsetTSlot(45, flatbuffers.UOffsetT(directiveMemo), 0)
+}
+func TemplateNodeFBAddTimelineDirectives(builder *flatbuffers.Builder, timelineDirectives flatbuffers.UOffsetT) {
+	builder.PrependUOffsetTSlot(46, flatbuffers.UOffsetT(timelineDirectives), 0)
+}
+func TemplateNodeFBStartTimelineDirectivesVector(builder *flatbuffers.Builder, numElems int) flatbuffers.UOffsetT {
+	return builder.StartVector(4, numElems, 4)
 }
 func TemplateNodeFBEnd(builder *flatbuffers.Builder) flatbuffers.UOffsetT {
 	return builder.EndObject()

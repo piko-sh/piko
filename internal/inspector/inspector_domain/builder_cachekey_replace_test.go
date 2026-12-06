@@ -23,11 +23,15 @@ import (
 	"crypto/sha256"
 	"os"
 	"path/filepath"
+	"strconv"
 	"testing"
 	"time"
 
+	"github.com/cespare/xxhash/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"piko.sh/piko/internal/testutil/allocbudget"
 )
 
 func writeTree(t *testing.T, root string, files map[string]string) {
@@ -210,4 +214,50 @@ func TestLocalReplaceTargetsToleratesUnknownDirectives(t *testing.T) {
 
 	require.NoError(t, err, "a directive this toolchain does not know must not fail the fingerprint")
 	assert.Equal(t, []string{"/work/lib", "/work/quoted dir"}, targets, "block replacements, versions and quoted paths are read")
+}
+
+func TestReplaceTargetDigestHashesEachSourcesPathSizeAndModificationTime(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	writeTree(t, root, map[string]string{
+		"lib/go.mod":         "module example.org/lib\n",
+		"lib/lib.go":         "package lib\n",
+		"lib/inner/inner.go": "package inner // inner\n",
+		"site/go.mod":        "module example.org/site\n\nreplace example.org/lib => ../lib\n",
+	})
+	modified := time.Date(2026, time.March, 4, 5, 6, 7, 8, time.UTC)
+	for _, relativePath := range []string{"lib/go.mod", "lib/lib.go", "lib/inner/inner.go"} {
+		require.NoError(t, os.Chtimes(filepath.Join(root, filepath.FromSlash(relativePath)), modified, modified))
+	}
+	target := filepath.ToSlash(filepath.Join(root, "lib"))
+	expected := sha256.New()
+	for _, line := range []string{
+		target + "/go.mod\x1f23\x1f" + strconv.FormatInt(modified.UnixNano(), 10) + "\n",
+		target + "/inner/inner.go\x1f23\x1f" + strconv.FormatInt(modified.UnixNano(), 10) + "\n",
+		target + "/lib.go\x1f12\x1f" + strconv.FormatInt(modified.UnixNano(), 10) + "\n",
+	} {
+		_, err := expected.Write([]byte(line))
+		require.NoError(t, err)
+	}
+
+	digest, err := replaceTargetDigest(t, filepath.Join(root, "site"), defaultMaxReplaceTargetEntries)
+
+	require.NoError(t, err)
+	assert.Equal(t, expected.Sum(nil), digest)
+	directoryDigest, err := replaceDirectoryDigest(filepath.Join(root, "lib"))
+	require.NoError(t, err)
+	assert.Equal(t, xxhash.Sum64String("go.mod\x1f23\x1f"+strconv.FormatInt(modified.UnixNano(), 10)+"\nlib.go\x1f12\x1f"+strconv.FormatInt(modified.UnixNano(), 10)+"\n"), directoryDigest)
+}
+
+func TestWriteDirectoryFileIdentityAllocatesNothing(t *testing.T) {
+	filePath := filepath.Join(t.TempDir(), "lib.go")
+	require.NoError(t, os.WriteFile(filePath, []byte("package lib\n"), 0o600))
+	info, err := os.Stat(filePath)
+	require.NoError(t, err)
+	digest := xxhash.New()
+
+	allocbudget.Assert(t, allocbudget.Budget{Allocs: 0, Bytes: 0}, func() {
+		writeDirectoryFileIdentity(digest, info)
+	})
 }

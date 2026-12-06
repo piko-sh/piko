@@ -100,14 +100,14 @@ func (aa *AttributeAnalyser) AnalyseNodeAttributes(
 	activePInfo *ast_domain.PartialInvocationInfo,
 	partialInvocationMap map[string]*ast_domain.PartialInvocationInfo,
 ) {
-	partialSelfContext := aa.contextManager.DeterminePartialSelfContext(node, analysisContext)
+	partialSelfContext := aa.contextManager.DeterminePartialSelfContext(ctx, node, analysisContext)
 	baseContextResolver := &attributeContextResolver{aa: aa, ctx: analysisContext, partialSelfContext: partialSelfContext, activePInfo: activePInfo, partialInvocationMap: partialInvocationMap}
 
 	aa.analyseConditionalDirectives(ctx, node, baseContextResolver)
 
 	guardedCtxResolver := baseContextResolver
-	if node.DirIf != nil && node.DirIf.Expression != nil {
-		guards := ExtractNilGuardsFromCondition(node.DirIf.Expression)
+	if node.GetDirective(ast_domain.DirectiveIf) != nil && node.GetDirective(ast_domain.DirectiveIf).Expression != nil {
+		guards := ExtractNilGuardsFromCondition(node.GetDirective(ast_domain.DirectiveIf).Expression)
 		if len(guards) > 0 {
 			guardedCtx := analysisContext.ForChildScopeWithNilGuards(guards)
 			guardedPartialSelfCtx := partialSelfContext
@@ -159,7 +159,7 @@ type attributeContextResolver struct {
 //
 // Returns *AnalysisContext which is the matching context for the annotation. Falls back
 // to the default context when the annotation is nil or cannot be matched.
-func (r *attributeContextResolver) forAnnotation(ann *ast_domain.GoGeneratorAnnotation) *AnalysisContext {
+func (r *attributeContextResolver) forAnnotation(ctx context.Context, ann *ast_domain.GoGeneratorAnnotation) *AnalysisContext {
 	if ann == nil || ann.OriginalPackageAlias == nil || ann.OriginalSourcePath == nil {
 		return r.defaultContext()
 	}
@@ -177,7 +177,7 @@ func (r *attributeContextResolver) forAnnotation(ann *ast_domain.GoGeneratorAnno
 	}
 
 	if originVC, ok := r.aa.typeResolver.virtualModule.ComponentsByHash[originHash]; ok {
-		return r.buildOriginContext(originVC, originSFCPath)
+		return r.buildOriginContext(ctx, originVC, originSFCPath)
 	}
 
 	return r.defaultContext()
@@ -189,11 +189,11 @@ func (r *attributeContextResolver) forAnnotation(ann *ast_domain.GoGeneratorAnno
 //
 // Returns *AnalysisContext which is the resolved context, or the default context if d is
 // nil.
-func (r *attributeContextResolver) forDirective(d *ast_domain.Directive) *AnalysisContext {
+func (r *attributeContextResolver) forDirective(ctx context.Context, d *ast_domain.Directive) *AnalysisContext {
 	if d == nil {
 		return r.ctx
 	}
-	return r.forAnnotation(d.GoAnnotations)
+	return r.forAnnotation(ctx, d.GoAnnotations)
 }
 
 // defaultContext returns the context to use for analysis.
@@ -214,7 +214,7 @@ func (r *attributeContextResolver) defaultContext() *AnalysisContext {
 //
 // Returns *AnalysisContext which is set up with the correct variable names for
 // server-side rendering.
-func (r *attributeContextResolver) buildOriginContext(originVC *annotator_dto.VirtualComponent, originSFCPath string) *AnalysisContext {
+func (r *attributeContextResolver) buildOriginContext(ctx context.Context, originVC *annotator_dto.VirtualComponent, originSFCPath string) *AnalysisContext {
 	tempCtx := r.ctx.ForNewPackageContext(
 		originVC.CanonicalGoPackagePath,
 		originVC.RewrittenScriptAST.Name.Name,
@@ -223,11 +223,11 @@ func (r *attributeContextResolver) buildOriginContext(originVC *annotator_dto.Vi
 	)
 
 	if partialInfo, ok := r.partialInvocationMap[originVC.HashedName]; ok {
-		populatePartialContext(tempCtx, r.aa.typeResolver, originVC, partialInfo)
+		populatePartialContext(ctx, tempCtx, r.aa.typeResolver, originVC, partialInfo)
 	} else if r.activePInfo != nil && originVC.HashedName == r.activePInfo.PartialPackageName {
-		populatePartialContext(tempCtx, r.aa.typeResolver, originVC, r.activePInfo)
+		populatePartialContext(ctx, tempCtx, r.aa.typeResolver, originVC, r.activePInfo)
 	} else {
-		PopulateRootContext(tempCtx, r.aa.typeResolver, originVC)
+		PopulateRootContext(ctx, tempCtx, r.aa.typeResolver, originVC)
 	}
 
 	return tempCtx
@@ -271,9 +271,9 @@ func (aa *AttributeAnalyser) getValidatorForContext(activePInfo *ast_domain.Part
 // Takes node (*ast_domain.TemplateNode) which is the node to check.
 // Takes r (*attributeContextResolver) which resolves the attribute context.
 func (aa *AttributeAnalyser) analyseConditionalDirectives(ctx context.Context, node *ast_domain.TemplateNode, r *attributeContextResolver) {
-	resolveAndValidate(ctx, node.DirIf, r.forDirective(node.DirIf), aa.typeResolver, validateConditionalDirective)
-	resolveAndValidate(ctx, node.DirElseIf, r.forDirective(node.DirElseIf), aa.typeResolver, validateConditionalDirective)
-	resolveAndValidate(ctx, node.DirShow, r.forDirective(node.DirShow), aa.typeResolver, validateConditionalDirective)
+	resolveAndValidate(ctx, node.GetDirective(ast_domain.DirectiveIf), r.forDirective(ctx, node.GetDirective(ast_domain.DirectiveIf)), aa.typeResolver, validateConditionalDirective)
+	resolveAndValidate(ctx, node.GetDirective(ast_domain.DirectiveElseIf), r.forDirective(ctx, node.GetDirective(ast_domain.DirectiveElseIf)), aa.typeResolver, validateConditionalDirective)
+	resolveAndValidate(ctx, node.GetDirective(ast_domain.DirectiveShow), r.forDirective(ctx, node.GetDirective(ast_domain.DirectiveShow)), aa.typeResolver, validateConditionalDirective)
 }
 
 // analyseBindAndModelDirectives handles bind and model directives on a node.
@@ -282,13 +282,13 @@ func (aa *AttributeAnalyser) analyseConditionalDirectives(ctx context.Context, n
 // Takes r (*attributeContextResolver) which resolves attribute contexts.
 // Takes partialSelfContext (*AnalysisContext) which provides context for event analysis.
 func (aa *AttributeAnalyser) analyseBindAndModelDirectives(ctx context.Context, node *ast_domain.TemplateNode, r *attributeContextResolver, partialSelfContext *AnalysisContext) {
-	resolveAndValidate(ctx, node.DirModel, r.forDirective(node.DirModel), aa.typeResolver, validateModelDirective)
-	for key := range node.Binds {
-		directive := node.Binds[key]
-		resolveAndValidate(ctx, directive, r.forDirective(directive), aa.typeResolver, nil)
+	resolveAndValidate(ctx, node.GetDirective(ast_domain.DirectiveModel), r.forDirective(ctx, node.GetDirective(ast_domain.DirectiveModel)), aa.typeResolver, validateModelDirective)
+	for key := range node.Binds() {
+		directive := node.Binds()[key]
+		resolveAndValidate(ctx, directive, r.forDirective(ctx, directive), aa.typeResolver, nil)
 	}
-	aa.analyseEventDirectives(ctx, node, node.OnEvents, partialSelfContext, r.activePInfo)
-	aa.analyseEventDirectives(ctx, node, node.CustomEvents, partialSelfContext, r.activePInfo)
+	aa.analyseEventDirectives(ctx, node, node.OnEvents(), partialSelfContext, r.activePInfo)
+	aa.analyseEventDirectives(ctx, node, node.CustomEvents(), partialSelfContext, r.activePInfo)
 }
 
 // analyseClassAndStyleDirectives checks v-class and v-style directives on a template
@@ -297,15 +297,15 @@ func (aa *AttributeAnalyser) analyseBindAndModelDirectives(ctx context.Context, 
 // Takes node (*ast_domain.TemplateNode) which is the node to check.
 // Takes r (*attributeContextResolver) which resolves attribute context.
 func (aa *AttributeAnalyser) analyseClassAndStyleDirectives(ctx context.Context, node *ast_domain.TemplateNode, r *attributeContextResolver) {
-	if node.DirClass != nil {
-		classCtx := r.forDirective(node.DirClass)
-		aa.resolveObjectLiteralValues(ctx, classCtx, node.DirClass.Expression, node.DirClass.Location)
-		resolveAndValidate(ctx, node.DirClass, classCtx, aa.typeResolver, validateClassDirective)
+	if node.GetDirective(ast_domain.DirectiveClass) != nil {
+		classCtx := r.forDirective(ctx, node.GetDirective(ast_domain.DirectiveClass))
+		aa.resolveObjectLiteralValues(ctx, classCtx, node.GetDirective(ast_domain.DirectiveClass).Expression, node.GetDirective(ast_domain.DirectiveClass).Location)
+		resolveAndValidate(ctx, node.GetDirective(ast_domain.DirectiveClass), classCtx, aa.typeResolver, validateClassDirective)
 	}
-	if node.DirStyle != nil {
-		styleCtx := r.forDirective(node.DirStyle)
-		aa.resolveObjectLiteralValues(ctx, styleCtx, node.DirStyle.Expression, node.DirStyle.Location)
-		resolveAndValidate(ctx, node.DirStyle, styleCtx, aa.typeResolver, validateStyleDirective)
+	if node.GetDirective(ast_domain.DirectiveStyle) != nil {
+		styleCtx := r.forDirective(ctx, node.GetDirective(ast_domain.DirectiveStyle))
+		aa.resolveObjectLiteralValues(ctx, styleCtx, node.GetDirective(ast_domain.DirectiveStyle).Expression, node.GetDirective(ast_domain.DirectiveStyle).Location)
+		resolveAndValidate(ctx, node.GetDirective(ast_domain.DirectiveStyle), styleCtx, aa.typeResolver, validateStyleDirective)
 	}
 }
 
@@ -316,8 +316,8 @@ func (aa *AttributeAnalyser) analyseClassAndStyleDirectives(ctx context.Context,
 // Takes node (*ast_domain.TemplateNode) which is the node to check.
 // Takes r (*attributeContextResolver) which provides the directive context.
 func (aa *AttributeAnalyser) analyseOtherDirectives(ctx context.Context, node *ast_domain.TemplateNode, r *attributeContextResolver) {
-	resolveAndValidate(ctx, node.DirKey, r.forDirective(node.DirKey), aa.typeResolver, validateKeyDirective)
-	resolveAndValidate(ctx, node.DirContext, r.forDirective(node.DirContext), aa.typeResolver, validateContextDirective)
+	resolveAndValidate(ctx, node.GetDirective(ast_domain.DirectiveKey), r.forDirective(ctx, node.GetDirective(ast_domain.DirectiveKey)), aa.typeResolver, validateKeyDirective)
+	resolveAndValidate(ctx, node.GetDirective(ast_domain.DirectiveContext), r.forDirective(ctx, node.GetDirective(ast_domain.DirectiveContext)), aa.typeResolver, validateContextDirective)
 }
 
 // analyseTimelineDirectives validates p-timeline directives and warns when they are used
@@ -327,12 +327,12 @@ func (aa *AttributeAnalyser) analyseOtherDirectives(ctx context.Context, node *a
 // directives.
 // Takes r (*attributeContextResolver) which resolves the attribute context.
 func (*AttributeAnalyser) analyseTimelineDirectives(node *ast_domain.TemplateNode, r *attributeContextResolver) {
-	if len(node.TimelineDirectives) == 0 {
+	if len(node.TimelineDirectives()) == 0 {
 		return
 	}
 	ctx := r.ctx
 	if !strings.HasSuffix(strings.ToLower(ctx.SFCSourcePath), ".pkc") {
-		for _, d := range node.TimelineDirectives {
+		for _, d := range node.TimelineDirectives() {
 			ctx.addDiagnostic(
 				ast_domain.Warning,
 				"p-timeline directives are only supported in PKC files",
@@ -355,7 +355,7 @@ func (aa *AttributeAnalyser) analyseNodeKey(ctx context.Context, node *ast_domai
 	}
 	keyAnn := getAnnotationFromExpression(node.Key)
 	keyLocation := aa.determineKeyLocation(node)
-	aa.typeResolver.Resolve(ctx, r.forAnnotation(keyAnn), node.Key, keyLocation)
+	aa.typeResolver.Resolve(ctx, r.forAnnotation(ctx, keyAnn), node.Key, keyLocation)
 }
 
 // determineKeyLocation returns the most specific location for the node's key.
@@ -365,11 +365,11 @@ func (aa *AttributeAnalyser) analyseNodeKey(ctx context.Context, node *ast_domai
 // Returns ast_domain.Location which is the key directive location if present, the for
 // directive location if present, or the node's own location.
 func (*AttributeAnalyser) determineKeyLocation(node *ast_domain.TemplateNode) ast_domain.Location {
-	if node.DirKey != nil {
-		return node.DirKey.Location
+	if node.GetDirective(ast_domain.DirectiveKey) != nil {
+		return node.GetDirective(ast_domain.DirectiveKey).Location
 	}
-	if node.DirFor != nil {
-		return node.DirFor.Location
+	if node.GetDirective(ast_domain.DirectiveFor) != nil {
+		return node.GetDirective(ast_domain.DirectiveFor).Location
 	}
 	return node.Location
 }
@@ -379,9 +379,9 @@ func (*AttributeAnalyser) determineKeyLocation(node *ast_domain.TemplateNode) as
 // Takes node (*ast_domain.TemplateNode) which is the node to check.
 // Takes r (*attributeContextResolver) which resolves attribute contexts.
 func (aa *AttributeAnalyser) analyseDynamicAttributes(ctx context.Context, node *ast_domain.TemplateNode, r *attributeContextResolver) {
-	for i := range node.DynamicAttributes {
-		attr := &node.DynamicAttributes[i]
-		attributeContext := r.forAnnotation(attr.GoAnnotations)
+	for i := range node.DynamicAttributes() {
+		attr := &node.DynamicAttributes()[i]
+		attributeContext := r.forAnnotation(ctx, attr.GoAnnotations)
 		attr.GoAnnotations = aa.typeResolver.Resolve(ctx, attributeContext, attr.Expression, attr.Location)
 		aa.validateDynamicAttribute(attributeContext, attr)
 	}

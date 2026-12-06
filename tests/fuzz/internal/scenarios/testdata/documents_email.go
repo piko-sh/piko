@@ -70,11 +70,12 @@ func TestGeneratedPikoScenario(t *testing.T) {
 	renderer := render_domain.NewRenderOrchestrator(transformer, nil, mocks.NewMockRegistry(t), mocks.NewMockCSRF())
 	var buf bytes.Buffer
 	req := httptest.NewRequest("GET", "http://example.test/message", nil)
-	require.NoError(t, renderer.RenderEmail(ctx, &buf, req, render_domain.RenderEmailOptions{
+	_, renderErr := renderer.RenderEmail(ctx, &buf, req, render_domain.RenderEmailOptions{
 		PageID: "dispatch", Template: tree,
 		Metadata:         &templater_dto.InternalMetadata{Title: title, Language: "en"},
 		PremailerOptions: buildPremailerOptions(nil),
-	}))
+	})
+	require.NoError(t, renderErr)
 
 	doc, err := html.Parse(&buf)
 	require.NoError(t, err)

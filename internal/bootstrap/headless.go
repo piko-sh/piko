@@ -19,7 +19,6 @@
 package bootstrap
 
 import (
-	"context"
 	"fmt"
 
 	"piko.sh/piko/internal/logger/logger_domain"
@@ -36,18 +35,17 @@ import (
 // Returns *Container which can be used for direct service access.
 // Returns error when provider validation fails.
 func InitialiseHeadless(opts ...Option) (*Container, error) {
-	_, l := logger_domain.From(context.Background(), log)
-	l.Internal("Initialising Piko in headless mode...")
-
 	container := NewContainer(opts...)
+	ctx, l := logger_domain.From(container.GetAppContext(), log)
+	l.Internal(ctx, "Initialising Piko in headless mode...")
 
-	l.Internal("Validating provider configuration...")
+	l.Internal(ctx, "Validating provider configuration...")
 	if err := container.ValidateProviderConfiguration(); err != nil {
 		return nil, fmt.Errorf("validating provider configuration: %w", err)
 	}
 
 	initialiseGlobalServices(container)
 
-	l.Internal("Headless initialisation complete")
+	l.Internal(ctx, "Headless initialisation complete")
 	return container, nil
 }

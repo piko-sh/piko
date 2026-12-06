@@ -66,7 +66,7 @@ func TestWatchdog_StartupHistoryDetectsUncleanPreviousExit(t *testing.T) {
 	watchdog.notifier = notifier
 
 	watchdog.Start(context.Background())
-	t.Cleanup(watchdog.Stop)
+	t.Cleanup(func() { watchdog.Stop(context.WithoutCancel(t.Context())) })
 
 	watchdog.backgroundWG.Wait()
 
@@ -111,7 +111,7 @@ func TestWatchdog_StartupHistoryDetectsCrashLoop(t *testing.T) {
 	watchdog.notifier = notifier
 
 	watchdog.Start(context.Background())
-	t.Cleanup(watchdog.Stop)
+	t.Cleanup(func() { watchdog.Stop(context.WithoutCancel(t.Context())) })
 
 	watchdog.backgroundWG.Wait()
 

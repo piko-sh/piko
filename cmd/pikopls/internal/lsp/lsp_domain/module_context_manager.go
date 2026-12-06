@@ -92,10 +92,10 @@ func (m *ModuleContextManager) GetContextForFile(ctx context.Context, filePath s
 
 	moduleRoot, err := FindGoModRoot(ctx, filePath, m.sandboxFactory)
 	if err != nil {
-		if !errors.Is(err, ErrNoModuleFound) {
+		if !errors.Is(err, errNoModuleFound) {
 			return nil, fmt.Errorf("finding go.mod root for %s: %w", filePath, err)
 		}
-		l.Debug("No go.mod found, using fallback module root",
+		l.Debug(ctx, "No go.mod found, using fallback module root",
 			logger_domain.String("filePath", filePath),
 			logger_domain.String("fallback", m.fallbackModuleRoot))
 		moduleRoot = m.fallbackModuleRoot
@@ -106,7 +106,7 @@ func (m *ModuleContextManager) GetContextForFile(ctx context.Context, filePath s
 	m.mu.RUnlock()
 
 	if exists {
-		l.Debug("Using cached module context",
+		l.Debug(ctx, "Using cached module context",
 			logger_domain.String("moduleRoot", moduleRoot),
 			logger_domain.String("filePath", filePath))
 		return mc, nil
@@ -125,7 +125,7 @@ func (m *ModuleContextManager) GetContextForFile(ctx context.Context, filePath s
 	}
 
 	m.contexts[moduleRoot] = mc
-	l.Debug("Created and cached new module context",
+	l.Debug(ctx, "Created and cached new module context",
 		logger_domain.String("moduleRoot", moduleRoot),
 		logger_domain.String("moduleName", mc.ModuleName))
 
@@ -142,7 +142,7 @@ func (m *ModuleContextManager) InvalidateAll(ctx context.Context) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.contexts = make(map[string]*ModuleContext)
-	l.Debug("Invalidated all module contexts")
+	l.Debug(ctx, "Invalidated all module contexts")
 }
 
 // InvalidateModule removes a specific module context from the cache.
@@ -156,7 +156,7 @@ func (m *ModuleContextManager) InvalidateModule(ctx context.Context, moduleRoot 
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	delete(m.contexts, moduleRoot)
-	l.Debug("Invalidated module context", logger_domain.String("moduleRoot", moduleRoot))
+	l.Debug(ctx, "Invalidated module context", logger_domain.String("moduleRoot", moduleRoot))
 }
 
 // InvalidateAllEntryPoints marks the cached entry points as stale on all cached module

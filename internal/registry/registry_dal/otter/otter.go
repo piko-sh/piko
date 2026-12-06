@@ -698,7 +698,7 @@ func (d *DAL) SearchArtefacts(ctx context.Context, query registry_domain.SearchQ
 	_, l := logger_domain.From(ctx, log)
 
 	if query.RawRediSearchQuery != "" {
-		l.Warn("RawRediSearchQuery not supported by otter DAL, ignoring")
+		l.Warn(ctx, "RawRediSearchQuery not supported by otter DAL, ignoring")
 	}
 
 	if len(query.SimpleTagQuery) == 0 {
@@ -1010,7 +1010,7 @@ func (d *DAL) RebuildIndexes(ctx context.Context) {
 	}
 
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("Registry indexes rebuilt from cache",
+	l.Internal(ctx, "Registry indexes rebuilt from cache",
 		logger_domain.Int("artefact_count", d.artefacts.EstimatedSize()))
 }
 

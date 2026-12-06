@@ -99,7 +99,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 		tempVar7 := arena.GetNode()
 		tempVar7.NodeType = pikoruntime.NodeText
 		tempVar8 := arena.GetDirectWriter()
-		tempVar8.AppendString(strconv.FormatInt(int64(pageData.ErrorCount), 10))
+		tempVar8.AppendInt(int64(pageData.ErrorCount))
 		tempVar7.TextContentWriter = tempVar8
 		tempVar5.Children = append(tempVar5.Children, tempVar7)
 		tempVar3.Children = append(tempVar3.Children, tempVar5)
@@ -141,7 +141,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 		tempVar17 := arena.GetNode()
 		tempVar17.NodeType = pikoruntime.NodeText
 		tempVar18 := arena.GetDirectWriter()
-		tempVar18.AppendString(strconv.FormatInt(int64(pageData.WarningCount), 10))
+		tempVar18.AppendInt(int64(pageData.WarningCount))
 		tempVar17.TextContentWriter = tempVar18
 		tempVar15.Children = append(tempVar15.Children, tempVar17)
 		tempVar13.Children = append(tempVar13.Children, tempVar15)

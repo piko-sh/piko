@@ -21,6 +21,8 @@ package logger_domain
 import (
 	"context"
 	"log/slog"
+	"maps"
+	"slices"
 	"sync"
 
 	"go.opentelemetry.io/otel/propagation"
@@ -98,7 +100,47 @@ var (
 
 	// integrations holds the registered logger integrations keyed by type name.
 	integrations = make(map[string]Integration)
+
+	// codeEnabledIntegrations holds the type names of integrations switched on from code
+	// (for example logger_integration_sentry.Enable) rather than through
+	// Config.Integrations. Guarded by integrationsMu.
+	codeEnabledIntegrations = make(map[string]struct{})
 )
+
+// MarkIntegrationEnabled records that an integration was enabled from code, so OTEL setup
+// includes its span processor and propagator even though Config.Integrations does not
+// list it.
+//
+// Takes typeName (string) which is the integration type name, such as "sentry".
+//
+// Concurrency: Safe for concurrent use.
+func MarkIntegrationEnabled(typeName string) {
+	integrationsMu.Lock()
+	defer integrationsMu.Unlock()
+	codeEnabledIntegrations[typeName] = struct{}{}
+}
+
+// CodeEnabledIntegrations returns the type names recorded by MarkIntegrationEnabled.
+//
+// Returns []string which lists the integration type names in no particular order.
+//
+// Concurrency: Safe for concurrent use.
+func CodeEnabledIntegrations() []string {
+	integrationsMu.RLock()
+	defer integrationsMu.RUnlock()
+
+	return slices.Collect(maps.Keys(codeEnabledIntegrations))
+}
+
+// ResetCodeEnabledIntegrations clears the integrations recorded by
+// MarkIntegrationEnabled. It is intended for tests.
+//
+// Safe for concurrent use by multiple goroutines.
+func ResetCodeEnabledIntegrations() {
+	integrationsMu.Lock()
+	defer integrationsMu.Unlock()
+	codeEnabledIntegrations = make(map[string]struct{})
+}
 
 // RegisterIntegration adds an integration to the registry.
 //

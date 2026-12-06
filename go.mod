@@ -32,7 +32,7 @@ require (
 	golang.org/x/sync v0.25.0
 	golang.org/x/sys v0.50.0
 	golang.org/x/text v0.44.0
-	golang.org/x/tools v0.53.0
+	golang.org/x/tools v0.53.1-0.20261126161324-9b1bd87ef490
 	gopkg.in/yaml.v3 v3.0.1
 	piko.sh/goastutil v0.2.0
 	piko.sh/json v0.1.1

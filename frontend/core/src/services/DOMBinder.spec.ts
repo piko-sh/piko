@@ -303,6 +303,29 @@ describe('DOMBinder', () => {
             errorSpy.mockRestore();
         });
 
+        it('should decode accented, CJK and emoji arguments from a server-encoded payload', () => {
+            const helperFn = vi.fn();
+            helperRegistry.register('save_note', helperFn);
+
+            const button = document.createElement('button');
+            button.setAttribute(
+                'p-on:click',
+                'eyJmIjoic2F2ZV9ub3RlIiwiYSI6W3sidCI6InMiLCJ2IjoiY2FmXHUwMGU5IGNyXHUwMGU4bWUifSx7InQiOiJzIiwidiI6Ilx1Njc3MVx1NGVhY1x1MzBiZlx1MzBlZlx1MzBmYyJ9LHsidCI6InMiLCJ2IjoiXHVkODNkXHVkZTgwIGxhdW5jaCBcdWQ4M2RcdWRjNjlcdTIwMGRcdWQ4M2RcdWRjYmIifV19'
+            );
+            root.appendChild(button);
+
+            domBinder.bindActions(root);
+            button.click();
+
+            expect(helperFn).toHaveBeenCalledWith(
+                button,
+                expect.any(Event),
+                'café crème',
+                '東京タワー',
+                '🚀 launch 👩‍💻'
+            );
+        });
+
         it('should mark bound elements to prevent double-binding', () => {
             const helperFn = vi.fn();
             helperRegistry.register('myAction', helperFn);

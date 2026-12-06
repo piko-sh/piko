@@ -25,8 +25,16 @@ import (
 
 	"piko.sh/piko/internal/bootstrap"
 	"piko.sh/piko/internal/layouter/layouter_dto"
+	"piko.sh/piko/internal/pdfwriter/pdfwriter_adapters/driven_transform_compress"
 	"piko.sh/piko/internal/pdfwriter/pdfwriter_adapters/driven_transform_encrypt"
+	"piko.sh/piko/internal/pdfwriter/pdfwriter_adapters/driven_transform_flatten"
+	"piko.sh/piko/internal/pdfwriter/pdfwriter_adapters/driven_transform_linearise"
+	"piko.sh/piko/internal/pdfwriter/pdfwriter_adapters/driven_transform_objstm"
 	"piko.sh/piko/internal/pdfwriter/pdfwriter_adapters/driven_transform_pades"
+	"piko.sh/piko/internal/pdfwriter/pdfwriter_adapters/driven_transform_pdfa"
+	"piko.sh/piko/internal/pdfwriter/pdfwriter_adapters/driven_transform_pdfua"
+	"piko.sh/piko/internal/pdfwriter/pdfwriter_adapters/driven_transform_redaction"
+	"piko.sh/piko/internal/pdfwriter/pdfwriter_adapters/driven_transform_watermark"
 	"piko.sh/piko/internal/pdfwriter/pdfwriter_domain"
 	"piko.sh/piko/internal/pdfwriter/pdfwriter_dto"
 )
@@ -288,6 +296,10 @@ var (
 	// ErrTooManyPages is returned when a document needs more pages than
 	// LayoutLimits.MaxPages.
 	ErrTooManyPages = layouter_dto.ErrTooManyPages
+
+	// ErrTransformerNotFound is returned when a TransformConfig enables a transformer name
+	// that the registry does not hold.
+	ErrTransformerNotFound = pdfwriter_domain.ErrTransformerNotFound
 )
 
 // GetDefaultService returns the PDF writer service initialised by the framework during
@@ -367,4 +379,129 @@ func NewEncryptTransformer(opts ...EncryptOption) TransformerPort {
 // Returns TransformerPort which can be registered with a TransformerRegistry.
 func NewPadesSignTransformer() TransformerPort {
 	return driven_transform_pades.New()
+}
+
+// NewWatermarkTransformer creates the "watermark" transformer for watermarking.
+//
+// Returns TransformerPort which accepts WatermarkOptions in the transform
+// configuration.
+func NewWatermarkTransformer() TransformerPort {
+	return driven_transform_watermark.New()
+}
+
+// NewPdfATransformer creates the "pdfa-convert" transformer for PDF/A conversion.
+//
+// Returns TransformerPort which accepts PdfAOptions in the transform configuration.
+func NewPdfATransformer() TransformerPort {
+	return driven_transform_pdfa.New()
+}
+
+// NewPdfUATransformer creates the "pdfua-enhance" transformer for PDF/UA enhancement.
+//
+// Returns TransformerPort which accepts PdfUAOptions in the transform configuration.
+func NewPdfUATransformer() TransformerPort {
+	return driven_transform_pdfua.New()
+}
+
+// NewLineariseTransformer creates the "linearise" transformer for fast web view.
+//
+// Returns TransformerPort which accepts LineariseOptions in the transform
+// configuration.
+func NewLineariseTransformer() TransformerPort {
+	return driven_transform_linearise.New()
+}
+
+// ObjStmOption configures the object stream transformer at construction time.
+type ObjStmOption = driven_transform_objstm.Option
+
+// WithObjStmMaxDecompressedStreamSize limits each decompressed object stream.
+//
+// Takes limit (int64) which specifies the size in bytes. Nonpositive values are
+// ignored.
+//
+// Returns ObjStmOption which applies the setting.
+func WithObjStmMaxDecompressedStreamSize(limit int64) ObjStmOption {
+	return driven_transform_objstm.WithMaxDecompressedStreamSize(limit)
+}
+
+// NewObjStmTransformer creates the "objstm-compress" transformer for object stream
+// compression.
+//
+// Takes opts (...ObjStmOption) which configure the transformer.
+//
+// Returns TransformerPort which accepts ObjStmOptions in the transform configuration.
+func NewObjStmTransformer(opts ...ObjStmOption) TransformerPort {
+	return driven_transform_objstm.New(opts...)
+}
+
+// NewFlattenTransformer creates the "flatten" transformer for flattening.
+//
+// Returns TransformerPort which accepts FlattenOptions in the transform configuration.
+func NewFlattenTransformer() TransformerPort {
+	return driven_transform_flatten.New()
+}
+
+// RedactionOption configures the redaction transformer at construction time.
+type RedactionOption = driven_transform_redaction.Option
+
+// WithRedactionMaxPatternLength limits the length of each redaction pattern.
+//
+// Takes limit (int) which specifies the length in bytes. Nonpositive values are
+// ignored.
+//
+// Returns RedactionOption which applies the setting.
+func WithRedactionMaxPatternLength(limit int) RedactionOption {
+	return driven_transform_redaction.WithMaxPatternLength(limit)
+}
+
+// WithRedactionMaxPatternCount limits the number of patterns per redaction call.
+//
+// Takes limit (int) which specifies the pattern count. Nonpositive values are ignored.
+//
+// Returns RedactionOption which applies the setting.
+func WithRedactionMaxPatternCount(limit int) RedactionOption {
+	return driven_transform_redaction.WithMaxPatternCount(limit)
+}
+
+// WithRedactionCancellationCheckEvery sets how often the matcher checks for
+// cancellation.
+//
+// Takes every (int) which specifies the number of matches between checks. Nonpositive
+// values are ignored.
+//
+// Returns RedactionOption which applies the setting.
+func WithRedactionCancellationCheckEvery(every int) RedactionOption {
+	return driven_transform_redaction.WithCancellationCheckEvery(every)
+}
+
+// WithRedactionStringFields toggles redaction of annotation string fields (/Contents, /T)
+// and form XObject content streams. Defaults to true.
+//
+// Takes enabled (bool) which selects whether string-field redaction runs.
+//
+// Returns RedactionOption which can be passed to NewRedactionTransformer.
+func WithRedactionStringFields(enabled bool) RedactionOption {
+	return driven_transform_redaction.WithRedactStringFields(enabled)
+}
+
+// NewRedactionTransformer creates the "redaction" transformer for redaction.
+//
+// Takes opts (...RedactionOption) which configure the transformer.
+//
+// Returns TransformerPort which accepts RedactionOptions in the transform
+// configuration.
+func NewRedactionTransformer(opts ...RedactionOption) TransformerPort {
+	return driven_transform_redaction.New(opts...)
+}
+
+// NewCompressTransformer creates the "compress" transformer for stream compression.
+//
+// Returns TransformerPort which accepts CompressOptions in the transform configuration.
+// Returns error when the compression encoder cannot be created.
+func NewCompressTransformer() (TransformerPort, error) {
+	transformer, err := driven_transform_compress.New()
+	if err != nil {
+		return nil, fmt.Errorf("pdf: create compress transformer: %w", err)
+	}
+	return transformer, nil
 }

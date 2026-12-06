@@ -20,7 +20,6 @@ package apitest
 
 import (
 	"bytes"
-	"context"
 	"fmt"
 	"maps"
 	"path/filepath"
@@ -62,6 +61,17 @@ func Check(t *testing.T, surface Surface, goldenFile string) {
 	err = encoder.Encode(yamlNode)
 	require.NoError(t, err, "Failed to encode API snapshot to YAML")
 
+	compareGolden(t, goldenFile, buffer.Bytes())
+}
+
+// compareGolden compares content with a golden file, rewriting the file first under
+// -update.
+//
+// Takes t (*testing.T) which receives the failure.
+// Takes goldenFile (string) which is the golden file path.
+// Takes content ([]byte) which is the current snapshot.
+func compareGolden(t *testing.T, goldenFile string, content []byte) {
+	t.Helper()
 	goldenDir := filepath.Dir(goldenFile)
 	goldenName := filepath.Base(goldenFile)
 
@@ -69,13 +79,13 @@ func Check(t *testing.T, surface Surface, goldenFile string) {
 	require.NoError(t, err, "Failed to create sandbox for golden file directory")
 	defer func() {
 		if closeErr := sandbox.Close(); closeErr != nil {
-			_, l := logger_domain.From(context.Background(), log)
-			l.Warn("Failed to close sandbox", logger_domain.Error(closeErr), logger_domain.String("dir", goldenDir))
+			ctx, l := logger_domain.From(t.Context(), log)
+			l.Warn(ctx, "Failed to close sandbox", logger_domain.Error(closeErr), logger_domain.String("dir", goldenDir))
 		}
 	}()
 
 	if *update {
-		err = sandbox.WriteFile(goldenName, buffer.Bytes(), 0600)
+		err = sandbox.WriteFile(goldenName, content, 0600)
 		require.NoError(t, err, "Failed to write golden file")
 		t.Logf("Golden file updated: %s", goldenFile)
 	}
@@ -86,7 +96,7 @@ func Check(t *testing.T, surface Surface, goldenFile string) {
 	}
 	require.NoError(t, err)
 
-	require.Equal(t, string(expected), buffer.String(), "API surface has changed. Run 'go test -update' to accept the changes.")
+	require.Equal(t, string(expected), string(content), "API surface has changed. Run 'go test -update' to accept the changes.")
 }
 
 // generateAPISnapshotYAML creates a YAML node tree that represents the API surface.

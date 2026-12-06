@@ -28,11 +28,11 @@ import (
 
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/fonts"
-	"piko.sh/piko/internal/generator/generator_adapters"
-	"piko.sh/piko/internal/generator/generator_domain"
 	"piko.sh/piko/internal/layouter/layouter_adapters"
 	"piko.sh/piko/internal/layouter/layouter_domain"
 	"piko.sh/piko/internal/layouter/layouter_dto"
+	"piko.sh/piko/internal/pagecontract/pagecontract_adapters"
+	"piko.sh/piko/internal/pagecontract/pagecontract_domain"
 	"piko.sh/piko/internal/pdfwriter/pdfwriter_adapters"
 	"piko.sh/piko/internal/pdfwriter/pdfwriter_adapters/driven_svgwriter"
 	"piko.sh/piko/internal/pdfwriter/pdfwriter_domain"
@@ -166,8 +166,8 @@ func (s *ManifestService) Load(ctx context.Context) (err error) {
 		}
 	}()
 
-	provider := generator_adapters.NewFlatBufferManifestProvider(
-		s.manifestPath, generator_adapters.WithFlatBufferManifestSandbox(sandbox),
+	provider := pagecontract_adapters.NewFlatBufferManifestProvider(
+		s.manifestPath, pagecontract_adapters.WithFlatBufferManifestSandbox(sandbox),
 	)
 	if err := s.runner.load(ctx, provider); err != nil {
 		return fmt.Errorf("pdf: loading manifest from %q: %w", s.manifestPath, err)
@@ -223,10 +223,10 @@ func (r *manifestTemplateRunner) RunPdfWithProps(
 
 // load reads the manifest from provider and makes it the runner's current store.
 //
-// Takes provider (generator_domain.ManifestProviderPort) which supplies the manifest.
+// Takes provider (pagecontract_domain.ManifestProviderPort) which supplies the manifest.
 //
 // Returns error when the manifest cannot be loaded.
-func (r *manifestTemplateRunner) load(ctx context.Context, provider generator_domain.ManifestProviderPort) error {
+func (r *manifestTemplateRunner) load(ctx context.Context, provider pagecontract_domain.ManifestProviderPort) error {
 	store, err := templater_adapters.NewManifestStore(ctx, provider)
 	if err != nil {
 		return err

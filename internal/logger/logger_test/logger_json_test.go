@@ -37,7 +37,7 @@ import (
 	"piko.sh/piko/internal/logger/logger_dto"
 )
 
-func setupJSONTestLogger(t *testing.T, loggerConfig logger_dto.Config) (logger_domain.Logger, func() string) {
+func setupJSONTestLogger(t *testing.T, loggerConfig logger_dto.Config) (*logger_domain.Logger, func() string) {
 	t.Helper()
 
 	buffer := new(bytes.Buffer)
@@ -87,7 +87,7 @@ func TestJSONOutput_FormatAndFields(t *testing.T) {
 	testDuration := 15 * time.Second
 	testErr := errors.New("this is a test error")
 
-	log.Info("json serialisation test",
+	log.Info(context.Background(), "json serialisation test",
 		logger_domain.String("string_key", "hello world"),
 		logger_domain.Int("int_key", 12345),
 		logger_domain.Float64("float_key", 3.14159),
@@ -130,7 +130,7 @@ func TestJSONOutput_WithAddSourceDisabled(t *testing.T) {
 	}
 	log, getOutput := setupJSONTestLogger(t, loggerConfig)
 
-	log.Info("this log should not have a source key")
+	log.Info(context.Background(), "this log should not have a source key")
 
 	output := getOutput()
 	data := unmarshalLogLine(t, output)
@@ -148,10 +148,10 @@ func TestJSONOutput_LevelFiltering(t *testing.T) {
 	}
 	log, getOutput := setupJSONTestLogger(t, loggerConfig)
 
-	log.Debug("This should be filtered")
-	log.Info("This should also be filtered")
-	log.Warn("This is a warning", logger_domain.Int("code", 1))
-	log.Error("This is an error", logger_domain.Int("code", 2))
+	log.Debug(context.Background(), "This should be filtered")
+	log.Info(context.Background(), "This should also be filtered")
+	log.Warn(context.Background(), "This is a warning", logger_domain.Int("code", 1))
+	log.Error(context.Background(), "This is an error", logger_domain.Int("code", 2))
 
 	output := getOutput()
 	lines := strings.Split(strings.TrimSpace(output), "\n")
@@ -175,7 +175,7 @@ func TestJSONOutput_WithAttrs(t *testing.T) {
 		logger_domain.String("version", "v2.1.0"),
 	)
 
-	contextualLog.Info("request processed", logger_domain.String("path", "/users"), logger_domain.Int("status", 200))
+	contextualLog.Info(context.Background(), "request processed", logger_domain.String("path", "/users"), logger_domain.Int("status", 200))
 
 	output := getOutput()
 	data := unmarshalLogLine(t, output)
@@ -190,7 +190,7 @@ func TestJSONOutput_WithGroupedAttrs(t *testing.T) {
 	loggerConfig := loadConfigFromYAML(t, "testdata/json_output.yaml")
 	log, getOutput := setupJSONTestLogger(t, loggerConfig)
 
-	log.Info("user action",
+	log.Info(context.Background(), "user action",
 		slog.Group("user",
 			slog.String("name", "alice"),
 			slog.Int("id", 123),
@@ -217,7 +217,7 @@ func TestJSONOutput_EmptyAndNilValues(t *testing.T) {
 	loggerConfig := loadConfigFromYAML(t, "testdata/json_output.yaml")
 	log, getOutput := setupJSONTestLogger(t, loggerConfig)
 
-	log.Info("",
+	log.Info(context.Background(), "",
 		logger_domain.String("empty_string", ""),
 		logger_domain.Error(nil),
 		logger_domain.Field("nil_field", nil),
@@ -245,7 +245,7 @@ func TestJSONOutput_ConcurrencySafety(t *testing.T) {
 	for i := range numGoroutines {
 		go func(id int) {
 			defer wg.Done()
-			log.Info("log from goroutine", logger_domain.Int("goroutine_id", id))
+			log.Info(context.Background(), "log from goroutine", logger_domain.Int("goroutine_id", id))
 		}(i)
 	}
 

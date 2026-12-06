@@ -49,7 +49,7 @@ func init() {
 		metric.WithDescription("Number of CSS processing tasks"),
 	)
 	if err != nil {
-		log.Error("Failed to create ProcessCount metric", logger_domain.Error(err))
+		otel.Handle(err)
 	}
 
 	ProcessDuration, err = Meter.Float64Histogram(
@@ -58,7 +58,7 @@ func init() {
 		metric.WithUnit("ms"),
 	)
 	if err != nil {
-		log.Error("Failed to create ProcessDuration metric", logger_domain.Error(err))
+		otel.Handle(err)
 	}
 
 	ProcessErrorCount, err = Meter.Int64Counter(
@@ -66,6 +66,6 @@ func init() {
 		metric.WithDescription("Number of CSS processing errors"),
 	)
 	if err != nil {
-		log.Error("Failed to create ProcessErrorCount metric", logger_domain.Error(err))
+		otel.Handle(err)
 	}
 }

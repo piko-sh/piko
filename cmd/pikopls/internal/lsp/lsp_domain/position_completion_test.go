@@ -2174,20 +2174,7 @@ func TestAnalyseCompletionContext(t *testing.T) {
 
 func TestCollectNodeDirectives(t *testing.T) {
 	t.Run("collects all standard directives", func(t *testing.T) {
-		node := &ast_domain.TemplateNode{
-			DirIf:       &ast_domain.Directive{Type: ast_domain.DirectiveIf},
-			DirElseIf:   &ast_domain.Directive{Type: ast_domain.DirectiveElseIf},
-			DirFor:      &ast_domain.Directive{Type: ast_domain.DirectiveFor},
-			DirShow:     &ast_domain.Directive{Type: ast_domain.DirectiveShow},
-			DirModel:    &ast_domain.Directive{Type: ast_domain.DirectiveModel},
-			DirText:     &ast_domain.Directive{Type: ast_domain.DirectiveText},
-			DirHTML:     &ast_domain.Directive{Type: ast_domain.DirectiveHTML},
-			DirClass:    &ast_domain.Directive{Type: ast_domain.DirectiveClass},
-			DirStyle:    &ast_domain.Directive{Type: ast_domain.DirectiveStyle},
-			DirKey:      nil,
-			DirContext:  nil,
-			DirScaffold: nil,
-		}
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{Type: ast_domain.DirectiveIf}).SetDirective(ast_domain.DirectiveElseIf, &ast_domain.Directive{Type: ast_domain.DirectiveElseIf}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{Type: ast_domain.DirectiveFor}).SetDirective(ast_domain.DirectiveShow, &ast_domain.Directive{Type: ast_domain.DirectiveShow}).SetDirective(ast_domain.DirectiveModel, &ast_domain.Directive{Type: ast_domain.DirectiveModel}).SetDirective(ast_domain.DirectiveText, &ast_domain.Directive{Type: ast_domain.DirectiveText}).SetDirective(ast_domain.DirectiveHTML, &ast_domain.Directive{Type: ast_domain.DirectiveHTML}).SetDirective(ast_domain.DirectiveClass, &ast_domain.Directive{Type: ast_domain.DirectiveClass}).SetDirective(ast_domain.DirectiveStyle, &ast_domain.Directive{Type: ast_domain.DirectiveStyle})
 
 		directives := collectNodeDirectives(node)
 
@@ -2207,12 +2194,10 @@ func TestCollectNodeDirectives(t *testing.T) {
 	})
 
 	t.Run("collects bind directives", func(t *testing.T) {
-		node := &ast_domain.TemplateNode{
-			Binds: map[string]*ast_domain.Directive{
-				"class": {Type: ast_domain.DirectiveBind, Arg: "class"},
-				"style": {Type: ast_domain.DirectiveBind, Arg: "style"},
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetBinds(map[string]*ast_domain.Directive{
+			"class": {Type: ast_domain.DirectiveBind, Arg: "class"},
+			"style": {Type: ast_domain.DirectiveBind, Arg: "style"},
+		})
 
 		directives := collectNodeDirectives(node)
 		bindCount := 0
@@ -2227,15 +2212,13 @@ func TestCollectNodeDirectives(t *testing.T) {
 	})
 
 	t.Run("collects event directives", func(t *testing.T) {
-		node := &ast_domain.TemplateNode{
-			OnEvents: map[string][]ast_domain.Directive{
-				"click": {{Type: ast_domain.DirectiveOn, Arg: "click"}},
-				"submit": {
-					{Type: ast_domain.DirectiveOn, Arg: "submit"},
-					{Type: ast_domain.DirectiveOn, Arg: "submit"},
-				},
+		node := (&ast_domain.TemplateNode{}).SetOnEvents(map[string][]ast_domain.Directive{
+			"click": {{Type: ast_domain.DirectiveOn, Arg: "click"}},
+			"submit": {
+				{Type: ast_domain.DirectiveOn, Arg: "submit"},
+				{Type: ast_domain.DirectiveOn, Arg: "submit"},
 			},
-		}
+		})
 
 		directives := collectNodeDirectives(node)
 		eventCount := 0
@@ -2268,18 +2251,16 @@ func TestProcessNodeDynamicAttrs(t *testing.T) {
 			SourceLength:     5,
 			RelativeLocation: ast_domain.Location{},
 		}
-		node := &ast_domain.TemplateNode{
-			DynamicAttributes: []ast_domain.DynamicAttribute{
-				{
-					Name:       "title",
-					Expression: expression,
-					Location: ast_domain.Location{
-						Line:   1,
-						Column: 10,
-					},
+		node := (&ast_domain.TemplateNode{}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+			{
+				Name:       "title",
+				Expression: expression,
+				Location: ast_domain.Location{
+					Line:   1,
+					Column: 10,
 				},
 			},
-		}
+		})
 
 		rangeMap := make(map[ast_domain.Expression]protocol.Range)
 		processNodeDynamicAttrs(node, rangeMap)
@@ -2310,19 +2291,17 @@ func TestProcessNodeRichText(t *testing.T) {
 			SourceLength:     8,
 			RelativeLocation: ast_domain.Location{},
 		}
-		node := &ast_domain.TemplateNode{
-			RichText: []ast_domain.TextPart{
-				{IsLiteral: true, Literal: "Hello, "},
-				{
-					IsLiteral:  false,
-					Expression: expression,
-					Location: ast_domain.Location{
-						Line:   1,
-						Column: 8,
-					},
+		node := (&ast_domain.TemplateNode{}).SetRichText([]ast_domain.TextPart{
+			{IsLiteral: true, Literal: "Hello, "},
+			{
+				IsLiteral:  false,
+				Expression: expression,
+				Location: ast_domain.Location{
+					Line:   1,
+					Column: 8,
 				},
 			},
-		}
+		})
 
 		rangeMap := make(map[ast_domain.Expression]protocol.Range)
 		processNodeRichText(node, rangeMap)
@@ -2336,11 +2315,9 @@ func TestProcessNodeRichText(t *testing.T) {
 	})
 
 	t.Run("literal-only rich text produces empty range map", func(t *testing.T) {
-		node := &ast_domain.TemplateNode{
-			RichText: []ast_domain.TextPart{
-				{IsLiteral: true, Literal: "Just text"},
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetRichText([]ast_domain.TextPart{
+			{IsLiteral: true, Literal: "Just text"},
+		})
 
 		rangeMap := make(map[ast_domain.Expression]protocol.Range)
 		processNodeRichText(node, rangeMap)
@@ -2368,20 +2345,18 @@ func TestProcessNodeDirectives(t *testing.T) {
 			SourceLength:     7,
 			RelativeLocation: ast_domain.Location{},
 		}
-		node := &ast_domain.TemplateNode{
-			DirIf: &ast_domain.Directive{
-				Type:       ast_domain.DirectiveIf,
-				Expression: expression,
-				Location: ast_domain.Location{
-					Line:   5,
-					Column: 10,
-				},
-				AttributeRange: ast_domain.Range{
-					Start: ast_domain.Location{Line: 5, Column: 1},
-					End:   ast_domain.Location{Line: 5, Column: 20},
-				},
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
+			Type:       ast_domain.DirectiveIf,
+			Expression: expression,
+			Location: ast_domain.Location{
+				Line:   5,
+				Column: 10,
 			},
-		}
+			AttributeRange: ast_domain.Range{
+				Start: ast_domain.Location{Line: 5, Column: 1},
+				End:   ast_domain.Location{Line: 5, Column: 20},
+			},
+		})
 
 		rangeMap := make(map[ast_domain.Expression]protocol.Range)
 		processNodeDirectives(node, rangeMap)
@@ -2396,17 +2371,15 @@ func TestProcessNodeDirectives(t *testing.T) {
 			Name:         "hidden",
 			SourceLength: 6,
 		}
-		node := &ast_domain.TemplateNode{
-			DirIf: &ast_domain.Directive{
-				Type:       ast_domain.DirectiveIf,
-				Expression: expression,
-				Location: ast_domain.Location{
-					Line:   1,
-					Column: 1,
-				},
-				AttributeRange: ast_domain.Range{},
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
+			Type:       ast_domain.DirectiveIf,
+			Expression: expression,
+			Location: ast_domain.Location{
+				Line:   1,
+				Column: 1,
 			},
-		}
+			AttributeRange: ast_domain.Range{},
+		})
 
 		rangeMap := make(map[ast_domain.Expression]protocol.Range)
 		processNodeDirectives(node, rangeMap)
@@ -2446,31 +2419,27 @@ func TestProcessExpressionsInNode(t *testing.T) {
 			RelativeLocation: ast_domain.Location{},
 		}
 
-		node := &ast_domain.TemplateNode{
-			DynamicAttributes: []ast_domain.DynamicAttribute{
-				{
-					Name:       "title",
-					Expression: dynExpr,
-					Location:   ast_domain.Location{Line: 1, Column: 5},
-				},
+		node := (&ast_domain.TemplateNode{}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+			{
+				Name:       "title",
+				Expression: dynExpr,
+				Location:   ast_domain.Location{Line: 1, Column: 5},
 			},
-			DirIf: &ast_domain.Directive{
-				Type:       ast_domain.DirectiveIf,
-				Expression: dirExpr,
-				Location:   ast_domain.Location{Line: 1, Column: 20},
-				AttributeRange: ast_domain.Range{
-					Start: ast_domain.Location{Line: 1, Column: 15},
-					End:   ast_domain.Location{Line: 1, Column: 30},
-				},
+		}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
+			Type:       ast_domain.DirectiveIf,
+			Expression: dirExpr,
+			Location:   ast_domain.Location{Line: 1, Column: 20},
+			AttributeRange: ast_domain.Range{
+				Start: ast_domain.Location{Line: 1, Column: 15},
+				End:   ast_domain.Location{Line: 1, Column: 30},
 			},
-			RichText: []ast_domain.TextPart{
-				{
-					IsLiteral:  false,
-					Expression: richExpr,
-					Location:   ast_domain.Location{Line: 2, Column: 1},
-				},
+		}).SetRichText([]ast_domain.TextPart{
+			{
+				IsLiteral:  false,
+				Expression: richExpr,
+				Location:   ast_domain.Location{Line: 2, Column: 1},
 			},
-		}
+		})
 
 		rangeMap := make(map[ast_domain.Expression]protocol.Range)
 		processExpressionsInNode(node, rangeMap)
@@ -2568,20 +2537,19 @@ func TestBuildExpressionRangeMap(t *testing.T) {
 			SourceLength:     5,
 			RelativeLocation: ast_domain.Location{},
 		}
-		node := &ast_domain.TemplateNode{
+		node := (&ast_domain.TemplateNode{
 			TagName:  "div",
 			NodeType: ast_domain.NodeElement,
 			GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 				OriginalSourcePath: &docPath,
 			},
-			DynamicAttributes: []ast_domain.DynamicAttribute{
-				{
-					Name:       "count",
-					Expression: expression,
-					Location:   ast_domain.Location{Line: 1, Column: 5},
-				},
+		}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+			{
+				Name:       "count",
+				Expression: expression,
+				Location:   ast_domain.Location{Line: 1, Column: 5},
 			},
-		}
+		})
 		tree := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{node},
 		}
@@ -2598,20 +2566,19 @@ func TestBuildExpressionRangeMap(t *testing.T) {
 			Name:         "count",
 			SourceLength: 5,
 		}
-		node := &ast_domain.TemplateNode{
+		node := (&ast_domain.TemplateNode{
 			TagName:  "div",
 			NodeType: ast_domain.NodeElement,
 			GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 				OriginalSourcePath: new("other/file.pkc"),
 			},
-			DynamicAttributes: []ast_domain.DynamicAttribute{
-				{
-					Name:       "count",
-					Expression: expression,
-					Location:   ast_domain.Location{Line: 1, Column: 5},
-				},
+		}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+			{
+				Name:       "count",
+				Expression: expression,
+				Location:   ast_domain.Location{Line: 1, Column: 5},
 			},
-		}
+		})
 		tree := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{node},
 		}
@@ -2662,20 +2629,19 @@ func TestBuildExpressionRangeMap(t *testing.T) {
 			SourceLength:     4,
 			RelativeLocation: ast_domain.Location{},
 		}
-		child := &ast_domain.TemplateNode{
+		child := (&ast_domain.TemplateNode{
 			TagName:  "span",
 			NodeType: ast_domain.NodeElement,
 			GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 				OriginalSourcePath: &docPath,
 			},
-			RichText: []ast_domain.TextPart{
-				{
-					IsLiteral:  false,
-					Expression: childExpr,
-					Location:   ast_domain.Location{Line: 2, Column: 3},
-				},
+		}).SetRichText([]ast_domain.TextPart{
+			{
+				IsLiteral:  false,
+				Expression: childExpr,
+				Location:   ast_domain.Location{Line: 2, Column: 3},
 			},
-		}
+		})
 		parent := &ast_domain.TemplateNode{
 			TagName:  "div",
 			NodeType: ast_domain.NodeElement,

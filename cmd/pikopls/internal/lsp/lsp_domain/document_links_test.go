@@ -191,7 +191,7 @@ func TestTryCreateLinkFromAttribute(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			got := document.tryCreateLinkFromAttribute(context.Background(), node, tc.attr)
+			got := document.tryCreateLinkFromAttribute(t.Context(), node, tc.attr)
 			if tc.wantNil && got != nil {
 				t.Errorf("expected nil, got %+v", got)
 			}
@@ -218,7 +218,7 @@ func TestGetDocumentLinks_GuardClauses(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			links, err := tc.document.GetDocumentLinks(context.Background())
+			links, err := tc.document.GetDocumentLinks(t.Context())
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -236,7 +236,7 @@ func TestGetDocumentLinks_WithEmptyAST(t *testing.T) {
 		}).
 		Build()
 
-	links, err := document.GetDocumentLinks(context.Background())
+	links, err := document.GetDocumentLinks(t.Context())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -253,7 +253,7 @@ func TestExtractLinksFromNode(t *testing.T) {
 	node := newTestNode("div", 1, 1)
 	addAttribute(node, "class", "container")
 
-	links := document.extractLinksFromNode(context.Background(), node)
+	links := document.extractLinksFromNode(t.Context(), node)
 	if len(links) != 0 {
 		t.Errorf("expected no links from node with only class attribute, got %d", len(links))
 	}
@@ -448,7 +448,7 @@ func TestResolvePartialToURI_WithResolver(t *testing.T) {
 		}).
 		Build()
 
-	got := document.resolvePartialToURI(context.Background(), "mymodule/card.pk", "/test/page.pk")
+	got := document.resolvePartialToURI(t.Context(), "mymodule/card.pk", "/test/page.pk")
 	if got == "" {
 		t.Error("expected non-empty URI from resolver")
 	}
@@ -504,7 +504,7 @@ func TestCreateAssetLink(t *testing.T) {
 			document := builder.Build()
 
 			loc := ast_domain.Location{Line: 3, Column: 5}
-			got := document.createAssetLink(context.Background(), tc.assetPath, loc)
+			got := document.createAssetLink(t.Context(), tc.assetPath, loc)
 			if tc.wantNil {
 				if got != nil {
 					t.Errorf("expected nil, got %+v", got)
@@ -556,7 +556,7 @@ func TestResolvePartialLink(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			attributeLocation := ast_domain.Location{Line: 1, Column: 5}
-			got := tc.document.resolvePartialLink(context.Background(), tc.node, "card", attributeLocation)
+			got := tc.document.resolvePartialLink(t.Context(), tc.node, "card", attributeLocation)
 			if tc.wantNil {
 				if got != nil {
 					t.Errorf("expected nil, got %+v", got)

@@ -41,7 +41,7 @@ func TestCheckIfModifiedSince_NotModified(t *testing.T) {
 		LastModified: lastModified,
 	}
 
-	request := httptest.NewRequest(http.MethodGet, "/file", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/file", nil)
 	request.Header.Set(headerIfModifiedSince, lastModified.UTC().Format(http.TimeFormat))
 	recorder := httptest.NewRecorder()
 
@@ -60,7 +60,7 @@ func TestCheckIfModifiedSince_Modified(t *testing.T) {
 		LastModified: lastModified,
 	}
 
-	request := httptest.NewRequest(http.MethodGet, "/file", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/file", nil)
 	request.Header.Set(headerIfModifiedSince, clientTime.UTC().Format(http.TimeFormat))
 	recorder := httptest.NewRecorder()
 
@@ -77,7 +77,7 @@ func TestCheckIfModifiedSince_NoHeader(t *testing.T) {
 		LastModified: time.Now(),
 	}
 
-	request := httptest.NewRequest(http.MethodGet, "/file", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/file", nil)
 	recorder := httptest.NewRecorder()
 
 	result := checkIfModifiedSince(recorder, request, info)
@@ -90,7 +90,7 @@ func TestCheckIfModifiedSince_ZeroLastModified(t *testing.T) {
 
 	info := &storage_domain.ObjectInfo{}
 
-	request := httptest.NewRequest(http.MethodGet, "/file", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/file", nil)
 	request.Header.Set(headerIfModifiedSince, time.Now().UTC().Format(http.TimeFormat))
 	recorder := httptest.NewRecorder()
 
@@ -106,7 +106,7 @@ func TestCheckIfModifiedSince_InvalidDateFormat(t *testing.T) {
 		LastModified: time.Now(),
 	}
 
-	request := httptest.NewRequest(http.MethodGet, "/file", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/file", nil)
 	request.Header.Set(headerIfModifiedSince, "not-a-date")
 	recorder := httptest.NewRecorder()
 
@@ -122,7 +122,7 @@ func TestCheckIfModifiedSince_SkippedWhenIfNoneMatchPresent(t *testing.T) {
 		LastModified: time.Date(2026, 1, 15, 10, 0, 0, 0, time.UTC),
 	}
 
-	request := httptest.NewRequest(http.MethodGet, "/file", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/file", nil)
 	request.Header.Set(headerIfNoneMatch, `"some-etag"`)
 	request.Header.Set(headerIfModifiedSince, info.LastModified.UTC().Format(http.TimeFormat))
 	recorder := httptest.NewRecorder()
@@ -139,7 +139,7 @@ func TestCheckETagMatch_Match(t *testing.T) {
 		ETag: `"abc123"`,
 	}
 
-	request := httptest.NewRequest(http.MethodGet, "/file", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/file", nil)
 	request.Header.Set(headerIfNoneMatch, `"abc123"`)
 	recorder := httptest.NewRecorder()
 
@@ -156,7 +156,7 @@ func TestCheckETagMatch_NoMatch(t *testing.T) {
 		ETag: `"abc123"`,
 	}
 
-	request := httptest.NewRequest(http.MethodGet, "/file", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/file", nil)
 	request.Header.Set(headerIfNoneMatch, `"different"`)
 	recorder := httptest.NewRecorder()
 
@@ -172,7 +172,7 @@ func TestCheckETagMatch_EmptyClientETag(t *testing.T) {
 		ETag: `"abc123"`,
 	}
 
-	request := httptest.NewRequest(http.MethodGet, "/file", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/file", nil)
 	recorder := httptest.NewRecorder()
 
 	result := checkETagMatch(recorder, request, info)
@@ -185,7 +185,7 @@ func TestCheckETagMatch_EmptyServerETag(t *testing.T) {
 
 	info := &storage_domain.ObjectInfo{}
 
-	request := httptest.NewRequest(http.MethodGet, "/file", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/file", nil)
 	request.Header.Set(headerIfNoneMatch, `"abc123"`)
 	recorder := httptest.NewRecorder()
 
@@ -520,7 +520,7 @@ func TestUploadHandler_MethodNotAllowed(t *testing.T) {
 
 	handler := NewHandler(nil, storage_domain.PresignConfig{})
 
-	request := httptest.NewRequest(http.MethodGet, "/upload?token=abc", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/upload?token=abc", nil)
 	recorder := httptest.NewRecorder()
 
 	handler.ServeHTTP(recorder, request)
@@ -534,7 +534,7 @@ func TestUploadHandler_MissingToken(t *testing.T) {
 
 	handler := NewHandler(nil, storage_domain.PresignConfig{})
 
-	request := httptest.NewRequest(http.MethodPut, "/upload", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/upload", nil)
 	recorder := httptest.NewRecorder()
 
 	handler.ServeHTTP(recorder, request)
@@ -555,7 +555,7 @@ func TestUploadHandler_InvalidToken(t *testing.T) {
 	}
 	handler := NewHandler(nil, config)
 
-	request := httptest.NewRequest(http.MethodPut, "/upload?token=invalid-token-value", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/upload?token=invalid-token-value", nil)
 	recorder := httptest.NewRecorder()
 
 	handler.ServeHTTP(recorder, request)
@@ -569,7 +569,7 @@ func TestDownloadHandler_MethodNotAllowed(t *testing.T) {
 
 	handler := NewDownloadHandler(nil, storage_domain.PresignConfig{})
 
-	request := httptest.NewRequest(http.MethodPost, "/download?token=abc", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/download?token=abc", nil)
 	recorder := httptest.NewRecorder()
 
 	handler.ServeHTTP(recorder, request)
@@ -583,7 +583,7 @@ func TestDownloadHandler_MissingToken(t *testing.T) {
 
 	handler := NewDownloadHandler(nil, storage_domain.PresignConfig{})
 
-	request := httptest.NewRequest(http.MethodGet, "/download", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/download", nil)
 	recorder := httptest.NewRecorder()
 
 	handler.ServeHTTP(recorder, request)
@@ -604,7 +604,7 @@ func TestDownloadHandler_InvalidToken(t *testing.T) {
 	}
 	handler := NewDownloadHandler(nil, config)
 
-	request := httptest.NewRequest(http.MethodGet, "/download?token=bad.token", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/download?token=bad.token", nil)
 	recorder := httptest.NewRecorder()
 
 	handler.ServeHTTP(recorder, request)
@@ -618,7 +618,7 @@ func TestPublicDownloadHandler_MethodNotAllowed(t *testing.T) {
 
 	handler := NewPublicDownloadHandler(nil)
 
-	request := httptest.NewRequest(http.MethodPost, "/_piko/storage/public/s3/repo/key.txt", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_piko/storage/public/s3/repo/key.txt", nil)
 	recorder := httptest.NewRecorder()
 
 	handler.ServeHTTP(recorder, request)
@@ -632,7 +632,7 @@ func TestPublicDownloadHandler_InvalidPath(t *testing.T) {
 
 	handler := NewPublicDownloadHandler(nil)
 
-	request := httptest.NewRequest(http.MethodGet, "/too/short", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/too/short", nil)
 	recorder := httptest.NewRecorder()
 
 	handler.ServeHTTP(recorder, request)

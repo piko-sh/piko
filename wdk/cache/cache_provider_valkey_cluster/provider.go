@@ -95,18 +95,12 @@ func NewValkeyClusterProvider(config Config) (*ValkeyClusterProvider, error) {
 		return nil, fmt.Errorf("failed to connect to valkey cluster at %v: %w", config.InitAddress, err)
 	}
 
-	provider := &ValkeyClusterProvider{
+	return &ValkeyClusterProvider{
 		client: client,
 		caches: make(map[string]any),
 		config: config,
 		mu:     sync.RWMutex{},
-	}
-
-	_, l := logger.From(context.Background(), log)
-	l.Internal("Valkey Cluster provider initialised",
-		logger.Strings("addresses", config.InitAddress))
-
-	return provider, nil
+	}, nil
 }
 
 // CreateNamespaceTyped creates a new Valkey Cluster cache instance for the given
@@ -135,12 +129,12 @@ func (p *ValkeyClusterProvider) Close() error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
-	_, l := logger.From(context.Background(), log)
+	ctx, l := logger.From(context.Background(), log)
 
 	p.client.Close()
 	p.caches = make(map[string]any)
 
-	l.Internal("Closed Valkey Cluster provider")
+	l.Internal(ctx, "Closed Valkey Cluster provider")
 	return nil
 }
 

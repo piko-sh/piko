@@ -171,7 +171,7 @@ func rewriteRelativeURLs(ctx context.Context, params rewriteParams, raw string) 
 	}
 
 	if len(raw) > maxRawHTMLBytes {
-		l.Warn("Skipping raw HTML rewrite: blob exceeds size cap",
+		l.Warn(ctx, "Skipping raw HTML rewrite: blob exceeds size cap",
 			logger_domain.String(keyPath, params.MdRelativePath),
 			logger_domain.Int("blob_bytes", len(raw)),
 			logger_domain.Int("max_bytes", maxRawHTMLBytes))
@@ -193,7 +193,7 @@ func rewriteRelativeURLs(ctx context.Context, params rewriteParams, raw string) 
 
 	for {
 		if err := ctx.Err(); err != nil {
-			l.Warn("Context cancelled while rewriting raw HTML attributes",
+			l.Warn(ctx, "Context cancelled while rewriting raw HTML attributes",
 				logger_domain.String(keyPath, params.MdRelativePath),
 				logger_domain.Error(err))
 			return raw, false
@@ -255,7 +255,7 @@ func (s *rewriteState) handleAttribute(ctx context.Context, lexer *htmllexer.Lex
 	}
 	if len(s.replacements) >= maxRawHTMLReplacements {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Exceeded maximum attribute rewrites in raw HTML block; skipping remainder",
+		l.Warn(ctx, "Exceeded maximum attribute rewrites in raw HTML block; skipping remainder",
 			logger_domain.String(keyPath, s.mdRelativePath),
 			logger_domain.Int("max", maxRawHTMLReplacements))
 		return true, true
@@ -336,7 +336,7 @@ func buildImgSrcReplacement(
 
 	resolved := filepath.Clean(filepath.Join(mdDirectory, srcValue))
 	if resolved == "." || resolved == "" || resolved == ".." || strings.HasPrefix(resolved, "../") || filepath.IsAbs(resolved) {
-		l.Warn("Skipping raw HTML asset that escapes sandbox",
+		l.Warn(ctx, "Skipping raw HTML asset that escapes sandbox",
 			logger_domain.String(keyPath, mdRelativePath),
 			logger_domain.String("src", srcValue))
 		return srcReplacement{}, false
@@ -344,7 +344,7 @@ func buildImgSrcReplacement(
 
 	serveURL, err := registrar.RegisterCollectionAsset(ctx, sandbox, resolved, collectionName)
 	if err != nil {
-		l.Warn("Failed to register raw HTML asset; preserving original src",
+		l.Warn(ctx, "Failed to register raw HTML asset; preserving original src",
 			logger_domain.String(keyPath, mdRelativePath),
 			logger_domain.String("src", srcValue),
 			logger_domain.String("resolved", resolved),

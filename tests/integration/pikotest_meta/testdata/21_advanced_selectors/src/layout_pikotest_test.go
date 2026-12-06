@@ -24,7 +24,7 @@ import (
 
 	"piko.sh/piko"
 
-	layout "testcase_21_advanced_selectors/pages/pages_layout_242e7772"
+	layout "testcase_21_advanced_selectors/dist/pages/pages_layout_23f64ed0"
 )
 
 func TestSelector_TagOnly(t *testing.T) {

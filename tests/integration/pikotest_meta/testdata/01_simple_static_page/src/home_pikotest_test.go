@@ -24,7 +24,7 @@ import (
 
 	"piko.sh/piko"
 
-	home "testcase_01_simple_static_page/pages/pages_home_16ddfae3"
+	home "testcase_01_simple_static_page/dist/pages/pages_home_dab9c3dd"
 )
 
 func TestSimpleStaticPage_Title(t *testing.T) {

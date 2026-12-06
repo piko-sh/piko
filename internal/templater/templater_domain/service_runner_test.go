@@ -51,7 +51,7 @@ func renderRequest() RenderRequest {
 		Page:     templater_dto.PageDefinition{OriginalPath: "pages/home.pk"},
 		Writer:   &bytes.Buffer{},
 		Response: httptest.NewRecorder(),
-		Request:  httptest.NewRequest(http.MethodGet, "/", nil),
+		Request:  httptest.NewRequestWithContext(context.Background(), http.MethodGet, "/", nil),
 	}
 }
 
@@ -79,7 +79,7 @@ func TestTemplaterService_WithoutARunnerReturnsAnError(t *testing.T) {
 
 	assert.ErrorIs(t, service.RenderPage(t.Context(), renderRequest()), errNoRunner)
 	assert.ErrorIs(t, service.RenderPartial(t.Context(), renderRequest()), errNoRunner)
-	_, err := service.ProbePage(t.Context(), templater_dto.PageDefinition{OriginalPath: "pages/home.pk"}, httptest.NewRequest(http.MethodGet, "/", nil), nil)
+	_, err := service.ProbePage(t.Context(), templater_dto.PageDefinition{OriginalPath: "pages/home.pk"}, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil), nil)
 	assert.ErrorIs(t, err, errNoRunner)
 }
 

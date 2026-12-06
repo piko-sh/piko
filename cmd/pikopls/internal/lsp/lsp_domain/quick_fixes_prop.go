@@ -59,7 +59,7 @@ func generateAddMissingPropFix(ctx context.Context, diagnostic protocol.Diagnost
 
 	insertInfo, err := findPropInsertionPoint(document, diagnostic.Range.Start)
 	if err != nil {
-		l.Debug("generateAddMissingPropFix: " + err.Error())
+		l.Debug(ctx, "generateAddMissingPropFix: "+err.Error())
 		return nil
 	}
 
@@ -86,12 +86,12 @@ func generateAddMissingPropFix(ctx context.Context, diagnostic protocol.Diagnost
 // Returns error when the document has no annotated AST, no component tag is found at the
 // position, or the tag end position cannot be found.
 func findPropInsertionPoint(document *document, position protocol.Position) (*propInsertionInfo, error) {
-	if document.AnnotationResult == nil || document.AnnotationResult.AnnotatedAST == nil || len(document.AnnotationResult.AnnotatedAST.RootNodes) == 0 {
+	if document.annotation() == nil || document.annotation().AnnotatedAST == nil || len(document.annotation().AnnotatedAST.RootNodes) == 0 {
 		return nil, errors.New("no annotated AST available")
 	}
 
 	componentTag := findComponentTagAtPosition(
-		document.AnnotationResult.AnnotatedAST.RootNodes,
+		document.annotation().AnnotatedAST.RootNodes,
 		position.Line,
 		position.Character,
 	)

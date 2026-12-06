@@ -89,7 +89,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar5.TagName = "span"
 	tempVar5.Attributes = staticAttrs_2
 	tempVar6 := arena.GetDirectWriter()
-	tempVar6.AppendString(strconv.FormatInt(int64(pageData.OwnData.InternalValue), 10))
+	tempVar6.AppendInt(int64(pageData.OwnData.InternalValue))
 	tempVar5.TextContentWriter = tempVar6
 	tempVar1.Children = append(tempVar1.Children, tempVar5)
 	rootAST.RootNodes = append(rootAST.RootNodes, tempVar1)
@@ -110,7 +110,7 @@ func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "child-component"}, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_child_d247007e"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "child"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeText
-	staticNode_1.TextContent = " Child&#39;s own state: "
+	staticNode_1.PrerenderedHTML = []byte(" Child&#39;s own state: ")
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_child_d247007e"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"}}
 }
 func init() {

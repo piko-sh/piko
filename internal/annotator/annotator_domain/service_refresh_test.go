@@ -19,6 +19,8 @@
 package annotator_domain
 
 import (
+	"bytes"
+	"context"
 	"maps"
 	"sync"
 	"testing"
@@ -98,7 +100,7 @@ func TestRefreshMutableComponentData_UnchangedContentReusesSnapshot(t *testing.T
 
 	fixture := newRefreshTestFixture()
 
-	snapshot, err := fixture.service.refreshMutableComponentData(t.Context(), fixture.service.fsReader, fixture.cached, nil)
+	snapshot, err := fixture.service.refreshMutableComponentData(t.Context(), fixture.service.fsReader, fixture.service.resolver, fixture.cached)
 
 	require.NoError(t, err)
 	assert.Same(t, fixture.cached, snapshot, "with no file changed there is nothing to refresh, so no fork is made")
@@ -117,7 +119,7 @@ func TestRefreshMutableComponentData_ForksInsteadOfWriting(t *testing.T) {
 	cachedPageVirtual := *cached.VirtualModule.ComponentsByHash[refreshTestPageHash]
 
 	fixture.editPage()
-	snapshot, err := fixture.service.refreshMutableComponentData(t.Context(), fixture.service.fsReader, cached, nil)
+	snapshot, err := fixture.service.refreshMutableComponentData(t.Context(), fixture.service.fsReader, fixture.service.resolver, cached)
 	require.NoError(t, err)
 
 	assert.Equal(t, cachedComponents, cached.ComponentGraph.Components, "the cached graph's map must not be written")
@@ -151,23 +153,9 @@ func TestRefreshMutableComponentData_ForksInsteadOfWriting(t *testing.T) {
 		"unchanged components are shared with the cached snapshot")
 	assert.Same(t, cached.VirtualModule.ComponentsByHash[refreshTestPartialHash], snapshot.VirtualModule.ComponentsByHash[refreshTestPartialHash])
 
-	again, err := fixture.service.refreshMutableComponentData(t.Context(), fixture.service.fsReader, snapshot, nil)
+	again, err := fixture.service.refreshMutableComponentData(t.Context(), fixture.service.fsReader, fixture.service.resolver, snapshot)
 	require.NoError(t, err)
 	assert.Same(t, snapshot, again, "the fork records the content it was parsed from, so refreshing it again finds nothing new")
-}
-
-func TestRefreshMutableComponentData_OnlyConsidersChangedComponents(t *testing.T) {
-	t.Parallel()
-
-	fixture := newRefreshTestFixture()
-	fixture.editPage()
-
-	snapshot, err := fixture.service.refreshMutableComponentData(t.Context(), fixture.service.fsReader, fixture.cached,
-		map[string]bool{refreshTestPartialHash: true})
-
-	require.NoError(t, err)
-	assert.Same(t, fixture.cached, snapshot,
-		"the edited page is outside the targeted set, so it is left for a later build to refresh")
 }
 
 func TestRefreshMutableComponentData_ConcurrentReadersOfCachedSnapshot(t *testing.T) {
@@ -199,9 +187,81 @@ func TestRefreshMutableComponentData_ConcurrentReadersOfCachedSnapshot(t *testin
 	}
 
 	for range 20 {
-		_, err := fixture.service.refreshMutableComponentData(t.Context(), fixture.service.fsReader, cached, nil)
+		_, err := fixture.service.refreshMutableComponentData(t.Context(), fixture.service.fsReader, fixture.service.resolver, cached)
 		require.NoError(t, err)
 	}
 	close(stop)
 	readers.Wait()
+}
+
+func TestRefreshMutableComponentData_RefreshesAnEditedComponentOutsideTheTargets(t *testing.T) {
+	t.Parallel()
+
+	fixture := newRefreshTestFixture()
+	fixture.fsReader.files[refreshTestPartialPath] = []byte(`<template><div>edited card</div></template>`)
+
+	fork, err := fixture.service.refreshMutableComponentData(t.Context(), fixture.service.fsReader, fixture.service.resolver, fixture.cached)
+
+	require.NoError(t, err)
+	require.NotSame(t, fixture.cached, fork, "an edit anywhere must not reuse the cached snapshot")
+	assert.Equal(t, `<template><div>edited card</div></template>`, string(fork.ComponentGraph.AllSourceContents[refreshTestPartialPath]))
+}
+
+type vouchingFSReader struct {
+	*mockFSReader
+	reads map[string]int
+}
+
+func (r *vouchingFSReader) ReadFile(ctx context.Context, path string) ([]byte, error) {
+	r.reads[path]++
+	return r.mockFSReader.ReadFile(ctx, path)
+}
+
+func (r *vouchingFSReader) ContentUnchanged(_ context.Context, path string, previous []byte) bool {
+	return bytes.Equal(r.files[path], previous)
+}
+
+func TestRefreshMutableComponentData_ReadsOnlyWhatTheReaderCannotVouchFor(t *testing.T) {
+	t.Parallel()
+
+	fixture := newRefreshTestFixture()
+	fixture.editPage()
+	reader := &vouchingFSReader{mockFSReader: fixture.fsReader, reads: make(map[string]int)}
+
+	fork, err := fixture.service.refreshMutableComponentData(t.Context(), reader, fixture.service.resolver, fixture.cached)
+
+	require.NoError(t, err)
+	require.NotSame(t, fixture.cached, fork)
+	assert.Equal(t, map[string]int{refreshTestPagePath: 1}, reader.reads, "the unchanged partial is not read")
+}
+
+func TestRefreshChangedComponentData_LeavesComponentsTheCallerVouchesForUncompared(t *testing.T) {
+	t.Parallel()
+
+	fixture := newRefreshTestFixture()
+	fixture.editPage()
+	reader := &vouchingFSReader{mockFSReader: fixture.fsReader, reads: make(map[string]int)}
+	vouched := func(path string) bool { return path == refreshTestPagePath }
+
+	snapshot, err := fixture.service.refreshChangedComponentData(t.Context(), reader, fixture.service.resolver, fixture.cached, vouched)
+
+	require.NoError(t, err)
+	assert.Same(t, fixture.cached, snapshot, "a component the caller vouches for keeps its cached content")
+	assert.Empty(t, reader.reads)
+}
+
+func TestRefreshChangedComponentData_StillRefreshesComponentsTheCallerDoesNotVouchFor(t *testing.T) {
+	t.Parallel()
+
+	fixture := newRefreshTestFixture()
+	fixture.editPage()
+	reader := &vouchingFSReader{mockFSReader: fixture.fsReader, reads: make(map[string]int)}
+	vouched := func(path string) bool { return path == refreshTestPartialPath }
+
+	fork, err := fixture.service.refreshChangedComponentData(t.Context(), reader, fixture.service.resolver, fixture.cached, vouched)
+
+	require.NoError(t, err)
+	require.NotSame(t, fixture.cached, fork)
+	assert.Equal(t, fixture.fsReader.files[refreshTestPagePath], fork.ComponentGraph.AllSourceContents[refreshTestPagePath])
+	assert.Equal(t, map[string]int{refreshTestPagePath: 1}, reader.reads)
 }

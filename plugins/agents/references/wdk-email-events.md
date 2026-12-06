@@ -188,14 +188,14 @@ Key NATS features:
 func handleOrder(msg *message.Message) error {
     var order Order
     if err := json.Unmarshal(msg.Payload, &order); err != nil {
-        log.Error("Invalid payload", "error", err)
+        log.Error(msg.Context(), "Invalid payload", logger.Error(err))
         return nil  // Ack malformed message
     }
     if err := processOrder(order); err != nil {
         if isTransient(err) {
             return err  // Nack for retry
         }
-        log.Error("Permanent failure", "error", err)
+        log.Error(msg.Context(), "Permanent failure", logger.Error(err))
         return nil  // Ack permanent failure
     }
     return nil

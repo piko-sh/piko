@@ -22,6 +22,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -30,6 +31,18 @@ import (
 
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/safedisk"
+)
+
+const (
+	// defaultFileResolverMaxBytes is the largest file, in bytes, that a FileResolver reads
+	// unless WithFileResolverMaxBytes sets another limit.
+	defaultFileResolverMaxBytes int64 = 16 << 20
+)
+
+var (
+	// ErrResolvedFileTooLarge is returned when a file named by a "file:" placeholder is
+	// larger than the resolver's size limit.
+	ErrResolvedFileTooLarge = errors.New("resolved file exceeds maximum size")
 )
 
 // FileResolver resolves placeholders like "file:path/to/your/file". This resolver
@@ -45,7 +58,13 @@ type FileResolver struct {
 
 	// sandbox provides restricted file system access; nil uses direct file I/O.
 	sandbox safedisk.Sandbox
+
+	// maxBytes is the largest file the resolver reads. Zero or below disables the limit.
+	maxBytes int64
 }
+
+// FileResolverOption configures a FileResolver.
+type FileResolverOption func(*FileResolver)
 
 var (
 	_ BatchResolver = (*FileResolver)(nil)
@@ -59,10 +78,11 @@ var (
 //
 // Takes sandbox (safedisk.Sandbox) which restricts file access to permitted paths, or nil
 // for unrestricted access.
+// Takes opts (...FileResolverOption) which adjust the resolver, such as its size limit.
 //
 // Returns *FileResolver which resolves file paths to their contents.
-func NewFileResolver(sandbox safedisk.Sandbox) *FileResolver {
-	return &FileResolver{sandbox: sandbox, sandboxFactory: nil}
+func NewFileResolver(sandbox safedisk.Sandbox, opts ...FileResolverOption) *FileResolver {
+	return NewFileResolverWithFactory(sandbox, nil, opts...)
 }
 
 // NewFileResolverWithFactory creates a new file content resolver with an optional sandbox
@@ -72,10 +92,15 @@ func NewFileResolver(sandbox safedisk.Sandbox) *FileResolver {
 // Takes sandbox (safedisk.Sandbox) which restricts file access to permitted paths, or nil
 // for unrestricted access.
 // Takes factory (safedisk.Factory) which creates sandboxes when sandbox is nil.
+// Takes opts (...FileResolverOption) which adjust the resolver, such as its size limit.
 //
 // Returns *FileResolver which resolves file paths to their contents.
-func NewFileResolverWithFactory(sandbox safedisk.Sandbox, factory safedisk.Factory) *FileResolver {
-	return &FileResolver{sandbox: sandbox, sandboxFactory: factory}
+func NewFileResolverWithFactory(sandbox safedisk.Sandbox, factory safedisk.Factory, opts ...FileResolverOption) *FileResolver {
+	r := &FileResolver{sandbox: sandbox, sandboxFactory: factory, maxBytes: defaultFileResolverMaxBytes}
+	for _, opt := range opts {
+		opt(r)
+	}
+	return r
 }
 
 // GetPrefix returns the prefix used to identify file-based paths.
@@ -94,7 +119,8 @@ func (*FileResolver) GetPrefix() string {
 // Takes value (string) which specifies the file path to read.
 //
 // Returns string which contains the trimmed file content.
-// Returns error when the file does not exist or cannot be read.
+// Returns error when the file does not exist, cannot be read, or is larger than the
+// resolver's size limit.
 func (r *FileResolver) Resolve(ctx context.Context, value string) (string, error) {
 	filePath := filepath.Clean(value)
 
@@ -102,7 +128,7 @@ func (r *FileResolver) Resolve(ctx context.Context, value string) (string, error
 	var err error
 
 	if r.sandbox != nil {
-		data, err = r.sandbox.ReadFile(filePath)
+		data, err = r.readLimited(r.sandbox, filePath)
 	} else {
 		data, err = r.readFileDirect(ctx, filePath)
 	}
@@ -169,12 +195,44 @@ func (r *FileResolver) readFileDirect(ctx context.Context, filePath string) ([]b
 	defer func() {
 		if closeErr := sandbox.Close(); closeErr != nil {
 			_, l := logger_domain.From(ctx, log)
-			l.Warn("Failed to close sandbox", logger_domain.Error(closeErr), logger_domain.String("dir", parentDir))
+			l.Warn(ctx, "Failed to close sandbox", logger_domain.Error(closeErr), logger_domain.String("dir", parentDir))
 		}
 	}()
 
-	baseName := filepath.Base(filePath)
-	return sandbox.ReadFile(baseName)
+	return r.readLimited(sandbox, filepath.Base(filePath))
+}
+
+// readLimited reads a file from the sandbox, stopping one byte past the size limit so an
+// oversized file is reported rather than loaded whole.
+//
+// Takes sandbox (safedisk.Sandbox) which holds the file.
+// Takes name (string) which is the file's path within the sandbox.
+//
+// Returns []byte which is the file content.
+// Returns error when the file cannot be opened or read, or exceeds the size limit.
+func (r *FileResolver) readLimited(sandbox safedisk.Sandbox, name string) (data []byte, err error) {
+	file, err := sandbox.Open(name)
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		if closeErr := file.Close(); closeErr != nil && err == nil {
+			err = fmt.Errorf("closing %q: %w", name, closeErr)
+		}
+	}()
+
+	var reader io.Reader = file
+	if r.maxBytes > 0 {
+		reader = io.LimitReader(file, r.maxBytes+1)
+	}
+	data, err = io.ReadAll(reader)
+	if err != nil {
+		return nil, err
+	}
+	if r.maxBytes > 0 && int64(len(data)) > r.maxBytes {
+		return nil, fmt.Errorf("%w (limit %d bytes)", ErrResolvedFileTooLarge, r.maxBytes)
+	}
+	return data, nil
 }
 
 // startWorkersAndFeedJobs starts workers and feeds unique values to them.
@@ -321,4 +379,16 @@ type fileResolveResult struct {
 
 	// content is the resolved value for the key.
 	content string
+}
+
+// WithFileResolverMaxBytes sets the largest file, in bytes, that the resolver reads. A
+// value of zero or below disables the limit.
+//
+// Takes maxBytes (int64) which is the limit in bytes.
+//
+// Returns FileResolverOption which applies the limit.
+func WithFileResolverMaxBytes(maxBytes int64) FileResolverOption {
+	return func(r *FileResolver) {
+		r.maxBytes = maxBytes
+	}
 }

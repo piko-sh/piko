@@ -18,10 +18,6 @@
 
 package annotator_domain
 
-// Defines OpenTelemetry metrics for monitoring compilation performance and tracking
-// operation counts. Provides counters, histograms, and gauges for observing annotator
-// behaviour including parse times, CSS processing, and error rates.
-
 import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric"

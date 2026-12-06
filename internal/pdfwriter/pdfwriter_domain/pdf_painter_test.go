@@ -450,6 +450,19 @@ func TestConfigurePainter_PdfA2A_EnablesTagging(t *testing.T) {
 	assert.NotNil(t, painter.structTree, "PDF/A-2a should automatically enable tagged PDF")
 }
 
+func TestConfigurePainter_PdfA3A_EnablesTaggingWhenUntagged(t *testing.T) {
+	t.Parallel()
+
+	painter := newPainterWithDefaults()
+
+	ConfigurePainter(painter, PainterConfig{
+		Tagged:     false,
+		PdfAConfig: &PdfAConfig{Level: PdfA3A},
+	})
+
+	assert.NotNil(t, painter.structTree, "PDF/A-3a should automatically enable tagged PDF")
+}
+
 func TestConfigurePainter_GlyphWidthFunc(t *testing.T) {
 	t.Parallel()
 

@@ -10,13 +10,13 @@ nav:
 
 # How to back a collection with a custom data source
 
-Markdown files in `content/` are the default collection source, but any data source can back a collection. A database, a headless CMS, or a JSON API all work. This guide shows how to implement a runtime provider that satisfies `pikoruntime.Provider` and register it at startup so `r.GetCollection[T]("name")` calls fetch from your source.
+Implement `pikoruntime.Provider` to load a collection from a database, CMS or API at request time.
 
-> **Note:** Provider categories. Piko classifies providers as `static` (build-time only - markdown lives here), `dynamic` (runtime only - what this guide covers), or `hybrid` (build-time snapshot plus runtime revalidation, the Incremental Static Regeneration (ISR) pattern). Static providers are an internal extension point. Dynamic and hybrid providers are the supported user-facing extension surface, registered through `pikoruntime.RegisterRuntimeProvider`.
+For the differences between runtime, build-time and hybrid providers, see [About collections](../../explanation/about-collections.md).
 
 ## Implement a runtime provider
 
-A runtime provider satisfies `pikoruntime.Provider`:
+A runtime provider satisfies `pikoruntime.Provider`, which has two methods:
 
 ```go
 type Provider interface {
@@ -26,9 +26,9 @@ type Provider interface {
 ```
 
 - `Name()` returns the identifier referenced by `<template p-collection="X" p-provider="THIS">` in `.pk` files.
-- `Fetch` populates `target` (a pointer to a slice of the user's struct, for example `*[]Product`) with collection data. Inspect `options.Locale`, `options.Filters`, `options.Sort`, and `options.Pagination` if your source supports them.
+- `Fetch` fills `target`, a pointer to a slice of the page's struct such as `*[]Product`, with collection data. Read `options.Locale`, `options.FilterGroup` (or the simpler `options.Filters`), `options.Sort` and `options.Pagination` if your source can apply them. When both filter fields are set, `FilterGroup` takes priority.
 
-A SQL-backed provider:
+The following provider reads products from a SQL database:
 
 ```go
 package providers
@@ -92,49 +92,58 @@ func (p *ProductsProvider) Fetch(
 }
 ```
 
-The `target` parameter arrives typed: the generator emits `var items []Product; provider.Fetch(ctx, name, opts, &items)`. A type assertion to `*[]Product` is the simplest way to populate it. For providers that should work with any user struct, use reflection (`reflect.ValueOf(target).Elem()`) instead.
+Piko passes `target` as a pointer to a slice of the struct the page asks for, such as `*[]Product`, so a type assertion is the simplest way to fill it. A provider that serves any struct can use reflection (`reflect.ValueOf(target).Elem()`) instead.
 
 ## Register at startup
 
-Runtime providers register inside `cmd/main/main.go`, before `Run`:
+Register the provider in `cmd/main/main.go` before the server runs. The scaffolded `main.go` builds the server with `internal.NewServer`, so add the registration above that call:
 
 ```go
 package main
 
 import (
     "database/sql"
+    "fmt"
     "os"
 
-    "piko.sh/piko"
+    _ "github.com/jackc/pgx/v5/stdlib"
+
     pikoruntime "piko.sh/piko/wdk/runtime"
 
+    "myapp/internal"
     "myapp/providers"
 )
 
 func main() {
-    db, err := sql.Open("postgres", os.Getenv("DATABASE_URL"))
+    conn, err := sql.Open("pgx", os.Getenv("DATABASE_URL"))
     if err != nil {
-        panic(err)
+        fmt.Fprintf(os.Stderr, "opening database: %v\n", err)
+        os.Exit(1)
     }
 
-    if err := pikoruntime.RegisterRuntimeProvider(
-        providers.NewProductsProvider(db),
-    ); err != nil {
-        panic(err)
+    if err := pikoruntime.RegisterRuntimeProvider(providers.NewProductsProvider(conn)); err != nil {
+        fmt.Fprintf(os.Stderr, "registering provider: %v\n", err)
+        os.Exit(1)
     }
 
-    ssr := piko.New()
-    if err := ssr.Run(piko.RunModeProd); err != nil {
-        panic(err)
+    command := internal.RunModeDev
+    if len(os.Args) > 1 {
+        command = os.Args[1]
+    }
+
+    ssr := internal.NewServer(command)
+    if err := ssr.Run(command); err != nil {
+        fmt.Fprintf(os.Stderr, "piko: %v\n", err)
+        os.Exit(1)
     }
 }
 ```
 
-`RegisterRuntimeProvider` errors when two providers share a name. Register once at startup. Do not call it per request.
+`RegisterRuntimeProvider` returns an error when two providers share a name, so register each provider once at startup rather than per request.
 
 ## Use the provider from a page
 
-Reference the provider by name in the `p-provider` attribute on a `<template p-collection>` element. The generator wires the build-time `r.GetCollection[T]("collection-name")` lookup to call your provider's `Fetch` at request time.
+Set `p-provider` to the registered name so the page calls `Fetch` at request time. For the SQL provider above, import `myapp/providers` and replace the example page’s local `Product` declaration with `type Product = providers.Product`. The provider checks the Go type itself, so matching field names alone is insufficient.
 
 ```piko
 <template p-collection="products" p-provider="products-sql">
@@ -167,7 +176,7 @@ func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, e
 </script>
 ```
 
-For listings (or anywhere you need the whole collection instead of a single item), call the typed accessor on `RequestData`:
+For a listing, or anywhere else you need the whole collection rather than a single item, call the typed accessor on `RequestData`:
 
 ```piko
 <article p-for='(_, post) in r.GetCollection[Product]("products")'>
@@ -175,22 +184,14 @@ For listings (or anywhere you need the whole collection instead of a single item
 </article>
 ```
 
-The struct used at the call site (`Product` here) must match the struct your provider populates. Field names are case-sensitive.
+## Skip the provider for Markdown files
 
-## Pick a provider category
-
-| Category | When | Registration | Cost |
-|---|---|---|---|
-| `static` (build-time) | Content rarely changes; rebuild per change is cheap | Internal - not a public extension point | Zero runtime overhead |
-| `dynamic` (runtime) | Live data from an API or database | `pikoruntime.RegisterRuntimeProvider` | Per-request fetch + cache |
-| `hybrid` (Incremental Static Regeneration) | Snapshot at build, refresh in background | `pikoruntime.RegisterRuntimeProvider` plus build-time hybrid metadata | Fast first byte + eventual freshness |
-
-For markdown files, `piko.WithMarkdownParser(...)` registers the built-in static provider automatically. You need no custom code.
+For Markdown files you need no provider code, because `piko.WithMarkdownParser(...)` registers the built-in build-time provider automatically.
 
 ## See also
 
-- [Collections reference](../../reference/collections-api.md) for the full type surface.
+- [Collections API reference](../../reference/collections-api.md) for every collection type.
 - [About collections](../../explanation/about-collections.md) for the provider model and design rationale.
-- [How to markdown collections](markdown.md) for the default static path.
-- [How to querying and filtering](querying-and-filtering.md) for using `FetchOptions`.
+- [How to build a Markdown-driven page](markdown.md) for the default build-time source.
+- [How to filter, sort and paginate collection items](querying-and-filtering.md) for applying `FetchOptions` to your items.
 - Source: [`wdk/runtime/facade.go`](https://github.com/piko-sh/piko/blob/master/wdk/runtime/facade.go) for `Provider` and `RegisterRuntimeProvider`.

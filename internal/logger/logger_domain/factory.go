@@ -21,21 +21,21 @@
 package logger_domain
 
 import (
-	"context"
 	"log/slog"
 	"os"
 	"strconv"
 	"strings"
-	"sync"
 	"sync/atomic"
 
 	"go.opentelemetry.io/otel"
 )
 
 const (
-	// envLogLevel is the env-var name for overriding the log level; when set it takes
-	// precedence over any programmatically configured level and may be a name ("trace",
-	// "debug", "info", ...) or a numeric slog level.
+	// envLogLevel is the env-var name for the default log level. Its value is a level name
+	// such as "trace", "debug" or "info", or a numeric slog level.
+	//
+	// It sets the level of the init-time default logger, and piko.New seeds WithLogLevel
+	// from it, so an explicit WithLogLevel option still overrides it once options apply.
 	envLogLevel = "PIKO_LOG_LEVEL"
 )
 
@@ -52,29 +52,16 @@ type logFactory struct {
 	baseLogger *slog.Logger
 }
 
-// getLoggerForPackage creates a Logger instance for a specific package using this
-// factory's configuration.
-//
-// The name parameter is used for OTEL tracer identification. Loggers created via the
-// factory use dynamic default lookup, meaning they will automatically pick up handler
-// changes made via AddPrettyOutput, AddJSONOutput, and similar methods.
+// getLoggerForPackage creates a package logger that picks up changes to the factory's
+// output handlers.
 //
 // Takes name (string) which identifies the package for OTEL tracing.
 //
-// Returns Logger which provides logging with dynamic handler resolution.
-func (f *logFactory) getLoggerForPackage(name string) Logger {
-	tracer := otel.Tracer(name)
-	return &slogLogger{
-		logger:             f.baseLogger,
-		tracer:             tracer,
-		ctx:                context.Background(),
-		hooks:              nil,
-		attrs:              nil,
-		hooksMutex:         sync.RWMutex{},
-		stackTraceProvider: newRuntimeStackTraceProvider(),
-		useDynamicDefault:  true,
-		autoCaller:         true,
-	}
+// Returns *Logger which provides logging with dynamic handler resolution.
+func (f *logFactory) getLoggerForPackage(name string) *Logger {
+	l := newLoggerWithStackTraceProvider(f.baseLogger, otel.Tracer(name), newRuntimeStackTraceProvider())
+	l.useDynamicDefault = true
+	return l
 }
 
 // InitDefaultFactory sets up or updates the global defaultFactory with the given base
@@ -89,23 +76,17 @@ func InitDefaultFactory(baseLogger *slog.Logger) {
 	defaultFactory.Store(&logFactory{baseLogger: baseLogger})
 }
 
-// GetLogger returns a Logger for the given package name.
-//
-// When the default factory is not set, it creates a standalone logger. When the default
-// factory is set, it uses the factory to get the logger for the package.
+// GetLogger uses the default factory to obtain a package logger or creates a standalone
+// logger when no factory is configured.
 //
 // Takes name (string) which identifies the package, typically the full package path, used
 // for tracing.
 //
-// Returns Logger which provides logging and tracing functions.
-func GetLogger(name string) Logger {
+// Returns *Logger which provides logging and tracing functions.
+func GetLogger(name string) *Logger {
 	factory := defaultFactory.Load()
 	if factory == nil {
-		return NewLogger(
-			slog.Default(),
-			otel.Tracer(name),
-			context.Background(),
-		)
+		return NewLogger(slog.Default(), otel.Tracer(name))
 	}
 	return factory.getLoggerForPackage(name)
 }

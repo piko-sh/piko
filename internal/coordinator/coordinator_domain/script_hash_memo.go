@@ -21,29 +21,16 @@ package coordinator_domain
 import (
 	"context"
 	"fmt"
-	"go/parser"
-	"go/token"
-	"slices"
-	"strconv"
-	"strings"
-	"sync"
 
-	"github.com/cespare/xxhash/v2"
-
-	"piko.sh/piko/internal/annotator/annotator_domain"
+	"piko.sh/piko/internal/boundedmemo"
 	"piko.sh/piko/internal/logger/logger_domain"
-	"piko.sh/piko/internal/pathutil"
-	"piko.sh/piko/internal/sfcparser"
+	"piko.sh/piko/internal/resolver/resolver_domain"
 )
 
 const (
 	// defaultScriptFactsMemoLimit bounds how many .pk contents the memo remembers unless
 	// WithScriptFactsMemoLimit sets another bound.
 	defaultScriptFactsMemoLimit = 4096
-
-	// unparsablePhase1Prefix marks a template whose parse errors require hashing its full
-	// contents.
-	unparsablePhase1Prefix = "unparsable:"
 )
 
 // scriptFacts stores a component's script hash, imported templates and digest of template
@@ -54,6 +41,14 @@ type scriptFacts struct {
 
 	// phase1Digest identifies the template inputs used by type introspection.
 	phase1Digest string
+
+	// interfaceDigest identifies a script's interface independently of its function bodies.
+	// It is empty when there is no script or parsing fails.
+	interfaceDigest string
+
+	// contentModulePath is the module a collection component sources its content from, or
+	// empty otherwise.
+	contentModulePath string
 
 	// pkImports lists the .pk import paths of the Go script.
 	pkImports []string
@@ -68,74 +63,23 @@ type scriptFactsKey struct {
 	hash string
 }
 
-// scriptFactsMemo caches parsed script facts by path and content hash.
-//
-// When the cache is full, the oldest entry is evicted.
-type scriptFactsMemo struct {
-	// entries stores script facts by path and content hash under mu.
-	entries map[scriptFactsKey]scriptFacts
-
-	// order records insertion order under mu, oldest first.
-	order []scriptFactsKey
-
-	// limit sets the maximum entry count, with nonpositive values selecting the default.
-	limit int
-
-	// mu guards entries and order.
-	mu sync.Mutex
-}
-
-// get looks up the script facts for a path and content hash.
-//
-// Takes key (scriptFactsKey) which identifies the path and content.
-//
-// Returns scriptFacts which holds the cached script facts on a hit.
-// Returns bool which reports whether the key was found.
-//
-// Concurrency: The memo lock protects lookups during insertions and eviction.
-func (m *scriptFactsMemo) get(key scriptFactsKey) (scriptFacts, bool) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	facts, ok := m.entries[key]
-	return facts, ok
-}
-
-// put remembers facts, evicting the oldest entry when full.
-//
-// Takes key (scriptFactsKey) which identifies the path and content.
-// Takes facts (scriptFacts) which supplies the parsed facts for this source version.
-//
-// Concurrency: Insertion and eviction happen under the same lock.
-func (m *scriptFactsMemo) put(key scriptFactsKey, facts scriptFacts) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-	if m.entries == nil {
-		m.entries = make(map[scriptFactsKey]scriptFacts)
-	}
-	if _, ok := m.entries[key]; ok {
-		return
-	}
-	limit := m.limit
-	if limit <= 0 {
-		limit = defaultScriptFactsMemoLimit
-	}
-	for len(m.order) >= limit {
-		delete(m.entries, m.order[0])
-		m.order = slices.Delete(m.order, 0, 1)
-	}
-	m.entries[key] = facts
-	m.order = append(m.order, key)
-}
-
-// scriptFactsOf returns a .pk file's facts, parsing it only when its content is new.
+// scriptFactsOf returns a .pk file's facts, reading and handing it to the component facts
+// source only when its content is new to the memo.
 //
 // Takes snapshot (*sourceSnapshot) which provides the file hash and, on a memo miss, the
 // content.
+// Takes resolver (resolver_domain.ResolverPort) which identifies the module, so the facts
+// source shares the graph builder's component cache entry.
 // Takes path (string) which is the .pk file.
 //
 // Returns scriptFacts which are the file's facts.
 // Returns error when the file cannot be hashed, read or parsed.
-func (s *coordinatorService) scriptFactsOf(ctx context.Context, snapshot *sourceSnapshot, path string) (scriptFacts, error) {
+func (s *coordinatorService) scriptFactsOf(
+	ctx context.Context,
+	snapshot *sourceSnapshot,
+	resolver resolver_domain.ResolverPort,
+	path string,
+) (scriptFacts, error) {
 	fileHash, hashed := snapshot.hashOf(path)
 	if !hashed {
 		hash, err := s.hashSnapshotPath(ctx, snapshot, path)
@@ -146,7 +90,7 @@ func (s *coordinatorService) scriptFactsOf(ctx context.Context, snapshot *source
 		fileHash = hash
 	}
 	key := scriptFactsKey{path: path, hash: fileHash}
-	if facts, ok := s.scriptFacts.get(key); ok {
+	if facts, ok := s.scriptFacts.Get(key); ok {
 		return facts, nil
 	}
 
@@ -154,77 +98,28 @@ func (s *coordinatorService) scriptFactsOf(ctx context.Context, snapshot *source
 	if err != nil {
 		return scriptFacts{}, err
 	}
-	facts, err := computeScriptFacts(ctx, path, content)
+	componentFacts, err := s.componentFactsSource().ComponentFacts(ctx, resolver, path, content)
 	if err != nil {
 		return scriptFacts{}, err
 	}
-	s.scriptFacts.put(key, facts)
-	return facts, nil
-}
-
-// computeScriptFacts parses a .pk file's content into its facts.
-//
-// Takes path (string) which identifies the file.
-// Takes content ([]byte) which is the file content.
-//
-// Returns scriptFacts which holds the script hash, template imports and introspection
-// digest.
-// Returns error when the component source or its Go imports cannot be parsed.
-func computeScriptFacts(ctx context.Context, path string, content []byte) (scriptFacts, error) {
-	sfcResult, err := sfcparser.Parse(content)
-	if err != nil {
-		return scriptFacts{}, fmt.Errorf("failed to parse SFC for '%s': %w", path, err)
-	}
-
-	var facts scriptFacts
-	if goScript, ok := sfcResult.GoScript(); ok {
-		scriptHasher := xxhash.New()
-		_, _ = scriptHasher.WriteString(path)
-		_, _ = scriptHasher.WriteString(goScript.Content)
-		facts.scriptHash = hexDigest(scriptHasher.Sum64())
-
-		if strings.TrimSpace(goScript.Content) != "" {
-			imports, importErr := pkImportsOf(goScript.Content)
-			if importErr != nil {
-				return scriptFacts{}, fmt.Errorf("failed to parse imports for '%s': %w", path, importErr)
-			}
-			facts.pkImports = imports
-		}
-	}
-
-	component, _, parseErr := annotator_domain.ParsePK(ctx, content, path)
-	switch {
-	case parseErr == nil && component != nil:
-		facts.phase1Digest = annotator_domain.Phase1ProjectionOf(component).Digest()
-	default:
+	facts := scriptFactsFrom(componentFacts)
+	if err := s.scriptFacts.Put(key, facts); err != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Trace("Component has parse errors; keying it by its content",
-			logger_domain.String("path", path), logger_domain.Error(parseErr))
-		facts.phase1Digest = unparsablePhase1Prefix + hashBytes(content)
+		l.Trace(ctx, "Script facts were not memoised", logger_domain.String("path", path), logger_domain.Error(err))
 	}
 	return facts, nil
 }
 
-// pkImportsOf returns the .pk import paths of a Go script.
+// newScriptFactsMemo creates a bounded cache of parsed script facts keyed by path and
+// content hash.
 //
-// Takes script (string) which is the Go script source.
+// Takes limit (int) which bounds the entry count. A nonpositive limit uses
+// defaultScriptFactsMemoLimit.
 //
-// Returns []string which lists the .pk imports.
-// Returns error when the imports cannot be parsed.
-func pkImportsOf(script string) ([]string, error) {
-	file, err := parser.ParseFile(token.NewFileSet(), "", script, parser.ImportsOnly)
-	if err != nil {
-		return nil, err
+// Returns *boundedmemo.Memo[scriptFactsKey, scriptFacts] which is empty.
+func newScriptFactsMemo(limit int) *boundedmemo.Memo[scriptFactsKey, scriptFacts] {
+	if limit <= 0 {
+		limit = defaultScriptFactsMemoLimit
 	}
-	var imports []string
-	for _, spec := range file.Imports {
-		pathValue, unquoteErr := strconv.Unquote(spec.Path.Value)
-		if unquoteErr != nil {
-			return nil, fmt.Errorf("unquoting import path %s: %w", spec.Path.Value, unquoteErr)
-		}
-		if pathutil.HasSuffixFold(pathValue, ".pk") {
-			imports = append(imports, pathValue)
-		}
-	}
-	return imports, nil
+	return boundedmemo.New(boundedmemo.WithMaxEntries[scriptFactsKey, scriptFacts](limit))
 }

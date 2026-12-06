@@ -12,6 +12,10 @@ import (
 
 const pikoStatementClosed = "sql: statement is closed"
 
+type pikoStaticQuery struct {
+	name string
+	sql  string
+}
 type PreparedDBTX struct {
 	db    *sql.DB
 	stmts map[string]*sql.Stmt
@@ -133,14 +137,14 @@ func (bound *preparedTx) bind(ctx context.Context, query string) (transactional,
 	return fresh, cached
 }
 func Prepare(ctx context.Context, db *sql.DB) (*PreparedDBTX, error) {
-	staticQueries := []string{claimtask, clearrerun, requestrerun, settletask, cleanupoldresolvedreceipts, listfailedtasks, timeoutstalereceipts, countunsettledforbuild, listfailedforbuild, createtaskwithdedup, listrecenttasks, listtaskstatuscounts, listworkflowsummary, dispatchablepage, listorphanedtasks, purgeterminaltasks, deletenode, listexpirednodes, renewnode, touchownedtasks, upsertnode, pendingtaskcount, promotescheduledtasks, createtask, updatetask, createworkflowreceipt, getpendingreceiptsbynode, getpendingreceiptsbyworkflow, getworkflowstatus, resolveworkflowreceipts}
+	staticQueries := []pikoStaticQuery{{name: "ClaimTask", sql: claimTask}, {name: "ClearRerun", sql: clearRerun}, {name: "RequestRerun", sql: requestRerun}, {name: "SettleTask", sql: settleTask}, {name: "CleanupOldResolvedReceipts", sql: cleanupOldResolvedReceipts}, {name: "ListFailedTasks", sql: listFailedTasks}, {name: "TimeoutStaleReceipts", sql: timeoutStaleReceipts}, {name: "CountUnsettledForBuild", sql: countUnsettledForBuild}, {name: "ListFailedForBuild", sql: listFailedForBuild}, {name: "CreateTaskWithDedup", sql: createTaskWithDedup}, {name: "ListRecentTasks", sql: listRecentTasks}, {name: "ListTaskStatusCounts", sql: listTaskStatusCounts}, {name: "ListWorkflowSummary", sql: listWorkflowSummary}, {name: "DispatchablePage", sql: dispatchablePage}, {name: "ListOrphanedTasks", sql: listOrphanedTasks}, {name: "PurgeTerminalTasks", sql: purgeTerminalTasks}, {name: "DeleteNode", sql: deleteNode}, {name: "ListExpiredNodes", sql: listExpiredNodes}, {name: "RenewNode", sql: renewNode}, {name: "TouchOwnedTasks", sql: touchOwnedTasks}, {name: "UpsertNode", sql: upsertNode}, {name: "PendingTaskCount", sql: pendingTaskCount}, {name: "PromoteScheduledTasks", sql: promoteScheduledTasks}, {name: "CreateTask", sql: createTask}, {name: "UpdateTask", sql: updateTask}, {name: "CreateWorkflowReceipt", sql: createWorkflowReceipt}, {name: "GetPendingReceiptsByNode", sql: getPendingReceiptsByNode}, {name: "GetPendingReceiptsByWorkflow", sql: getPendingReceiptsByWorkflow}, {name: "GetWorkflowStatus", sql: getWorkflowStatus}, {name: "ResolveWorkflowReceipts", sql: resolveWorkflowReceipts}}
 	stmts := make(map[string]*sql.Stmt, len(staticQueries))
 	for _, query := range staticQueries {
-		statement, err := db.PrepareContext(ctx, query)
+		statement, err := db.PrepareContext(ctx, query.sql)
 		if err != nil {
-			return nil, errors.Join(fmt.Errorf("preparing statement: %w", err), pikoCloseStatements(stmts))
+			return nil, errors.Join(fmt.Errorf("preparing the statement of query %s: %w", query.name, err), pikoCloseStatements(stmts))
 		}
-		stmts[query] = statement
+		stmts[query.sql] = statement
 	}
 	return &PreparedDBTX{db: db, stmts: stmts, mu: sync.RWMutex{}}, nil
 }

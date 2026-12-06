@@ -18,10 +18,6 @@
 
 package annotator_domain
 
-// Handles loop variable analysis for p-for directives by extracting, validating, and
-// registering loop variables in the symbol table. Manages index and value variables,
-// maintains proper scoping, and validates loop expressions for semantic correctness.
-
 import (
 	"fmt"
 	"sync"

@@ -34,7 +34,7 @@ import (
 func TestDoResolveCSRFSecret_UsesConfigWhenProvided(t *testing.T) {
 	configSecret := "my-explicit-secret"
 
-	result := doResolveCSRFSecret(configSecret)
+	result := doResolveCSRFSecret(t.Context(), configSecret)
 
 	assert.Equal(t, []byte(configSecret), result)
 }
@@ -101,7 +101,7 @@ func TestWriteCSRFSecretToSandbox_WritesAndReads(t *testing.T) {
 	sandbox := createTestSandbox(t, tempDir)
 	defer func() { _ = sandbox.Close() }()
 
-	secret := generateCSRFSecret()
+	secret := generateCSRFSecret(t.Context())
 
 	err := writeCSRFSecretToSandbox(sandbox, secret)
 	require.NoError(t, err)
@@ -120,7 +120,7 @@ func TestWriteCSRFSecretToSandbox_CreatesFileWithCorrectPermissions(t *testing.T
 	sandbox := createTestSandbox(t, tempDir)
 	defer func() { _ = sandbox.Close() }()
 
-	secret := generateCSRFSecret()
+	secret := generateCSRFSecret(t.Context())
 
 	err := writeCSRFSecretToSandbox(sandbox, secret)
 	require.NoError(t, err)
@@ -134,7 +134,7 @@ func TestWriteCSRFSecretToSandbox_CreatesFileWithCorrectPermissions(t *testing.T
 }
 
 func TestGenerateCSRFSecret_ReturnsCorrectLength(t *testing.T) {
-	secret := generateCSRFSecret()
+	secret := generateCSRFSecret(t.Context())
 
 	assert.Len(t, secret, csrfSecretLength)
 }
@@ -218,7 +218,7 @@ func TestDoResolveCSRFSecret_WithTestSandboxCreator(t *testing.T) {
 		}
 		defer func() { testSandboxCreator = oldCreator }()
 
-		result := doResolveCSRFSecret("")
+		result := doResolveCSRFSecret(t.Context(), "")
 
 		assert.Equal(t, expectedSecret, result)
 	})
@@ -231,7 +231,7 @@ func TestDoResolveCSRFSecret_WithTestSandboxCreator(t *testing.T) {
 		}
 		defer func() { testSandboxCreator = oldCreator }()
 
-		result := doResolveCSRFSecret("")
+		result := doResolveCSRFSecret(t.Context(), "")
 
 		assert.Len(t, result, csrfSecretLength)
 	})
@@ -245,7 +245,7 @@ func TestDoResolveCSRFSecret_WithTestSandboxCreator(t *testing.T) {
 		}
 		defer func() { testSandboxCreator = oldCreator }()
 
-		result := doResolveCSRFSecret("")
+		result := doResolveCSRFSecret(t.Context(), "")
 
 		assert.Len(t, result, csrfSecretLength)
 
@@ -264,7 +264,7 @@ func TestDoResolveCSRFSecret_WithTestSandboxCreator(t *testing.T) {
 		}
 		defer func() { testSandboxCreator = oldCreator }()
 
-		result := doResolveCSRFSecret("")
+		result := doResolveCSRFSecret(t.Context(), "")
 
 		assert.Len(t, result, csrfSecretLength)
 	})
@@ -280,7 +280,7 @@ func TestDoResolveCSRFSecret_WithTestSandboxCreator(t *testing.T) {
 		}
 		defer func() { testSandboxCreator = oldCreator }()
 
-		result := doResolveCSRFSecret("")
+		result := doResolveCSRFSecret(t.Context(), "")
 
 		assert.Len(t, result, csrfSecretLength)
 	})

@@ -4,7 +4,7 @@ package db
 
 import "context"
 
-const pendingtaskcount = `SELECT COUNT(*) FROM tasks
+const pendingTaskCount = `SELECT COUNT(*) FROM tasks
 WHERE status IN ('PENDING', 'SCHEDULED', 'RETRYING');`
 
 type PendingTaskCountRow struct {
@@ -13,14 +13,14 @@ type PendingTaskCountRow struct {
 
 func (queries *Queries) PendingTaskCount(ctx context.Context) (PendingTaskCountRow, error) {
 	var row PendingTaskCountRow
-	err := queries.reader.QueryRowContext(ctx, pendingtaskcount).Scan(&row.Count)
+	err := queries.reader.QueryRowContext(ctx, pendingTaskCount).Scan(&row.Count)
 	if err != nil {
 		return PendingTaskCountRow{}, err
 	}
 	return row, nil
 }
 
-const promotescheduledtasks = `UPDATE tasks
+const promoteScheduledTasks = `UPDATE tasks
 SET
     status = 'PENDING',
     updated_at = ?1
@@ -34,7 +34,7 @@ type PromoteScheduledTasksParams struct {
 }
 
 func (queries *Queries) PromoteScheduledTasks(ctx context.Context, params PromoteScheduledTasksParams) (int64, error) {
-	results, err := queries.writer.ExecContext(ctx, promotescheduledtasks, params.UpdatedAt, params.ExecuteAt)
+	results, err := queries.writer.ExecContext(ctx, promoteScheduledTasks, params.UpdatedAt, params.ExecuteAt)
 	if err != nil {
 		return 0, err
 	}

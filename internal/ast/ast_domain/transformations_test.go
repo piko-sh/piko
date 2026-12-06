@@ -20,40 +20,44 @@ package ast_domain
 
 import (
 	"context"
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"piko.sh/piko/internal/workbudget"
 )
 
 func TestParseDirectiveExpressions(t *testing.T) {
 	t.Run("parses valid expressions and populates Expression field", func(t *testing.T) {
 		tree := &TemplateAST{
 			RootNodes: []*TemplateNode{
-				{
+				(&TemplateNode{
 					NodeType: NodeElement,
 					TagName:  "div",
-					Directives: []Directive{
-						{Type: DirectiveIf, RawExpression: "user.isActive"},
-					},
-					DynamicAttributes: []DynamicAttribute{
-						{Name: "title", RawExpression: "user.name"},
-					},
-				},
+				}).SetDirectives([]Directive{
+					{Type: DirectiveIf, RawExpression: "user.isActive"},
+				}).SetDynamicAttributes([]DynamicAttribute{
+					{Name: "title", RawExpression: "user.name"},
+				}),
 			},
 		}
 
-		applyTemplateTransformations(context.Background(), tree)
+		require.NoError(t, applyTemplateTransformations(t.Context(), tree))
 
 		node := tree.RootNodes[0]
 
-		require.NotNil(t, node.DirIf, "DirIf should be populated after transformations")
-		require.NotNil(t, node.DirIf.Expression, "Expression inside DirIf should be populated")
-		assert.IsType(t, &MemberExpression{}, node.DirIf.Expression)
-		assert.Equal(t, "user.isActive", node.DirIf.Expression.String())
+		require.NotNil(t, node.GetDirective(DirectiveIf), "DirIf should be populated after transformations")
+		require.NotNil(t, node.GetDirective(DirectiveIf).Expression, "Expression inside DirIf should be populated")
+		assert.IsType(t, &MemberExpression{}, node.GetDirective(DirectiveIf).Expression)
+		assert.Equal(t, "user.isActive", node.GetDirective(DirectiveIf).Expression.String())
 
-		require.Len(t, node.DynamicAttributes, 1)
-		dynAttr := node.DynamicAttributes[0]
+		require.Len(t, node.DynamicAttributes(), 1)
+		dynAttr := node.DynamicAttributes()[0]
 		require.NotNil(t, dynAttr.RawExpression)
 		assert.IsType(t, &MemberExpression{}, dynAttr.Expression)
 		assert.Equal(t, "user.name", dynAttr.Expression.String())
@@ -79,7 +83,7 @@ func TestParseDirectiveExpressions(t *testing.T) {
 				errorContains: "Expected expression on the right side of the operator",
 				expectedCol:   24,
 				checkNode: func(t *testing.T, node *TemplateNode, tree *TemplateAST) {
-					assert.Nil(t, node.DirIf, "DirIf should be nil due to parsing failure")
+					assert.Nil(t, node.GetDirective(DirectiveIf), "DirIf should be nil due to parsing failure")
 				},
 			},
 			{
@@ -92,7 +96,7 @@ func TestParseDirectiveExpressions(t *testing.T) {
 				errorContains: "Expected ')'",
 				expectedCol:   36,
 				checkNode: func(t *testing.T, node *TemplateNode, tree *TemplateAST) {
-					assert.Nil(t, node.DirFor, "DirFor should be nil due to parsing failure")
+					assert.Nil(t, node.GetDirective(DirectiveFor), "DirFor should be nil due to parsing failure")
 				},
 			},
 		}
@@ -101,16 +105,15 @@ func TestParseDirectiveExpressions(t *testing.T) {
 			t.Run(tc.name, func(t *testing.T) {
 				tree := &TemplateAST{
 					RootNodes: []*TemplateNode{
-						{
-							NodeType:   NodeElement,
-							TagName:    "div",
-							Location:   Location{Line: tc.directive.Location.Line, Column: 1},
-							Directives: []Directive{tc.directive},
-						},
+						(&TemplateNode{
+							NodeType: NodeElement,
+							TagName:  "div",
+							Location: Location{Line: tc.directive.Location.Line, Column: 1},
+						}).SetDirectives([]Directive{tc.directive}),
 					},
 				}
 
-				applyTemplateTransformations(context.Background(), tree)
+				require.NoError(t, applyTemplateTransformations(t.Context(), tree))
 
 				require.Len(t, tree.RootNodes, 1)
 				node := tree.RootNodes[0]
@@ -121,7 +124,7 @@ func TestParseDirectiveExpressions(t *testing.T) {
 				diagnostic := tree.Diagnostics[0]
 				assert.Equal(t, Error, diagnostic.Severity)
 				assert.Equal(t, tc.directive.Location.Line, diagnostic.Location.Line, "Diagnostic line number should match directive's line")
-				assert.Equal(t, tc.expectedCol, diagnostic.Location.Column, "Diagnostic column should be adjusted relative to the attribute value's location")
+				assert.Equal(t, tc.expectedCol, int(diagnostic.Location.Column), "Diagnostic column should be adjusted relative to the attribute value's location")
 			})
 		}
 	})
@@ -145,19 +148,19 @@ func TestLinkIfElseChains(t *testing.T) {
 		elseIfNode := tree.RootNodes[1]
 		elseNode := tree.RootNodes[2]
 
-		require.NotNil(t, ifNode.DirIf)
-		assert.Nil(t, ifNode.DirIf.ChainKey, "The starting p-if should not have a ChainKey")
+		require.NotNil(t, ifNode.GetDirective(DirectiveIf))
+		assert.Nil(t, ifNode.GetDirective(DirectiveIf).ChainKey, "The starting p-if should not have a ChainKey")
 		require.NotNil(t, ifNode.Key, "The p-if node must have a key")
 
-		require.Nil(t, elseIfNode.DirIf)
-		require.NotNil(t, elseIfNode.DirElseIf)
-		require.NotNil(t, elseIfNode.DirElseIf.ChainKey, "p-else-if should have a ChainKey")
-		assert.Equal(t, ifNode.Key, elseIfNode.DirElseIf.ChainKey, "ChainKey of p-else-if should match the key of p-if")
+		require.Nil(t, elseIfNode.GetDirective(DirectiveIf))
+		require.NotNil(t, elseIfNode.GetDirective(DirectiveElseIf))
+		require.NotNil(t, elseIfNode.GetDirective(DirectiveElseIf).ChainKey, "p-else-if should have a ChainKey")
+		assert.Equal(t, ifNode.Key, elseIfNode.GetDirective(DirectiveElseIf).ChainKey, "ChainKey of p-else-if should match the key of p-if")
 
-		require.Nil(t, elseNode.DirIf)
-		require.NotNil(t, elseNode.DirElse)
-		require.NotNil(t, elseNode.DirElse.ChainKey, "p-else should have a ChainKey")
-		assert.Equal(t, ifNode.Key, elseNode.DirElse.ChainKey, "ChainKey of p-else should match the key of p-if")
+		require.Nil(t, elseNode.GetDirective(DirectiveIf))
+		require.NotNil(t, elseNode.GetDirective(DirectiveElse))
+		require.NotNil(t, elseNode.GetDirective(DirectiveElse).ChainKey, "p-else should have a ChainKey")
+		assert.Equal(t, ifNode.Key, elseNode.GetDirective(DirectiveElse).ChainKey, "ChainKey of p-else should match the key of p-if")
 	})
 
 	t.Run("a node in the middle breaks the chain", func(t *testing.T) {
@@ -172,8 +175,8 @@ func TestLinkIfElseChains(t *testing.T) {
 		require.Len(t, tree.RootNodes, 3)
 		elseNode := tree.RootNodes[2]
 
-		require.NotNil(t, elseNode.DirElse)
-		assert.Nil(t, elseNode.DirElse.ChainKey, "ChainKey should be nil because the chain was broken")
+		require.NotNil(t, elseNode.GetDirective(DirectiveElse))
+		assert.Nil(t, elseNode.GetDirective(DirectiveElse).ChainKey, "ChainKey should be nil because the chain was broken")
 
 		ValidateAST(tree)
 		assertHasValidationError(t, tree, Error, "'p-else' directive must immediately follow")
@@ -193,9 +196,9 @@ func TestLinkIfElseChains(t *testing.T) {
 		elseNode := tree.RootNodes[2]
 
 		require.NotNil(t, ifNode.Key)
-		require.NotNil(t, elseNode.DirElse)
-		require.NotNil(t, elseNode.DirElse.ChainKey)
-		assert.Equal(t, ifNode.Key, elseNode.DirElse.ChainKey)
+		require.NotNil(t, elseNode.GetDirective(DirectiveElse))
+		require.NotNil(t, elseNode.GetDirective(DirectiveElse).ChainKey)
+		assert.Equal(t, ifNode.Key, elseNode.GetDirective(DirectiveElse).ChainKey)
 	})
 }
 
@@ -224,20 +227,20 @@ func TestFullTransformationPipeline(t *testing.T) {
 	pElseIfNode := divNode.Children[1]
 	pElseNode := divNode.Children[2]
 
-	require.NotNil(t, pIfNode.DirIf, "p-if should have DirIf populated")
-	assertExprString(t, "user.isActive", pIfNode.DirIf.Expression)
-	assert.Equal(t, DirectiveIf, pIfNode.DirIf.Type)
+	require.NotNil(t, pIfNode.GetDirective(DirectiveIf), "p-if should have DirIf populated")
+	assertExprString(t, "user.isActive", pIfNode.GetDirective(DirectiveIf).Expression)
+	assert.Equal(t, DirectiveIf, pIfNode.GetDirective(DirectiveIf).Type)
 
-	require.NotNil(t, pElseIfNode.DirElseIf, "p-else-if should have DirElseIf populated")
-	assertExprString(t, "user.isAdmin", pElseIfNode.DirElseIf.Expression)
-	assert.Equal(t, DirectiveElseIf, pElseIfNode.DirElseIf.Type)
-	require.NotNil(t, pElseIfNode.DirElseIf.ChainKey)
-	assert.Equal(t, pIfNode.Key, pElseIfNode.DirElseIf.ChainKey)
+	require.NotNil(t, pElseIfNode.GetDirective(DirectiveElseIf), "p-else-if should have DirElseIf populated")
+	assertExprString(t, "user.isAdmin", pElseIfNode.GetDirective(DirectiveElseIf).Expression)
+	assert.Equal(t, DirectiveElseIf, pElseIfNode.GetDirective(DirectiveElseIf).Type)
+	require.NotNil(t, pElseIfNode.GetDirective(DirectiveElseIf).ChainKey)
+	assert.Equal(t, pIfNode.Key, pElseIfNode.GetDirective(DirectiveElseIf).ChainKey)
 
-	require.NotNil(t, pElseNode.DirElse, "p-else should have DirElse populated")
-	assert.Nil(t, pElseNode.DirElse.Expression, "p-else directive should have a nil expression")
-	require.NotNil(t, pElseNode.DirElse.ChainKey)
-	assert.Equal(t, pIfNode.Key, pElseNode.DirElse.ChainKey)
+	require.NotNil(t, pElseNode.GetDirective(DirectiveElse), "p-else should have DirElse populated")
+	assert.Nil(t, pElseNode.GetDirective(DirectiveElse).Expression, "p-else directive should have a nil expression")
+	require.NotNil(t, pElseNode.GetDirective(DirectiveElse).ChainKey)
+	assert.Equal(t, pIfNode.Key, pElseNode.GetDirective(DirectiveElse).ChainKey)
 }
 
 func TestSetSequentialProcessing(t *testing.T) {
@@ -359,4 +362,163 @@ func TestAssignKeys(t *testing.T) {
 	assert.NotEqual(t, pKeyString, spanKeyString, "Sibling children should have different keys")
 	assert.Contains(t, pKeyString, ":", "Child key should contain ':' separator")
 	assert.Contains(t, spanKeyString, ":", "Child key should contain ':' separator")
+}
+
+func largeExpressionTemplate() string {
+	var builder strings.Builder
+	for index := range 4000 {
+		if index%97 == 0 {
+			fmt.Fprintf(&builder, "<p p-if=\"state.Items[%d] &&\">broken</p>\n", index)
+			continue
+		}
+		fmt.Fprintf(&builder, "<p p-if=\"state.Items[%d] > %d\">{{ state.Name }}</p>\n", index, index)
+	}
+	return builder.String()
+}
+
+func parsedExpressionsAndDiagnostics(t *testing.T, tree *TemplateAST) ([]string, []string) {
+	t.Helper()
+	var expressions []string
+	tree.Walk(func(node *TemplateNode) bool {
+		if node.GetDirective(DirectiveIf) != nil && node.GetDirective(DirectiveIf).Expression != nil {
+			expressions = append(expressions, node.GetDirective(DirectiveIf).Expression.String())
+		}
+		return true
+	})
+	messages := make([]string, 0, len(tree.Diagnostics))
+	for _, diagnostic := range tree.Diagnostics {
+		messages = append(messages, diagnostic.Message)
+	}
+	return expressions, messages
+}
+
+func TestParseAllExpressions_UnderABudgetMatchesTheUnbudgetedParse(t *testing.T) {
+	t.Parallel()
+
+	source := largeExpressionTemplate()
+	require.Greater(t, len(source), parallelWalkThresholdBytes)
+	budget := workbudget.New(4, 1)
+	var budgeted *TemplateAST
+	var budgetedErr error
+	group, groupCtx := budget.NewGroup(t.Context())
+	group.Go(groupCtx, func(taskCtx context.Context) error {
+		budgeted, budgetedErr = ParseAndTransform(taskCtx, source, "large.pk")
+		return nil
+	})
+	require.NoError(t, group.Wait())
+	plain, plainErr := ParseAndTransform(t.Context(), source, "large.pk")
+
+	require.Equal(t, plainErr == nil, budgetedErr == nil)
+	budgetedExpressions, budgetedMessages := parsedExpressionsAndDiagnostics(t, budgeted)
+	plainExpressions, plainMessages := parsedExpressionsAndDiagnostics(t, plain)
+	assert.Equal(t, plainExpressions, budgetedExpressions)
+	assert.NotEmpty(t, budgetedMessages)
+	slices.Sort(plainMessages)
+	sortedBudgeted := slices.Sorted(slices.Values(budgetedMessages))
+	assert.Equal(t, plainMessages, sortedBudgeted)
+	assert.LessOrEqual(t, budget.Stats().PeakInUse, 4)
+}
+
+func TestParseExpressionsUnderBudget_CancellationIsReturnedWithoutADiagnostic(t *testing.T) {
+	t.Parallel()
+
+	budget := workbudget.New(2, 0)
+	abandoned := errors.New("build abandoned")
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cancel(abandoned)
+	tree := &TemplateAST{RootNodes: []*TemplateNode{(&TemplateNode{
+		NodeType: NodeElement,
+		TagName:  "p",
+	}).SetDirectives([]Directive{{Type: DirectiveIf, RawExpression: "state.Visible"}})}}
+
+	err := parseExpressionsUnderBudget(ctx, budget, tree, "skipped.pk")
+
+	require.ErrorIs(t, err, abandoned)
+	assert.Empty(t, tree.Diagnostics)
+}
+
+func TestParseAndTransform_CancelledLargeTemplateReturnsTheCause(t *testing.T) {
+	t.Parallel()
+
+	source := largeExpressionTemplate()
+	require.Greater(t, len(source), parallelWalkThresholdBytes)
+	superseded := errors.New("edit superseded")
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cancel(superseded)
+
+	tree, err := ParseAndTransform(ctx, source, "large.pk")
+
+	require.ErrorIs(t, err, superseded)
+	assert.Nil(t, tree)
+}
+
+func TestReportExpressionParseFailure(t *testing.T) {
+	t.Parallel()
+
+	cancelledCause := errors.New("superseded")
+	testCases := []struct {
+		name            string
+		cause           error
+		err             error
+		wantErr         error
+		wantDiagnostics int
+	}{
+		{name: "a finished parse reports nothing", cause: nil, err: nil, wantErr: nil, wantDiagnostics: 0},
+		{name: "a failure on a live context becomes a diagnostic", cause: nil, err: errors.New("recovered panic: boom"), wantErr: nil, wantDiagnostics: 1},
+		{name: "a failure on a cancelled context returns the cause", cause: cancelledCause, err: context.Canceled, wantErr: cancelledCause, wantDiagnostics: 0},
+		{name: "a walk that stopped quietly on a cancelled context returns the cause", cause: cancelledCause, err: nil, wantErr: cancelledCause, wantDiagnostics: 0},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			ctx, cancel := context.WithCancelCause(t.Context())
+			defer cancel(nil)
+			if testCase.cause != nil {
+				cancel(testCase.cause)
+			}
+			tree := &TemplateAST{}
+
+			err := reportExpressionParseFailure(ctx, tree, testCase.err, "page.pk")
+
+			if testCase.wantErr != nil {
+				require.ErrorIs(t, err, testCase.wantErr)
+			} else {
+				require.NoError(t, err)
+			}
+			require.Len(t, tree.Diagnostics, testCase.wantDiagnostics)
+			for _, diagnostic := range tree.Diagnostics {
+				assert.Equal(t, Error, diagnostic.Severity)
+				assert.Equal(t, "page.pk", diagnostic.SourcePath)
+				assert.Contains(t, diagnostic.Message, "boom")
+			}
+		})
+	}
+}
+
+func TestClearLoopItemMarks(t *testing.T) {
+	t.Parallel()
+
+	tree, err := ParseAndTransform(t.Context(), `<ul p-for="item in state.Items"><li>{{ item }}</li></ul>`, "marks.pk")
+	require.NoError(t, err)
+	markedParts := func() int {
+		count := 0
+		tree.Walk(func(node *TemplateNode) bool {
+			if literal, ok := node.Key.(*TemplateLiteral); ok {
+				for _, part := range literal.Parts {
+					if part.LoopItemDepth > 0 {
+						count++
+					}
+				}
+			}
+			return true
+		})
+		return count
+	}
+	require.Equal(t, 3, markedParts(), "the loop, its item element and the text inside carry the marked item part")
+
+	ClearLoopItemMarks(tree)
+	ClearLoopItemMarks(nil)
+
+	assert.Zero(t, markedParts())
 }

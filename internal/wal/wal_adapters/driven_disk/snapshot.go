@@ -105,13 +105,13 @@ type SnapshotOption[K comparable, V any] func(*DiskSnapshot[K, V])
 //
 // Returns error when the encoder or decoder cannot be created.
 func (s *DiskSnapshot[K, V]) initialiseCompression(ctx context.Context, sandbox safedisk.Sandbox) error {
-	_, l := logger_domain.From(context.WithoutCancel(ctx), log)
+	appCtx, l := logger_domain.From(context.WithoutCancel(ctx), log)
 	level := zstd.EncoderLevelFromZstd(s.config.CompressionLevel)
 
 	encoder, err := zstd.NewWriter(nil, zstd.WithEncoderLevel(level))
 	if err != nil {
 		if closeErr := sandbox.Close(); closeErr != nil {
-			l.Warn("closing sandbox after zstd encoder creation failure", logger_domain.Error(closeErr))
+			l.Warn(appCtx, "closing sandbox after zstd encoder creation failure", logger_domain.Error(closeErr))
 		}
 		return fmt.Errorf("creating zstd encoder: %w", err)
 	}
@@ -120,10 +120,10 @@ func (s *DiskSnapshot[K, V]) initialiseCompression(ctx context.Context, sandbox 
 	decoder, err := zstd.NewReader(nil)
 	if err != nil {
 		if closeErr := encoder.Close(); closeErr != nil {
-			l.Warn("closing zstd encoder after decoder creation failure", logger_domain.Error(closeErr))
+			l.Warn(appCtx, "closing zstd encoder after decoder creation failure", logger_domain.Error(closeErr))
 		}
 		if closeErr := sandbox.Close(); closeErr != nil {
-			l.Warn("closing sandbox after zstd decoder creation failure", logger_domain.Error(closeErr))
+			l.Warn(appCtx, "closing sandbox after zstd decoder creation failure", logger_domain.Error(closeErr))
 		}
 		return fmt.Errorf("creating zstd decoder: %w", err)
 	}
@@ -231,12 +231,10 @@ func (s *DiskSnapshot[K, V]) buildSnapshotHeader(entryCount int, data []byte, fl
 	binary.BigEndian.PutUint64(header[offset:], safeconv.Int64ToUint64(s.clock.Now().UnixNano()))
 	offset += uint64Size
 
-	dataCRC := crc32.Checksum(data, crcTable)
-	binary.BigEndian.PutUint32(header[offset:], dataCRC)
+	binary.BigEndian.PutUint32(header[offset:], crc32.Checksum(data, crcTable))
 	offset += uint32Size
 
-	headerCRC := crc32.Checksum(header[:offset], crcTable)
-	binary.BigEndian.PutUint32(header[offset:], headerCRC)
+	binary.BigEndian.PutUint32(header[offset:], crc32.Checksum(header[:offset], crcTable))
 
 	return header
 }
@@ -263,7 +261,7 @@ func (s *DiskSnapshot[K, V]) writeSnapshotFile(ctx context.Context, header, data
 	if err := s.sandbox.Rename(tempName, s.config.SnapshotFileName); err != nil {
 		if rmErr := s.sandbox.Remove(tempName); rmErr != nil {
 			_, l := logger_domain.From(ctx, log)
-			l.Warn("removing temp snapshot after rename failure", logger_domain.Error(rmErr))
+			l.Warn(ctx, "removing temp snapshot after rename failure", logger_domain.Error(rmErr))
 		}
 		return fmt.Errorf("renaming snapshot file: %w", err)
 	}
@@ -284,16 +282,16 @@ func (s *DiskSnapshot[K, V]) syncSnapshotDirectory(ctx context.Context) {
 	dirHandle, err := s.sandbox.OpenFile(".", os.O_RDONLY, 0)
 	if err != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Trace("opening snapshot directory for fsync skipped", logger_domain.Error(err))
+		l.Trace(ctx, "opening snapshot directory for fsync skipped", logger_domain.Error(err))
 		return
 	}
 	if syncErr := dirHandle.Sync(); syncErr != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Trace("fsync of snapshot directory failed", logger_domain.Error(syncErr))
+		l.Trace(ctx, "fsync of snapshot directory failed", logger_domain.Error(syncErr))
 	}
 	if closeErr := dirHandle.Close(); closeErr != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Trace("closing snapshot directory handle failed", logger_domain.Error(closeErr))
+		l.Trace(ctx, "closing snapshot directory handle failed", logger_domain.Error(closeErr))
 	}
 }
 
@@ -309,10 +307,10 @@ func (s *DiskSnapshot[K, V]) writeAndSync(ctx context.Context, file safedisk.Fil
 	_, l := logger_domain.From(ctx, log)
 	cleanup := func() {
 		if closeErr := file.Close(); closeErr != nil {
-			l.Warn("closing snapshot file during cleanup", logger_domain.Error(closeErr))
+			l.Warn(ctx, "closing snapshot file during cleanup", logger_domain.Error(closeErr))
 		}
 		if rmErr := s.sandbox.Remove(tempName); rmErr != nil {
-			l.Warn("removing temp snapshot during cleanup", logger_domain.Error(rmErr))
+			l.Warn(ctx, "removing temp snapshot during cleanup", logger_domain.Error(rmErr))
 		}
 	}
 
@@ -333,7 +331,7 @@ func (s *DiskSnapshot[K, V]) writeAndSync(ctx context.Context, file safedisk.Fil
 
 	if err := file.Close(); err != nil {
 		if rmErr := s.sandbox.Remove(tempName); rmErr != nil {
-			l.Warn("removing temp snapshot after close failure", logger_domain.Error(rmErr))
+			l.Warn(ctx, "removing temp snapshot after close failure", logger_domain.Error(rmErr))
 		}
 		return fmt.Errorf("closing snapshot file: %w", err)
 	}
@@ -354,7 +352,7 @@ func (s *DiskSnapshot[K, V]) recordSaveMetrics(ctx context.Context, startTime ti
 	wal_domain.SnapshotSaveDuration.Record(ctx, float64(s.clock.Now().Sub(startTime).Milliseconds()))
 	wal_domain.SnapshotSizeBytes.Record(ctx, totalSize)
 
-	l.Internal("Snapshot saved",
+	l.Internal(ctx, "Snapshot saved",
 		logger_domain.Int("entry_count", entryCount),
 		logger_domain.Int64("size_bytes", totalSize),
 		logger_domain.Bool("compressed", flags&flagCompressed != 0))
@@ -565,7 +563,7 @@ func (s *DiskSnapshot[K, V]) recordLoadMetrics(ctx context.Context, startTime ti
 	ctx, l := logger_domain.From(ctx, log)
 	wal_domain.SnapshotLoadDuration.Record(ctx, float64(s.clock.Now().Sub(startTime).Milliseconds()))
 
-	l.Internal("Snapshot loaded",
+	l.Internal(ctx, "Snapshot loaded",
 		logger_domain.Int("entry_count", entryCount),
 		logger_domain.Bool("compressed", flags&flagCompressed != 0))
 }
@@ -630,7 +628,7 @@ func (s *DiskSnapshot[K, V]) Delete(ctx context.Context) error {
 		return fmt.Errorf("removing snapshot file: %w", err)
 	}
 
-	l.Internal("Snapshot deleted")
+	l.Internal(ctx, "Snapshot deleted")
 	return nil
 }
 

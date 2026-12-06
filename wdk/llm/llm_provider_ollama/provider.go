@@ -185,7 +185,7 @@ func (p *ollamaProvider) Complete(
 	}
 	chatRequest.Stream = new(bool)
 
-	l.Debug("Sending Ollama completion request",
+	l.Debug(ctx, "Sending Ollama completion request",
 		logger.String("model", model),
 		logger.Int("message_count", len(request.Messages)),
 	)
@@ -241,7 +241,7 @@ func (p *ollamaProvider) Embed(
 		return nil, err
 	}
 
-	l.Debug("Sending Ollama embedding request",
+	l.Debug(ctx, "Sending Ollama embedding request",
 		logger.String("model", model),
 		logger.Int("input_count", len(request.Input)),
 	)
@@ -633,7 +633,7 @@ func (p *ollamaProvider) tryPopulateEmbeddingDim(ctx context.Context, model stri
 	response, err := p.client.Show(ctx, &api.ShowRequest{Model: model})
 	if err != nil {
 		_, l := logger.From(ctx, log)
-		l.Internal("Embedding dimension lookup skipped",
+		l.Internal(ctx, "Embedding dimension lookup skipped",
 			logger.String(logKeyModel, model),
 			logger.Error(err),
 		)
@@ -710,7 +710,7 @@ func (p *ollamaProvider) checkImageURLs(ctx context.Context, messages []llm_dto.
 
 	if p.imageFetcher == nil {
 		_, l := logger.From(ctx, log)
-		l.Warn("Skipping image URLs because Ollama image fetching is disabled",
+		l.Warn(ctx, "Skipping image URLs because Ollama image fetching is disabled",
 			logger.Int("skipped_image_count", count),
 		)
 		return nil
@@ -1003,7 +1003,7 @@ func ensureServerRunning(ctx context.Context, config *Config) (*managedProcess, 
 	}
 
 	ctx, l := logger.From(ctx, log)
-	l.Notice("Ollama server not reachable, starting managed instance",
+	l.Notice(ctx, "Ollama server not reachable, starting managed instance",
 		logger.String("host", config.Host),
 		logger.String("reason", probeErr.Error()),
 	)
@@ -1038,7 +1038,7 @@ func sanitiseProviderError(err error, safeMessage string) error {
 // Returns error which describes the panic without the stack.
 func panicError(ctx context.Context, operation string, recovered any) error {
 	_, l := logger.From(ctx, log)
-	l.Warn("Recovered panic in Ollama provider",
+	l.Warn(ctx, "Recovered panic in Ollama provider",
 		logger.String("operation", operation),
 		logger.String("panic", fmt.Sprintf("%v", recovered)),
 		logger.String("stack", string(debug.Stack())),
@@ -1267,7 +1267,7 @@ func convertDTOToolCalls(ctx context.Context, calls []llm_dto.ToolCall) []api.To
 		var arguments api.ToolCallFunctionArguments
 		if unmarshalError := json.Unmarshal([]byte(tc.Function.Arguments), &arguments); unmarshalError != nil {
 			_, l := logger.From(ctx, log)
-			l.Warn("Failed to unmarshal tool call arguments",
+			l.Warn(ctx, "Failed to unmarshal tool call arguments",
 				logger.String("function", tc.Function.Name),
 				logger.Error(unmarshalError))
 		}

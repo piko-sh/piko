@@ -54,3 +54,25 @@ func TestIsRelevantAndIsCoreSource(t *testing.T) {
 	assert.True(t, classifier.IsCoreSource("emails/welcome.pk"))
 	assert.False(t, classifier.IsCoreSource("lib/logo.svg"))
 }
+
+func TestTypeUniverseFilesAreRelevantCoreSources(t *testing.T) {
+	t.Parallel()
+
+	layout := fixtureLayout(true)
+	layout.BaseDir = "/project"
+	classifier := sourceset_domain.NewClassifier(layout)
+
+	for relPath, want := range map[string]bool{
+		"go.mod":                  true,
+		"go.sum":                  true,
+		"vendor/modules.txt":      true,
+		"go.work":                 false,
+		"lib/go.mod":              false,
+		"vendor/example/x/go.mod": false,
+	} {
+		assert.Equal(t, want, sourceset_domain.IsTypeUniverseFile(relPath), relPath)
+		assert.Equal(t, want, classifier.IsCoreSource(relPath), relPath)
+	}
+	assert.True(t, classifier.IsRelevant("go.sum"))
+	assert.Equal(t, []string{"/project", "/project/vendor"}, classifier.ModuleWatchDirs())
+}

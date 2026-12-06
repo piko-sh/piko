@@ -13,6 +13,8 @@
           "defined_in_file_path": "49_deep_slice_resolution_bug/src/dto/item.go",
           "type_string": "dto.ItemDto",
           "underlying_type_string": "struct{ID int64; Name string; Ranges []dto.RangeItem}",
+          "canonical_type_string": "testcase_49_deep_slice_resolution_bug/dto.ItemDto",
+          "canonical_underlying_type_string": "struct{ID int64; Name string; Ranges []testcase_49_deep_slice_resolution_bug/dto.RangeItem}",
           "fields": [
             {
               "definition_file_path": "49_deep_slice_resolution_bug/src/dto/item.go",
@@ -22,6 +24,7 @@
               "declaring_type_name": "ItemDto",
               "name": "ID",
               "type_string": "int64",
+              "canonical_type_string": "int64",
               "raw_tag": "",
               "definition_line": 30,
               "definition_column": 2,
@@ -38,6 +41,7 @@
               "declaring_type_name": "ItemDto",
               "name": "Name",
               "type_string": "string",
+              "canonical_type_string": "string",
               "raw_tag": "",
               "definition_line": 31,
               "definition_column": 2,
@@ -54,11 +58,13 @@
               "declaring_type_name": "ItemDto",
               "name": "Ranges",
               "type_string": "[]dto.RangeItem",
+              "canonical_type_string": "[]testcase_49_deep_slice_resolution_bug/dto.RangeItem",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "element",
                   "type_string": "dto.RangeItem",
+                  "canonical_type_string": "testcase_49_deep_slice_resolution_bug/dto.RangeItem",
                   "role": "element",
                   "underlying_type_string": "struct{From int64; To int64; Charge maths.Money}",
                   "pkg_path": "testcase_49_deep_slice_resolution_bug/dto",
@@ -88,6 +94,8 @@
           "defined_in_file_path": "49_deep_slice_resolution_bug/src/dto/item.go",
           "type_string": "dto.RangeItem",
           "underlying_type_string": "struct{From int64; To int64; Charge maths.Money}",
+          "canonical_type_string": "testcase_49_deep_slice_resolution_bug/dto.RangeItem",
+          "canonical_underlying_type_string": "struct{From int64; To int64; Charge piko.sh/piko/wdk/maths.Money}",
           "fields": [
             {
               "definition_file_path": "49_deep_slice_resolution_bug/src/dto/item.go",
@@ -97,6 +105,7 @@
               "declaring_type_name": "RangeItem",
               "name": "From",
               "type_string": "int64",
+              "canonical_type_string": "int64",
               "raw_tag": "",
               "definition_line": 24,
               "definition_column": 2,
@@ -113,6 +122,7 @@
               "declaring_type_name": "RangeItem",
               "name": "To",
               "type_string": "int64",
+              "canonical_type_string": "int64",
               "raw_tag": "",
               "definition_line": 25,
               "definition_column": 2,
@@ -129,6 +139,7 @@
               "declaring_type_name": "RangeItem",
               "name": "Charge",
               "type_string": "maths.Money",
+              "canonical_type_string": "piko.sh/piko/wdk/maths.Money",
               "raw_tag": "",
               "definition_line": 26,
               "definition_column": 2,

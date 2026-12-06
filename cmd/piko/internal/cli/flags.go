@@ -20,6 +20,7 @@ package cli
 
 import (
 	"flag"
+	"slices"
 	"strings"
 	"time"
 )
@@ -62,7 +63,16 @@ type GlobalOptions struct {
 	NoHeaders bool
 }
 
+const (
+	// flagNameDir names the flag that selects the output directory.
+	flagNameDir = "dir"
+)
+
 var (
+	// directoryCommandFormats lists the output formats accepted by commands that write files
+	// into a --dir directory.
+	directoryCommandFormats = []string{"table", "wide", "json"}
+
 	// globalValueFlags lists global flags that take a value argument.
 	globalValueFlags = map[string]bool{
 		"-e": true, "--endpoint": true,
@@ -168,4 +178,47 @@ func isGlobalEqualsFlag(arg string) bool {
 	}
 	prefix := arg[:eqIndex]
 	return globalValueFlags[prefix] || globalBoolFlags[prefix]
+}
+
+// resolveOutputDirectory selects the output directory and validates the format.
+//
+// When --dir is absent, a nonempty --output value outside the command's supported formats
+// names the directory. In that case, resolveOutputDirectory resets opts.Output to the
+// default format.
+//
+// Takes opts (*GlobalOptions) which holds the parsed global flags.
+// Takes directory (string) which is the --dir value or its default.
+// Takes directorySet (bool) which reports whether --dir or -d was given.
+// Takes command (string) which names the command in error messages.
+// Takes formats ([]string) which lists the formats the command supports.
+//
+// Returns string which is the directory to write into.
+// Returns error when the selected format is unsupported.
+func resolveOutputDirectory(opts *GlobalOptions, directory string, directorySet bool, command string, formats []string) (string, error) {
+	if !directorySet && opts.Output != "" && !slices.Contains(formats, opts.Output) {
+		directory = opts.Output
+		opts.Output = defaultOutputFormat
+	}
+
+	if err := validateOutputFormat(opts.Output, command, formats); err != nil {
+		return "", err
+	}
+
+	return directory, nil
+}
+
+// isFlagSet reports whether any of the named flags was given on the command line.
+//
+// Takes fs (*flag.FlagSet) which has already parsed its arguments.
+// Takes names (...string) which are the flag names to look for.
+//
+// Returns bool which is true when at least one of the flags was set.
+func isFlagSet(fs *flag.FlagSet, names ...string) bool {
+	set := false
+	fs.Visit(func(f *flag.Flag) {
+		if slices.Contains(names, f.Name) {
+			set = true
+		}
+	})
+	return set
 }

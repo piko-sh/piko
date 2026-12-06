@@ -156,3 +156,90 @@ func TestOtterComponentCache_ImplementsComponentCachePort(t *testing.T) {
 	cache := NewComponentCache()
 	require.NotNil(t, cache)
 }
+
+func storeComponent(t *testing.T, cache *otterComponentCache, key string, component *annotator_dto.ParsedComponent) {
+	t.Helper()
+	_, err := cache.GetOrSet(t.Context(), key, func(context.Context) (*annotator_dto.ParsedComponent, error) { return component, nil })
+	require.NoError(t, err)
+}
+
+func TestNewComponentCache_MaximumSize(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name    string
+		options []ComponentCacheOption
+		want    uint64
+	}{
+		{name: "default", options: nil, want: defaultComponentCacheMaximumSize},
+		{name: "configured", options: []ComponentCacheOption{WithComponentCacheMaximumSize(10)}, want: 10},
+		{name: "non-positive keeps the default", options: []ComponentCacheOption{WithComponentCacheMaximumSize(0)}, want: defaultComponentCacheMaximumSize},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			cache, ok := NewComponentCache(testCase.options...).(*otterComponentCache)
+			require.True(t, ok)
+			assert.Equal(t, testCase.want, cache.cache.GetMaximum())
+		})
+	}
+}
+
+func TestOtterComponentCache_Sweep(t *testing.T) {
+	t.Parallel()
+
+	kept := &annotator_dto.ParsedComponent{SourcePath: "/kept.pk"}
+	dropped := &annotator_dto.ParsedComponent{SourcePath: "/dropped.pk"}
+	released := &annotator_dto.ParsedComponent{SourcePath: "/released.pk"}
+	releasedCopy := &annotator_dto.ParsedComponent{SourcePath: "/released.pk"}
+	cache, ok := NewComponentCache().(*otterComponentCache)
+	require.True(t, ok)
+	storeComponent(t, cache, "kept", kept)
+	storeComponent(t, cache, "dropped", dropped)
+	storeComponent(t, cache, "released", released)
+
+	cache.Sweep(t.Context(), func(key string, component *annotator_dto.ParsedComponent) *annotator_dto.ParsedComponent {
+		switch key {
+		case "dropped":
+			return nil
+		case "released":
+			return releasedCopy
+		default:
+			return component
+		}
+	})
+
+	testCases := []struct {
+		key     string
+		want    *annotator_dto.ParsedComponent
+		present bool
+	}{
+		{key: "kept", want: kept, present: true},
+		{key: "dropped", want: nil, present: false},
+		{key: "released", want: releasedCopy, present: true},
+	}
+	for _, testCase := range testCases {
+		component, found := cache.cache.GetIfPresent(testCase.key)
+		assert.Equal(t, testCase.present, found, testCase.key)
+		assert.Same(t, testCase.want, component, testCase.key)
+	}
+}
+
+func TestOtterComponentCache_SweepKeepsAComponentStoredConcurrently(t *testing.T) {
+	t.Parallel()
+
+	older := &annotator_dto.ParsedComponent{SourcePath: "/page.pk"}
+	newer := &annotator_dto.ParsedComponent{SourcePath: "/page.pk"}
+	cache, ok := NewComponentCache().(*otterComponentCache)
+	require.True(t, ok)
+	storeComponent(t, cache, "page", older)
+
+	cache.Sweep(t.Context(), func(key string, component *annotator_dto.ParsedComponent) *annotator_dto.ParsedComponent {
+		cache.cache.Set(key, newer)
+		return &annotator_dto.ParsedComponent{SourcePath: component.SourcePath}
+	})
+
+	component, found := cache.cache.GetIfPresent("page")
+	require.True(t, found)
+	assert.Same(t, newer, component, "a parse stored while the sweep ran is not replaced by a copy of the older one")
+}

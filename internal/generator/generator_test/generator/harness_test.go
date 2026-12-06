@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"go/format"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -38,6 +39,7 @@ import (
 	"piko.sh/piko/internal/annotator/annotator_adapters"
 	"piko.sh/piko/internal/annotator/annotator_domain"
 	"piko.sh/piko/internal/annotator/annotator_dto"
+	"piko.sh/piko/internal/annotator/annotator_test/componentguard"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/cache/cache_domain"
 	"piko.sh/piko/internal/collection/collection_adapters/driver_markdown"
@@ -45,6 +47,8 @@ import (
 	"piko.sh/piko/internal/collection/collection_domain"
 	"piko.sh/piko/internal/component/component_adapters"
 	"piko.sh/piko/internal/component/component_dto"
+	"piko.sh/piko/internal/config"
+	"piko.sh/piko/internal/config/config_domain"
 	"piko.sh/piko/internal/coordinator/coordinator_adapters"
 	"piko.sh/piko/internal/coordinator/coordinator_domain"
 	"piko.sh/piko/internal/daemon/daemon_frontend"
@@ -58,11 +62,13 @@ import (
 	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/markdown/markdown_domain"
 	"piko.sh/piko/internal/markdown/markdown_testparser"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 	"piko.sh/piko/internal/render/render_domain"
 	"piko.sh/piko/internal/resolver/resolver_adapters"
 	"piko.sh/piko/internal/resolver/resolver_domain"
+	"piko.sh/piko/internal/sourceset/sourceset_adapters"
 	"piko.sh/piko/internal/testutil"
-	"piko.sh/piko/internal/typegen/typegen_adapters"
+	"piko.sh/piko/internal/wasm/wasm_adapters"
 	"piko.sh/safedisk"
 )
 
@@ -80,22 +86,38 @@ type testCase struct {
 }
 
 type TopLevelTestSpec struct {
-	Description       string `json:"description"`
-	PackageName       string `json:"packageName,omitempty"`
-	ErrorContains     string `json:"errorContains,omitempty"`
-	PartialsSourceDir string `json:"partialsSourceDir,omitempty"`
-	IsPage            bool   `json:"isPage"`
-	ShouldError       bool   `json:"shouldError,omitempty"`
+	WebsiteConfig     *config.WebsiteConfig `json:"websiteConfig,omitempty"`
+	Description       string                `json:"description"`
+	PackageName       string                `json:"packageName,omitempty"`
+	ErrorContains     string                `json:"errorContains,omitempty"`
+	PartialsSourceDir string                `json:"partialsSourceDir,omitempty"`
+	IsPage            bool                  `json:"isPage"`
+	ShouldError       bool                  `json:"shouldError,omitempty"`
+}
+
+type noGeneratedFiles struct{}
+
+func (noGeneratedFiles) ListFiles(string) ([]string, error) {
+	return nil, nil
 }
 
 func newTestCacheService() cache_domain.Service {
 	return cache_domain.NewService("")
 }
 
-func runTestCase(t *testing.T, tc testCase) {
-	spec := loadTestSpec(t, tc)
+type goldenStack struct {
+	generatorService   generator_domain.GeneratorService
+	codeEmitterFactory generator_domain.CodeEmitterFactoryPort
+	jsEmitter          *wasm_adapters.InMemoryPKJSEmitter
+	actionGenerator    *recordingActionGenerator
+	outputReuse        *generator_domain.PageOutputReuse
+	absSrcDir          string
+	moduleName         string
+	entryPoints        []annotator_dto.EntryPoint
+}
 
-	srcDir := filepath.Join(tc.Path, "src")
+func newGoldenStack(t *testing.T, srcDir string, spec TopLevelTestSpec, policy generator_dto.EmissionPolicy) *goldenStack {
+	t.Helper()
 	absSrcDir, err := filepath.Abs(srcDir)
 	require.NoError(t, err)
 
@@ -107,9 +129,6 @@ func runTestCase(t *testing.T, tc testCase) {
 	require.NoError(t, err)
 
 	fsReader := &realFSReader{}
-	fsWriter := &generator_domain.MockFSWriter{}
-	testSandbox, _ := safedisk.NewNoOpSandbox(absSrcDir, safedisk.ModeReadOnly)
-	manifestEmitter := generator_adapters.NewJSONManifestEmitter(testSandbox)
 	cssProcessor := annotator_domain.NewCSSProcessor(
 		esbuildconfig.LoaderLocalCSS,
 		&esbuildconfig.Options{MinifyWhitespace: true, MinifySyntax: true},
@@ -143,9 +162,12 @@ func runTestCase(t *testing.T, tc testCase) {
 	componentRegistry := discoverTestComponents(t, absSrcDir, "components")
 
 	annotatorService := annotator_domain.NewAnnotatorService(&annotator_domain.AnnotatorServiceConfig{
-		Resolver:            resolver,
-		FSReader:            fsReader,
-		TypeInspector:       annotator_domain.NewTypeInspectorBuilderAdapter(inspectorManager),
+		Resolver:      resolver,
+		FSReader:      fsReader,
+		TypeInspector: annotator_domain.NewTypeInspectorBuilderAdapter(inspectorManager.PrepareForBuild),
+		TypeInspectorConfig: func(baseDir, moduleName string) inspector_dto.Config {
+			return inspector_dto.Config{BaseDir: baseDir, ModuleName: moduleName}
+		},
 		CSSProcessor:        cssProcessor,
 		PathsConfig:         annotatorPaths,
 		Cache:               annotatorComponentCache,
@@ -154,7 +176,7 @@ func runTestCase(t *testing.T, tc testCase) {
 		ComponentRegistry:   componentRegistry,
 		EnableDebugLogFiles: true,
 		DebugLogDir:         "tmp/logs",
-	})
+	}, annotator_domain.WithGoSourceTree(sourceset_adapters.NewReadOnlyDiskTree))
 	cacheService := newTestCacheService()
 	coordinatorCache, err := coordinator_adapters.NewBuildResultCache(context.Background(), cacheService)
 	require.NoError(t, err)
@@ -165,33 +187,40 @@ func runTestCase(t *testing.T, tc testCase) {
 		annotatorService, coordinatorCache, introspectionCache, fsReader, resolver,
 		coordinator_domain.WithDiagnosticOutput(coordinator_adapters.NewSilentDiagnosticOutput()),
 	)
-	defer coordinatorService.Shutdown(context.Background())
-	prerenderer := render_domain.NewRenderOrchestrator(nil, nil, nil, nil)
-	codeEmitterFactory := generator_adapters_driven_code_emitter_go_literal.NewEmitterFactory(prerenderer)
-	registerEmitter := generator_adapters.NewRegisterEmitter(fsWriter)
+	t.Cleanup(func() { coordinatorService.Shutdown(context.Background()) })
+	staticRenderer := render_domain.NewRenderOrchestrator(nil, nil, nil, nil)
+	codeEmitterFactory := generator_adapters_driven_code_emitter_go_literal.NewEmitterFactory()
+	registerEmitter := generator_adapters.NewRegisterEmitter()
 
-	jsTempDir, err := os.MkdirTemp("", "piko-js-test-*")
-	require.NoError(t, err, "Failed to create temp directory for JS")
-	defer os.RemoveAll(jsTempDir)
-	jsEmitter := generator_adapters.NewDiskPKJSEmitter(jsTempDir, false)
+	jsEmitter := wasm_adapters.NewInMemoryPKJSEmitter()
+	outputReuse := generator_domain.NewAlwaysRegenerate()
 
-	actionGenerator := &mockActionGenerator{}
+	actionGenerator := &recordingActionGenerator{inner: generator_adapters.NewActionGeneratorAdapter()}
 
 	generatorPaths := generator_domain.GeneratorPathsConfig{
 		BaseDir:        absSrcDir,
 		PagesSourceDir: "pages",
 	}
+	projectRoot, err := safedisk.NewNoOpSandbox(absSrcDir, safedisk.ModeReadOnly)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = projectRoot.Close() })
+	websiteConfig, err := config_domain.ResolveWebsiteConfig(t.Context(), spec.WebsiteConfig, projectRoot)
+	require.NoError(t, err)
 	generatorService, err := generator_domain.NewGeneratorService(generatorPaths, "", generator_domain.GeneratorPorts{
-		FSWriter:           fsWriter,
-		ManifestEmitter:    manifestEmitter,
+		GeneratedFiles:     noGeneratedFiles{},
 		Coordinator:        coordinatorService,
 		Resolver:           resolver,
 		RegisterEmitter:    registerEmitter,
 		CodeEmitterFactory: codeEmitterFactory,
+		StaticRenderer:     staticRenderer,
+		CollectionEmitter:  generator_domain.DisabledCollectionEmitter(),
+		SearchIndexEmitter: generator_domain.DisabledSearchIndexEmitter(),
 		PKJSEmitter:        jsEmitter,
+		I18nEmitter:        generator_domain.DisabledI18nEmitter(),
 		ActionGenerator:    actionGenerator,
-		SEOService:         nil,
-	})
+		SEOViewTranslator:  generator_domain.DisabledSEOViewTranslator(),
+		OutputReuse:        outputReuse,
+	}, policy, generator_domain.WithWebsiteConfig(websiteConfig))
 	require.NoError(t, err)
 	require.NoError(t, generatorService.EnsureDistPackage(context.Background()))
 
@@ -200,7 +229,44 @@ func runTestCase(t *testing.T, tc testCase) {
 	entryPoints := discoverEntryPoints(t, resolver, "pages", spec.PartialsSourceDir)
 	require.NotEmpty(t, entryPoints, "Test discovery failed: no entry points found in src directory")
 
-	allArtefacts, manifest, err := generatorService.GenerateProject(context.Background(), entryPoints)
+	return &goldenStack{
+		generatorService:   generatorService,
+		codeEmitterFactory: codeEmitterFactory,
+		jsEmitter:          jsEmitter,
+		actionGenerator:    actionGenerator,
+		outputReuse:        outputReuse,
+		absSrcDir:          absSrcDir,
+		moduleName:         moduleName,
+		entryPoints:        entryPoints,
+	}
+}
+
+func runTestCase(t *testing.T, tc testCase) {
+	t.Helper()
+	runGoldenCase(t, tc, productionGoldenPolicy())
+}
+
+func runGoldenCase(t *testing.T, tc testCase, policy generator_dto.EmissionPolicy) {
+	t.Helper()
+	spec := loadTestSpec(t, tc)
+	stack := newGoldenStack(t, filepath.Join(tc.Path, "src"), spec, policy)
+	generatorService := stack.generatorService
+	absSrcDir := stack.absSrcDir
+	entryPoints := stack.entryPoints
+	actionGenerator := stack.actionGenerator
+
+	componentCount := -1
+	var annotated *annotator_dto.ProjectAnnotationResult
+	var annotatedTrees map[string]uint64
+	staged, err := generatorService.GenerateProject(t.Context(), entryPoints,
+		generator_domain.WithAnnotationReady(func(result *annotator_dto.ProjectAnnotationResult) {
+			if result != nil && result.VirtualModule != nil {
+				componentCount = len(result.VirtualModule.ComponentsByHash)
+			}
+			annotated = result
+			annotatedTrees = treeFingerprints(result)
+		}))
+	allArtefacts, manifest := stagedOutput(staged)
 
 	if spec.ShouldError {
 		require.Error(t, err, "Expected generator.GenerateProject to fail, but it succeeded for: %s", tc.Name)
@@ -211,10 +277,13 @@ func runTestCase(t *testing.T, tc testCase) {
 	}
 	require.NoError(t, err, "generator.GenerateProject failed unexpectedly for test case: %s", tc.Name)
 	require.NotNil(t, manifest, "Manifest should not be nil on success")
+	assertEveryComponentRegenerated(t, stack, staged, componentCount)
+	require.Equal(t, annotatedTrees, treeFingerprints(annotated), "emission must leave every annotated tree as annotation finished it")
 
 	verifyGeneratedCodeBuilds(t, tc, allArtefacts, absSrcDir, actionGenerator)
+	assertStageProperties(t, policy, allArtefacts)
 
-	var entryPointArtefact *generator_dto.GeneratedArtefact
+	var entryPointArtefact *generator_domain.EmittedComponent
 
 	for _, artefact := range allArtefacts {
 		vc := artefact.Component
@@ -245,39 +314,101 @@ func runTestCase(t *testing.T, tc testCase) {
 	require.NoError(t, jsonErr, "Failed to marshal manifest to JSON")
 	assertGoldenFileJSON(t, goldenManifestPath, manifestBytes, "Generated manifest for %s", tc.Name)
 
-	writtenJSFiles := jsEmitter.GetAllWrittenFiles()
-	if len(writtenJSFiles) > 0 {
-		for artefactID, tempPath := range writtenJSFiles {
-			jsContent, readErr := os.ReadFile(tempPath)
-			require.NoError(t, readErr, "Failed to read generated JS file %s", tempPath)
-
-			goldenJSPath := filepath.Join(tc.Path, "golden", artefactID)
-			assertGoldenFile(t, goldenJSPath, jsContent, "Generated JS for %s", artefactID)
-		}
+	for _, script := range staged.Scripts {
+		goldenJSPath := filepath.Join(tc.Path, "golden", script.ID)
+		assertGoldenFile(t, goldenJSPath, script.Code, "Generated JS for %s", script.ID)
 	}
 
-	if len(actionGenerator.RegistryCode) > 0 {
-		registryFormatted, fmtErr := format.Source(actionGenerator.RegistryCode)
+	assertStreamedEmissionMatchesJoin(t, generatorService, entryPoints, staged, allArtefacts, manifest)
+	require.Equal(t, annotatedTrees, treeFingerprints(annotated), "emitting a cached result at the join must leave its trees unchanged")
+
+	if len(actionGenerator.generated.RegistryCode) > 0 {
+		registryCode := withoutActionSourceHeader(t, actionGenerator.generated.RegistryCode)
+		registryFormatted, fmtErr := format.Source(registryCode)
 		if fmtErr != nil {
 			t.Logf("  - Warning: gofmt failed for registry.go: %v", fmtErr)
-			registryFormatted = actionGenerator.RegistryCode
+			registryFormatted = registryCode
 		}
 		goldenRegistryPath := filepath.Join(tc.Path, "golden", "actions", "registry.go")
 		assertGoldenFile(t, goldenRegistryPath, registryFormatted, "Generated action registry")
 
-		wrappersFormatted, fmtErr := format.Source(actionGenerator.WrapperCode)
+		wrapperCode := withoutActionSourceHeader(t, actionGenerator.generated.WrapperCode)
+		wrappersFormatted, fmtErr := format.Source(wrapperCode)
 		if fmtErr != nil {
 			t.Logf("  - Warning: gofmt failed for wrappers.go: %v", fmtErr)
-			wrappersFormatted = actionGenerator.WrapperCode
+			wrappersFormatted = wrapperCode
 		}
 		goldenWrappersPath := filepath.Join(tc.Path, "golden", "actions", "wrappers.go")
 		assertGoldenFile(t, goldenWrappersPath, wrappersFormatted, "Generated action wrappers")
 
-		if len(actionGenerator.TypeScriptCode) > 0 {
+		if len(actionGenerator.generated.TypeScriptCode) > 0 {
 			goldenTSPath := filepath.Join(tc.Path, "golden", "dist", "ts", "actions.gen.ts")
-			assertGoldenFile(t, goldenTSPath, actionGenerator.TypeScriptCode, "Generated TypeScript actions")
+			assertGoldenFile(t, goldenTSPath, actionGenerator.generated.TypeScriptCode, "Generated TypeScript actions")
 		}
 	}
+}
+
+func assertEveryComponentRegenerated(t *testing.T, stack *goldenStack, staged *generator_domain.StagedGeneration, componentCount int) {
+	t.Helper()
+	require.False(t, stack.outputReuse.Reuses(), "a regression origin never reuses page outputs")
+	require.Zero(t, staged.ReusedOutputs, "a regression run reuses no page output")
+	emittedComponents := 0
+	for _, artefact := range staged.Artefacts {
+		if artefact.Component == nil {
+			continue
+		}
+		require.False(t, artefact.ReusedOutput, "%s was reused", artefact.Component.HashedName)
+		emittedComponents++
+	}
+	require.Equal(t, componentCount, emittedComponents, "every component is emitted")
+	require.Equal(t, componentCount, generator_domain.SumEmissionStats(staged.Artefacts).ComponentsEmitted, "the emitter reports every component emitted")
+}
+
+func assertStreamedEmissionMatchesJoin(
+	t *testing.T,
+	generatorService generator_domain.GeneratorService,
+	entryPoints []annotator_dto.EntryPoint,
+	streamed *generator_domain.StagedGeneration,
+	streamedArtefacts []*generator_domain.EmittedComponent,
+	streamedManifest *pagecontract_dto.Manifest,
+) {
+	t.Helper()
+	assert.Positive(t, streamed.StreamedComponents, "the first generation should emit components while annotating")
+	assert.Zero(t, streamed.DroppedEmissions)
+
+	joinStaged, err := generatorService.GenerateProject(t.Context(), entryPoints)
+	require.NoError(t, err)
+	joinArtefacts, joinManifest := stagedOutput(joinStaged)
+	assert.Zero(t, joinStaged.StreamedComponents, "a cached annotation result streams nothing, so every component is emitted at the join")
+	assert.Equal(t, streamed.StreamedComponents+streamed.ComponentsEmittedAtJoin, joinStaged.ComponentsEmittedAtJoin)
+
+	assert.Equal(t, artefactContents(streamedArtefacts), artefactContents(joinArtefacts))
+	streamedManifestBytes, err := json.ConfigStd.Marshal(streamedManifest)
+	require.NoError(t, err)
+	joinManifestBytes, err := json.ConfigStd.Marshal(joinManifest)
+	require.NoError(t, err)
+	assert.Equal(t, string(joinManifestBytes), string(streamedManifestBytes))
+}
+
+func treeFingerprints(result *annotator_dto.ProjectAnnotationResult) map[string]uint64 {
+	if result == nil {
+		return nil
+	}
+	fingerprints := make(map[string]uint64, len(result.ComponentResults))
+	for hashedName, componentResult := range result.ComponentResults {
+		if componentResult != nil {
+			fingerprints[hashedName] = componentguard.FingerprintGraph(componentResult.AnnotatedAST)
+		}
+	}
+	return fingerprints
+}
+
+func artefactContents(artefacts []*generator_domain.EmittedComponent) map[string]string {
+	contents := make(map[string]string, len(artefacts))
+	for _, artefact := range artefacts {
+		contents[artefact.SuggestedPath+"|"+artefact.JSArtefactID] = string(artefact.Content)
+	}
+	return contents
 }
 
 func discoverEntryPoints(t *testing.T, resolver resolver_domain.ResolverPort, pagesDir, partialsDir string) []annotator_dto.EntryPoint {
@@ -340,7 +471,7 @@ func loadTestSpec(t *testing.T, tc testCase) TopLevelTestSpec {
 	return spec
 }
 
-func verifyGeneratedCodeBuilds(t *testing.T, tc testCase, artefacts []*generator_dto.GeneratedArtefact, srcDir string, actionGen *mockActionGenerator) {
+func verifyGeneratedCodeBuilds(t *testing.T, tc testCase, artefacts []*generator_domain.EmittedComponent, srcDir string, actionGen *recordingActionGenerator) {
 	t.Helper()
 
 	tempDir, err := os.MkdirTemp("", "piko-gen-test-"+tc.Name+"-*")
@@ -395,28 +526,28 @@ func verifyGeneratedCodeBuilds(t *testing.T, tc testCase, artefacts []*generator
 		require.NoError(t, copyDir(srcActionsDir, tempActionsDir), "Failed to copy src/actions")
 	}
 
-	if actionGen != nil && len(actionGen.RegistryCode) > 0 {
+	if actionGen != nil && len(actionGen.generated.RegistryCode) > 0 {
 		distActionsDir := filepath.Join(tempDir, "dist", "actions")
 		require.NoError(t, os.MkdirAll(distActionsDir, 0755))
-		require.NoError(t, os.WriteFile(filepath.Join(distActionsDir, "registry.go"), actionGen.RegistryCode, 0644))
-		require.NoError(t, os.WriteFile(filepath.Join(distActionsDir, "wrappers.go"), actionGen.WrapperCode, 0644))
+		require.NoError(t, os.WriteFile(filepath.Join(distActionsDir, "registry.go"), actionGen.generated.RegistryCode, 0644))
+		require.NoError(t, os.WriteFile(filepath.Join(distActionsDir, "wrappers.go"), actionGen.generated.WrapperCode, 0644))
 	}
 
 	goWorkOffEnv := testutil.ToolchainEnv("GOWORK=off")
 
-	tidyCmd := exec.Command("go", "mod", "tidy")
+	tidyCmd := exec.CommandContext(t.Context(), "go", "mod", "tidy")
 	tidyCmd.Dir = tempDir
 	tidyCmd.Env = goWorkOffEnv
 	tidyOutput, err := tidyCmd.CombinedOutput()
 	require.NoError(t, err, "go mod tidy failed:\n%s", string(tidyOutput))
 
-	buildCmd := exec.Command("go", "build", "./...")
+	buildCmd := exec.CommandContext(t.Context(), "go", "build", "./...")
 	buildCmd.Dir = tempDir
 	buildCmd.Env = goWorkOffEnv
 	buildOutput, err := buildCmd.CombinedOutput()
 	require.NoError(t, err, "Generated code failed to build:\n%s", string(buildOutput))
 
-	vetCmd := exec.Command("go", "vet", "./...")
+	vetCmd := exec.CommandContext(t.Context(), "go", "vet", "./...")
 	vetCmd.Dir = tempDir
 	vetCmd.Env = goWorkOffEnv
 	vetOutput, err := vetCmd.CombinedOutput()
@@ -581,50 +712,38 @@ func (r *realFSReader) ReadFile(_ context.Context, filePath string) ([]byte, err
 	return os.ReadFile(filePath)
 }
 
-type mockActionGenerator struct {
-	ModuleName     string
-	RegistryCode   []byte
-	WrapperCode    []byte
-	TypeScriptCode []byte
+func (r *realFSReader) StatFile(_ context.Context, filePath string) (fs.FileInfo, error) {
+	return os.Stat(filePath)
 }
 
-func (m *mockActionGenerator) GenerateActions(
+type recordingActionGenerator struct {
+	inner     *generator_adapters.ActionGeneratorAdapter
+	generated generator_domain.GeneratedActions
+}
+
+func (r *recordingActionGenerator) GenerateActions(
 	ctx context.Context,
 	manifest *annotator_dto.ActionManifest,
 	moduleName string,
-	outputDir string,
-) error {
-	if manifest == nil || len(manifest.Actions) == 0 {
-		return nil
-	}
-
-	m.ModuleName = moduleName
-
-	specs := generator_adapters.ConvertManifestToSpecs(manifest)
-	if len(specs) == 0 {
-		return nil
-	}
-
-	registryEmitter := generator_adapters.NewActionRegistryEmitter()
-	wrapperEmitter := generator_adapters.NewActionWrapperEmitter()
-	tsEmitter := typegen_adapters.NewActionTypeScriptEmitter()
-
-	var err error
-
-	m.RegistryCode, err = registryEmitter.EmitRegistry(ctx, specs)
+) (generator_domain.GeneratedActions, error) {
+	generated, err := r.inner.GenerateActions(ctx, manifest, moduleName)
 	if err != nil {
-		return err
+		return generator_domain.GeneratedActions{}, err
 	}
+	r.generated = generated
+	return generated, nil
+}
 
-	m.WrapperCode, err = wrapperEmitter.EmitWrappers(ctx, specs)
-	if err != nil {
-		return err
+func withoutActionSourceHeader(t *testing.T, code []byte) []byte {
+	t.Helper()
+	header := []byte(generator_dto.AnalysisBuildConstraint + "/* Code generated by piko; DO NOT EDIT. */\n\n")
+	require.True(t, bytes.HasPrefix(code, header), "generated action source starts with the build constraint and generated-code marker")
+	return bytes.TrimPrefix(code, header)
+}
+
+func stagedOutput(staged *generator_domain.StagedGeneration) ([]*generator_domain.EmittedComponent, *pagecontract_dto.Manifest) {
+	if staged == nil {
+		return nil, nil
 	}
-
-	m.TypeScriptCode, err = tsEmitter.EmitTypeScript(ctx, specs)
-	if err != nil {
-		return err
-	}
-
-	return nil
+	return staged.Artefacts, staged.Manifest
 }

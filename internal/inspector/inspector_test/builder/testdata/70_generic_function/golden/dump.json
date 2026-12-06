@@ -21,6 +21,12 @@
             "results": [
               "[]K"
             ],
+            "canonical_params": [
+              "map[K]V"
+            ],
+            "canonical_results": [
+              "[]K"
+            ],
             "type_param_names": [
               "K",
               "V"
@@ -48,6 +54,13 @@
               "transform"
             ],
             "results": [
+              "[]U"
+            ],
+            "canonical_params": [
+              "[]T",
+              "func(T) U"
+            ],
+            "canonical_results": [
               "[]U"
             ],
             "type_param_names": [

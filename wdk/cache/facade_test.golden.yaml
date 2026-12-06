@@ -23,6 +23,7 @@ AnyEncoder: |- # Kind: Interface
       MarshalAny(interface {}) ([]uint8, error)
       UnmarshalAny([]uint8) (interface {}, error)
   }
+BeginTransaction: func(context.Context, cache_domain.ProviderPort[string,string], ...cache_domain.TransactionOption) cache_domain.TransactionCache[string,string] # Kind: Func
 Builder: '*cache_domain.CacheBuilder[string,string]' # Kind: Type
 BulkLoader: |- # Kind: Interface
   interface {
@@ -273,6 +274,48 @@ StatsRecorder: |- # Kind: Interface
       RecordLoadSuccess(time.Duration)
       RecordMisses(uint64)
   }
+TransactionCache: |- # Kind: Interface
+  interface {
+      All() func(func(string, string) bool)
+      BulkGet(context.Context, []string, cache_dto.BulkLoader[string,string]) (map[string]string, error)
+      BulkRefresh(context.Context, []string, cache_dto.BulkLoader[string,string])
+      BulkSet(context.Context, map[string]string, ...string) error
+      Close(context.Context) error
+      Commit(context.Context) error
+      Compute(context.Context, string, func(string, bool) (string, cache_dto.ComputeAction)) (string, bool, error)
+      ComputeIfAbsent(context.Context, string, func() string) (string, bool, error)
+      ComputeIfPresent(context.Context, string, func(string) (string, cache_dto.ComputeAction)) (string, bool, error)
+      ComputeWithTTL(context.Context, string, func(string, bool) cache_dto.ComputeResult[string]) (string, bool, error)
+      EstimatedSize() int
+      Get(context.Context, string, cache_dto.Loader[string,string]) (string, error)
+      GetEntry(context.Context, string) (cache_dto.Entry[string,string], bool, error)
+      GetIfPresent(context.Context, string) (string, bool, error)
+      GetMaximum() uint64
+      GetSchema() *cache_dto.SearchSchema
+      Invalidate(context.Context, string) error
+      InvalidateAll(context.Context) error
+      InvalidateByTags(context.Context, ...string) (int, error)
+      Keys() func(func(string) bool)
+      ProbeEntry(context.Context, string) (cache_dto.Entry[string,string], bool, error)
+      Query(context.Context, *cache_dto.QueryOptions) (cache_dto.SearchResult[string,string], error)
+      Refresh(context.Context, string, cache_dto.Loader[string,string]) <-chan cache_dto.LoadResult[string]
+      Rollback(context.Context) error
+      Search(context.Context, string, *cache_dto.SearchOptions) (cache_dto.SearchResult[string,string], error)
+      Set(context.Context, string, string, ...string) error
+      SetExpiresAfter(context.Context, string, time.Duration) error
+      SetMaximum(uint64)
+      SetRefreshableAfter(context.Context, string, time.Duration) error
+      SetWithTTL(context.Context, string, string, time.Duration, ...string) error
+      Stats() cache_dto.Stats
+      SupportsSearch() bool
+      Values() func(func(string) bool)
+      WeightedSize() uint64
+  }
+TransactionOption: func(*cache_domain.transactionOptions) # Kind: Func
+Transactional: |- # Kind: Interface
+  interface {
+      BeginTransaction(context.Context) cache_domain.TransactionCache[string,string]
+  }
 TransformConfig: |- # Kind: Struct
   struct {
       // Field
@@ -292,3 +335,4 @@ TransformerPort: |- # Kind: Interface
       Type() cache_dto.TransformerType
   }
 TransformerType: cache_dto.TransformerType # Kind: Type
+WithTransactionClock: func(cache_dto.Clock) func(*cache_domain.transactionOptions) # Kind: Func

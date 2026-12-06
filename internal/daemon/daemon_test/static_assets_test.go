@@ -50,7 +50,7 @@ func TestServeTheme_Success(t *testing.T) {
 	h.RegistryService.AddVariantData("theme.css/source", cssContent)
 
 	builder := NewTestRouterBuilder(t)
-	router, err := builder.BuildRouter(h.RouterConfig(), daemon_domain.RouterDependencies{
+	router, err := builder.BuildRouter(t.Context(), h.RouterConfig(), daemon_domain.RouterDependencies{
 		RegistryService:  h.RegistryService,
 		VariantGenerator: h.VariantGenerator,
 		CSPConfig:        h.CSPConfig,
@@ -58,7 +58,7 @@ func TestServeTheme_Success(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	request := httptest.NewRequest(http.MethodGet, "/theme.css", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/theme.css", nil)
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
 
@@ -77,7 +77,7 @@ func TestServeTheme_NotFound(t *testing.T) {
 	h := NewTestHarness(t)
 
 	builder := NewTestRouterBuilder(t)
-	router, err := builder.BuildRouter(h.RouterConfig(), daemon_domain.RouterDependencies{
+	router, err := builder.BuildRouter(t.Context(), h.RouterConfig(), daemon_domain.RouterDependencies{
 		RegistryService:  h.RegistryService,
 		VariantGenerator: h.VariantGenerator,
 		CSPConfig:        h.CSPConfig,
@@ -85,7 +85,7 @@ func TestServeTheme_NotFound(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	request := httptest.NewRequest(http.MethodGet, "/theme.css", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/theme.css", nil)
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
 
@@ -109,7 +109,7 @@ func TestServeTheme_ETagMatch_304(t *testing.T) {
 	h.RegistryService.AddVariantData("theme.css/source", cssContent)
 
 	builder := NewTestRouterBuilder(t)
-	router, err := builder.BuildRouter(h.RouterConfig(), daemon_domain.RouterDependencies{
+	router, err := builder.BuildRouter(t.Context(), h.RouterConfig(), daemon_domain.RouterDependencies{
 		RegistryService:  h.RegistryService,
 		VariantGenerator: h.VariantGenerator,
 		CSPConfig:        h.CSPConfig,
@@ -117,7 +117,7 @@ func TestServeTheme_ETagMatch_304(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	request := httptest.NewRequest(http.MethodGet, "/theme.css", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/theme.css", nil)
 	request.Header.Set("If-None-Match", etag)
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
@@ -153,7 +153,7 @@ func TestServeTheme_BrotliCompression(t *testing.T) {
 	h.RegistryService.AddVariantData("theme.css/minified-br", brotliContent)
 
 	builder := NewTestRouterBuilder(t)
-	router, err := builder.BuildRouter(h.RouterConfig(), daemon_domain.RouterDependencies{
+	router, err := builder.BuildRouter(t.Context(), h.RouterConfig(), daemon_domain.RouterDependencies{
 		RegistryService:  h.RegistryService,
 		VariantGenerator: h.VariantGenerator,
 		CSPConfig:        h.CSPConfig,
@@ -161,7 +161,7 @@ func TestServeTheme_BrotliCompression(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	request := httptest.NewRequest(http.MethodGet, "/theme.css", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/theme.css", nil)
 	request.Header.Set("Accept-Encoding", "br, gzip")
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
@@ -195,7 +195,7 @@ func TestServeTheme_GzipCompression(t *testing.T) {
 	h.RegistryService.AddVariantData("theme.css/minified-gzip", gzipContent)
 
 	builder := NewTestRouterBuilder(t)
-	router, err := builder.BuildRouter(h.RouterConfig(), daemon_domain.RouterDependencies{
+	router, err := builder.BuildRouter(t.Context(), h.RouterConfig(), daemon_domain.RouterDependencies{
 		RegistryService:  h.RegistryService,
 		VariantGenerator: h.VariantGenerator,
 		CSPConfig:        h.CSPConfig,
@@ -203,7 +203,7 @@ func TestServeTheme_GzipCompression(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	request := httptest.NewRequest(http.MethodGet, "/theme.css", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/theme.css", nil)
 	request.Header.Set("Accept-Encoding", "gzip")
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
@@ -227,7 +227,7 @@ func TestServeSitemap_Success(t *testing.T) {
 	h.RegistryService.AddVariantData("sitemap.xml/source", sitemapContent)
 
 	builder := NewTestRouterBuilder(t)
-	router, err := builder.BuildRouter(h.RouterConfig(), daemon_domain.RouterDependencies{
+	router, err := builder.BuildRouter(t.Context(), h.RouterConfig(), daemon_domain.RouterDependencies{
 		RegistryService:  h.RegistryService,
 		VariantGenerator: h.VariantGenerator,
 		CSPConfig:        h.CSPConfig,
@@ -235,7 +235,7 @@ func TestServeSitemap_Success(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	request := httptest.NewRequest(http.MethodGet, "/sitemap.xml", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/sitemap.xml", nil)
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
 
@@ -250,7 +250,7 @@ func TestServeSitemap_NotFound(t *testing.T) {
 	h := NewTestHarness(t)
 
 	builder := NewTestRouterBuilder(t)
-	router, err := builder.BuildRouter(h.RouterConfig(), daemon_domain.RouterDependencies{
+	router, err := builder.BuildRouter(t.Context(), h.RouterConfig(), daemon_domain.RouterDependencies{
 		RegistryService:  h.RegistryService,
 		VariantGenerator: h.VariantGenerator,
 		CSPConfig:        h.CSPConfig,
@@ -258,7 +258,7 @@ func TestServeSitemap_NotFound(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	request := httptest.NewRequest(http.MethodGet, "/sitemap.xml", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/sitemap.xml", nil)
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
 
@@ -281,7 +281,7 @@ func TestServeSitemapChunk_Valid(t *testing.T) {
 	h.RegistryService.AddVariantData("sitemap-1.xml/source", chunk1Content)
 
 	builder := NewTestRouterBuilder(t)
-	router, err := builder.BuildRouter(h.RouterConfig(), daemon_domain.RouterDependencies{
+	router, err := builder.BuildRouter(t.Context(), h.RouterConfig(), daemon_domain.RouterDependencies{
 		RegistryService:  h.RegistryService,
 		VariantGenerator: h.VariantGenerator,
 		CSPConfig:        h.CSPConfig,
@@ -289,7 +289,7 @@ func TestServeSitemapChunk_Valid(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	request := httptest.NewRequest(http.MethodGet, "/sitemap-1.xml", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/sitemap-1.xml", nil)
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
 
@@ -303,7 +303,7 @@ func TestServeSitemapChunk_NotFound(t *testing.T) {
 	h := NewTestHarness(t)
 
 	builder := NewTestRouterBuilder(t)
-	router, err := builder.BuildRouter(h.RouterConfig(), daemon_domain.RouterDependencies{
+	router, err := builder.BuildRouter(t.Context(), h.RouterConfig(), daemon_domain.RouterDependencies{
 		RegistryService:  h.RegistryService,
 		VariantGenerator: h.VariantGenerator,
 		CSPConfig:        h.CSPConfig,
@@ -311,7 +311,7 @@ func TestServeSitemapChunk_NotFound(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	request := httptest.NewRequest(http.MethodGet, "/sitemap-999.xml", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/sitemap-999.xml", nil)
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
 
@@ -334,7 +334,7 @@ func TestServeRobotsTxt_Success(t *testing.T) {
 	h.RegistryService.AddVariantData("robots.txt/source", robotsContent)
 
 	builder := NewTestRouterBuilder(t)
-	router, err := builder.BuildRouter(h.RouterConfig(), daemon_domain.RouterDependencies{
+	router, err := builder.BuildRouter(t.Context(), h.RouterConfig(), daemon_domain.RouterDependencies{
 		RegistryService:  h.RegistryService,
 		VariantGenerator: h.VariantGenerator,
 		CSPConfig:        h.CSPConfig,
@@ -342,7 +342,7 @@ func TestServeRobotsTxt_Success(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	request := httptest.NewRequest(http.MethodGet, "/robots.txt", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/robots.txt", nil)
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
 
@@ -357,7 +357,7 @@ func TestServeRobotsTxt_NotFound(t *testing.T) {
 	h := NewTestHarness(t)
 
 	builder := NewTestRouterBuilder(t)
-	router, err := builder.BuildRouter(h.RouterConfig(), daemon_domain.RouterDependencies{
+	router, err := builder.BuildRouter(t.Context(), h.RouterConfig(), daemon_domain.RouterDependencies{
 		RegistryService:  h.RegistryService,
 		VariantGenerator: h.VariantGenerator,
 		CSPConfig:        h.CSPConfig,
@@ -365,7 +365,7 @@ func TestServeRobotsTxt_NotFound(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	request := httptest.NewRequest(http.MethodGet, "/robots.txt", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/robots.txt", nil)
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
 
@@ -389,7 +389,7 @@ func TestServeRobotsTxt_ETagMatch_304(t *testing.T) {
 	h.RegistryService.AddVariantData("robots.txt/source", robotsContent)
 
 	builder := NewTestRouterBuilder(t)
-	router, err := builder.BuildRouter(h.RouterConfig(), daemon_domain.RouterDependencies{
+	router, err := builder.BuildRouter(t.Context(), h.RouterConfig(), daemon_domain.RouterDependencies{
 		RegistryService:  h.RegistryService,
 		VariantGenerator: h.VariantGenerator,
 		CSPConfig:        h.CSPConfig,
@@ -397,7 +397,7 @@ func TestServeRobotsTxt_ETagMatch_304(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	request := httptest.NewRequest(http.MethodGet, "/robots.txt", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/robots.txt", nil)
 	request.Header.Set("If-None-Match", etag)
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
@@ -423,7 +423,7 @@ func buildRobotsBlockRouter(t *testing.T, block []byte, storedRobots string, sto
 	routerConfig.RobotsTxtBlock = block
 
 	builder := NewTestRouterBuilder(t)
-	router, err := builder.BuildRouter(routerConfig, daemon_domain.RouterDependencies{
+	router, err := builder.BuildRouter(t.Context(), routerConfig, daemon_domain.RouterDependencies{
 		RegistryService:  h.RegistryService,
 		VariantGenerator: h.VariantGenerator,
 		CSPConfig:        h.CSPConfig,
@@ -439,7 +439,7 @@ func TestServeRobotsTxt_BlockOverridesStoredArtefact(t *testing.T) {
 	block := []byte("User-agent: *\nDisallow: /\n")
 	router := buildRobotsBlockRouter(t, block, "User-agent: *\nAllow: /", `"robots123"`)
 
-	request := httptest.NewRequest(http.MethodGet, "/robots.txt", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/robots.txt", nil)
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
 
@@ -454,7 +454,7 @@ func TestServeRobotsTxt_BlockServedWhenArtefactMissing(t *testing.T) {
 	block := []byte("User-agent: *\nDisallow: /\n")
 	router := buildRobotsBlockRouter(t, block, "", "")
 
-	request := httptest.NewRequest(http.MethodGet, "/robots.txt", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/robots.txt", nil)
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
 
@@ -468,7 +468,7 @@ func TestServeRobotsTxt_BlockCarriesItsOwnETag(t *testing.T) {
 	storedETag := `"robots123"`
 	router := buildRobotsBlockRouter(t, []byte("User-agent: *\nDisallow: /\n"), "User-agent: *\nAllow: /", storedETag)
 
-	request := httptest.NewRequest(http.MethodGet, "/robots.txt", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/robots.txt", nil)
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
 
@@ -476,7 +476,7 @@ func TestServeRobotsTxt_BlockCarriesItsOwnETag(t *testing.T) {
 	assert.NotEmpty(t, blockETag, "a synthesised body must carry an ETag")
 	assert.NotEqual(t, storedETag, blockETag, "the block must not reuse the stored artefact's ETag")
 
-	staleRequest := httptest.NewRequest(http.MethodGet, "/robots.txt", nil)
+	staleRequest := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/robots.txt", nil)
 	staleRequest.Header.Set("If-None-Match", storedETag)
 	staleRecorder := httptest.NewRecorder()
 	router.ServeHTTP(staleRecorder, staleRequest)
@@ -490,13 +490,13 @@ func TestServeRobotsTxt_BlockHonoursItsOwnETag(t *testing.T) {
 
 	router := buildRobotsBlockRouter(t, []byte("User-agent: *\nDisallow: /\n"), "", "")
 
-	request := httptest.NewRequest(http.MethodGet, "/robots.txt", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/robots.txt", nil)
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
 	blockETag := recorder.Header().Get("Etag")
 	require.NotEmpty(t, blockETag)
 
-	repeatRequest := httptest.NewRequest(http.MethodGet, "/robots.txt", nil)
+	repeatRequest := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/robots.txt", nil)
 	repeatRequest.Header.Set("If-None-Match", blockETag)
 	repeatRecorder := httptest.NewRecorder()
 	router.ServeHTTP(repeatRecorder, repeatRequest)
@@ -510,7 +510,7 @@ func TestWithheldDeploy_SetsXRobotsTagOnEveryResponse(t *testing.T) {
 	router := buildRobotsBlockRouter(t, []byte("User-agent: *\nDisallow: /\n"), "", "")
 
 	for _, path := range []string{"/robots.txt", "/ping"} {
-		request := httptest.NewRequest(http.MethodGet, path, nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil)
 		recorder := httptest.NewRecorder()
 		router.ServeHTTP(recorder, request)
 
@@ -523,7 +523,7 @@ func TestIndexableDeploy_SetsNoXRobotsTag(t *testing.T) {
 
 	router := buildRobotsBlockRouter(t, nil, "User-agent: *\nAllow: /", `"robots123"`)
 
-	request := httptest.NewRequest(http.MethodGet, "/robots.txt", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/robots.txt", nil)
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
 
@@ -549,7 +549,7 @@ func TestServeRobotsTxt_FrameworkRouteWinsOverUserRoute(t *testing.T) {
 	})
 
 	builder := NewTestRouterBuilder(t)
-	router, err := builder.BuildRouter(h.RouterConfig(), daemon_domain.RouterDependencies{
+	router, err := builder.BuildRouter(t.Context(), h.RouterConfig(), daemon_domain.RouterDependencies{
 		RegistryService:  h.RegistryService,
 		UserRouter:       userRouter,
 		VariantGenerator: h.VariantGenerator,
@@ -558,7 +558,7 @@ func TestServeRobotsTxt_FrameworkRouteWinsOverUserRoute(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	request := httptest.NewRequest(http.MethodGet, "/robots.txt", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/robots.txt", nil)
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
 
@@ -572,7 +572,7 @@ func TestHeartbeat_Ping(t *testing.T) {
 	h := NewTestHarness(t)
 
 	builder := NewTestRouterBuilder(t)
-	router, err := builder.BuildRouter(h.RouterConfig(), daemon_domain.RouterDependencies{
+	router, err := builder.BuildRouter(t.Context(), h.RouterConfig(), daemon_domain.RouterDependencies{
 		RegistryService:  h.RegistryService,
 		VariantGenerator: h.VariantGenerator,
 		CSPConfig:        h.CSPConfig,
@@ -580,7 +580,7 @@ func TestHeartbeat_Ping(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	request := httptest.NewRequest(http.MethodGet, "/ping", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/ping", nil)
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
 
@@ -697,7 +697,7 @@ func TestServeTheme_RegistryError(t *testing.T) {
 	}
 
 	builder := NewTestRouterBuilder(t)
-	router, err := builder.BuildRouter(h.RouterConfig(), daemon_domain.RouterDependencies{
+	router, err := builder.BuildRouter(t.Context(), h.RouterConfig(), daemon_domain.RouterDependencies{
 		RegistryService:  h.RegistryService,
 		VariantGenerator: h.VariantGenerator,
 		CSPConfig:        h.CSPConfig,
@@ -705,7 +705,7 @@ func TestServeTheme_RegistryError(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	request := httptest.NewRequest(http.MethodGet, "/theme.css", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/theme.css", nil)
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
 
@@ -730,7 +730,7 @@ func TestServeTheme_VariantDataError(t *testing.T) {
 	}
 
 	builder := NewTestRouterBuilder(t)
-	router, err := builder.BuildRouter(h.RouterConfig(), daemon_domain.RouterDependencies{
+	router, err := builder.BuildRouter(t.Context(), h.RouterConfig(), daemon_domain.RouterDependencies{
 		RegistryService:  h.RegistryService,
 		VariantGenerator: h.VariantGenerator,
 		CSPConfig:        h.CSPConfig,
@@ -738,7 +738,7 @@ func TestServeTheme_VariantDataError(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	request := httptest.NewRequest(http.MethodGet, "/theme.css", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/theme.css", nil)
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
 
@@ -763,7 +763,7 @@ func TestServeArtefact_Success(t *testing.T) {
 	h.RegistryService.AddVariantData("image.png/source", imageContent)
 
 	builder := NewTestRouterBuilder(t)
-	router, err := builder.BuildRouter(h.RouterConfig(), daemon_domain.RouterDependencies{
+	router, err := builder.BuildRouter(t.Context(), h.RouterConfig(), daemon_domain.RouterDependencies{
 		RegistryService:  h.RegistryService,
 		VariantGenerator: h.VariantGenerator,
 		CSPConfig:        h.CSPConfig,
@@ -771,7 +771,7 @@ func TestServeArtefact_Success(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	request := httptest.NewRequest(http.MethodGet, "/_piko/assets/image.png", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/_piko/assets/image.png", nil)
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
 
@@ -785,7 +785,7 @@ func TestServeArtefact_NotFound(t *testing.T) {
 	h.ServerConfig.Paths.ArtefactServePath = new("/_piko/assets")
 
 	builder := NewTestRouterBuilder(t)
-	router, err := builder.BuildRouter(h.RouterConfig(), daemon_domain.RouterDependencies{
+	router, err := builder.BuildRouter(t.Context(), h.RouterConfig(), daemon_domain.RouterDependencies{
 		RegistryService:  h.RegistryService,
 		VariantGenerator: h.VariantGenerator,
 		CSPConfig:        h.CSPConfig,
@@ -793,7 +793,7 @@ func TestServeArtefact_NotFound(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	request := httptest.NewRequest(http.MethodGet, "/_piko/assets/nonexistent.png", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/_piko/assets/nonexistent.png", nil)
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
 
@@ -826,7 +826,7 @@ func TestServeArtefact_WithVariantParam(t *testing.T) {
 	h.RegistryService.AddVariantData("image.png/thumbnail", thumbnailContent)
 
 	builder := NewTestRouterBuilder(t)
-	router, err := builder.BuildRouter(h.RouterConfig(), daemon_domain.RouterDependencies{
+	router, err := builder.BuildRouter(t.Context(), h.RouterConfig(), daemon_domain.RouterDependencies{
 		RegistryService:  h.RegistryService,
 		VariantGenerator: h.VariantGenerator,
 		CSPConfig:        h.CSPConfig,
@@ -834,7 +834,7 @@ func TestServeArtefact_WithVariantParam(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	request := httptest.NewRequest(http.MethodGet, "/_piko/assets/image.png?v=thumbnail", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/_piko/assets/image.png?v=thumbnail", nil)
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
 
@@ -853,7 +853,7 @@ func TestBuildRouter_CORS(t *testing.T) {
 	})
 
 	builder := NewTestRouterBuilder(t)
-	router, err := builder.BuildRouter(h.RouterConfig(), daemon_domain.RouterDependencies{
+	router, err := builder.BuildRouter(t.Context(), h.RouterConfig(), daemon_domain.RouterDependencies{
 		RegistryService:  h.RegistryService,
 		UserRouter:       userRouter,
 		VariantGenerator: h.VariantGenerator,
@@ -862,7 +862,7 @@ func TestBuildRouter_CORS(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	request := httptest.NewRequest(http.MethodOptions, "/test-cors", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodOptions, "/test-cors", nil)
 	request.Header.Set("Origin", "https://example.com")
 	request.Header.Set("Access-Control-Request-Method", "GET")
 	recorder := httptest.NewRecorder()
@@ -885,7 +885,7 @@ func TestBuildRouter_RequestIDMiddleware(t *testing.T) {
 	})
 
 	builder := NewTestRouterBuilder(t)
-	router, err := builder.BuildRouter(h.RouterConfig(), daemon_domain.RouterDependencies{
+	router, err := builder.BuildRouter(t.Context(), h.RouterConfig(), daemon_domain.RouterDependencies{
 		RegistryService:  h.RegistryService,
 		UserRouter:       userRouter,
 		VariantGenerator: h.VariantGenerator,
@@ -894,7 +894,7 @@ func TestBuildRouter_RequestIDMiddleware(t *testing.T) {
 	})
 	require.NoError(t, err)
 
-	request := httptest.NewRequest(http.MethodGet, "/test", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
 

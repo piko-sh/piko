@@ -12,9 +12,11 @@ nav:
 
 Piko templates share one expression language. The same domain-specific language (DSL) appears inside `{{ ... }}` and directive attributes in both PK files and PKC files. PK files compile to Go and render server-side, while PKC files compile to JavaScript and execute in the browser. The DSL is intentionally Go-like, and it adds extensions that plain Go does not support.
 
-This page enumerates the interpolation syntax, expression operators, DSL extensions, and template helpers available inside expressions. For the surrounding file structure see the [PK file format reference](pk-file-format.md). For directives (`p-if`, `p-for`, `p-on`, and others) see the [directives reference](directives.md). For the types and functions available inside expressions see the [runtime symbols reference](runtime-symbols.md).
+This page lists the interpolation syntax, expression operators, DSL extensions and template helpers available inside expressions. For the surrounding file structure, see the [PK file format reference](pk-file-format.md). For directives (`p-if`, `p-for`, `p-on` and others), see the [directives reference](directives.md). For the types and functions available inside expressions, see the [runtime symbols reference](runtime-symbols.md).
 
 ## DSL extensions beyond Go
+
+The DSL adds a few operators that Go lacks, and the compiler lowers each one to plain Go for PK files and to JavaScript for PKC files, as the following diagram shows.
 
 <p align="center">
   <img src="../diagrams/template-dsl-lowering.svg"
@@ -22,28 +24,26 @@ This page enumerates the interpolation syntax, expression operators, DSL extensi
        width="600"/>
 </p>
 
-The expression language adds conveniences that are not valid Go.
-
 | Syntax | Meaning | Lowered form in Go | Lowered form in JavaScript |
 |---|---|---|---|
 | `cond ? a : b` | Ternary. | Immediately invoked function returning `a` or `b`. | Native `cond ? a : b`. |
 | `a ~= b` | Non-strict equality with type coercion. | `runtime.EvaluateLooseEquality` helper. | `==`. |
 | `a !~= b` | Non-strict inequality. | Negated `runtime.EvaluateLooseEquality` helper. | `!=`. |
-| `~expr` | Truthy coercion: true when the value is non-zero, non-empty, non-nil. | `runtime.EvaluateTruthiness` helper. | JavaScript truthiness. |
-| `a ?? b` | Nullish coalescing: `a` if non-nil, otherwise `b`. | `runtime.EvaluateCoalesce` helper. | Native `??`. |
+| `~expr` | Truthy coercion, true when the value is non-zero, non-empty and non-nil. | `runtime.EvaluateTruthiness` helper. | JavaScript truthiness. |
+| `a ?? b` | Nullish coalescing, giving `a` when it is non-nil and `b` otherwise. | `runtime.EvaluateCoalesce` helper. | Native `??`. |
 | `` `text ${expr} text` `` | Template literal with embedded expressions. | `fmt.Sprintf` with the expressions as arguments. | Native template literal. |
 
-The runtime helpers live in `internal/generator/generator_helpers/parse_truthiness.go` and are re-exported under the `piko.sh/piko/wdk/runtime` package.
+The helpers are exported from `piko.sh/piko/wdk/runtime` as `EvaluateTruthiness`, `EvaluateLooseEquality` and `EvaluateCoalesce`.
 
-Plain Go operators (`==`, `!=`, `<`, `>`, `<=`, `>=`, `&&`, `||`, `!`, `+`, `-`, `*`, `/`, `%`) work as expected. Field access, method calls on exposed methods, and slice/map indexing follow Go's rules.
+Plain Go operators (`==`, `!=`, `<`, `>`, `<=`, `>=`, `&&`, `||`, `!`, `+`, `-`, `*`, `/`, `%`) work as expected. Field access, method calls on exposed methods, and slice and map indexing follow Go's rules.
 
-`==` is strict (Go semantics). `~=` is the loose form. JavaScript's `===` does not parse.
+`==` is strict and follows Go semantics, while `~=` is the loose form. JavaScript's `===` does not parse.
 
 The DSL does not support struct literals, function declarations, or block constructs.
 
 ## Basic interpolation
 
-`{{ }}` interpolates an expression value into surrounding HTML.
+`{{ }}` interpolates an expression value into the surrounding HTML, as in the following example.
 
 ```piko
 <template>
@@ -54,13 +54,15 @@ The DSL does not support struct literals, function declarations, or block constr
 </template>
 ```
 
-Inside `{{ }}`, the `state` identifier resolves to the value returned by `Render`. See the [PK file format reference](pk-file-format.md) for `state`.
+Inside `{{ }}`, the `state` identifier resolves to the value that `Render` returns, which the [PK file format reference](pk-file-format.md) describes.
 
 ## Expressions
 
+Expressions combine values with the operators that the following sections describe.
+
 ### Arithmetic operators
 
-The DSL accepts `+`, `-`, `*`, `/`, `%` (modulo).
+The DSL accepts `+`, `-`, `*`, `/` and `%` (modulo), as in the following example.
 
 ```piko
 <template>
@@ -72,7 +74,7 @@ The DSL accepts `+`, `-`, `*`, `/`, `%` (modulo).
 
 ### String concatenation
 
-`+` concatenates two strings when both operands resolve to strings at compile time. Mixing types is a compile error. Embedding a non-string value into a string requires a [template literal](#template-literals), a Response method that returns a formatted string, or `p-format` on the interpolation.
+`+` concatenates two strings when both operands resolve to strings at compile time, and mixing types is a compile error. Embedding a non-string value into a string requires a [template literal](#template-literals), a Response method that returns a formatted string, or `p-format` on the interpolation.
 
 ```html
 <template>
@@ -81,6 +83,8 @@ The DSL accepts `+`, `-`, `*`, `/`, `%` (modulo).
 ```
 
 ### Comparison operators
+
+The DSL supports the following comparison operators:
 
 | Operator | Semantics |
 |---|---|
@@ -100,7 +104,7 @@ The unary `~` operator coerces any value to its boolean truthiness.
 
 ### Logical operators
 
-`&&` (and), `||` (or), `!` (not).
+The logical operators are `&&` (and), `||` (or) and `!` (not).
 
 ```html
 <template>
@@ -112,7 +116,7 @@ The unary `~` operator coerces any value to its boolean truthiness.
 
 ### Nullish coalescing operator
 
-`??` returns the right operand only when the left operand is `nil`. `||` returns the right operand for any falsy left operand (`0`, `""`, `false`, `nil`).
+`??` returns the right operand only when the left operand is `nil`, whereas `||` returns the right operand for any falsy left operand (`0`, `""`, `false`, `nil`).
 
 ```html
 <template>
@@ -125,7 +129,7 @@ The unary `~` operator coerces any value to its boolean truthiness.
 
 ## Function calls
 
-Methods and function fields on the Response struct are callable.
+Methods and function fields on the Response struct are callable, as in the following example.
 
 ```piko
 <template>
@@ -138,7 +142,7 @@ Methods and function fields on the Response struct are callable.
 
 ## Ternary operator
 
-`condition ? valueIfTrue : valueIfFalse`.
+The ternary operator takes the form `condition ? valueIfTrue : valueIfFalse`, and ternaries can nest.
 
 ```piko
 <template>
@@ -152,7 +156,7 @@ Methods and function fields on the Response struct are callable.
 
 ## Optional chaining
 
-`?.` traverses a chain of fields where any link may be nil. Each link evaluates `nil` if the previous link is nil. The chain returns the leaf field's zero value in that case.
+`?.` traverses a chain of fields where any link may be nil. Each link checks the previous one for `nil`, and a broken chain returns the leaf field's zero value.
 
 ```piko
 <template>
@@ -161,7 +165,7 @@ Methods and function fields on the Response struct are callable.
 </template>
 ```
 
-`?.[index]` performs the same protection on array or slice access. An out-of-bounds index returns the element type's zero value.
+`?.[index]` gives the same protection on array or slice access, so an out-of-bounds index returns the element type's zero value.
 
 ```piko
 <template>
@@ -170,7 +174,7 @@ Methods and function fields on the Response struct are callable.
 </template>
 ```
 
-The chain lowers to `var temporary T; if base != nil { temporary = base.Field }`. The result type is the leaf field type (`T`), and the fallback is `T`'s zero value (`""`, `0`, `nil`, the zero struct). Pair `?.` with `??` to substitute a different fallback.
+The result has the leaf field's type, and a broken chain yields that type's zero value (`""`, `0`, `nil` or the zero struct). Pairing `?.` with `??` substitutes a different fallback, as in the following example.
 
 ```html
 <template>
@@ -181,7 +185,7 @@ The chain lowers to `var temporary T; if base != nil { temporary = base.Field }`
 
 ## Attribute binding
 
-The colon prefix binds an expression to an HTML attribute.
+The colon prefix binds an expression to an HTML attribute, as in the following example.
 
 ```html
 <template>
@@ -191,11 +195,11 @@ The colon prefix binds an expression to an HTML attribute.
 </template>
 ```
 
-For all binding patterns (boolean attributes, style binding, `p-bind`, `p-class`, `p-style`), see [directives](directives.md).
+For all binding patterns (boolean attributes, style binding, `p-bind`, `p-class` and `p-style`), see the [directives reference](directives.md).
 
 ## Template literals
 
-Backtick-delimited strings with `${expression}` interpolation.
+A template literal is a backtick-delimited string with `${expression}` interpolation, as in the following example.
 
 ```piko
 <template>
@@ -206,13 +210,15 @@ Backtick-delimited strings with `${expression}` interpolation.
 </template>
 ```
 
-`\`` escapes a backtick. `\${` escapes a literal `${`.
+`\`` escapes a backtick, and `\${` escapes a literal `${`.
 
 ## Built-in literal types
 
+The DSL has literal forms for decimals, dates and times, big integers and runes, which the following sections describe.
+
 ### Decimal literals
 
-`Nd` denotes a fixed-point decimal value.
+A number with a `d` suffix is a `maths.Decimal` literal from `piko.sh/piko/wdk/maths`.
 
 ```html
 <template>
@@ -223,6 +229,8 @@ Backtick-delimited strings with `${expression}` interpolation.
 ```
 
 ### Date and time literals
+
+A one- or two-letter prefix before a quoted string makes a date or time literal:
 
 | Literal | Format |
 |---|---|
@@ -243,7 +251,7 @@ Backtick-delimited strings with `${expression}` interpolation.
 
 ### BigInt literals
 
-`Nn` denotes an arbitrary-precision integer.
+A number with an `n` suffix is an arbitrary-precision `maths.BigInt` literal.
 
 ```html
 <template>
@@ -265,6 +273,8 @@ Backtick-delimited strings with `${expression}` interpolation.
 
 ## Array and object literals
 
+Square brackets build an array and braces build an object, as in the following examples:
+
 ```piko
 <template>
   <div p-for="item in [1, 2, 3]">{{ item }}</div>
@@ -277,7 +287,7 @@ The parser accepts trailing commas.
 
 ## HTML escaping
 
-Interpolated content is HTML-escaped to prevent injection. The characters `<`, `>`, `&`, `"`, and `'` become entity references. Attribute bindings escape the same characters for attribute context.
+Piko HTML-escapes interpolated content to prevent injection. The characters `<`, `>`, `&`, `"`, and `'` become entity references. Attribute bindings escape the same characters for attribute context.
 
 ```piko
 <template>
@@ -285,9 +295,9 @@ Interpolated content is HTML-escaped to prevent injection. The characters `<`, `
 </template>
 ```
 
-The `p-html` directive bypasses escaping for trusted content. See [directives reference](directives.md#p-html).
+The `p-html` directive bypasses escaping for trusted content, as the [directives reference](directives.md#p-html) describes.
 
-For formatting patterns see [how to pluralise translations](../how-to/i18n/pluralisation.md), [how to bind typed variables to translations](../how-to/i18n/variable-binding.md), and [how to format dates and times for a locale](../how-to/i18n/date-time-formatting.md).
+For formatting patterns, see [how to pluralise translations](../how-to/i18n/pluralisation.md), [how to bind typed variables to translations](../how-to/i18n/variable-binding.md), and [how to format dates and times for a locale](../how-to/i18n/date-time-formatting.md).
 
 ## Limitations
 
@@ -322,7 +332,8 @@ The DSL does not accept multi-statement expressions, variable declarations, or l
 ## See also
 
 - [Directives reference](directives.md) for the `p-*` directives that use these expressions.
+- [Built-in elements reference](built-in-elements.md) for `<piko:partial>`, `<piko:img>`, `<piko:a>` and the other `piko:` elements.
 - [Runtime symbols reference](runtime-symbols.md) for every helper callable inside expressions.
 - [PK file format reference](pk-file-format.md) for the surrounding file structure.
 - [About SSR](../explanation/about-ssr.md) for the rendering model templates plug into.
-- [How to conditionals](../how-to/templates/conditionals.md) and [how to loops](../how-to/templates/loops.md) for task recipes.
+- [How to conditionally render elements](../how-to/templates/conditionals.md) and [how to loop over data in a template](../how-to/templates/loops.md) for task recipes.

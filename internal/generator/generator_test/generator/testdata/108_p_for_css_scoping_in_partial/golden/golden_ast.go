@@ -179,7 +179,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 														},
 														DeclarationLocation: ast_domain.Location{
 															Line:   37,
-															Column: 23,
+															Column: 5,
 														},
 													},
 													PropDataSource: &ast_domain.PropDataSource{
@@ -196,7 +196,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 															},
 															DeclarationLocation: ast_domain.Location{
 																Line:   37,
-																Column: 23,
+																Column: 5,
 															},
 														},
 														BaseCodeGenVarName: new("pageData"),
@@ -227,7 +227,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 													},
 													DeclarationLocation: ast_domain.Location{
 														Line:   37,
-														Column: 23,
+														Column: 5,
 													},
 												},
 												PropDataSource: &ast_domain.PropDataSource{
@@ -244,7 +244,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 														},
 														DeclarationLocation: ast_domain.Location{
 															Line:   37,
-															Column: 23,
+															Column: 5,
 														},
 													},
 													BaseCodeGenVarName: new("pageData"),
@@ -274,7 +274,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 												},
 												DeclarationLocation: ast_domain.Location{
 													Line:   37,
-													Column: 23,
+													Column: 5,
 												},
 											},
 											PropDataSource: &ast_domain.PropDataSource{
@@ -291,7 +291,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 													},
 													DeclarationLocation: ast_domain.Location{
 														Line:   37,
-														Column: 23,
+														Column: 5,
 													},
 												},
 												BaseCodeGenVarName: new("pageData"),
@@ -503,6 +503,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 														},
 														BaseCodeGenVarName: new("__pikoLoopIdx"),
 														OriginalSourcePath: new("partials/item_list.pk"),
+														Stringability:      1,
 													},
 												},
 												ItemVariable: &ast_domain.Identifier{
@@ -581,8 +582,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																	Column: 18,
 																},
 																DeclarationLocation: ast_domain.Location{
-																	Line:   53,
-																	Column: 2,
+																	Line:   56,
+																	Column: 5,
 																},
 															},
 															BaseCodeGenVarName:  new("props_item_list_items_state_items_11b0cc04"),
@@ -610,8 +611,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																Column: 18,
 															},
 															DeclarationLocation: ast_domain.Location{
-																Line:   53,
-																Column: 2,
+																Line:   56,
+																Column: 5,
 															},
 														},
 														BaseCodeGenVarName:  new("props_item_list_items_state_items_11b0cc04"),
@@ -637,8 +638,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 															Column: 18,
 														},
 														DeclarationLocation: ast_domain.Location{
-															Line:   53,
-															Column: 2,
+															Line:   56,
+															Column: 5,
 														},
 													},
 													BaseCodeGenVarName:  new("props_item_list_items_state_items_11b0cc04"),
@@ -659,8 +660,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 															Column: 18,
 														},
 														DeclarationLocation: ast_domain.Location{
-															Line:   53,
-															Column: 2,
+															Line:   56,
+															Column: 5,
 														},
 													},
 													BaseCodeGenVarName:  new("props_item_list_items_state_items_11b0cc04"),
@@ -682,8 +683,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 														Column: 18,
 													},
 													DeclarationLocation: ast_domain.Location{
-														Line:   53,
-														Column: 2,
+														Line:   56,
+														Column: 5,
 													},
 												},
 												BaseCodeGenVarName:  new("props_item_list_items_state_items_11b0cc04"),

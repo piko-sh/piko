@@ -192,12 +192,10 @@ func TestEncodeDecodeAnnotations_ResolvedSymbol(t *testing.T) {
 							ReferenceLocation: ast_domain.Location{
 								Line:   10,
 								Column: 5,
-								Offset: 100,
 							},
 							DeclarationLocation: ast_domain.Location{
 								Line:   5,
 								Column: 1,
-								Offset: 50,
 							},
 						},
 					},
@@ -212,12 +210,10 @@ func TestEncodeDecodeAnnotations_ResolvedSymbol(t *testing.T) {
 
 		sym := decoded.RootNodes[0].GoAnnotations.Symbol
 		assert.Equal(t, "myVariable", sym.Name)
-		assert.Equal(t, 10, sym.ReferenceLocation.Line)
-		assert.Equal(t, 5, sym.ReferenceLocation.Column)
-		assert.Equal(t, 100, sym.ReferenceLocation.Offset)
-		assert.Equal(t, 5, sym.DeclarationLocation.Line)
-		assert.Equal(t, 1, sym.DeclarationLocation.Column)
-		assert.Equal(t, 50, sym.DeclarationLocation.Offset)
+		assert.Equal(t, int32(10), sym.ReferenceLocation.Line)
+		assert.Equal(t, int32(5), sym.ReferenceLocation.Column)
+		assert.Equal(t, int32(5), sym.DeclarationLocation.Line)
+		assert.Equal(t, int32(1), sym.DeclarationLocation.Column)
 	})
 
 	t.Run("nil symbol is preserved", func(t *testing.T) {
@@ -291,6 +287,52 @@ func TestEncodeDecodeAnnotations_ResolvedTypeInfo(t *testing.T) {
 
 		require.NotNil(t, decoded.RootNodes[0].GoAnnotations.ResolvedType)
 		assert.Empty(t, decoded.RootNodes[0].GoAnnotations.ResolvedType.UnderlyingTypeString)
+	})
+
+	t.Run("canonical type string and type instantiation round trip", func(t *testing.T) {
+		original := &ast_domain.TemplateAST{
+			RootNodes: []*ast_domain.TemplateNode{
+				{
+					NodeType: ast_domain.NodeElement,
+					TagName:  "div",
+					GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+						ResolvedType: &ast_domain.ResolvedTypeInfo{
+							PackageAlias:         "models",
+							CanonicalPackagePath: "github.com/example/app/models",
+							CanonicalTypeString:  "[]github.com/example/app/models.User",
+						},
+						IsTypeInstantiation: true,
+					},
+				},
+			},
+		}
+
+		decoded := mustRoundTrip(t, original)
+
+		annotation := decoded.RootNodes[0].GoAnnotations
+		require.NotNil(t, annotation.ResolvedType)
+		assert.Equal(t, "[]github.com/example/app/models.User", annotation.ResolvedType.CanonicalTypeString)
+		assert.True(t, annotation.IsTypeInstantiation)
+	})
+
+	t.Run("absent canonical type string stays empty", func(t *testing.T) {
+		original := &ast_domain.TemplateAST{
+			RootNodes: []*ast_domain.TemplateNode{
+				{
+					NodeType: ast_domain.NodeElement,
+					TagName:  "div",
+					GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+						ResolvedType: &ast_domain.ResolvedTypeInfo{PackageAlias: "models"},
+					},
+				},
+			},
+		}
+
+		decoded := mustRoundTrip(t, original)
+
+		require.NotNil(t, decoded.RootNodes[0].GoAnnotations.ResolvedType)
+		assert.Empty(t, decoded.RootNodes[0].GoAnnotations.ResolvedType.CanonicalTypeString)
+		assert.False(t, decoded.RootNodes[0].GoAnnotations.IsTypeInstantiation)
 	})
 
 	t.Run("nil type info is preserved", func(t *testing.T) {
@@ -385,7 +427,6 @@ func TestEncodeDecodeAnnotations_PartialInvocationInfo(t *testing.T) {
 							Location: ast_domain.Location{
 								Line:   20,
 								Column: 10,
-								Offset: 200,
 							},
 						},
 					},
@@ -404,9 +445,8 @@ func TestEncodeDecodeAnnotations_PartialInvocationInfo(t *testing.T) {
 		assert.Equal(t, "components", info.PartialPackageName)
 		assert.Equal(t, "pages", info.InvokerPackageAlias)
 		assert.Equal(t, "invoker_key_456", info.InvokerInvocationKey)
-		assert.Equal(t, 20, info.Location.Line)
-		assert.Equal(t, 10, info.Location.Column)
-		assert.Equal(t, 200, info.Location.Offset)
+		assert.Equal(t, int32(20), info.Location.Line)
+		assert.Equal(t, int32(10), info.Location.Column)
 	})
 
 	t.Run("partial info with passed props", func(t *testing.T) {
@@ -658,7 +698,6 @@ func TestEncodeDecodeAnnotations_ComplexCombined(t *testing.T) {
 							ReferenceLocation: ast_domain.Location{
 								Line:   15,
 								Column: 3,
-								Offset: 120,
 							},
 						},
 						PartialInfo: &ast_domain.PartialInvocationInfo{
@@ -698,7 +737,7 @@ func TestEncodeDecodeAnnotations_ComplexCombined(t *testing.T) {
 
 		require.NotNil(t, ann.Symbol)
 		assert.Equal(t, "CardData", ann.Symbol.Name)
-		assert.Equal(t, 15, ann.Symbol.ReferenceLocation.Line)
+		assert.Equal(t, int32(15), ann.Symbol.ReferenceLocation.Line)
 
 		require.NotNil(t, ann.PartialInfo)
 		assert.Equal(t, "card_inv_key", ann.PartialInfo.InvocationKey)

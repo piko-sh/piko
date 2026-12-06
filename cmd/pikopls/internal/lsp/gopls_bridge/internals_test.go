@@ -20,6 +20,7 @@ package gopls_bridge
 
 import (
 	"context"
+	"errors"
 	"runtime"
 	"strings"
 	"sync"
@@ -142,14 +143,14 @@ func TestManagerSubscribeFanOut(t *testing.T) {
 		mu.Unlock()
 	}})
 
-	manager.fanOut(context.Background(), &protocol.PublishDiagnosticsParams{})
+	manager.fanOut(t.Context(), &protocol.PublishDiagnosticsParams{})
 	mu.Lock()
 	assert.Equal(t, 1, seenA)
 	assert.Equal(t, 1, seenB)
 	mu.Unlock()
 
 	unsubA()
-	manager.fanOut(context.Background(), &protocol.PublishDiagnosticsParams{})
+	manager.fanOut(t.Context(), &protocol.PublishDiagnosticsParams{})
 	mu.Lock()
 	assert.Equal(t, 1, seenA, "unsubscribed handler receives nothing further")
 	assert.Equal(t, 2, seenB)
@@ -170,7 +171,7 @@ func TestManagerFanOutIsolatesPanickingSubscriber(t *testing.T) {
 	}})
 
 	assert.NotPanics(t, func() {
-		manager.fanOut(context.Background(), &protocol.PublishDiagnosticsParams{})
+		manager.fanOut(t.Context(), &protocol.PublishDiagnosticsParams{})
 	})
 	assert.True(t, delivered, "a healthy subscriber still receives after a panicking one")
 }
@@ -220,7 +221,7 @@ func TestChildWaitReady(t *testing.T) {
 
 		child := newReadyTestChild()
 		go child.handler.markReady()
-		assert.True(t, child.WaitReady(context.Background()))
+		assert.True(t, child.WaitReady(t.Context()))
 	})
 
 	t.Run("returns false when the child dies", func(t *testing.T) {
@@ -228,15 +229,15 @@ func TestChildWaitReady(t *testing.T) {
 
 		child := newReadyTestChild()
 		close(child.done)
-		assert.False(t, child.WaitReady(context.Background()))
+		assert.False(t, child.WaitReady(t.Context()))
 	})
 
 	t.Run("returns false when the context is cancelled", func(t *testing.T) {
 		t.Parallel()
 
 		child := newReadyTestChild()
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
+		ctx, cancel := context.WithCancelCause(t.Context())
+		cancel(errors.New("the caller gave up waiting"))
 		assert.False(t, child.WaitReady(ctx))
 	})
 }

@@ -51,7 +51,7 @@ func (s *collectionService) buildSliceLiteral(
 	items []collection_dto.ContentItem,
 ) (ast.Expr, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Trace("Building slice literal",
+	l.Trace(ctx, "Building slice literal",
 		logger_domain.Int(logKeyItemCount, len(items)))
 
 	elements := make([]ast.Expr, len(items))
@@ -76,7 +76,7 @@ func (s *collectionService) buildSliceLiteral(
 		Incomplete: false,
 	}
 
-	l.Trace("Built slice literal successfully",
+	l.Trace(ctx, "Built slice literal successfully",
 		logger_domain.Int("element_count", len(elements)))
 
 	return sliceLiteral, nil
@@ -257,7 +257,7 @@ func (s *collectionService) createMapLit(ctx context.Context, v map[string]any) 
 // Returns *ast.BasicLit which contains the string form of the value.
 func (*collectionService) createFallbackStringLit(ctx context.Context, v any) *ast.BasicLit {
 	_, l := logger_domain.From(ctx, log)
-	l.Warn("Unsupported value type in AST conversion, using string representation",
+	l.Warn(ctx, "Unsupported value type in AST conversion, using string representation",
 		logger_domain.String("type", fmt.Sprintf("%T", v)))
 	return createStringLit(fmt.Sprintf("%v", v))
 }

@@ -202,7 +202,7 @@ func (c *PdfTransformerChain) Transform(ctx context.Context, pdf []byte) ([]byte
 		}
 
 		current = transformed
-		l.Trace("Applied PDF transformer",
+		l.Trace(ctx, "Applied PDF transformer",
 			logger_domain.String(logFieldTransformer, transformer.Name()),
 			logger_domain.Int(logFieldPriority, transformer.Priority()))
 	}

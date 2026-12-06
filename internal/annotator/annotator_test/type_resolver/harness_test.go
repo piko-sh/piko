@@ -21,6 +21,7 @@ package type_resolver_test
 import (
 	"context"
 	"go/ast"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -77,6 +78,7 @@ type DiagnosticCheck struct {
 }
 
 func runTestCase(t *testing.T, tc testCase) {
+	t.Helper()
 	testSpecPath := filepath.Join(tc.Path, "testspec.json")
 	specBytes, err := os.ReadFile(testSpecPath)
 	require.NoError(t, err, "Failed to read testspec.json for %s", tc.Name)
@@ -112,6 +114,7 @@ func runTestCase(t *testing.T, tc testCase) {
 }
 
 func runSingleSpec(t *testing.T, spec TopLevelTestSpec, virtualModule *annotator_dto.VirtualModule, typeResolver *annotator_domain.TypeResolver) {
+	t.Helper()
 	expressionAST, parseDiagnostics := ast_domain.NewExpressionParser(context.Background(), spec.Expression, "test-expr").ParseExpression(context.Background())
 	require.Empty(t, parseDiagnostics, "Test expression '%s' failed to parse", spec.Expression)
 	require.NotNil(t, expressionAST, "Parsed test expression should not be nil")
@@ -135,7 +138,7 @@ func runSingleSpec(t *testing.T, spec TopLevelTestSpec, virtualModule *annotator
 		mainComponent.Source.SourcePath,
 	)
 
-	annotator_domain.PopulateRootContext(analysisCtx, typeResolver, mainComponent)
+	annotator_domain.PopulateRootContext(t.Context(), analysisCtx, typeResolver, mainComponent)
 
 	if spec.Scope != nil {
 		analysisCtx = createTestScope(t, typeResolver, analysisCtx, spec.Scope, mainComponent.Source.Template)
@@ -170,18 +173,19 @@ func runSingleSpec(t *testing.T, spec TopLevelTestSpec, virtualModule *annotator
 }
 
 func createTestScope(t *testing.T, resolver *annotator_domain.TypeResolver, initialCtx *annotator_domain.AnalysisContext, scopeDef *ScopeDef, templateAST *ast_domain.TemplateAST) *annotator_domain.AnalysisContext {
+	t.Helper()
 	if scopeDef.For != nil {
 		require.NotNil(t, templateAST, "Cannot create 'for' scope for a component with no template")
 
 		forNode, diagnostics := ast_domain.Query(templateAST, scopeDef.For.InNode)
 		require.Empty(t, diagnostics, "Failed to query for node '%s' in template", scopeDef.For.InNode)
 		require.NotNil(t, forNode, "Could not find node with selector '%s' to establish for-loop scope", scopeDef.For.InNode)
-		require.NotNil(t, forNode.DirFor, "Node selected for for-loop scope must have a p-for directive")
+		require.NotNil(t, forNode.GetDirective(ast_domain.DirectiveFor), "Node selected for for-loop scope must have a p-for directive")
 
-		forExpr, ok := forNode.DirFor.Expression.(*ast_domain.ForInExpression)
-		require.True(t, ok, "p-for expression '%s' is not a valid for-in expression", forNode.DirFor.RawExpression)
+		forExpr, ok := forNode.GetDirective(ast_domain.DirectiveFor).Expression.(*ast_domain.ForInExpression)
+		require.True(t, ok, "p-for expression '%s' is not a valid for-in expression", forNode.GetDirective(ast_domain.DirectiveFor).RawExpression)
 
-		collectionAnn := resolver.Resolve(context.Background(), initialCtx, forExpr.Collection, forNode.DirFor.Location)
+		collectionAnn := resolver.Resolve(context.Background(), initialCtx, forExpr.Collection, forNode.GetDirective(ast_domain.DirectiveFor).Location)
 		require.NotNil(t, collectionAnn, "Failed to resolve the collection expression for the for-loop")
 
 		loopCtx := initialCtx.ForChildScope()
@@ -195,7 +199,7 @@ func createTestScope(t *testing.T, resolver *annotator_domain.TypeResolver, init
 			})
 		}
 		if forExpr.IndexVariable != nil {
-			indexTypeInfo := resolver.DetermineIterationIndexType(loopCtx, collectionAnn.ResolvedType)
+			indexTypeInfo := resolver.DetermineIterationIndexType(t.Context(), loopCtx, collectionAnn.ResolvedType)
 			loopCtx.Symbols.Define(annotator_domain.Symbol{
 				Name:           forExpr.IndexVariable.Name,
 				CodeGenVarName: forExpr.IndexVariable.Name,
@@ -208,6 +212,7 @@ func createTestScope(t *testing.T, resolver *annotator_domain.TypeResolver, init
 }
 
 func setupTestEnvironment(t *testing.T, tc testCase) (*annotator_dto.VirtualModule, *inspector_domain.TypeQuerier) {
+	t.Helper()
 	srcPath := filepath.Join(tc.Path, "src")
 	absSrcPath, err := filepath.Abs(srcPath)
 	require.NoError(t, err)
@@ -247,21 +252,18 @@ func setupTestEnvironment(t *testing.T, tc testCase) (*annotator_dto.VirtualModu
 		t.Cleanup(func() { _ = os.RemoveAll(tempModCache) })
 	}
 
-	manager := inspector_domain.NewTypeBuilder(
-		inspector_dto.Config{
-			BaseDir:    absSrcPath,
-			ModuleName: resolver.GetModuleName(),
-			GOCACHE:    tempGoCache,
-			GOMODCACHE: tempModCache,
-		},
-		inspector_domain.WithProvider(inspector_adapters.NewInMemoryProvider(nil)),
-	)
+	config := inspector_dto.Config{
+		BaseDir:    absSrcPath,
+		ModuleName: resolver.GetModuleName(),
+		GOCACHE:    tempGoCache,
+		GOMODCACHE: tempModCache,
+	}
+	manager := inspector_domain.NewTypeBuilder(config, inspector_domain.WithProvider(inspector_adapters.NewInMemoryProvider(nil)))
 
-	err = manager.Build(context.Background(), virtualModule.SourceOverlay, make(map[string]string))
+	prepared, err := manager.PrepareForBuild(t.Context(), inspector_dto.TypeBuildRequest{Config: config, Overlay: virtualModule.SourceOverlay})
 	require.NoError(t, err, "TypeInspectorManager failed to build for test case %s", tc.Name)
 
-	inspector, ok := manager.GetQuerier()
-	require.True(t, ok, "Failed to get TypeInspector from manager")
+	inspector := prepared.Querier()
 
 	return virtualModule, inspector
 }
@@ -275,6 +277,10 @@ func (r *testFSReader) ReadFile(ctx context.Context, filePath string) ([]byte, e
 	return os.ReadFile(filePath)
 }
 
+func (r *testFSReader) StatFile(_ context.Context, filePath string) (fs.FileInfo, error) {
+	return os.Stat(filePath)
+}
+
 type mockComponentCache struct{}
 
 func (m *mockComponentCache) GetOrSet(ctx context.Context, key string, loader func(context.Context) (*annotator_dto.ParsedComponent, error)) (*annotator_dto.ParsedComponent, error) {
@@ -284,6 +290,9 @@ func (m *mockComponentCache) GetOrSet(ctx context.Context, key string, loader fu
 
 func (m *mockComponentCache) Clear(_ context.Context) {
 
+}
+
+func (*mockComponentCache) Sweep(_ context.Context, _ func(string, *annotator_dto.ParsedComponent) *annotator_dto.ParsedComponent) {
 }
 
 var (

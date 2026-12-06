@@ -107,6 +107,7 @@ func TestBoundedBodyTransportBuffersAndClosesBody(t *testing.T) {
 
 	response, err := transport.RoundTrip(&http.Request{})
 	require.NoError(t, err)
+	defer func() { _ = response.Body.Close() }()
 	assert.True(t, body.closed)
 	assert.True(t, body.exhausted)
 	assert.Equal(t, int64(len("payload")), response.ContentLength)
@@ -142,6 +143,9 @@ func TestBoundedBodyTransportFailures(t *testing.T) {
 			transport := &boundedBodyTransport{base: testCase.base, maxResponseBytes: 16}
 
 			response, err := transport.RoundTrip(&http.Request{})
+			if response != nil {
+				_ = response.Body.Close()
+			}
 			require.ErrorIs(t, err, testCase.expectedError)
 			assert.Nil(t, response)
 		})

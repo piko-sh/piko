@@ -36,7 +36,7 @@ func testScenarioConcurrentCompletion(t *testing.T) {
 	client, cleanup := harness.startSession()
 	defer cleanup()
 
-	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	ctx, cancel := context.WithTimeoutCause(t.Context(), testTimeout, errScenarioTimedOut)
 	defer cancel()
 
 	homeURI := harness.fileURI("pages/home.pk")
@@ -49,7 +49,7 @@ func testScenarioConcurrentCompletion(t *testing.T) {
 	modified := generateModifiedTemplate(homeContent, 1)
 	require.NoError(t, client.DidChange(ctx, homeURI, 2, modified))
 
-	reqCtx, reqCancel := context.WithTimeout(ctx, requestTimeout)
+	reqCtx, reqCancel := context.WithTimeoutCause(ctx, requestTimeout, errRequestTimedOut)
 	defer reqCancel()
 
 	result, err := client.Completion(reqCtx, homeURI, protocol.Position{

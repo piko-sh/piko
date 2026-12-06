@@ -22,12 +22,18 @@ import (
 	"context"
 	"go/ast"
 	"go/types"
+	"io"
+	"log/slog"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/tools/go/packages"
+
+	"piko.sh/goastutil"
 	"piko.sh/piko/internal/inspector/inspector_dto"
+	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/testutil/allocbudget"
 )
 
 func TestTypeQuerier_Unit(t *testing.T) {
@@ -431,7 +437,7 @@ func TestTypeQuerier_Unit(t *testing.T) {
 			pkg.Scope().Insert(typeName)
 
 			loadedPackages := []*packages.Package{{Name: "main", PkgPath: "my-project/main", Types: pkg}}
-			typeData, err := extractAndEncode(loadedPackages, "")
+			typeData, err := extractAndEncode(t.Context(), nil, loadedPackages, "")
 			require.NoError(t, err)
 
 			kvType := typeData.Packages["my-project/main"].NamedTypes["KeyValue"]
@@ -467,7 +473,7 @@ func TestTypeQuerier_Unit(t *testing.T) {
 			pkg.Scope().Insert(typeFunction)
 
 			loadedPackages := []*packages.Package{{Name: "main", PkgPath: "my-project/main", Types: pkg}}
-			typeData, err := extractAndEncode(loadedPackages, "")
+			typeData, err := extractAndEncode(t.Context(), nil, loadedPackages, "")
 			require.NoError(t, err)
 
 			findFunc := typeData.Packages["my-project/main"].Funcs["Find"]
@@ -559,7 +565,7 @@ func TestTypeQuerier_Unit(t *testing.T) {
 
 			loadedPackages := []*packages.Package{{Name: "main", PkgPath: "my-project/main", Types: pkg}}
 
-			typeData, err := extractAndEncode(loadedPackages, "")
+			typeData, err := extractAndEncode(t.Context(), nil, loadedPackages, "")
 			require.NoError(t, err)
 
 			rcType := typeData.Packages["my-project/main"].NamedTypes["ReadCloser"]
@@ -674,7 +680,7 @@ func TestTypeQuerier_Unit(t *testing.T) {
 
 			loadedPackages := []*packages.Package{{Name: "main", PkgPath: "my-project/main", Types: pkg}}
 
-			typeData, err := extractAndEncode(loadedPackages, "")
+			typeData, err := extractAndEncode(t.Context(), nil, loadedPackages, "")
 			require.NoError(t, err)
 
 			reqType := typeData.Packages["my-project/main"].NamedTypes["Request"]
@@ -712,7 +718,7 @@ func TestTypeQuerier_Unit(t *testing.T) {
 
 			loadedPackages := []*packages.Package{{Name: "main", PkgPath: "my-project/main", Types: pkg}}
 
-			typeData, err := extractAndEncode(loadedPackages, "")
+			typeData, err := extractAndEncode(t.Context(), nil, loadedPackages, "")
 			require.NoError(t, err)
 
 			managerType := typeData.Packages["my-project/main"].NamedTypes["Manager"]
@@ -750,7 +756,7 @@ func TestTypeQuerier_Unit(t *testing.T) {
 
 			loadedPackages := []*packages.Package{{Name: "main", PkgPath: "my-project/main", Types: pkg}}
 
-			typeData, err := extractAndEncode(loadedPackages, "")
+			typeData, err := extractAndEncode(t.Context(), nil, loadedPackages, "")
 			require.NoError(t, err)
 
 			publicType := typeData.Packages["my-project/main"].NamedTypes["Public"]
@@ -795,7 +801,7 @@ func TestTypeQuerier_Unit(t *testing.T) {
 
 			loadedPackages := []*packages.Package{{Name: "main", PkgPath: "my-project/main", Types: pkg}}
 
-			typeData, err := extractAndEncode(loadedPackages, "")
+			typeData, err := extractAndEncode(t.Context(), nil, loadedPackages, "")
 			require.NoError(t, err)
 
 			factoryType := typeData.Packages["my-project/main"].NamedTypes["WidgetFactory"]
@@ -853,7 +859,7 @@ func TestTypeQuerier_Unit(t *testing.T) {
 				pkg.Scope().Insert(responseTypeName)
 
 				loadedPackages := []*packages.Package{{Name: "main", PkgPath: "my-project/main", Types: pkg}}
-				typeData, err := extractAndEncode(loadedPackages, "")
+				typeData, err := extractAndEncode(t.Context(), nil, loadedPackages, "")
 				require.NoError(t, err)
 
 				respType := typeData.Packages["my-project/main"].NamedTypes["Response"]
@@ -1141,7 +1147,7 @@ func TestTypeQuerier_Unit(t *testing.T) {
 				pkg.Scope().Insert(valueTypeName)
 
 				loadedPackages := []*packages.Package{{Name: "main", PkgPath: "my-project/main", Types: pkg}}
-				typeData, err := extractAndEncode(loadedPackages, "")
+				typeData, err := extractAndEncode(t.Context(), nil, loadedPackages, "")
 				require.NoError(t, err)
 
 				valType := typeData.Packages["my-project/main"].NamedTypes["Value"]
@@ -1169,7 +1175,7 @@ func TestTypeQuerier_Unit(t *testing.T) {
 				pkg.Scope().Insert(drawFunc)
 
 				loadedPackages := []*packages.Package{{Name: "main", PkgPath: "my-project/main", Types: pkg}}
-				typeData, err := extractAndEncode(loadedPackages, "")
+				typeData, err := extractAndEncode(t.Context(), nil, loadedPackages, "")
 				require.NoError(t, err)
 
 				inspectedFunction := typeData.Packages["my-project/main"].Funcs["Draw"]
@@ -1197,7 +1203,7 @@ func TestTypeQuerier_Unit(t *testing.T) {
 
 				loadedPackages := []*packages.Package{{Name: "main", PkgPath: "my-project/main", Types: pkg}}
 
-				typeData, err := extractAndEncode(loadedPackages, "")
+				typeData, err := extractAndEncode(t.Context(), nil, loadedPackages, "")
 				require.NoError(t, err)
 
 				nodeType := typeData.Packages["my-project/main"].NamedTypes["Node"]
@@ -1231,7 +1237,7 @@ func TestTypeQuerier_Unit(t *testing.T) {
 
 				loadedPackages := []*packages.Package{{Name: "main", PkgPath: "my-project/main", Types: pkg}}
 
-				typeData, err := extractAndEncode(loadedPackages, "")
+				typeData, err := extractAndEncode(t.Context(), nil, loadedPackages, "")
 				require.NoError(t, err)
 
 				msType := typeData.Packages["my-project/main"].NamedTypes["MyStruct"]
@@ -1273,7 +1279,7 @@ func TestTypeQuerier_Unit(t *testing.T) {
 
 				loadedPackages := []*packages.Package{{Name: "main", PkgPath: "my-project/main", Types: pkg}}
 
-				typeData, err := extractAndEncode(loadedPackages, "")
+				typeData, err := extractAndEncode(t.Context(), nil, loadedPackages, "")
 				require.NoError(t, err)
 
 				respType := typeData.Packages["my-project/main"].NamedTypes["Response"]
@@ -1307,7 +1313,7 @@ func TestTypeQuerier_Unit(t *testing.T) {
 
 				loadedPackages := []*packages.Package{{Name: "main", PkgPath: "my-project/main", Types: pkg}}
 
-				typeData, err := extractAndEncode(loadedPackages, "")
+				typeData, err := extractAndEncode(t.Context(), nil, loadedPackages, "")
 				require.NoError(t, err)
 
 				aType := typeData.Packages["my-project/main"].NamedTypes["A"]
@@ -1343,7 +1349,7 @@ func TestTypeQuerier_Unit(t *testing.T) {
 
 				loadedPackages := []*packages.Package{{Name: "main", PkgPath: "my-project/main", Types: pkg}}
 
-				typeData, err := extractAndEncode(loadedPackages, "")
+				typeData, err := extractAndEncode(t.Context(), nil, loadedPackages, "")
 				require.NoError(t, err)
 
 				sbType := typeData.Packages["my-project/main"].NamedTypes["StringBox"]
@@ -1369,7 +1375,7 @@ func TestTypeQuerier_Unit(t *testing.T) {
 
 				loadedPackages := []*packages.Package{{Name: "main", PkgPath: "my-project/main", Types: pkg}}
 
-				typeData, err := extractAndEncode(loadedPackages, "")
+				typeData, err := extractAndEncode(t.Context(), nil, loadedPackages, "")
 				require.NoError(t, err)
 
 				meType := typeData.Packages["my-project/main"].NamedTypes["MyError"]
@@ -1396,7 +1402,7 @@ func TestTypeQuerier_Unit(t *testing.T) {
 
 				loadedPackages := []*packages.Package{{Name: "main", PkgPath: "my-project/main", Types: pkg}}
 
-				typeData, err := extractAndEncode(loadedPackages, "")
+				typeData, err := extractAndEncode(t.Context(), nil, loadedPackages, "")
 				require.NoError(t, err)
 
 				respType := typeData.Packages["my-project/main"].NamedTypes["Response"]
@@ -1429,7 +1435,7 @@ func TestTypeQuerier_Unit(t *testing.T) {
 
 				loadedPackages := []*packages.Package{{Name: "main", PkgPath: "my-project/main", Types: pkg}}
 
-				typeData, err := extractAndEncode(loadedPackages, "")
+				typeData, err := extractAndEncode(t.Context(), nil, loadedPackages, "")
 				require.NoError(t, err)
 
 				outerType := typeData.Packages["my-project/main"].NamedTypes["Outer"]
@@ -1467,7 +1473,7 @@ func TestTypeQuerier_Unit(t *testing.T) {
 
 				loadedPackages := []*packages.Package{{Name: "main", PkgPath: "my-project/main", Types: pkg}}
 
-				typeData, err := extractAndEncode(loadedPackages, "")
+				typeData, err := extractAndEncode(t.Context(), nil, loadedPackages, "")
 				require.NoError(t, err)
 
 				sgType := typeData.Packages["my-project/main"].NamedTypes["StringGetter"]
@@ -1498,7 +1504,7 @@ func TestTypeQuerier_Unit(t *testing.T) {
 
 				loadedPackages := []*packages.Package{{Name: "main", PkgPath: "my-project/main", Types: pkg}}
 
-				typeData, err := extractAndEncode(loadedPackages, "")
+				typeData, err := extractAndEncode(t.Context(), nil, loadedPackages, "")
 				require.NoError(t, err)
 
 				factoryType := typeData.Packages["my-project/main"].NamedTypes["LoggerFactory"]
@@ -1523,7 +1529,7 @@ func TestTypeQuerier_Unit(t *testing.T) {
 
 				loadedPackages := []*packages.Package{{Name: "main", PkgPath: "my-project/main", Types: pkg}}
 
-				typeData, err := extractAndEncode(loadedPackages, "")
+				typeData, err := extractAndEncode(t.Context(), nil, loadedPackages, "")
 				require.NoError(t, err)
 
 				containerType := typeData.Packages["my-project/main"].NamedTypes["Container"]
@@ -1550,7 +1556,7 @@ func TestTypeQuerier_Unit(t *testing.T) {
 
 				loadedPackages := []*packages.Package{{Name: "main", PkgPath: "my-project/main", Types: pkg}}
 
-				typeData, err := extractAndEncode(loadedPackages, "")
+				typeData, err := extractAndEncode(t.Context(), nil, loadedPackages, "")
 				require.NoError(t, err)
 
 				miType := typeData.Packages["my-project/main"].NamedTypes["MyInt"]
@@ -1576,7 +1582,7 @@ func TestTypeQuerier_Unit(t *testing.T) {
 
 				loadedPackages := []*packages.Package{{Name: "main", PkgPath: "my-project/main", Types: pkg}}
 
-				typeData, err := extractAndEncode(loadedPackages, "")
+				typeData, err := extractAndEncode(t.Context(), nil, loadedPackages, "")
 				require.NoError(t, err)
 
 				deviceType := typeData.Packages["my-project/main"].NamedTypes["Device"]
@@ -1602,7 +1608,7 @@ func TestTypeQuerier_Unit(t *testing.T) {
 
 				loadedPackages := []*packages.Package{{Name: "main", PkgPath: "my-project/main", Types: pkg}}
 
-				typeData, err := extractAndEncode(loadedPackages, "")
+				typeData, err := extractAndEncode(t.Context(), nil, loadedPackages, "")
 				require.NoError(t, err)
 
 				routerType := typeData.Packages["my-project/main"].NamedTypes["Router"]
@@ -1627,7 +1633,7 @@ func TestTypeQuerier_Unit(t *testing.T) {
 
 				loadedPackages := []*packages.Package{{Name: "main", PkgPath: "my-project/main", Types: pkg}}
 
-				typeData, err := extractAndEncode(loadedPackages, "")
+				typeData, err := extractAndEncode(t.Context(), nil, loadedPackages, "")
 				require.NoError(t, err)
 
 				reqType := typeData.Packages["my-project/main"].NamedTypes["Request"]
@@ -1652,7 +1658,7 @@ func TestTypeQuerier_Unit(t *testing.T) {
 
 				loadedPackages := []*packages.Package{{Name: "main", PkgPath: "my-project/main", Types: pkg}}
 
-				typeData, err := extractAndEncode(loadedPackages, "")
+				typeData, err := extractAndEncode(t.Context(), nil, loadedPackages, "")
 				require.NoError(t, err)
 
 				bufType := typeData.Packages["my-project/main"].NamedTypes["Buffer"]
@@ -1687,7 +1693,7 @@ func TestTypeQuerier_Unit(t *testing.T) {
 					{Name: "main", PkgPath: "my-project/main", Types: mainPackage},
 				}
 
-				typeData, err := extractAndEncode(loadedPackages, "")
+				typeData, err := extractAndEncode(t.Context(), nil, loadedPackages, "")
 				require.NoError(t, err)
 
 				containerType := typeData.Packages["my-project/main"].NamedTypes["Container"]
@@ -1737,7 +1743,7 @@ func TestTypeQuerier_Unit(t *testing.T) {
 
 				loadedPackages := []*packages.Package{{Name: "main", PkgPath: "my-project/main", Types: pkg}}
 
-				typeData, err := extractAndEncode(loadedPackages, "")
+				typeData, err := extractAndEncode(t.Context(), nil, loadedPackages, "")
 				require.NoError(t, err)
 
 				inspectedFunction := typeData.Packages["my-project/main"].Funcs["Log"]
@@ -1764,7 +1770,7 @@ func TestTypeQuerier_Unit(t *testing.T) {
 
 				loadedPackages := []*packages.Package{{Name: "main", PkgPath: "my-project/main", Types: pkg}}
 
-				typeData, err := extractAndEncode(loadedPackages, "")
+				typeData, err := extractAndEncode(t.Context(), nil, loadedPackages, "")
 				require.NoError(t, err)
 
 				inspectedFunction := typeData.Packages["my-project/main"].Funcs["MyFunc"]
@@ -1828,7 +1834,7 @@ func TestTypeQuerier_Unit(t *testing.T) {
 				}},
 			}
 
-			typeData, err := extractAndEncode(loadedPackages, "")
+			typeData, err := extractAndEncode(t.Context(), nil, loadedPackages, "")
 			require.NoError(t, err)
 
 			respType := typeData.Packages["my-project/main"].NamedTypes["Response"]
@@ -1874,7 +1880,7 @@ func TestTypeQuerier_Unit(t *testing.T) {
 				}},
 			}
 
-			typeData, err := extractAndEncode(loadedPackages, "")
+			typeData, err := extractAndEncode(t.Context(), nil, loadedPackages, "")
 			require.NoError(t, err)
 
 			respType := typeData.Packages["my-project/main"].NamedTypes["Response"]
@@ -1905,7 +1911,7 @@ func TestTypeQuerier_Unit(t *testing.T) {
 
 			loadedPackages := []*packages.Package{{Name: "models", PkgPath: "my-project/models", Types: modelsPackage}}
 
-			typeData, err := extractAndEncode(loadedPackages, "")
+			typeData, err := extractAndEncode(t.Context(), nil, loadedPackages, "")
 			require.NoError(t, err)
 
 			itemType := typeData.Packages["my-project/models"].NamedTypes["Item"]
@@ -1948,7 +1954,7 @@ func TestTypeQuerier_Unit(t *testing.T) {
 				}},
 			}
 
-			typeData, err := extractAndEncode(loadedPackages, "")
+			typeData, err := extractAndEncode(t.Context(), nil, loadedPackages, "")
 			require.NoError(t, err)
 
 			sbType := typeData.Packages["my-project/main"].NamedTypes["StringBox"]
@@ -2001,7 +2007,7 @@ func TestTypeQuerier_Unit(t *testing.T) {
 				}},
 			}
 
-			typeData, err := extractAndEncode(loadedPackages, "")
+			typeData, err := extractAndEncode(t.Context(), nil, loadedPackages, "")
 			require.NoError(t, err)
 
 			respType := typeData.Packages["my-project/main"].NamedTypes["Response"]
@@ -2042,7 +2048,7 @@ func TestTypeQuerier_Unit(t *testing.T) {
 
 			loadedPackages := []*packages.Package{{Name: "models", PkgPath: "my-project/models", Types: modelsPackage}}
 
-			typeData, err := extractAndEncode(loadedPackages, "")
+			typeData, err := extractAndEncode(t.Context(), nil, loadedPackages, "")
 			require.NoError(t, err)
 
 			factoryType := typeData.Packages["my-project/models"].NamedTypes["Factory"]
@@ -2225,4 +2231,48 @@ func TestTypeQuerier_Memoization(t *testing.T) {
 		_ = result
 		_ = pkg
 	})
+}
+
+func TestResolveExprToNamedTypeWithMemoization_KeysByImporterPackage(t *testing.T) {
+	first := &inspector_dto.Type{Name: "User", PackagePath: "example.org/first/models"}
+	second := &inspector_dto.Type{Name: "User", PackagePath: "example.org/second/models"}
+	querier := NewTypeQuerier(nil, &inspector_dto.TypeData{Packages: map[string]*inspector_dto.Package{
+		"example.org/first/models":  {Name: "models", Path: "example.org/first/models", NamedTypes: map[string]*inspector_dto.Type{"User": first}},
+		"example.org/second/models": {Name: "models", Path: "example.org/second/models", NamedTypes: map[string]*inspector_dto.Type{"User": second}},
+	}}, inspector_dto.Config{})
+	expression := goastutil.TypeStringToAST("models.User")
+
+	fromFirst, _ := querier.ResolveExprToNamedTypeWithMemoization(t.Context(), expression, "example.org/first/models", "")
+	require.Same(t, first, fromFirst)
+
+	fromSecond, _ := querier.ResolveExprToNamedTypeWithMemoization(t.Context(), expression, "example.org/second/models", "")
+	assert.Same(t, second, fromSecond)
+}
+
+func TestTypeQuerier_NamedTypeCache_LookupsAllocateNothingWithTraceDisabled(t *testing.T) {
+	querier := NewTypeQuerier(nil, &inspector_dto.TypeData{}, inspector_dto.Config{})
+	ctx := logger_domain.WithLogger(context.Background(),
+		logger_domain.New(slog.New(slog.NewTextHandler(io.Discard, nil)), "inspector_domain_test"))
+	storedKey := namedTypeCacheKey{packagePath: "my-project/models", typeName: "User", typePackageAlias: "models"}
+	missingKey := namedTypeCacheKey{packagePath: "my-project/models", typeName: "Order", typePackageAlias: "models"}
+	querier.storeNamedTypeCache(ctx, storedKey, &inspector_dto.Type{Name: "User"}, "models")
+
+	testCases := []struct {
+		key       namedTypeCacheKey
+		name      string
+		wantFound bool
+	}{
+		{name: "a hit", key: storedKey, wantFound: true},
+		{name: "a miss", key: missingKey, wantFound: false},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, found := querier.checkNamedTypeCache(ctx, tc.key)
+			require.Equal(t, tc.wantFound, found)
+			allocbudget.Assert(t, allocbudget.Budget{Allocs: 0}, func() {
+				_, _ = querier.checkNamedTypeCache(ctx, tc.key)
+			})
+		})
+	}
 }

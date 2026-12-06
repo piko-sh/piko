@@ -74,7 +74,7 @@ func TestValidatePMLUsage(t *testing.T) {
 							{
 								NodeType: ast_domain.NodeElement,
 								TagName:  "pml-button",
-								Location: ast_domain.Location{Line: 5, Column: 2, Offset: 50},
+								Location: ast_domain.Location{Line: 5, Column: 2},
 							},
 						},
 					},
@@ -104,12 +104,12 @@ func TestValidatePMLUsage(t *testing.T) {
 							{
 								NodeType: ast_domain.NodeElement,
 								TagName:  "pml-button",
-								Location: ast_domain.Location{Line: 5, Column: 2, Offset: 50},
+								Location: ast_domain.Location{Line: 5, Column: 2},
 							},
 							{
 								NodeType: ast_domain.NodeElement,
 								TagName:  "pml-text",
-								Location: ast_domain.Location{Line: 6, Column: 2, Offset: 70},
+								Location: ast_domain.Location{Line: 6, Column: 2},
 							},
 						},
 					},

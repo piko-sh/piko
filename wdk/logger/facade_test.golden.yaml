@@ -22,7 +22,7 @@ Duration: func(string, time.Duration) slog.Attr # Kind: Func
 Error: func(error) slog.Attr # Kind: Func
 Field: func(string, interface {}) slog.Attr # Kind: Func
 Float64: func(string, float64) slog.Attr # Kind: Func
-GetLogger: func(string) logger_domain.Logger # Kind: Func
+GetLogger: func(string) *logger_domain.Logger # Kind: Func
 GetShutdownFunc: func() func(context.Context) error # Kind: Func
 Int: func(string, int) slog.Attr # Kind: Func
 Int64: func(string, int64) slog.Attr # Kind: Func
@@ -32,26 +32,40 @@ LevelInfo: slog.Level # Kind: Type
 LevelNotice: slog.Level # Kind: Type
 LevelTrace: slog.Level # Kind: Type
 LevelWarn: slog.Level # Kind: Type
-Logger: |- # Kind: Interface
-  interface {
+Logger: |- # Kind: Struct
+  struct {
+      // (+9 unexported fields)
+
+      // Method
       AddSpanLifecycleHook(logger_domain.SpanLifecycleHook)
-      Debug(string, ...slog.Attr)
-      Enabled(slog.Level) bool
-      Error(string, ...slog.Attr)
-      GetContext() context.Context
-      Info(string, ...slog.Attr)
-      Internal(string, ...slog.Attr)
-      Notice(string, ...slog.Attr)
-      Panic(string, ...slog.Attr)
-      ReportError(trace.Span, error, string, ...slog.Attr)
-      RunInSpan(context.Context, string, func(context.Context, logger_domain.Logger) error, ...slog.Attr) error
-      Span(context.Context, string, ...slog.Attr) (context.Context, trace.Span, logger_domain.Logger)
-      Trace(string, ...slog.Attr)
-      Warn(string, ...slog.Attr)
-      With(...slog.Attr) logger_domain.Logger
-      WithContext(context.Context) logger_domain.Logger
-      WithSpanContext(context.Context) logger_domain.Logger
-      WithoutAutoCaller() logger_domain.Logger
+      // Method
+      Debug(context.Context, string, ...slog.Attr)
+      // Method
+      Enabled(context.Context, slog.Level) bool
+      // Method
+      Error(context.Context, string, ...slog.Attr)
+      // Method
+      Info(context.Context, string, ...slog.Attr)
+      // Method
+      Internal(context.Context, string, ...slog.Attr)
+      // Method
+      Notice(context.Context, string, ...slog.Attr)
+      // Method
+      Panic(context.Context, string, ...slog.Attr)
+      // Method
+      ReportError(context.Context, trace.Span, error, string, ...slog.Attr)
+      // Method
+      RunInSpan(context.Context, string, func(context.Context) error, ...slog.Attr) error
+      // Method
+      Span(context.Context, string, ...slog.Attr) (context.Context, trace.Span, *logger_domain.Logger)
+      // Method
+      Trace(context.Context, string, ...slog.Attr)
+      // Method
+      Warn(context.Context, string, ...slog.Attr)
+      // Method
+      With(...slog.Attr) *logger_domain.Logger
+      // Method
+      WithoutAutoCaller() *logger_domain.Logger
   }
 ResetLogger: func() # Kind: Func
 String: func(string, string) slog.Attr # Kind: Func

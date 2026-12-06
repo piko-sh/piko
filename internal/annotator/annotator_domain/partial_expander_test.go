@@ -608,11 +608,12 @@ func TestCountErrors(t *testing.T) {
 func TestCreateEmptyExpansionResult(t *testing.T) {
 	t.Parallel()
 
-	result := createEmptyExpansionResult()
+	mainComponent := &annotator_dto.ParsedComponent{SourcePath: "/project/main.pk"}
+	result := createEmptyExpansionResult(mainComponent)
 
 	require.NotNil(t, result)
 	require.NotNil(t, result.FlattenedAST)
-	assert.Nil(t, result.FlattenedAST.SourcePath)
+	assert.Same(t, &mainComponent.SourcePath, result.FlattenedAST.SourcePath)
 	assert.Nil(t, result.FlattenedAST.ExpiresAtUnixNano)
 	assert.Nil(t, result.FlattenedAST.Metadata)
 	assert.Nil(t, result.FlattenedAST.RootNodes)
@@ -691,23 +692,41 @@ func TestCheckForCriticalErrors(t *testing.T) {
 	})
 }
 
+func TestStampingAnAlreadyStampedNodeAllocatesNothing(t *testing.T) {
+	sourcePath := new("/partial.pk")
+	node := (&ast_domain.TemplateNode{}).
+		SetDynamicAttributes([]ast_domain.DynamicAttribute{{Name: "title", RawExpression: "state.title"}}).
+		SetRichText([]ast_domain.TextPart{{Literal: "Hello"}}).
+		SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{RawExpression: "state.ok"})
+	stampDynamicAttributesWithSourcePath(node, sourcePath)
+	stampDirectivesWithSourcePath(node, sourcePath)
+	stampRichTextWithSourcePath(node, sourcePath)
+
+	allocations := testing.AllocsPerRun(100, func() {
+		stampDynamicAttributesWithSourcePath(node, sourcePath)
+		stampDirectivesWithSourcePath(node, sourcePath)
+		stampRichTextWithSourcePath(node, sourcePath)
+	})
+
+	assert.Zero(t, allocations)
+	assert.Same(t, sourcePath, node.GetDirective(ast_domain.DirectiveIf).GoAnnotations.OriginalSourcePath)
+}
+
 func TestStampDynamicAttributesWithSourcePath(t *testing.T) {
 	t.Parallel()
 
 	t.Run("stamps source path on attributes without one", func(t *testing.T) {
 		t.Parallel()
 
-		node := &ast_domain.TemplateNode{
-			DynamicAttributes: []ast_domain.DynamicAttribute{
-				{Name: "title", RawExpression: "state.title"},
-				{Name: "visible", RawExpression: "state.visible"},
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+			{Name: "title", RawExpression: "state.title"},
+			{Name: "visible", RawExpression: "state.visible"},
+		})
 
-		stampDynamicAttributesWithSourcePath(node, "/my/source.pk")
+		stampDynamicAttributesWithSourcePath(node, new("/my/source.pk"))
 
-		for i := range node.DynamicAttributes {
-			attr := &node.DynamicAttributes[i]
+		for i := range node.DynamicAttributes() {
+			attr := &node.DynamicAttributes()[i]
 			require.NotNil(t, attr.GoAnnotations)
 			require.NotNil(t, attr.GoAnnotations.OriginalSourcePath)
 			assert.Equal(t, "/my/source.pk", *attr.GoAnnotations.OriginalSourcePath)
@@ -717,32 +736,28 @@ func TestStampDynamicAttributesWithSourcePath(t *testing.T) {
 	t.Run("does not overwrite existing source path", func(t *testing.T) {
 		t.Parallel()
 
-		node := &ast_domain.TemplateNode{
-			DynamicAttributes: []ast_domain.DynamicAttribute{
-				{
-					Name:          "title",
-					RawExpression: "state.title",
-					GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-						OriginalSourcePath: new("/existing/path.pk"),
-					},
+		node := (&ast_domain.TemplateNode{}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+			{
+				Name:          "title",
+				RawExpression: "state.title",
+				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+					OriginalSourcePath: new("/existing/path.pk"),
 				},
 			},
-		}
+		})
 
-		stampDynamicAttributesWithSourcePath(node, "/new/source.pk")
+		stampDynamicAttributesWithSourcePath(node, new("/new/source.pk"))
 
-		assert.Equal(t, "/existing/path.pk", *node.DynamicAttributes[0].GoAnnotations.OriginalSourcePath)
+		assert.Equal(t, "/existing/path.pk", *node.DynamicAttributes()[0].GoAnnotations.OriginalSourcePath)
 	})
 
 	t.Run("handles empty dynamic attributes", func(t *testing.T) {
 		t.Parallel()
 
-		node := &ast_domain.TemplateNode{
-			DynamicAttributes: []ast_domain.DynamicAttribute{},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDynamicAttributes([]ast_domain.DynamicAttribute{})
 
 		assert.NotPanics(t, func() {
-			stampDynamicAttributesWithSourcePath(node, "/source.pk")
+			stampDynamicAttributesWithSourcePath(node, new("/source.pk"))
 		})
 	})
 }
@@ -753,30 +768,15 @@ func TestStampDirectivesWithSourcePath(t *testing.T) {
 	t.Run("stamps all directive types", func(t *testing.T) {
 		t.Parallel()
 
-		node := &ast_domain.TemplateNode{
-			DirIf:       &ast_domain.Directive{RawExpression: "state.show"},
-			DirElseIf:   &ast_domain.Directive{RawExpression: "state.other"},
-			DirElse:     &ast_domain.Directive{},
-			DirFor:      &ast_domain.Directive{RawExpression: "item in items"},
-			DirShow:     &ast_domain.Directive{RawExpression: "state.visible"},
-			DirModel:    &ast_domain.Directive{RawExpression: "state.value"},
-			DirRef:      &ast_domain.Directive{RawExpression: "myRef"},
-			DirClass:    &ast_domain.Directive{RawExpression: "state.classes"},
-			DirStyle:    &ast_domain.Directive{RawExpression: "state.styles"},
-			DirText:     &ast_domain.Directive{RawExpression: "state.text"},
-			DirHTML:     &ast_domain.Directive{RawExpression: "state.html"},
-			DirKey:      &ast_domain.Directive{RawExpression: "item.id"},
-			DirContext:  &ast_domain.Directive{RawExpression: "ctx"},
-			DirScaffold: &ast_domain.Directive{RawExpression: "scaffold"},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{RawExpression: "state.show"}).SetDirective(ast_domain.DirectiveElseIf, &ast_domain.Directive{RawExpression: "state.other"}).SetDirective(ast_domain.DirectiveElse, &ast_domain.Directive{}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{RawExpression: "item in items"}).SetDirective(ast_domain.DirectiveShow, &ast_domain.Directive{RawExpression: "state.visible"}).SetDirective(ast_domain.DirectiveModel, &ast_domain.Directive{RawExpression: "state.value"}).SetDirective(ast_domain.DirectiveRef, &ast_domain.Directive{RawExpression: "myRef"}).SetDirective(ast_domain.DirectiveClass, &ast_domain.Directive{RawExpression: "state.classes"}).SetDirective(ast_domain.DirectiveStyle, &ast_domain.Directive{RawExpression: "state.styles"}).SetDirective(ast_domain.DirectiveText, &ast_domain.Directive{RawExpression: "state.text"}).SetDirective(ast_domain.DirectiveHTML, &ast_domain.Directive{RawExpression: "state.html"}).SetDirective(ast_domain.DirectiveKey, &ast_domain.Directive{RawExpression: "item.id"}).SetDirective(ast_domain.DirectiveContext, &ast_domain.Directive{RawExpression: "ctx"}).SetDirective(ast_domain.DirectiveScaffold, &ast_domain.Directive{RawExpression: "scaffold"})
 
-		stampDirectivesWithSourcePath(node, "/test/source.pk")
+		stampDirectivesWithSourcePath(node, new("/test/source.pk"))
 
 		directives := []*ast_domain.Directive{
-			node.DirIf, node.DirElseIf, node.DirElse, node.DirFor,
-			node.DirShow, node.DirModel, node.DirRef, node.DirClass,
-			node.DirStyle, node.DirText, node.DirHTML, node.DirKey,
-			node.DirContext, node.DirScaffold,
+			node.GetDirective(ast_domain.DirectiveIf), node.GetDirective(ast_domain.DirectiveElseIf), node.GetDirective(ast_domain.DirectiveElse), node.GetDirective(ast_domain.DirectiveFor),
+			node.GetDirective(ast_domain.DirectiveShow), node.GetDirective(ast_domain.DirectiveModel), node.GetDirective(ast_domain.DirectiveRef), node.GetDirective(ast_domain.DirectiveClass),
+			node.GetDirective(ast_domain.DirectiveStyle), node.GetDirective(ast_domain.DirectiveText), node.GetDirective(ast_domain.DirectiveHTML), node.GetDirective(ast_domain.DirectiveKey),
+			node.GetDirective(ast_domain.DirectiveContext), node.GetDirective(ast_domain.DirectiveScaffold),
 		}
 		for _, d := range directives {
 			require.NotNil(t, d.GoAnnotations, "GoAnnotations should be set")
@@ -788,18 +788,16 @@ func TestStampDirectivesWithSourcePath(t *testing.T) {
 	t.Run("does not overwrite existing source path on directives", func(t *testing.T) {
 		t.Parallel()
 
-		node := &ast_domain.TemplateNode{
-			DirIf: &ast_domain.Directive{
-				RawExpression: "state.show",
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					OriginalSourcePath: new("/existing.pk"),
-				},
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
+			RawExpression: "state.show",
+			GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+				OriginalSourcePath: new("/existing.pk"),
 			},
-		}
+		})
 
-		stampDirectivesWithSourcePath(node, "/new/source.pk")
+		stampDirectivesWithSourcePath(node, new("/new/source.pk"))
 
-		assert.Equal(t, "/existing.pk", *node.DirIf.GoAnnotations.OriginalSourcePath)
+		assert.Equal(t, "/existing.pk", *node.GetDirective(ast_domain.DirectiveIf).GoAnnotations.OriginalSourcePath)
 	})
 
 	t.Run("stamps nil directives safely", func(t *testing.T) {
@@ -808,60 +806,54 @@ func TestStampDirectivesWithSourcePath(t *testing.T) {
 		node := &ast_domain.TemplateNode{}
 
 		assert.NotPanics(t, func() {
-			stampDirectivesWithSourcePath(node, "/source.pk")
+			stampDirectivesWithSourcePath(node, new("/source.pk"))
 		})
 	})
 
 	t.Run("stamps bind directives", func(t *testing.T) {
 		t.Parallel()
 
-		node := &ast_domain.TemplateNode{
-			Binds: map[string]*ast_domain.Directive{
-				"value": {RawExpression: "state.val"},
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetBinds(map[string]*ast_domain.Directive{
+			"value": {RawExpression: "state.val"},
+		})
 
-		stampDirectivesWithSourcePath(node, "/source.pk")
+		stampDirectivesWithSourcePath(node, new("/source.pk"))
 
-		require.NotNil(t, node.Binds["value"].GoAnnotations)
-		require.NotNil(t, node.Binds["value"].GoAnnotations.OriginalSourcePath)
-		assert.Equal(t, "/source.pk", *node.Binds["value"].GoAnnotations.OriginalSourcePath)
+		require.NotNil(t, node.Binds()["value"].GoAnnotations)
+		require.NotNil(t, node.Binds()["value"].GoAnnotations.OriginalSourcePath)
+		assert.Equal(t, "/source.pk", *node.Binds()["value"].GoAnnotations.OriginalSourcePath)
 	})
 
 	t.Run("stamps on-event directives", func(t *testing.T) {
 		t.Parallel()
 
-		node := &ast_domain.TemplateNode{
-			OnEvents: map[string][]ast_domain.Directive{
-				"click": {
-					{RawExpression: "handleClick"},
-				},
+		node := (&ast_domain.TemplateNode{}).SetOnEvents(map[string][]ast_domain.Directive{
+			"click": {
+				{RawExpression: "handleClick"},
 			},
-		}
+		})
 
-		stampDirectivesWithSourcePath(node, "/source.pk")
+		stampDirectivesWithSourcePath(node, new("/source.pk"))
 
-		require.NotNil(t, node.OnEvents["click"][0].GoAnnotations)
-		require.NotNil(t, node.OnEvents["click"][0].GoAnnotations.OriginalSourcePath)
-		assert.Equal(t, "/source.pk", *node.OnEvents["click"][0].GoAnnotations.OriginalSourcePath)
+		require.NotNil(t, node.OnEvents()["click"][0].GoAnnotations)
+		require.NotNil(t, node.OnEvents()["click"][0].GoAnnotations.OriginalSourcePath)
+		assert.Equal(t, "/source.pk", *node.OnEvents()["click"][0].GoAnnotations.OriginalSourcePath)
 	})
 
 	t.Run("stamps custom-event directives", func(t *testing.T) {
 		t.Parallel()
 
-		node := &ast_domain.TemplateNode{
-			CustomEvents: map[string][]ast_domain.Directive{
-				"custom": {
-					{RawExpression: "handleCustom"},
-				},
+		node := (&ast_domain.TemplateNode{}).SetCustomEvents(map[string][]ast_domain.Directive{
+			"custom": {
+				{RawExpression: "handleCustom"},
 			},
-		}
+		})
 
-		stampDirectivesWithSourcePath(node, "/source.pk")
+		stampDirectivesWithSourcePath(node, new("/source.pk"))
 
-		require.NotNil(t, node.CustomEvents["custom"][0].GoAnnotations)
-		require.NotNil(t, node.CustomEvents["custom"][0].GoAnnotations.OriginalSourcePath)
-		assert.Equal(t, "/source.pk", *node.CustomEvents["custom"][0].GoAnnotations.OriginalSourcePath)
+		require.NotNil(t, node.CustomEvents()["custom"][0].GoAnnotations)
+		require.NotNil(t, node.CustomEvents()["custom"][0].GoAnnotations.OriginalSourcePath)
+		assert.Equal(t, "/source.pk", *node.CustomEvents()["custom"][0].GoAnnotations.OriginalSourcePath)
 	})
 }
 
@@ -871,51 +863,45 @@ func TestStampRichTextWithSourcePath(t *testing.T) {
 	t.Run("stamps source path on rich text parts", func(t *testing.T) {
 		t.Parallel()
 
-		node := &ast_domain.TemplateNode{
-			RichText: []ast_domain.TextPart{
-				{Literal: "hello ", IsLiteral: true},
-				{Literal: "", IsLiteral: false, RawExpression: "state.name"},
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetRichText([]ast_domain.TextPart{
+			{Literal: "hello ", IsLiteral: true},
+			{Literal: "", IsLiteral: false, RawExpression: "state.name"},
+		})
 
-		stampRichTextWithSourcePath(node, "/source.pk")
+		stampRichTextWithSourcePath(node, new("/source.pk"))
 
-		for i := range node.RichText {
-			require.NotNil(t, node.RichText[i].GoAnnotations)
-			require.NotNil(t, node.RichText[i].GoAnnotations.OriginalSourcePath)
-			assert.Equal(t, "/source.pk", *node.RichText[i].GoAnnotations.OriginalSourcePath)
+		for i := range node.RichText() {
+			require.NotNil(t, node.RichText()[i].GoAnnotations)
+			require.NotNil(t, node.RichText()[i].GoAnnotations.OriginalSourcePath)
+			assert.Equal(t, "/source.pk", *node.RichText()[i].GoAnnotations.OriginalSourcePath)
 		}
 	})
 
 	t.Run("does not overwrite existing source path", func(t *testing.T) {
 		t.Parallel()
 
-		node := &ast_domain.TemplateNode{
-			RichText: []ast_domain.TextPart{
-				{
-					Literal:   "hello",
-					IsLiteral: true,
-					GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-						OriginalSourcePath: new("/existing.pk"),
-					},
+		node := (&ast_domain.TemplateNode{}).SetRichText([]ast_domain.TextPart{
+			{
+				Literal:   "hello",
+				IsLiteral: true,
+				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+					OriginalSourcePath: new("/existing.pk"),
 				},
 			},
-		}
+		})
 
-		stampRichTextWithSourcePath(node, "/new.pk")
+		stampRichTextWithSourcePath(node, new("/new.pk"))
 
-		assert.Equal(t, "/existing.pk", *node.RichText[0].GoAnnotations.OriginalSourcePath)
+		assert.Equal(t, "/existing.pk", *node.RichText()[0].GoAnnotations.OriginalSourcePath)
 	})
 
 	t.Run("handles empty rich text", func(t *testing.T) {
 		t.Parallel()
 
-		node := &ast_domain.TemplateNode{
-			RichText: []ast_domain.TextPart{},
-		}
+		node := (&ast_domain.TemplateNode{}).SetRichText([]ast_domain.TextPart{})
 
 		assert.NotPanics(t, func() {
-			stampRichTextWithSourcePath(node, "/source.pk")
+			stampRichTextWithSourcePath(node, new("/source.pk"))
 		})
 	})
 }
@@ -927,66 +913,62 @@ func TestStampNodesWithPackageDirectivesAndDynAttrs(t *testing.T) {
 		t.Parallel()
 
 		nodes := []*ast_domain.TemplateNode{
-			{
+			(&ast_domain.TemplateNode{
 				TagName:  "div",
 				NodeType: ast_domain.NodeElement,
-				DynamicAttributes: []ast_domain.DynamicAttribute{
-					{Name: "title", RawExpression: "state.title"},
-				},
 				Children: []*ast_domain.TemplateNode{
-					{
+					(&ast_domain.TemplateNode{
 						TagName:  "span",
 						NodeType: ast_domain.NodeElement,
-						DynamicAttributes: []ast_domain.DynamicAttribute{
-							{Name: "visible", RawExpression: "state.visible"},
-						},
-					},
+					}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+						{Name: "visible", RawExpression: "state.visible"},
+					}),
 				},
-			},
+			}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+				{Name: "title", RawExpression: "state.title"},
+			}),
 		}
 
 		stampNodesWithPackage(nodes, "test_pkg", "/test/source.pk")
 
-		require.NotNil(t, nodes[0].DynamicAttributes[0].GoAnnotations)
-		assert.Equal(t, "/test/source.pk", *nodes[0].DynamicAttributes[0].GoAnnotations.OriginalSourcePath)
-		require.NotNil(t, nodes[0].Children[0].DynamicAttributes[0].GoAnnotations)
-		assert.Equal(t, "/test/source.pk", *nodes[0].Children[0].DynamicAttributes[0].GoAnnotations.OriginalSourcePath)
+		require.NotNil(t, nodes[0].DynamicAttributes()[0].GoAnnotations)
+		assert.Equal(t, "/test/source.pk", *nodes[0].DynamicAttributes()[0].GoAnnotations.OriginalSourcePath)
+		require.NotNil(t, nodes[0].Children[0].DynamicAttributes()[0].GoAnnotations)
+		assert.Equal(t, "/test/source.pk", *nodes[0].Children[0].DynamicAttributes()[0].GoAnnotations.OriginalSourcePath)
 	})
 
 	t.Run("stamps directives on nodes", func(t *testing.T) {
 		t.Parallel()
 
 		nodes := []*ast_domain.TemplateNode{
-			{
+			(&ast_domain.TemplateNode{
 				TagName:  "div",
 				NodeType: ast_domain.NodeElement,
-				DirIf:    &ast_domain.Directive{RawExpression: "state.show"},
-			},
+			}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{RawExpression: "state.show"}),
 		}
 
 		stampNodesWithPackage(nodes, "test_pkg", "/test/source.pk")
 
-		require.NotNil(t, nodes[0].DirIf.GoAnnotations)
-		assert.Equal(t, "/test/source.pk", *nodes[0].DirIf.GoAnnotations.OriginalSourcePath)
+		require.NotNil(t, nodes[0].GetDirective(ast_domain.DirectiveIf).GoAnnotations)
+		assert.Equal(t, "/test/source.pk", *nodes[0].GetDirective(ast_domain.DirectiveIf).GoAnnotations.OriginalSourcePath)
 	})
 
 	t.Run("stamps rich text on nodes", func(t *testing.T) {
 		t.Parallel()
 
 		nodes := []*ast_domain.TemplateNode{
-			{
+			(&ast_domain.TemplateNode{
 				TagName:  "p",
 				NodeType: ast_domain.NodeElement,
-				RichText: []ast_domain.TextPart{
-					{Literal: "Hello ", IsLiteral: true},
-				},
-			},
+			}).SetRichText([]ast_domain.TextPart{
+				{Literal: "Hello ", IsLiteral: true},
+			}),
 		}
 
 		stampNodesWithPackage(nodes, "test_pkg", "/test/source.pk")
 
-		require.NotNil(t, nodes[0].RichText[0].GoAnnotations)
-		assert.Equal(t, "/test/source.pk", *nodes[0].RichText[0].GoAnnotations.OriginalSourcePath)
+		require.NotNil(t, nodes[0].RichText()[0].GoAnnotations)
+		assert.Equal(t, "/test/source.pk", *nodes[0].RichText()[0].GoAnnotations.OriginalSourcePath)
 	})
 }
 
@@ -1088,14 +1070,15 @@ func TestFinaliseASTWithDiagnostics(t *testing.T) {
 func TestPartialExpanderCreateEmptyExpansionResult(t *testing.T) {
 	t.Parallel()
 
-	t.Run("returns empty result with nil source path", func(t *testing.T) {
+	t.Run("returns empty result carrying the entry point source path", func(t *testing.T) {
 		t.Parallel()
 
-		result := createEmptyExpansionResult()
+		result := createEmptyExpansionResult(&annotator_dto.ParsedComponent{SourcePath: "/project/page.pk"})
 
 		require.NotNil(t, result)
 		require.NotNil(t, result.FlattenedAST)
-		assert.Nil(t, result.FlattenedAST.SourcePath)
+		require.NotNil(t, result.FlattenedAST.SourcePath)
+		assert.Equal(t, "/project/page.pk", *result.FlattenedAST.SourcePath)
 		assert.Nil(t, result.FlattenedAST.RootNodes)
 		assert.Empty(t, result.CombinedCSS)
 		assert.Nil(t, result.PotentialInvocations)

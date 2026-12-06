@@ -208,7 +208,7 @@ func (s *Store) Search(ctx context.Context, request *llm_dto.VectorSearchRequest
 	}
 	if topK > ceiling {
 		_, l := logger_domain.From(ctx, log)
-		l.Debug("Clamping vector search TopK to the candidate ceiling",
+		l.Debug(ctx, "Clamping vector search TopK to the candidate ceiling",
 			logger_domain.String("namespace", request.Namespace),
 			logger_domain.Int("requested_top_k", topK),
 			logger_domain.Int("ceiling", ceiling))

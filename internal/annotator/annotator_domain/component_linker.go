@@ -68,6 +68,10 @@ type propOrigin struct {
 type ComponentLinker struct {
 	// typeResolver resolves types when linking documentation references.
 	typeResolver *TypeResolver
+
+	// analysis shares prop schemas between the components of one run, or nil to collect them
+	// per invocation.
+	analysis *buildAnalysisContext
 }
 
 // validPropInfo holds details about a valid prop from a component's Props struct.
@@ -77,6 +81,10 @@ type validPropInfo struct {
 
 	// DestinationType is the AST expression for the target type of the property.
 	DestinationType goast.Expr
+
+	// DestinationCanonicalType is the property's type with every package qualified by its
+	// full import path, or empty when unknown.
+	DestinationCanonicalType string
 
 	// DefaultValue is the literal default for this property. Nil means no default.
 	DefaultValue *string
@@ -106,6 +114,7 @@ type validPropInfo struct {
 func NewComponentLinker(resolver *TypeResolver) *ComponentLinker {
 	return &ComponentLinker{
 		typeResolver: resolver,
+		analysis:     nil,
 	}
 }
 
@@ -134,12 +143,12 @@ func (cl *ComponentLinker) Link(
 	ctx, span, l := l.Span(ctx, "ComponentLinker.Link")
 	defer span.End()
 
-	l.Internal("--- [LINKER START] --- Starting Component Linking Stage ---")
+	l.Internal(ctx, "--- [LINKER START] --- Starting Component Linking Stage ---")
 	diagnostics := make([]*ast_domain.Diagnostic, 0)
 	flattenedAST := expansionResult.FlattenedAST
 
 	if flattenedAST == nil || len(flattenedAST.RootNodes) == 0 {
-		l.Internal("[LINKER] AST is empty, skipping linking.")
+		l.Internal(ctx, "[LINKER] AST is empty, skipping linking.")
 		return createEmptyLinkingResult(flattenedAST, expansionResult.CombinedCSS, virtualModule, diagnostics)
 	}
 
@@ -151,6 +160,7 @@ func (cl *ComponentLinker) Link(
 	sharedState := &linkingSharedState{
 		uniqueInvocations: make(map[string]*annotator_dto.PartialInvocation),
 		invocationOrder:   make([]string, 0),
+		analysis:          cl.analysis,
 	}
 
 	visitor := &linkingVisitor{
@@ -163,13 +173,13 @@ func (cl *ComponentLinker) Link(
 		depth:                0,
 	}
 
-	l.Internal("[LINKER] Starting AST traversal with visitor...")
+	l.Internal(ctx, "[LINKER] Starting AST traversal with visitor...")
 	if err := flattenedAST.Accept(ctx, visitor); err != nil {
-		l.Error("Component linking walk failed with a fatal error.", logger_domain.Error(err))
+		l.Error(ctx, "Component linking walk failed with a fatal error.", logger_domain.Error(err))
 		return nil, diagnostics, fmt.Errorf("component linking walk failed: %w", err)
 	}
 
-	l.Internal("[LINKER] Traversal complete. Sorting unique invocations by dependency.",
+	l.Internal(ctx, "[LINKER] Traversal complete. Sorting unique invocations by dependency.",
 		logger_domain.Int("unique_invocations_found", len(sharedState.uniqueInvocations)))
 
 	sortedInvocations := sortInvocationsByOrder(sharedState)
@@ -181,7 +191,7 @@ func (cl *ComponentLinker) Link(
 		VirtualModule:     virtualModule,
 	}
 
-	l.Internal("--- [LINKER END] Component linking stage completed. ---", logger_domain.Int("diagnostics_found", len(diagnostics)))
+	l.Internal(ctx, "--- [LINKER END] Component linking stage completed. ---", logger_domain.Int("diagnostics_found", len(diagnostics)))
 	return linkingResult, diagnostics, nil
 }
 
@@ -213,7 +223,7 @@ func (cl *ComponentLinker) setupRootContextForLinking(
 		return nil, nil, fmt.Errorf("internal consistency error: could not find main virtual component for hash '%s'", entryPointHashedName)
 	}
 
-	l.Trace("[LINKER] Creating root analysis context for entry point.",
+	l.Trace(ctx, "[LINKER] Creating root analysis context for entry point.",
 		logger_domain.String("packagePath", mainVirtualComponent.CanonicalGoPackagePath),
 		logger_domain.String("packageName", mainVirtualComponent.RewrittenScriptAST.Name.Name),
 		logger_domain.String("sourcePath", mainVirtualComponent.Source.SourcePath),
@@ -226,9 +236,8 @@ func (cl *ComponentLinker) setupRootContextForLinking(
 		mainVirtualComponent.VirtualGoFilePath,
 		mainVirtualComponent.Source.SourcePath,
 	)
-	rootCtx.Logger = l
 	populateContextForLinking(rootCtx, cl.typeResolver, mainVirtualComponent)
-	logAnalysisContext(rootCtx, "[LINKER] Initial Root Context")
+	logAnalysisContext(ctx, rootCtx, "[LINKER] Initial Root Context")
 
 	return rootCtx, mainVirtualComponent, nil
 }

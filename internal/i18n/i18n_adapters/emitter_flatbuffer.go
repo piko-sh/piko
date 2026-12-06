@@ -77,13 +77,7 @@ func NewFlatBufferEmitter(sandbox safedisk.Sandbox) *FlatBufferEmitter {
 //
 // Returns error when directory creation, file writing, or atomic rename fails.
 func (e *FlatBufferEmitter) Emit(ctx context.Context, store *i18n_domain.Store, defaultLocale, outputPath string) error {
-	builder := flatbuffers.NewBuilder(initialBuilderSize)
-	rootOffset := packManifest(builder, store, defaultLocale)
-	builder.Finish(rootOffset)
-	payload := builder.FinishedBytes()
-
-	bytes := make([]byte, fbs.PackedSize(len(payload)))
-	i18n_schema.PackInto(bytes, payload)
+	bytes := EncodeStore(store, defaultLocale)
 
 	relPath := e.sandbox.RelPath(outputPath)
 
@@ -99,7 +93,7 @@ func (e *FlatBufferEmitter) Emit(ctx context.Context, store *i18n_domain.Store, 
 	if err := e.sandbox.Rename(tempPath, relPath); err != nil {
 		if removeErr := e.sandbox.Remove(tempPath); removeErr != nil {
 			_, rl := logger_domain.From(ctx, log)
-			rl.Warn("Failed to remove temp file after rename failure",
+			rl.Warn(ctx, "Failed to remove temp file after rename failure",
 				logger_domain.String("path", tempPath),
 				logger_domain.Error(removeErr))
 		}
@@ -109,19 +103,35 @@ func (e *FlatBufferEmitter) Emit(ctx context.Context, store *i18n_domain.Store, 
 	return nil
 }
 
-// EmitFromTranslations serialises raw translations to a FlatBuffer file. Templates that
-// cannot be parsed are written as literal text and reported once as a warning.
+// EncodeStore serialises a translation store to the versioned i18n FlatBuffer binary.
+//
+// Takes store (*i18n_domain.Store) which contains the translations to serialise.
+// Takes defaultLocale (string) which specifies the fallback locale.
+//
+// Returns []byte which is the schema-hash-prefixed binary.
+func EncodeStore(store *i18n_domain.Store, defaultLocale string) []byte {
+	builder := flatbuffers.NewBuilder(initialBuilderSize)
+	builder.Finish(packManifest(builder, store, defaultLocale))
+	payload := builder.FinishedBytes()
+
+	encoded := make([]byte, fbs.PackedSize(len(payload)))
+	i18n_schema.PackInto(encoded, payload)
+	return encoded
+}
+
+// EncodeTranslations serialises raw translations to the i18n FlatBuffer binary. Templates
+// that cannot be parsed are encoded as literal text and reported once as a warning.
 //
 // Takes translations (i18n_domain.Translations) which contains the translation entries
 // keyed by locale.
 // Takes defaultLocale (string) which specifies the fallback locale.
-// Takes outputPath (string) which is the file path for the output.
+// Takes origin (string) which names the output in the template warning.
 //
-// Returns error when serialisation or file writing fails.
-func (e *FlatBufferEmitter) EmitFromTranslations(ctx context.Context, translations i18n_domain.Translations, defaultLocale, outputPath string) error {
+// Returns []byte which is the schema-hash-prefixed binary.
+func EncodeTranslations(ctx context.Context, translations i18n_domain.Translations, defaultLocale, origin string) []byte {
 	store := i18n_domain.NewStore(defaultLocale)
-	i18n_domain.ReportTemplateProblems(ctx, outputPath, store.AddAllTranslations(translations))
-	return e.Emit(ctx, store, defaultLocale, outputPath)
+	i18n_domain.ReportTemplateProblems(ctx, origin, store.AddAllTranslations(ctx, translations))
+	return EncodeStore(store, defaultLocale)
 }
 
 // packManifest builds a FlatBuffers i18n manifest from the locale store.

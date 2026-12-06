@@ -18,11 +18,6 @@
 
 package ast_domain
 
-// Provides parsing methods for all literal types including numbers, strings, booleans,
-// dates, times, and composite literals. Implements parser methods for identifiers,
-// numeric literals, temporal types, template literals, arrays, and objects with
-// validation and error reporting.
-
 import (
 	"context"
 	"fmt"
@@ -32,6 +27,7 @@ import (
 	"unicode/utf8"
 
 	"piko.sh/piko/wdk/maths"
+	"piko.sh/safeconv"
 )
 
 // parseIdentifier parses the current token as an identifier expression.
@@ -443,6 +439,7 @@ func (p *templateLiteralParser) finaliseCurrentLiteral() {
 			Literal:          p.buffer.String(),
 			IsLiteral:        true,
 			RelativeLocation: location,
+			LoopItemDepth:    0,
 		})
 		p.buffer.Reset()
 	}
@@ -486,6 +483,7 @@ func (p *templateLiteralParser) parseInterpolation(ctx context.Context) bool {
 		Literal:          "",
 		IsLiteral:        false,
 		RelativeLocation: partLocation,
+		LoopItemDepth:    0,
 	})
 	p.position = endOffset + 1
 	return true
@@ -577,12 +575,12 @@ func (p *templateLiteralParser) calculateLocation(offset int) Location {
 	contentUpToOffset := p.content[:offset]
 
 	if _, after, ok := strings.CutLast(contentUpToOffset, "\n"); ok {
-		line += strings.Count(contentUpToOffset, "\n")
-		column = utf8.RuneCountInString(after) + 1
+		line += safeconv.IntToInt32(strings.Count(contentUpToOffset, "\n"))
+		column = safeconv.IntToInt32(utf8.RuneCountInString(after) + 1)
 	} else {
-		column += utf8.RuneCountInString(contentUpToOffset)
+		column += safeconv.IntToInt32(utf8.RuneCountInString(contentUpToOffset))
 	}
-	return Location{Line: line, Column: column, Offset: 0}
+	return Location{Line: line, Column: column}
 }
 
 // parseTemplateLiteral parses a raw template literal string that includes its backticks.

@@ -155,7 +155,7 @@ func (*scriptedWAL) EntryCount() int { return 0 }
 
 func (*scriptedWAL) Size() int64 { return 0 }
 
-func (w *scriptedWAL) Close() error {
+func (w *scriptedWAL) Close(context.Context) error {
 	w.closeCalls++
 	return w.closeErr
 }
@@ -1076,7 +1076,7 @@ func (*deferredWAL) EntryCount() int { return 0 }
 
 func (*deferredWAL) Size() int64 { return 0 }
 
-func (*deferredWAL) Close() error { return nil }
+func (*deferredWAL) Close(context.Context) error { return nil }
 
 func newPerEntryAdapter[V any](
 	t *testing.T,
@@ -1236,7 +1236,7 @@ func (*gatedWAL) EntryCount() int { return 0 }
 
 func (*gatedWAL) Size() int64 { return 0 }
 
-func (*gatedWAL) Close() error { return nil }
+func (*gatedWAL) Close(context.Context) error { return nil }
 
 func TestOtterAdapter_PlainWriteIsLoggedInTheOrderItIsApplied(t *testing.T) {
 	t.Parallel()
@@ -1694,7 +1694,7 @@ func (*refusingWAL[V]) EntryCount() int { return 0 }
 
 func (*refusingWAL[V]) Size() int64 { return 0 }
 
-func (*refusingWAL[V]) Close() error { return nil }
+func (*refusingWAL[V]) Close(context.Context) error { return nil }
 
 func newIndexedProductCache(t *testing.T, analyser cache_dto.TextAnalyseFunc) *OtterAdapter[string, Product] {
 	t.Helper()

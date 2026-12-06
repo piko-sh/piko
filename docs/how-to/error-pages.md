@@ -4,17 +4,17 @@ description: Register 404, 500, range, and catch-all error pages using the ! pre
 nav:
   sidebar:
     section: "how-to"
-    subsection: "errors"
-    order: 35
+    subsection: "templates"
+    order: 780
 ---
 
 # How to add custom error pages
 
-Add a `.pk` file whose name starts with `!` to serve a custom response for an error status code. See the [errors reference](../reference/errors.md) for the full error-type-to-status mapping and the [routing rules reference](../reference/routing-rules.md) for the file-naming rules this guide relies on.
+To serve a custom response for an error status code, add a `.pk` file whose name starts with `!`.
 
-## The `!` prefix convention
+## Name the error page file
 
-Error pages are `.pk` files whose name starts with `!`. There are three formats:
+An error page is a `.pk` file whose name starts with `!`, and the rest of the name says which status codes it handles. Piko accepts three formats:
 
 | Format | Example | Description |
 |--------|---------|-------------|
@@ -36,13 +36,11 @@ pages/
     └── !403.pk       -> Custom "Forbidden" for /admin/* routes
 ```
 
-Error pages are **not** routable. They do not create URL routes, and Piko only renders them when an error occurs.
+Error pages are **not** routable, because they create no URL routes and Piko renders them only when an error occurs. Only the three formats above are valid, so any other `.pk` file whose name starts with `!` causes a build error.
 
-> **Note**: Piko uses the `!` prefix because it is valid on every platform (Linux, macOS, Windows), signals "not a normal page" visually, and does not conflict with `_` (private partials) or `{param}` (dynamic routes). Only the three formats above are valid. Any other `!`-prefixed `.pk` file causes a build error.
+## Create a custom 404 page
 
-## Creating a custom 404 page
-
-Create `pages/!404.pk`:
+To replace the default "not found" response, create `pages/!404.pk`:
 
 ```piko
 <template>
@@ -78,11 +76,17 @@ func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, e
 
 When a visitor navigates to a URL that does not match any route, Piko renders this page with HTTP status 404.
 
-## Accessing error context
+## Show details of the error
 
-Error pages can access details about the error that triggered them using `piko.GetErrorContext()`:
+An error page can read details about the error that triggered it with `piko.GetErrorContext()`. The following `Render` function reads the status code, message and original path, so its `Response` struct needs a field for each:
 
 ```go
+type Response struct {
+    StatusCode int
+    Message    string
+    Path       string
+}
+
 func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, error) {
     statusCode := 404
     message := "The page you are looking for does not exist."
@@ -104,26 +108,17 @@ func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, e
 }
 ```
 
-The `ErrorPageContext` struct contains:
+The [error-page context reference](../reference/errors.md#error-page-context) describes every field of the returned `ErrorPageContext`. Its `InternalMessage` field holds the full internal error details, but Piko fills it in only in development mode (`dev` or `dev-i`), so show it only behind a check such as `piko.IsDevelopmentMode(r)`.
 
-| Field | Type | Description |
-|-------|------|-------------|
-| `StatusCode` | `int` | The HTTP status code (for example 404, 500). |
-| `Message` | `string` | A human-readable error message safe to show users. |
-| `InternalMessage` | `string` | Full internal error details. Populated only when running in development mode (`dev` or `dev-i`); empty in production. |
-| `OriginalPath` | `string` | The URL path that triggered the error. |
+`piko.GetErrorContext()` returns `nil` when Piko does not render the page as an error page, so always give the page sensible defaults for that case, as the example does.
 
-`InternalMessage` targets developer-facing error pages during local development. Surface it behind a build-mode check or a feature flag so production traffic never sees it.
+## Check which error page Piko picks
 
-> **Note**: `piko.GetErrorContext()` returns `nil` when Piko does not render the page as an error page. This lets you write error pages that also work as regular pages during development.
+When several error pages could handle an error, Piko chooses between them in three tiers. Within each tier, the page in the deepest matching directory wins:
 
-## Resolution priority
-
-When an error occurs, Piko resolves error pages using a three-tier priority system. Within each tier, the most specific scope (deepest directory) wins:
-
-1. **Exact match**: `!404.pk` matches only status 404
-2. **Range match**: `!400-499.pk` matches any status in that range
-3. **Catch-all**: `!error.pk` matches any error status code
+1. An exact match such as `!404.pk`, which handles only status 404.
+2. A range match such as `!400-499.pk`, which handles any status in that range.
+3. The catch-all `!error.pk`, which handles any error status code.
 
 For example, if a 404 occurs at `/app/missing` and these error pages exist:
 
@@ -136,11 +131,11 @@ pages/
     └── !404.pk       -> 1st priority + more specific scope - wins over root !404.pk
 ```
 
-Piko picks `pages/app/!404.pk` because it is an exact match **and** has the most specific scope.
+Piko picks `pages/app/!404.pk`, because it is an exact match **and** has the most specific scope.
 
-## Hierarchical scoping
+## Scope an error page to a section
 
-Error pages are hierarchical. Piko resolves the most specific error page first, falling back to broader scopes:
+An error page handles errors for its own directory and every directory below it, so you can give a section its own page by placing one in that section's directory. Piko tries the most specific error page first and falls back to broader scopes:
 
 ```text
 pages/
@@ -153,17 +148,18 @@ pages/
     └── !404.pk           -> Handles 404s for /admin/* routes
 ```
 
-For a request to `/app/settings/nonexistent`:
-1. Piko checks for `pages/app/settings/!404.pk`: **found**, renders it
-2. If not found, checks `pages/app/!404.pk`
-3. If not found, checks `pages/!404.pk`
-4. If no custom error page exists, returns the default plain text response
+For a request to `/app/settings/nonexistent`, Piko works through the following steps:
 
-This lets you create different error experiences for different sections of your application. For example, use a branded error page for the marketing site and a more functional one for the application dashboard.
+1. Piko checks for `pages/app/settings/!404.pk` and renders it if it exists.
+2. Otherwise it checks `pages/app/!404.pk`.
+3. Otherwise it checks `pages/!404.pk`.
+4. If no custom page exists, Piko returns the default plain-text response.
 
-## Catch-all error page
+Because Piko picks the closest error page, each section of your application can have its own, such as a branded page for the marketing site and a plainer one for the dashboard.
 
-Create `pages/!error.pk` to handle **any** error status code with a single page:
+## Add a catch-all error page
+
+To handle **any** error status code with a single page, create `pages/!error.pk`:
 
 ```piko
 <!-- pages/!error.pk -->
@@ -204,11 +200,11 @@ func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, e
 </script>
 ```
 
-This works well when you want a single error page instead of one per status code. Exact matches (`!404.pk`) and ranges (`!400-499.pk`) take priority over catch-all.
+Exact matches such as `!404.pk` and ranges such as `!400-499.pk` still take priority over the catch-all, so you can add specific pages later without removing it.
 
-## Range error pages
+## Handle a range of status codes
 
-Create `pages/!NNN-NNN.pk` to handle a range of status codes:
+When a whole class of errors should look the same, create `pages/!NNN-NNN.pk` to handle that range of status codes:
 
 ```text
 pages/
@@ -217,21 +213,19 @@ pages/
 └── !404.pk           -> Exact 404 (takes priority over range)
 ```
 
-Range pages are useful when you want the same error treatment for an entire class of errors. Both bounds are inclusive and must be valid HTTP status codes (100-599) with the lower bound first.
+Both bounds are inclusive. They must be valid HTTP status codes from 100 to 599, with the lower bound first.
 
-## Collection 404 pages
+## Show a 404 for a missing collection item
 
-When using `p-collection` with a dynamic route (for example `pages/blog/{slug}.pk`), navigating to a slug that does not exist in the collection automatically triggers a 404 error, which renders the appropriate `!404.pk` error page.
+Collection pages need no extra code for this case. When you use `p-collection` with a dynamic route such as `pages/blog/{slug}.pk`, a request for a slug that does not exist in the collection triggers a 404 error, and Piko renders the matching `!404.pk` page.
 
-This means you do not need to manually handle missing collection items. Piko detects the missing item and falls through to your error page hierarchy automatically.
+## Return a typed error from Render
 
-## Typed errors in Render functions
+When your page's `Render` function returns an error, Piko inspects the error type to choose the HTTP status code and then renders the matching error page.
 
-When your page's Render function returns an error, Piko inspects the error type to determine the correct HTTP status code and render the matching error page.
+### Use a built-in error helper
 
-### Built-in error helpers
-
-Piko provides typed error helpers that map to specific HTTP status codes:
+To return a specific status code, return one of Piko's typed error helpers:
 
 ```go
 import "piko.sh/piko"
@@ -252,6 +246,8 @@ func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, e
 }
 ```
 
+The following helpers are available:
+
 | Helper | Status Code | Use Case |
 |--------|-------------|----------|
 | `piko.NotFound(resource, id)` | 404 | Resource does not exist |
@@ -266,9 +262,9 @@ func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, e
 | `piko.PageError(statusCode, message)` | *any* | Arbitrary status code |
 | `piko.Teapot(message)` | 418 | Teapot response (RFC 2324) |
 
-### Generic page errors
+### Return any other status code
 
-For status codes without a dedicated helper, use `piko.PageError()`:
+For status codes that have no dedicated helper, use `piko.PageError()`:
 
 ```go
 func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, error) {
@@ -279,9 +275,9 @@ func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, e
 }
 ```
 
-### Plain errors default to 500
+### Let plain errors become a 500
 
-Returning a plain `error` (or any error that does not implement `ActionError`) results in HTTP 500 and renders `!500.pk`:
+When you return a plain `error`, or any error that does not implement `ActionError`, Piko responds with HTTP 500 and renders `!500.pk`:
 
 ```go
 func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, error) {
@@ -294,32 +290,32 @@ func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, e
 }
 ```
 
-### Wrapped errors
+### Wrap typed errors
 
-Piko uses `errors.As()` to unwrap errors, so typed errors work even when wrapped:
+Piko uses `errors.As()` to unwrap errors, so you can add context to a typed error with `%w` and it still chooses the right status:
 
 ```go
 // This still resolves to a 404 because errors.As unwraps the chain
 return Response{}, piko.Metadata{}, fmt.Errorf("loading profile: %w", piko.NotFound("user", id))
 ```
 
-## Default behaviour
+## Know the default responses
 
-When no custom error page exists for a given status code and scope, Piko returns a plain text response:
+Custom error pages are optional. When no custom error page exists for a status code and scope, Piko returns a plain-text response:
 
 | Status | Response |
 |--------|----------|
 | 404 | `404 page not found` |
 | 500 | `Internal Server Error` |
-| Other codes | The matching HTTP status with a plain text message |
+| Other codes | The matching HTTP status with a plain-text message |
 
-Custom error pages are optional. Your application works fine without them, and they let you provide a better user experience.
+## Start from the scaffolded 404 page
 
-## Scaffold default
-
-When you create a new Piko project with `piko new`, the scaffold includes a `pages/!404.pk`. It provides a styled 404 page that uses `piko.GetErrorContext()` to display relevant details. You can customise it or delete it as needed.
+When you create a new Piko project with `piko new`, the scaffold includes a `pages/!404.pk`, which is a styled 404 page that uses `piko.GetErrorContext()` to show the error details. You can customise it or delete it.
 
 ## See also
+
+The following reference pages cover the errors and rules this guide relies on:
 
 - [Errors reference](../reference/errors.md) for the typed error constructors that trigger error pages.
 - [Routing rules reference](../reference/routing-rules.md) for how the router finds the right `!` page.

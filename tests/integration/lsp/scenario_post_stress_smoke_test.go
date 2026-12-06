@@ -34,7 +34,7 @@ func testScenarioPostStressSmoke(t *testing.T) {
 	client, cleanup := harness.startSession()
 	defer cleanup()
 
-	ctx, cancel := context.WithTimeout(context.Background(), testTimeout)
+	ctx, cancel := context.WithTimeoutCause(t.Context(), testTimeout, errScenarioTimedOut)
 	defer cancel()
 
 	homeURI := harness.fileURI("pages/home.pk")
@@ -44,7 +44,7 @@ func testScenarioPostStressSmoke(t *testing.T) {
 	require.True(t, client.WaitForAnalysisComplete(homeURI, analysisTimeout),
 		"analysis should complete - server is not hung")
 
-	reqCtx, reqCancel := context.WithTimeout(ctx, requestTimeout)
+	reqCtx, reqCancel := context.WithTimeoutCause(ctx, requestTimeout, errRequestTimedOut)
 	defer reqCancel()
 
 	result, err := client.Completion(reqCtx, homeURI, protocol.Position{Line: 4, Character: 10})

@@ -1,0 +1,73 @@
+<!--
+  Copyright 2026 PolitePixels Limited
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+
+  This project stands against fascism, authoritarianism, and all forms of
+  oppression. We built this to empower people, not to enable those who would
+  strip others of their rights and dignity.
+-->
+
+
+<template>
+  <main class="page" p-class="{'page--dark': state.Dark, 'page--wide': state.Wide}" p-style="{'color': state.Colour, 'margin': '0 auto'}">
+    <h1 class="title" style="font-weight: bold" p-class="{'title--active': state.Active}" p-style="{'color': state.Colour}">{{ state.Title }}</h1>
+    <ul class="list" style="padding: 0; margin: 0">
+      <li p-for="item in state.Items" p-key="item.ID" class="item" style="display: flex; gap: 4px" p-class="{'item--done': item.Done, 'item--open': !item.Done, 'item--urgent': item.Urgent}" p-style="{'background-color': item.Background, 'border-color': item.Border}">
+        <span class="label" p-class="{'label--strong': item.Urgent}">{{ item.Label }}</span>
+      </li>
+    </ul>
+    <footer class="footer" style="font-size: 12px" p-class="{'footer--hidden': !state.Wide}" p-style="{'font-size': state.FooterSize, 'text-align': 'center'}">{{ state.Footer }}</footer>
+  </main>
+</template>
+
+<script type="application/x-go">
+  package main
+  import "piko.sh/piko"
+
+  type Item struct {
+    ID         string
+    Label      string
+    Background string
+    Border     string
+    Done       bool
+    Urgent     bool
+  }
+
+  type Response struct {
+    Title      string
+    Footer     string
+    Colour     string
+    FooterSize string
+    Items      []Item
+    Dark       bool
+    Wide       bool
+    Active     bool
+  }
+
+  func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, error) {
+    return Response{
+      Title:      "Class and style objects",
+      Footer:     "Footer",
+      Colour:     "red",
+      FooterSize: "12px",
+      Items: []Item{
+        {ID: "a", Label: "First", Background: "white", Border: "black", Done: true},
+        {ID: "b", Label: "Second", Background: "grey", Border: "blue", Urgent: true},
+      },
+      Dark:   true,
+      Wide:   false,
+      Active: true,
+    }, piko.Metadata{}, nil
+  }
+</script>

@@ -11,6 +11,8 @@
           "defined_in_file_path": "39_mutually_recursive_types/src/main.go",
           "type_string": "main.A",
           "underlying_type_string": "struct{B *main.B}",
+          "canonical_type_string": "testcase_39_mutually_recursive_types.A",
+          "canonical_underlying_type_string": "struct{B *testcase_39_mutually_recursive_types.B}",
           "fields": [
             {
               "definition_file_path": "39_mutually_recursive_types/src/main.go",
@@ -20,11 +22,13 @@
               "declaring_type_name": "A",
               "name": "B",
               "type_string": "*main.B",
+              "canonical_type_string": "*testcase_39_mutually_recursive_types.B",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "element",
                   "type_string": "main.B",
+                  "canonical_type_string": "testcase_39_mutually_recursive_types.B",
                   "role": "element",
                   "underlying_type_string": "struct{A *main.A}",
                   "pkg_path": "testcase_39_mutually_recursive_types",
@@ -54,6 +58,8 @@
           "defined_in_file_path": "39_mutually_recursive_types/src/main.go",
           "type_string": "main.B",
           "underlying_type_string": "struct{A *main.A}",
+          "canonical_type_string": "testcase_39_mutually_recursive_types.B",
+          "canonical_underlying_type_string": "struct{A *testcase_39_mutually_recursive_types.A}",
           "fields": [
             {
               "definition_file_path": "39_mutually_recursive_types/src/main.go",
@@ -63,11 +69,13 @@
               "declaring_type_name": "B",
               "name": "A",
               "type_string": "*main.A",
+              "canonical_type_string": "*testcase_39_mutually_recursive_types.A",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "element",
                   "type_string": "main.A",
+                  "canonical_type_string": "testcase_39_mutually_recursive_types.A",
                   "role": "element",
                   "underlying_type_string": "struct{B *main.B}",
                   "pkg_path": "testcase_39_mutually_recursive_types",
@@ -97,6 +105,8 @@
           "defined_in_file_path": "39_mutually_recursive_types/src/main.go",
           "type_string": "main.Node",
           "underlying_type_string": "struct{Value string; Next *main.Node}",
+          "canonical_type_string": "testcase_39_mutually_recursive_types.Node",
+          "canonical_underlying_type_string": "struct{Value string; Next *testcase_39_mutually_recursive_types.Node}",
           "fields": [
             {
               "definition_file_path": "39_mutually_recursive_types/src/main.go",
@@ -106,6 +116,7 @@
               "declaring_type_name": "Node",
               "name": "Value",
               "type_string": "string",
+              "canonical_type_string": "string",
               "raw_tag": "",
               "definition_line": 22,
               "definition_column": 2,
@@ -122,11 +133,13 @@
               "declaring_type_name": "Node",
               "name": "Next",
               "type_string": "*main.Node",
+              "canonical_type_string": "*testcase_39_mutually_recursive_types.Node",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "element",
                   "type_string": "main.Node",
+                  "canonical_type_string": "testcase_39_mutually_recursive_types.Node",
                   "role": "element",
                   "underlying_type_string": "struct{Value string; Next *main.Node}",
                   "pkg_path": "testcase_39_mutually_recursive_types",

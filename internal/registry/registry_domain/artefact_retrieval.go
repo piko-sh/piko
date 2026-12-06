@@ -101,7 +101,7 @@ func (s *registryService) loadArtefactFromStore(
 	sfKey := "artefact:" + artefactID
 
 	result, err, _ := s.loader.Do(sfKey, func() (any, error) {
-		l.Trace("Retrieving artefact from metadata store")
+		l.Trace(ctx, "Retrieving artefact from metadata store")
 		persistentArt, dbErr := s.metaStore.GetArtefact(ctx, artefactID)
 		if dbErr != nil {
 			s.logArtefactLoadError(ctx, span, dbErr, artefactID)
@@ -123,7 +123,7 @@ func (s *registryService) loadArtefactFromStore(
 		return nil, fmt.Errorf("unexpected type from singleflight loader: %T", result)
 	}
 
-	l.Trace("Artefact retrieved successfully",
+	l.Trace(ctx, "Artefact retrieved successfully",
 		logger_domain.Int("variantCount", len(artefact.ActualVariants)),
 		logger_domain.Int("profileCount", len(artefact.DesiredProfiles)))
 	return artefact, nil
@@ -137,9 +137,9 @@ func (s *registryService) loadArtefactFromStore(
 func (*registryService) logArtefactLoadError(ctx context.Context, span trace.Span, err error, artefactID string) {
 	ctx, l := logger_domain.From(ctx, log)
 	if errors.Is(err, ErrArtefactNotFound) {
-		l.Trace("Artefact not found", logger_domain.String(logKeyArtefactID, artefactID))
+		l.Trace(ctx, "Artefact not found", logger_domain.String(logKeyArtefactID, artefactID))
 	} else {
-		l.ReportError(span, err, "Failed to retrieve artefact")
+		l.ReportError(ctx, span, err, "Failed to retrieve artefact")
 	}
 }
 
@@ -163,7 +163,7 @@ func (s *registryService) GetMultipleArtefacts(ctx context.Context, artefactIDs 
 	}()
 
 	if len(artefactIDs) == 0 {
-		l.Warn("Empty artefact ID list provided")
+		l.Warn(ctx, "Empty artefact ID list provided")
 		return []*registry_dto.ArtefactMeta{}, nil
 	}
 
@@ -178,7 +178,7 @@ func (s *registryService) GetMultipleArtefacts(ctx context.Context, artefactIDs 
 
 	orderedResults := orderArtefactsByIDs(hits, artefactIDs)
 
-	l.Trace("Retrieved artefacts successfully",
+	l.Trace(ctx, "Retrieved artefacts successfully",
 		logger_domain.Int("foundCount", len(orderedResults)),
 		logger_domain.Int("requestedCount", len(artefactIDs)))
 	return orderedResults, nil
@@ -199,14 +199,14 @@ func (s *registryService) loadMultipleFromStoreWithoutCache(
 ) ([]*registry_dto.ArtefactMeta, error) {
 	ctx, l := logger_domain.From(ctx, log)
 	registryServiceCacheMissCount.Add(ctx, int64(len(artefactIDs)))
-	l.Trace("Retrieving multiple artefacts from metadata store")
+	l.Trace(ctx, "Retrieving multiple artefacts from metadata store")
 
 	artefacts, err := s.metaStore.GetMultipleArtefacts(ctx, artefactIDs)
 	if err != nil {
 		if isCallerCancellation(ctx, err) {
-			l.Trace("Multiple artefact retrieval cancelled", logger_domain.Error(err))
+			l.Trace(ctx, "Multiple artefact retrieval cancelled", logger_domain.Error(err))
 		} else {
-			l.ReportError(span, err, "Failed to retrieve multiple artefacts")
+			l.ReportError(ctx, span, err, "Failed to retrieve multiple artefacts")
 		}
 		return nil, fmt.Errorf("retrieving multiple artefacts from store: %w", err)
 	}
@@ -275,7 +275,7 @@ func (s *registryService) fetchMissingArtefacts(
 	sfKey := "artefacts-batch:" + strings.Join(uniqueMisses, ",")
 
 	v, err, _ := s.loader.Do(sfKey, func() (any, error) {
-		l.Trace("Singleflight: Performing batch DB query for artefacts",
+		l.Trace(ctx, "Singleflight: Performing batch DB query for artefacts",
 			logger_domain.Int("missCount", len(uniqueMisses)))
 		span.AddEvent("Executing batch DB query via singleflight")
 
@@ -308,14 +308,14 @@ func (s *registryService) ListAllArtefactIDs(ctx context.Context) ([]string, err
 	ctx, span, l := l.Span(ctx, "RegistryService.ListAllArtefactIDs")
 	defer span.End()
 
-	l.Trace("Retrieving all artefact IDs from metadata store")
+	l.Trace(ctx, "Retrieving all artefact IDs from metadata store")
 	ids, err := s.metaStore.ListAllArtefactIDs(ctx)
 	if err != nil {
-		l.ReportError(span, err, "Failed to list artefact IDs")
+		l.ReportError(ctx, span, err, "Failed to list artefact IDs")
 		return nil, fmt.Errorf("listing all artefact IDs: %w", err)
 	}
 
-	l.Trace("Retrieved artefact IDs successfully", logger_domain.Int("count", len(ids)))
+	l.Trace(ctx, "Retrieved artefact IDs successfully", logger_domain.Int("count", len(ids)))
 	return ids, nil
 }
 
@@ -334,7 +334,7 @@ func (s *registryService) SearchArtefacts(ctx context.Context, query SearchQuery
 
 	artefacts, err := s.metaStore.SearchArtefacts(ctx, query)
 	if err != nil {
-		l.ReportError(span, err, "Search failed")
+		l.ReportError(ctx, span, err, "Search failed")
 		return nil, fmt.Errorf("searching artefacts: %w", err)
 	}
 
@@ -342,7 +342,7 @@ func (s *registryService) SearchArtefacts(ctx context.Context, query SearchQuery
 		s.cache.SetMultiple(ctx, artefacts)
 	}
 
-	l.Trace("Search completed successfully", logger_domain.Int("resultCount", len(artefacts)))
+	l.Trace(ctx, "Search completed successfully", logger_domain.Int("resultCount", len(artefacts)))
 	return artefacts, nil
 }
 
@@ -352,11 +352,11 @@ func (s *registryService) SearchArtefacts(ctx context.Context, query SearchQuery
 func (*registryService) logSearchQuery(ctx context.Context, query SearchQuery) {
 	ctx, l := logger_domain.From(ctx, log)
 	if query.RawRediSearchQuery != "" {
-		l.Trace("Performing raw search query", logger_domain.String("rawQuery", query.RawRediSearchQuery))
+		l.Trace(ctx, "Performing raw search query", logger_domain.String("rawQuery", query.RawRediSearchQuery))
 	} else if len(query.SimpleTagQuery) > 0 {
-		l.Trace("Performing simple tag search", logger_domain.Int("tagCount", len(query.SimpleTagQuery)))
+		l.Trace(ctx, "Performing simple tag search", logger_domain.Int("tagCount", len(query.SimpleTagQuery)))
 	} else {
-		l.Warn("Empty search query")
+		l.Warn(ctx, "Empty search query")
 	}
 }
 
@@ -380,10 +380,10 @@ func (s *registryService) SearchArtefactsByTagValues(ctx context.Context, tagKey
 		return []*registry_dto.ArtefactMeta{}, nil
 	}
 
-	l.Trace("Searching for artefacts by tag values in metadata store")
+	l.Trace(ctx, "Searching for artefacts by tag values in metadata store")
 	artefacts, err := s.metaStore.SearchArtefactsByTagValues(ctx, tagKey, tagValues)
 	if err != nil {
-		l.ReportError(span, err, "Failed to search artefacts by tag values")
+		l.ReportError(ctx, span, err, "Failed to search artefacts by tag values")
 		return nil, fmt.Errorf("searching artefacts by tag %q: %w", tagKey, err)
 	}
 
@@ -391,7 +391,7 @@ func (s *registryService) SearchArtefactsByTagValues(ctx context.Context, tagKey
 		s.cache.SetMultiple(ctx, artefacts)
 	}
 
-	l.Trace("Search by tag values completed successfully", logger_domain.Int("resultCount", len(artefacts)))
+	l.Trace(ctx, "Search by tag values completed successfully", logger_domain.Int("resultCount", len(artefacts)))
 	return artefacts, nil
 }
 
@@ -427,7 +427,7 @@ func (s *registryService) loadArtefactByStorageKey(
 	sfKey := "storagekey:" + storageKey
 
 	result, err, _ := s.loader.Do(sfKey, func() (any, error) {
-		l.Trace("Looking up artefact by variant storage key in metastore")
+		l.Trace(ctx, "Looking up artefact by variant storage key in metastore")
 		artefact, lookupErr := s.metaStore.FindArtefactByVariantStorageKey(ctx, storageKey)
 		if lookupErr != nil {
 			s.logStorageKeyLookupError(ctx, span, lookupErr)
@@ -449,7 +449,7 @@ func (s *registryService) loadArtefactByStorageKey(
 		return nil, fmt.Errorf("unexpected type from singleflight loader: %T", result)
 	}
 
-	l.Trace("Found artefact by storage key",
+	l.Trace(ctx, "Found artefact by storage key",
 		logger_domain.String(logKeyArtefactID, artefact.ID),
 		logger_domain.Int("variantCount", len(artefact.ActualVariants)))
 	return artefact, nil
@@ -462,9 +462,9 @@ func (s *registryService) loadArtefactByStorageKey(
 func (*registryService) logStorageKeyLookupError(ctx context.Context, span trace.Span, err error) {
 	ctx, l := logger_domain.From(ctx, log)
 	if errors.Is(err, ErrArtefactNotFound) {
-		l.Trace("No artefact found with the given storage key")
+		l.Trace(ctx, "No artefact found with the given storage key")
 	} else {
-		l.ReportError(span, err, "Failed to find artefact by storage key")
+		l.ReportError(ctx, span, err, "Failed to find artefact by storage key")
 	}
 }
 

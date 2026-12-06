@@ -106,7 +106,7 @@ func AddAnalyticsProperty(ctx context.Context, key, value string) {
 	}
 	if !pctx.SetAnalyticsProperty(key, value, maxAnalyticsProperties) {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Analytics property dropped; the per-request property limit is full",
+		l.Warn(ctx, "Analytics property dropped; the per-request property limit is full",
 			logger_domain.String("property", key),
 			logger_domain.Int("limit", maxAnalyticsProperties),
 		)
@@ -129,7 +129,7 @@ func SetAnalyticsEventName(ctx context.Context, name string) {
 	clamped, wasClamped := daemon_dto.ClampAnalyticsName(name)
 	if wasClamped {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Analytics event name shortened to fit the name limit",
+		l.Warn(ctx, "Analytics event name shortened to fit the name limit",
 			logger_domain.Int("supplied_bytes", len(name)),
 			logger_domain.String("event_name", clamped),
 		)
@@ -150,7 +150,7 @@ func SetAnalyticsActionName(ctx context.Context, name string) {
 	clamped, wasClamped := daemon_dto.ClampAnalyticsName(name)
 	if wasClamped {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Analytics action name shortened to fit the name limit",
+		l.Warn(ctx, "Analytics action name shortened to fit the name limit",
 			logger_domain.Int("supplied_bytes", len(name)),
 			logger_domain.String("action_name", clamped),
 		)

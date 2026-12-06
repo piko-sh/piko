@@ -38,27 +38,17 @@ import (
 )
 
 var (
-	// ErrNoModuleFound is returned when no go.mod file is found while searching up the
+	// errNoModuleFound is returned when no go.mod file is found while searching up the
 	// directory tree from a file path.
-	ErrNoModuleFound = errors.New("no go.mod file found")
+	errNoModuleFound = errors.New("no go.mod file found")
 )
 
 // ModuleContext holds the resolver and cached entry points for a single Go module. Each
 // module (identified by its go.mod location) gets its own context to ensure correct
 // import resolution.
 type ModuleContext struct {
-	// ModuleRoot is the absolute path to the directory that contains go.mod.
-	ModuleRoot string
-
-	// ModuleName is the Go module name from go.mod (for example a GitHub-hosted path of the
-	// form "example.com/org/app").
-	ModuleName string
-
 	// Resolver provides import path resolution for this module.
 	Resolver resolver_domain.ResolverPort
-
-	// PathsConfig holds the path settings used for entry point discovery.
-	PathsConfig *config.PathsConfig
 
 	// sandboxFactory creates sandboxes for filesystem access. If nil, a kernel-backed
 	// read-only sandbox rooted at the module root is created directly.
@@ -68,14 +58,48 @@ type ModuleContext struct {
 	// is created when needed.
 	rootSandbox safedisk.Sandbox
 
+	// PathsConfig holds the path settings used for entry point discovery.
+	PathsConfig *config.PathsConfig
+
+	// discovery is the entry point discovery in progress, shared by concurrent callers, or
+	// nil.
+	discovery *entryPointDiscovery
+
+	// ModuleRoot is the absolute path to the directory that contains go.mod.
+	ModuleRoot string
+
+	// ModuleName is the module path declared in go.mod.
+	ModuleName string
+
 	// entryPoints caches the entry points found for this module.
 	entryPoints []annotator_dto.EntryPoint
+
+	// entryPointsEpoch counts invalidations so an obsolete discovery cannot populate the
+	// cache.
+	entryPointsEpoch uint64
 
 	// entryPointsValid indicates whether the cached entry points are still valid.
 	entryPointsValid bool
 
-	// mu guards access to the entry points cache.
-	mu sync.RWMutex
+	// mu guards the entry points cache and the discovery in progress. It is never held
+	// across the disk walk.
+	mu sync.Mutex
+}
+
+// entryPointDiscovery shares the result of one source directory walk among waiting
+// callers.
+type entryPointDiscovery struct {
+	// done closes when the walk has finished and entryPoints and err are set.
+	done chan struct{}
+
+	// err is the walk's failure, if any.
+	err error
+
+	// entryPoints are the entry points the walk found.
+	entryPoints []annotator_dto.EntryPoint
+
+	// epoch is the module context's invalidation count when the walk started.
+	epoch uint64
 }
 
 // NewModuleContext creates a new module context for the given module root. It sets up a
@@ -101,8 +125,10 @@ func NewModuleContext(ctx context.Context, moduleRoot string, basePathsConfig *c
 		rootSandbox:      nil,
 		sandboxFactory:   nil,
 		entryPoints:      nil,
+		discovery:        nil,
+		entryPointsEpoch: 0,
 		entryPointsValid: false,
-		mu:               sync.RWMutex{},
+		mu:               sync.Mutex{},
 	}
 
 	for _, opt := range opts {
@@ -124,7 +150,7 @@ func NewModuleContext(ctx context.Context, moduleRoot string, basePathsConfig *c
 	mc.ModuleName = resolver.GetModuleName()
 	mc.Resolver = resolver
 
-	l.Debug("Created module context",
+	l.Debug(ctx, "Created module context",
 		logger_domain.String("moduleRoot", moduleRoot),
 		logger_domain.String("moduleName", mc.ModuleName))
 
@@ -134,56 +160,94 @@ func NewModuleContext(ctx context.Context, moduleRoot string, basePathsConfig *c
 // ModuleContextOption configures a ModuleContext during construction.
 type ModuleContextOption func(*ModuleContext)
 
-// GetEntryPoints returns the cached entry points for this module, discovering them if
-// necessary.
+// GetEntryPoints finds the module's editor entry points and caches them until
+// invalidation. A cache hit returns immediately, even if the caller has cancelled.
 //
-// Returns []annotator_dto.EntryPoint which contains all .pk files in the module's pages,
-// emails, and partials directories.
-// Returns error when entry point discovery fails.
+// Returns []annotator_dto.EntryPoint which lists the entry points in path order. Callers
+// share the cached slice and must treat it as read-only.
+// Returns error when discovery fails or the caller observes cancellation after a cache
+// miss.
 //
-// Safe for concurrent use.
+// Concurrency: Callers share one directory walk per cache generation. The caller that
+// starts the walk finishes it before checking cancellation. Other callers may stop
+// waiting without cancelling the walk.
 func (mc *ModuleContext) GetEntryPoints(ctx context.Context) ([]annotator_dto.EntryPoint, error) {
-	ctx, l := logger_domain.From(ctx, log)
-
-	mc.mu.RLock()
-	if mc.entryPointsValid {
-		eps := mc.entryPoints
-		mc.mu.RUnlock()
-		return eps, nil
-	}
-	mc.mu.RUnlock()
-
 	mc.mu.Lock()
-	defer mc.mu.Unlock()
-
 	if mc.entryPointsValid {
-		return mc.entryPoints, nil
+		entryPoints := mc.entryPoints
+		mc.mu.Unlock()
+		return entryPoints, nil
+	}
+	discovery := mc.discovery
+	leader := discovery == nil || discovery.epoch != mc.entryPointsEpoch
+	if leader {
+		discovery = &entryPointDiscovery{done: make(chan struct{}), err: nil, entryPoints: nil, epoch: mc.entryPointsEpoch}
+		mc.discovery = discovery
+	}
+	mc.mu.Unlock()
+
+	if leader {
+		mc.runDiscovery(context.WithoutCancel(ctx), discovery)
 	}
 
-	eps, err := mc.discoverEntryPoints(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("discovering entry points for module %s: %w", mc.ModuleRoot, err)
+	select {
+	case <-discovery.done:
+	case <-ctx.Done():
 	}
-
-	mc.entryPoints = eps
-	mc.entryPointsValid = true
-
-	l.Debug("Discovered entry points for module",
-		logger_domain.String("moduleRoot", mc.ModuleRoot),
-		logger_domain.Int("count", len(eps)))
-
-	return mc.entryPoints, nil
+	if cause := context.Cause(ctx); cause != nil {
+		return nil, cause
+	}
+	if discovery.err != nil {
+		return nil, discovery.err
+	}
+	return discovery.entryPoints, nil
 }
 
 // InvalidateEntryPoints marks the cached entry points as stale, forcing rediscovery on
-// the next call to GetEntryPoints.
+// the next call to GetEntryPoints. A discovery already running when it is called does not
+// store its result.
 //
-// Safe for concurrent use.
+// Concurrency: Safe for concurrent use.
 func (mc *ModuleContext) InvalidateEntryPoints() {
 	mc.mu.Lock()
 	defer mc.mu.Unlock()
 	mc.entryPointsValid = false
 	mc.entryPoints = nil
+	mc.entryPointsEpoch++
+}
+
+// runDiscovery walks the module's source directories for a shared discovery and caches
+// the result unless the entry points were invalidated meanwhile.
+//
+// Takes discovery (*entryPointDiscovery) which receives the result before its done
+// channel closes.
+//
+// Concurrency: Takes mu only to store the result, never across the walk.
+func (mc *ModuleContext) runDiscovery(ctx context.Context, discovery *entryPointDiscovery) {
+	defer close(discovery.done)
+	ctx, l := logger_domain.From(ctx, log)
+
+	entryPoints, err := mc.discoverEntryPoints(ctx)
+	if err != nil {
+		discovery.err = fmt.Errorf("discovering entry points for module %s: %w", mc.ModuleRoot, err)
+	}
+	discovery.entryPoints = entryPoints
+
+	mc.mu.Lock()
+	if err == nil && discovery.epoch == mc.entryPointsEpoch {
+		mc.entryPoints = entryPoints
+		mc.entryPointsValid = true
+	}
+	if mc.discovery == discovery {
+		mc.discovery = nil
+	}
+	mc.mu.Unlock()
+
+	if err == nil {
+		l.Debug(ctx, "Discovered entry points for module",
+			logger_domain.String("moduleRoot", mc.ModuleRoot),
+			logger_domain.Int("count", len(entryPoints)))
+	}
 }
 
 // discoverEntryPoints walks the module's source directories and collects all .pk entry
@@ -296,7 +360,7 @@ func FindGoModRoot(ctx context.Context, filePath string, factory safedisk.Factor
 
 		parent := filepath.Dir(directory)
 		if parent == directory {
-			return "", ErrNoModuleFound
+			return "", errNoModuleFound
 		}
 		directory = parent
 	}
@@ -359,7 +423,7 @@ func tryReadGoMod(ctx context.Context, directory string, factory safedisk.Factor
 		return false, fmt.Errorf("cannot parse go.mod at %s: %w", modPath, err)
 	}
 	_, l := logger_domain.From(ctx, log)
-	l.Debug("Found go.mod",
+	l.Debug(ctx, "Found go.mod",
 		logger_domain.String("path", modPath),
 		logger_domain.String("module", moduleName))
 	return true, nil

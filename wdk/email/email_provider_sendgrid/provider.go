@@ -123,7 +123,7 @@ func (p *SendGridProvider) Send(ctx context.Context, params *email_dto.SendParam
 
 	_, l := logger.From(ctx, log)
 	contextLog := l.With(logger.String(logKeyMethod, "SendGrid.Send"))
-	contextLog.Trace("Sending email via SendGrid",
+	contextLog.Trace(ctx, "Sending email via SendGrid",
 		logger.Strings("to", params.To),
 		logger.String("subject", params.Subject))
 
@@ -173,7 +173,7 @@ func (p *SendGridProvider) SendBulk(ctx context.Context, emails []*email_dto.Sen
 
 	_, l := logger.From(ctx, log)
 	contextLog := l.With(logger.String(logKeyMethod, "SendGrid.SendBulk"))
-	contextLog.Trace("Sending emails via SendGrid bulk API", logger.Int("count", len(emails)))
+	contextLog.Trace(ctx, "Sending emails via SendGrid bulk API", logger.Int("count", len(emails)))
 
 	batches := p.groupEmailsForBulkSending(emails)
 	sendErr := p.sendBatches(ctx, batches)
@@ -321,7 +321,7 @@ func (p *SendGridProvider) sendBulkWithPersonalisations(ctx context.Context, mes
 
 	_, l := logger.From(ctx, log)
 	contextLog := l.With(logger.String(logKeyMethod, "sendBulkWithPersonalisations"))
-	contextLog.Trace("Successfully sent bulk email batch", logger.Int("count", len(emails)))
+	contextLog.Trace(ctx, "Successfully sent bulk email batch", logger.Int("count", len(emails)))
 	return nil
 }
 
@@ -338,7 +338,7 @@ func (p *SendGridProvider) sendIndividualEmailsInBatch(ctx context.Context, emai
 
 	for i, emailMessage := range emails {
 		if err := p.Send(ctx, emailMessage); err != nil {
-			contextLog.ReportError(nil, err, "Failed to send email in bulk batch",
+			contextLog.ReportError(ctx, nil, err, "Failed to send email in bulk batch",
 				logger.Int("email_index", i),
 				logger.String("subject", emailMessage.Subject))
 
@@ -388,7 +388,7 @@ func NewSendGridProvider(ctx context.Context, arguments SendGridProviderArgs, op
 
 	_, l := logger.From(ctx, log)
 	contextLog := l.With(logger.String(logKeyMethod, "NewSendGridProvider"))
-	contextLog.Internal("Creating SendGrid provider")
+	contextLog.Internal(ctx, "Creating SendGrid provider")
 
 	sgClient := sendgrid.NewSendClient(arguments.APIKey)
 

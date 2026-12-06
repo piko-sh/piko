@@ -30,7 +30,7 @@ import (
 func createTestPikoImgNode() *ast_domain.TemplateNode {
 	return &ast_domain.TemplateNode{
 		NodeType: ast_domain.NodeElement,
-		TagName:  tagPikoImg,
+		TagName:  ast_domain.TagPikoImg,
 		Attributes: []ast_domain.HTMLAttribute{
 			{Name: "src", Value: "/images/hero.jpg"},
 			{Name: "alt", Value: "Hero image"},

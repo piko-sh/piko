@@ -19,9 +19,8 @@
 package piko
 
 import (
-	"bytes"
 	"context"
-	"log/slog"
+	"errors"
 	"sync"
 	"testing"
 	"testing/fstest"
@@ -34,17 +33,19 @@ import (
 	"piko.sh/piko/internal/daemon/daemon_dto"
 	"piko.sh/piko/internal/daemon/daemon_frontend"
 	"piko.sh/piko/internal/pikotest/pikotest_dto"
+	"piko.sh/piko/internal/render/render_domain"
 	"piko.sh/piko/internal/shutdown"
 	"piko.sh/piko/internal/templater/templater_dto"
 )
 
 type fakeLifecycleComponent struct {
 	recorder *callRecorder
+	startErr error
 	name     string
 }
 
 func (f *fakeLifecycleComponent) OnStart(_ context.Context) error {
-	return nil
+	return f.startErr
 }
 
 func (f *fakeLifecycleComponent) OnStop(_ context.Context) error {
@@ -114,10 +115,33 @@ func TestRegisterLifecycleShutdownHooksOrder(t *testing.T) {
 	t.Cleanup(func() { cancel(nil) })
 
 	server.registerLifecycleShutdownHooks(ctx)
+	require.NoError(t, server.startLifecycleComponents(ctx))
 	shutdown.Cleanup(ctx, 5*time.Second)
 
 	assert.Equal(t, []string{"C", "B", "A"}, recorder.snapshot(),
 		"components must be stopped in reverse-of-registration order (LIFO)")
+}
+
+func TestLifecycleOnStopSkipsComponentsThatDidNotStart(t *testing.T) {
+	shutdown.Reset()
+	t.Cleanup(shutdown.Reset)
+
+	recorder := &callRecorder{}
+
+	server := &SSRServer{
+		lifecycleComponents: []LifecycleComponent{
+			&fakeLifecycleComponent{name: "A", recorder: recorder},
+			&fakeLifecycleComponent{name: "B", recorder: recorder, startErr: errors.New("boom")},
+			&fakeLifecycleComponent{name: "C", recorder: recorder},
+		},
+	}
+
+	server.registerLifecycleShutdownHooks(t.Context())
+	require.Error(t, server.startLifecycleComponents(t.Context()))
+	shutdown.Cleanup(t.Context(), 5*time.Second)
+
+	assert.Equal(t, []string{"A"}, recorder.snapshot(),
+		"only components whose OnStart succeeded must be stopped")
 }
 
 func TestRegisterLifecycleShutdownHooksEmptySliceNoop(t *testing.T) {
@@ -154,40 +178,54 @@ func TestRunRegistersLifecycleHooksBeforeSpawningSignalListener(t *testing.T) {
 	}
 
 	server.registerLifecycleShutdownHooks(t.Context())
+	require.NoError(t, server.startLifecycleComponents(t.Context()))
 
 	shutdown.Cleanup(t.Context(), 5*time.Second)
 
 	got := recorder.snapshot()
 	require.Len(t, got, 2, "both registered hooks must run during Cleanup")
 	assert.Equal(t, []string{"Cache", "DB"}, got,
-		"a SIGTERM during the early-startup window must invoke OnStop hooks")
+		"hooks registered before startup must stop every started component")
 }
 
-func TestPikotestWithRendererDoesNotPanic(t *testing.T) {
-	t.Parallel()
+func TestLifecycleOnStopSkippedWhenNothingStarted(t *testing.T) {
+	shutdown.Reset()
+	t.Cleanup(shutdown.Reset)
 
-	var buf bytes.Buffer
-	prev := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, &slog.HandlerOptions{
-		Level: slog.LevelDebug,
-	})))
-	t.Cleanup(func() { slog.SetDefault(prev) })
+	recorder := &callRecorder{}
+
+	server := &SSRServer{
+		lifecycleComponents: []LifecycleComponent{
+			&fakeLifecycleComponent{name: "DB", recorder: recorder},
+		},
+	}
+
+	server.registerLifecycleShutdownHooks(t.Context())
+	shutdown.Cleanup(t.Context(), 5*time.Second)
+
+	assert.Empty(t, recorder.snapshot(),
+		"a shutdown before any OnStart must not call OnStop")
+}
+
+func TestPikotestWithRendererNilKeepsDefault(t *testing.T) {
+	t.Parallel()
 
 	option := WithRenderer(nil)
 	require.NotNil(t, option, "WithRenderer must return a non-nil ComponentOption")
 
 	cfg := pikotest_dto.DefaultComponentConfig()
+	require.NotPanics(t, func() { option(&cfg) })
+	assert.Nil(t, cfg.Renderer, "a nil renderer must leave the default in place")
+}
 
-	require.NotPanics(t, func() { option(&cfg) },
-		"applying the deprecated WithRenderer option must not panic")
+func TestPikotestWithRendererAttachesRenderService(t *testing.T) {
+	t.Parallel()
 
-	logged := buf.String()
-	assert.Contains(t, logged, "import cycle",
-		"slog message must explain the import-cycle reason for the stub")
-	assert.Contains(t, logged, "pikotest_domain.WithRenderer",
-		"slog message must guide callers to the correct API")
-	assert.Nil(t, cfg.Renderer,
-		"the stub option must not configure a renderer")
+	renderer := render_domain.NewRenderOrchestrator(nil, nil, nil, nil)
+	cfg := pikotest_dto.DefaultComponentConfig()
+	WithRenderer(renderer)(&cfg)
+
+	assert.Same(t, renderer, cfg.Renderer, "a render service must be attached to the config")
 }
 
 func TestGetErrorContext(t *testing.T) {
@@ -246,9 +284,9 @@ func TestWithEmbeddedDefaults(t *testing.T) {
 
 	embedregistry.Register(t.Context(), fstest.MapFS{}, []byte("manifest"))
 
-	t.Run("prod with a registered payload prepends both embed options", func(t *testing.T) {
+	t.Run("prod with a registered payload prepends the embed options", func(t *testing.T) {
 		result := withEmbeddedDefaults(RunModeProd, base)
-		assert.Len(t, result, 3, "the embedded folder and manifest options must be prepended together")
+		assert.Len(t, result, 4, "the embedded folder, manifest and module name options must be prepended together")
 	})
 
 	t.Run("dev modes never pick the payload up", func(t *testing.T) {
@@ -401,6 +439,33 @@ func TestEnvironmentDefaultOptions(t *testing.T) {
 		require.ErrorIs(t, err, errInvalidEnvironmentValue)
 		assert.ErrorContains(t, err, envDwarfLineDirectives)
 		assert.Len(t, options, 1, "the valid log level is still seeded")
+	})
+
+	t.Run("a port seeds the port option", func(t *testing.T) {
+		t.Parallel()
+
+		options, err := environmentDefaultOptions(environment(map[string]string{envPort: " 8181 "}))
+		require.NoError(t, err)
+		assert.Len(t, options, 1)
+	})
+
+	t.Run("a port that is not a number or out of range is reported and ignored", func(t *testing.T) {
+		t.Parallel()
+
+		for _, port := range []string{"http", "-1", "65536"} {
+			options, err := environmentDefaultOptions(environment(map[string]string{envPort: port, "PIKO_LOG_LEVEL": "debug"}))
+			require.ErrorIs(t, err, errInvalidEnvironmentValue, port)
+			assert.ErrorContains(t, err, envPort)
+			assert.Len(t, options, 1, "the valid log level is still seeded for %q", port)
+		}
+	})
+
+	t.Run("every invalid variable is reported", func(t *testing.T) {
+		t.Parallel()
+
+		_, err := environmentDefaultOptions(environment(map[string]string{envPort: "http", envDwarfLineDirectives: "sometimes"}))
+		assert.ErrorContains(t, err, envPort)
+		assert.ErrorContains(t, err, envDwarfLineDirectives)
 	})
 
 	t.Run("an explicit option overrides the environment", func(t *testing.T) {

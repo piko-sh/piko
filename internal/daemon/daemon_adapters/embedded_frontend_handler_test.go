@@ -49,6 +49,11 @@ var (
 	versionedCorePath = daemon_frontend.CoreRuntimeBuildDevelopment.CoreModuleURL()
 )
 
+type embeddedFrontendResponse struct {
+	Header     http.Header
+	StatusCode int
+}
+
 func TestFrontendAssetHandlerWithFullMiddlewareStack(t *testing.T) {
 	t.Run("With Production Middleware Stack", func(t *testing.T) {
 
@@ -1097,7 +1102,7 @@ func TestRuntimeVersionMiddleware(t *testing.T) {
 			t.Parallel()
 
 			recorder := httptest.NewRecorder()
-			runtimeVersionMiddleware(testCase.version)(next).ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/page?_f=1", nil))
+			runtimeVersionMiddleware(testCase.version)(next).ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/page?_f=1", nil))
 
 			assert.Equal(t, testCase.wantHeader, recorder.Header().Values(daemon_frontend.RuntimeVersionHeader))
 			assert.Equal(t, http.StatusNoContent, recorder.Code)
@@ -1166,7 +1171,7 @@ func newEmbeddedFrontendTestServer(t *testing.T, handler *embeddedFrontendHandle
 	return server
 }
 
-func getEmbeddedFrontend(t *testing.T, target string, header http.Header) (*http.Response, []byte) {
+func getEmbeddedFrontend(t *testing.T, target string, header http.Header) (embeddedFrontendResponse, []byte) {
 	t.Helper()
 
 	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, target, nil)
@@ -1179,7 +1184,7 @@ func getEmbeddedFrontend(t *testing.T, target string, header http.Header) (*http
 
 	body, err := io.ReadAll(response.Body)
 	require.NoError(t, err)
-	return response, body
+	return embeddedFrontendResponse{Header: response.Header, StatusCode: response.StatusCode}, body
 }
 
 func TestEmbeddedFrontendHandler_ReexportModuleCoversEveryBundleExport(t *testing.T) {

@@ -1,0 +1,25 @@
+{
+  "description": "Two packages named models declare Key; plain type strings collide, canonical ones do not.",
+  "moduleName": "testcase_72_canonical_same_name_packages",
+  "shouldError": false,
+  "goldenFileIncludes": [
+    "testcase_72_canonical_same_name_packages"
+  ],
+  "assertions": [
+    {
+      "description": "The plain parameter type is the same in both packages.",
+      "select": "packages.testcase_72_canonical_same_name_packages/impostor.named_types.Impostor.methods.0.signature.params.0",
+      "expect": "models.Key"
+    },
+    {
+      "description": "The canonical parameter type names the second package.",
+      "select": "packages.testcase_72_canonical_same_name_packages/impostor.named_types.Impostor.methods.0.signature.canonical_params.0",
+      "expect": "testcase_72_canonical_same_name_packages/vendorb/models.Key"
+    },
+    {
+      "description": "The field's canonical type names the second package.",
+      "select": "packages.testcase_72_canonical_same_name_packages/impostor.named_types.Impostor.fields.0.canonical_type_string",
+      "expect": "testcase_72_canonical_same_name_packages/vendorb/models.Key"
+    }
+  ]
+}

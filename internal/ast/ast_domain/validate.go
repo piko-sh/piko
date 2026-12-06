@@ -18,11 +18,6 @@
 
 package ast_domain
 
-// Validates AST structures for correctness and consistency, checking directive usage,
-// attribute conflicts, and structural integrity. Detects issues like duplicate
-// directives, invalid p-for/p-if combinations, and mismatched source paths in merged
-// attributes.
-
 import (
 	"fmt"
 	"strings"
@@ -65,14 +60,14 @@ func HoistDiagnostics(tree *TemplateAST) {
 	sourcePath := *tree.SourcePath
 
 	tree.Walk(func(node *TemplateNode) bool {
-		if len(node.Diagnostics) > 0 {
-			for _, diagnostic := range node.Diagnostics {
+		if len(node.Diagnostics()) > 0 {
+			for _, diagnostic := range node.Diagnostics() {
 				if diagnostic.SourcePath == "" {
 					diagnostic.SourcePath = sourcePath
 				}
 			}
-			tree.Diagnostics = append(tree.Diagnostics, node.Diagnostics...)
-			node.Diagnostics = nil
+			tree.Diagnostics = append(tree.Diagnostics, node.Diagnostics()...)
+			node.SetDiagnostics(nil)
 		}
 		return true
 	})
@@ -170,7 +165,7 @@ func validateAttributeConflicts(node *TemplateNode, tree *TemplateAST) {
 		staticAttrs[name] = attr.Location
 	}
 
-	for attributeName, directive := range node.Binds {
+	for attributeName, directive := range node.Binds() {
 		if _, exists := staticAttrs[strings.ToLower(attributeName)]; exists {
 			message := fmt.Sprintf(
 				"The '%s' attribute is defined statically but also targeted by a dynamic 'p-bind:%s' binding. The dynamic binding will overwrite the static one.",
@@ -181,8 +176,8 @@ func validateAttributeConflicts(node *TemplateNode, tree *TemplateAST) {
 			tree.Diagnostics = append(tree.Diagnostics, diagnostic)
 		}
 	}
-	for i := range node.DynamicAttributes {
-		dynAttr := &node.DynamicAttributes[i]
+	for i := range node.DynamicAttributes() {
+		dynAttr := &node.DynamicAttributes()[i]
 		if isMergedAttribute(dynAttr.Name) {
 			continue
 		}
@@ -261,10 +256,10 @@ func isMergedAttribute(name string) bool {
 // Takes node (*TemplateNode) which is the node to check.
 // Takes tree (*TemplateAST) which receives any diagnostics found.
 func validateContentDirectives(node *TemplateNode, tree *TemplateAST) {
-	if node.DirText != nil && node.DirHTML != nil {
+	if node.GetDirective(DirectiveText) != nil && node.GetDirective(DirectiveHTML) != nil {
 		message := "Cannot use both 'p-text' and 'p-html' on the same element. One will be ignored."
 		sourcePath := getNodeSourcePath(node, tree)
-		diagnostic := NewDiagnosticWithCode(Error, message, "p-html/p-text", CodeConflictingDirectives, node.DirHTML.NameLocation, sourcePath)
+		diagnostic := NewDiagnosticWithCode(Error, message, "p-html/p-text", CodeConflictingDirectives, node.GetDirective(DirectiveHTML).NameLocation, sourcePath)
 		tree.Diagnostics = append(tree.Diagnostics, diagnostic)
 	}
 
@@ -292,10 +287,10 @@ func validateContentDirectives(node *TemplateNode, tree *TemplateAST) {
 // Takes node (*TemplateNode) which is the node to check.
 // Takes tree (*TemplateAST) which receives any error diagnostics.
 func validateRedundantConditionals(node *TemplateNode, tree *TemplateAST) {
-	if node.DirElse != nil && node.DirElseIf != nil {
+	if node.GetDirective(DirectiveElse) != nil && node.GetDirective(DirectiveElseIf) != nil {
 		message := "An element cannot have both 'p-else' and 'p-else-if' directives. The 'p-else-if' will be ignored."
 		sourcePath := getNodeSourcePath(node, tree)
-		diagnostic := NewDiagnosticWithCode(Error, message, "p-else-if", CodeConflictingDirectives, node.DirElseIf.NameLocation, sourcePath)
+		diagnostic := NewDiagnosticWithCode(Error, message, "p-else-if", CodeConflictingDirectives, node.GetDirective(DirectiveElseIf).NameLocation, sourcePath)
 		tree.Diagnostics = append(tree.Diagnostics, diagnostic)
 	}
 }
@@ -309,12 +304,12 @@ func validateRedundantConditionals(node *TemplateNode, tree *TemplateAST) {
 // Takes node (*TemplateNode) which is the element node to check.
 // Takes tree (*TemplateAST) which provides the AST for reporting warnings.
 func validateDirectivePrecedence(node *TemplateNode, tree *TemplateAST) {
-	if node.DirFor == nil {
+	if node.GetDirective(DirectiveFor) == nil {
 		return
 	}
 
-	pForLocation := node.DirFor.NameLocation
-	pForAnn := node.DirFor.GoAnnotations
+	pForLocation := node.GetDirective(DirectiveFor).NameLocation
+	pForAnn := node.GetDirective(DirectiveFor).GoAnnotations
 	checkStandardDirectives(node, pForLocation, pForAnn, tree)
 	checkBindDirectives(node, pForLocation, pForAnn, tree)
 	checkEventDirectives(node, pForLocation, pForAnn, tree)
@@ -331,9 +326,9 @@ func validateDirectivePrecedence(node *TemplateNode, tree *TemplateAST) {
 // Takes tree (*TemplateAST) which receives any precedence diagnostics.
 func checkStandardDirectives(node *TemplateNode, pForLocation Location, pForAnn *GoGeneratorAnnotation, tree *TemplateAST) {
 	directivesToCheck := []*Directive{
-		node.DirIf, node.DirElseIf, node.DirShow, node.DirModel,
-		node.DirRef, node.DirMemo, node.DirSlot, node.DirClass, node.DirStyle,
-		node.DirText, node.DirHTML, node.DirKey, node.DirContext, node.DirScaffold,
+		node.GetDirective(DirectiveIf), node.GetDirective(DirectiveElseIf), node.GetDirective(DirectiveShow), node.GetDirective(DirectiveModel),
+		node.GetDirective(DirectiveRef), node.GetDirective(DirectiveMemo), node.GetDirective(DirectiveSlot), node.GetDirective(DirectiveClass), node.GetDirective(DirectiveStyle),
+		node.GetDirective(DirectiveText), node.GetDirective(DirectiveHTML), node.GetDirective(DirectiveKey), node.GetDirective(DirectiveContext), node.GetDirective(DirectiveScaffold),
 	}
 
 	for _, d := range directivesToCheck {
@@ -361,7 +356,7 @@ func checkStandardDirectives(node *TemplateNode, pForLocation Location, pForAnn 
 // Takes pForAnn (*GoGeneratorAnnotation) which is the annotation from p-for.
 // Takes tree (*TemplateAST) which receives any diagnostics.
 func checkBindDirectives(node *TemplateNode, pForLocation Location, pForAnn *GoGeneratorAnnotation, tree *TemplateAST) {
-	for _, bindDirective := range node.Binds {
+	for _, bindDirective := range node.Binds() {
 		if hasDifferentSourcePath(pForAnn, bindDirective.GoAnnotations) {
 			continue
 		}
@@ -381,8 +376,8 @@ func checkBindDirectives(node *TemplateNode, pForLocation Location, pForAnn *GoG
 // Takes pForAnn (*GoGeneratorAnnotation) which is the annotation from p-for.
 // Takes tree (*TemplateAST) which is the AST for adding diagnostics.
 func checkEventDirectives(node *TemplateNode, pForLocation Location, pForAnn *GoGeneratorAnnotation, tree *TemplateAST) {
-	checkEventDirectiveMap(node.OnEvents, "p-on:", node, pForLocation, pForAnn, tree)
-	checkEventDirectiveMap(node.CustomEvents, "p-event:", node, pForLocation, pForAnn, tree)
+	checkEventDirectiveMap(node.OnEvents(), "p-on:", node, pForLocation, pForAnn, tree)
+	checkEventDirectiveMap(node.CustomEvents(), "p-event:", node, pForLocation, pForAnn, tree)
 }
 
 // checkEventDirectiveMap checks a map of event directives for ordering issues with p-for.
@@ -417,8 +412,8 @@ func checkEventDirectiveMap(eventMap map[string][]Directive, prefix string, node
 // Takes pForAnn (*GoGeneratorAnnotation) which is the annotation from p-for.
 // Takes tree (*TemplateAST) which is the AST for adding diagnostics.
 func checkDynamicAttributes(node *TemplateNode, pForLocation Location, pForAnn *GoGeneratorAnnotation, tree *TemplateAST) {
-	for i := range node.DynamicAttributes {
-		attr := &node.DynamicAttributes[i]
+	for i := range node.DynamicAttributes() {
+		attr := &node.DynamicAttributes()[i]
 		if attr.NameLocation.IsSynthetic() {
 			continue
 		}
@@ -459,13 +454,13 @@ func addPrecedenceDiagnostic(tree *TemplateAST, node *TemplateNode, violatorName
 // Takes node (*TemplateNode) which is the element to check.
 // Takes tree (*TemplateAST) which receives any error diagnostics.
 func validateModelableElement(node *TemplateNode, tree *TemplateAST) {
-	if node.DirModel == nil {
+	if node.GetDirective(DirectiveModel) == nil {
 		return
 	}
 	if !isModelableElement(node.TagName) {
 		message := fmt.Sprintf("'p-model' can only be used on <input>, <textarea>, and <select> elements, not on <%s>.", node.TagName)
 		sourcePath := getNodeSourcePath(node, tree)
-		diagnostic := NewDiagnosticWithCode(Error, message, "p-model", CodeInvalidDirectiveTarget, node.DirModel.NameLocation, sourcePath)
+		diagnostic := NewDiagnosticWithCode(Error, message, "p-model", CodeInvalidDirectiveTarget, node.GetDirective(DirectiveModel).NameLocation, sourcePath)
 		tree.Diagnostics = append(tree.Diagnostics, diagnostic)
 	}
 }
@@ -476,12 +471,12 @@ func validateModelableElement(node *TemplateNode, tree *TemplateAST) {
 // Takes node (*TemplateNode) which is the template node to check.
 // Takes tree (*TemplateAST) which receives any warnings found.
 func validateKeyedForLoop(node *TemplateNode, tree *TemplateAST) {
-	if node.DirFor != nil && node.DirKey == nil {
+	if node.GetDirective(DirectiveFor) != nil && node.GetDirective(DirectiveKey) == nil {
 		message := "Elements with 'p-for' directives should have a unique 'p-key' binding for efficient updates. " +
 			"The framework will fall back to using the loop index, which may cause performance issues or " +
 			"unexpected behaviour with stateful components."
 		sourcePath := getNodeSourcePath(node, tree)
-		diagnostic := NewDiagnosticWithCode(Warning, message, "p-for", CodeMissingLoopKey, node.DirFor.NameLocation, sourcePath)
+		diagnostic := NewDiagnosticWithCode(Warning, message, "p-for", CodeMissingLoopKey, node.GetDirective(DirectiveFor).NameLocation, sourcePath)
 		tree.Diagnostics = append(tree.Diagnostics, diagnostic)
 	}
 }
@@ -514,11 +509,11 @@ func findPreviousElementSibling(nodes []*TemplateNode, currentIndex int) *Templa
 // Returns *Directive which is the else-if or else directive, or nil if not found.
 // Returns bool which is true when a directive was found.
 func getElseDirective(node *TemplateNode) (*Directive, bool) {
-	if node.DirElseIf != nil {
-		return node.DirElseIf, true
+	if node.GetDirective(DirectiveElseIf) != nil {
+		return node.GetDirective(DirectiveElseIf), true
 	}
-	if node.DirElse != nil {
-		return node.DirElse, true
+	if node.GetDirective(DirectiveElse) != nil {
+		return node.GetDirective(DirectiveElse), true
 	}
 	return nil, false
 }
@@ -529,11 +524,11 @@ func getElseDirective(node *TemplateNode) (*Directive, bool) {
 //
 // Returns *Directive which is the text or HTML directive, or nil if neither exists.
 func getContentDirective(node *TemplateNode) *Directive {
-	if node.DirText != nil {
-		return node.DirText
+	if node.GetDirective(DirectiveText) != nil {
+		return node.GetDirective(DirectiveText)
 	}
-	if node.DirHTML != nil {
-		return node.DirHTML
+	if node.GetDirective(DirectiveHTML) != nil {
+		return node.GetDirective(DirectiveHTML)
 	}
 	return nil
 }
@@ -555,7 +550,7 @@ func isElementNode(node *TemplateNode) bool {
 // Returns bool which is true if the node is not nil and contains an if or else-if
 // directive.
 func isValidConditionalPredecessor(node *TemplateNode) bool {
-	return node != nil && (node.DirIf != nil || node.DirElseIf != nil)
+	return node != nil && (node.GetDirective(DirectiveIf) != nil || node.GetDirective(DirectiveElseIf) != nil)
 }
 
 // isModelableElement reports whether the given HTML tag name is a form element that can

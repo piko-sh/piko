@@ -61,7 +61,7 @@ func (c *Container) logIgnoredSourcesInServe() {
 	if err != nil || !info.IsDir() {
 		return
 	}
-	_, l := logger_domain.From(c.GetAppContext(), log)
-	l.Info("Project sources are present but production serve uses the built manifest and ignores them",
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
+	l.Info(ctx, "Project sources are present but production serve uses the built manifest and ignores them",
 		logger_domain.String("pages_dir", pagesDir))
 }

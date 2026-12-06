@@ -22,6 +22,7 @@ package compiled_bench_test
 
 import (
 	"bytes"
+	"context"
 	_ "embed"
 	"flag"
 	"fmt"
@@ -43,6 +44,8 @@ import (
 var (
 	runBenchmarks = flag.Bool("run-bench", false, "Run the compiled benchmark suite")
 
+	generatorCases = flag.String("bench-generator-cases", "", "Comma-separated generator golden case names to benchmark as well")
+
 	//go:embed testdata/main_test.go
 	benchmarkGoSource []byte
 )
@@ -57,30 +60,15 @@ func renderBenchmark(module string) ([]byte, error) {
 	return gosource.RenderFixture("testdata/main_test.go", benchmarkGoSource, "example.org/piko-fixture", module)
 }
 
-func runBenchmarkCase(t *testing.T, bc benchmarkCase) {
+func runBenchmarkCase(t *testing.T, bc benchmarkCase, spec TemplaterBenchSpec) {
 	t.Helper()
-	spec := loadBenchSpec(t, bc)
-	require.NotEmpty(t, spec.ExpectedText)
-	tempDir := t.TempDir()
-
-	stageBenchmarkSources(t, filepath.Join(bc.Path, "src"), tempDir)
-	root, err := filepath.Abs("../../../..")
-	require.NoError(t, err)
-	mod := stageBenchmarkModule(t, root, tempDir)
-	t.Setenv("GOWORK", "off")
 	profileOutputDir := os.Getenv("PIKO_PROFILE_OUTPUT_DIR")
 	if profileOutputDir != "" {
+		var err error
 		profileOutputDir, err = filepath.Abs(profileOutputDir)
 		require.NoError(t, err)
 	}
-	t.Chdir(tempDir)
-	server := piko.New(piko.WithBaseDir(tempDir), piko.WithModuleName(mod))
-	generationErr := server.Generate(t.Context(), piko.GenerateModeAll)
-	server.Close()
-	require.NoError(t, generationErr)
-	source, err := renderBenchmark(mod)
-	require.NoError(t, err)
-	require.NoError(t, os.WriteFile(filepath.Join(tempDir, "main_test.go"), source, 0644))
+	tempDir := stageRenderCase(t, bc, spec)
 
 	benchArgs := []string{"test", "-mod=mod", "-tags", "bench", "-run=^$", "-bench=^BenchmarkCompiledRender$", "-benchmem", "-count=1"}
 
@@ -93,11 +81,7 @@ func runBenchmarkCase(t *testing.T, bc benchmarkCase) {
 		benchArgs = append(benchArgs, fmt.Sprintf("-%sprofile=%s", profileType, profileOutPath))
 	}
 
-	benchCmd := exec.Command("go", benchArgs...)
-	benchCmd.Dir = tempDir
-	benchCmd.Env = testutil.ToolchainEnv("GOWORK=off", "PIKO_BENCH_TARGET_PAGE="+spec.TargetPage, "PIKO_BENCH_EXPECT_TEXT="+spec.ExpectedText)
-
-	out, err := benchCmd.CombinedOutput()
+	out, err := runFixtureCommand(tempDir, spec, benchArgs)
 	require.NoError(t, err, "benchmark execution: %s", out)
 	_, _ = os.Stdout.Write(out)
 
@@ -113,6 +97,35 @@ func runBenchmarkCase(t *testing.T, bc benchmarkCase) {
 			}
 		}
 	}
+}
+
+func stageRenderCase(t *testing.T, bc benchmarkCase, spec TemplaterBenchSpec) string {
+	t.Helper()
+	require.NotEmpty(t, spec.ExpectedText)
+	tempDir := t.TempDir()
+
+	stageBenchmarkSources(t, filepath.Join(bc.Path, "src"), tempDir)
+	root, err := filepath.Abs("../../../..")
+	require.NoError(t, err)
+	mod := stageBenchmarkModule(t, root, tempDir)
+	t.Setenv("GOWORK", "off")
+	t.Chdir(tempDir)
+	server := piko.New(piko.WithBaseDir(tempDir), piko.WithModuleName(mod))
+	generationErr := server.Generate(t.Context(), piko.GenerateModeAll)
+	server.Close()
+	require.NoError(t, generationErr)
+	source, err := renderBenchmark(mod)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(tempDir, "main_test.go"), source, 0644))
+	return tempDir
+}
+
+func runFixtureCommand(dir string, spec TemplaterBenchSpec, arguments []string, environment ...string) ([]byte, error) {
+	command := exec.CommandContext(context.Background(), "go", arguments...)
+	command.Dir = dir
+	base := []string{"GOWORK=off", "PIKO_BENCH_TARGET_PAGE=" + spec.TargetPage, "PIKO_BENCH_EXPECT_TEXT=" + spec.ExpectedText}
+	command.Env = testutil.ToolchainEnv(append(base, environment...)...)
+	return command.CombinedOutput()
 }
 
 type benchmarkCase struct {

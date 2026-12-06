@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"sync"
 	"testing"
 
@@ -252,8 +253,10 @@ func TestTransformOptionsOverride(t *testing.T) {
 		{name: "nil options uses config level", options: nil},
 		{name: "non-map options ignored", options: "not a map"},
 		{name: "map without level key ignored", options: map[string]any{"other": 1}},
-		{name: "map with non-int level ignored", options: map[string]any{"level": "high"}},
-		{name: "map with valid level overrides", options: map[string]any{"level": int(zstd.SpeedBestCompression)}},
+		{name: "int level overrides", options: map[string]any{"level": int(zstd.SpeedBestCompression)}},
+		{name: "int64 level overrides", options: map[string]any{"level": int64(zstd.SpeedBetterCompression)}},
+		{name: "whole float64 level overrides", options: map[string]any{"level": float64(zstd.SpeedFastest)}},
+		{name: "EncoderLevel overrides", options: map[string]any{"level": zstd.SpeedBestCompression}},
 	}
 
 	for _, tc := range testCases {
@@ -261,6 +264,21 @@ func TestTransformOptionsOverride(t *testing.T) {
 			result := roundTrip(t, transformer, input, tc.options)
 			assert.Equal(t, input, result)
 		})
+	}
+}
+
+func TestInvalidLevelsAreRejected(t *testing.T) {
+	for _, level := range []zstd.EncoderLevel{-1, 5, 11} {
+		_, err := stzstd.NewZstdTransformer(stzstd.Config{Level: level})
+		assert.ErrorIs(t, err, stzstd.ErrInvalidLevel, "level %d", level)
+	}
+
+	transformer, err := stzstd.NewZstdTransformer(stzstd.Config{})
+	require.NoError(t, err)
+	for _, level := range []any{0, 5, 11, int64(-3), zstd.EncoderLevel(9), 2.5, 7.0, math.NaN(), math.Inf(1), "high", true} {
+		_, err := transformer.Transform(context.Background(), bytes.NewReader([]byte("x")),
+			map[string]any{"level": level})
+		assert.ErrorIs(t, err, stzstd.ErrInvalidLevel, "level option %v", level)
 	}
 }
 

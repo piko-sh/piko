@@ -151,10 +151,10 @@ func TestLexComment_MultiLineTracking(t *testing.T) {
 			if targetTok.Type != tokenIdent {
 				t.Fatalf("expected to find an identifier token")
 			}
-			if targetTok.Location.Line != tc.wantLine {
+			if int(targetTok.Location.Line) != tc.wantLine {
 				t.Errorf("line: got %d, want %d", targetTok.Location.Line, tc.wantLine)
 			}
-			if targetTok.Location.Column != tc.wantCol {
+			if int(targetTok.Location.Column) != tc.wantCol {
 				t.Errorf("column: got %d, want %d", targetTok.Location.Column, tc.wantCol)
 			}
 		})

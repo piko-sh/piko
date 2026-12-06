@@ -55,19 +55,18 @@ func TestExecuteBuild_StaleFastPathFallsBackWithinTheBuild(t *testing.T) {
 	service.annotator = staleFastPathAnnotator{mockAnnotator: inner}
 	service.introspectionCache = introspectionCache
 
-	introspectionHash, _, err := service.calculateIntrospectionHash(t.Context(), &coordinator_dto.BuildRequest{})
+	introspectionHash, err := service.calculateIntrospectionHash(t.Context(), &coordinator_dto.BuildRequest{}, newTestSnapshot(service))
 	require.NoError(t, err)
 	require.NoError(t, introspectionCache.Set(t.Context(), introspectionHash, &IntrospectionCacheEntry{
 		VirtualModule:  &annotator_dto.VirtualModule{},
 		TypeResolver:   &annotator_domain.TypeResolver{},
 		ComponentGraph: &annotator_dto.ComponentGraph{},
-		ScriptHashes:   map[string]string{},
 		Timestamp:      time.Now(),
 		Version:        CurrentIntrospectionCacheVersion,
 	}))
 
 	result, err := service.executeBuild(t.Context(), "input-hash",
-		&coordinator_dto.BuildRequest{CausationID: "template-edit"}, staticContents(nil))
+		&coordinator_dto.BuildRequest{CausationID: "template-edit"}, staticContents(nil), newTestSnapshot(service))
 
 	require.NoError(t, err)
 	assert.Same(t, inner.ResultToReturn, result, "the slow path produced the result")

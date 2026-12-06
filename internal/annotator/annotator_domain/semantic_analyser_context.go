@@ -18,10 +18,6 @@
 
 package annotator_domain
 
-// Manages the semantic analysis context by tracking state, diagnostics, and symbol tables
-// during AST traversal. Provides helper methods for adding diagnostics, managing scopes,
-// and accessing analysis context throughout the semantic analysis phase.
-
 import (
 	"context"
 
@@ -40,6 +36,10 @@ type ContextManager struct {
 
 	// virtualModule stores component data used for context switching during analysis.
 	virtualModule *annotator_dto.VirtualModule
+
+	// scopes records the symbols of each context switched to, or nil outside editor
+	// requests.
+	scopes *scopeRecorder
 }
 
 // CreateForLoopContext creates a new child context for a p-for loop, defining the loop
@@ -57,17 +57,8 @@ func (cm *ContextManager) CreateForLoopContext(
 	node *ast_domain.TemplateNode,
 	parentCtx *AnalysisContext,
 ) (*AnalysisContext, error) {
-	if node.DirFor == nil {
-		return parentCtx, nil
-	}
-
-	forExpr, ok := node.DirFor.Expression.(*ast_domain.ForInExpression)
-	if !ok {
-		return parentCtx, nil
-	}
-
-	collectionAnn := getAnnotationFromExpression(forExpr)
-	if collectionAnn == nil || collectionAnn.ResolvedType == nil {
+	forExpr, collectionAnn := loopScopeOf(node)
+	if forExpr == nil {
 		return parentCtx, nil
 	}
 
@@ -75,7 +66,7 @@ func (cm *ContextManager) CreateForLoopContext(
 	sfcSourcePath := parentCtx.SFCSourcePath
 
 	cm.defineItemVariable(ctx, forExpr, parentCtx, loopCtx, collectionAnn, sfcSourcePath)
-	cm.defineIndexVariable(forExpr, parentCtx, loopCtx, collectionAnn, sfcSourcePath)
+	cm.defineIndexVariable(ctx, forExpr, parentCtx, loopCtx, collectionAnn, sfcSourcePath)
 
 	return loopCtx, nil
 }
@@ -94,6 +85,7 @@ func (cm *ContextManager) CreateForLoopContext(
 // Returns *AnalysisContext which is either a new context for the partial's scope or the
 // parent context if not a partial root.
 func (cm *ContextManager) DeterminePartialSelfContext(
+	ctx context.Context,
 	node *ast_domain.TemplateNode,
 	parentCtx *AnalysisContext,
 ) *AnalysisContext {
@@ -107,7 +99,7 @@ func (cm *ContextManager) DeterminePartialSelfContext(
 				vc.VirtualGoFilePath,
 				vc.Source.SourcePath,
 			)
-			populatePartialContext(partialCtx, cm.typeResolver, vc, pInfo)
+			populatePartialContext(ctx, partialCtx, cm.typeResolver, vc, pInfo)
 			return partialCtx
 		}
 	}
@@ -127,23 +119,25 @@ func (cm *ContextManager) DeterminePartialSelfContext(
 // Returns *ast_domain.PartialInvocationInfo which is the partial info for this node and
 // its children.
 func (cm *ContextManager) DetermineNodeContext(
+	ctx context.Context,
 	node *ast_domain.TemplateNode,
 	parentCtx *AnalysisContext,
 	currentPartialInfo *ast_domain.PartialInvocationInfo,
 	depth int,
 ) (*AnalysisContext, *ast_domain.PartialInvocationInfo) {
+	ctx, l := logger_domain.From(ctx, log)
 	ctxForThisNode := parentCtx
 	activePInfo := currentPartialInfo
 
 	if node.GoAnnotations != nil && node.GoAnnotations.PartialInfo != nil {
 		activePInfo = node.GoAnnotations.PartialInfo
 
-		parentCtx.Logger.Trace("CONTEXT: Node is a partial root",
+		l.Trace(ctx, "CONTEXT: Node is a partial root",
 			logger_domain.Int(logKeyDepth, depth),
 			logger_domain.String("invocationKey", activePInfo.InvocationKey))
 	}
 
-	if switchResult := cm.tryContextSwitch(node, parentCtx, activePInfo, depth); switchResult != nil {
+	if switchResult := cm.tryContextSwitch(ctx, node, parentCtx, activePInfo, depth); switchResult != nil {
 		ctxForThisNode = switchResult.newCtx
 		activePInfo = switchResult.activePInfo
 	}
@@ -166,66 +160,94 @@ func (cm *ContextManager) CreateForLoopVisitorContext(
 	parentCtx *AnalysisContext,
 	depth int,
 ) (*AnalysisContext, error) {
-	if node.DirFor == nil {
+	ctx, l := logger_domain.From(ctx, log)
+	if node.GetDirective(ast_domain.DirectiveFor) == nil {
 		return parentCtx, nil
 	}
 
-	parentCtx.Logger.Trace("[createForLoopVisitor] For expression",
+	l.Trace(ctx, "[createForLoopVisitor] For expression",
 		logger_domain.Int(logKeyDepth, depth),
-		logger_domain.String("expression", node.DirFor.RawExpression))
+		logger_domain.String("expression", node.GetDirective(ast_domain.DirectiveFor).RawExpression))
 
-	forExpr, ok := node.DirFor.Expression.(*ast_domain.ForInExpression)
+	forExpr, ok := node.GetDirective(ast_domain.DirectiveFor).Expression.(*ast_domain.ForInExpression)
 	if !ok {
 		return parentCtx, nil
 	}
 
 	collectionAnn := getAnnotationFromExpression(forExpr)
 	if collectionAnn == nil {
-		parentCtx.Logger.Trace("[createForLoopVisitor] WARN: Collection expression has no annotation. Cannot create new scope.",
+		l.Trace(ctx, "[createForLoopVisitor] WARN: Collection expression has no annotation. Cannot create new scope.",
 			logger_domain.Int(logKeyDepth, depth))
 		return parentCtx, nil
 	}
 
-	collectionTypeString := goastutil.ASTToTypeString(collectionAnn.ResolvedType.TypeExpression, collectionAnn.ResolvedType.PackageAlias)
-	parentCtx.Logger.Trace("[createForLoopVisitor] Resolved collection type",
-		logger_domain.Int(logKeyDepth, depth),
-		logger_domain.String("type", collectionTypeString))
+	tracing := l.Enabled(ctx, logger_domain.LevelTrace)
+	if tracing {
+		l.Trace(ctx, "[createForLoopVisitor] Resolved collection type",
+			logger_domain.Int(logKeyDepth, depth),
+			logger_domain.String("type", goastutil.ASTToTypeString(collectionAnn.ResolvedType.TypeExpression, collectionAnn.ResolvedType.PackageAlias)))
+	}
 
 	loopCtx := parentCtx.ForChildScope()
 
+	cm.defineLoopVariables(ctx, parentCtx, loopCtx, forExpr, collectionAnn.ResolvedType, depth, tracing)
+
+	if tracing {
+		l.Trace(ctx, "[createForLoopVisitor] New loop context symbols",
+			logger_domain.Int(logKeyDepth, depth),
+			logger_domain.Strings("symbols", loopCtx.Symbols.AllSymbolNames()))
+	}
+	return loopCtx, nil
+}
+
+// defineLoopVariables defines a for loop's item and index variables in the loop scope.
+//
+// Takes parentCtx (*AnalysisContext) which is the enclosing scope.
+// Takes loopCtx (*AnalysisContext) which receives the variables.
+// Takes forExpr (*ast_domain.ForInExpression) which names the variables.
+// Takes collectionType (*ast_domain.ResolvedTypeInfo) which is the iterated type.
+// Takes depth (int) which is the nesting depth for logging.
+// Takes tracing (bool) which is true when trace logging is enabled.
+func (cm *ContextManager) defineLoopVariables(
+	ctx context.Context,
+	parentCtx *AnalysisContext,
+	loopCtx *AnalysisContext,
+	forExpr *ast_domain.ForInExpression,
+	collectionType *ast_domain.ResolvedTypeInfo,
+	depth int,
+	tracing bool,
+) {
+	ctx, l := logger_domain.From(ctx, log)
 	if forExpr.ItemVariable != nil {
-		itemTypeInfo := cm.typeResolver.DetermineIterationItemType(ctx, parentCtx, forExpr.Collection, collectionAnn.ResolvedType)
+		itemTypeInfo := cm.typeResolver.DetermineIterationItemType(ctx, parentCtx, forExpr.Collection, collectionType)
 		loopCtx.Symbols.Define(Symbol{
 			Name:                forExpr.ItemVariable.Name,
 			CodeGenVarName:      forExpr.ItemVariable.Name,
 			TypeInfo:            itemTypeInfo,
 			SourceInvocationKey: "",
 		})
-		itemTypeString := goastutil.ASTToTypeString(itemTypeInfo.TypeExpression, itemTypeInfo.PackageAlias)
-		parentCtx.Logger.Trace("[createForLoopVisitor] Defining loop variable",
-			logger_domain.Int(logKeyDepth, depth),
-			logger_domain.String("name", forExpr.ItemVariable.Name),
-			logger_domain.String("type", itemTypeString))
+		if tracing {
+			l.Trace(ctx, "[createForLoopVisitor] Defining loop variable",
+				logger_domain.Int(logKeyDepth, depth),
+				logger_domain.String("name", forExpr.ItemVariable.Name),
+				logger_domain.String("type", goastutil.ASTToTypeString(itemTypeInfo.TypeExpression, itemTypeInfo.PackageAlias)))
+		}
 	}
 	if forExpr.IndexVariable != nil {
-		indexTypeInfo := cm.typeResolver.DetermineIterationIndexType(parentCtx, collectionAnn.ResolvedType)
+		indexTypeInfo := cm.typeResolver.DetermineIterationIndexType(ctx, parentCtx, collectionType)
 		loopCtx.Symbols.Define(Symbol{
 			Name:                forExpr.IndexVariable.Name,
 			CodeGenVarName:      forExpr.IndexVariable.Name,
 			TypeInfo:            indexTypeInfo,
 			SourceInvocationKey: "",
 		})
-		indexTypeString := goastutil.ASTToTypeString(indexTypeInfo.TypeExpression, indexTypeInfo.PackageAlias)
-		parentCtx.Logger.Trace("[createForLoopVisitor] Defining loop variable",
-			logger_domain.Int(logKeyDepth, depth),
-			logger_domain.String("name", forExpr.IndexVariable.Name),
-			logger_domain.String("type", indexTypeString))
+		if tracing {
+			l.Trace(ctx, "[createForLoopVisitor] Defining loop variable",
+				logger_domain.Int(logKeyDepth, depth),
+				logger_domain.String("name", forExpr.IndexVariable.Name),
+				logger_domain.String("type", goastutil.ASTToTypeString(indexTypeInfo.TypeExpression, indexTypeInfo.PackageAlias)))
+		}
 	}
-
-	parentCtx.Logger.Trace("[createForLoopVisitor] New loop context symbols",
-		logger_domain.Int(logKeyDepth, depth),
-		logger_domain.Strings("symbols", loopCtx.Symbols.AllSymbolNames()))
-	return loopCtx, nil
 }
 
 // contextSwitchResult holds the outcome of a context switch attempt.
@@ -249,34 +271,43 @@ type contextSwitchResult struct {
 // Returns *contextSwitchResult which holds the new context and partial info, or nil if no
 // switch is needed.
 func (cm *ContextManager) tryContextSwitch(
+	ctx context.Context,
 	node *ast_domain.TemplateNode,
 	parentCtx *AnalysisContext,
 	activePInfo *ast_domain.PartialInvocationInfo,
 	depth int,
 ) *contextSwitchResult {
-	if !cm.needsContextSwitch(node, parentCtx) {
+	ctx, l := logger_domain.From(ctx, log)
+	switchedVirtualComp := cm.switchTarget(node, parentCtx)
+	if switchedVirtualComp == nil {
 		return nil
 	}
 
-	nodeOriginHashedName := *node.GoAnnotations.OriginalPackageAlias
-	nodeOriginSFCPath := *node.GoAnnotations.OriginalSourcePath
+	cm.logContextSwitchDetected(ctx, parentCtx, switchedVirtualComp.HashedName, depth)
 
-	cm.logContextSwitchDetected(parentCtx, nodeOriginHashedName, depth)
+	newCtx := cm.createSwitchedContext(parentCtx, switchedVirtualComp, *node.GoAnnotations.OriginalSourcePath)
+	activePInfo = cm.populateSwitchedContext(ctx, newCtx, switchedVirtualComp, activePInfo, depth)
 
-	switchedVirtualComp, compOk := cm.virtualModule.ComponentsByHash[nodeOriginHashedName]
-	if !compOk {
-		return nil
-	}
-
-	newCtx := cm.createSwitchedContext(parentCtx, switchedVirtualComp, nodeOriginSFCPath)
-	activePInfo = cm.populateSwitchedContext(newCtx, switchedVirtualComp, activePInfo, parentCtx, depth)
-
-	parentCtx.Logger.Trace("Context switched",
+	l.Trace(ctx, "Context switched",
 		logger_domain.Int(logKeyDepth, depth),
 		logger_domain.String("packagePath", newCtx.CurrentGoFullPackagePath),
 		logger_domain.Strings("symbols", newCtx.Symbols.AllSymbolNames()))
 
 	return &contextSwitchResult{newCtx: newCtx, activePInfo: activePInfo}
+}
+
+// switchTarget returns the component a node's content switches the context to.
+//
+// Takes node (*ast_domain.TemplateNode) which is the node to check.
+// Takes parentCtx (*AnalysisContext) which provides the current context.
+//
+// Returns *annotator_dto.VirtualComponent which is the component of the node's origin, or
+// nil when the node stays in the current context.
+func (cm *ContextManager) switchTarget(node *ast_domain.TemplateNode, parentCtx *AnalysisContext) *annotator_dto.VirtualComponent {
+	if !cm.needsContextSwitch(node, parentCtx) {
+		return nil
+	}
+	return cm.virtualModule.ComponentsByHash[*node.GoAnnotations.OriginalPackageAlias]
 }
 
 // needsContextSwitch checks if a node requires a context switch based on its origin.
@@ -308,16 +339,20 @@ func (cm *ContextManager) needsContextSwitch(node *ast_domain.TemplateNode, pare
 // Takes parentCtx (*AnalysisContext) which holds the current analysis state.
 // Takes nodeOriginHashedName (string) which identifies where the node came from.
 // Takes depth (int) which shows how deep the current traversal is.
-func (cm *ContextManager) logContextSwitchDetected(parentCtx *AnalysisContext, nodeOriginHashedName string, depth int) {
+func (cm *ContextManager) logContextSwitchDetected(ctx context.Context, parentCtx *AnalysisContext, nodeOriginHashedName string, depth int) {
+	ctx, l := logger_domain.From(ctx, log)
+	if !l.Enabled(ctx, logger_domain.LevelTrace) {
+		return
+	}
 	currentVirtualComponent, ok := cm.virtualModule.ComponentsByGoPath[parentCtx.CurrentGoFullPackagePath]
 	if !ok {
 		return
 	}
-	parentCtx.Logger.Trace("CONTEXT SWITCH DETECTED",
+	l.Trace(ctx, "CONTEXT SWITCH DETECTED",
 		logger_domain.Int(logKeyDepth, depth),
 		logger_domain.String("current", currentVirtualComponent.HashedName),
 		logger_domain.String("origin", nodeOriginHashedName))
-	parentCtx.Logger.Trace("CONTEXT SWITCH",
+	l.Trace(ctx, "CONTEXT SWITCH",
 		logger_domain.String("from_pkg", parentCtx.CurrentGoFullPackagePath),
 		logger_domain.String("to_pkg", parentCtx.CurrentGoFullPackagePath),
 		logger_domain.String("reason", "slotted content from different origin"))
@@ -357,32 +392,34 @@ func (*ContextManager) createSwitchedContext(
 // being switched to.
 // Takes activePInfo (*ast_domain.PartialInvocationInfo) which is the current partial
 // invocation info, or nil if not in a partial.
-// Takes parentCtx (*AnalysisContext) which provides the parent context for logging.
 // Takes depth (int) which is the current depth for logging.
 //
 // Returns *ast_domain.PartialInvocationInfo which is the active partial info when
 // switching to the same component, or nil when switching to a different component.
 func (cm *ContextManager) populateSwitchedContext(
+	ctx context.Context,
 	newCtx *AnalysisContext,
 	switchedVirtualComp *annotator_dto.VirtualComponent,
 	activePInfo *ast_domain.PartialInvocationInfo,
-	parentCtx *AnalysisContext,
 	depth int,
 ) *ast_domain.PartialInvocationInfo {
-	isSwitchingToActivePartial := activePInfo != nil && switchedVirtualComp.HashedName == activePInfo.PartialPackageName
+	ctx, l := logger_domain.From(ctx, log)
+	frame, entersActivePartial := switchedFrame(switchedVirtualComp, activePInfo)
 
-	if isSwitchingToActivePartial {
-		parentCtx.Logger.Trace("Decision: Populate new context as PARTIAL",
+	if entersActivePartial {
+		l.Trace(ctx, "Decision: Populate new context as PARTIAL",
 			logger_domain.Int(logKeyDepth, depth),
 			logger_domain.String("partialPackage", activePInfo.PartialPackageName))
-		populatePartialContext(newCtx, cm.typeResolver, switchedVirtualComp, activePInfo)
+		populatePartialContext(ctx, newCtx, cm.typeResolver, switchedVirtualComp, activePInfo)
+		cm.scopes.recordFrame(frame, newCtx)
 		return activePInfo
 	}
 
-	parentCtx.Logger.Trace("Decision: Populate new context as ROOT", logger_domain.Int(logKeyDepth, depth))
-	PopulateRootContext(newCtx, cm.typeResolver, switchedVirtualComp)
+	l.Trace(ctx, "Decision: Populate new context as ROOT", logger_domain.Int(logKeyDepth, depth))
+	PopulateRootContext(ctx, newCtx, cm.typeResolver, switchedVirtualComp)
+	cm.scopes.recordFrame(frame, newCtx)
 
-	parentCtx.Logger.Trace("State Change: Active PartialInfo reset to nil for this branch", logger_domain.Int(logKeyDepth, depth))
+	l.Trace(ctx, "State Change: Active PartialInfo reset to nil for this branch", logger_domain.Int(logKeyDepth, depth))
 	return nil
 }
 
@@ -433,6 +470,7 @@ func (cm *ContextManager) defineItemVariable(
 // type of the collection being iterated.
 // Takes sfcSourcePath (string) which is the source file path for location tracking.
 func (cm *ContextManager) defineIndexVariable(
+	ctx context.Context,
 	forExpr *ast_domain.ForInExpression,
 	parentCtx *AnalysisContext,
 	loopCtx *AnalysisContext,
@@ -443,7 +481,7 @@ func (cm *ContextManager) defineIndexVariable(
 		return
 	}
 
-	indexTypeInfo := cm.typeResolver.DetermineIterationIndexType(parentCtx, collectionAnn.ResolvedType)
+	indexTypeInfo := cm.typeResolver.DetermineIterationIndexType(ctx, parentCtx, collectionAnn.ResolvedType)
 	loopCtx.Symbols.Define(Symbol{
 		Name:                forExpr.IndexVariable.Name,
 		CodeGenVarName:      forExpr.IndexVariable.Name,
@@ -452,6 +490,7 @@ func (cm *ContextManager) defineIndexVariable(
 	})
 
 	forExpr.IndexVariable.GoAnnotations = cm.createLoopVariableAnnotation(forExpr.IndexVariable, indexTypeInfo, sfcSourcePath)
+	forExpr.IndexVariable.GoAnnotations.Stringability = loopIndexStringability(indexTypeInfo)
 }
 
 // createLoopVariableAnnotation creates an annotation for a loop variable.
@@ -491,5 +530,49 @@ func newContextManager(tr *TypeResolver, vm *annotator_dto.VirtualModule) *Conte
 	return &ContextManager{
 		typeResolver:  tr,
 		virtualModule: vm,
+		scopes:        nil,
 	}
+}
+
+// switchedFrame selects the active invocation for partial content or the component's root
+// context for slotted content.
+//
+// Takes switchedVirtualComp (*annotator_dto.VirtualComponent) which is the component
+// switched to.
+// Takes activePInfo (*ast_domain.PartialInvocationInfo) which is the active partial
+// invocation, or nil.
+//
+// Returns annotator_dto.EditorScopeFrameKey which identifies the entered context.
+// Returns bool which is true when the switch enters the active partial invocation.
+func switchedFrame(
+	switchedVirtualComp *annotator_dto.VirtualComponent,
+	activePInfo *ast_domain.PartialInvocationInfo,
+) (annotator_dto.EditorScopeFrameKey, bool) {
+	if activePInfo != nil && switchedVirtualComp.HashedName == activePInfo.PartialPackageName {
+		return annotator_dto.EditorScopeFrameKey{Component: switchedVirtualComp.HashedName, InvocationKey: activePInfo.InvocationKey}, true
+	}
+	return annotator_dto.EditorScopeFrameKey{Component: switchedVirtualComp.HashedName, InvocationKey: ""}, false
+}
+
+// loopScopeOf returns the p-for loop when its for-in collection has a resolved type.
+//
+// Takes node (*ast_domain.TemplateNode) which is the node to check.
+//
+// Returns *ast_domain.ForInExpression which is the loop, or nil when the node opens no
+// loop scope.
+// Returns *ast_domain.GoGeneratorAnnotation which is the collection's annotation.
+func loopScopeOf(node *ast_domain.TemplateNode) (*ast_domain.ForInExpression, *ast_domain.GoGeneratorAnnotation) {
+	directive := node.GetDirective(ast_domain.DirectiveFor)
+	if directive == nil {
+		return nil, nil
+	}
+	forExpr, ok := directive.Expression.(*ast_domain.ForInExpression)
+	if !ok {
+		return nil, nil
+	}
+	collectionAnn := getAnnotationFromExpression(forExpr)
+	if collectionAnn == nil || collectionAnn.ResolvedType == nil {
+		return nil, nil
+	}
+	return forExpr, collectionAnn
 }

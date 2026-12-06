@@ -19,12 +19,14 @@
 package monitoring_domain
 
 import (
+	"context"
 	"maps"
 	"slices"
 	"strings"
 	"sync"
 	"time"
 
+	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/wdk/clock"
 )
 
@@ -236,7 +238,7 @@ func NewTelemetryStore(opts ...StoreOption) *TelemetryStore {
 //
 // Note: the per-call DataPoints slice rebuild allocates fresh storage on every recording;
 // profiling-driven hot paths may benefit from in-place compaction or a ring buffer.
-func (s *TelemetryStore) RecordMetric(name, description, unit, metricType string, value float64, attributes map[string]string) {
+func (s *TelemetryStore) RecordMetric(ctx context.Context, name, description, unit, metricType string, value float64, attributes map[string]string) {
 	s.metricsMutex.Lock()
 	defer s.metricsMutex.Unlock()
 
@@ -249,7 +251,8 @@ func (s *TelemetryStore) RecordMetric(name, description, unit, metricType string
 	if !exists {
 		if s.config.MaxMetrics > 0 && len(s.metrics) >= s.config.MaxMetrics {
 			s.metricCapWarnOnce.Do(func() {
-				log.Warn("Telemetry metric cap reached, dropping new entries",
+				_, l := logger_domain.From(ctx, log)
+				l.Warn(ctx, "Telemetry metric cap reached, dropping new entries",
 					Int("max_metrics", s.config.MaxMetrics),
 					String("dropped_metric", name),
 				)

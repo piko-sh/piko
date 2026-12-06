@@ -13,6 +13,8 @@
           "defined_in_file_path": "11_interfaces/src/main.go",
           "type_string": "main.Logger",
           "underlying_type_string": "interface{Log(message string) error}",
+          "canonical_type_string": "testcase_11_interfaces.Logger",
+          "canonical_underlying_type_string": "interface{Log(message string) error}",
           "fields": null,
           "methods": [
             {
@@ -30,6 +32,12 @@
                   "message"
                 ],
                 "results": [
+                  "error"
+                ],
+                "canonical_params": [
+                  "string"
+                ],
+                "canonical_results": [
                   "error"
                 ]
               },
@@ -50,6 +58,8 @@
           "defined_in_file_path": "11_interfaces/src/main.go",
           "type_string": "main.Service",
           "underlying_type_string": "interface{main.Logger; io.Closer}",
+          "canonical_type_string": "testcase_11_interfaces.Service",
+          "canonical_underlying_type_string": "interface{testcase_11_interfaces.Logger; io.Closer}",
           "fields": null,
           "methods": [
             {
@@ -63,10 +73,13 @@
                 "params": null,
                 "results": [
                   "error"
+                ],
+                "canonical_results": [
+                  "error"
                 ]
               },
               "definition_line": 108,
-              "definition_column": 1,
+              "definition_column": 2,
               "is_pointer_receiver": false
             },
             {
@@ -84,6 +97,12 @@
                   "message"
                 ],
                 "results": [
+                  "error"
+                ],
+                "canonical_params": [
+                  "string"
+                ],
+                "canonical_results": [
                   "error"
                 ]
               },

@@ -11,6 +11,8 @@
           "defined_in_file_path": "24_type_def_on_slice/src/main.go",
           "type_string": "main.IntSlice",
           "underlying_type_string": "[]int",
+          "canonical_type_string": "testcase_24_type_def_on_slice.IntSlice",
+          "canonical_underlying_type_string": "[]int",
           "fields": null,
           "methods": [
             {
@@ -23,6 +25,9 @@
               "signature": {
                 "params": null,
                 "results": [
+                  "int"
+                ],
+                "canonical_results": [
                   "int"
                 ]
               },

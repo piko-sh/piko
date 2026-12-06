@@ -18,38 +18,23 @@
 
 package annotator_domain
 
-// Defines port interfaces for hexagonal architecture, establishing contracts between the
-// domain and external adapters. Includes interfaces for file system access, component
-// caching, and the main annotator service for dependency inversion.
-
 import (
 	"context"
 	goast "go/ast"
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
+	"piko.sh/piko/internal/component/component_dto"
 	"piko.sh/piko/internal/cssinliner"
 	"piko.sh/piko/internal/inspector/inspector_dto"
 )
 
 // AnnotatorPort defines the interface for annotating Piko templates and projects.
 type AnnotatorPort interface {
-	// Annotate processes a source file and applies documentation annotations. Actions are
-	// auto-discovered from the actions/ directory.
-	//
-	// Takes mainSourcePath (string) which is the path to the source file.
-	// Takes isPage (bool) which indicates whether the source is a page.
-	//
-	// Returns *AnnotationResult which contains the annotated output.
-	// Returns *CompilationLogStore which holds any compilation logs.
-	// Returns error when annotation fails.
-	Annotate(ctx context.Context, mainSourcePath string, isPage bool) (*annotator_dto.AnnotationResult, *CompilationLogStore, error)
-
 	// AnnotateProject processes entry points and generates annotations for a project.
 	// Actions are auto-discovered from the actions/ directory.
 	//
 	// Takes entryPoints ([]annotator_dto.EntryPoint) which specifies the starting points for
 	// annotation.
-	// Takes scriptHashes (map[string]string) which maps script identifiers to their hashes.
 	// Takes opts (...AnnotationOption) which configures annotation behaviour.
 	//
 	// Returns *annotator_dto.ProjectAnnotationResult which contains the generated
@@ -59,7 +44,6 @@ type AnnotatorPort interface {
 	AnnotateProject(
 		ctx context.Context,
 		entryPoints []annotator_dto.EntryPoint,
-		scriptHashes map[string]string,
 		opts ...AnnotationOption,
 	) (*annotator_dto.ProjectAnnotationResult, *CompilationLogStore, error)
 
@@ -101,16 +85,14 @@ type AnnotatorPort interface {
 	//
 	// Takes entryPoints ([]annotator_dto.EntryPoint) which specifies the code locations to
 	// analyse.
-	// Takes scriptHashes (map[string]string) which maps script names to their content
-	// hashes.
 	// Takes opts (...AnnotationOption) which configures the annotation behaviour.
 	//
-	// Returns *Phase1Result which contains both introspection and annotation data.
+	// Returns *Phase1Result which contains both introspection and annotation data. Each call
+	// returns a result the caller owns and may complete, never one shared with another call.
 	// Returns error when the pipeline fails.
 	RunPhase1IntrospectionAndAnnotate(
 		ctx context.Context,
 		entryPoints []annotator_dto.EntryPoint,
-		scriptHashes map[string]string,
 		opts ...AnnotationOption,
 	) (*Phase1Result, error)
 }
@@ -148,6 +130,12 @@ type ComponentRegistryPort interface {
 	//
 	// Returns bool which is true if the tag name is registered, false otherwise.
 	IsRegistered(tagName string) bool
+
+	// All returns every registered component. The annotation configuration key lists their
+	// tags.
+	//
+	// Returns []component_dto.ComponentDefinition which lists the components.
+	All() []component_dto.ComponentDefinition
 }
 
 // ComponentCachePort defines the contract for a cache that stores the results of parsing
@@ -170,6 +158,14 @@ type ComponentCachePort interface {
 
 	// Clear removes all entries from the cache.
 	Clear(ctx context.Context)
+
+	// Sweep replaces each cached component with the callback result, removing the entry if
+	// the callback returns nil.
+	//
+	// Takes sweep (func(key string, component *annotator_dto.ParsedComponent)
+	// *annotator_dto.ParsedComponent) which receives each entry's key and component. It must
+	// not call the cache.
+	Sweep(ctx context.Context, sweep func(key string, component *annotator_dto.ParsedComponent) *annotator_dto.ParsedComponent)
 }
 
 // TypeInspectorPort provides type query capabilities for semantic analysis. It abstracts
@@ -183,7 +179,7 @@ type TypeInspectorPort interface {
 	// Takes currentFilePath (string) which is the file path for context.
 	//
 	// Returns goast.Expr which is the underlying type expression.
-	ResolveToUnderlyingAST(typeExpr goast.Expr, currentFilePath string) goast.Expr
+	ResolveToUnderlyingAST(ctx context.Context, typeExpr goast.Expr, currentFilePath string) goast.Expr
 
 	// ResolveToUnderlyingASTWithContext resolves a type expression and returns both the
 	// underlying AST and the file path where the type is defined.
@@ -215,6 +211,58 @@ type TypeInspectorPort interface {
 	// Returns *inspector_dto.Type which is the resolved type DTO.
 	// Returns string which is the package name.
 	ResolveExprToNamedTypeWithMemoization(ctx context.Context, typeExpr goast.Expr, importerPackagePath, importerFilePath string) (*inspector_dto.Type, string)
+
+	// ResolveCanonicalNamedType resolves a type expression to its named type DTO from the
+	// canonical type string recorded with it, without consulting any import alias.
+	//
+	// Takes expression (goast.Expr) which is the alias-qualified type expression.
+	// Takes canonical (string) which is the canonical type string recorded with it.
+	//
+	// Returns *inspector_dto.Type which is the named type, or nil for a predeclared type.
+	// Returns string which is the package qualifier written in the expression.
+	// Returns bool which is false when the canonical string cannot vouch for the expression,
+	// so the caller resolves it from its source file instead.
+	ResolveCanonicalNamedType(expression goast.Expr, canonical string) (*inspector_dto.Type, string, bool)
+
+	// LookupCanonical returns the named type a canonical type string names.
+	//
+	// Takes canonical (string) which is a canonical type string from the type data.
+	//
+	// Returns *inspector_dto.Type which is the declared type, or nil when the string names
+	// no known named type.
+	LookupCanonical(canonical string) *inspector_dto.Type
+
+	// CanonicalTypeStringOf builds the canonical type string of a type expression written in
+	// user source, resolving each import alias once from the file's imports.
+	//
+	// Takes expression (goast.Expr) which is the type expression as written.
+	// Takes importerPackagePath (string) which is the package it is written in.
+	// Takes importerFilePath (string) which is the file it is written in.
+	//
+	// Returns string which is the canonical type string, or empty when it cannot be built.
+	CanonicalTypeStringOf(expression goast.Expr, importerPackagePath, importerFilePath string) string
+
+	// ResolveCanonicalUnderlyingAST returns a type expression unchanged when its canonical
+	// identity shows that alias resolution has nothing to do.
+	//
+	// Takes expression (goast.Expr) which is the alias-qualified type expression.
+	// Takes canonical (string) which is the canonical type string recorded with it.
+	//
+	// Returns goast.Expr which is the expression.
+	// Returns bool which is false when the canonical string cannot vouch for it.
+	ResolveCanonicalUnderlyingAST(expression goast.Expr, canonical string) (goast.Expr, bool)
+
+	// ResolveCanonicalUnderlyingASTWithContext is ResolveCanonicalUnderlyingAST that also
+	// returns the file context the expression should be read in.
+	//
+	// Takes expression (goast.Expr) which is the alias-qualified type expression.
+	// Takes canonical (string) which is the canonical type string recorded with it.
+	// Takes importerFilePath (string) which is the file the expression was resolved from.
+	//
+	// Returns goast.Expr which is the expression.
+	// Returns string which is the file context.
+	// Returns bool which is false when the canonical string cannot vouch for it.
+	ResolveCanonicalUnderlyingASTWithContext(expression goast.Expr, canonical, importerFilePath string) (goast.Expr, string, bool)
 
 	// GetImportsForFile returns the import map for a specific file.
 	//
@@ -279,6 +327,18 @@ type TypeInspectorPort interface {
 	// Returns *inspector_dto.FieldInfo which is the field information, or nil if not found.
 	FindFieldInfo(ctx context.Context, typeExpr goast.Expr, fieldName, packagePath, filePath string) *inspector_dto.FieldInfo
 
+	// FindFieldInfoCanonical finds a field on a type, reading the type's declaring package
+	// from its canonical identity when that identity vouches for the expression.
+	//
+	// Takes typeExpr (goast.Expr) which is the struct type expression.
+	// Takes canonical (string) which is the canonical type string of typeExpr, or empty.
+	// Takes fieldName (string) which is the field name.
+	// Takes packagePath (string) which is the importer's package path.
+	// Takes filePath (string) which is the importer's file path.
+	//
+	// Returns *inspector_dto.FieldInfo which is the field information, or nil if not found.
+	FindFieldInfoCanonical(ctx context.Context, typeExpr goast.Expr, canonical, fieldName, packagePath, filePath string) *inspector_dto.FieldInfo
+
 	// FindMethodSignature finds the signature of a method on a type.
 	//
 	// Takes typeExpr (goast.Expr) which is the receiver type expression.
@@ -288,7 +348,7 @@ type TypeInspectorPort interface {
 	//
 	// Returns *inspector_dto.FunctionSignature which is the method signature, or nil if not
 	// found.
-	FindMethodSignature(typeExpr goast.Expr, methodName, packagePath, filePath string) *inspector_dto.FunctionSignature
+	FindMethodSignature(ctx context.Context, typeExpr goast.Expr, methodName, packagePath, filePath string) *inspector_dto.FunctionSignature
 
 	// FindMethodInfo finds detailed information about a method on a type.
 	//
@@ -298,7 +358,31 @@ type TypeInspectorPort interface {
 	// Takes filePath (string) which is the file path.
 	//
 	// Returns *inspector_dto.Method which is the method information, or nil if not found.
-	FindMethodInfo(typeExpr goast.Expr, methodName, packagePath, filePath string) *inspector_dto.Method
+	FindMethodInfo(ctx context.Context, typeExpr goast.Expr, methodName, packagePath, filePath string) *inspector_dto.Method
+
+	// FindMethodInfoCanonical finds a method's definition on a type, reading the type's
+	// declaring package from the canonical string recorded with it.
+	//
+	// Takes typeExpr (goast.Expr) which is the receiver type expression.
+	// Takes canonical (string) which is the canonical type string of typeExpr, or empty.
+	// Takes methodName (string) which is the method name.
+	// Takes packagePath (string) which is the importer's package path.
+	// Takes filePath (string) which is the importer's file path.
+	//
+	// Returns *inspector_dto.Method which is the method, or nil if not found.
+	FindMethodInfoCanonical(ctx context.Context, typeExpr goast.Expr, canonical, methodName, packagePath, filePath string) *inspector_dto.Method
+
+	// FindMethodSignatureCanonical finds a method's signature on a type, reading the type's
+	// declaring package from the canonical string recorded with it.
+	//
+	// Takes typeExpr (goast.Expr) which is the receiver type expression.
+	// Takes canonical (string) which is the canonical type string of typeExpr, or empty.
+	// Takes methodName (string) which is the method name.
+	// Takes packagePath (string) which is the importer's package path.
+	// Takes filePath (string) which is the importer's file path.
+	//
+	// Returns *inspector_dto.FunctionSignature which is the signature, or nil if not found.
+	FindMethodSignatureCanonical(ctx context.Context, typeExpr goast.Expr, canonical, methodName, packagePath, filePath string) *inspector_dto.FunctionSignature
 
 	// GetAllPackages returns all packages known to the inspector.
 	//
@@ -313,7 +397,7 @@ type TypeInspectorPort interface {
 	// Takes filePath (string) which is the file path.
 	//
 	// Returns []string which contains the names of all fields and methods.
-	GetAllFieldsAndMethods(typeExpr goast.Expr, packagePath, filePath string) []string
+	GetAllFieldsAndMethods(ctx context.Context, typeExpr goast.Expr, packagePath, filePath string) []string
 
 	// FindPackagePathForTypeDTO finds the canonical package path for a type DTO.
 	//
@@ -332,40 +416,20 @@ type TypeInspectorPort interface {
 	Debug(importerPackagePath, importerFilePath string) []string
 }
 
-// TypeInspectorBuilderPort defines the contract for building type inspection data. This
-// is used by AnnotatorService to configure and build the type inspector, then retrieve a
-// querier for type lookups.
+// TypeInspectorBuilderPort prepares the Go type facts one annotation resolves types
+// against.
 //
-// The separation of Builder and Inspector ports allows the service to be tested without
-// requiring the full type inspection infrastructure.
+// Each process binds the port to its origin's named type operation (build, development,
+// editor or lite) when it is composed, so the request carries no origin flag.
 type TypeInspectorBuilderPort interface {
-	// SetConfig configures the type inspector with base directory and module info.
+	// PrepareTypes builds or reuses the type facts for a request.
 	//
-	// Takes config (inspector_dto.Config) which contains the configuration settings.
-	SetConfig(config inspector_dto.Config)
-
-	// Build processes Go source files to build type information.
+	// Takes request (inspector_dto.TypeBuildRequest) which carries the loader configuration,
+	// the type universe key and the overlay.
 	//
-	// Takes sourceOverlay (map[string][]byte) which contains in-memory source contents.
-	// Takes scriptHashes (map[string]string) which maps script paths to their hashes.
-	//
+	// Returns TypeInspectorPort which queries the request's own type facts.
+	// Returns annotator_dto.TypeFacts which is the handle results carry, or nil when the
+	// implementation has none.
 	// Returns error when the build fails.
-	Build(ctx context.Context, sourceOverlay map[string][]byte, scriptHashes map[string]string) error
-
-	// GetQuerier returns the type querier after Build completes successfully.
-	//
-	// Returns TypeInspectorPort which provides type query capabilities.
-	// Returns bool which is false if Build has not been called or failed.
-	GetQuerier() (TypeInspectorPort, bool)
-
-	// BuildAndGetQuerier builds type information and returns the querier for that build in
-	// one step, so a concurrent build cannot replace the querier in between.
-	//
-	// Takes sourceOverlay (map[string][]byte) which contains in-memory source contents.
-	// Takes scriptHashes (map[string]string) which maps script paths to their hashes.
-	//
-	// Returns TypeInspectorPort which provides type query capabilities for this build.
-	// Returns error when the build fails, or inspector_domain.ErrQuerierUnavailable when no
-	// querier is available after a successful build.
-	BuildAndGetQuerier(ctx context.Context, sourceOverlay map[string][]byte, scriptHashes map[string]string) (TypeInspectorPort, error)
+	PrepareTypes(ctx context.Context, request inspector_dto.TypeBuildRequest) (TypeInspectorPort, annotator_dto.TypeFacts, error)
 }

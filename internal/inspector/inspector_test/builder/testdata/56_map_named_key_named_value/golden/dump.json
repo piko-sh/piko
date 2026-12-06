@@ -14,6 +14,8 @@
           "defined_in_file_path": "56_map_named_key_named_value/src/main.go",
           "type_string": "main.Response",
           "underlying_type_string": "struct{Lookup map[keys.Key]values.Value}",
+          "canonical_type_string": "testcase_56_map_named_key_named_value.Response",
+          "canonical_underlying_type_string": "struct{Lookup map[testcase_56_map_named_key_named_value/keys.Key]testcase_56_map_named_key_named_value/values.Value}",
           "fields": [
             {
               "definition_file_path": "56_map_named_key_named_value/src/main.go",
@@ -23,11 +25,13 @@
               "declaring_type_name": "Response",
               "name": "Lookup",
               "type_string": "map[keys.Key]values.Value",
+              "canonical_type_string": "map[testcase_56_map_named_key_named_value/keys.Key]testcase_56_map_named_key_named_value/values.Value",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "key",
                   "type_string": "keys.Key",
+                  "canonical_type_string": "testcase_56_map_named_key_named_value/keys.Key",
                   "role": "key",
                   "underlying_type_string": "struct{ID string}",
                   "pkg_path": "testcase_56_map_named_key_named_value/keys",
@@ -38,6 +42,7 @@
                 {
                   "type": "value",
                   "type_string": "values.Value",
+                  "canonical_type_string": "testcase_56_map_named_key_named_value/values.Value",
                   "role": "value",
                   "underlying_type_string": "struct{Data string}",
                   "pkg_path": "testcase_56_map_named_key_named_value/values",
@@ -77,6 +82,8 @@
           "defined_in_file_path": "56_map_named_key_named_value/src/keys/key.go",
           "type_string": "keys.Key",
           "underlying_type_string": "struct{ID string}",
+          "canonical_type_string": "testcase_56_map_named_key_named_value/keys.Key",
+          "canonical_underlying_type_string": "struct{ID string}",
           "fields": [
             {
               "definition_file_path": "56_map_named_key_named_value/src/keys/key.go",
@@ -86,6 +93,7 @@
               "declaring_type_name": "Key",
               "name": "ID",
               "type_string": "string",
+              "canonical_type_string": "string",
               "raw_tag": "",
               "definition_line": 21,
               "definition_column": 18,
@@ -118,6 +126,8 @@
           "defined_in_file_path": "56_map_named_key_named_value/src/values/value.go",
           "type_string": "values.Value",
           "underlying_type_string": "struct{Data string}",
+          "canonical_type_string": "testcase_56_map_named_key_named_value/values.Value",
+          "canonical_underlying_type_string": "struct{Data string}",
           "fields": [
             {
               "definition_file_path": "56_map_named_key_named_value/src/values/value.go",
@@ -127,6 +137,7 @@
               "declaring_type_name": "Value",
               "name": "Data",
               "type_string": "string",
+              "canonical_type_string": "string",
               "raw_tag": "",
               "definition_line": 21,
               "definition_column": 20,

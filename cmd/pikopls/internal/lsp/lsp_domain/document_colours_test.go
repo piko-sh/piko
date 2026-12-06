@@ -1476,15 +1476,7 @@ func TestGetDocumentColors_GuardClauses(t *testing.T) {
 		{
 			name: "nil EntryPointStyleBlocks",
 			document: &document{
-				AnnotationResult: &annotator_dto.AnnotationResult{},
-			},
-		},
-		{
-			name: "wrong type for EntryPointStyleBlocks",
-			document: &document{
-				AnnotationResult: &annotator_dto.AnnotationResult{
-					EntryPointStyleBlocks: "not a slice",
-				},
+				component: testComponent(&annotator_dto.AnnotationResult{}, nil),
 			},
 		},
 	}
@@ -1504,7 +1496,7 @@ func TestGetDocumentColors_GuardClauses(t *testing.T) {
 
 func TestGetDocumentColors_WithStyleBlocks(t *testing.T) {
 	document := &document{
-		AnnotationResult: &annotator_dto.AnnotationResult{
+		component: testComponent(&annotator_dto.AnnotationResult{
 			EntryPointStyleBlocks: []sfcparser.Style{
 				{
 					Content: "body { color: #ff0000; }",
@@ -1514,7 +1506,7 @@ func TestGetDocumentColors_WithStyleBlocks(t *testing.T) {
 					},
 				},
 			},
-		},
+		}, nil),
 	}
 
 	colors, err := document.GetDocumentColors()
@@ -1539,7 +1531,7 @@ func TestGetDocumentColors_WithStyleBlocks(t *testing.T) {
 
 func TestGetDocumentColors_EmptyStyleBlockContent(t *testing.T) {
 	document := &document{
-		AnnotationResult: &annotator_dto.AnnotationResult{
+		component: testComponent(&annotator_dto.AnnotationResult{
 			EntryPointStyleBlocks: []sfcparser.Style{
 				{
 					Content: "",
@@ -1549,7 +1541,7 @@ func TestGetDocumentColors_EmptyStyleBlockContent(t *testing.T) {
 					},
 				},
 			},
-		},
+		}, nil),
 	}
 
 	colors, err := document.GetDocumentColors()
@@ -1564,7 +1556,7 @@ func TestGetDocumentColors_EmptyStyleBlockContent(t *testing.T) {
 
 func TestGetDocumentColors_MultipleStyleBlocks(t *testing.T) {
 	document := &document{
-		AnnotationResult: &annotator_dto.AnnotationResult{
+		component: testComponent(&annotator_dto.AnnotationResult{
 			EntryPointStyleBlocks: []sfcparser.Style{
 				{
 					Content: "body { color: #ff0000; }",
@@ -1581,7 +1573,7 @@ func TestGetDocumentColors_MultipleStyleBlocks(t *testing.T) {
 					},
 				},
 			},
-		},
+		}, nil),
 	}
 
 	colors, err := document.GetDocumentColors()
@@ -1596,7 +1588,7 @@ func TestGetDocumentColors_MultipleStyleBlocks(t *testing.T) {
 
 func TestGetDocumentColors_MixedColorTypes(t *testing.T) {
 	document := &document{
-		AnnotationResult: &annotator_dto.AnnotationResult{
+		component: testComponent(&annotator_dto.AnnotationResult{
 			EntryPointStyleBlocks: []sfcparser.Style{
 				{
 					Content: "a { color: #00ff00; background: rgb(255, 0, 0); border: hsl(240, 100%, 50%); }",
@@ -1606,7 +1598,7 @@ func TestGetDocumentColors_MixedColorTypes(t *testing.T) {
 					},
 				},
 			},
-		},
+		}, nil),
 	}
 
 	colors, err := document.GetDocumentColors()

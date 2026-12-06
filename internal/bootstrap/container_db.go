@@ -49,8 +49,8 @@ const (
 // Returns error when the provider fails to connect.
 func (c *Container) getOtterProvider() (*persistence.Provider, error) {
 	c.dbProviderOnce.Do(func() {
-		_, l := logger_domain.From(c.GetAppContext(), log)
-		l.Internal("Initialising otter persistence with WAL")
+		ctx, l := logger_domain.From(c.GetAppContext(), log)
+		l.Internal(ctx, "Initialising otter persistence with WAL")
 
 		walDir := filepath.Join(
 			deref(c.serverConfig.Paths.BaseDir, "."),
@@ -70,8 +70,6 @@ func (c *Container) getOtterProvider() (*persistence.Provider, error) {
 			Clock: nil,
 		})
 
-		ctx := c.GetAppContext()
-
 		if err := provider.Connect(ctx); err != nil {
 			_ = provider.Close(ctx)
 			c.dbProviderErr = err
@@ -84,7 +82,7 @@ func (c *Container) getOtterProvider() (*persistence.Provider, error) {
 			return provider.Close(ctx)
 		})
 
-		l.Internal("Otter persistence initialised successfully")
+		l.Internal(ctx, "Otter persistence initialised successfully")
 	})
 
 	if c.dbProviderErr != nil {

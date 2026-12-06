@@ -820,8 +820,8 @@ func processExpressionsInNode(node *ast_domain.TemplateNode, rangeMap map[ast_do
 // Takes rangeMap (map[ast_domain.Expression]protocol.Range) which maps expressions to
 // their source ranges.
 func processNodeDynamicAttrs(node *ast_domain.TemplateNode, rangeMap map[ast_domain.Expression]protocol.Range) {
-	for i := range node.DynamicAttributes {
-		attr := &node.DynamicAttributes[i]
+	for i := range node.DynamicAttributes() {
+		attr := &node.DynamicAttributes()[i]
 		addExpressionTreeToRangeMap(attr.Expression, attr.Location, rangeMap)
 	}
 }
@@ -834,20 +834,21 @@ func processNodeDynamicAttrs(node *ast_domain.TemplateNode, rangeMap map[ast_dom
 // its position in the source file.
 func processNodeDirectives(node *ast_domain.TemplateNode, rangeMap map[ast_domain.Expression]protocol.Range) {
 	for _, directive := range [...]*ast_domain.Directive{
-		node.DirIf, node.DirElseIf, node.DirFor, node.DirShow, node.DirModel,
-		node.DirText, node.DirHTML, node.DirClass, node.DirStyle,
-		node.DirKey, node.DirContext, node.DirScaffold,
+		node.GetDirective(ast_domain.DirectiveIf), node.GetDirective(ast_domain.DirectiveElseIf), node.GetDirective(ast_domain.DirectiveFor),
+		node.GetDirective(ast_domain.DirectiveShow), node.GetDirective(ast_domain.DirectiveModel),
+		node.GetDirective(ast_domain.DirectiveText), node.GetDirective(ast_domain.DirectiveHTML), node.GetDirective(ast_domain.DirectiveClass), node.GetDirective(ast_domain.DirectiveStyle),
+		node.GetDirective(ast_domain.DirectiveKey), node.GetDirective(ast_domain.DirectiveContext), node.GetDirective(ast_domain.DirectiveScaffold),
 	} {
 		if directive != nil && !directive.AttributeRange.Start.IsSynthetic() {
 			addExpressionTreeToRangeMap(directive.Expression, directive.Location, rangeMap)
 		}
 	}
-	for _, directive := range node.Binds {
+	for _, directive := range node.Binds() {
 		if directive != nil && !directive.AttributeRange.Start.IsSynthetic() {
 			addExpressionTreeToRangeMap(directive.Expression, directive.Location, rangeMap)
 		}
 	}
-	for _, directives := range node.OnEvents {
+	for _, directives := range node.OnEvents() {
 		for i := range directives {
 			directive := &directives[i]
 			if !directive.AttributeRange.Start.IsSynthetic() {
@@ -866,16 +867,17 @@ func processNodeDirectives(node *ast_domain.TemplateNode, rangeMap map[ast_domai
 // includes conditional, loop, binding, and event directives.
 func collectNodeDirectives(node *ast_domain.TemplateNode) []*ast_domain.Directive {
 	directives := []*ast_domain.Directive{
-		node.DirIf, node.DirElseIf, node.DirFor, node.DirShow, node.DirModel,
-		node.DirText, node.DirHTML, node.DirClass, node.DirStyle,
-		node.DirKey, node.DirContext, node.DirScaffold,
+		node.GetDirective(ast_domain.DirectiveIf), node.GetDirective(ast_domain.DirectiveElseIf), node.GetDirective(ast_domain.DirectiveFor),
+		node.GetDirective(ast_domain.DirectiveShow), node.GetDirective(ast_domain.DirectiveModel),
+		node.GetDirective(ast_domain.DirectiveText), node.GetDirective(ast_domain.DirectiveHTML), node.GetDirective(ast_domain.DirectiveClass), node.GetDirective(ast_domain.DirectiveStyle),
+		node.GetDirective(ast_domain.DirectiveKey), node.GetDirective(ast_domain.DirectiveContext), node.GetDirective(ast_domain.DirectiveScaffold),
 	}
 
-	for _, directive := range node.Binds {
+	for _, directive := range node.Binds() {
 		directives = append(directives, directive)
 	}
 
-	for _, dirs := range node.OnEvents {
+	for _, dirs := range node.OnEvents() {
 		for i := range dirs {
 			directives = append(directives, &dirs[i])
 		}
@@ -890,8 +892,8 @@ func collectNodeDirectives(node *ast_domain.TemplateNode) []*ast_domain.Directiv
 // Takes rangeMap (map[ast_domain.Expression]protocol.Range) which maps expressions to
 // their source ranges.
 func processNodeRichText(node *ast_domain.TemplateNode, rangeMap map[ast_domain.Expression]protocol.Range) {
-	for i := range node.RichText {
-		part := &node.RichText[i]
+	for i := range node.RichText() {
+		part := &node.RichText()[i]
 		if !part.IsLiteral {
 			addExpressionTreeToRangeMap(part.Expression, part.Location, rangeMap)
 		}

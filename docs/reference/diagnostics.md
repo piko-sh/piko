@@ -131,7 +131,7 @@ the [querier reference](querier.md#diagnostics).
 | [T141](#t141) | Error | Invalid comparison |
 | [T142](#t142) | Error | Invalid arithmetic |
 | [T143](#t143) | Warning | ?? operands do not match |
-| [T144](#t144) | Error | String concatenation |
+| [T144](#t144) | Not reported | String concatenation |
 | [T145](#t145) | Error or warning | Conversion failed |
 | [T146](#t146) | Error or warning | Formatting function misused |
 | [T147](#t147) | Error or warning | Action error |
@@ -139,13 +139,15 @@ the [querier reference](querier.md#diagnostics).
 | [T149](#t149) | Error or warning | Client script problem |
 | [T150](#t150) | Error | Partial CSS error |
 | [T151](#t151) | Error | Computed property not supported |
-| [T152](#t152) | Warning | Suggested prop name |
+| [T152](#t152) | Not reported | Suggested prop name |
 | [T153](#t153) | Warning | Collection provider not registered |
 | [T154](#t154) | Warning | sitemap marker ignored |
 | [T155](#t155) | Error | Collection source not imported |
 | [T156](#t156) | Warning | Ref not declared |
 | [T157](#t157) | Warning | Partial name not found |
 | [T158](#t158) | Warning | Modal selector matches nothing |
+| [T159](#t159) | Error | Script name reserved by generated code |
+| [T160](#t160) | Error | Comment or block never closed |
 
 ### Rendering {#rendering-codes}
 
@@ -156,8 +158,8 @@ the [querier reference](querier.md#diagnostics).
 | [R003](#r003) | Warning | Field read through nil |
 | [R004](#r004) | Warning | Index into nil |
 | [R005](#r005) | Warning | Index out of range |
-| [R006](#r006) | Error | <piko:element> has no tag |
-| [R007](#r007) | Error | <piko:element> tag not allowed |
+| [R006](#r006) | Error | `<piko:element>` has no tag |
+| [R007](#r007) | Error | `<piko:element>` tag not allowed |
 
 ## Template expressions {#template-expressions}
 
@@ -377,7 +379,7 @@ Reported while a template's expressions and directives are parsed, before any ty
 
 **Error.** A directive is used on an element that does not support it.
 
-**When it is reported.** p-model binds a form value, so it only works on <input>, <textarea> and <select>.
+**When it is reported.** p-model binds a form value, so it only works on `<input>`, `<textarea>` and `<select>`.
 
 **How to fix it.** Move the directive to a supported element.
 
@@ -424,7 +426,7 @@ Reported while a template's expressions and directives are parsed, before any ty
 
 ### T030 Internal parser error {#t030}
 
-**Error.** The expression parser reached a state it should not. This should not normally happen.
+**Error.** The expression parser reached an internal state that no expression should produce.
 
 **When it is reported.** A defensive check in the parser fired. The expression may be unusual, but the parser should have reported a clearer error.
 
@@ -502,31 +504,31 @@ Reported while templates are type-checked against their Go code, and while compo
 
 ### T104 Email element in a web page {#t104}
 
-**Warning.** A PikoML <pml-*> element is used outside an email template.
+**Warning.** A PikoML `<pml-*>` element is used outside an email template.
 
 **When it is reported.** PikoML components are built for HTML email and render table-based layouts. They belong in .pk files under the emails directory.
 
-**How to fix it.** Use standard HTML elements or Piko components (<piko:*>) in web pages.
+**How to fix it.** Use standard HTML elements or Piko components (`<piko:*>`) in web pages.
 
 ### T105 Missing is attribute {#t105}
 
-**Error.** A <piko:partial> or <piko:element> has no is attribute.
+**Error.** A `<piko:partial>` or `<piko:element>` has no is attribute.
 
-**When it is reported.** <piko:partial> needs is set to the alias of an imported partial, and <piko:element> needs is set to the tag it should render.
+**When it is reported.** The is attribute names an imported partial on `<piko:partial>` and the HTML tag to render on `<piko:element>`.
 
 **How to fix it.** Add the is attribute.
 
 ### T106 Invalid is attribute {#t106}
 
-**Error.** The is attribute on <piko:partial> or <piko:element> has a value it cannot use.
+**Error.** The is attribute has an invalid value on `<piko:partial>` or `<piko:element>`.
 
-**When it is reported.** <piko:partial is> must be a static string, because partials are resolved when the project is built. <piko:element is> cannot target piko:partial, piko:slot or piko:element.
+**When it is reported.** Piko resolves partials at build time, so `<piko:partial>` requires a static alias. The is attribute on `<piko:element>` cannot name piko:partial, piko:slot or piko:element.
 
 **How to fix it.** Use a static partial alias, or a plain HTML tag name.
 
 ### T107 Undefined partial alias {#t107}
 
-**Error.** A <piko:partial is> names an alias that is not imported.
+**Error.** The is attribute on `<piko:partial>` names an alias the script does not import.
 
 **When it is reported.** Partials are imported in the Go script block under an alias, and is refers to that alias.
 
@@ -536,15 +538,15 @@ Reported while templates are type-checked against their Go code, and while compo
 
 **Error.** An imported partial's file could not be loaded.
 
-**When it is reported.** The file may be missing, or it may not contain a <template> block.
+**When it is reported.** The file may be missing, or it may not contain a `<template>` block.
 
-**How to fix it.** Check that the file exists at the imported path and has a <template> block.
+**How to fix it.** Check that the file exists at the imported path and has a `<template>` block.
 
 ### T109 No such slot {#t109}
 
 **Warning.** Content is passed to a slot the component does not have.
 
-**When it is reported.** The component declares no <piko:slot> with that name, so the content is never rendered. When a declared slot name is close, the message suggests it.
+**When it is reported.** The component renders no content for an undeclared slot. If a declared `<piko:slot>` has a similar name, the message suggests it.
 
 **How to fix it.** Use one of the component's slot names, or add the slot to the component.
 
@@ -558,7 +560,7 @@ Reported while templates are type-checked against their Go code, and while compo
 
 ### T111 Script block has no language {#t111}
 
-**Warning.** A <script> block has no lang or type attribute.
+**Warning.** A `<script>` block has no lang or type attribute.
 
 **When it is reported.** Piko needs to know whether a script is server-side Go or client-side TypeScript or JavaScript.
 
@@ -624,7 +626,7 @@ Reported while templates are type-checked against their Go code, and while compo
 
 **Error.** $event or $form is used outside an event handler, or used in a way it does not support.
 
-**When it is reported.** Use $event and $form only in p-on and p-event handlers. $event is the browser's event object.
+**When it is reported.** Only p-on and p-event handlers can pass $event or $form to a function. Each must be passed as a whole argument. Use $event for the browser event object.
 
 **How to fix it.** Pass $event or $form whole to the handler, and read their properties inside it.
 
@@ -674,7 +676,7 @@ Reported while templates are type-checked against their Go code, and while compo
 
 **When it is reported.** Without String or MarshalText, Go's default formatting is used, which is rarely what you want in HTML. It is also reported for p-timeline outside .pkc files, where it is not supported.
 
-**How to fix it.** Implement fmt.Stringer or encoding.TextMarshaler on the type, convert the value to a string, or use a server. attribute if it is only needed on the server.
+**How to fix it.** Implement fmt.Stringer or encoding.TextMarshaler on the type, or convert the value to a string. When the value goes to a partial that only needs it on the server, pass it as a server-only prop with the server. prefix, such as :server.stats.
 
 ### T126 Unknown prop {#t126}
 
@@ -763,7 +765,7 @@ Reported while templates are type-checked against their Go code, and while compo
 
 **When it is reported.** The call has the wrong number of arguments, or arguments of a type the function does not accept, such as len on a number or min with mixed types.
 
-**How to fix it.** Call the function as Go does.
+**How to fix it.** Call the function with the arguments and types that Go's built-in of the same name accepts.
 
 ### T136 Translation function misused {#t136}
 
@@ -826,7 +828,7 @@ Reported while templates are type-checked against their Go code, and while compo
 
 **Error.** An arithmetic operator is used with types it is not defined for.
 
-**When it is reported.** Use compatible numbers for numeric arithmetic and + to join two strings. You can add or subtract two durations, add a duration to an instant in either order, or subtract a duration from an instant. Subtracting two instants gives a duration. You can add or subtract Money with Money or Decimal. Use a standard number with Money for multiplication or division.
+**When it is reported.** Arithmetic requires compatible numeric types. The + operator also joins two strings. You can add or subtract two durations. Adding an instant and a duration in either order gives an instant, as does subtracting a duration from an instant. Subtracting two instants gives a duration. Money supports addition and subtraction with Money or Decimal. For multiplication or division with Money, the other operand must be a plain number.
 
 **How to fix it.** Convert the operands to compatible types, or use the Money methods.
 
@@ -868,9 +870,9 @@ Not currently reported. The number stays assigned so it is never reused.
 
 **Error or warning.** An action could not be discovered, or a template calls it incorrectly.
 
-**When it is reported.** It is an error when the actions directory cannot be read or parsed, or an action has no Call method. It is a warning when a template calls an action that does not exist, or passes a field its input does not have, misses a required field, or passes the wrong type.
+**When it is reported.** Piko reports an error if it cannot read or parse the actions directory, an action lacks Call, or Method() fails to return a single piko.Method* constant. An action that inherits Method() from a type outside the actions directory registers as POST with a warning. A template also receives a warning for an unknown action, an unknown field, a missing required field, or an argument of the wrong type.
 
-**How to fix it.** Fix the action in the actions directory, or the call in the template.
+**How to fix it.** Fix the action in the actions directory, declare Method() on the action struct itself, or fix the call in the template.
 
 ### T148 Entry point not found {#t148}
 
@@ -926,9 +928,9 @@ Not currently reported. The number stays assigned so it is never reused.
 
 **Warning.** The sitemap marker is on a tag that cannot add an image to the sitemap.
 
-**When it is reported.** The build-only sitemap marker is honoured only on <piko:img> and <piko:picture>.
+**When it is reported.** The build-only sitemap marker is honoured only on `<piko:img>` and `<piko:picture>`.
 
-**How to fix it.** Move the marker to a <piko:img> or <piko:picture>, or remove it.
+**How to fix it.** Move the marker to a `<piko:img>` or `<piko:picture>`, or remove it.
 
 ### T155 Collection source not imported {#t155}
 
@@ -998,6 +1000,40 @@ Not currently reported. The number stays assigned so it is never reused.
   = docs: https://piko.sh/diagnostics/T158 (or run: piko explain T158)
 ```
 
+### T159 Script name reserved by generated code {#t159}
+
+**Error.** A script reuses a name reserved by the generated Go code for its component.
+
+**When it is reported.** Generated code shares the script's package. A conflict occurs if an import names a different package with a reserved alias, such as fmt, or a package-level declaration uses a reserved name, such as BuildAST or staticNode_1.
+
+**How to fix it.** Give the import a different alias, or rename the declaration.
+
+```text
+ ● error [T159]: Script import "strings" uses the name "fmt", which piko's generated code uses for "fmt". Give the import a different alias.
+   --> pages/index.pk:9:5
+  |
+9 |     fmt "strings"
+  |     ^^^
+  = docs: https://piko.sh/diagnostics/T159 (or run: piko explain T159)
+```
+
+### T160 Comment or block never closed {#t160}
+
+**Error.** A comment, start tag or top-level block is still open at the end of the component file.
+
+**When it is reported.** The parser treats the rest of the file as part of the open comment, tag or block. It can therefore miss later blocks.
+
+**How to fix it.** Close the comment with -->, finish the start tag with >, or add the block's closing tag.
+
+```text
+ ● error [T160]: comment is never closed with -->, so the rest of the file is treated as part of it
+   --> pages/index.pk:1:1
+  |
+1 | <!--
+  | ^^^^
+  = docs: https://piko.sh/diagnostics/T160 (or run: piko explain T160)
+```
+
 ## Rendering {#rendering}
 
 Render diagnostics appear in the server log. A nil read or an out-of-range index produces a zero value. Each diagnostic explains how rendering proceeds.
@@ -1042,18 +1078,18 @@ Render diagnostics appear in the server log. A nil read or an out-of-range index
 
 **How to fix it.** Check the length first, such as p-if="len(state.Items) > 2", or loop over the slice with p-for.
 
-### R006 <piko:element> has no tag {#r006}
+### R006 `<piko:element>` has no tag {#r006}
 
-**Error.** A <piko:element :is> expression resolved to an empty tag name.
+**Error.** A `<piko:element :is>` expression resolved to an empty tag name.
 
 **When it is reported.** The element cannot be rendered without a tag, so it is skipped.
 
 **How to fix it.** Make sure the is expression always gives a tag name.
 
-### R007 <piko:element> tag not allowed {#r007}
+### R007 `<piko:element>` tag not allowed {#r007}
 
-**Error.** A <piko:element :is> expression resolved to a reserved tag.
+**Error.** A `<piko:element :is>` expression resolved to a reserved tag.
 
-**When it is reported.** <piko:element> cannot render piko:partial, piko:slot or piko:element, so the element is skipped.
+**When it is reported.** `<piko:element>` cannot render piko:partial, piko:slot or piko:element, so the element is skipped.
 
-**How to fix it.** Use a plain HTML tag name, or use <piko:partial> for partials.
+**How to fix it.** Use a plain HTML tag name, or use `<piko:partial>` for partials.

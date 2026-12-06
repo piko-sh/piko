@@ -46,7 +46,7 @@ func (s *AssetSeeder) seedSources(ctx context.Context, plan SeedPlan, sink SeedS
 		}
 		s.walkAndSeed(ctx, root, plan, sink, s.sourceFileMapper(ctx, plan, moduleName))
 	}
-	l.Internal("Source asset seeding complete", logger_domain.Int("root_count", len(plan.SourceRoots)))
+	l.Internal(ctx, "Source asset seeding complete", logger_domain.Int("root_count", len(plan.SourceRoots)))
 }
 
 // sourceFileMapper describes a source file, skipping editor temporary files and files the
@@ -64,7 +64,7 @@ func (s *AssetSeeder) sourceFileMapper(ctx context.Context, plan SeedPlan, modul
 		relPath, err := s.dependencies.FileSystem.Rel(plan.BaseDir, absPath)
 		if err != nil {
 			_, l := logger_domain.From(ctx, log)
-			l.Warn("Could not determine the relative path of a source file to seed",
+			l.Warn(ctx, "Could not determine the relative path of a source file to seed",
 				logger_domain.String(fieldPath, absPath), logger_domain.Error(err))
 			return SeedFile{}, false
 		}

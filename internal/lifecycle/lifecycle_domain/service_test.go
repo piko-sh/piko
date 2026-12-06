@@ -1316,7 +1316,7 @@ func (m *mockTrackingInterpretedOrchestrator) InvalidateUserPackages() {
 	m.invalidatedPackages = true
 }
 
-func (m *mockTrackingInterpretedOrchestrator) BuildRunner(_ context.Context, _ *annotator_dto.ProjectAnnotationResult) (templater_domain.ManifestRunnerPort, error) {
+func (m *mockTrackingInterpretedOrchestrator) BuildRunner(_ context.Context, _ *annotator_dto.ProjectAnnotationResult, _ coordinator_dto.BuildGeneration) (templater_domain.ManifestRunnerPort, error) {
 	m.buildCalled = true
 	if m.buildError != nil {
 		return nil, m.buildError
@@ -1324,12 +1324,12 @@ func (m *mockTrackingInterpretedOrchestrator) BuildRunner(_ context.Context, _ *
 	return m.runner, nil
 }
 
-func (m *mockTrackingInterpretedOrchestrator) MarkDirty(_ context.Context, _ *annotator_dto.ProjectAnnotationResult) error {
+func (m *mockTrackingInterpretedOrchestrator) MarkDirty(_ context.Context, _ *annotator_dto.ProjectAnnotationResult, _ coordinator_dto.BuildGeneration) error {
 	m.markDirtyCalled = true
 	return m.markDirtyError
 }
 
-func (m *mockTrackingInterpretedOrchestrator) MarkComponentsDirty(_ context.Context, _ *annotator_dto.ProjectAnnotationResult) error {
+func (m *mockTrackingInterpretedOrchestrator) MarkComponentsDirty(_ context.Context, _ *annotator_dto.ProjectAnnotationResult, _ coordinator_dto.BuildGeneration) error {
 	return nil
 }
 
@@ -1608,16 +1608,12 @@ func (m *mockTrackingRenderer) RenderAST(_ context.Context, _ io.Writer, _ http.
 	return nil
 }
 
-func (m *mockTrackingRenderer) RenderEmail(_ context.Context, _ io.Writer, _ *http.Request, _ render_domain.RenderEmailOptions) error {
-	return nil
+func (m *mockTrackingRenderer) RenderEmail(_ context.Context, _ io.Writer, _ *http.Request, _ render_domain.RenderEmailOptions) ([]*email_dto.EmailAssetRequest, error) {
+	return nil, nil
 }
 
 func (m *mockTrackingRenderer) RenderASTToPlainText(_ context.Context, _ *ast_domain.TemplateAST) (string, error) {
 	return "", nil
-}
-
-func (m *mockTrackingRenderer) GetLastEmailAssetRequests() []*email_dto.EmailAssetRequest {
-	return nil
 }
 
 type mockFailingRelFileSystem struct{}

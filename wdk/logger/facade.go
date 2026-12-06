@@ -24,8 +24,8 @@ import (
 	"piko.sh/piko/internal/logger/logger_domain"
 )
 
-// Logger is the main interface for Piko's logging system. It provides methods for logging
-// at different levels and works with OpenTelemetry for tracing.
+// Logger writes structured records through slog handlers and correlates them with
+// OpenTelemetry spans.
 type Logger = logger_domain.Logger
 
 // Attr represents a single key-value pair for adding structured context to log messages.

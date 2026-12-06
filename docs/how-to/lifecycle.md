@@ -4,13 +4,15 @@ description: Run code during Piko startup and shutdown by implementing Lifecycle
 nav:
   sidebar:
     section: "how-to"
-    subsection: "operations"
+    subsection: "lifecycle"
     order: 10
 ---
 
 # How to register a lifecycle component
 
-A lifecycle component runs code during Piko's managed startup and graceful shutdown. Use it for resources that need to open and close cleanly, such as database connections, message-queue workers, and background goroutines. This guide walks through the pattern. See the [lifecycle API reference](../reference/lifecycle-api.md) for the interfaces.
+A lifecycle component runs code during Piko's managed start-up and graceful shutdown. Use one for resources that need to open and close cleanly, such as database connections, message-queue workers and background goroutines. This guide walks through the pattern, and the [lifecycle API reference](../reference/lifecycle-api.md) describes each interface in full.
+
+The following diagram shows the states a single component moves through:
 
 <p align="center">
   <img src="../diagrams/lifecycle-states.svg"
@@ -20,7 +22,7 @@ A lifecycle component runs code during Piko's managed startup and graceful shutd
 
 ## Implement the interface
 
-A lifecycle component implements `LifecycleComponent`:
+A lifecycle component is any type that implements `LifecycleComponent`, which needs a `Name`, an `OnStart` and an `OnStop` method. This example opens a PostgreSQL connection pool:
 
 ```go
 package components
@@ -31,7 +33,6 @@ import (
     "fmt"
 
     _ "github.com/jackc/pgx/v5/stdlib"
-    "piko.sh/piko"
 )
 
 type PostgresComponent struct {
@@ -73,11 +74,11 @@ func (c *PostgresComponent) DB() *sql.DB {
 }
 ```
 
-The `OnStart` context carries a 30-second timeout by default. Return a non-nil error to stop the server from starting, and `OnStop` runs on every component that already started.
+The `OnStart` context carries a 30-second timeout by default. Return a non-nil error to stop the server from starting. Piko then runs `OnStop` on every registered component, including any that had not started yet, so make `OnStop` safe to call when `OnStart` never ran, as the `c.db == nil` check above does.
 
 ## Register with the server
 
-Register after construction with `RegisterLifecycle`:
+After you create the server, register the component with `RegisterLifecycle`:
 
 ```go
 postgres := components.NewPostgresComponent(os.Getenv("POSTGRES_URL"))
@@ -86,11 +87,11 @@ ssr := piko.New()
 ssr.RegisterLifecycle(postgres)
 ```
 
-Components start in registration order and stop in reverse.
+Components start in the order you register them and stop in the reverse order.
 
 ## Extend the startup timeout
 
-For components that need longer than 30 seconds (document ingestion, large migrations), implement `LifecycleStartTimeout`:
+A component that needs longer than 30 seconds to start, such as one that ingests documents or runs large migrations, can implement `LifecycleStartTimeout` to set its own limit:
 
 ```go
 func (c *DocumentIngestComponent) StartTimeout() time.Duration {
@@ -100,7 +101,7 @@ func (c *DocumentIngestComponent) StartTimeout() time.Duration {
 
 ## Expose a custom health probe
 
-A component that implements `LifecycleHealthProbe` contributes to `/live` and `/ready`:
+A component that also implements `LifecycleHealthProbe` adds its state to the `/live` and `/ready` endpoints. Add a `Check` method, importing `time` and `piko.sh/piko`:
 
 ```go
 func (c *PostgresComponent) Check(ctx context.Context, checkType piko.HealthCheckType) piko.HealthStatus {
@@ -124,11 +125,11 @@ func (c *PostgresComponent) Check(ctx context.Context, checkType piko.HealthChec
 }
 ```
 
-A component that implements both `LifecycleComponent` and `LifecycleHealthProbe` is automatically registered as both.
+When you register a component that implements both `LifecycleComponent` and `LifecycleHealthProbe`, Piko registers it as a health probe as well, so you do not need to call `WithCustomHealthProbe` for it.
 
 ## Avoid goroutine leaks
 
-If `OnStart` spawns background goroutines, cancel them from `OnStop`:
+If `OnStart` starts background goroutines, give them their own context and cancel it from `OnStop`, because the `OnStart` context ends as soon as start-up finishes:
 
 ```go
 type WorkerComponent struct {
@@ -160,10 +161,10 @@ func (c *WorkerComponent) OnStop(ctx context.Context) error {
 }
 ```
 
-The `OnStop` context carries the shutdown timeout. Return its error if the worker does not stop in time. Piko logs it and continues.
+The `OnStop` context carries the shutdown timeout, so return its error if the worker does not stop in time, and Piko logs the error and carries on shutting down.
 
 ## See also
 
 - [Lifecycle API reference](../reference/lifecycle-api.md).
-- [How to health checks](health-checks.md) for contributing custom probes.
+- [How to add a custom health probe](health-checks.md) for contributing custom probes.
 - [Bootstrap options reference](../reference/bootstrap-options.md) for `WithShutdownDrainDelay` and other shutdown knobs.

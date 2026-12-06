@@ -48,3 +48,14 @@ func (c *Classifier) WatchRoots() []string {
 	slices.Sort(roots)
 	return slices.Compact(roots)
 }
+
+// ModuleWatchDirs lists the module root and vendor directory for nonrecursive watches of
+// go.mod, go.sum and vendor/modules.txt.
+//
+// Returns []string which lists the directories, empty without a base directory.
+func (c *Classifier) ModuleWatchDirs() []string {
+	if c.layout.BaseDir == "" {
+		return nil
+	}
+	return []string{c.layout.BaseDir, filepath.Join(c.layout.BaseDir, "vendor")}
+}

@@ -18,10 +18,6 @@
 
 package annotator_domain
 
-// Resolves member access expressions including struct fields, methods, and embedded type
-// navigation with full type inference. Handles pointer dereferencing, method set
-// resolution, and provides detailed diagnostics for invalid member access attempts.
-
 import (
 	"context"
 	"fmt"
@@ -34,6 +30,7 @@ import (
 	"piko.sh/piko/internal/inspector/inspector_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/safeconv"
 )
 
 // tryResolveField looks up a field on a struct type.
@@ -62,12 +59,13 @@ func (tr *TypeResolver) tryResolveField(
 	propName string,
 	location ast_domain.Location,
 ) (*ast_domain.GoGeneratorAnnotation, map[string]goast.Expr, bool) {
+	ctx, l := logger_domain.From(ctx, log)
 	if baseAnn == nil || baseAnn.ResolvedType == nil || baseAnn.ResolvedType.TypeExpression == nil {
 		return nil, nil, false
 	}
 
-	if analysisContext.Logger.Enabled(logger_domain.LevelTrace) {
-		analysisContext.Logger.Trace("[tryResolveField] Starting field lookup",
+	if l.Enabled(ctx, logger_domain.LevelTrace) {
+		l.Trace(ctx, "[tryResolveField] Starting field lookup",
 			logger_domain.String("property_name", propName),
 			logger_domain.String("on_base_type", goastutil.ASTToTypeString(baseAnn.ResolvedType.TypeExpression, baseAnn.ResolvedType.PackageAlias)),
 			logger_domain.String("initial_context_pkg", analysisContext.CurrentGoFullPackagePath),
@@ -77,9 +75,17 @@ func (tr *TypeResolver) tryResolveField(
 
 	importerPackagePath, importerFilePath := tr.determineFieldLookupContext(ctx, analysisContext, baseAnn)
 
-	resolvedBaseTypeAST, effectivePackagePath, effectiveFilePath := tr.resolveBaseType(ctx, analysisContext, baseAnn, importerPackagePath, importerFilePath)
+	resolvedBaseTypeAST, effectivePackagePath, effectiveFilePath := tr.resolveBaseType(ctx, baseAnn, importerPackagePath, importerFilePath)
 
-	fieldInfo := tr.inspectFieldInType(ctx, analysisContext, resolvedBaseTypeAST, propName, effectivePackagePath, effectiveFilePath, baseAnn.ResolvedType.PackageAlias)
+	baseCanonical := ""
+	if _, vouched := tr.inspector.ResolveCanonicalUnderlyingAST(baseAnn.ResolvedType.TypeExpression, baseAnn.ResolvedType.CanonicalTypeString); vouched {
+		baseCanonical = baseAnn.ResolvedType.CanonicalTypeString
+	}
+	fieldInfo := tr.inspectFieldInType(ctx, fieldLookupBase{
+		typeExpression: resolvedBaseTypeAST,
+		canonical:      baseCanonical,
+		packageAlias:   baseAnn.ResolvedType.PackageAlias,
+	}, propName, effectivePackagePath, effectiveFilePath)
 	if fieldInfo == nil {
 		return nil, nil, false
 	}
@@ -102,14 +108,15 @@ func (tr *TypeResolver) determineFieldLookupContext(
 	analysisContext *AnalysisContext,
 	baseAnn *ast_domain.GoGeneratorAnnotation,
 ) (importerPackagePath, importerFilePath string) {
+	ctx, l := logger_domain.From(ctx, log)
 	importerPackagePath = analysisContext.CurrentGoFullPackagePath
 	importerFilePath = analysisContext.CurrentGoSourcePath
 
 	if baseAnn.ResolvedType.CanonicalPackagePath != "" {
-		return tr.switchContextForExternalType(ctx, analysisContext, baseAnn, importerPackagePath, importerFilePath)
+		return tr.switchContextForExternalType(ctx, baseAnn, importerPackagePath, importerFilePath)
 	}
 
-	analysisContext.Logger.Trace("[tryResolveField] No context switch needed; base type is in the current package.")
+	l.Trace(ctx, "[tryResolveField] No context switch needed; base type is in the current package.")
 	return importerPackagePath, importerFilePath
 }
 
@@ -121,7 +128,6 @@ func (tr *TypeResolver) determineFieldLookupContext(
 //  2. Use any file from the canonical package (when TypeExpr has qualifiers only valid
 //     from parent context)
 //
-// Takes analysisContext (*AnalysisContext) which provides the analysis state and logger.
 // Takes baseAnn (*ast_domain.GoGeneratorAnnotation) which contains the resolved type
 // information for the external type.
 // Takes importerPackagePath (string) which is the package path of the importing context.
@@ -131,34 +137,34 @@ func (tr *TypeResolver) determineFieldLookupContext(
 // Returns newFilePath (string) which is the file path to use for the new context.
 func (tr *TypeResolver) switchContextForExternalType(
 	ctx context.Context,
-	analysisContext *AnalysisContext,
 	baseAnn *ast_domain.GoGeneratorAnnotation,
-	importerPackagePath, importerFilePath string,
-) (newPackagePath, newFilePath string) {
-	if analysisContext.Logger.Enabled(logger_domain.LevelTrace) {
-		analysisContext.Logger.Trace("[tryResolveField] Context Switch needed for external package.",
-			logger_domain.String("target_pkg", baseAnn.ResolvedType.CanonicalPackagePath))
-	}
+	importerPackagePath, importerFilePath string) (newPackagePath,
+	newFilePath string,
+) {
+	ctx, l := logger_domain.From(ctx, log)
+	l.Trace(ctx, "[tryResolveField] Context Switch needed for external package.",
+		logger_domain.String("target_pkg", baseAnn.ResolvedType.CanonicalPackagePath))
 
-	baseTypeDto, _ := tr.inspector.ResolveExprToNamedTypeWithMemoization(
+	baseTypeDto, _ := tr.resolveNamedTypeInfo(
 		ctx,
 		baseAnn.ResolvedType.TypeExpression,
+		baseAnn.ResolvedType.CanonicalTypeString,
 		baseAnn.ResolvedType.CanonicalPackagePath,
 		importerFilePath,
 	)
 	if baseTypeDto != nil && baseTypeDto.DefinedInFilePath != "" {
 		newPackagePath = baseAnn.ResolvedType.CanonicalPackagePath
 		newFilePath = baseTypeDto.DefinedInFilePath
-		if importerFilePath != newFilePath && analysisContext.Logger.Enabled(logger_domain.LevelTrace) {
-			analysisContext.Logger.Trace("[tryResolveField] Context Switch: Found authoritative defining file.",
+		if importerFilePath != newFilePath && l.Enabled(ctx, logger_domain.LevelTrace) {
+			l.Trace(ctx, "[tryResolveField] Context Switch: Found authoritative defining file.",
 				logger_domain.String("old_file", importerFilePath),
 				logger_domain.String("new_file", newFilePath))
 		}
 		return newPackagePath, newFilePath
 	}
 
-	if analysisContext.Logger.Enabled(logger_domain.LevelTrace) {
-		analysisContext.Logger.Trace("[tryResolveField] Context Switch: Could not find DTO for base type. Trying parent package context.",
+	if l.Enabled(ctx, logger_domain.LevelTrace) {
+		l.Trace(ctx, "[tryResolveField] Context Switch: Could not find DTO for base type. Trying parent package context.",
 			logger_domain.String("type_to_find", goastutil.ASTToTypeString(baseAnn.ResolvedType.TypeExpression, baseAnn.ResolvedType.PackageAlias)),
 			logger_domain.String("canonical_pkg", baseAnn.ResolvedType.CanonicalPackagePath))
 	}
@@ -167,29 +173,23 @@ func (tr *TypeResolver) switchContextForExternalType(
 	if len(pkgFiles) > 0 {
 		newPackagePath = baseAnn.ResolvedType.CanonicalPackagePath
 		newFilePath = pkgFiles[0]
-		if analysisContext.Logger.Enabled(logger_domain.LevelTrace) {
-			analysisContext.Logger.Trace("[tryResolveField] Context Switch: Using file from canonical package.",
-				logger_domain.String("new_pkg", newPackagePath),
-				logger_domain.String("new_file", newFilePath))
-		}
+		l.Trace(ctx, "[tryResolveField] Context Switch: Using file from canonical package.",
+			logger_domain.String("new_pkg", newPackagePath),
+			logger_domain.String("new_file", newFilePath))
 		return newPackagePath, newFilePath
 	}
 
 	if definingFile := tr.findDefiningFileFromTypeData(baseAnn.ResolvedType.TypeExpression, baseAnn.ResolvedType.CanonicalPackagePath); definingFile != "" {
 		newPackagePath = baseAnn.ResolvedType.CanonicalPackagePath
-		if analysisContext.Logger.Enabled(logger_domain.LevelTrace) {
-			analysisContext.Logger.Trace("[tryResolveField] Context Switch: Found defining file via type name lookup in canonical package.",
-				logger_domain.String("new_pkg", newPackagePath),
-				logger_domain.String("new_file", definingFile))
-		}
+		l.Trace(ctx, "[tryResolveField] Context Switch: Found defining file via type name lookup in canonical package.",
+			logger_domain.String("new_pkg", newPackagePath),
+			logger_domain.String("new_file", definingFile))
 		return newPackagePath, definingFile
 	}
 
-	if analysisContext.Logger.Enabled(logger_domain.LevelTrace) {
-		analysisContext.Logger.Trace("[tryResolveField] Context Switch: No files found for canonical package. Keeping original context.",
-			logger_domain.String("keeping_pkg", importerPackagePath),
-			logger_domain.String("keeping_file", importerFilePath))
-	}
+	l.Trace(ctx, "[tryResolveField] Context Switch: No files found for canonical package. Keeping original context.",
+		logger_domain.String("keeping_pkg", importerPackagePath),
+		logger_domain.String("keeping_file", importerFilePath))
 	return importerPackagePath, importerFilePath
 }
 
@@ -228,7 +228,6 @@ func (tr *TypeResolver) findDefiningFileFromTypeData(typeExpression goast.Expr, 
 // This helper extracts the logic of resolving type aliases and determining which context
 // (package path and file path) should be used for subsequent inspector queries.
 //
-// Takes analysisContext (*AnalysisContext) which provides the analysis state.
 // Takes baseAnn (*ast_domain.GoGeneratorAnnotation) which specifies the type annotation
 // to resolve.
 // Takes importerPackagePath (string) which is the package path of the caller.
@@ -241,12 +240,11 @@ func (tr *TypeResolver) findDefiningFileFromTypeData(typeExpression goast.Expr, 
 // lookups.
 func (tr *TypeResolver) resolveBaseType(
 	ctx context.Context,
-	analysisContext *AnalysisContext,
 	baseAnn *ast_domain.GoGeneratorAnnotation,
 	importerPackagePath, importerFilePath string,
 ) (resolvedAST goast.Expr, effectivePackagePath, effectiveFilePath string) {
-	resolvedBaseTypeAST, resolvedFilePath := tr.inspector.ResolveToUnderlyingASTWithContext(ctx, baseAnn.ResolvedType.TypeExpression, importerFilePath)
-	tr.logAliasResolution(analysisContext, baseAnn.ResolvedType.TypeExpression, resolvedBaseTypeAST, baseAnn.ResolvedType.PackageAlias)
+	resolvedBaseTypeAST, resolvedFilePath := tr.resolveUnderlyingTypeASTWithContext(ctx, baseAnn.ResolvedType.TypeExpression, baseAnn.ResolvedType.CanonicalTypeString, importerFilePath)
+	tr.logAliasResolution(ctx, baseAnn.ResolvedType.TypeExpression, resolvedBaseTypeAST, baseAnn.ResolvedType.PackageAlias)
 
 	effectiveFilePath = importerFilePath
 	effectivePackagePath = importerPackagePath
@@ -265,46 +263,43 @@ func (tr *TypeResolver) resolveBaseType(
 // This helper encapsulates the inspector call and result logging, making the main
 // tryResolveField function more focused on the high-level flow.
 //
-// Takes analysisContext (*AnalysisContext) which provides the analysis state and logger.
-// Takes resolvedBaseTypeAST (goast.Expr) which is the resolved base type to search
-// within.
+// Takes base (fieldLookupBase) which is the resolved base type to search within.
 // Takes propName (string) which is the name of the field to find.
 // Takes effectivePackagePath (string) which is the package path for resolution.
 // Takes effectiveFilePath (string) which is the file path for resolution.
-// Takes packageAlias (string) which is the package alias for type string output.
 //
 // Returns *inspector_dto.FieldInfo which contains the field details, or nil if the field
 // is not found.
 func (tr *TypeResolver) inspectFieldInType(
 	ctx context.Context,
-	analysisContext *AnalysisContext,
-	resolvedBaseTypeAST goast.Expr,
-	propName, effectivePackagePath, effectiveFilePath, packageAlias string,
+	base fieldLookupBase,
+	propName, effectivePackagePath, effectiveFilePath string,
 ) *inspector_dto.FieldInfo {
-	resolvedTypeString := goastutil.ASTToTypeString(resolvedBaseTypeAST, packageAlias)
-	if analysisContext.Logger.Enabled(logger_domain.LevelTrace) {
-		analysisContext.Logger.Trace("[tryResolveField] Calling inspector.FindFieldInfo",
+	ctx, l := logger_domain.From(ctx, log)
+	if l.Enabled(ctx, logger_domain.LevelTrace) {
+		l.Trace(ctx, "[tryResolveField] Calling inspector.FindFieldInfo",
 			logger_domain.String("property_name", propName),
-			logger_domain.String("on_resolved_type", resolvedTypeString),
+			logger_domain.String("on_resolved_type", goastutil.ASTToTypeString(base.typeExpression, base.packageAlias)),
 			logger_domain.String("using_pkg_context", effectivePackagePath),
 			logger_domain.String("using_file_context", effectiveFilePath),
 		)
 	}
-	fieldInfo := tr.inspector.FindFieldInfo(
+	fieldInfo := tr.inspector.FindFieldInfoCanonical(
 		ctx,
-		resolvedBaseTypeAST,
+		base.typeExpression,
+		base.canonical,
 		propName,
 		effectivePackagePath,
 		effectiveFilePath,
 	)
 
 	if fieldInfo == nil {
-		analysisContext.Logger.Trace("[tryResolveField] Inspector returned no FieldInfo. Field not found.")
+		l.Trace(ctx, "[tryResolveField] Inspector returned no FieldInfo. Field not found.")
 		return nil
 	}
 
-	if analysisContext.Logger.Enabled(logger_domain.LevelTrace) {
-		analysisContext.Logger.Trace("[tryResolveField] Inspector returned FieldInfo successfully.",
+	if l.Enabled(ctx, logger_domain.LevelTrace) {
+		l.Trace(ctx, "[tryResolveField] Inspector returned FieldInfo successfully.",
 			logger_domain.String("found_field_name", fieldInfo.Name),
 			logger_domain.String("field_type", goastutil.ASTToTypeString(fieldInfo.Type, fieldInfo.PackageAlias)),
 			logger_domain.String("field_canonical_pkg", fieldInfo.CanonicalPackagePath),
@@ -315,28 +310,28 @@ func (tr *TypeResolver) inspectFieldInType(
 
 // logAliasResolution logs whether a type was resolved through an alias.
 //
-// Takes ctx (*AnalysisContext) which provides the logger for trace output.
 // Takes original (goast.Expr) which is the type expression before lookup.
 // Takes resolved (goast.Expr) which is the type expression after lookup.
 // Takes packageAlias (string) which is the package alias used for formatting.
 func (*TypeResolver) logAliasResolution(
-	ctx *AnalysisContext,
-	original goast.Expr,
-	resolved goast.Expr,
+	ctx context.Context,
+	original, resolved goast.Expr,
 	packageAlias string,
 ) {
+	ctx, l := logger_domain.From(ctx, log)
+	if !l.Enabled(ctx, logger_domain.LevelTrace) {
+		return
+	}
 	originalTypeString := goastutil.ASTToTypeString(original, packageAlias)
 	resolvedTypeString := goastutil.ASTToTypeString(resolved, packageAlias)
 	if originalTypeString != resolvedTypeString {
-		if ctx.Logger.Enabled(logger_domain.LevelTrace) {
-			ctx.Logger.Trace("[tryResolveField] Alias Resolution: Base type was resolved through an alias.",
-				logger_domain.String("original_type", originalTypeString),
-				logger_domain.String("resolved_underlying_type", resolvedTypeString),
-			)
-		}
-	} else {
-		ctx.Logger.Trace("[tryResolveField] Alias Resolution: Base type is not an alias.")
+		l.Trace(ctx, "[tryResolveField] Alias Resolution: Base type was resolved through an alias.",
+			logger_domain.String("original_type", originalTypeString),
+			logger_domain.String("resolved_underlying_type", resolvedTypeString),
+		)
+		return
 	}
+	l.Trace(ctx, "[tryResolveField] Alias Resolution: Base type is not an alias.")
 }
 
 // buildFieldAnnotation constructs the final annotation for a resolved field.
@@ -361,22 +356,26 @@ func (tr *TypeResolver) buildFieldAnnotation(
 	fieldInfo *inspector_dto.FieldInfo,
 	location ast_domain.Location,
 ) (*ast_domain.GoGeneratorAnnotation, map[string]goast.Expr, bool) {
-	finalFieldTypeAST := tr.inspector.ResolveToUnderlyingAST(fieldInfo.Type, fieldInfo.DefiningFilePath)
+	ctx, l := logger_domain.From(ctx, log)
+	finalFieldTypeAST := tr.resolveUnderlyingTypeAST(ctx, fieldInfo.Type, fieldInfo.CanonicalTypeString, fieldInfo.DefiningFilePath)
+	canonicalTypeString := fieldInfo.CanonicalTypeString
 	if goastutil.ASTToTypeString(finalFieldTypeAST) != goastutil.ASTToTypeString(fieldInfo.Type) {
-		if analysisContext.Logger.Enabled(logger_domain.LevelTrace) {
-			analysisContext.Logger.Trace("[tryResolveField] Alias Resolution: Resolved field's own type.",
+		canonicalTypeString = ""
+		if l.Enabled(ctx, logger_domain.LevelTrace) {
+			l.Trace(ctx, "[tryResolveField] Alias Resolution: Resolved field's own type.",
 				logger_domain.String("original_field_type", goastutil.ASTToTypeString(fieldInfo.Type, fieldInfo.PackageAlias)),
 				logger_domain.String("final_field_type", goastutil.ASTToTypeString(finalFieldTypeAST)),
 			)
 		}
 	}
 
-	finalCanonicalPath, finalPackageAlias := tr.correctFieldTypeContext(ctx, analysisContext, fieldInfo, finalFieldTypeAST)
+	finalCanonicalPath, finalPackageAlias := tr.correctFieldTypeContext(ctx, fieldInfo, finalFieldTypeAST)
 
 	resolvedTypeInfo := &ast_domain.ResolvedTypeInfo{
 		TypeExpression:          finalFieldTypeAST,
 		PackageAlias:            finalPackageAlias,
 		CanonicalPackagePath:    finalCanonicalPath,
+		CanonicalTypeString:     canonicalTypeString,
 		IsSynthetic:             false,
 		IsExportedPackageSymbol: false,
 		InitialPackagePath:      analysisContext.CurrentGoFullPackagePath,
@@ -385,14 +384,12 @@ func (tr *TypeResolver) buildFieldAnnotation(
 	}
 
 	stringability, isPointer := tr.determineStringability(ctx, analysisContext, resolvedTypeInfo)
-	if analysisContext.Logger.Enabled(logger_domain.LevelTrace) {
-		analysisContext.Logger.Trace("[tryResolveField] Determined stringability for field type.",
-			logger_domain.Int("stringability_code", stringability),
-			logger_domain.Bool("is_pointer_to_stringable", isPointer),
-		)
-	}
+	l.Trace(ctx, "[tryResolveField] Determined stringability for field type.",
+		logger_domain.Int("stringability_code", stringability),
+		logger_domain.Bool("is_pointer_to_stringable", isPointer),
+	)
 
-	virtualLocation := ast_domain.Location{Line: fieldInfo.DefinitionLine, Column: fieldInfo.DefinitionColumn, Offset: 0}
+	virtualLocation := ast_domain.Location{Line: safeconv.IntToInt32(fieldInfo.DefinitionLine), Column: safeconv.IntToInt32(fieldInfo.DefinitionColumn)}
 	originalDefLocation := tr.unmapVirtualLocationToOriginal(analysisContext, fieldInfo.DefiningFilePath, virtualLocation)
 
 	finalAnnotation := newAnnotationFull(resolvedTypeInfo, &analysisContext.SFCSourcePath, stringability)
@@ -406,8 +403,8 @@ func (tr *TypeResolver) buildFieldAnnotation(
 	finalAnnotation.FieldTag = &fieldInfo.RawTag
 	finalAnnotation.IsPointerToStringable = isPointer
 
-	if analysisContext.Logger.Enabled(logger_domain.LevelTrace) {
-		analysisContext.Logger.Trace("[tryResolveField] SUCCESS: Field resolved. Returning full annotation.",
+	if l.Enabled(ctx, logger_domain.LevelTrace) {
+		l.Trace(ctx, "[tryResolveField] SUCCESS: Field resolved. Returning full annotation.",
 			logger_domain.String("final_type", goastutil.ASTToTypeString(finalAnnotation.ResolvedType.TypeExpression, finalAnnotation.ResolvedType.PackageAlias)),
 		)
 	}
@@ -417,7 +414,6 @@ func (tr *TypeResolver) buildFieldAnnotation(
 // correctFieldTypeContext fixes the package path and alias for a resolved field type when
 // the original values are incorrect.
 //
-// Takes analysisContext (*AnalysisContext) which holds the analysis state and logger.
 // Takes fieldInfo (*inspector_dto.FieldInfo) which contains the field details.
 // Takes finalFieldTypeAST (goast.Expr) which is the AST node for the field type.
 //
@@ -425,10 +421,10 @@ func (tr *TypeResolver) buildFieldAnnotation(
 // Returns finalPackageAlias (string) which is the fixed package alias.
 func (tr *TypeResolver) correctFieldTypeContext(
 	ctx context.Context,
-	analysisContext *AnalysisContext,
 	fieldInfo *inspector_dto.FieldInfo,
 	finalFieldTypeAST goast.Expr,
 ) (finalCanonicalPath, finalPackageAlias string) {
+	ctx, l := logger_domain.From(ctx, log)
 	finalCanonicalPath = fieldInfo.CanonicalPackagePath
 	finalPackageAlias = fieldInfo.PackageAlias
 
@@ -436,8 +432,8 @@ func (tr *TypeResolver) correctFieldTypeContext(
 		return finalCanonicalPath, finalPackageAlias
 	}
 
-	analysisContext.Logger.Trace("[tryResolveField] Correcting context for resolved alias.")
-	correctedPath, correctedAlias := tr.resolveCorrectFieldContext(ctx, analysisContext, fieldInfo, finalFieldTypeAST)
+	l.Trace(ctx, "[tryResolveField] Correcting context for resolved alias.")
+	correctedPath, correctedAlias := tr.resolveCorrectFieldContext(ctx, fieldInfo, finalFieldTypeAST)
 
 	if correctedPath != "" {
 		finalCanonicalPath = correctedPath
@@ -462,7 +458,6 @@ func (*TypeResolver) fieldTypeNeedsCorrection(finalFieldTypeAST goast.Expr, fiel
 // resolveCorrectFieldContext finds the correct package path and alias for a resolved
 // field type.
 //
-// Takes analysisContext (*AnalysisContext) which provides the analysis context.
 // Takes fieldInfo (*inspector_dto.FieldInfo) which describes the field being resolved.
 // Takes finalFieldTypeAST (goast.Expr) which is the AST expression for the field type.
 //
@@ -472,13 +467,19 @@ func (*TypeResolver) fieldTypeNeedsCorrection(finalFieldTypeAST goast.Expr, fiel
 // or empty if the type cannot be resolved.
 func (tr *TypeResolver) resolveCorrectFieldContext(
 	ctx context.Context,
-	analysisContext *AnalysisContext,
 	fieldInfo *inspector_dto.FieldInfo,
-	finalFieldTypeAST goast.Expr,
-) (canonicalPath, packageAlias string) {
-	underlyingTypeDTO, _ := tr.inspector.ResolveExprToNamedTypeWithMemoization(
+	finalFieldTypeAST goast.Expr) (canonicalPath,
+	packageAlias string,
+) {
+	ctx, l := logger_domain.From(ctx, log)
+	canonical := ""
+	if finalFieldTypeAST == fieldInfo.Type {
+		canonical = fieldInfo.CanonicalTypeString
+	}
+	underlyingTypeDTO, _ := tr.resolveNamedTypeInfo(
 		ctx,
 		finalFieldTypeAST,
+		canonical,
 		fieldInfo.DefiningPackagePath,
 		fieldInfo.DefiningFilePath,
 	)
@@ -491,10 +492,8 @@ func (tr *TypeResolver) resolveCorrectFieldContext(
 		return "", ""
 	}
 
-	if analysisContext.Logger.Enabled(logger_domain.LevelTrace) {
-		analysisContext.Logger.Trace("[tryResolveField] Found true canonical path for underlying type.",
-			logger_domain.String("path", trueCanonicalPath))
-	}
+	l.Trace(ctx, "[tryResolveField] Found true canonical path for underlying type.",
+		logger_domain.String("path", trueCanonicalPath))
 
 	_, newAlias, _ := inspector_domain.DeconstructTypeExpr(finalFieldTypeAST)
 	return trueCanonicalPath, newAlias
@@ -517,12 +516,13 @@ func (tr *TypeResolver) tryResolveMethod(
 	propName string,
 	location ast_domain.Location,
 ) (*ast_domain.GoGeneratorAnnotation, bool) {
+	ctx, l := logger_domain.From(ctx, log)
 	if baseAnn == nil || baseAnn.ResolvedType == nil || baseAnn.ResolvedType.TypeExpression == nil {
 		return nil, false
 	}
 
-	if analysisContext.Logger.Enabled(logger_domain.LevelTrace) {
-		analysisContext.Logger.Trace("[tryResolveMethod] Starting method lookup",
+	if l.Enabled(ctx, logger_domain.LevelTrace) {
+		l.Trace(ctx, "[tryResolveMethod] Starting method lookup",
 			logger_domain.String("property_name", propName),
 			logger_domain.String("on_base_type", goastutil.ASTToTypeString(baseAnn.ResolvedType.TypeExpression, baseAnn.ResolvedType.PackageAlias)),
 			logger_domain.String("initial_context_pkg", analysisContext.CurrentGoFullPackagePath),
@@ -531,27 +531,27 @@ func (tr *TypeResolver) tryResolveMethod(
 
 	importerPackagePath, importerFilePath := tr.determineMethodLookupContext(ctx, analysisContext, baseAnn)
 
-	if analysisContext.Logger.Enabled(logger_domain.LevelTrace) {
-		analysisContext.Logger.Trace("[tryResolveMethod] Resolved final context for inspector call",
-			logger_domain.String("using_pkg_context", importerPackagePath),
-			logger_domain.String("using_file_context", importerFilePath),
-		)
-	}
+	l.Trace(ctx, "[tryResolveMethod] Resolved final context for inspector call",
+		logger_domain.String("using_pkg_context", importerPackagePath),
+		logger_domain.String("using_file_context", importerFilePath),
+	)
 
-	methodInfo := tr.inspector.FindMethodInfo(
+	methodInfo := tr.inspector.FindMethodInfoCanonical(
+		ctx,
 		baseAnn.ResolvedType.TypeExpression,
+		baseAnn.ResolvedType.CanonicalTypeString,
 		propName,
 		importerPackagePath,
 		importerFilePath,
 	)
 
 	if methodInfo == nil {
-		analysisContext.Logger.Trace("[tryResolveMethod] Inspector returned no method info. Method not found.")
+		l.Trace(ctx, "[tryResolveMethod] Inspector returned no method info. Method not found.")
 		return nil, false
 	}
 
-	if analysisContext.Logger.Enabled(logger_domain.LevelTrace) {
-		analysisContext.Logger.Trace("[tryResolveMethod] SUCCESS: Found method info.",
+	if l.Enabled(ctx, logger_domain.LevelTrace) {
+		l.Trace(ctx, "[tryResolveMethod] SUCCESS: Found method info.",
 			logger_domain.String("signature", methodInfo.Signature.ToSignatureString()),
 			logger_domain.Int("defLine", methodInfo.DefinitionLine),
 			logger_domain.Int("defColumn", methodInfo.DefinitionColumn),
@@ -579,9 +579,10 @@ func (tr *TypeResolver) determineMethodLookupContext(
 	if baseAnn.ResolvedType.CanonicalPackagePath != "" {
 		importerPackagePath = baseAnn.ResolvedType.CanonicalPackagePath
 
-		baseTypeDto, _ := tr.inspector.ResolveExprToNamedTypeWithMemoization(
+		baseTypeDto, _ := tr.resolveNamedTypeInfo(
 			ctx,
 			baseAnn.ResolvedType.TypeExpression,
+			baseAnn.ResolvedType.CanonicalTypeString,
 			importerPackagePath,
 			importerFilePath,
 		)
@@ -612,9 +613,8 @@ func (tr *TypeResolver) buildMethodAnnotation(
 	location ast_domain.Location,
 ) *ast_domain.GoGeneratorAnnotation {
 	virtualLocation := ast_domain.Location{
-		Line:   methodInfo.DefinitionLine,
-		Column: methodInfo.DefinitionColumn,
-		Offset: 0,
+		Line:   safeconv.IntToInt32(methodInfo.DefinitionLine),
+		Column: safeconv.IntToInt32(methodInfo.DefinitionColumn),
 	}
 
 	originalDefLocation := tr.unmapVirtualLocationToOriginal(ctx, methodInfo.DefinitionFilePath, virtualLocation)
@@ -624,6 +624,7 @@ func (tr *TypeResolver) buildMethodAnnotation(
 		TypeExpression:          goast.NewIdent(typeFunction),
 		PackageAlias:            baseAnn.ResolvedType.PackageAlias,
 		CanonicalPackagePath:    baseAnn.ResolvedType.CanonicalPackagePath,
+		CanonicalTypeString:     "",
 		IsSynthetic:             false,
 		IsExportedPackageSymbol: false,
 		InitialPackagePath:      "",
@@ -663,7 +664,7 @@ func (tr *TypeResolver) handleUnknownMember(
 	baseTypeName := goastutil.ASTToTypeString(baseAnn.ResolvedType.TypeExpression, baseAnn.ResolvedType.PackageAlias)
 	message := fmt.Sprintf("Property '%s' does not exist on type '%s'", propName, baseTypeName)
 
-	if propName == "length" && tr.isLenable(baseAnn.ResolvedType) {
+	if propName == "length" && tr.isLenable(ctx, baseAnn.ResolvedType) {
 		message += ". Did you mean to use the built-in len() function? (e.g., len(variable))"
 		analysisContext.addDiagnosticForExpression(ast_domain.Error, message, n, location.Add(n.RelativeLocation), n.GoAnnotations, annotator_dto.CodeUndefinedMember)
 		return newFallbackAnnotation()
@@ -672,6 +673,7 @@ func (tr *TypeResolver) handleUnknownMember(
 	importerPackagePath, importerFilePath := tr.determineMethodLookupContext(ctx, analysisContext, baseAnn)
 
 	suggestions := tr.inspector.GetAllFieldsAndMethods(
+		ctx,
 		baseAnn.ResolvedType.TypeExpression,
 		importerPackagePath,
 		importerFilePath,
@@ -702,6 +704,7 @@ func (tr *TypeResolver) findCallSignature(
 	analysisContext *AnalysisContext,
 	callee *ast_domain.MemberExpression,
 ) (*inspector_dto.FunctionSignature, *ast_domain.GoGeneratorAnnotation, *inspector_dto.Method, bool) {
+	ctx, l := logger_domain.From(ctx, log)
 	baseAnn := getAnnotationFromExpression(callee.Base)
 	if baseAnn == nil {
 		return nil, nil, nil, false
@@ -711,8 +714,8 @@ func (tr *TypeResolver) findCallSignature(
 		return nil, baseAnn, nil, false
 	}
 
-	if analysisContext.Logger.Enabled(logger_domain.LevelTrace) {
-		analysisContext.Logger.Trace("[DEEP_DEBUG] findCallSignature",
+	if l.Enabled(ctx, logger_domain.LevelTrace) {
+		l.Trace(ctx, "[DEEP_DEBUG] findCallSignature",
 			logger_domain.String(logKeyCallee, callee.String()),
 			logger_domain.String("baseType", tr.logAnn(baseAnn)),
 			logger_domain.String("methodName", prop.Name),
@@ -720,7 +723,7 @@ func (tr *TypeResolver) findCallSignature(
 	}
 
 	if baseAnn.ResolvedType != nil && baseAnn.ResolvedType.TypeExpression == nil {
-		sig, ann, found := tr.findPackageFunctionSignature(analysisContext, baseAnn, prop.Name, callee)
+		sig, ann, found := tr.findPackageFunctionSignature(ctx, analysisContext, baseAnn, prop.Name, callee)
 		return sig, ann, nil, found
 	}
 
@@ -728,15 +731,15 @@ func (tr *TypeResolver) findCallSignature(
 		return tr.findMethodOnTypeSignature(ctx, analysisContext, baseAnn, prop.Name, callee)
 	}
 
-	if analysisContext.Logger.Enabled(logger_domain.LevelTrace) {
-		analysisContext.Logger.Trace("  -> Outcome: Signature NOT found.", logger_domain.String(logKeyCallee, callee.String()))
+	if l.Enabled(ctx, logger_domain.LevelTrace) {
+		l.Trace(ctx, "  -> Outcome: Signature NOT found.", logger_domain.String(logKeyCallee, callee.String()))
 	}
 	return nil, baseAnn, nil, false
 }
 
 // findPackageFunctionSignature looks up a function in a package.
 //
-// Takes ctx (*AnalysisContext) which provides the analysis state and logger.
+// Takes analysisContext (*AnalysisContext) which provides the analysis state.
 // Takes baseAnn (*ast_domain.GoGeneratorAnnotation) which contains the resolved package
 // information.
 // Takes functionName (string) which is the name of the function to find.
@@ -748,32 +751,32 @@ func (tr *TypeResolver) findCallSignature(
 // Returns *ast_domain.GoGeneratorAnnotation which is the base annotation.
 // Returns bool which is true if the function was found.
 func (tr *TypeResolver) findPackageFunctionSignature(
-	ctx *AnalysisContext,
+	ctx context.Context,
+	analysisContext *AnalysisContext,
 	baseAnn *ast_domain.GoGeneratorAnnotation,
 	functionName string,
 	callee *ast_domain.MemberExpression,
 ) (*inspector_dto.FunctionSignature, *ast_domain.GoGeneratorAnnotation, bool) {
-	if ctx.Logger.Enabled(logger_domain.LevelTrace) {
-		ctx.Logger.Trace("  -> Path: Trying as package function.",
-			logger_domain.String("packageAlias", baseAnn.ResolvedType.PackageAlias))
-	}
+	ctx, l := logger_domain.From(ctx, log)
+	l.Trace(ctx, "  -> Path: Trying as package function.",
+		logger_domain.String("packageAlias", baseAnn.ResolvedType.PackageAlias))
 
 	sig := tr.inspector.FindFuncSignature(
 		baseAnn.ResolvedType.PackageAlias,
 		functionName,
-		ctx.CurrentGoFullPackagePath,
-		ctx.CurrentGoSourcePath,
+		analysisContext.CurrentGoFullPackagePath,
+		analysisContext.CurrentGoSourcePath,
 	)
 
 	if sig != nil {
-		if ctx.Logger.Enabled(logger_domain.LevelTrace) {
-			ctx.Logger.Trace("  -> Outcome: Found signature.", logger_domain.String(logKeyCallee, callee.String()))
+		if l.Enabled(ctx, logger_domain.LevelTrace) {
+			l.Trace(ctx, "  -> Outcome: Found signature.", logger_domain.String(logKeyCallee, callee.String()))
 		}
 		return sig, baseAnn, true
 	}
 
-	if ctx.Logger.Enabled(logger_domain.LevelTrace) {
-		ctx.Logger.Trace("  -> Outcome: Signature NOT found.", logger_domain.String(logKeyCallee, callee.String()))
+	if l.Enabled(ctx, logger_domain.LevelTrace) {
+		l.Trace(ctx, "  -> Outcome: Signature NOT found.", logger_domain.String(logKeyCallee, callee.String()))
 	}
 	return nil, baseAnn, false
 }
@@ -798,34 +801,33 @@ func (tr *TypeResolver) findMethodOnTypeSignature(
 	methodName string,
 	callee *ast_domain.MemberExpression,
 ) (*inspector_dto.FunctionSignature, *ast_domain.GoGeneratorAnnotation, *inspector_dto.Method, bool) {
-	if analysisContext.Logger.Enabled(logger_domain.LevelTrace) {
-		analysisContext.Logger.Trace("  -> Path: Trying as method on a type.",
-			logger_domain.String("packageAlias", baseAnn.ResolvedType.PackageAlias))
-	}
+	ctx, l := logger_domain.From(ctx, log)
+	l.Trace(ctx, "  -> Path: Trying as method on a type.",
+		logger_domain.String("packageAlias", baseAnn.ResolvedType.PackageAlias))
 
 	importerPackagePath := analysisContext.CurrentGoFullPackagePath
 	importerFilePath := analysisContext.CurrentGoSourcePath
 
-	if analysisContext.Logger.Enabled(logger_domain.LevelTrace) {
-		analysisContext.Logger.Trace("[findCallSignature] Initial context for method lookup",
-			logger_domain.String("pkg", importerPackagePath),
-			logger_domain.String("file", importerFilePath),
-		)
-	}
+	l.Trace(ctx, "[findCallSignature] Initial context for method lookup",
+		logger_domain.String("pkg", importerPackagePath),
+		logger_domain.String("file", importerFilePath),
+	)
 
 	importerPackagePath, importerFilePath = tr.resolveExternalTypeContext(
-		ctx, analysisContext, baseAnn, importerPackagePath, importerFilePath)
+		ctx, baseAnn, importerPackagePath, importerFilePath)
 
-	methodInfo := tr.inspector.FindMethodInfo(
+	methodInfo := tr.inspector.FindMethodInfoCanonical(
+		ctx,
 		baseAnn.ResolvedType.TypeExpression,
+		baseAnn.ResolvedType.CanonicalTypeString,
 		methodName,
 		importerPackagePath,
 		importerFilePath,
 	)
 
 	if methodInfo != nil {
-		if analysisContext.Logger.Enabled(logger_domain.LevelTrace) {
-			analysisContext.Logger.Trace("  -> Outcome: Found method info.",
+		if l.Enabled(ctx, logger_domain.LevelTrace) {
+			l.Trace(ctx, "  -> Outcome: Found method info.",
 				logger_domain.String(logKeyCallee, callee.String()),
 				logger_domain.String("definingPackage", methodInfo.DeclaringPackagePath),
 				logger_domain.String("definingFile", methodInfo.DefinitionFilePath))
@@ -833,8 +835,8 @@ func (tr *TypeResolver) findMethodOnTypeSignature(
 		return &methodInfo.Signature, baseAnn, methodInfo, true
 	}
 
-	if analysisContext.Logger.Enabled(logger_domain.LevelTrace) {
-		analysisContext.Logger.Trace("  -> Outcome: Method NOT found.", logger_domain.String(logKeyCallee, callee.String()))
+	if l.Enabled(ctx, logger_domain.LevelTrace) {
+		l.Trace(ctx, "  -> Outcome: Method NOT found.", logger_domain.String(logKeyCallee, callee.String()))
 	}
 	return nil, baseAnn, nil, false
 }
@@ -845,7 +847,6 @@ func (tr *TypeResolver) findMethodOnTypeSignature(
 // switched to that package's defining file so the following method lookup searches the
 // right place. The inputs are returned unchanged when the base type is local.
 //
-// Takes analysisContext (*AnalysisContext) which provides the logger and current context.
 // Takes baseAnn (*ast_domain.GoGeneratorAnnotation) which describes the base type.
 // Takes importerPackagePath (string) which is the current package path to start from.
 // Takes importerFilePath (string) which is the current file path to start from.
@@ -854,41 +855,38 @@ func (tr *TypeResolver) findMethodOnTypeSignature(
 // Returns string which is the file path to use for the lookup.
 func (tr *TypeResolver) resolveExternalTypeContext(
 	ctx context.Context,
-	analysisContext *AnalysisContext,
 	baseAnn *ast_domain.GoGeneratorAnnotation,
-	importerPackagePath string,
-	importerFilePath string,
-) (packagePath, filePath string) {
+	importerPackagePath, importerFilePath string) (packagePath,
+	filePath string,
+) {
+	ctx, l := logger_domain.From(ctx, log)
 	if baseAnn.ResolvedType.CanonicalPackagePath == "" {
-		analysisContext.Logger.Trace("[findCallSignature] No context switch needed; base type is in the current package.")
+		l.Trace(ctx, "[findCallSignature] No context switch needed; base type is in the current package.")
 		return importerPackagePath, importerFilePath
 	}
 
-	if analysisContext.Logger.Enabled(logger_domain.LevelTrace) {
-		analysisContext.Logger.Trace("[findCallSignature] Context Switch: Base type is from an external package.",
-			logger_domain.String("old_pkg_path", importerPackagePath),
-			logger_domain.String("new_pkg_path", baseAnn.ResolvedType.CanonicalPackagePath),
-		)
-	}
+	l.Trace(ctx, "[findCallSignature] Context Switch: Base type is from an external package.",
+		logger_domain.String("old_pkg_path", importerPackagePath),
+		logger_domain.String("new_pkg_path", baseAnn.ResolvedType.CanonicalPackagePath),
+	)
 	importerPackagePath = baseAnn.ResolvedType.CanonicalPackagePath
 
-	baseTypeDto, _ := tr.inspector.ResolveExprToNamedTypeWithMemoization(
+	baseTypeDto, _ := tr.resolveNamedTypeInfo(
 		ctx,
 		baseAnn.ResolvedType.TypeExpression,
+		baseAnn.ResolvedType.CanonicalTypeString,
 		importerPackagePath,
 		importerFilePath,
 	)
 	if baseTypeDto == nil || baseTypeDto.DefinedInFilePath == "" {
-		analysisContext.Logger.Trace("[findCallSignature] Context Switch: Could not find specific DTO for base type; proceeding with best-effort file path.")
+		l.Trace(ctx, "[findCallSignature] Context Switch: Could not find specific DTO for base type; proceeding with best-effort file path.")
 		return importerPackagePath, importerFilePath
 	}
 
-	if analysisContext.Logger.Enabled(logger_domain.LevelTrace) {
-		analysisContext.Logger.Trace("[findCallSignature] Context Switch: Found specific defining file for base type.",
-			logger_domain.String("old_file_path", importerFilePath),
-			logger_domain.String("new_file_path", baseTypeDto.DefinedInFilePath),
-		)
-	}
+	l.Trace(ctx, "[findCallSignature] Context Switch: Found specific defining file for base type.",
+		logger_domain.String("old_file_path", importerFilePath),
+		logger_domain.String("new_file_path", baseTypeDto.DefinedInFilePath),
+	)
 	return importerPackagePath, baseTypeDto.DefinedInFilePath
 }
 
@@ -964,13 +962,15 @@ func (tr *TypeResolver) findUnexportedFuncDeclInCurrentContext(ctx *AnalysisCont
 //
 // Returns *inspector_dto.FunctionSignature which contains the parsed parameter and return
 // types, or nil if functionDeclaration or functionDeclaration.Type is nil.
-func (*TypeResolver) parseSignatureFromFuncDecl(functionDeclaration *goast.FuncDecl, ctx *AnalysisContext) *inspector_dto.FunctionSignature {
+func (tr *TypeResolver) parseSignatureFromFuncDecl(functionDeclaration *goast.FuncDecl, ctx *AnalysisContext) *inspector_dto.FunctionSignature {
 	if functionDeclaration == nil || functionDeclaration.Type == nil {
 		return nil
 	}
 	return &inspector_dto.FunctionSignature{
 		Params:               parseFieldListTypeStrings(functionDeclaration.Type.Params, ctx.CurrentGoPackageName),
 		Results:              parseFieldListTypeStrings(functionDeclaration.Type.Results, ctx.CurrentGoPackageName),
+		CanonicalParams:      tr.sourceFieldListCanonicals(ctx, functionDeclaration.Type.Params),
+		CanonicalResults:     tr.sourceFieldListCanonicals(ctx, functionDeclaration.Type.Results),
 		ParamNames:           nil,
 		TypeParamNames:       nil,
 		TypeParamConstraints: nil,

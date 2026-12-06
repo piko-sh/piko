@@ -1,6 +1,5 @@
-<!-- Reusable layout partial with nested navigation, a default <piko:slot> for
-     main content, and a named "sidebar" slot with fallback content.
-     See https://piko.sh/docs/guide/partials -->
+<!-- The sidebar slot supplies fallback content when a page provides only the main
+     content. -->
 <template>
   <div class="layout">
     <header class="layout-header">

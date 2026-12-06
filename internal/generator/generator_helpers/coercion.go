@@ -18,9 +18,6 @@
 
 package generator_helpers
 
-// Provides runtime coercion helpers for converting any/interface{} values to specific
-// types. These are used when the source type is not known at compile time.
-
 import (
 	"fmt"
 	"reflect"

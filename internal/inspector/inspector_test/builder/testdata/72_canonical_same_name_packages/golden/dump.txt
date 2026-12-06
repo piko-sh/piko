@@ -1,0 +1,93 @@
+--- PACKAGE: testcase_72_canonical_same_name_packages ---
+[Package Info]
+  - Name:    main
+
+[File-Scoped Imports]
+  > File: 72_canonical_same_name_packages/src/main.go
+    - import "impostor"           -> testcase_72_canonical_same_name_packages/impostor
+    - import "store"              -> testcase_72_canonical_same_name_packages/store
+
+[Named Types]
+  (none)
+
+[Package-Level Functions]
+  (none)
+
+--- PACKAGE: testcase_72_canonical_same_name_packages/impostor ---
+[Package Info]
+  - Name:    impostor
+
+[File-Scoped Imports]
+  > File: 72_canonical_same_name_packages/src/impostor/impostor.go
+    - import "models"             -> testcase_72_canonical_same_name_packages/vendorb/models
+
+[Named Types]
+  > type Impostor
+    - Defined In:      72_canonical_same_name_packages/src/impostor/impostor.go
+    - TypeString:      impostor.Impostor
+    - Underlying:      struct{Key models.Key}
+    - Stringability:   0
+    - Fields:
+      - Key                  models.Key
+        (Canonical Package: testcase_72_canonical_same_name_packages/vendorb/models)
+    - Methods:
+      - func (T) Get             func(models.Key) bool
+
+[Package-Level Functions]
+  (none)
+
+--- PACKAGE: testcase_72_canonical_same_name_packages/store ---
+[Package Info]
+  - Name:    store
+
+[File-Scoped Imports]
+  > File: 72_canonical_same_name_packages/src/store/store.go
+    - import "models"             -> testcase_72_canonical_same_name_packages/vendora/models
+
+[Named Types]
+  > type Store
+    - Defined In:      72_canonical_same_name_packages/src/store/store.go
+    - TypeString:      store.Store
+    - Underlying:      interface{Get(key models.Key) bool}
+    - Stringability:   0
+    - Methods:
+      - func (T) Get             func(models.Key) bool
+
+[Package-Level Functions]
+  (none)
+
+--- PACKAGE: testcase_72_canonical_same_name_packages/vendora/models ---
+[Package Info]
+  - Name:    models
+
+[File-Scoped Imports]
+  > File: 72_canonical_same_name_packages/src/vendora/models/models.go
+    (no imports in this file)
+
+[Named Types]
+  > type Key
+    - Defined In:      72_canonical_same_name_packages/src/vendora/models/models.go
+    - TypeString:      models.Key
+    - Underlying:      string
+    - Stringability:   0
+
+[Package-Level Functions]
+  (none)
+
+--- PACKAGE: testcase_72_canonical_same_name_packages/vendorb/models ---
+[Package Info]
+  - Name:    models
+
+[File-Scoped Imports]
+  > File: 72_canonical_same_name_packages/src/vendorb/models/models.go
+    (no imports in this file)
+
+[Named Types]
+  > type Key
+    - Defined In:      72_canonical_same_name_packages/src/vendorb/models/models.go
+    - TypeString:      models.Key
+    - Underlying:      string
+    - Stringability:   0
+
+[Package-Level Functions]
+  (none)

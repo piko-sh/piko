@@ -46,6 +46,10 @@ type SendParams = notification_dto.SendParams
 // NotificationContent contains the core content of a notification.
 type NotificationContent = notification_dto.NotificationContent
 
+// NotificationContext holds metadata about a notification, such as its priority, source,
+// environment, service name, trace ID and timestamp.
+type NotificationContext = notification_dto.NotificationContext
+
 // NotificationPriority represents the urgency level of a notification.
 type NotificationPriority = notification_dto.NotificationPriority
 

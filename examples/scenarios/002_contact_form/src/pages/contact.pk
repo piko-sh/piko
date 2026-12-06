@@ -1,6 +1,4 @@
-<!-- Form submission via a server action. p-on:submit.prevent intercepts the
-     form and calls handleSubmit, which invokes the Go action from the browser.
-     See https://piko.sh/docs/guide/server-actions -->
+<!-- The submit handler calls the Go action and keeps the browser on the form page. -->
 <template>
   <div id="app">
     <h1>Contact us</h1>

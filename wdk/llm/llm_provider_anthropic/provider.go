@@ -136,9 +136,9 @@ func (p *anthropicProvider) Complete(ctx context.Context, request *llm_dto.Compl
 		return p.completeWithStructuredOutput(ctx, request, model)
 	}
 
-	params := p.buildMessageParams(request, model)
+	params := p.buildMessageParams(ctx, request, model)
 
-	l.Debug("Sending Anthropic completion request",
+	l.Debug(ctx, "Sending Anthropic completion request",
 		logger.String("model", model),
 		logger.Int("message_count", len(request.Messages)),
 	)
@@ -278,7 +278,7 @@ func (p *anthropicProvider) DefaultModel() string {
 //
 // Returns anthropic.MessageNewParams which is the converted parameters ready for the
 // Anthropic API.
-func (p *anthropicProvider) buildMessageParams(request *llm_dto.CompletionRequest, model string) anthropic.MessageNewParams {
+func (p *anthropicProvider) buildMessageParams(ctx context.Context, request *llm_dto.CompletionRequest, model string) anthropic.MessageNewParams {
 	maxTokens := p.defaultMaxToken
 	if request.MaxTokens != nil {
 		maxTokens = *request.MaxTokens
@@ -287,7 +287,7 @@ func (p *anthropicProvider) buildMessageParams(request *llm_dto.CompletionReques
 	params := anthropic.MessageNewParams{
 		Model:     anthropic.Model(model),
 		MaxTokens: int64(maxTokens),
-		Messages:  p.convertMessages(request.Messages),
+		Messages:  p.convertMessages(ctx, request.Messages),
 	}
 
 	system := p.extractSystemMessage(request.Messages)
@@ -343,13 +343,13 @@ func (*anthropicProvider) extractSystemMessage(messages []llm_dto.Message) strin
 // Takes messages ([]llm_dto.Message) which contains the messages to convert.
 //
 // Returns []anthropic.MessageParam which contains the converted messages.
-func (p *anthropicProvider) convertMessages(messages []llm_dto.Message) []anthropic.MessageParam {
+func (p *anthropicProvider) convertMessages(ctx context.Context, messages []llm_dto.Message) []anthropic.MessageParam {
 	result := make([]anthropic.MessageParam, 0, len(messages))
 	for _, message := range messages {
 		if message.Role == llm_dto.RoleSystem {
 			continue
 		}
-		result = append(result, p.convertMessage(message))
+		result = append(result, p.convertMessage(ctx, message))
 	}
 	return result
 }
@@ -359,10 +359,10 @@ func (p *anthropicProvider) convertMessages(messages []llm_dto.Message) []anthro
 // Takes message (llm_dto.Message) which is the message to convert.
 //
 // Returns anthropic.MessageParam which is the converted message in Anthropic API format.
-func (p *anthropicProvider) convertMessage(message llm_dto.Message) anthropic.MessageParam {
+func (p *anthropicProvider) convertMessage(ctx context.Context, message llm_dto.Message) anthropic.MessageParam {
 	switch message.Role {
 	case llm_dto.RoleAssistant:
-		return p.convertAssistantMessage(message)
+		return p.convertAssistantMessage(ctx, message)
 	case llm_dto.RoleTool:
 		toolCallID := ""
 		if message.ToolCallID != nil {
@@ -383,7 +383,7 @@ func (p *anthropicProvider) convertMessage(message llm_dto.Message) anthropic.Me
 // Takes message (llm_dto.Message) which is the assistant message to convert.
 //
 // Returns anthropic.MessageParam which is the converted assistant message.
-func (*anthropicProvider) convertAssistantMessage(message llm_dto.Message) anthropic.MessageParam {
+func (*anthropicProvider) convertAssistantMessage(ctx context.Context, message llm_dto.Message) anthropic.MessageParam {
 	if len(message.ToolCalls) == 0 {
 		return anthropic.NewAssistantMessage(anthropic.NewTextBlock(message.Content))
 	}
@@ -395,8 +395,8 @@ func (*anthropicProvider) convertAssistantMessage(message llm_dto.Message) anthr
 	for _, toolCall := range message.ToolCalls {
 		var inputMap map[string]any
 		if unmarshalError := json.Unmarshal([]byte(toolCall.Function.Arguments), &inputMap); unmarshalError != nil {
-			_, warningLogger := logger.From(context.Background(), nil)
-			warningLogger.Warn("failed to unmarshal tool call arguments",
+			_, l := logger.From(ctx, log)
+			l.Warn(ctx, "failed to unmarshal tool call arguments",
 				logger.String("function", toolCall.Function.Name),
 				logger.Error(unmarshalError))
 		}

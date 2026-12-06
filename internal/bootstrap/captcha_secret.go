@@ -73,9 +73,9 @@ var (
 // auto-resolution.
 //
 // Returns []byte which is the resolved HMAC secret.
-func resolveCaptchaSecret(configSecret string) []byte {
+func resolveCaptchaSecret(ctx context.Context, configSecret string) []byte {
 	captchaSecretOnce.Do(func() {
-		resolvedCaptchaSecret = doResolveCaptchaSecret(configSecret)
+		resolvedCaptchaSecret = doResolveCaptchaSecret(ctx, configSecret)
 	})
 
 	return resolvedCaptchaSecret
@@ -87,11 +87,11 @@ func resolveCaptchaSecret(configSecret string) []byte {
 // auto-resolution.
 //
 // Returns []byte which is the resolved secret.
-func doResolveCaptchaSecret(configSecret string) []byte {
-	_, l := logger_domain.From(context.Background(), log)
+func doResolveCaptchaSecret(ctx context.Context, configSecret string) []byte {
+	ctx, l := logger_domain.From(ctx, log)
 
 	if configSecret != "" {
-		l.Notice("Using captcha secret from configuration")
+		l.Notice(ctx, "Using captcha secret from configuration")
 		return []byte(configSecret)
 	}
 
@@ -103,29 +103,29 @@ func doResolveCaptchaSecret(configSecret string) []byte {
 		sandbox, err = createCaptchaTempSandbox()
 	}
 	if err != nil {
-		l.Warn("Failed to create temp sandbox for captcha secret; generating ephemeral secret. "+
+		l.Warn(ctx, "Failed to create temp sandbox for captcha secret; generating ephemeral secret. "+
 			"Tokens will be invalidated on restart. Set security.captchaSecretKey for persistence.",
 			logger_domain.Error(err))
-		return generateCaptchaSecret()
+		return generateCaptchaSecret(ctx)
 	}
 	defer func() { _ = sandbox.Close() }()
 
 	secret, err := readCaptchaSecretFromSandbox(sandbox)
 	if err == nil {
-		l.Notice("Using persisted captcha secret from temp file",
+		l.Notice(ctx, "Using persisted captcha secret from temp file",
 			logger_domain.String("path", sandbox.Root()))
 		return secret
 	}
 
-	secret = generateCaptchaSecret()
+	secret = generateCaptchaSecret(ctx)
 
 	err = writeCaptchaSecretToSandbox(sandbox, secret)
 	if err != nil {
-		l.Warn("Generated ephemeral captcha secret (failed to persist to temp file). "+
+		l.Warn(ctx, "Generated ephemeral captcha secret (failed to persist to temp file). "+
 			"Tokens will be invalidated on restart.",
 			logger_domain.Error(err))
 	} else {
-		l.Notice("Generated new captcha secret and persisted to temp file",
+		l.Notice(ctx, "Generated new captcha secret and persisted to temp file",
 			logger_domain.String("path", sandbox.Root()))
 	}
 
@@ -187,11 +187,11 @@ func writeCaptchaSecretToSandbox(sandbox safedisk.Sandbox, secret []byte) error 
 // generateCaptchaSecret creates a new random secret using secure random bytes.
 //
 // Returns []byte which is the generated secret.
-func generateCaptchaSecret() []byte {
+func generateCaptchaSecret(ctx context.Context) []byte {
 	secret := make([]byte, captchaSecretLength)
 	if _, err := rand.Read(secret); err != nil {
-		_, l := logger_domain.From(context.Background(), log)
-		l.Error("crypto/rand failed for captcha secret", logger_domain.Error(err))
+		ctx, l := logger_domain.From(ctx, log)
+		l.Error(ctx, "crypto/rand failed for captcha secret", logger_domain.Error(err))
 		return generateFallbackSecret()
 	}
 

@@ -55,22 +55,21 @@ func TestAttributeEmitter_Emit_Orchestration(t *testing.T) {
 		},
 		{
 			name: "dynamic attributes (p-bind)",
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				TagName: "div",
-				Binds: map[string]*ast_domain.Directive{
-					"id": {
-						Expression: &ast_domain.Identifier{
-							Name: "elementId",
-							GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-								BaseCodeGenVarName: new("elementId"),
-								ResolvedType: &ast_domain.ResolvedTypeInfo{
-									TypeExpression: cachedIdent("string"),
-								},
+			}).SetBinds(map[string]*ast_domain.Directive{
+				"id": {
+					Expression: &ast_domain.Identifier{
+						Name: "elementId",
+						GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+							BaseCodeGenVarName: new("elementId"),
+							ResolvedType: &ast_domain.ResolvedTypeInfo{
+								TypeExpression: cachedIdent("string"),
 							},
 						},
 					},
 				},
-			},
+			}),
 			expectedMinStatements: 1,
 			validateFunc: func(t *testing.T, statements []goast.Stmt, diagnostics []*ast_domain.Diagnostic) {
 				assert.Empty(t, diagnostics)
@@ -80,23 +79,22 @@ func TestAttributeEmitter_Emit_Orchestration(t *testing.T) {
 		},
 		{
 			name: "boolean attribute",
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				TagName: "input",
-				DynamicAttributes: []ast_domain.DynamicAttribute{
-					{
-						Name: "disabled",
-						Expression: &ast_domain.Identifier{
-							Name: "isDisabled",
-							GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-								BaseCodeGenVarName: new("isDisabled"),
-								ResolvedType: &ast_domain.ResolvedTypeInfo{
-									TypeExpression: cachedIdent("bool"),
-								},
+			}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+				{
+					Name: "disabled",
+					Expression: &ast_domain.Identifier{
+						Name: "isDisabled",
+						GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+							BaseCodeGenVarName: new("isDisabled"),
+							ResolvedType: &ast_domain.ResolvedTypeInfo{
+								TypeExpression: cachedIdent("bool"),
 							},
 						},
 					},
 				},
-			},
+			}),
 			expectedMinStatements: 1,
 			validateFunc: func(t *testing.T, statements []goast.Stmt, diagnostics []*ast_domain.Diagnostic) {
 				assert.Empty(t, diagnostics)
@@ -113,19 +111,18 @@ func TestAttributeEmitter_Emit_Orchestration(t *testing.T) {
 		},
 		{
 			name: "p-class directive",
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				TagName: "div",
-				DirClass: &ast_domain.Directive{
-					Expression: &ast_domain.StringLiteral{
-						Value: "btn btn-primary",
-						GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-							ResolvedType: &ast_domain.ResolvedTypeInfo{
-								TypeExpression: cachedIdent("string"),
-							},
+			}).SetDirective(ast_domain.DirectiveClass, &ast_domain.Directive{
+				Expression: &ast_domain.StringLiteral{
+					Value: "btn btn-primary",
+					GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+						ResolvedType: &ast_domain.ResolvedTypeInfo{
+							TypeExpression: cachedIdent("string"),
 						},
 					},
 				},
-			},
+			}),
 			expectedMinStatements: 1,
 			validateFunc: func(t *testing.T, statements []goast.Stmt, diagnostics []*ast_domain.Diagnostic) {
 				assert.Empty(t, diagnostics)
@@ -134,31 +131,30 @@ func TestAttributeEmitter_Emit_Orchestration(t *testing.T) {
 		},
 		{
 			name: "p-style directive",
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				TagName: "div",
-				DirStyle: &ast_domain.Directive{
-					Expression: &ast_domain.ObjectLiteral{
-						Pairs: map[string]ast_domain.Expression{
-							"color": &ast_domain.StringLiteral{
-								Value: "red",
-								GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-									ResolvedType: &ast_domain.ResolvedTypeInfo{
-										TypeExpression: cachedIdent("string"),
-									},
+			}).SetDirective(ast_domain.DirectiveStyle, &ast_domain.Directive{
+				Expression: &ast_domain.ObjectLiteral{
+					Pairs: map[string]ast_domain.Expression{
+						"color": &ast_domain.StringLiteral{
+							Value: "red",
+							GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+								ResolvedType: &ast_domain.ResolvedTypeInfo{
+									TypeExpression: cachedIdent("string"),
 								},
 							},
-							"fontSize": &ast_domain.StringLiteral{
-								Value: "16px",
-								GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-									ResolvedType: &ast_domain.ResolvedTypeInfo{
-										TypeExpression: cachedIdent("string"),
-									},
+						},
+						"fontSize": &ast_domain.StringLiteral{
+							Value: "16px",
+							GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+								ResolvedType: &ast_domain.ResolvedTypeInfo{
+									TypeExpression: cachedIdent("string"),
 								},
 							},
 						},
 					},
 				},
-			},
+			}),
 			expectedMinStatements: 1,
 			validateFunc: func(t *testing.T, statements []goast.Stmt, diagnostics []*ast_domain.Diagnostic) {
 				assert.Empty(t, diagnostics)
@@ -186,35 +182,33 @@ func TestAttributeEmitter_Emit_Orchestration(t *testing.T) {
 		},
 		{
 			name: "mixed attributes (integration test)",
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				TagName: "button",
 				Attributes: []ast_domain.HTMLAttribute{
 					{Name: "type", Value: "submit"},
 				},
-				Binds: map[string]*ast_domain.Directive{
-					"disabled": {
-						Expression: &ast_domain.Identifier{
-							Name: "isDisabled",
-							GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-								BaseCodeGenVarName: new("isDisabled"),
-								ResolvedType: &ast_domain.ResolvedTypeInfo{
-									TypeExpression: cachedIdent("bool"),
-								},
-							},
-						},
-					},
-				},
-				DirClass: &ast_domain.Directive{
-					Expression: &ast_domain.StringLiteral{
-						Value: "btn btn-primary",
+			}).SetBinds(map[string]*ast_domain.Directive{
+				"disabled": {
+					Expression: &ast_domain.Identifier{
+						Name: "isDisabled",
 						GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+							BaseCodeGenVarName: new("isDisabled"),
 							ResolvedType: &ast_domain.ResolvedTypeInfo{
-								TypeExpression: cachedIdent("string"),
+								TypeExpression: cachedIdent("bool"),
 							},
 						},
 					},
 				},
-			},
+			}).SetDirective(ast_domain.DirectiveClass, &ast_domain.Directive{
+				Expression: &ast_domain.StringLiteral{
+					Value: "btn btn-primary",
+					GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+						ResolvedType: &ast_domain.ResolvedTypeInfo{
+							TypeExpression: cachedIdent("string"),
+						},
+					},
+				},
+			}),
 			expectedMinStatements: 3,
 			validateFunc: func(t *testing.T, statements []goast.Stmt, diagnostics []*ast_domain.Diagnostic) {
 				assert.Empty(t, diagnostics)
@@ -237,7 +231,9 @@ func TestAttributeEmitter_Emit_Orchestration(t *testing.T) {
 			nodeEmitter := requireNodeEmitter(t, em)
 			attributeEmitter := requireAttributeEmitter(t, nodeEmitter)
 
-			statements, diagnostics := attributeEmitter.emit(nodeVar, tc.node)
+			node := materialisedFor(t, em, tc.node)
+			plan := em.planner().PlanMaterialised(node, "")
+			statements, diagnostics := attributeEmitter.emitSlots(nodeVar, node, plan.Slots)
 
 			tc.validateFunc(t, statements, diagnostics)
 			assert.GreaterOrEqual(t, len(statements), tc.expectedMinStatements)

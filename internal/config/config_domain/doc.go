@@ -33,9 +33,9 @@
 //	}
 //
 //	config := &Config{}
-//	ctx, err := config_domain.Load(context.Background(), config, config_domain.LoaderOptions{
-//	    FilePaths: []string{"config.yaml"},
-//	})
+//	ctx := context.Background()
+//	options := config_domain.LoaderOptions{FilePaths: []string{"config.yaml"}}
+//	_, err := config_domain.Load(ctx, config, options)
 //
 // For secrets that should be resolved lazily:
 //
@@ -61,6 +61,13 @@
 //  6. Command-line flags
 //  7. Resolver placeholders (e.g., "env:SECRET_KEY")
 //  8. Validation (via pluggable StructValidator interface)
+//
+// # Website configuration
+//
+// [ResolveWebsiteConfig] validates the programmatic configuration when supplied.
+// Otherwise it reads config.json at the project root and warns about unknown keys.
+// [WithWebsiteConfigMaxBytes] overrides the default file size limit. The server warns
+// when its [WebsiteConfigFingerprint] differs from the generated manifest.
 //
 // # Thread safety
 //

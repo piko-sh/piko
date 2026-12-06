@@ -168,10 +168,10 @@ export class PikoPlayground {
   }
 
   /**
-   * Parses a PK template into an AST with diagnostics.
+   * parseTemplate rejects requests because template parsing is unavailable.
    *
    * @param request - The parse request with template content.
-   * @returns The parsed AST and diagnostics.
+   * @returns A rejected promise.
    * @throws {ApiNotAvailableError} If the playground is not initialised.
    */
   async parseTemplate(
@@ -182,10 +182,10 @@ export class PikoPlayground {
   }
 
   /**
-   * Renders a template preview to HTML.
+   * renderPreview rejects preview requests. Use render to produce HTML.
    *
    * @param request - The render request with template content and optional props.
-   * @returns The rendered HTML output and diagnostics.
+   * @returns A rejected promise.
    * @throws {ApiNotAvailableError} If the playground is not initialised.
    */
   async renderPreview(

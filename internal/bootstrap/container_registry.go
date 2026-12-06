@@ -80,9 +80,9 @@ const (
 // Returns error when the service could not be created.
 func (c *Container) GetRegistryService() (registry_domain.RegistryService, error) {
 	c.registryOnce.Do(func() {
-		_, l := logger_domain.From(c.GetAppContext(), log)
+		ctx, l := logger_domain.From(c.GetAppContext(), log)
 		if c.registryServiceOverride != nil {
-			l.Internal("Using provided RegistryService override.")
+			l.Internal(ctx, "Using provided RegistryService override.")
 			c.registryService = c.registryServiceOverride
 			return
 		}
@@ -96,8 +96,8 @@ func (c *Container) GetRegistryService() (registry_domain.RegistryService, error
 // Sets c.registryErr and returns early when the database provider is not available, the
 // database type is not supported, or blob storage setup fails.
 func (c *Container) createDefaultRegistryService() {
-	_, l := logger_domain.From(c.GetAppContext(), log)
-	l.Internal("Creating default RegistryService...")
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
+	l.Internal(ctx, "Creating default RegistryService...")
 
 	metaStore, err := c.createRegistryMetadataStore()
 	if err != nil {
@@ -129,8 +129,8 @@ func (c *Container) createDefaultRegistryService() {
 		variantOrigin = registry_dto.VariantOriginBuild
 		release, hash := buildReleaseIdentity(c.releaseIDOverride)
 		if release == unversionedReleaseID {
-			_, l := logger_domain.From(c.GetAppContext(), log)
-			l.Warn("Build has no release identifier (no WithReleaseID and no VCS revision); a canary or A/B rollout needs a distinct release per build, so set WithReleaseID")
+			ctx, l := logger_domain.From(c.GetAppContext(), log)
+			l.Warn(ctx, "Build has no release identifier (no WithReleaseID and no VCS revision); a canary or A/B rollout needs a distinct release per build, so set WithReleaseID")
 		}
 		serviceOptions = append(serviceOptions, registry_domain.WithDefaultBuildIdentity(release, hash))
 	}
@@ -187,8 +187,8 @@ func (c *Container) createRegistryMetadataStore() (registry_domain.MetadataStore
 // Returns registry_domain.MetadataStore which is the composed union store.
 // Returns error when the seed cannot be loaded or the overlay cannot be built.
 func (c *Container) createEmbeddedUnionRegistryStore() (registry_domain.MetadataStore, error) {
-	_, l := logger_domain.From(c.GetAppContext(), log)
-	l.Internal("Creating union registry store from the embedded base and a writable overlay")
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
+	l.Internal(ctx, "Creating union registry store from the embedded base and a writable overlay")
 
 	seed, err := persistence.LoadRegistryArtefactsFromFS(c.GetAppContext(), c.embeddedPikoFS)
 	if err != nil {
@@ -257,7 +257,7 @@ func (c *Container) publishReleaseLayer(ctx context.Context, overlay registry_do
 	ctx, l := logger_domain.From(ctx, log)
 	release, _ := buildReleaseIdentity(c.releaseIDOverride)
 	if release == unversionedReleaseID {
-		l.Warn("Publishing as 'unversioned' (no WithReleaseID and no VCS revision); concurrent canary releases would collide on one release id, so set WithReleaseID per build")
+		l.Warn(ctx, "Publishing as 'unversioned' (no WithReleaseID and no VCS revision); concurrent canary releases would collide on one release id, so set WithReleaseID per build")
 	}
 	digest := registry_domain.SeedDigest(seed)
 
@@ -267,19 +267,19 @@ func (c *Container) publishReleaseLayer(ctx context.Context, overlay registry_do
 	}
 	outcome, err := registry_domain.PublishRelease(ctx, overlay, release, digest, seed, time.Now(), publishOptions...)
 	if errors.Is(err, registry_domain.ErrReleaseDigestConflict) {
-		l.Error("Release digest conflict: two different builds share one release id, so this "+
+		l.Error(ctx, "Release digest conflict: two different builds share one release id, so this "+
 			"node's assets cannot be published for cross-release serving; set WithReleaseID per "+
 			"build (or retire the conflicting release) to fix the deploy",
 			logger_domain.String(logKeyRelease, release), logger_domain.Error(err))
 		return
 	}
 	if err != nil {
-		l.Warn("Publishing release layers into the shared overlay failed; this node still serves "+
+		l.Warn(ctx, "Publishing release layers into the shared overlay failed; this node still serves "+
 			"its own base, but cross-release serving is degraded until publish succeeds",
 			logger_domain.String(logKeyRelease, release), logger_domain.Error(err))
 		return
 	}
-	l.Internal("Registry release publish complete",
+	l.Internal(ctx, "Registry release publish complete",
 		logger_domain.String(logKeyRelease, release),
 		logger_domain.String("outcome", outcome.String()))
 
@@ -330,12 +330,12 @@ func (c *Container) startRegistryReleaseHeartbeat(overlay registry_domain.Metada
 				return
 			case <-ticker.C:
 				if err := registry_domain.HeartbeatRelease(ctx, overlay, releaseID, time.Now()); err != nil {
-					l.Warn("Release heartbeat failed; other nodes will reap this release once the "+
+					l.Warn(ctx, "Release heartbeat failed; other nodes will reap this release once the "+
 						"lease heartbeat passes the TTL",
 						logger_domain.String(logKeyRelease, releaseID), logger_domain.Error(err))
 				}
 				if _, err := registry_domain.ReapExpiredReleases(ctx, overlay, releaseID, registryReleaseTTL, time.Now()); err != nil {
-					l.Warn("Release reaper failed", logger_domain.String(logKeyRelease, releaseID), logger_domain.Error(err))
+					l.Warn(ctx, "Release reaper failed", logger_domain.String(logKeyRelease, releaseID), logger_domain.Error(err))
 				}
 			}
 		}
@@ -472,8 +472,8 @@ func (c *Container) createProviderRegistryDAL() (registry_domain.MetadataStore, 
 // store.
 // Returns error when the cache or DAL cannot be created.
 func (c *Container) loadEmbeddedRegistryDAL() (registry_domain.MetadataStore, error) {
-	_, l := logger_domain.From(c.GetAppContext(), log)
-	l.Internal("Creating registry DAL from embedded .piko filesystem")
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
+	l.Internal(ctx, "Creating registry DAL from embedded .piko filesystem")
 
 	registryCache, err := persistence.LoadRegistryCacheFromFS(
 		c.GetAppContext(), c.embeddedPikoFS, defaultRegistryCapacity)
@@ -545,7 +545,7 @@ func (c *Container) createRegistryBlobStores(metaStore registry_domain.MetadataS
 //
 // Returns registry_domain.MetadataCache which may be nil if no cache is configured.
 func (c *Container) createRegistryMetadataCache() registry_domain.MetadataCache {
-	_, l := logger_domain.From(c.GetAppContext(), log)
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
 
 	if c.registryMetadataCacheConfig == nil {
 		return c.metadataCacheProvider()
@@ -553,7 +553,7 @@ func (c *Container) createRegistryMetadataCache() registry_domain.MetadataCache 
 
 	cacheService, err := c.GetCacheService()
 	if err != nil {
-		l.Error("Failed to get cache service for registry metadata cache", logger_domain.Error(err))
+		l.Error(ctx, "Failed to get cache service for registry metadata cache", logger_domain.Error(err))
 		return c.metadataCacheProvider()
 	}
 
@@ -571,13 +571,13 @@ func (c *Container) createRegistryMetadataCache() registry_domain.MetadataCache 
 
 	typedCache, err := builder.Build(c.GetAppContext())
 	if err != nil {
-		l.Error("Failed to build registry metadata cache", logger_domain.Error(err))
+		l.Error(ctx, "Failed to build registry metadata cache", logger_domain.Error(err))
 		return c.metadataCacheProvider()
 	}
 
 	metaCache := registry_adapters.NewMetadataCache(typedCache)
 
-	l.Internal("Created registry metadata cache via cache hexagon",
+	l.Internal(ctx, "Created registry metadata cache via cache hexagon",
 		logger_domain.Uint64("maxWeight", cacheConfig.MaxWeight),
 		logger_domain.Duration("ttl", cacheConfig.TTL))
 	return metaCache
@@ -595,15 +595,19 @@ func (c *Container) registerRegistryShutdownHandlers() {
 	}
 }
 
-// getRegistryBlobProvider returns the storage provider for registry blob storage using a
-// priority order: "system" -> the explicitly registered provider (configured default
-// name, "default", or the sole one) -> embedded fs.FS -> built-in disk at .piko/blobs/.
+// getRegistryBlobProvider combines embedded registry blobs with a writable store when
+// available.
 //
-// Returns storage_domain.StorageProviderPort which provides blob storage access.
-// Returns error when a configured provider is missing or the built-in disk provider
-// cannot be created.
+// Reads prefer the embedded blobs. Writes use the "system" provider, the configured
+// default or a provider named "default", in that order. If none is set, an enabled
+// in-memory store handles writes. Otherwise an embedded store is read-only, and a
+// deployment without embedded blobs uses .piko/blobs on disk.
+//
+// Returns storage_domain.StorageProviderPort which provides registry blob access.
+// Returns error when the embedded store cannot be opened, the configured default is
+// missing, or the writable store cannot be created.
 func (c *Container) getRegistryBlobProvider() (storage_domain.StorageProviderPort, error) {
-	_, l := logger_domain.From(c.GetAppContext(), log)
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
 
 	base, err := c.buildEmbeddedBlobBase()
 	if err != nil {
@@ -616,7 +620,7 @@ func (c *Container) getRegistryBlobProvider() (storage_domain.StorageProviderPor
 	}
 
 	if base != nil {
-		l.Internal("Using union blob provider: embedded base with an overlay",
+		l.Internal(ctx, "Using union blob provider: embedded base with an overlay",
 			logger_domain.Bool("writable", overlay != nil))
 		c.registryBlobOverlay = overlay
 		return provider_union.New(base, overlay), nil
@@ -646,8 +650,8 @@ func (c *Container) buildReleaseBlobReplicator(blobStores map[string]registry_do
 		Repository: "",
 	})
 	if err != nil {
-		_, l := logger_domain.From(c.GetAppContext(), log)
-		l.Warn("Building the release blob replicator failed; published records will not have "+
+		ctx, l := logger_domain.From(c.GetAppContext(), log)
+		l.Warn(ctx, "Building the release blob replicator failed; published records will not have "+
 			"their bytes replicated into the shared store, so foreign-release nodes may not "+
 			"resolve this release's assets",
 			logger_domain.Error(err))
@@ -752,9 +756,9 @@ func (c *Container) buildEmbeddedBlobBase() (storage_domain.StorageProviderPort,
 	if c.embeddedPikoFS == nil {
 		return nil, nil
 	}
-	_, l := logger_domain.From(c.GetAppContext(), log)
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
 	if _, statErr := fs.Stat(c.embeddedPikoFS, "blobs"); statErr != nil {
-		l.Warn("Embedded .piko has no 'blobs' subtree; asset reads will fall through to the overlay",
+		l.Warn(ctx, "Embedded .piko has no 'blobs' subtree; asset reads will fall through to the overlay",
 			logger_domain.Error(statErr))
 	}
 	blobSubFS, err := fs.Sub(c.embeddedPikoFS, "blobs")
@@ -770,10 +774,12 @@ func (c *Container) buildEmbeddedBlobBase() (storage_domain.StorageProviderPort,
 
 // buildBlobOverlay builds the writable overlay blob provider.
 //
-// It is the "system" provider, then any explicitly registered provider, and otherwise the
-// built-in disk provider. When a base is present and no external provider is registered
-// the overlay is nil, so a single-binary deploy with no object store serves read-only
-// from the embed rather than trying to open a writable disk directory it may not have.
+// It is the "system" provider, then the configured default provider or one named
+// "default", and otherwise the built-in disk provider. Providers registered under other
+// names (for example "s3" for user uploads) are left to the application. When a base is
+// present and no qualifying provider is registered the overlay is nil, so a single-binary
+// deploy with no object store serves read-only from the embed rather than trying to open
+// a writable disk directory it may not have.
 //
 // Takes hasBase (bool) which reports whether an embedded base layer is present.
 //
@@ -781,19 +787,19 @@ func (c *Container) buildEmbeddedBlobBase() (storage_domain.StorageProviderPort,
 // Returns error when a configured provider is missing or the disk provider cannot be
 // created.
 func (c *Container) buildBlobOverlay(hasBase bool) (storage_domain.StorageProviderPort, error) {
-	_, l := logger_domain.From(c.GetAppContext(), log)
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
 
 	if p, ok := c.storageProviders[storage_dto.StorageProviderSystem]; ok {
-		l.Internal("Using 'system' storage provider as the registry blob overlay")
+		l.Internal(ctx, "Using 'system' storage provider as the registry blob overlay")
 		return p, nil
 	}
 
-	if len(c.storageProviders) > 0 {
-		name, provider, err := c.selectExplicitStorageProvider()
-		if err != nil {
-			return nil, err
-		}
-		l.Internal("Using explicitly registered storage provider as the registry blob overlay",
+	name, provider, err := c.selectInternalStorageProvider()
+	if err != nil {
+		return nil, err
+	}
+	if provider != nil {
+		l.Internal(ctx, "Using explicitly registered storage provider as the registry blob overlay",
 			logger_domain.String("provider", name))
 		return provider, nil
 	}
@@ -807,7 +813,7 @@ func (c *Container) buildBlobOverlay(hasBase bool) (storage_domain.StorageProvid
 		if err != nil {
 			return nil, fmt.Errorf("creating in-memory registry blob overlay: %w", err)
 		}
-		l.Internal("Using bounded in-memory registry blob overlay (ephemeral, evicts under pressure)",
+		l.Internal(ctx, "Using bounded in-memory registry blob overlay (ephemeral, evicts under pressure)",
 			logger_domain.Int64("maxBytes", maxBytes))
 		c.registerBlobOverlayShutdown(provider)
 		return provider, nil
@@ -826,9 +832,9 @@ func (c *Container) buildBlobOverlay(hasBase bool) (storage_domain.StorageProvid
 // Returns storage_domain.StorageProviderPort which is the disk-backed overlay.
 // Returns error when the sandbox or disk provider cannot be created.
 func (c *Container) buildDiskBlobOverlay() (storage_domain.StorageProviderPort, error) {
-	_, l := logger_domain.From(c.GetAppContext(), log)
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
 
-	l.Internal("Using built-in disk provider for registry blobs (no providers configured)")
+	l.Internal(ctx, "Using built-in disk provider for registry blobs (no providers configured)")
 	blobDir := filepath.Join(deref(c.serverConfig.Paths.BaseDir, "."), config.PikoInternalPath, "blobs")
 	blobSandbox, sandboxErr := c.createSandbox("registry-blob-storage", blobDir, safedisk.ModeReadWrite)
 	if sandboxErr != nil {
@@ -875,9 +881,9 @@ func (c *Container) registerBlobOverlayShutdown(provider storage_domain.StorageP
 // Returns render_domain.RegistryPort which provides access to render components.
 func (c *Container) GetRenderRegistry() render_domain.RegistryPort {
 	c.renderRegOnce.Do(func() {
-		_, l := logger_domain.From(c.GetAppContext(), log)
+		ctx, l := logger_domain.From(c.GetAppContext(), log)
 		if c.renderRegistryOverride != nil {
-			l.Internal("Using provided RenderRegistry override.")
+			l.Internal(ctx, "Using provided RenderRegistry override.")
 			c.renderRegistry = c.renderRegistryOverride
 			return
 		}
@@ -898,11 +904,11 @@ func (c *Container) SetRenderRegistryOverride(registry render_domain.RegistryPor
 // createDefaultRenderRegistry sets up the default render registry using a
 // DataLoaderRegistryAdapter.
 func (c *Container) createDefaultRenderRegistry() {
-	_, l := logger_domain.From(c.GetAppContext(), log)
-	l.Internal("Creating default RenderRegistry (DataLoaderRegistryAdapter)...")
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
+	l.Internal(ctx, "Creating default RenderRegistry (DataLoaderRegistryAdapter)...")
 	registryService, err := c.GetRegistryService()
 	if err != nil {
-		l.Panic("Failed to get registry service, cannot create render registry", logger_domain.Error(err))
+		l.Panic(ctx, "Failed to get registry service, cannot create render registry", logger_domain.Error(err))
 	}
 	c.renderRegistry = render_adapters.NewDataLoaderRegistryAdapter(registryService, &render_adapters.DataLoaderAdapterConfig{}, deref(c.serverConfig.Paths.ArtefactServePath, "/_piko/assets"))
 

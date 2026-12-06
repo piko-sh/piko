@@ -2,7 +2,7 @@
 
 package generated
 
-var queryNameMap = map[string]string{createtask: "CreateTask", deletetask: "DeleteTask", listtasks: "ListTasks", togglecomplete: "ToggleComplete"}
+var queryNameMap = map[string]string{createTask: "CreateTask", deleteTask: "DeleteTask", listTasks: "ListTasks", toggleComplete: "ToggleComplete"}
 
 func QueryNameResolver(query string) string {
 	return queryNameMap[query]

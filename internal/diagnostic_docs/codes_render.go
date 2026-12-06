@@ -19,7 +19,7 @@
 package diagnostic_docs
 
 import (
-	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 )
 
 var (
@@ -27,7 +27,7 @@ var (
 	// renders.
 	renderingCodes = []Entry{
 		{
-			Code: generator_dto.CodeRenderError, Name: "RenderError", Family: FamilyRendering,
+			Code: pagecontract_dto.CodeRenderError, Name: "RenderError", Family: FamilyRendering,
 			Title:      "Render returned an error",
 			Severities: []Severity{SeverityError},
 			Summary:    "A page or component's Render function returned an error.",
@@ -37,7 +37,7 @@ var (
 			Unused:     false,
 		},
 		{
-			Code: generator_dto.CodePartialRenderError, Name: "PartialRenderError", Family: FamilyRendering,
+			Code: pagecontract_dto.CodePartialRenderError, Name: "PartialRenderError", Family: FamilyRendering,
 			Title:      "Partial Render returned an error",
 			Severities: []Severity{SeverityError},
 			Summary:    "A partial's Render function returned an error.",
@@ -47,7 +47,7 @@ var (
 			Unused:     false,
 		},
 		{
-			Code: generator_dto.CodeNilPropertyAccess, Name: "NilPropertyAccess", Family: FamilyRendering,
+			Code: pagecontract_dto.CodeNilPropertyAccess, Name: "NilPropertyAccess", Family: FamilyRendering,
 			Title:      "Field read through nil",
 			Severities: []Severity{SeverityWarning},
 			Summary:    "A template read a field through a pointer that was nil.",
@@ -58,7 +58,7 @@ var (
 			Unused:  false,
 		},
 		{
-			Code: generator_dto.CodeNilIndexAccess, Name: "NilIndexAccess", Family: FamilyRendering,
+			Code: pagecontract_dto.CodeNilIndexAccess, Name: "NilIndexAccess", Family: FamilyRendering,
 			Title:      "Index into nil",
 			Severities: []Severity{SeverityWarning},
 			Summary:    "A template indexed a slice or map that was nil.",
@@ -68,7 +68,7 @@ var (
 			Unused:     false,
 		},
 		{
-			Code: generator_dto.CodeIndexOutOfBounds, Name: "IndexOutOfBounds", Family: FamilyRendering,
+			Code: pagecontract_dto.CodeIndexOutOfBounds, Name: "IndexOutOfBounds", Family: FamilyRendering,
 			Title:      "Index out of range",
 			Severities: []Severity{SeverityWarning},
 			Summary:    "A template indexed a slice outside its length.",
@@ -78,7 +78,7 @@ var (
 			Unused:     false,
 		},
 		{
-			Code: generator_dto.CodeEmptyElementTag, Name: "EmptyElementTag", Family: FamilyRendering,
+			Code: pagecontract_dto.CodeEmptyElementTag, Name: "EmptyElementTag", Family: FamilyRendering,
 			Title:      "<piko:element> has no tag",
 			Severities: []Severity{SeverityError},
 			Summary:    "A <piko:element :is> expression resolved to an empty tag name.",
@@ -88,7 +88,7 @@ var (
 			Unused:     false,
 		},
 		{
-			Code: generator_dto.CodeRejectedElementTag, Name: "RejectedElementTag", Family: FamilyRendering,
+			Code: pagecontract_dto.CodeRejectedElementTag, Name: "RejectedElementTag", Family: FamilyRendering,
 			Title:      "<piko:element> tag not allowed",
 			Severities: []Severity{SeverityError},
 			Summary:    "A <piko:element :is> expression resolved to a reserved tag.",

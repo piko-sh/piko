@@ -18,18 +18,17 @@
 
 package inspector_domain
 
-// This file specifically holds the logic for the stateful, recursive traversal of type
-// hierarchies to find fields.
-
 import (
 	"context"
 	"go/ast"
 	"maps"
+	"strings"
 	"sync"
 
 	"piko.sh/goastutil"
 	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/typefacts/typesubst"
 )
 
 const (
@@ -51,6 +50,7 @@ var (
 					fieldName:          "",
 					initialPackagePath: "",
 					initialFilePath:    "",
+					canonicalArguments: nil,
 				}
 			},
 		},
@@ -77,6 +77,7 @@ func (p *fieldSearcherPool) Get() *fieldSearcher {
 			fieldName:          "",
 			initialPackagePath: "",
 			initialFilePath:    "",
+			canonicalArguments: nil,
 		}
 	}
 	return s
@@ -100,6 +101,10 @@ type fieldSearcher struct {
 	// visited tracks type names already processed to prevent infinite loops.
 	visited map[string]struct{}
 
+	// canonicalArguments holds the canonical type arguments inherited from the
+	// instantiations enclosing this search level.
+	canonicalArguments map[string]string
+
 	// fieldName is the name of the struct field to find.
 	fieldName string
 
@@ -116,6 +121,7 @@ func (s *fieldSearcher) reset() {
 	s.fieldName = ""
 	s.initialPackagePath = ""
 	s.initialFilePath = ""
+	s.canonicalArguments = nil
 	s.querier = nil
 	clear(s.visited)
 }
@@ -123,11 +129,13 @@ func (s *fieldSearcher) reset() {
 // search finds a field by looking through a type and its embedded types.
 //
 // Takes currentType (ast.Expr) which is the type expression to search within.
+// Takes canonical (string) which is the canonical type string of currentType, or empty
+// when it has none.
 // Takes currentPackagePath (string) which is the import path of the current package.
 // Takes currentFilePath (string) which is the file path for resolving imports.
 // Takes parentSubstMap (map[string]ast.Expr) which maps type parameters to their concrete
 // types from the parent scope.
-func (s *fieldSearcher) search(currentType ast.Expr, currentPackagePath, currentFilePath string, parentSubstMap map[string]ast.Expr) {
+func (s *fieldSearcher) search(ctx context.Context, currentType ast.Expr, canonical, currentPackagePath, currentFilePath string, parentSubstMap map[string]ast.Expr) {
 	if s.result != nil {
 		return
 	}
@@ -135,9 +143,10 @@ func (s *fieldSearcher) search(currentType ast.Expr, currentPackagePath, current
 	instantiatedTypeAST := currentType
 	if starExpr, ok := currentType.(*ast.StarExpr); ok {
 		currentType = starExpr.X
+		canonical = strings.TrimPrefix(canonical, "*")
 	}
 
-	namedType, fieldDefiningPackage := s.resolveTypeAndPackage(currentType, currentPackagePath, currentFilePath)
+	namedType, fieldDefiningPackage := s.resolveTypeAndPackage(ctx, currentType, canonical, currentPackagePath, currentFilePath)
 	if namedType == nil || fieldDefiningPackage == nil {
 		return
 	}
@@ -149,20 +158,27 @@ func (s *fieldSearcher) search(currentType ast.Expr, currentPackagePath, current
 	}
 	s.visited[visitedKey] = struct{}{}
 
-	substMapVar := s.buildSubstitutionMap(parentSubstMap, namedType, instantiatedTypeAST)
+	substitution := genericSubstitution{
+		expressions: s.buildSubstitutionMap(ctx, parentSubstMap, namedType, instantiatedTypeAST),
+		canonicals:  canonicalArgumentsFor(s.canonicalArguments, namedType, canonical),
+	}
 
-	if fieldInfo := s.querier.findDirectField(context.Background(), fieldDefiningPackage, namedType, s.fieldName, substMapVar, s.initialPackagePath, s.initialFilePath); fieldInfo != nil {
+	if fieldInfo := s.querier.findDirectField(ctx, fieldDefiningPackage, namedType, s.fieldName, substitution, s.initialPackagePath, s.initialFilePath); fieldInfo != nil {
 		s.result = fieldInfo
 		return
 	}
 
-	s.searchEmbedded(fieldDefiningPackage, namedType, substMapVar)
+	s.searchEmbedded(ctx, fieldDefiningPackage, namedType, substitution)
 }
 
 // resolveTypeAndPackage resolves an AST expression to its named type and defining
 // package.
 //
+// The canonical identity names the declaring package directly. The expression is resolved
+// from the current file only when it has none.
+//
 // Takes currentType (ast.Expr) which is the AST expression to resolve.
+// Takes canonical (string) which is the canonical type string of currentType, or empty.
 // Takes currentPackagePath (string) which is the import path of the current package.
 // Takes currentFilePath (string) which is the file path for import resolution.
 //
@@ -170,11 +186,14 @@ func (s *fieldSearcher) search(currentType ast.Expr, currentPackagePath, current
 // fails.
 // Returns *inspector_dto.Package which is the package defining the type, or nil if not
 // found.
-func (s *fieldSearcher) resolveTypeAndPackage(currentType ast.Expr, currentPackagePath, currentFilePath string) (*inspector_dto.Type, *inspector_dto.Package) {
-	_, l := logger_domain.From(context.Background(), log)
-	namedType, _ := s.querier.ResolveExprToNamedType(currentType, currentPackagePath, currentFilePath)
+func (s *fieldSearcher) resolveTypeAndPackage(ctx context.Context, currentType ast.Expr, canonical, currentPackagePath, currentFilePath string) (*inspector_dto.Type, *inspector_dto.Package) {
+	ctx, l := logger_domain.From(ctx, log)
+	namedType, _, _, resolvedCanonically := s.querier.canonicalNamedType(currentType, canonical)
+	if !resolvedCanonically {
+		namedType, _ = s.querier.ResolveExprToNamedType(currentType, currentPackagePath, currentFilePath)
+	}
 	if namedType == nil {
-		l.Trace("[FIELD-SEARCH] ResolveExprToNamedType returned nil",
+		l.Trace(ctx, "[FIELD-SEARCH] ResolveExprToNamedType returned nil",
 			logger_domain.String("current_type", goastutil.ASTToTypeString(currentType)),
 			logger_domain.String("pkg_path", currentPackagePath),
 			logger_domain.String(logKeyFieldName, s.fieldName))
@@ -183,7 +202,7 @@ func (s *fieldSearcher) resolveTypeAndPackage(currentType ast.Expr, currentPacka
 
 	fieldDefiningPackagePath := s.querier.FindPackagePathForTypeDTO(namedType)
 	if fieldDefiningPackagePath == "" {
-		l.Trace("[FIELD-SEARCH] FindPackagePathForTypeDTO returned empty",
+		l.Trace(ctx, "[FIELD-SEARCH] FindPackagePathForTypeDTO returned empty",
 			logger_domain.String("named_type", namedType.Name),
 			logger_domain.String(logKeyFieldName, s.fieldName))
 		return nil, nil
@@ -191,13 +210,13 @@ func (s *fieldSearcher) resolveTypeAndPackage(currentType ast.Expr, currentPacka
 
 	fieldDefiningPackage, ok := s.querier.typeData.Packages[fieldDefiningPackagePath]
 	if !ok {
-		l.Trace("[FIELD-SEARCH] Package not found in typeData",
+		l.Trace(ctx, "[FIELD-SEARCH] Package not found in typeData",
 			logger_domain.String("pkg_path", fieldDefiningPackagePath),
 			logger_domain.String(logKeyFieldName, s.fieldName))
 		return nil, nil
 	}
 
-	l.Trace("[FIELD-SEARCH] Found type for field lookup",
+	l.Trace(ctx, "[FIELD-SEARCH] Found type for field lookup",
 		logger_domain.String("named_type", namedType.Name),
 		logger_domain.String("pkg_path", fieldDefiningPackagePath),
 		logger_domain.String(logKeyFieldName, s.fieldName),
@@ -218,26 +237,31 @@ func (s *fieldSearcher) resolveTypeAndPackage(currentType ast.Expr, currentPacka
 //
 // Returns map[string]ast.Expr which maps type parameter names to their actual type
 // expressions.
-func (*fieldSearcher) buildSubstitutionMap(parentSubstMap map[string]ast.Expr, namedType *inspector_dto.Type, instantiatedTypeAST ast.Expr) map[string]ast.Expr {
-	_, l := logger_domain.From(context.Background(), log)
-	substMapVar := make(map[string]ast.Expr)
+func (*fieldSearcher) buildSubstitutionMap(ctx context.Context, parentSubstMap map[string]ast.Expr, namedType *inspector_dto.Type, instantiatedTypeAST ast.Expr) map[string]ast.Expr {
+	ctx, l := logger_domain.From(ctx, log)
+	substMapVar := make(map[string]ast.Expr, len(parentSubstMap)+len(namedType.TypeParams))
 	maps.Copy(substMapVar, parentSubstMap)
 	typeArgs := extractGenericTypeArguments(instantiatedTypeAST)
+	tracing := l.Enabled(ctx, logger_domain.LevelTrace)
 
-	l.Trace("[buildSubstitutionMap]",
-		logger_domain.String("namedType", namedType.Name),
-		logger_domain.Strings("typeParams", namedType.TypeParams),
-		logger_domain.Int("numTypeArgs", len(typeArgs)),
-		logger_domain.String("instantiatedTypeAST", goastutil.ASTToTypeString(instantiatedTypeAST)),
-	)
+	if tracing {
+		l.Trace(ctx, "[buildSubstitutionMap]",
+			logger_domain.String("namedType", namedType.Name),
+			logger_domain.Strings("typeParams", namedType.TypeParams),
+			logger_domain.Int("numTypeArgs", len(typeArgs)),
+			logger_domain.String("instantiatedTypeAST", goastutil.ASTToTypeString(instantiatedTypeAST)),
+		)
+	}
 
 	if len(typeArgs) > 0 && len(namedType.TypeParams) == len(typeArgs) {
 		for i, paramName := range namedType.TypeParams {
 			substMapVar[paramName] = typeArgs[i]
-			l.Trace("[buildSubstitutionMap] Adding substitution",
-				logger_domain.String("param", paramName),
-				logger_domain.String("argument", goastutil.ASTToTypeString(typeArgs[i])),
-			)
+			if tracing {
+				l.Trace(ctx, "[buildSubstitutionMap] Adding substitution",
+					logger_domain.String("param", paramName),
+					logger_domain.String("argument", goastutil.ASTToTypeString(typeArgs[i])),
+				)
+			}
 		}
 	}
 	return substMapVar
@@ -249,9 +273,9 @@ func (*fieldSearcher) buildSubstitutionMap(parentSubstMap map[string]ast.Expr, n
 // field is defined.
 // Takes namedType (*inspector_dto.Type) which is the type containing embedded fields to
 // search.
-// Takes parentSubstMap (map[string]ast.Expr) which maps type parameter names to their
-// concrete type expressions.
-func (s *fieldSearcher) searchEmbedded(fieldDefiningPackage *inspector_dto.Package, namedType *inspector_dto.Type, parentSubstMap map[string]ast.Expr) {
+// Takes substitution (genericSubstitution) which maps type parameter names to their
+// concrete type expressions and canonical strings.
+func (s *fieldSearcher) searchEmbedded(ctx context.Context, fieldDefiningPackage *inspector_dto.Package, namedType *inspector_dto.Type, substitution genericSubstitution) {
 	var foundResults []*inspector_dto.FieldInfo
 
 	for _, field := range namedType.Fields {
@@ -259,7 +283,7 @@ func (s *fieldSearcher) searchEmbedded(fieldDefiningPackage *inspector_dto.Packa
 			continue
 		}
 
-		if result := s.searchSingleEmbeddedField(field, fieldDefiningPackage, namedType, parentSubstMap); result != nil {
+		if result := s.searchSingleEmbeddedField(ctx, field, fieldDefiningPackage, namedType, substitution); result != nil {
 			foundResults = append(foundResults, result)
 		}
 	}
@@ -274,16 +298,17 @@ func (s *fieldSearcher) searchEmbedded(fieldDefiningPackage *inspector_dto.Packa
 // Takes fieldDefiningPackage (*inspector_dto.Package) which is the package where the
 // field is defined.
 // Takes parentType (*inspector_dto.Type) which is the type containing the embedded field.
-// Takes parentSubstMap (map[string]ast.Expr) which maps generic type parameters to their
-// concrete types.
+// Takes substitution (genericSubstitution) which maps generic type parameters to their
+// concrete types and canonical strings.
 //
 // Returns *inspector_dto.FieldInfo which is the search result from the branch searcher,
 // or nil if the field was not found.
 func (s *fieldSearcher) searchSingleEmbeddedField(
+	ctx context.Context,
 	field *inspector_dto.Field,
 	fieldDefiningPackage *inspector_dto.Package,
 	parentType *inspector_dto.Type,
-	parentSubstMap map[string]ast.Expr,
+	substitution genericSubstitution,
 ) *inspector_dto.FieldInfo {
 	branchSearcher := fsPool.Get()
 	defer fsPool.Put(branchSearcher)
@@ -292,14 +317,16 @@ func (s *fieldSearcher) searchSingleEmbeddedField(
 	branchSearcher.fieldName = s.fieldName
 	branchSearcher.initialPackagePath = s.initialPackagePath
 	branchSearcher.initialFilePath = s.initialFilePath
+	branchSearcher.canonicalArguments = substitution.canonicals
 	for k := range s.visited {
 		branchSearcher.visited[k] = struct{}{}
 	}
 
-	fieldTypeExpr := goastutil.TypeStringToAST(field.TypeString)
-	resolvedFieldTypeAST := applyGenericSubstitutions(fieldTypeExpr, parentSubstMap)
+	fieldTypeExpr := FieldTypeExpression(field)
+	resolvedFieldTypeAST := typesubst.Type(fieldTypeExpr, substitution.expressions)
+	canonical := fieldCanonicalTypeString(field, fieldTypeExpr, resolvedFieldTypeAST, substitution.canonicals)
 
-	branchSearcher.search(resolvedFieldTypeAST, fieldDefiningPackage.Path, parentType.DefinedInFilePath, parentSubstMap)
+	branchSearcher.search(ctx, resolvedFieldTypeAST, canonical, fieldDefiningPackage.Path, parentType.DefinedInFilePath, substitution.expressions)
 
 	return branchSearcher.result
 }

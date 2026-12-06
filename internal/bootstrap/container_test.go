@@ -19,8 +19,11 @@
 package bootstrap
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"io"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -31,6 +34,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko/internal/component/component_dto"
+	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/monitoring/monitoring_domain"
 	"piko.sh/piko/internal/profiler"
 )
@@ -64,6 +68,34 @@ func TestLogProfilingEndpoints(t *testing.T) {
 			assert.NotPanics(t, func() {
 				logProfilingEndpoints(context.Background(), "http://127.0.0.1:6060/_piko/profiler", "127.0.0.1:6060", tc.rollingTraceEnabled)
 			})
+		})
+	}
+}
+
+func TestApplyAutoMemoryLimitLogs(t *testing.T) {
+	testCases := []struct {
+		limitErr error
+		name     string
+		want     string
+		notWant  string
+		limit    int64
+	}{
+		{name: "applied", limit: 512 * bytesPerMebibyte, want: "Auto memory limit applied", notWant: "skipped"},
+		{name: "nothing applied", limit: 0, want: "Auto memory limit skipped", notWant: "MiB"},
+		{name: "detection error", limitErr: errors.New("no cgroup"), want: "detection skipped", notWant: "MiB"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			var buffer bytes.Buffer
+			l := logger_domain.New(slog.New(slog.NewTextHandler(&buffer, &slog.HandlerOptions{Level: slog.LevelDebug})), "test")
+			ctx := logger_domain.WithLogger(t.Context(), l)
+
+			c := &Container{autoMemoryLimitFunc: func() (int64, error) { return tc.limit, tc.limitErr }}
+			c.applyAutoMemoryLimit(ctx)
+
+			assert.Contains(t, buffer.String(), tc.want)
+			assert.NotContains(t, buffer.String(), tc.notWant)
 		})
 	}
 }

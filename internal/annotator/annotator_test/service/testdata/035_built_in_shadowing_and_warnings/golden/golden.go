@@ -212,7 +212,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																	Column: 35,
 																},
 																DeclarationLocation: ast_domain.Location{
-																	Line:   26,
+																	Line:   29,
 																	Column: 2,
 																},
 															},
@@ -241,7 +241,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																Column: 35,
 															},
 															DeclarationLocation: ast_domain.Location{
-																Line:   26,
+																Line:   29,
 																Column: 2,
 															},
 														},
@@ -371,6 +371,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 												},
 												BaseCodeGenVarName: new("__pikoLoopIdx"),
 												OriginalSourcePath: new("main.pk"),
+												Stringability:      1,
 											},
 										},
 										ItemVariable: &ast_domain.Identifier{
@@ -389,7 +390,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 													Name: "len",
 													ReferenceLocation: ast_domain.Location{
 														Line:   46,
-														Column: 68,
+														Column: 42,
 													},
 													DeclarationLocation: ast_domain.Location{
 														Line:   0,
@@ -449,7 +450,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 															Column: 42,
 														},
 														DeclarationLocation: ast_domain.Location{
-															Line:   27,
+															Line:   30,
 															Column: 2,
 														},
 													},
@@ -478,7 +479,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 														Column: 42,
 													},
 													DeclarationLocation: ast_domain.Location{
-														Line:   27,
+														Line:   30,
 														Column: 2,
 													},
 												},
@@ -505,7 +506,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 													Column: 42,
 												},
 												DeclarationLocation: ast_domain.Location{
-													Line:   27,
+													Line:   30,
 													Column: 2,
 												},
 											},
@@ -527,7 +528,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 													Column: 42,
 												},
 												DeclarationLocation: ast_domain.Location{
-													Line:   27,
+													Line:   30,
 													Column: 2,
 												},
 											},
@@ -550,7 +551,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 												Column: 42,
 											},
 											DeclarationLocation: ast_domain.Location{
-												Line:   27,
+												Line:   30,
 												Column: 2,
 											},
 										},
@@ -610,7 +611,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 														Name: "len",
 														ReferenceLocation: ast_domain.Location{
 															Line:   46,
-															Column: 68,
+															Column: 42,
 														},
 														DeclarationLocation: ast_domain.Location{
 															Line:   0,
@@ -698,19 +699,19 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 														Stringability:      1,
 													},
 													Expression: &ast_domain.Identifier{
-														Name: "len",
+														Name: "__pikoLoopIdx",
 														RelativeLocation: ast_domain.Location{
-															Line:   1,
-															Column: 1,
+															Line:   0,
+															Column: 0,
 														},
 														GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 															ResolvedType: &ast_domain.ResolvedTypeInfo{
-																TypeExpression:       typeExprFromString("string"),
+																TypeExpression:       typeExprFromString("int"),
 																PackageAlias:         "",
 																CanonicalPackagePath: "",
 															},
 															Symbol: &ast_domain.ResolvedSymbol{
-																Name: "len",
+																Name: "__pikoLoopIdx",
 																ReferenceLocation: ast_domain.Location{
 																	Line:   46,
 																	Column: 68,
@@ -720,7 +721,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																	Column: 0,
 																},
 															},
-															BaseCodeGenVarName: new("len"),
+															BaseCodeGenVarName: new("__pikoLoopIdx"),
 															OriginalSourcePath: new("main.pk"),
 															Stringability:      1,
 														},

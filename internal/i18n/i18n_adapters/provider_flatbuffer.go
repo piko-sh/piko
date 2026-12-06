@@ -88,7 +88,7 @@ func (p *flatBufferProvider) load(ctx context.Context) (*i18n_domain.Store, erro
 		return nil, fmt.Errorf("failed to parse corrupt i18n manifest file at %s", p.filePath)
 	}
 
-	store, problems := unpackManifest(fbManifest)
+	store, problems := unpackManifest(ctx, fbManifest)
 	i18n_domain.ReportTemplateProblems(ctx, p.filePath, problems)
 	return store, nil
 }
@@ -123,7 +123,7 @@ func newFlatBufferProvider(sandbox safedisk.Sandbox, filePath string) *flatBuffe
 // Returns *i18n_domain.Store which holds all locale data from the manifest.
 // Returns []i18n_domain.TemplateProblem which lists the plural forms that failed to
 // parse.
-func unpackManifest(fb *i18n_fb.I18nManifestFB) (*i18n_domain.Store, []i18n_domain.TemplateProblem) {
+func unpackManifest(ctx context.Context, fb *i18n_fb.I18nManifestFB) (*i18n_domain.Store, []i18n_domain.TemplateProblem) {
 	defaultLocale := mem.String(fb.DefaultLocale())
 	store := i18n_domain.NewStore(defaultLocale)
 
@@ -132,7 +132,7 @@ func unpackManifest(fb *i18n_fb.I18nManifestFB) (*i18n_domain.Store, []i18n_doma
 	var localeData i18n_fb.LocaleDataFB
 	for i := range localesLen {
 		if fb.Locales(&localeData, i) {
-			problems = append(problems, unpackLocaleData(&localeData, store)...)
+			problems = append(problems, unpackLocaleData(ctx, &localeData, store)...)
 		}
 	}
 
@@ -146,10 +146,10 @@ func unpackManifest(fb *i18n_fb.I18nManifestFB) (*i18n_domain.Store, []i18n_doma
 //
 // Returns []i18n_domain.TemplateProblem which lists the plural forms in this locale that
 // failed to parse.
-func unpackLocaleData(fb *i18n_fb.LocaleDataFB, store *i18n_domain.Store) []i18n_domain.TemplateProblem {
+func unpackLocaleData(ctx context.Context, fb *i18n_fb.LocaleDataFB, store *i18n_domain.Store) []i18n_domain.TemplateProblem {
 	locale := mem.String(fb.Locale())
 	entries, problems := unpackEntries(fb)
-	store.AddLocale(locale, entries)
+	store.AddLocale(ctx, locale, entries)
 	for i := range problems {
 		problems[i].Locale = locale
 	}

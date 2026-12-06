@@ -77,7 +77,7 @@ func TestAllocBudget_HotPathLog(t *testing.T) {
 
 	t.Run("op=trace", func(t *testing.T) {
 		allocbudget.Assert(t, allocbudget.Budget{Allocs: 1}, func() {
-			logger.Trace("Task completed successfully",
+			logger.Trace(ctx, "Task completed successfully",
 				logger_domain.String("taskID", "task"),
 				logger_domain.Int("attempt", 1))
 		})

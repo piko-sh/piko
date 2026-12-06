@@ -297,7 +297,7 @@ func (a *ValkeyClusterAdapter[K, V]) Set(ctx context.Context, key K, value V, ta
 	if a.needsJSONStorage() {
 		a.indexDocument(timeoutCtx, keyString, value)
 		if err := a.applyJSONExpiry(timeoutCtx, keyString, ttl); err != nil {
-			l.Warn("Failed to set TTL on JSON document", logger.String(logKeyField, keyString), logger.Error(err))
+			l.Warn(ctx, "Failed to set TTL on JSON document", logger.String(logKeyField, keyString), logger.Error(err))
 		}
 	} else {
 		encoder, err := a.registry.Get(value)
@@ -316,7 +316,7 @@ func (a *ValkeyClusterAdapter[K, V]) Set(ctx context.Context, key K, value V, ta
 	}
 
 	if err := addTagsToKey(timeoutCtx, a.client, a.namespace, keyString, tags); err != nil {
-		l.Warn("Failed to add tags to key", logger.String(logKeyField, keyString), logger.Error(err))
+		l.Warn(ctx, "Failed to add tags to key", logger.String(logKeyField, keyString), logger.Error(err))
 	}
 
 	return nil
@@ -349,33 +349,33 @@ func (a *ValkeyClusterAdapter[K, V]) SetWithTTL(ctx context.Context, key K, valu
 	if a.needsJSONStorage() {
 		a.indexDocument(timeoutCtx, keyString, value)
 		if err := a.applyJSONExpiry(timeoutCtx, keyString, a.writeExpiry(ttl, 0)); err != nil {
-			l.Warn("Failed to set TTL on JSON document", logger.String(logKeyField, keyString), logger.Error(err))
+			l.Warn(ctx, "Failed to set TTL on JSON document", logger.String(logKeyField, keyString), logger.Error(err))
 		}
 		if err := addTagsToKey(timeoutCtx, a.client, a.namespace, keyString, tags); err != nil {
-			l.Warn("Failed to add tags to key", logger.String(logKeyField, keyString), logger.Error(err))
+			l.Warn(ctx, "Failed to add tags to key", logger.String(logKeyField, keyString), logger.Error(err))
 		}
 		return nil
 	}
 
 	encoder, err := a.registry.Get(value)
 	if err != nil {
-		l.Warn("Failed to find encoder for value", logger.String(logKeyField, keyString), logger.Error(err))
+		l.Warn(ctx, "Failed to find encoder for value", logger.String(logKeyField, keyString), logger.Error(err))
 		return fmt.Errorf("encoder not found: %w", err)
 	}
 
 	valBytes, err := encoder.MarshalAny(value)
 	if err != nil {
-		l.Warn("Failed to marshal value for Valkey Cluster", logger.String(logKeyField, keyString), logger.Error(err))
+		l.Warn(ctx, "Failed to marshal value for Valkey Cluster", logger.String(logKeyField, keyString), logger.Error(err))
 		return fmt.Errorf("marshal failed: %w", err)
 	}
 
 	if err := a.client.Do(timeoutCtx, buildSet(a.client.B(), keyString, string(valBytes), a.writeExpiry(ttl, 0))).Error(); err != nil {
-		l.Warn("Valkey Cluster Set with TTL failed", logger.String(logKeyField, keyString), logger.Error(err))
+		l.Warn(ctx, "Valkey Cluster Set with TTL failed", logger.String(logKeyField, keyString), logger.Error(err))
 		return fmt.Errorf("valkey set failed: %w", err)
 	}
 
 	if err := addTagsToKey(timeoutCtx, a.client, a.namespace, keyString, tags); err != nil {
-		l.Warn("Failed to add tags to key", logger.String(logKeyField, keyString), logger.Error(err))
+		l.Warn(ctx, "Failed to add tags to key", logger.String(logKeyField, keyString), logger.Error(err))
 	}
 
 	return nil
@@ -397,20 +397,20 @@ func (a *ValkeyClusterAdapter[K, V]) prepareBulkSetItem(ctx context.Context, key
 
 	keyString, err := a.encodeKey(key)
 	if err != nil {
-		l.Warn("Failed to encode key in BulkSet, skipping", logger.Error(err))
+		l.Warn(ctx, "Failed to encode key in BulkSet, skipping", logger.Error(err))
 		return "", nil, 0, false
 	}
 
 	encoder, err := a.registry.Get(value)
 	if err != nil {
-		l.Warn("Failed to find encoder for value in BulkSet",
+		l.Warn(ctx, "Failed to find encoder for value in BulkSet",
 			logger.String(logKeyField, keyString), logger.Error(err))
 		return "", nil, 0, false
 	}
 
 	valBytes, err := encoder.MarshalAny(value)
 	if err != nil {
-		l.Warn("Failed to marshal value for Valkey Cluster in BulkSet",
+		l.Warn(ctx, "Failed to marshal value for Valkey Cluster in BulkSet",
 			logger.String(logKeyField, keyString), logger.Error(err))
 		return "", nil, 0, false
 	}
@@ -467,7 +467,7 @@ func (a *ValkeyClusterAdapter[K, V]) BulkSet(ctx context.Context, items map[K]V,
 
 	for _, response := range a.client.DoMulti(timeoutCtx, cmds...) {
 		if err := response.Error(); err != nil {
-			l.Warn("Failed to execute BulkSet pipeline",
+			l.Warn(ctx, "Failed to execute BulkSet pipeline",
 				logger.Int("item_count", len(items)), logger.Error(err))
 			return fmt.Errorf("bulk set pipeline failed: %w", err)
 		}
@@ -499,7 +499,7 @@ func (a *ValkeyClusterAdapter[K, V]) Invalidate(ctx context.Context, key K) erro
 	}
 
 	if err := removeKeyFromTags(timeoutCtx, a.client, a.namespace, keyString); err != nil {
-		l.Warn("Failed to remove key from tag sets", logger.String(logKeyField, keyString), logger.Error(err))
+		l.Warn(ctx, "Failed to remove key from tag sets", logger.String(logKeyField, keyString), logger.Error(err))
 	}
 
 	if err := a.client.Do(timeoutCtx, a.client.B().Del().Key(keyString).Build()).Error(); err != nil {
@@ -547,7 +547,7 @@ func (a *ValkeyClusterAdapter[K, V]) bulkEncodeKeys(ctx context.Context, keys []
 	for _, key := range keys {
 		keyString, err := a.encodeKey(key)
 		if err != nil {
-			l.Warn("Failed to encode key in BulkGet, skipping", logger.Error(err))
+			l.Warn(ctx, "Failed to encode key in BulkGet, skipping", logger.Error(err))
 			continue
 		}
 		keyStrs = append(keyStrs, keyString)
@@ -570,19 +570,19 @@ func (a *ValkeyClusterAdapter[K, V]) processBulkGetResultBytes(ctx context.Conte
 
 	encoder, err := a.registry.GetByType(reflect.TypeOf(zero))
 	if err != nil {
-		l.Warn("Failed to find encoder for type", logger.String(logKeyField, keyString), logger.Error(err))
+		l.Warn(ctx, "Failed to find encoder for type", logger.String(logKeyField, keyString), logger.Error(err))
 		return zero, false
 	}
 
 	unmarshalled, err := encoder.UnmarshalAny(valBytes)
 	if err != nil {
-		l.Warn("Failed to unmarshal value from Valkey Cluster GET", logger.String(logKeyField, keyString), logger.Error(err))
+		l.Warn(ctx, "Failed to unmarshal value from Valkey Cluster GET", logger.String(logKeyField, keyString), logger.Error(err))
 		return zero, false
 	}
 
 	result, ok := unmarshalled.(V)
 	if !ok {
-		l.Warn("Type assertion failed after unmarshal", logger.String(logKeyField, keyString))
+		l.Warn(ctx, "Type assertion failed after unmarshal", logger.String(logKeyField, keyString))
 		return zero, false
 	}
 
@@ -601,19 +601,19 @@ func (a *ValkeyClusterAdapter[K, V]) storeLoadedValues(ctx context.Context, load
 	for k, v := range loaded {
 		keyString, encodeErr := a.encodeKey(k)
 		if encodeErr != nil {
-			l.Warn("Failed to encode key for loaded value, skipping", logger.Error(encodeErr))
+			l.Warn(ctx, "Failed to encode key for loaded value, skipping", logger.Error(encodeErr))
 			continue
 		}
 
 		encoder, marshalErr := a.registry.Get(v)
 		if marshalErr != nil {
-			l.Warn("Failed to find encoder for loaded value", logger.String(logKeyField, keyString), logger.Error(marshalErr))
+			l.Warn(ctx, "Failed to find encoder for loaded value", logger.String(logKeyField, keyString), logger.Error(marshalErr))
 			continue
 		}
 
 		valBytes, marshalErr := encoder.MarshalAny(v)
 		if marshalErr != nil {
-			l.Warn("Failed to marshal loaded value for Valkey Cluster", logger.String(logKeyField, keyString), logger.Error(marshalErr))
+			l.Warn(ctx, "Failed to marshal loaded value for Valkey Cluster", logger.String(logKeyField, keyString), logger.Error(marshalErr))
 			continue
 		}
 		cmds = append(cmds, buildSet(a.client.B(), keyString, string(valBytes), a.writeExpiry(0, a.ttl)))
@@ -622,7 +622,7 @@ func (a *ValkeyClusterAdapter[K, V]) storeLoadedValues(ctx context.Context, load
 
 	for _, response := range a.client.DoMulti(ctx, cmds...) {
 		if err := response.Error(); err != nil {
-			l.Warn("Failed to execute SET pipeline after bulk load", logger.Error(err))
+			l.Warn(ctx, "Failed to execute SET pipeline after bulk load", logger.Error(err))
 		}
 	}
 }
@@ -717,13 +717,13 @@ func (a *ValkeyClusterAdapter[K, V]) InvalidateByTags(ctx context.Context, tags 
 func (a *ValkeyClusterAdapter[K, V]) flushClusterUnsafe(ctx context.Context) error {
 	ctx, l := logger.From(ctx, log)
 
-	l.Warn("Executing FLUSHDB on Valkey Cluster. ALL keys on ALL nodes will be deleted.",
+	l.Warn(ctx, "Executing FLUSHDB on Valkey Cluster. ALL keys on ALL nodes will be deleted.",
 		logger.Bool("unsafe_mode", true))
 
 	var errs []error
 	for addr, nodeClient := range a.primaryNodes(ctx) {
 		if err := nodeClient.Do(ctx, nodeClient.B().Flushdb().Build()).Error(); err != nil {
-			l.Error("Valkey Cluster FLUSHDB failed on node",
+			l.Error(ctx, "Valkey Cluster FLUSHDB failed on node",
 				logger.String(logKeyNode, addr),
 				logger.Error(err))
 			errs = append(errs, fmt.Errorf("FLUSHDB failed on node %s: %w", addr, err))
@@ -763,7 +763,7 @@ func (a *ValkeyClusterAdapter[K, V]) invalidateByNamespace(ctx context.Context) 
 	scanPattern := a.namespace + "*"
 	deletedCount := 0
 
-	l.Internal("Invalidating all keys in namespace across cluster",
+	l.Internal(ctx, "Invalidating all keys in namespace across cluster",
 		logger.String("namespace", a.namespace),
 		logger.String("pattern", scanPattern))
 
@@ -773,7 +773,7 @@ func (a *ValkeyClusterAdapter[K, V]) invalidateByNamespace(ctx context.Context) 
 			response := nodeClient.Do(ctx, nodeClient.B().Scan().Cursor(cursor).Match(scanPattern).Count(scanBatchSize).Build())
 			scanEntry, err := response.AsScanEntry()
 			if err != nil {
-				l.Warn("SCAN failed on cluster node",
+				l.Warn(ctx, "SCAN failed on cluster node",
 					logger.String(logKeyNode, addr),
 					logger.Error(err))
 				break
@@ -790,7 +790,7 @@ func (a *ValkeyClusterAdapter[K, V]) invalidateByNamespace(ctx context.Context) 
 		}
 	}
 
-	l.Internal("InvalidateAll completed",
+	l.Internal(ctx, "InvalidateAll completed",
 		logger.String("namespace", a.namespace),
 		logger.Int("keys_deleted", deletedCount))
 }
@@ -839,12 +839,12 @@ func (a *ValkeyClusterAdapter[K, V]) BulkRefresh(ctx context.Context, keys []K, 
 		defer goroutine.RecoverPanic(ctx, "cache.valkeyClusterBulkRefresh")
 		loaded, err := bulkLoader.BulkLoad(ctx, keys)
 		if err != nil {
-			l.Warn("Bulk refresh failed", logger.Error(err))
+			l.Warn(ctx, "Bulk refresh failed", logger.Error(err))
 			return
 		}
 		for k, v := range loaded {
 			if setErr := a.Set(ctx, k, v); setErr != nil {
-				l.Warn("Failed to set refreshed value", logger.Error(setErr))
+				l.Warn(ctx, "Failed to set refreshed value", logger.Error(setErr))
 			}
 		}
 	}()
@@ -870,7 +870,7 @@ func (a *ValkeyClusterAdapter[K, V]) Refresh(ctx context.Context, key K, loader 
 		value, err := loader.Load(ctx, key)
 		if err == nil {
 			if setErr := a.Set(ctx, key, value); setErr != nil {
-				l.Warn("Failed to set refreshed value", logger.Error(setErr))
+				l.Warn(ctx, "Failed to set refreshed value", logger.Error(setErr))
 			}
 		}
 		resultChan <- cache.LoadResult[V]{Value: value, Err: err}

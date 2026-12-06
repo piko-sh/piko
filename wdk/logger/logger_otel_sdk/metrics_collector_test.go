@@ -226,7 +226,7 @@ func TestMetricsCollector_RecordMetric_SumInt64(t *testing.T) {
 		},
 	}
 
-	mc.recordMetric(m)
+	mc.recordMetric(t.Context(), m)
 
 	metrics := store.GetMetrics()
 	require.Len(t, metrics, 1)
@@ -255,7 +255,7 @@ func TestMetricsCollector_RecordMetric_SumFloat64(t *testing.T) {
 		},
 	}
 
-	mc.recordMetric(m)
+	mc.recordMetric(t.Context(), m)
 
 	metrics := store.GetMetrics()
 	require.Len(t, metrics, 1)
@@ -279,7 +279,7 @@ func TestMetricsCollector_RecordMetric_GaugeInt64(t *testing.T) {
 		},
 	}
 
-	mc.recordMetric(m)
+	mc.recordMetric(t.Context(), m)
 
 	metrics := store.GetMetrics()
 	require.Len(t, metrics, 1)
@@ -302,7 +302,7 @@ func TestMetricsCollector_RecordMetric_GaugeFloat64(t *testing.T) {
 		},
 	}
 
-	mc.recordMetric(m)
+	mc.recordMetric(t.Context(), m)
 
 	metrics := store.GetMetrics()
 	require.Len(t, metrics, 1)
@@ -325,7 +325,7 @@ func TestMetricsCollector_RecordMetric_HistogramInt64(t *testing.T) {
 		},
 	}
 
-	mc.recordMetric(m)
+	mc.recordMetric(t.Context(), m)
 
 	metrics := store.GetMetrics()
 	require.Len(t, metrics, 1)
@@ -348,7 +348,7 @@ func TestMetricsCollector_RecordMetric_HistogramFloat64(t *testing.T) {
 		},
 	}
 
-	mc.recordMetric(m)
+	mc.recordMetric(t.Context(), m)
 
 	metrics := store.GetMetrics()
 	require.Len(t, metrics, 1)
@@ -450,7 +450,7 @@ func TestMetricsCollector_RecordMetric_MultipleDataPoints(t *testing.T) {
 		},
 	}
 
-	mc.recordMetric(m)
+	mc.recordMetric(t.Context(), m)
 
 	metrics := store.GetMetrics()
 

@@ -1,6 +1,3 @@
-<!-- A minimal Piko page. Every .pk file has up to three sections:
-     <template> for HTML, <script type="application/x-go"> for server-side Go,
-     and <style> for scoped CSS. {{ state.X }} references the Response struct. -->
 <template>
   <div id="app">
     <h1 class="greeting">{{ state.Greeting }}</h1>
@@ -12,7 +9,7 @@
   </div>
 </template>
 
-<!-- The Go script runs on the server for each request. See https://piko.sh/docs/guide/pk-templates -->
+<!-- Render supplies the response fields available as state in the template. -->
 <script type="application/x-go">
 package main
 

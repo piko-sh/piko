@@ -41,6 +41,7 @@ func Phase1ProjectionOf(component *annotator_dto.ParsedComponent) annotator_dto.
 		RouteSourceName:      component.RouteSourceName,
 		RouteSourceParamName: component.RouteSourceParamName,
 		TemplateAliases:      templateImportAliases(component),
+		TemplateUseDecls:     templateUseDecls(component),
 		HasCollection:        component.HasCollection,
 	}
 }

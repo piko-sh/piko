@@ -33,7 +33,7 @@ import (
 
 func TestFlatBufferRoundTrip_Simple(t *testing.T) {
 	store := i18n_domain.NewStore("en-GB")
-	store.AddTranslations("en-GB", map[string]string{
+	store.AddTranslations(t.Context(), "en-GB", map[string]string{
 		"greeting": "Hello, World!",
 		"farewell": "Goodbye!",
 	})
@@ -66,13 +66,13 @@ func TestFlatBufferRoundTrip_Simple(t *testing.T) {
 
 func TestFlatBufferRoundTrip_MultipleLocales(t *testing.T) {
 	store := i18n_domain.NewStore("en-GB")
-	store.AddTranslations("en-GB", map[string]string{
+	store.AddTranslations(t.Context(), "en-GB", map[string]string{
 		"greeting": "Hello",
 	})
-	store.AddTranslations("fr-FR", map[string]string{
+	store.AddTranslations(t.Context(), "fr-FR", map[string]string{
 		"greeting": "Bonjour",
 	})
-	store.AddTranslations("de-DE", map[string]string{
+	store.AddTranslations(t.Context(), "de-DE", map[string]string{
 		"greeting": "Hallo",
 	})
 
@@ -107,7 +107,7 @@ func TestFlatBufferRoundTrip_MultipleLocales(t *testing.T) {
 
 func TestFlatBufferRoundTrip_Placeholders(t *testing.T) {
 	store := i18n_domain.NewStore("en-GB")
-	store.AddTranslations("en-GB", map[string]string{
+	store.AddTranslations(t.Context(), "en-GB", map[string]string{
 		"greeting": "Hello, ${name}!",
 		"message":  "${sender} says: ${text}",
 	})
@@ -139,7 +139,7 @@ func TestFlatBufferRoundTrip_Placeholders(t *testing.T) {
 
 func TestFlatBufferRoundTrip_Plurals(t *testing.T) {
 	store := i18n_domain.NewStore("en-GB")
-	store.AddTranslations("en-GB", map[string]string{
+	store.AddTranslations(t.Context(), "en-GB", map[string]string{
 		"items": "one item|${count} items",
 	})
 
@@ -166,13 +166,13 @@ func TestFlatBufferRoundTrip_Plurals(t *testing.T) {
 
 func TestFlatBufferRoundTrip_ComplexTranslations(t *testing.T) {
 	store := i18n_domain.NewStore("en-GB")
-	store.AddTranslations("en-GB", map[string]string{
+	store.AddTranslations(t.Context(), "en-GB", map[string]string{
 		"greeting":      "Hello, ${name}!",
 		"cart.items":    "You have one item|You have ${count} items",
 		"order.summary": "${customer} ordered ${quantity} items for ${total}",
 		"empty":         "",
 	})
-	store.AddTranslations("fr-FR", map[string]string{
+	store.AddTranslations(t.Context(), "fr-FR", map[string]string{
 		"greeting":   "Bonjour, ${name}!",
 		"cart.items": "Vous avez un article|Vous avez ${count} articles",
 	})
@@ -209,7 +209,7 @@ func TestFlatBufferRoundTrip_ComplexTranslations(t *testing.T) {
 
 func TestFlatBufferRoundTrip_UsageWithTranslation(t *testing.T) {
 	store := i18n_domain.NewStore("en-GB")
-	store.AddTranslations("en-GB", map[string]string{
+	store.AddTranslations(t.Context(), "en-GB", map[string]string{
 		"greeting":   "Hello, ${name}!",
 		"cart.items": "one item|${count} items",
 	})
@@ -264,7 +264,7 @@ func TestFlatBufferProvider_EmptyPath(t *testing.T) {
 
 func TestFlatBufferEmitter_AtomicWrite(t *testing.T) {
 	store := i18n_domain.NewStore("en-GB")
-	store.AddTranslations("en-GB", map[string]string{
+	store.AddTranslations(t.Context(), "en-GB", map[string]string{
 		"test": "value",
 	})
 
@@ -292,9 +292,9 @@ func BenchmarkFlatBufferLoad(b *testing.B) {
 	for i := range 1000 {
 		translations[fmt.Sprintf("key.%d", i)] = fmt.Sprintf("Translation %d with ${placeholder}", i)
 	}
-	store.AddTranslations("en-GB", translations)
-	store.AddTranslations("fr-FR", translations)
-	store.AddTranslations("de-DE", translations)
+	store.AddTranslations(b.Context(), "en-GB", translations)
+	store.AddTranslations(b.Context(), "fr-FR", translations)
+	store.AddTranslations(b.Context(), "de-DE", translations)
 
 	tempDir := b.TempDir()
 	relPath := "i18n.bin"
@@ -321,7 +321,7 @@ func BenchmarkFlatBufferLookup(b *testing.B) {
 	for i := range 1000 {
 		translations[fmt.Sprintf("key.%d", i)] = fmt.Sprintf("Translation %d with ${placeholder}", i)
 	}
-	store.AddTranslations("en-GB", translations)
+	store.AddTranslations(b.Context(), "en-GB", translations)
 
 	tempDir := b.TempDir()
 	relPath := "i18n.bin"

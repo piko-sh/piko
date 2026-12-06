@@ -76,7 +76,7 @@ func (h *clientHandler) Progress(ctx context.Context, params *protocol.ProgressP
 	value, ok := params.Value.(map[string]any)
 	if !ok {
 		_, l := logger_domain.From(ctx, log)
-		l.Trace("gopls progress value was not the expected object; readiness relies on the WaitReady timeout",
+		l.Trace(ctx, "gopls progress value was not the expected object; readiness relies on the WaitReady timeout",
 			logger_domain.String(logKeyModuleRoot, h.moduleRoot))
 		return nil
 	}
@@ -100,7 +100,7 @@ func (*clientHandler) WorkDoneProgressCreate(_ context.Context, _ *protocol.Work
 // Returns error which is always nil; logging never fails.
 func (*clientHandler) LogMessage(ctx context.Context, params *protocol.LogMessageParams) error {
 	_, l := logger_domain.From(ctx, log)
-	l.Debug("gopls log", logger_domain.String("message", params.Message))
+	l.Debug(ctx, "gopls log", logger_domain.String("message", params.Message))
 	return nil
 }
 
@@ -129,7 +129,7 @@ func (h *clientHandler) PublishDiagnostics(ctx context.Context, params *protocol
 // Returns error which is always nil; logging never fails.
 func (*clientHandler) ShowMessage(ctx context.Context, params *protocol.ShowMessageParams) error {
 	_, l := logger_domain.From(ctx, log)
-	l.Debug("gopls message", logger_domain.String("message", params.Message))
+	l.Debug(ctx, "gopls message", logger_domain.String("message", params.Message))
 	return nil
 }
 

@@ -23,32 +23,26 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
-	"os"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"piko.sh/piko/internal/generator/generator_domain"
 )
 
 func TestNewRegisterEmitter(t *testing.T) {
 	t.Parallel()
 
-	mockWriter := &generator_domain.MockFSWriter{}
-	emitter := NewRegisterEmitter(mockWriter)
+	emitter := NewRegisterEmitter()
 
 	require.NotNil(t, emitter, "NewRegisterEmitter returned nil")
-
-	assert.Same(t, mockWriter, emitter.fsWriter, "FSWriter was not properly injected")
 }
 
 func TestGenerate_EmptyPackageList(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	mockWriter := &generator_domain.MockFSWriter{}
-	emitter := NewRegisterEmitter(mockWriter)
+	emitter := NewRegisterEmitter()
 
 	code, err := emitter.Generate(ctx, []string{})
 
@@ -68,8 +62,7 @@ func TestGenerate_SinglePackage(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	mockWriter := &generator_domain.MockFSWriter{}
-	emitter := NewRegisterEmitter(mockWriter)
+	emitter := NewRegisterEmitter()
 
 	packages := []string{"github.com/example/project/dist/pages/home"}
 
@@ -103,8 +96,7 @@ func TestGenerate_MultiplePackages(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	mockWriter := &generator_domain.MockFSWriter{}
-	emitter := NewRegisterEmitter(mockWriter)
+	emitter := NewRegisterEmitter()
 
 	packages := []string{
 		"github.com/example/project/dist/pages/home",
@@ -138,8 +130,7 @@ func TestGenerate_HeaderComment(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	mockWriter := &generator_domain.MockFSWriter{}
-	emitter := NewRegisterEmitter(mockWriter)
+	emitter := NewRegisterEmitter()
 
 	code, err := emitter.Generate(ctx, []string{"test.com/pkg"})
 
@@ -152,55 +143,6 @@ func TestGenerate_HeaderComment(t *testing.T) {
 
 	assert.Contains(t, codeString, "imports all compiled component packages",
 		"Generated code should contain explanation comment")
-}
-
-func TestEmit(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	var lastPath string
-	var lastData []byte
-	mockWriter := &generator_domain.MockFSWriter{
-		WriteFileFunc: func(_ context.Context, filePath string, data []byte) error {
-			lastPath = filePath
-			lastData = data
-			return nil
-		},
-	}
-	emitter := NewRegisterEmitter(mockWriter)
-
-	packages := []string{"test.com/pages/test"}
-	outputPath := "/output/piko_register.go"
-
-	err := emitter.Emit(ctx, outputPath, packages)
-
-	require.NoError(t, err, "Emit failed")
-
-	assert.Equal(t, outputPath, lastPath, "Expected path %s, got: %s", outputPath, lastPath)
-
-	assert.NotEmpty(t, lastData, "No data was written to file")
-
-	fset := token.NewFileSet()
-	_, parseErr := parser.ParseFile(fset, "test.go", lastData, parser.AllErrors)
-	assert.NoError(t, parseErr, "Written code is not valid Go: %v", parseErr)
-}
-
-func TestEmit_WriterError(t *testing.T) {
-	t.Parallel()
-
-	ctx := context.Background()
-	mockWriter := &generator_domain.MockFSWriter{
-		WriteFileFunc: func(_ context.Context, _ string, _ []byte) error {
-			return os.ErrPermission
-		},
-	}
-	emitter := NewRegisterEmitter(mockWriter)
-
-	err := emitter.Emit(ctx, "/output/test.go", []string{"test.com/pkg"})
-
-	assert.Error(t, err, "Expected error from writer to propagate")
-
-	assert.ErrorIs(t, err, os.ErrPermission, "Expected ErrPermission, got: %v", err)
 }
 
 func TestCreateRegisterFileAST(t *testing.T) {
@@ -315,8 +257,7 @@ func TestGenerate_DeterministicOutput(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	mockWriter := &generator_domain.MockFSWriter{}
-	emitter := NewRegisterEmitter(mockWriter)
+	emitter := NewRegisterEmitter()
 
 	packages := []string{
 		"github.com/example/pkg3",
@@ -348,8 +289,7 @@ func TestGenerate_SpecialCharacters(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	mockWriter := &generator_domain.MockFSWriter{}
-	emitter := NewRegisterEmitter(mockWriter)
+	emitter := NewRegisterEmitter()
 
 	packages := []string{
 		"github.com/example/pkg-with-dash",
@@ -377,8 +317,7 @@ func TestGenerate_NoDeclarations(t *testing.T) {
 	t.Parallel()
 
 	ctx := context.Background()
-	mockWriter := &generator_domain.MockFSWriter{}
-	emitter := NewRegisterEmitter(mockWriter)
+	emitter := NewRegisterEmitter()
 
 	code, err := emitter.Generate(ctx, []string{"test.com/pkg"})
 
@@ -431,8 +370,7 @@ func TestGenerate_ValidGoSyntax(t *testing.T) {
 			t.Parallel()
 
 			ctx := context.Background()
-			mockWriter := &generator_domain.MockFSWriter{}
-			emitter := NewRegisterEmitter(mockWriter)
+			emitter := NewRegisterEmitter()
 
 			code, err := emitter.Generate(ctx, tt.packages)
 

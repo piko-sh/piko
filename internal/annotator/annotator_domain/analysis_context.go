@@ -19,15 +19,17 @@
 package annotator_domain
 
 import (
+	"context"
 	"fmt"
 	goast "go/ast"
 	"go/token"
 	"maps"
-	"slices"
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/symboltable"
+	"piko.sh/safeconv"
 )
 
 const (
@@ -38,32 +40,23 @@ const (
 	// the template type system can treat `MyType(x)` as a Go-style type conversion rather
 	// than an undefined variable.
 	typeNamedType = "named_type"
-
-	// initialSymbolCapacity is the starting size for symbol maps in a symbol table.
-	initialSymbolCapacity = 8
 )
 
-// Symbol represents a variable or identifier within a specific scope. It stores the
-// resolved type, source location, and the final variable name for use in generated Go
-// code.
-type Symbol struct {
-	// TypeInfo holds the resolved type information for this symbol.
-	TypeInfo *ast_domain.ResolvedTypeInfo
+// Symbol is the annotator's name for a scope symbol, defined in symboltable so editor
+// scopes can carry symbol tables without importing the annotator.
+type Symbol = symboltable.Symbol
 
-	// Name is the identifier for the symbol.
-	Name string
+// SymbolTable is the annotator's name for symboltable.Table.
+type SymbolTable = symboltable.Table
 
-	// CodeGenVarName is the Go variable name for this symbol in generated code. For
-	// partials, it is 'props_<invocationKey>' for props or
-	// '<partialHashedName>Data_<invocationKey>' for state.
-	CodeGenVarName string
-
-	// SourceInvocationKey is the invocation key of the partial this symbol originates from,
-	// used for explicit dependency tracking between partial invocations.
-	//
-	// Empty for symbols not originating from a partial invocation (e.g., request,
-	// built-ins).
-	SourceInvocationKey string
+// NewSymbolTable creates a new symbol table with an optional parent scope.
+//
+// Takes parent (*SymbolTable) which specifies the enclosing scope for symbol lookup, or
+// nil for a root scope.
+//
+// Returns *SymbolTable which is the newly created symbol table.
+func NewSymbolTable(parent *SymbolTable) *SymbolTable {
+	return symboltable.New(parent)
 }
 
 var (
@@ -83,95 +76,6 @@ var (
 		"LF":      {},
 	}
 )
-
-// SymbolTable tracks variable definitions and their visibility within scopes. It forms a
-// linked list through the parent pointer to represent nested scopes.
-type SymbolTable struct {
-	// parent points to the outer scope; nil for the top-level scope.
-	parent *SymbolTable
-
-	// symbols maps symbol names to their definitions in this scope.
-	symbols map[string]Symbol
-
-	// cachedNames stores the result of AllSymbolNames for reuse.
-	cachedNames []string
-
-	// namesCached indicates whether cachedNames is valid.
-	namesCached bool
-}
-
-// NewSymbolTable creates a new symbol table with an optional parent scope.
-//
-// Takes parent (*SymbolTable) which specifies the enclosing scope for symbol lookup, or
-// nil for a root scope.
-//
-// Returns *SymbolTable which is the newly created symbol table.
-func NewSymbolTable(parent *SymbolTable) *SymbolTable {
-	return &SymbolTable{
-		parent:      parent,
-		symbols:     make(map[string]Symbol, initialSymbolCapacity),
-		cachedNames: nil,
-		namesCached: false,
-	}
-}
-
-// Define adds a symbol to the current scope.
-//
-// Takes symbol (Symbol) which specifies the symbol to add.
-func (st *SymbolTable) Define(symbol Symbol) {
-	st.symbols[symbol.Name] = symbol
-	st.namesCached = false
-}
-
-// Find searches for a symbol by name, starting in the current scope and traversing up to
-// parent scopes until the symbol is found.
-//
-// Takes name (string) which specifies the symbol name to search for.
-//
-// Returns Symbol which is the found symbol if it exists in any accessible scope.
-// Returns bool which indicates whether the symbol was found.
-func (st *SymbolTable) Find(name string) (Symbol, bool) {
-	current := st
-	for current != nil {
-		if symbol, found := current.symbols[name]; found {
-			return symbol, true
-		}
-		current = current.parent
-	}
-	return Symbol{}, false
-}
-
-// AllSymbolNames returns a sorted list of all unique symbol names visible from the
-// current scope.
-//
-// Returns []string which contains the symbol names from this scope and all parent scopes,
-// sorted alphabetically.
-func (st *SymbolTable) AllSymbolNames() []string {
-	if st.namesCached {
-		return st.cachedNames
-	}
-
-	names := make(map[string]struct{})
-	current := st
-	for current != nil {
-		for name := range current.symbols {
-			if _, exists := names[name]; !exists {
-				names[name] = struct{}{}
-			}
-		}
-		current = current.parent
-	}
-
-	result := make([]string, 0, len(names))
-	for name := range names {
-		result = append(result, name)
-	}
-	slices.Sort(result)
-
-	st.cachedNames = result
-	st.namesCached = true
-	return result
-}
 
 // TranslationKeySet holds translation keys used for compile-time validation. It provides
 // O(1) lookup to check if a key exists.
@@ -213,9 +117,6 @@ func (t *TranslationKeySet) HasGlobalKey(key string) bool {
 // necessary context for the TypeResolver to analyse an expression. It represents the
 // state at a specific point in the AST walk.
 type AnalysisContext struct {
-	// Logger provides structured logging for analysis operations.
-	Logger logger_domain.Logger
-
 	// Symbols holds the symbol table for variable lookup in the current scope.
 	Symbols *SymbolTable
 
@@ -263,7 +164,6 @@ func NewRootAnalysisContext(diagnostics *[]*ast_domain.Diagnostic, goPackagePath
 		CurrentGoPackageName:     goPackageName,
 		CurrentGoSourcePath:      goSourcePath,
 		SFCSourcePath:            sfcSourcePath,
-		Logger:                   log,
 		KnownNonNilExpressions:   nil,
 	}
 }
@@ -281,7 +181,6 @@ func (ac *AnalysisContext) ForChildScope() *AnalysisContext {
 		CurrentGoPackageName:     ac.CurrentGoPackageName,
 		CurrentGoSourcePath:      ac.CurrentGoSourcePath,
 		SFCSourcePath:            ac.SFCSourcePath,
-		Logger:                   ac.Logger,
 		TranslationKeys:          ac.TranslationKeys,
 		KnownNonNilExpressions:   ac.KnownNonNilExpressions,
 	}
@@ -342,7 +241,6 @@ func (ac *AnalysisContext) ForNewPackageContext(goPackagePath, goPackageName, go
 		CurrentGoPackageName:     goPackageName,
 		CurrentGoSourcePath:      goSourcePath,
 		SFCSourcePath:            sfcSourcePath,
-		Logger:                   ac.Logger,
 		TranslationKeys:          ac.TranslationKeys,
 		KnownNonNilExpressions:   ac.KnownNonNilExpressions,
 	}
@@ -459,22 +357,23 @@ func (ac *AnalysisContext) addDiagnosticForExpression(
 // When the component has a collection, this also adds a 'data' symbol to hold the
 // collection items.
 //
-// Takes ctx (*AnalysisContext) which receives the symbol definitions.
+// Takes analysisContext (*AnalysisContext) which receives the symbol definitions.
 // Takes typeResolver (*TypeResolver) which resolves types for the component's data.
 // Takes virtualComponent (*annotator_dto.VirtualComponent) which provides the component
 // source and collection metadata.
-func PopulateRootContext(ctx *AnalysisContext, typeResolver *TypeResolver, virtualComponent *annotator_dto.VirtualComponent) {
-	populateContext(ctx, typeResolver, virtualComponent, "pageData", "props", "")
+func PopulateRootContext(ctx context.Context, analysisContext *AnalysisContext, typeResolver *TypeResolver, virtualComponent *annotator_dto.VirtualComponent) {
+	ctx, l := logger_domain.From(ctx, log)
+	populateContext(ctx, analysisContext, typeResolver, virtualComponent, "pageData", "props", "")
 
 	if virtualComponent.Source.HasCollection {
 		dataType := inferDataType(typeResolver, virtualComponent)
-		ctx.Symbols.Define(Symbol{
+		analysisContext.Symbols.Define(Symbol{
 			Name:                "data",
 			CodeGenVarName:      "data",
 			TypeInfo:            dataType,
 			SourceInvocationKey: "",
 		})
-		ctx.Logger.Trace("[PopulateRootContext] Injected 'data' symbol for collection page")
+		l.Trace(ctx, "[PopulateRootContext] Injected 'data' symbol for collection page")
 	}
 }
 
@@ -488,7 +387,7 @@ func PopulateRootContext(ctx *AnalysisContext, typeResolver *TypeResolver, virtu
 // Takes typeResolver (*TypeResolver) which resolves types for the defined symbols.
 func defineGlobalSymbols(ctx *AnalysisContext, typeResolver *TypeResolver) {
 	requestTypeExpr := &goast.StarExpr{X: &goast.SelectorExpr{X: goast.NewIdent(pikoFacadeAlias), Sel: goast.NewIdent(requestDataStruct)}}
-	requestTypeInfo := typeResolver.newResolvedTypeInfo(ctx, requestTypeExpr)
+	requestTypeInfo := typeResolver.newSourceTypeInfo(ctx, requestTypeExpr)
 	ctx.Symbols.Define(Symbol{Name: "request", CodeGenVarName: requestParamName, TypeInfo: requestTypeInfo, SourceInvocationKey: ""})
 	ctx.Symbols.Define(Symbol{Name: "req", CodeGenVarName: requestParamName, TypeInfo: requestTypeInfo, SourceInvocationKey: ""})
 	ctx.Symbols.Define(Symbol{Name: requestParamName, CodeGenVarName: requestParamName, TypeInfo: requestTypeInfo, SourceInvocationKey: ""})
@@ -500,6 +399,7 @@ func defineGlobalSymbols(ctx *AnalysisContext, typeResolver *TypeResolver) {
 		TypeExpression:          goast.NewIdent(typeBuiltInFunction),
 		PackageAlias:            pikoFacadeAlias,
 		CanonicalPackagePath:    templaterDtoCanonicalPath,
+		CanonicalTypeString:     "",
 		IsSynthetic:             false,
 		IsExportedPackageSymbol: false,
 		InitialPackagePath:      "",
@@ -547,12 +447,12 @@ func defineComponentSymbols(ctx *AnalysisContext, typeResolver *TypeResolver, vi
 		return
 	}
 	if virtualComponent.Source.Script.RenderReturnTypeExpression != nil {
-		stateTypeInfo := typeResolver.newResolvedTypeInfo(ctx, virtualComponent.Source.Script.RenderReturnTypeExpression)
+		stateTypeInfo := typeResolver.newSourceTypeInfo(ctx, virtualComponent.Source.Script.RenderReturnTypeExpression)
 		ctx.Symbols.Define(Symbol{Name: "state", CodeGenVarName: stateVar, TypeInfo: stateTypeInfo, SourceInvocationKey: sourceInvocationKey})
 		ctx.Symbols.Define(Symbol{Name: "s", CodeGenVarName: stateVar, TypeInfo: stateTypeInfo, SourceInvocationKey: sourceInvocationKey})
 	}
 	if virtualComponent.Source.Script.PropsTypeExpression != nil {
-		propsTypeInfo := typeResolver.newResolvedTypeInfo(ctx, virtualComponent.Source.Script.PropsTypeExpression)
+		propsTypeInfo := typeResolver.newSourceTypeInfo(ctx, virtualComponent.Source.Script.PropsTypeExpression)
 		ctx.Symbols.Define(Symbol{Name: "props", CodeGenVarName: propsVar, TypeInfo: propsTypeInfo, SourceInvocationKey: sourceInvocationKey})
 		ctx.Symbols.Define(Symbol{Name: "p", CodeGenVarName: propsVar, TypeInfo: propsTypeInfo, SourceInvocationKey: sourceInvocationKey})
 	}
@@ -583,13 +483,13 @@ func defineAndValidateLocalFunctions(ctx *AnalysisContext, virtualComponent *ann
 			if _, isReserved := reservedSystemSymbols[functionName]; isReserved {
 				message := fmt.Sprintf("User-defined function '%s' shadows a built-in Piko system symbol. This may lead to unexpected behaviour.", functionName)
 				tokenPos := fset.Position(functionDeclaration.Name.Pos())
-				relativeLocation := ast_domain.Location{Line: tokenPos.Line, Column: tokenPos.Column, Offset: 0}
+				relativeLocation := ast_domain.Location{Line: safeconv.IntToInt32(tokenPos.Line), Column: safeconv.IntToInt32(tokenPos.Column)}
 				finalLocation := scriptStartLocation.Add(relativeLocation)
 				ctx.addDiagnosticWithPath(ast_domain.Warning, message, functionName, finalLocation, virtualComponent.Source.SourcePath, annotator_dto.CodeVariableShadowing)
 			} else if _, isBuiltIn := builtInFunctions[functionName]; isBuiltIn {
 				message := fmt.Sprintf("User-defined function '%s' shadows a global built-in function. This may lead to unexpected behaviour.", functionName)
 				tokenPos := fset.Position(functionDeclaration.Name.Pos())
-				relativeLocation := ast_domain.Location{Line: tokenPos.Line, Column: tokenPos.Column, Offset: 0}
+				relativeLocation := ast_domain.Location{Line: safeconv.IntToInt32(tokenPos.Line), Column: safeconv.IntToInt32(tokenPos.Column)}
 				finalLocation := scriptStartLocation.Add(relativeLocation)
 				ctx.addDiagnosticWithPath(ast_domain.Warning, message, functionName, finalLocation, virtualComponent.Source.SourcePath, annotator_dto.CodeVariableShadowing)
 			}
@@ -601,6 +501,7 @@ func defineAndValidateLocalFunctions(ctx *AnalysisContext, virtualComponent *ann
 					TypeExpression:          goast.NewIdent(typeFunction),
 					PackageAlias:            ctx.CurrentGoPackageName,
 					CanonicalPackagePath:    ctx.CurrentGoFullPackagePath,
+					CanonicalTypeString:     "",
 					IsSynthetic:             false,
 					IsExportedPackageSymbol: true,
 					InitialPackagePath:      "",
@@ -646,6 +547,7 @@ func defineExportedTypeNames(ctx *AnalysisContext, virtualComponent *annotator_d
 					TypeExpression:          goast.NewIdent(typeNamedType),
 					PackageAlias:            ctx.CurrentGoPackageName,
 					CanonicalPackagePath:    ctx.CurrentGoFullPackagePath,
+					CanonicalTypeString:     "",
 					IsSynthetic:             false,
 					IsExportedPackageSymbol: true,
 					InitialPackagePath:      "",
@@ -760,6 +662,7 @@ func defineExportedSymbol(ctx *AnalysisContext, symbolName string, typeExpr goas
 			TypeExpression:          typeExpr,
 			PackageAlias:            ctx.CurrentGoPackageName,
 			CanonicalPackagePath:    ctx.CurrentGoFullPackagePath,
+			CanonicalTypeString:     "",
 			IsSynthetic:             false,
 			IsExportedPackageSymbol: true,
 			InitialPackagePath:      "",
@@ -793,32 +696,45 @@ func inferDataType(_ *TypeResolver, _ *annotator_dto.VirtualComponent) *ast_doma
 // It defines all standard symbols available within the component's template. These
 // include state, props, request, their aliases, and any top-level functions.
 //
-// Takes ctx (*AnalysisContext) which provides the analysis context to set up.
+// Takes analysisContext (*AnalysisContext) which provides the analysis context to set up.
 // Takes typeResolver (*TypeResolver) which resolves types for symbol definitions.
 // Takes virtualComponent (*annotator_dto.VirtualComponent) which specifies the component.
 // Takes stateVar (string) which names the state variable alias.
 // Takes propsVar (string) which names the props variable alias.
 // Takes sourceInvocationKey (string) which is the invocation key if this is a partial
 // context, or empty for root pages.
-func populateContext(ctx *AnalysisContext, typeResolver *TypeResolver, virtualComponent *annotator_dto.VirtualComponent, stateVar, propsVar, sourceInvocationKey string) {
-	ctx.Logger.Trace("[populateContext] Populating full context.", logger_domain.String("component", virtualComponent.Source.SourcePath))
-	defineGlobalSymbols(ctx, typeResolver)
-	defineComponentSymbols(ctx, typeResolver, virtualComponent, stateVar, propsVar, sourceInvocationKey)
-	defineAndValidateLocalFunctions(ctx, virtualComponent)
+func populateContext(
+	ctx context.Context,
+	analysisContext *AnalysisContext,
+	typeResolver *TypeResolver,
+	virtualComponent *annotator_dto.VirtualComponent,
+	stateVar, propsVar, sourceInvocationKey string,
+) {
+	ctx, l := logger_domain.From(ctx, log)
+	l.Trace(ctx, "[populateContext] Populating full context.", logger_domain.String("component", virtualComponent.Source.SourcePath))
+	defineGlobalSymbols(analysisContext, typeResolver)
+	defineComponentSymbols(analysisContext, typeResolver, virtualComponent, stateVar, propsVar, sourceInvocationKey)
+	defineAndValidateLocalFunctions(analysisContext, virtualComponent)
 }
 
 // populatePartialContext creates the context for a partial component that has been
 // called. It builds unique variable names for this specific call to avoid name clashes in
 // the output code.
 //
-// Takes ctx (*AnalysisContext) which holds the current analysis state.
+// Takes analysisContext (*AnalysisContext) which holds the current analysis state.
 // Takes typeResolver (*TypeResolver) which resolves types during analysis.
 // Takes virtualComponent (*annotator_dto.VirtualComponent) which is the partial
 // component.
 // Takes partialInfo (*ast_domain.PartialInvocationInfo) which provides call details
 // including the package name and unique key.
-func populatePartialContext(ctx *AnalysisContext, typeResolver *TypeResolver, virtualComponent *annotator_dto.VirtualComponent, partialInfo *ast_domain.PartialInvocationInfo) {
+func populatePartialContext(
+	ctx context.Context,
+	analysisContext *AnalysisContext,
+	typeResolver *TypeResolver,
+	virtualComponent *annotator_dto.VirtualComponent,
+	partialInfo *ast_domain.PartialInvocationInfo,
+) {
 	stateVar := fmt.Sprintf("%sData_%s", partialInfo.PartialPackageName, partialInfo.InvocationKey)
 	propsVar := fmt.Sprintf("props_%s", partialInfo.InvocationKey)
-	populateContext(ctx, typeResolver, virtualComponent, stateVar, propsVar, partialInfo.InvocationKey)
+	populateContext(ctx, analysisContext, typeResolver, virtualComponent, stateVar, propsVar, partialInfo.InvocationKey)
 }

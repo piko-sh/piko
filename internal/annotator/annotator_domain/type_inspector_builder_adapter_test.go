@@ -36,7 +36,7 @@ type stubKeyGenerator struct {
 	key string
 }
 
-func (s *stubKeyGenerator) Generate(_ context.Context, _ inspector_dto.Config, _ map[string][]byte, _ map[string]string) (string, error) {
+func (s *stubKeyGenerator) Generate(_ context.Context, _ inspector_dto.TypeBuildRequest) (string, error) {
 	return s.key, s.err
 }
 
@@ -63,7 +63,7 @@ type stubEncoder struct {
 	err  error
 }
 
-func (s *stubEncoder) Encode(_ []*packages.Package, _ string) (*inspector_dto.TypeData, error) {
+func (s *stubEncoder) Encode(_ context.Context, _ []*packages.Package, _ string) (*inspector_dto.TypeData, error) {
 	return s.data, s.err
 }
 
@@ -101,175 +101,31 @@ func newFailingTestTypeBuilder(buildErr error) *inspector_domain.TypeBuilder {
 	)
 }
 
-func TestNewTypeInspectorBuilderAdapter(t *testing.T) {
+func TestTypeInspectorBuilderAdapterPreparesTypes(t *testing.T) {
 	t.Parallel()
 
-	testCases := []struct {
-		builder *inspector_domain.TypeBuilder
-		name    string
-	}{
-		{
-			name:    "wraps a valid TypeBuilder",
-			builder: newTestTypeBuilder(),
-		},
-	}
+	adapter := NewTypeInspectorBuilderAdapter(newTestTypeBuilder().PrepareForBuild)
 
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			adapter := NewTypeInspectorBuilderAdapter(tc.builder)
-
-			require.NotNil(t, adapter)
-			assert.Equal(t, tc.builder, adapter.builder)
-		})
-	}
-}
-
-func TestTypeInspectorBuilderAdapter_ImplementsPort(t *testing.T) {
-	t.Parallel()
-
-	var _ TypeInspectorBuilderPort = (*TypeInspectorBuilderAdapter)(nil)
-}
-
-func TestTypeInspectorBuilderAdapter_SetConfig(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		name   string
-		config inspector_dto.Config
-	}{
-		{
-			name: "delegates config with base directory and module name",
-			config: inspector_dto.Config{
-				BaseDir:    "/home/user/project",
-				ModuleName: "example.com/myapp",
-			},
-		},
-		{
-			name:   "delegates empty config without panicking",
-			config: inspector_dto.Config{},
-		},
-		{
-			name: "delegates config with all fields populated",
-			config: inspector_dto.Config{
-				BaseDir:    "/srv/app",
-				ModuleName: "example.com/fullapp",
-				GOOS:       "linux",
-			},
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			builder := newTestTypeBuilder()
-			adapter := NewTypeInspectorBuilderAdapter(builder)
-
-			assert.NotPanics(t, func() {
-				adapter.SetConfig(tc.config)
-			})
-		})
-	}
-}
-
-func TestTypeInspectorBuilderAdapter_Build(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		builder       *inspector_domain.TypeBuilder
-		sourceOverlay map[string][]byte
-		scriptHashes  map[string]string
-		name          string
-		errSubstring  string
-		wantErr       bool
-	}{
-		{
-			name:          "successful build delegates and returns nil error",
-			builder:       newTestTypeBuilder(),
-			sourceOverlay: map[string][]byte{},
-			scriptHashes:  map[string]string{},
-			wantErr:       false,
-		},
-		{
-			name:          "build with nil overlays delegates without error",
-			builder:       newTestTypeBuilder(),
-			sourceOverlay: nil,
-			scriptHashes:  nil,
-			wantErr:       false,
-		},
-		{
-			name:          "build propagates error from underlying builder",
-			builder:       newFailingTestTypeBuilder(errors.New("loader failed: connection refused")),
-			sourceOverlay: map[string][]byte{},
-			scriptHashes:  map[string]string{},
-			wantErr:       true,
-			errSubstring:  "loader failed",
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			adapter := NewTypeInspectorBuilderAdapter(tc.builder)
-			err := adapter.Build(context.Background(), tc.sourceOverlay, tc.scriptHashes)
-
-			if tc.wantErr {
-				require.Error(t, err)
-				assert.Contains(t, err.Error(), tc.errSubstring)
-			} else {
-				require.NoError(t, err)
-			}
-		})
-	}
-}
-
-func TestTypeInspectorBuilderAdapter_GetQuerier(t *testing.T) {
-	t.Parallel()
-
-	t.Run("returns nil and false before Build is called", func(t *testing.T) {
-		t.Parallel()
-
-		builder := newTestTypeBuilder()
-		adapter := NewTypeInspectorBuilderAdapter(builder)
-
-		querier, ok := adapter.GetQuerier()
-
-		assert.Nil(t, querier)
-		assert.False(t, ok)
+	querier, _, err := adapter.PrepareTypes(t.Context(), inspector_dto.TypeBuildRequest{
+		Config:  inspector_dto.Config{BaseDir: "/tmp/test", ModuleName: "example.com/test"},
+		Overlay: map[string][]byte{"/tmp/test/main.go": []byte("package main")},
 	})
 
-	t.Run("returns querier and true after successful Build", func(t *testing.T) {
-		t.Parallel()
+	require.NoError(t, err)
+	assert.NotNil(t, querier)
+}
 
-		builder := newTestTypeBuilder()
-		adapter := NewTypeInspectorBuilderAdapter(builder)
+func TestTypeInspectorBuilderAdapterReportsBuildFailures(t *testing.T) {
+	t.Parallel()
 
-		err := adapter.Build(context.Background(), map[string][]byte{}, map[string]string{})
-		require.NoError(t, err)
+	buildErr := errors.New("test: load failed")
+	adapter := NewTypeInspectorBuilderAdapter(newFailingTestTypeBuilder(buildErr).PrepareForEditor)
 
-		querier, ok := adapter.GetQuerier()
-
-		require.True(t, ok)
-		assert.NotNil(t, querier)
-
-		_ = querier
+	querier, _, err := adapter.PrepareTypes(t.Context(), inspector_dto.TypeBuildRequest{
+		Config:  inspector_dto.Config{BaseDir: "/tmp/test", ModuleName: "example.com/test"},
+		Overlay: map[string][]byte{"/tmp/test/main.go": []byte("package main")},
 	})
 
-	t.Run("returns nil and false after failed Build", func(t *testing.T) {
-		t.Parallel()
-
-		builder := newFailingTestTypeBuilder(errors.New("intentional build failure"))
-		adapter := NewTypeInspectorBuilderAdapter(builder)
-
-		err := adapter.Build(context.Background(), map[string][]byte{}, map[string]string{})
-		require.Error(t, err)
-
-		querier, ok := adapter.GetQuerier()
-
-		assert.Nil(t, querier)
-		assert.False(t, ok)
-	})
+	require.ErrorIs(t, err, buildErr)
+	assert.Nil(t, querier)
 }

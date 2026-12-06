@@ -1,5 +1,5 @@
 {
-  "description": "Tests text content assertions: ContainsText, HasExactText, TextMatches",
+  "description": "Tests text content assertions: HasText, ContainsText",
   "entryPoints": [
     { "path": "pages/messages.pk", "isPage": true }
   ]

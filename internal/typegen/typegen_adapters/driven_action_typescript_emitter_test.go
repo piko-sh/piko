@@ -652,6 +652,43 @@ func TestActionTypeScriptEmitter_ReservedParameterNames(t *testing.T) {
 	})
 }
 
+func TestActionTypeScriptEmitter_HTTPMethod(t *testing.T) {
+	t.Parallel()
+	emitter := NewActionTypeScriptEmitter()
+
+	testCases := []struct {
+		name       string
+		httpMethod string
+		expected   string
+	}{
+		{name: "default method sends POST", httpMethod: "", expected: "createActionBuilder<void>('resource.Fetch', { id });"},
+		{name: "explicit POST adds nothing", httpMethod: "POST", expected: "createActionBuilder<void>('resource.Fetch', { id });"},
+		{name: "GET is set on the builder", httpMethod: "GET", expected: "createActionBuilder<void>('resource.Fetch', { id }).setMethod('GET');"},
+		{name: "DELETE is set on the builder", httpMethod: "DELETE", expected: "createActionBuilder<void>('resource.Fetch', { id }).setMethod('DELETE');"},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			specs := []annotator_dto.ActionSpec{{
+				Name:           "resource.Fetch",
+				TSFunctionName: "resourceFetch",
+				HTTPMethod:     testCase.httpMethod,
+				CallParams: []annotator_dto.ParamSpec{
+					{Name: "id", GoType: "string", TSType: "string", JSONName: "id"},
+				},
+			}}
+
+			output, err := emitter.EmitTypeScript(context.Background(), specs)
+			require.NoError(t, err)
+
+			result := string(output)
+			requireValidTypeScript(t, result)
+			assert.Contains(t, result, testCase.expected)
+		})
+	}
+}
+
 func TestActionTypeScriptEmitter_QuotesPropertyNames(t *testing.T) {
 	t.Parallel()
 	emitter := NewActionTypeScriptEmitter()
@@ -768,11 +805,21 @@ func TestActionTSIsParsableTSType(t *testing.T) {
 		{name: "reserved word", tsType: "class", want: false},
 		{name: "undeclared name resolves to nothing", tsType: "Decimal", want: false},
 		{name: "undeclared name inside a union", tsType: "Customer | Decimal", want: false},
+		{name: "declared generic instantiation", tsType: "Page<Customer>", want: true},
+		{name: "nested generic instantiation", tsType: "Page<Page<Customer>[]> | null", want: true},
+		{name: "declared generic without arguments", tsType: "Page", want: false},
+		{name: "declared generic with too many arguments", tsType: "Page<Customer, string>", want: false},
+		{name: "non-generic type given arguments", tsType: "Customer<string>", want: false},
+		{name: "undeclared generic", tsType: "Decimal<string>", want: false},
+		{name: "global generic with too few arguments", tsType: "Record<string>", want: false},
+		{name: "generic with an unresolvable argument", tsType: "Page<Decimal>", want: false},
 	}
 
 	names := actionTSTypeNames{
-		byKey:  map[string]string{"app/dto.Customer": "Customer"},
-		byName: map[string]string{"Customer": "Customer"},
+		byKey:    map[string]string{"app/dto.Customer": "Customer", "app/dto.Page": "Page"},
+		byName:   map[string]string{"Customer": "Customer", "Page": "Page"},
+		generics: map[string]int{"Page": 1},
+		scope:    nil,
 	}
 
 	for _, tc := range testCases {
@@ -1003,7 +1050,7 @@ func TestInterfaceMembersAreCorrect(t *testing.T) {
 func TestDeeplyNestedGoTypeIsReportedRatherThanOverflowing(t *testing.T) {
 	t.Parallel()
 
-	names := actionTSTypeNames{byKey: map[string]string{}, byName: map[string]string{}}
+	names := actionTSTypeNames{byKey: map[string]string{}, byName: map[string]string{}, generics: nil, scope: nil}
 
 	shallow, ok := names.goType(strings.Repeat("[]", 8) + "string")
 	require.True(t, ok)
@@ -1037,4 +1084,151 @@ func TestEmptyStructKeepsItsDeclaredType(t *testing.T) {
 	assert.Contains(t, result, "export interface ValidationResponse {")
 	assert.Contains(t, result, "input: ValidationInput")
 	assert.Contains(t, result, "ActionBuilder<ValidationResponse>")
+}
+
+func TestActionTSApplyDeclaredNamesRewritesEveryReference(t *testing.T) {
+	t.Parallel()
+
+	names := actionTSTypeNames{
+		byKey:    nil,
+		byName:   map[string]string{"User": "User2", "Page": "Page", "null": "null_"},
+		generics: map[string]int{"Page": 1},
+		scope:    map[string]struct{}{"T": {}},
+	}
+
+	testCases := []struct {
+		name   string
+		tsType string
+		want   string
+	}{
+		{name: "bare name", tsType: "User", want: "User2"},
+		{name: "array", tsType: "User[]", want: "User2[]"},
+		{name: "union member", tsType: "User | null", want: "User2 | null"},
+		{name: "type argument", tsType: "Page<User>", want: "Page<User2>"},
+		{name: "record value", tsType: "Record<string, User[]>", want: "Record<string, User2[]>"},
+		{name: "type parameter in scope", tsType: "Page<T>", want: "Page<T>"},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, testCase.want, names.applyDeclaredNames(testCase.tsType))
+		})
+	}
+}
+
+func TestGenericInstantiationDeclaresAGenericInterface(t *testing.T) {
+	t.Parallel()
+
+	user := &annotator_dto.TypeSpec{
+		Name: "User", PackagePath: "app/dto",
+		Fields: []annotator_dto.FieldSpec{{Name: "Name", GoType: "string", TSType: "string", JSONName: "name"}},
+	}
+	page := &annotator_dto.TypeSpec{
+		Name: "Page", PackagePath: "app/dto",
+		TypeParams: []string{"T"},
+		Fields: []annotator_dto.FieldSpec{
+			{Name: "Items", GoType: "[]T", TSType: "T[]", JSONName: "items"},
+			{Name: "Next", GoType: "*Page[T]", TSType: "Page<T> | null", JSONName: "next"},
+			{Name: "Total", GoType: "int", TSType: "number", JSONName: "total"},
+		},
+	}
+	pageOfUsers := &annotator_dto.TypeSpec{
+		Name: "dto.Page[dto.User]", Generic: page, TypeArguments: []*annotator_dto.TypeSpec{user},
+	}
+
+	emitter := NewActionTypeScriptEmitter()
+	output, err := emitter.EmitTypeScript(t.Context(), []annotator_dto.ActionSpec{{
+		Name: "users.List", TSFunctionName: "usersList",
+		PackagePath: "app/actions/users", PackageName: "users", StructName: "ListAction",
+		CallParams: []annotator_dto.ParamSpec{
+			{Name: "after", JSONName: "after", GoType: "dto.Page[dto.User]", TSType: "Page<User>", Instantiation: pageOfUsers},
+		},
+		ReturnType: pageOfUsers,
+	}})
+
+	require.NoError(t, err)
+	result := string(output)
+	requireValidTypeScript(t, result)
+
+	assert.Contains(t, result, "export interface Page<T> {")
+	assert.Contains(t, result, "items: T[];")
+	assert.Contains(t, result, "next: Page<T> | null;")
+	assert.Contains(t, result, "export interface User {")
+	assert.Contains(t, result, "after: Page<User>")
+	assert.Contains(t, result, "ActionBuilder<Page<User>>")
+	assert.NotContains(t, result, "unknown")
+}
+
+func TestGenericReferenceWithMismatchedArgumentsDegradesToUnknown(t *testing.T) {
+	t.Parallel()
+
+	emitter := NewActionTypeScriptEmitter()
+	output, err := emitter.EmitTypeScript(t.Context(), []annotator_dto.ActionSpec{{
+		Name: "pairs.Get", TSFunctionName: "pairsGet",
+		PackagePath: "app/actions/pairs", PackageName: "pairs", StructName: "GetAction",
+		ReturnType: &annotator_dto.TypeSpec{
+			Name: "dto.Pair[string]",
+			Generic: &annotator_dto.TypeSpec{
+				Name: "Pair", PackagePath: "app/dto",
+				TypeParams: []string{"K", "V"},
+				Fields:     []annotator_dto.FieldSpec{{Name: "Key", GoType: "K", TSType: "K", JSONName: "key"}},
+			},
+			TypeArguments: []*annotator_dto.TypeSpec{{Name: "string"}},
+		},
+	}})
+
+	require.NoError(t, err)
+	result := string(output)
+	requireValidTypeScript(t, result)
+
+	assert.Contains(t, result, "export interface Pair<K, V> {")
+	assert.Contains(t, result, "ActionBuilder<unknown>")
+}
+
+func TestPredeclaredGoTypesMapThroughTheSharedTable(t *testing.T) {
+	t.Parallel()
+
+	names := actionTSTypeNames{byKey: nil, byName: nil, generics: nil, scope: nil}
+
+	testCases := []struct {
+		goType string
+		want   string
+	}{
+		{goType: "uintptr", want: "number"},
+		{goType: "rune", want: "number"},
+		{goType: "any", want: "unknown"},
+		{goType: "interface{}", want: "unknown"},
+		{goType: "complex128", want: "unknown"},
+		{goType: "error", want: "Error | null"},
+		{goType: "*error", want: "Error | null"},
+		{goType: "*int", want: "number | null"},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.goType, func(t *testing.T) {
+			t.Parallel()
+			got, ok := names.goType(testCase.goType)
+			require.True(t, ok)
+			assert.Equal(t, testCase.want, got)
+		})
+	}
+
+	assert.False(t, actionTSIsDeclarable(&annotator_dto.TypeSpec{Name: "error"}), "a predeclared name is never declared as an interface")
+}
+
+func TestGoTypeNamingADeclaredGenericWithoutArgumentsIsUnknown(t *testing.T) {
+	t.Parallel()
+
+	names := actionTSTypeNames{
+		byKey:    nil,
+		byName:   map[string]string{"Page": "Page"},
+		generics: map[string]int{"Page": 1},
+		scope:    nil,
+	}
+
+	got, ok := names.goType("*dto.Page[dto.Order]")
+
+	require.True(t, ok)
+	assert.Equal(t, "unknown", got, "a generic interface named without its type arguments is not a valid reference")
 }

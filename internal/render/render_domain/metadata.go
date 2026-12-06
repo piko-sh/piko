@@ -232,7 +232,7 @@ func (ro *RenderOrchestrator) resolveCaptchaScriptPaths(
 	for _, providerInfo := range providers {
 		provider, err := ro.captchaService.GetProviderByName(ctx, providerInfo.Name)
 		if err != nil {
-			l.Warn("Failed to resolve captcha provider for probe",
+			l.Warn(ctx, "Failed to resolve captcha provider for probe",
 				logger_domain.String("provider", providerInfo.Name),
 				logger_domain.Error(err))
 			continue
@@ -247,7 +247,7 @@ func (ro *RenderOrchestrator) resolveCaptchaScriptPaths(
 		servePath := ro.registry.GetArtefactServePath(ctx, artefactID)
 
 		if servePath == "" {
-			l.Warn("Captcha init script artefact not found in registry",
+			l.Warn(ctx, "Captcha init script artefact not found in registry",
 				logger_domain.String("provider", providerInfo.Name),
 				logger_domain.String("artefactID", artefactID))
 		}
@@ -283,7 +283,7 @@ func (ro *RenderOrchestrator) preloadAssetsAndComponentsForTags(
 
 	results, err := ro.registry.BulkGetComponentMetadata(ctx, customTags)
 	if err != nil {
-		l.Warn("Error bulk-fetching component metadata for preload",
+		l.Warn(ctx, "Error bulk-fetching component metadata for preload",
 			logger_domain.Error(err))
 		return
 	}
@@ -316,7 +316,7 @@ func (ro *RenderOrchestrator) ensureComponentMetadata(ctx context.Context, custo
 	ctx, l := logger_domain.From(ctx, log)
 	results, err := ro.registry.BulkGetComponentMetadata(ctx, customTags)
 	if err != nil {
-		l.Warn("Error bulk-fetching component metadata for render",
+		l.Warn(ctx, "Error bulk-fetching component metadata for render",
 			logger_domain.Error(err))
 		return
 	}

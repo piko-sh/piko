@@ -780,7 +780,7 @@ func (p *prettyPrinter) shouldAddEmptyLineBefore(node *ast_domain.TemplateNode) 
 		return false
 	}
 
-	if node.DirIf != nil || node.DirFor != nil {
+	if node.GetDirective(ast_domain.DirectiveIf) != nil || node.GetDirective(ast_domain.DirectiveFor) != nil {
 		return true
 	}
 
@@ -868,8 +868,8 @@ func analyseElementContent(node *ast_domain.TemplateNode) contentAnalysis {
 func analyseTextChild(analysis *contentAnalysis, child *ast_domain.TemplateNode) {
 	analysis.hasTextChildren = true
 
-	if len(child.RichText) > 0 {
-		for _, part := range child.RichText {
+	if len(child.RichText()) > 0 {
+		for _, part := range child.RichText() {
 			if part.IsLiteral {
 				analysis.textLength += len(strings.TrimSpace(part.Literal))
 			} else {
@@ -1109,14 +1109,14 @@ func verbatimTextContent(node *ast_domain.TemplateNode, interpolates bool) strin
 //
 // Returns string which contains the rendered text with literal HTML escaped.
 func renderTextParts(node *ast_domain.TemplateNode, shape func(string) string, interpolates bool) string {
-	if len(node.RichText) == 0 {
+	if len(node.RichText()) == 0 {
 		return escapeLiteral(shape(node.TextContent), interpolates)
 	}
 	var content strings.Builder
-	for index, part := range node.RichText {
+	for index, part := range node.RichText() {
 		if part.IsLiteral {
 			literal := escapeLiteral(shape(part.Literal), interpolates)
-			if interpolates && precedesExpression(node.RichText, index) {
+			if interpolates && precedesExpression(node.RichText(), index) {
 				literal = escapeTrailingBrace(literal)
 			}
 			content.WriteString(literal)
@@ -1222,8 +1222,8 @@ func collectAttributesCore(node *ast_domain.TemplateNode, foreign bool) []string
 		}
 	}
 
-	for i := range node.DynamicAttributes {
-		attr := &node.DynamicAttributes[i]
+	for i := range node.DynamicAttributes() {
+		attr := &node.DynamicAttributes()[i]
 		attrs = append(attrs, ":"+attr.Name+attributeAssign+formatRawAttributeValue(attr.RawExpression))
 	}
 
@@ -1246,8 +1246,8 @@ func formatDirectives(node *ast_domain.TemplateNode) []string {
 	directives = appendContentDirectives(directives, node)
 	directives = appendStyleDirectives(directives, node)
 	directives = appendBindDirectives(directives, node)
-	directives = appendEventDirectives(directives, "p-on:", node.OnEvents)
-	directives = appendEventDirectives(directives, "p-event:", node.CustomEvents)
+	directives = appendEventDirectives(directives, "p-on:", node.OnEvents())
+	directives = appendEventDirectives(directives, "p-event:", node.CustomEvents())
 	directives = appendOtherDirectives(directives, node)
 
 	return directives
@@ -1261,17 +1261,17 @@ func formatDirectives(node *ast_domain.TemplateNode) []string {
 //
 // Returns []string which is the updated list with any structural directives added.
 func appendStructuralDirectives(directives []string, node *ast_domain.TemplateNode) []string {
-	if node.DirIf != nil {
-		directives = append(directives, "p-if="+formatRawAttributeValue(node.DirIf.RawExpression))
+	if node.GetDirective(ast_domain.DirectiveIf) != nil {
+		directives = append(directives, "p-if="+formatRawAttributeValue(node.GetDirective(ast_domain.DirectiveIf).RawExpression))
 	}
-	if node.DirElseIf != nil {
-		directives = append(directives, "p-else-if="+formatRawAttributeValue(node.DirElseIf.RawExpression))
+	if node.GetDirective(ast_domain.DirectiveElseIf) != nil {
+		directives = append(directives, "p-else-if="+formatRawAttributeValue(node.GetDirective(ast_domain.DirectiveElseIf).RawExpression))
 	}
-	if node.DirElse != nil {
+	if node.GetDirective(ast_domain.DirectiveElse) != nil {
 		directives = append(directives, "p-else")
 	}
-	if node.DirFor != nil {
-		directives = append(directives, "p-for="+formatRawAttributeValue(node.DirFor.RawExpression))
+	if node.GetDirective(ast_domain.DirectiveFor) != nil {
+		directives = append(directives, "p-for="+formatRawAttributeValue(node.GetDirective(ast_domain.DirectiveFor).RawExpression))
 	}
 	return directives
 }
@@ -1283,11 +1283,11 @@ func appendStructuralDirectives(directives []string, node *ast_domain.TemplateNo
 //
 // Returns []string which is the updated list with any display directives.
 func appendDisplayDirectives(directives []string, node *ast_domain.TemplateNode) []string {
-	if node.DirShow != nil {
-		directives = append(directives, "p-show="+formatRawAttributeValue(node.DirShow.RawExpression))
+	if node.GetDirective(ast_domain.DirectiveShow) != nil {
+		directives = append(directives, "p-show="+formatRawAttributeValue(node.GetDirective(ast_domain.DirectiveShow).RawExpression))
 	}
-	if node.DirKey != nil {
-		directives = append(directives, "p-key="+formatRawAttributeValue(node.DirKey.RawExpression))
+	if node.GetDirective(ast_domain.DirectiveKey) != nil {
+		directives = append(directives, "p-key="+formatRawAttributeValue(node.GetDirective(ast_domain.DirectiveKey).RawExpression))
 	}
 	return directives
 }
@@ -1299,11 +1299,11 @@ func appendDisplayDirectives(directives []string, node *ast_domain.TemplateNode)
 //
 // Returns []string which is the list with any content directives added.
 func appendContentDirectives(directives []string, node *ast_domain.TemplateNode) []string {
-	if node.DirText != nil {
-		directives = append(directives, "p-text="+formatRawAttributeValue(node.DirText.RawExpression))
+	if node.GetDirective(ast_domain.DirectiveText) != nil {
+		directives = append(directives, "p-text="+formatRawAttributeValue(node.GetDirective(ast_domain.DirectiveText).RawExpression))
 	}
-	if node.DirHTML != nil {
-		directives = append(directives, "p-html="+formatRawAttributeValue(node.DirHTML.RawExpression))
+	if node.GetDirective(ast_domain.DirectiveHTML) != nil {
+		directives = append(directives, "p-html="+formatRawAttributeValue(node.GetDirective(ast_domain.DirectiveHTML).RawExpression))
 	}
 	return directives
 }
@@ -1315,11 +1315,11 @@ func appendContentDirectives(directives []string, node *ast_domain.TemplateNode)
 //
 // Returns []string which is the list with any style or class directives added.
 func appendStyleDirectives(directives []string, node *ast_domain.TemplateNode) []string {
-	if node.DirClass != nil {
-		directives = append(directives, "p-class="+formatRawAttributeValue(node.DirClass.RawExpression))
+	if node.GetDirective(ast_domain.DirectiveClass) != nil {
+		directives = append(directives, "p-class="+formatRawAttributeValue(node.GetDirective(ast_domain.DirectiveClass).RawExpression))
 	}
-	if node.DirStyle != nil {
-		directives = append(directives, "p-style="+formatRawAttributeValue(node.DirStyle.RawExpression))
+	if node.GetDirective(ast_domain.DirectiveStyle) != nil {
+		directives = append(directives, "p-style="+formatRawAttributeValue(node.GetDirective(ast_domain.DirectiveStyle).RawExpression))
 	}
 	return directives
 }
@@ -1331,19 +1331,18 @@ func appendStyleDirectives(directives []string, node *ast_domain.TemplateNode) [
 //
 // Returns []string which is the list with p-bind entries added.
 func appendBindDirectives(directives []string, node *ast_domain.TemplateNode) []string {
-	if node.Binds == nil {
+	if node.Binds() == nil {
 		return directives
 	}
 
-	bindKeys := make([]string, 0, len(node.Binds))
-	for key := range node.Binds {
+	bindKeys := make([]string, 0, len(node.Binds()))
+	for key := range node.Binds() {
 		bindKeys = append(bindKeys, key)
 	}
 	slices.Sort(bindKeys)
 
 	for _, key := range bindKeys {
-		bind := node.Binds[key]
-		directives = append(directives, "p-bind:"+key+attributeAssign+formatRawAttributeValue(bind.RawExpression))
+		directives = append(directives, "p-bind:"+key+attributeAssign+formatRawAttributeValue(node.Binds()[key].RawExpression))
 	}
 
 	return directives
@@ -1381,27 +1380,27 @@ func appendEventDirectives(directives []string, prefix string, events map[string
 //
 // Returns []string which is the updated list with any found directives added.
 func appendOtherDirectives(directives []string, node *ast_domain.TemplateNode) []string {
-	if node.DirModel != nil {
-		directives = append(directives, "p-model="+formatRawAttributeValue(node.DirModel.RawExpression))
+	if node.GetDirective(ast_domain.DirectiveModel) != nil {
+		directives = append(directives, "p-model="+formatRawAttributeValue(node.GetDirective(ast_domain.DirectiveModel).RawExpression))
 	}
-	if node.DirRef != nil {
-		directives = append(directives, "p-ref="+formatRawAttributeValue(node.DirRef.RawExpression))
+	if node.GetDirective(ast_domain.DirectiveRef) != nil {
+		directives = append(directives, "p-ref="+formatRawAttributeValue(node.GetDirective(ast_domain.DirectiveRef).RawExpression))
 	}
-	if node.DirContext != nil {
-		directives = append(directives, "p-context="+formatRawAttributeValue(node.DirContext.RawExpression))
+	if node.GetDirective(ast_domain.DirectiveContext) != nil {
+		directives = append(directives, "p-context="+formatRawAttributeValue(node.GetDirective(ast_domain.DirectiveContext).RawExpression))
 	}
-	if node.DirMemo != nil {
-		directives = append(directives, "p-memo="+formatRawAttributeValue(node.DirMemo.RawExpression))
+	if node.GetDirective(ast_domain.DirectiveMemo) != nil {
+		directives = append(directives, "p-memo="+formatRawAttributeValue(node.GetDirective(ast_domain.DirectiveMemo).RawExpression))
 	}
-	if node.DirSlot != nil {
-		directives = append(directives, "p-slot="+formatRawAttributeValue(node.DirSlot.RawExpression))
+	if node.GetDirective(ast_domain.DirectiveSlot) != nil {
+		directives = append(directives, "p-slot="+formatRawAttributeValue(node.GetDirective(ast_domain.DirectiveSlot).RawExpression))
 	}
-	if node.DirScaffold != nil {
-		directives = append(directives, "p-scaffold="+formatRawAttributeValue(node.DirScaffold.RawExpression))
+	if node.GetDirective(ast_domain.DirectiveScaffold) != nil {
+		directives = append(directives, "p-scaffold="+formatRawAttributeValue(node.GetDirective(ast_domain.DirectiveScaffold).RawExpression))
 	}
-	for _, key := range slices.Sorted(maps.Keys(node.TimelineDirectives)) {
+	for _, key := range slices.Sorted(maps.Keys(node.TimelineDirectives())) {
 		attr := "p-timeline:" + key
-		if value := node.TimelineDirectives[key].RawExpression; value != "" {
+		if value := node.TimelineDirectives()[key].RawExpression; value != "" {
 			attr += attributeAssign + formatRawAttributeValue(value)
 		}
 		directives = append(directives, attr)

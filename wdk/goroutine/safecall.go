@@ -181,7 +181,7 @@ func enrichProviderTimeout(ctx context.Context, component string, err error) err
 	}
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
 		ctx, l := logger_domain.From(ctx, log)
-		l.Warn("Provider context error detected",
+		l.Warn(ctx, "Provider context error detected",
 			logger_domain.String(logger_domain.FieldStrComponent, component),
 			logger_domain.Error(err),
 		)
@@ -202,7 +202,7 @@ func HandlePanicRecovery(ctx context.Context, component string, r any) *PanicErr
 	ctx, l := logger_domain.From(ctx, log)
 	stack := string(debug.Stack())
 
-	l.Error("Provider panicked",
+	l.Error(ctx, "Provider panicked",
 		logger_domain.String(logger_domain.FieldStrComponent, component),
 		logger_domain.String("panic_info", fmt.Sprintf("%v", r)),
 		logger_domain.String("stack_trace", stack),

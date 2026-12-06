@@ -23,7 +23,7 @@ import (
 
 	"piko.sh/piko"
 
-	messages "testcase_09_text_assertions/pages/pages_messages_2724f70a"
+	messages "testcase_09_text_assertions/dist/pages/pages_messages_fdeccdaf"
 )
 
 func TestTextAssertions_HasText(t *testing.T) {
@@ -114,7 +114,7 @@ func TestTextAssertions_ChainedTextChecks(t *testing.T) {
 
 	view.QueryAST(".header").
 		Exists().
-		AssertCount(1).
+		Count(1).
 		ContainsText("Welcome").
 		ContainsText("Message Board")
 }

@@ -19,59 +19,13 @@
 /// <reference path="../../../shared/types/index.d.ts" />
 
 import { waitForPiko } from '../../../shared/utils';
-
-/**
- * Sends a command to Google Analytics via the global gtag function.
- *
- * @param command - The gtag command name (e.g. "config", "event", "js").
- * @param args - The remaining arguments for the command.
- */
-declare function gtag(command: string, ...args: unknown[]): void;
-
-/** Single entry in the Google Analytics data layer (object or arguments array). */
-type DataLayerItem = Record<string, unknown> | IArguments | unknown[];
-
-declare global {
-    interface Window {
-        /** Google Analytics data layer array. */
-        dataLayer: DataLayerItem[];
-    }
-}
+import { dispatchEvent, getPageData, type AnalyticsMode, type DataLayerItem } from './analytics';
 
 /** Resolved analytics module configuration from the server. */
 type AnalyticsConfig = import('@piko/shared-types').AnalyticsModuleConfig;
 
 /** The Piko namespace type exposed on the window object. */
 type PikoInstance = typeof window.piko;
-
-/** Tracks which analytics modes are active and whether debug logging is on. */
-interface AnalyticsMode {
-    hasGTM: boolean;
-    hasGA4: boolean;
-    debugMode: boolean;
-}
-
-/**
- * Reads page-level analytics data from a `<script id="pk-page-data">` element.
- *
- * Pages can include a JSON script block with arbitrary metadata (e.g. property
- * details, product info) that gets merged into dataLayer pushes and GA4 events.
- * The element is re-read on each call so it picks up new data after SPA navigation.
- *
- * @returns The parsed page data object, or an empty object if none is present.
- */
-function getPageData(): Record<string, unknown> {
-    const el = document.getElementById('pk-page-data');
-    if (!el?.textContent) {
-        return {};
-    }
-    try {
-        return JSON.parse(el.textContent) as Record<string, unknown>;
-    } catch {
-        console.warn('[piko/analytics] Failed to parse pk-page-data JSON');
-        return {};
-    }
-}
 
 /**
  * Loads the Google Tag Manager container script.
@@ -130,35 +84,6 @@ function initGA4(config: AnalyticsConfig): void {
         if (config.debugMode) {
             console.warn(`[piko/analytics] Configured tracking ID: ${trackingId}`);
         }
-    }
-}
-
-/**
- * Dispatches an analytics event to GA4 and/or GTM depending on which modes
- * are active.
- *
- * @param mode - Which analytics modes are active.
- * @param ga4EventName - The GA4 event name passed to gtag().
- * @param ga4Params - Parameters for the GA4 event.
- * @param gtmEventName - The dataLayer event name for GTM.
- * @param gtmParams - Parameters pushed to the dataLayer for GTM.
- */
-function dispatchEvent(
-    mode: AnalyticsMode,
-    ga4EventName: string,
-    ga4Params: Record<string, unknown>,
-    gtmEventName: string,
-    gtmParams: Record<string, unknown>,
-): void {
-    if (mode.hasGA4) {
-        gtag('event', ga4EventName, ga4Params);
-    }
-
-    if (mode.hasGTM) {
-        if (mode.debugMode) {
-            console.warn(`[piko/analytics] GTM push: ${gtmEventName}`, gtmParams);
-        }
-        window.dataLayer.push({ event: gtmEventName, ...gtmParams });
     }
 }
 

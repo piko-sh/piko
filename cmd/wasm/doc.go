@@ -18,19 +18,36 @@
 
 //go:build js && wasm
 
-// Command wasm is the WebAssembly entry point for the Piko framework.
+// Command wasm compiles Piko to WebAssembly so browser code can analyse Go source,
+// compile templates and render pages.
 //
-// It compiles to a .wasm binary that runs in the browser via the standard Go WASM runtime
-// (wasm_exec.js), registering a global piko object with the following methods:
+// # Build and load the module
 //
-//   - init, analyse, generate, render, dynamicRender
-//   - getCompletions, getHover, validate
-//   - parseTemplate, renderPreview, getRuntimeInfo
+// From the repository root, build the module and copy the JavaScript runtime from the
+// same Go installation.
 //
-// All methods except getRuntimeInfo return JavaScript Promises, and long-running
-// operations enforce a 30-second timeout.
+//	GOOS=js GOARCH=wasm go build -o piko.wasm ./cmd/wasm
+//	cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" .
 //
-// Internally, the command wires together adapters from the wasm, render, and interp
-// packages into a [wasm_domain.Orchestrator]. The stdlib type data is embedded at build
-// time and decoded on initialisation.
+// Serve both files to the browser. Load wasm_exec.js, instantiate piko.wasm with the
+// Go runtime's importObject and start the instance with go.run. The call returns a
+// Promise that stays pending while Piko serves requests. Once the global piko object
+// is available, initialise it before submitting work.
+//
+//	await piko.init();
+//	const result = await piko.render({
+//	    moduleName: "playground",
+//	    sources: {"pages/index.pk": "<template><h1>Hello</h1></template>"}
+//	});
+//
+// # JavaScript API
+//
+// Use analyse to type-check Go source and validate to check syntax. getCompletions
+// and getHover answer editor queries. generate compiles templates to Go, render
+// renders static content and dynamicRender evaluates the template's Go script.
+//
+// getRuntimeInfo returns runtime information directly. All other methods return
+// Promises. analyse, generate, render and dynamicRender have a 30-second deadline.
+// parseTemplate and renderPreview always reject. Use generate for compiled output or
+// render for HTML.
 package main

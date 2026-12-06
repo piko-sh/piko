@@ -24,6 +24,8 @@ import (
 	"encoding/binary"
 	"errors"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"runtime"
 	"slices"
 	"testing"
@@ -523,13 +525,15 @@ func TestFlatBufferCache_SaveAndGet(t *testing.T) {
 	ctx := context.Background()
 	original := testTypeData()
 
-	err = cache.SaveTypeData(ctx, "test", original)
+	err = cache.SaveTypeData(ctx, "test", testCacheEntry(original))
 	require.NoError(t, err)
 
 	decoded, err := cache.GetTypeData(ctx, "test")
 	require.NoError(t, err)
-	assert.Equal(t, original.FileToPackage, decoded.FileToPackage)
-	assert.Len(t, decoded.Packages, len(original.Packages))
+	assert.Equal(t, "/project", decoded.ModuleRoot)
+	assert.Equal(t, 1, decoded.EncoderVersion)
+	assert.Equal(t, original.FileToPackage, decoded.TypeData.FileToPackage)
+	assert.Len(t, decoded.TypeData.Packages, len(original.Packages))
 }
 
 func TestFlatBufferCache_NilSandboxOrEmptyKey(t *testing.T) {
@@ -551,13 +555,13 @@ func TestFlatBufferCache_NilSandboxOrEmptyKey(t *testing.T) {
 
 	t.Run("nil sandbox on SaveTypeData", func(t *testing.T) {
 		cache := &FlatBufferCache{}
-		err := cache.SaveTypeData(ctx, "key", td)
+		err := cache.SaveTypeData(ctx, "key", testCacheEntry(td))
 		require.Error(t, err)
 	})
 
 	t.Run("empty key on SaveTypeData", func(t *testing.T) {
 		cache := NewFlatBufferCache(mockSandbox)
-		err := cache.SaveTypeData(ctx, "", td)
+		err := cache.SaveTypeData(ctx, "", testCacheEntry(td))
 		require.Error(t, err)
 	})
 
@@ -586,7 +590,7 @@ func TestFlatBufferCache_InvalidateCache(t *testing.T) {
 	cache := NewFlatBufferCache(sandbox)
 	ctx := context.Background()
 
-	err = cache.SaveTypeData(ctx, "key", testTypeData())
+	err = cache.SaveTypeData(ctx, "key", testCacheEntry(testTypeData()))
 	require.NoError(t, err)
 
 	err = cache.InvalidateCache(ctx, "key")
@@ -612,7 +616,7 @@ func TestFlatBufferCache_ClearCache(t *testing.T) {
 	cache := NewFlatBufferCache(sandbox)
 	ctx := context.Background()
 
-	err = cache.SaveTypeData(ctx, "key1", testTypeData())
+	err = cache.SaveTypeData(ctx, "key1", testCacheEntry(testTypeData()))
 	require.NoError(t, err)
 
 	err = cache.ClearCache(ctx)
@@ -654,7 +658,7 @@ func TestFlatBufferCache_SchemaVersionMismatch(t *testing.T) {
 	wrongPrefix := bytes.Repeat([]byte{0xFF}, 32)
 	data := append(wrongPrefix, []byte("dummy payload data here")...)
 
-	mockSandbox.AddFile("typedata-mismatch.bin", data)
+	mockSandbox.AddFile("typedata-mismatch.bin", withTestHeader(data))
 
 	_, err := cache.GetTypeData(ctx, "mismatch")
 	require.Error(t, err)
@@ -670,7 +674,7 @@ func TestFlatBufferCache_SaveWriteFailure(t *testing.T) {
 	cache := NewFlatBufferCache(mockSandbox)
 	ctx := context.Background()
 
-	err := cache.SaveTypeData(ctx, "key", testTypeData())
+	err := cache.SaveTypeData(ctx, "key", testCacheEntry(testTypeData()))
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "failed to write cache file atomically")
 }
@@ -702,7 +706,7 @@ func TestFlatBufferCache_GetTypeDataDiscardsCorruptFiles(t *testing.T) {
 			sandbox := safedisk.NewMockSandbox("/cache", safedisk.ModeReadWrite)
 			cache := NewFlatBufferCache(sandbox)
 			corrupt := testCase.mutate(append([]byte(nil), payload...))
-			sandbox.AddFile("typedata-corrupt.bin", inspector_schema.Pack(corrupt))
+			sandbox.AddFile("typedata-corrupt.bin", withTestHeader(inspector_schema.Pack(corrupt)))
 
 			decoded, err := cache.GetTypeData(context.Background(), "corrupt")
 			require.Error(t, err)
@@ -720,7 +724,7 @@ func TestFlatBufferCache_GetTypeDataReportsRemovalFailure(t *testing.T) {
 	sandbox := safedisk.NewMockSandbox("/cache", safedisk.ModeReadWrite)
 	sandbox.RemoveErr = errors.New("read-only file system")
 	cache := NewFlatBufferCache(sandbox)
-	sandbox.AddFile("typedata-corrupt.bin", inspector_schema.Pack([]byte{1, 2}))
+	sandbox.AddFile("typedata-corrupt.bin", withTestHeader(inspector_schema.Pack([]byte{1, 2})))
 
 	_, err := cache.GetTypeData(context.Background(), "corrupt")
 	require.Error(t, err)
@@ -849,4 +853,62 @@ func unpackSignatureWithArena(t *testing.T, fb *inspector_schema_gen.FunctionSig
 	signature := unpackFunctionSignatureSafe(fb, arena)
 	require.NoError(t, arena.err)
 	return signature
+}
+
+func testCacheEntry(typeData *inspector_dto.TypeData) inspector_dto.TypeCacheEntry {
+	return inspector_dto.TypeCacheEntry{TypeData: typeData, ModuleRoot: "/project", EncoderVersion: 1}
+}
+
+func withTestHeader(data []byte) []byte {
+	header := appendTypeCacheHeader(typeCacheHeader{moduleRoot: "/project", encoderVersion: 1}, len(data))
+	file := append(header, data...)
+	sealTypeCacheFile(file, len(header))
+	return file
+}
+
+func TestFlatBufferCache_PayloadByteFlipIsDetected(t *testing.T) {
+	t.Parallel()
+
+	directory := t.TempDir()
+	sandbox, err := safedisk.NewNoOpSandbox(directory, safedisk.ModeReadWrite)
+	require.NoError(t, err)
+	cache := NewFlatBufferCache(sandbox)
+	require.NoError(t, cache.SaveTypeData(t.Context(), "flip", testCacheEntry(testTypeData())))
+	path := filepath.Join(directory, flatBufferCacheFileName("flip"))
+	content, err := os.ReadFile(path)
+	require.NoError(t, err)
+	index := bytes.LastIndex(content, []byte("Widget"))
+	require.Positive(t, index)
+	content[index] = 'V'
+	require.NoError(t, os.WriteFile(path, content, 0o600))
+
+	_, err = cache.GetTypeData(t.Context(), "flip")
+
+	require.ErrorIs(t, err, errCorruptTypeData)
+}
+
+func TestFlatBufferCache_FileWithoutHeaderIsDiscarded(t *testing.T) {
+	sandbox := safedisk.NewMockSandbox("/cache", safedisk.ModeReadWrite)
+	cache := NewFlatBufferCache(sandbox)
+	sandbox.AddFile("typedata-old.bin", inspector_schema.Pack(EncodeTypeDataToFBS(testTypeData())))
+
+	_, err := cache.GetTypeData(t.Context(), "old")
+	require.ErrorIs(t, err, errTypeCacheHeaderMissing)
+
+	_, statErr := sandbox.Stat("typedata-old.bin")
+	assert.ErrorIs(t, statErr, fs.ErrNotExist)
+}
+
+func TestFlatBufferCacheTreatsAFileBeyondTheSizeBoundAsAMiss(t *testing.T) {
+	t.Parallel()
+
+	directory := t.TempDir()
+	sandbox, err := safedisk.NewNoOpSandbox(directory, safedisk.ModeReadWrite)
+	require.NoError(t, err)
+	entry := inspector_dto.TypeCacheEntry{TypeData: testTypeData(), ModuleRoot: "/project", EncoderVersion: 1}
+	require.NoError(t, NewFlatBufferCache(sandbox).SaveTypeData(t.Context(), "key", entry))
+
+	_, err = NewFlatBufferCache(sandbox, WithFlatBufferCacheMaxFileBytes(16)).GetTypeData(t.Context(), "key")
+
+	require.ErrorIs(t, err, safedisk.ErrFileExceedsLimit)
 }

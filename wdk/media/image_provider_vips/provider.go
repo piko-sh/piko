@@ -183,7 +183,7 @@ func (p *Provider) Transform(
 	spec = validatedSpec
 
 	if err := image_domain.ValidateImageFormat(ctx, spec.Format, p.config); err != nil {
-		l.Warn("Rejected transformation due to disallowed format",
+		l.Warn(ctx, "Rejected transformation due to disallowed format",
 			logger.String("format", spec.Format),
 			logger.Error(err))
 		return "", fmt.Errorf("format validation failed: %w", err)
@@ -311,7 +311,7 @@ func (p *Provider) decodeImage(ctx context.Context, input io.Reader) (*vips.Imag
 	if err != nil {
 		if errors.Is(err, image_domain.ErrSizeLimitExceeded) {
 			_, l := logger.From(ctx, log)
-			l.Warn("Rejected transformation due to file size limit",
+			l.Warn(ctx, "Rejected transformation due to file size limit",
 				logger.Int64("max_bytes", p.config.MaxFileSizeBytes),
 				logger.Error(err))
 		}
@@ -332,7 +332,7 @@ func (p *Provider) validateImageSecurity(ctx context.Context, img *vips.ImageRef
 	height := img.Height()
 
 	if err := image_domain.ValidateImageDimensions(ctx, width, height, p.config); err != nil {
-		l.Warn("Rejected transformation due to dimension limits",
+		l.Warn(ctx, "Rejected transformation due to dimension limits",
 			logger.Int("width", width),
 			logger.Int("height", height),
 			logger.Error(err))
@@ -340,7 +340,7 @@ func (p *Provider) validateImageSecurity(ctx context.Context, img *vips.ImageRef
 	}
 
 	if err := image_domain.ValidateImagePixelCount(ctx, width, height, p.config); err != nil {
-		l.Warn("Rejected transformation due to pixel count limit",
+		l.Warn(ctx, "Rejected transformation due to pixel count limit",
 			logger.Int("width", width),
 			logger.Int("height", height),
 			logger.Int64("pixels", int64(width)*int64(height)),
@@ -348,7 +348,7 @@ func (p *Provider) validateImageSecurity(ctx context.Context, img *vips.ImageRef
 		return fmt.Errorf("pixel count validation failed: %w", err)
 	}
 
-	l.Trace("Image validation passed",
+	l.Trace(ctx, "Image validation passed",
 		logger.Int("width", width),
 		logger.Int("height", height),
 		logger.Int64("pixels", int64(width)*int64(height)))
@@ -477,15 +477,15 @@ func (*Provider) export(img *vips.ImageRef, spec media.TransformationSpec) ([]by
 // Takes verbosity (vips.LogLevel) which sets the severity level.
 // Takes message (string) which contains the log text.
 func vipsLogger(messageDomain string, verbosity vips.LogLevel, message string) {
-	_, l := logger.From(context.Background(), log)
+	ctx, l := logger.From(context.Background(), log)
 	fullMessage := fmt.Sprintf("govips/%s: %s", messageDomain, message)
 	switch verbosity {
 	case vips.LogLevelError, vips.LogLevelCritical:
-		l.Error(fullMessage)
+		l.Error(ctx, fullMessage)
 	case vips.LogLevelWarning:
-		l.Warn(fullMessage)
+		l.Warn(ctx, fullMessage)
 	case vips.LogLevelMessage, vips.LogLevelInfo, vips.LogLevelDebug:
-		l.Debug(fullMessage)
+		l.Debug(ctx, fullMessage)
 	}
 }
 

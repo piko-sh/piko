@@ -1,6 +1,6 @@
 ---
 title: How to handle events in a client component
-description: Attach click, input, and keyboard handlers; bind form inputs; dispatch custom events.
+description: Attach click, input and keyboard handlers, bind form inputs and dispatch custom events.
 nav:
   sidebar:
     section: "how-to"
@@ -10,11 +10,11 @@ nav:
 
 # How to handle events in a client component
 
-Client components respond to DOM events via the `p-on` directive and dispatch custom events via `piko.event.dispatch` (DOM-bubbling) or `piko.bus.emit` (global pub/sub). This guide covers both. See the [client components reference](../../reference/client-components.md) for the full directive list.
+Client components respond to DOM events with the `p-on` directive, and they send custom events with `piko.event.dispatch`, which bubbles through the DOM, or `piko.bus.emit`, which publishes on the global event bus.
 
 ## Attach a click handler
 
-Use `p-on:click` to bind a function. The function name must match an exported function in the `<script>`:
+Use `p-on:click` to bind a function. The value names a function declared at the top level of the `<script>` block:
 
 ```pkc
 <template name="pp-button">
@@ -30,7 +30,7 @@ Use `p-on:click` to bind a function. The function name must match an exported fu
 
 ## Read the event object
 
-Accept an `event` argument in the handler:
+To read the DOM event, accept an `event` argument in the handler:
 
 ```typescript
 function handleClick(event: MouseEvent) {
@@ -41,7 +41,7 @@ function handleClick(event: MouseEvent) {
 
 ## Pass custom arguments
 
-Pass arguments inline:
+To pass your own values to a handler, write the call inline in the directive:
 
 ```piko
 <template>
@@ -59,7 +59,7 @@ Pass arguments inline:
 </script>
 ```
 
-The `event` argument is still available as the last parameter:
+To receive the DOM event as well, pass `$event` as the last argument:
 
 ```html
 <button p-on:click="handle(item.id, $event)">Handle</button>
@@ -88,15 +88,13 @@ function handle(id: number, event: MouseEvent) {
 </script>
 ```
 
-`p-model` works on `<input>`, `<textarea>`, `<select>`, and checkbox/radio inputs. The component re-renders on each input event.
-
-For checkboxes:
+`p-model` works on `<input>`, `<textarea>`, `<select>`, checkboxes and radio buttons, and the component re-renders on each input event. For a checkbox, bind a boolean field:
 
 ```html
 <input type="checkbox" p-model="state.agreed" />
 ```
 
-For radio groups:
+For a radio group, bind every button in the group to the same field:
 
 ```html
 <input type="radio" value="small" p-model="state.size" />
@@ -105,7 +103,7 @@ For radio groups:
 
 ## Handle keyboard events
 
-The supported event modifiers are `prevent`, `stop`, `once`, `self`, `passive`, and `capture`. There are no key-name modifiers - filter keys inside the handler:
+The supported event modifiers are `prevent`, `stop`, `once`, `self`, `passive` and `capture`. There are no key-name modifiers, so check the key inside the handler:
 
 ```html
 <input type="text" p-on:keyup="onKey" />
@@ -121,30 +119,30 @@ function onKey(event: KeyboardEvent) {
 
 ## Dispatch a custom event
 
-Emit events other components can listen to. Two surfaces, picked by who needs to hear them:
+You can send a custom event in two ways, and which one to use depends on who needs to hear it:
 
 ```typescript
 function submit() {
-    // 1. DOM-bubbling event - an ancestor listens with p-event:pp-form:submit
-    piko.event.dispatch(this, 'pp-form:submit', {
+    // 1. DOM-bubbling event: an ancestor listens with p-event:pp-form:submit
+    piko.event.dispatch(pkc, 'pp-form:submit', {
         name: state.name,
         agreed: state.agreed,
     });
 
-    // 2. Global pub/sub - listeners can be anywhere, even outside the DOM tree
+    // 2. Global pub/sub: listeners can be anywhere, even outside the DOM tree
     piko.bus.emit('pp-form:submit', { name: state.name, agreed: state.agreed });
 }
 ```
 
-`piko.event.dispatch(target, name, detail?, options?)` takes a target (an element, a CSS selector, or a `p-ref` name) and produces a real `CustomEvent` that bubbles through the DOM. `piko.bus.emit` decouples from the DOM and reaches every subscriber.
+`piko.event.dispatch(target, name, detail?, options?)` takes a target, which can be an element, a CSS selector or a `p-ref` name, and fires a real `CustomEvent` that bubbles up through the DOM. `piko.bus.emit` does not use the DOM at all and reaches every subscriber.
 
-By convention, custom event names use the component tag as a namespace: `pp-form:submit`, `pp-counter:changed`.
+By convention, custom event names use the component tag as a prefix, as in `pp-form:submit` and `pp-counter:changed`.
 
-Note that `this` inside `submit` is the component instance only because the compiler emits the handler call as `this.$$ctx.fn.call(this, e)`. If you forward the call from another helper that does not preserve `this`, pass `pkc` (or the explicit element) as the target instead.
+Pass `pkc`, the component element, as the target, so the event starts at the component wherever `submit` is called from. This matters in the keyboard example above, where `onKey` calls `submit()` as a plain function.
 
 ## Listen to a custom event in the template
 
-`p-event:` is the framework's purpose-built directive for catching custom events emitted by a child PKC. It mirrors `p-on:`, but targets namespaced custom event names. The compiler emits the binding as a `pe:event-name` VDOM prop:
+`p-event:` listens for a custom event from a child component, in the same way that `p-on:` listens for DOM events:
 
 ```pkc
 <template name="parent-component">
@@ -158,35 +156,17 @@ Note that `this` inside `submit` is the component instance only because the comp
 </script>
 ```
 
-The directive listens on the host element of the child and receives the same `CustomEvent` that `piko.event.dispatch` produces. Modifiers (`prevent`, `stop`, `once`, `self`, `passive`, `capture`) work the same as `p-on:`.
+The directive listens on the child's host element and receives the same `CustomEvent` that `piko.event.dispatch` fires. The modifiers `prevent`, `stop`, `once`, `self`, `passive` and `capture` work as they do with `p-on:`.
 
-Prefer `p-event:` over `p-on:` for custom events. `p-on:` works for plain DOM event names but conflates names that contain a `:` with the modifier delimiter, and the framework's emitted VDOM uses `pe:` specifically for custom events.
+Prefer `p-event:` for custom events, because `p-on:` treats a `:` in the event name as the start of a modifier.
 
 ## Listen to a custom event from JavaScript
 
-`piko.bus.on(name, handler)` returns a `() => void` unsubscribe function. Capture it on connect and call it on disconnect:
-
-```typescript
-let offSubmit: (() => void) | undefined;
-
-pkc.onConnected(() => {
-    offSubmit = piko.bus.on('pp-form:submit', handleSubmit);
-});
-
-pkc.onDisconnected(() => {
-    offSubmit?.();
-});
-
-function handleSubmit(payload: { name: string; agreed: boolean }) {
-    console.log(payload);
-}
-```
-
-`piko.bus.off(name)` removes **every** listener for `name`, not the specific handler - the function-return form above is the only safe way to detach a single subscriber. `piko.bus.once(name, handler)` is the fire-once variant and likewise returns an unsubscribe function.
+To react to a `piko.bus` event from script, subscribe in `onConnected` and unsubscribe in `onDisconnected`, as [How to use the event bus](event-bus.md#subscribe-to-an-event) shows. Keep the function that `piko.bus.on` returns and call it to unsubscribe, because `piko.bus.off(name)` removes every listener for that name.
 
 ## Prevent event bubbling or default behaviour
 
-Use built-in modifiers:
+To stop an event from bubbling or to cancel its default action, add a modifier to the directive:
 
 ```html
 <button p-on:click.stop="handle">Stop propagation</button>
@@ -194,13 +174,13 @@ Use built-in modifiers:
 <button p-on:click.once="handle">Fire once</button>
 ```
 
-Stack modifiers: `p-on:click.stop.prevent`.
+You can chain modifiers, as in `p-on:click.stop.prevent`.
 
 ## See also
 
 - [Client components reference](../../reference/client-components.md) for the full directive list.
 - [About reactivity](../../explanation/about-reactivity.md) for where event handlers fit in the PK/PKC split.
-- [How to reactivity](reactivity.md).
-- [How to share state between components](share-state-between-components.md) for state-shaped cross-component communication via attribute writes.
-- [How to react to slotted children](watch-slotted-children.md).
-- [How to event bus](event-bus.md) for cross-component messaging that does not map to a state field.
+- [How to add reactive state to a client component](reactivity.md) for the state that handlers change.
+- [How to share state between components](share-state-between-components.md) for passing state to another component through attribute writes.
+- [How to react to slotted children](watch-slotted-children.md) for responding to changes in slotted content.
+- [How to use the event bus for cross-component messaging](event-bus.md) for cross-component messaging that does not map to a state field.

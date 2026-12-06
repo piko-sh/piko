@@ -86,16 +86,18 @@ func (p *ollamaProvider) ensureModel(ctx context.Context, model string, ref Mode
 // Returns error when the pull request fails.
 func (p *ollamaProvider) pullModel(ctx context.Context, model string) error {
 	ctx, l := logger.From(ctx, log)
-	l.Info("Pulling Ollama model",
+	l.Info(ctx, "Pulling Ollama model",
 		logger.String(logKeyModel, model),
 	)
 
 	modelPullCount.Add(ctx, 1)
 	start := time.Now()
 
-	tracker := newPullTracker(ctx, model)
+	tracker := newPullTracker(model)
 
-	pullErr := p.client.Pull(ctx, &api.PullRequest{Model: model}, tracker.onProgress)
+	pullErr := p.client.Pull(ctx, &api.PullRequest{Model: model}, func(response api.ProgressResponse) error {
+		return tracker.onProgress(ctx, response)
+	})
 
 	modelPullDuration.Record(ctx, float64(time.Since(start).Milliseconds()))
 
@@ -103,7 +105,7 @@ func (p *ollamaProvider) pullModel(ctx context.Context, model string) error {
 		return fmt.Errorf("pulling model %q: %w", model, wrapError(pullErr))
 	}
 
-	l.Info("Model pull complete",
+	l.Info(ctx, "Model pull complete",
 		logger.String(logKeyModel, model),
 		logger.Duration("duration", time.Since(start)),
 	)
@@ -113,9 +115,6 @@ func (p *ollamaProvider) pullModel(ctx context.Context, model string) error {
 
 // pullTracker tracks layer download progress during a model pull.
 type pullTracker struct {
-	// l is the logger that receives progress messages.
-	l logger.Logger
-
 	// layers maps digest strings to their download progress.
 	layers map[string]*layerProgress
 
@@ -139,12 +138,14 @@ type layerProgress struct {
 	completed int64
 }
 
-// onProgress handles a single progress callback from the Ollama Pull API.
+// onProgress handles a single progress callback from the Ollama Pull API, logging through
+// the pull's context logger.
 //
 // Takes response (api.ProgressResponse) which contains the current pull progress data.
 //
 // Returns error which is always nil.
-func (t *pullTracker) onProgress(response api.ProgressResponse) error {
+func (t *pullTracker) onProgress(ctx context.Context, response api.ProgressResponse) error {
+	ctx, l := logger.From(ctx, log)
 	if response.Digest != "" && response.Total > 0 {
 		lp, seen := t.layers[response.Digest]
 		if !seen {
@@ -157,7 +158,7 @@ func (t *pullTracker) onProgress(response api.ProgressResponse) error {
 
 		if !seen {
 			index := len(t.layerOrder)
-			t.l.Info("Downloading layer",
+			l.Info(ctx, "Downloading layer",
 				logger.String(logKeyModel, t.model),
 				logger.String("layer", fmt.Sprintf("%d", index)),
 				logger.String("digest", shortDigest(response.Digest)),
@@ -168,7 +169,7 @@ func (t *pullTracker) onProgress(response api.ProgressResponse) error {
 	}
 
 	if response.Status != t.lastLogStatus {
-		t.l.Info("Pulling model",
+		l.Info(ctx, "Pulling model",
 			logger.String(logKeyModel, t.model),
 			logger.String("status", response.Status),
 		)
@@ -214,10 +215,8 @@ func (p *ollamaProvider) verifyModelDigest(ctx context.Context, model string, re
 // Takes model (string) which is the model being pulled.
 //
 // Returns *pullTracker which is the initialised tracker.
-func newPullTracker(ctx context.Context, model string) *pullTracker {
-	_, l := logger.From(ctx, log)
+func newPullTracker(model string) *pullTracker {
 	return &pullTracker{
-		l:             l,
 		model:         model,
 		layers:        make(map[string]*layerProgress),
 		lastLogStatus: "",

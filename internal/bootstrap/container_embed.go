@@ -101,7 +101,7 @@ func (c *Container) EmitEmbeddedRuntime(ctx context.Context) error {
 	}
 	defer func() { _ = destination.Close() }()
 
-	var opts []generator_adapters.EmbedEmitterOption
+	opts := []generator_adapters.EmbedEmitterOption{generator_adapters.WithEmbedModuleName(c.embedModuleName(ctx))}
 	if c.dbProvider != nil && c.dbProvider.IsSecondary() {
 		snapshotSource, cleanup, err := c.stageRegistrySnapshot(ctx)
 		if err != nil {
@@ -111,8 +111,27 @@ func (c *Container) EmitEmbeddedRuntime(ctx context.Context) error {
 		opts = append(opts, generator_adapters.WithSnapshotSource(snapshotSource))
 	}
 
-	l.Internal("Emitting the embedded runtime payload into dist/embed")
+	l.Internal(ctx, "Emitting the embedded runtime payload into dist/embed")
 	return generator_adapters.NewDrivenEmbedEmitter(source, destination, opts...).Emit(ctx)
+}
+
+// embedModuleName returns the Go module path to record in the generated embed file,
+// preferring an explicit WithModuleName over the module detected from go.mod at
+// generation time.
+//
+// Returns string which is the module path, or "" when neither is available.
+func (c *Container) embedModuleName(ctx context.Context) string {
+	if c.moduleNameOverride != "" {
+		return c.moduleNameOverride
+	}
+	resolver, err := c.GetResolver()
+	if err != nil {
+		_, l := logger_domain.From(ctx, log)
+		l.Warn(ctx, "Could not detect the Go module for the embedded runtime; @/ favicon paths will rely on runtime detection.",
+			logger_domain.Error(err))
+		return ""
+	}
+	return resolver.GetModuleName()
 }
 
 // stageRegistrySnapshot writes an in-memory registry to a private directory for

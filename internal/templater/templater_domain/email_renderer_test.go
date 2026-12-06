@@ -77,7 +77,10 @@ func TestEmailTemplateService_Render_Success(t *testing.T) {
 		return "Welcome, Alice!", nil
 	}
 
-	renderer.RenderEmailFunc = func(_ context.Context, params templater_domain.RenderEmailParams) error {
+	assetRequests := []*email_dto.EmailAssetRequest{
+		{SourcePath: "assets/logo.png"},
+	}
+	renderer.RenderEmailFunc = func(_ context.Context, params templater_domain.RenderEmailParams) ([]*email_dto.EmailAssetRequest, error) {
 		if params.PageID != templatePath {
 			t.Errorf("expected PageID %q, got %q", templatePath, params.PageID)
 		}
@@ -88,14 +91,7 @@ func TestEmailTemplateService_Render_Success(t *testing.T) {
 			t.Errorf("expected Styling %q, got %q", styling, params.Styling)
 		}
 		_, _ = io.WriteString(params.Writer, "<html><body>Welcome, Alice!</body></html>")
-		return nil
-	}
-
-	assetRequests := []*email_dto.EmailAssetRequest{
-		{SourcePath: "assets/logo.png"},
-	}
-	renderer.GetLastEmailAssetRequestsFunc = func() []*email_dto.EmailAssetRequest {
-		return assetRequests
+		return assetRequests, nil
 	}
 
 	result, err := service.Render(ctx, request, templatePath, props, premailerOpts, false)
@@ -205,13 +201,9 @@ func TestEmailTemplateService_Render_PlainTextError(t *testing.T) {
 		return "", errors.New("plain text conversion failed")
 	}
 
-	renderer.RenderEmailFunc = func(_ context.Context, params templater_domain.RenderEmailParams) error {
+	renderer.RenderEmailFunc = func(_ context.Context, params templater_domain.RenderEmailParams) ([]*email_dto.EmailAssetRequest, error) {
 		_, _ = io.WriteString(params.Writer, "<html>content</html>")
-		return nil
-	}
-
-	renderer.GetLastEmailAssetRequestsFunc = func() []*email_dto.EmailAssetRequest {
-		return nil
+		return nil, nil
 	}
 
 	result, err := service.Render(ctx, request, templatePath, nil, nil, false)
@@ -253,8 +245,8 @@ func TestEmailTemplateService_Render_HTMLRenderError(t *testing.T) {
 		return "plain text", nil
 	}
 
-	renderer.RenderEmailFunc = func(_ context.Context, _ templater_domain.RenderEmailParams) error {
-		return errors.New("HTML render failed")
+	renderer.RenderEmailFunc = func(_ context.Context, _ templater_domain.RenderEmailParams) ([]*email_dto.EmailAssetRequest, error) {
+		return nil, errors.New("HTML render failed")
 	}
 
 	result, err := service.Render(ctx, request, templatePath, nil, nil, false)
@@ -293,13 +285,9 @@ func TestEmailTemplateService_Render_NoAssets(t *testing.T) {
 		return "simple text", nil
 	}
 
-	renderer.RenderEmailFunc = func(_ context.Context, params templater_domain.RenderEmailParams) error {
+	renderer.RenderEmailFunc = func(_ context.Context, params templater_domain.RenderEmailParams) ([]*email_dto.EmailAssetRequest, error) {
 		_, _ = io.WriteString(params.Writer, "<html>simple</html>")
-		return nil
-	}
-
-	renderer.GetLastEmailAssetRequestsFunc = func() []*email_dto.EmailAssetRequest {
-		return nil
+		return nil, nil
 	}
 
 	result, err := service.Render(ctx, request, templatePath, nil, nil, false)

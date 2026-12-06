@@ -24,7 +24,7 @@ import (
 
 	"piko.sh/piko"
 
-	products "testcase_04_loop_iteration/pages/pages_products_30fa6c9e"
+	products "testcase_04_loop_iteration/dist/pages/pages_products_b86a96d7"
 )
 
 func TestLoopIteration_Title(t *testing.T) {

@@ -34,7 +34,7 @@ import (
 	"piko.sh/piko/internal/logger/logger_dto"
 )
 
-func setupPrettyTestLogger(t *testing.T, loggerConfig logger_dto.Config) (logger_domain.Logger, func() string) {
+func setupPrettyTestLogger(t *testing.T, loggerConfig logger_dto.Config) (*logger_domain.Logger, func() string) {
 	t.Helper()
 
 	buffer := new(bytes.Buffer)
@@ -74,7 +74,7 @@ func TestPrettyOutput_FormatAndFields(t *testing.T) {
 	loggerConfig := loadConfigFromYAML(t, "testdata/pretty_output.yaml")
 	log, getOutput := setupPrettyTestLogger(t, loggerConfig)
 
-	log.Info("user logged in successfully",
+	log.Info(context.Background(), "user logged in successfully",
 		logger_domain.Field(logger_domain.KeyContext, "auth-service"),
 		logger_domain.Field(logger_domain.KeyMethod, "/api/v1/login"),
 		logger_domain.String("user_id", "usr_123"),
@@ -105,7 +105,7 @@ func TestPrettyOutput_ColorControl(t *testing.T) {
 		loggerConfig := loadConfigFromYAML(t, "testdata/pretty_output.yaml")
 		log, getOutput := setupPrettyTestLogger(t, loggerConfig)
 
-		log.Error("this is a critical error")
+		log.Error(context.Background(), "this is a critical error")
 
 		output := getOutput()
 		assert.Contains(t, output, "\x1b[", "Output should contain ANSI colour codes by default")
@@ -119,7 +119,7 @@ func TestPrettyOutput_ColorControl(t *testing.T) {
 		}
 		log, getOutput := setupPrettyTestLogger(t, loggerConfig)
 
-		log.Warn("this is a simple warning")
+		log.Warn(context.Background(), "this is a simple warning")
 
 		output := getOutput()
 		assert.NotContains(t, output, "\x1b[", "Output should NOT contain ANSI colour codes when NoColour is true")
@@ -135,7 +135,7 @@ func TestPrettyOutput_WithSource(t *testing.T) {
 	}
 	log, getOutput := setupPrettyTestLogger(t, loggerConfig)
 
-	log.Info("testing source location")
+	log.Info(context.Background(), "testing source location")
 
 	output := getOutput()
 	t.Logf("Captured Pretty Output:\n%s", output)
@@ -157,7 +157,7 @@ func TestPrettyOutput_WithAttrs(t *testing.T) {
 		logger_domain.String("request_id", "request-abc-123"),
 	)
 
-	contextualLog.Info("invoice generated", logger_domain.Int("invoice_id", 456))
+	contextualLog.Info(context.Background(), "invoice generated", logger_domain.Int("invoice_id", 456))
 
 	output := getOutput()
 	t.Logf("Captured Pretty Output:\n%s", output)
@@ -175,7 +175,7 @@ func TestPrettyOutput_GroupedAttrs(t *testing.T) {
 	}
 	log, getOutput := setupPrettyTestLogger(t, loggerConfig)
 
-	log.Warn("permission check failed",
+	log.Warn(context.Background(), "permission check failed",
 		logger_domain.Field("user.id", 789),
 		logger_domain.Field("resource.type", "document"),
 	)
@@ -195,7 +195,7 @@ func TestPrettyOutput_MultilineMessage(t *testing.T) {
 	}
 	log, getOutput := setupPrettyTestLogger(t, loggerConfig)
 
-	log.Error("an error occurred with a stack trace:\n  at DoThing (file.go:123)\n  at main.main (main.go:45)")
+	log.Error(context.Background(), "an error occurred with a stack trace:\n  at DoThing (file.go:123)\n  at main.main (main.go:45)")
 
 	output := getOutput()
 	assert.Contains(t, output, "an error occurred with a stack trace:\n  at DoThing (file.go:123)\n  at main.main (main.go:45)")
@@ -216,7 +216,7 @@ func TestPrettyOutput_ConcurrencySafety(t *testing.T) {
 	for i := range numGoroutines {
 		go func(id int) {
 			defer wg.Done()
-			log.Info("log from concurrent goroutine", logger_domain.Int("goroutine_id", id))
+			log.Info(context.Background(), "log from concurrent goroutine", logger_domain.Int("goroutine_id", id))
 		}(i)
 	}
 
@@ -241,7 +241,7 @@ func TestPrettyOutput_CustomLevels(t *testing.T) {
 		}
 		log, getOutput := setupPrettyTestLogger(t, loggerConfig)
 
-		log.Notice("this is a notice message")
+		log.Notice(context.Background(), "this is a notice message")
 
 		rawOutput := getOutput()
 		output := stripAnsi(rawOutput)
@@ -261,7 +261,7 @@ func TestPrettyOutput_CustomLevels(t *testing.T) {
 		}
 		log, getOutput := setupPrettyTestLogger(t, loggerConfig)
 
-		log.Trace("this is a trace message")
+		log.Trace(context.Background(), "this is a trace message")
 
 		rawOutput := getOutput()
 		output := stripAnsi(rawOutput)
@@ -281,7 +281,7 @@ func TestPrettyOutput_CustomLevels(t *testing.T) {
 		}
 		log, getOutput := setupPrettyTestLogger(t, loggerConfig)
 
-		log.Internal("this is an internal message")
+		log.Internal(context.Background(), "this is an internal message")
 
 		rawOutput := getOutput()
 		output := stripAnsi(rawOutput)

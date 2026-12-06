@@ -28,7 +28,8 @@ const (
 	// with config access may use bootstrap.ServerConfig.Paths.ArtefactServePath instead.
 	DefaultServePath = "/_piko/assets"
 
-	// ModuleAliasPrefix is the @/ prefix used for module-relative asset paths.
+	// ModuleAliasPrefix starts an import or asset path relative to the containing file's Go
+	// module.
 	ModuleAliasPrefix = "@/"
 )
 

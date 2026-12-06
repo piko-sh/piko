@@ -49,7 +49,7 @@ func minifyCSS(ctx context.Context, cssBlock string, parserOptions css_parser.Op
 
 	trimmed := strings.TrimSpace(cssBlock)
 	if trimmed == "" {
-		l.Trace("Empty CSS block, returning empty string")
+		l.Trace(ctx, "Empty CSS block, returning empty string")
 		return "", nil
 	}
 
@@ -62,12 +62,12 @@ func minifyCSS(ctx context.Context, cssBlock string, parserOptions css_parser.Op
 	CSSMinificationDuration.Record(ctx, float64(minificationDuration.Milliseconds()))
 
 	if err != nil {
-		l.ReportError(span, err, "CSS minification failed")
+		l.ReportError(ctx, span, err, "CSS minification failed")
 		CSSMinificationErrorCount.Add(ctx, 1)
 		return "", fmt.Errorf("minifying CSS: %w", err)
 	}
 
-	l.Trace("CSS minification successful",
+	l.Trace(ctx, "CSS minification successful",
 		logger_domain.Int("originalLength", len(trimmed)),
 		logger_domain.Int("minifiedLength", len(result)),
 		logger_domain.Int64("durationMs", minificationDuration.Milliseconds()),

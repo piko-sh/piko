@@ -106,11 +106,6 @@ type DiskWAL[K comparable, V any] struct {
 	// file is the open WAL file handle.
 	file safedisk.FileHandle
 
-	// closeCtx is a non-cancellable context derived from the constructor context. It
-	// preserves context values (trace IDs, logger fields) for use in Close and other cleanup
-	// paths that lack a caller-provided context.
-	closeCtx context.Context
-
 	// clock provides time functions; replaced during testing.
 	clock clock.Clock
 
@@ -211,12 +206,12 @@ func (w *DiskWAL[K, V]) initialiseFileState(config wal_domain.Config) error {
 // closeOnInitFailure closes the file and sandbox during constructor failure, logging
 // warnings for any close errors.
 func (w *DiskWAL[K, V]) closeOnInitFailure(ctx context.Context) {
-	_, l := logger_domain.From(context.WithoutCancel(ctx), log)
+	appCtx, l := logger_domain.From(context.WithoutCancel(ctx), log)
 	if closeErr := w.file.Close(); closeErr != nil {
-		l.Warn("closing WAL file during init failure", logger_domain.Error(closeErr))
+		l.Warn(appCtx, "closing WAL file during init failure", logger_domain.Error(closeErr))
 	}
 	if closeErr := w.sandbox.Close(); closeErr != nil {
-		l.Warn("closing WAL sandbox during init failure", logger_domain.Error(closeErr))
+		l.Warn(appCtx, "closing WAL sandbox during init failure", logger_domain.Error(closeErr))
 	}
 }
 
@@ -975,7 +970,7 @@ func (*DiskWAL[K, V]) handleLengthReadError(ctx context.Context, err error, byte
 	if errors.Is(err, io.EOF) || errors.Is(err, io.ErrUnexpectedEOF) {
 		if bytesRead > 0 {
 			_, l := logger_domain.From(ctx, log)
-			l.Warn("Partial length prefix detected, truncating",
+			l.Warn(ctx, "Partial length prefix detected, truncating",
 				logger_domain.Int64(recoverLogKey, entryStart))
 			return zero, 0, true, nil
 		}
@@ -996,10 +991,10 @@ func (*DiskWAL[K, V]) handleLengthReadError(ctx context.Context, err error, byte
 func (*DiskWAL[K, V]) handleDataReadError(ctx context.Context, err error, entryStart int64) (wal_domain.Entry[K, V], int64, bool, error) {
 	_, l := logger_domain.From(ctx, log)
 	if errors.Is(err, io.ErrUnexpectedEOF) {
-		l.Warn("Partial entry detected, truncating",
+		l.Warn(ctx, "Partial entry detected, truncating",
 			logger_domain.Int64(recoverLogKey, entryStart))
 	} else {
-		l.Warn("Error reading entry, truncating",
+		l.Warn(ctx, "Error reading entry, truncating",
 			logger_domain.Int64(recoverLogKey, entryStart),
 			logger_domain.Error(err))
 	}
@@ -1018,7 +1013,7 @@ func (w *DiskWAL[K, V]) handleTruncation(ctx context.Context, truncatePosition i
 	ctx, l := logger_domain.From(ctx, log)
 	truncatedBytes := w.fileSize.Load() - truncatePosition
 	if err := w.truncateAtLocked(truncatePosition); err != nil {
-		l.Error("Failed to truncate WAL after corruption",
+		l.Error(ctx, "Failed to truncate WAL after corruption",
 			logger_domain.Int64(recoverLogKey, truncatePosition),
 			logger_domain.Error(err))
 		return
@@ -1038,7 +1033,7 @@ func (w *DiskWAL[K, V]) recordRecoveryMetrics(ctx context.Context, startTime tim
 	wal_domain.RecoveryDuration.Record(ctx, float64(w.clock.Now().Sub(startTime).Milliseconds()))
 	wal_domain.RecoveryEntriesTotal.Add(ctx, int64(entryCount))
 
-	l.Internal("WAL recovery complete",
+	l.Internal(ctx, "WAL recovery complete",
 		logger_domain.Int("entries_recovered", entryCount),
 		logger_domain.Int64("truncate_position", truncatePosition))
 }
@@ -1086,7 +1081,7 @@ func (w *DiskWAL[K, V]) Truncate(ctx context.Context) error {
 	w.entryCount.Store(0)
 	w.pendingSyncs = 0
 
-	l.Internal("WAL truncated")
+	l.Internal(ctx, "WAL truncated")
 	return nil
 }
 
@@ -1106,14 +1101,15 @@ func (w *DiskWAL[K, V]) Sync(ctx context.Context) error {
 	return w.syncLocked(ctx)
 }
 
-// Close releases resources held by the WAL.
+// Close stops the WAL and attempts its final sync even if the context is cancelled. Sync
+// and padding errors are logged before closing the file.
 //
-// Returns error when the WAL file or sandbox cannot be closed.
+// Returns error when the WAL file or sandbox cannot be closed, or wal_domain.ErrWALClosed
+// if another call already began closing the WAL.
 //
-// Safe for concurrent use. Signals the commit goroutine to stop and waits for it to
-// finish before releasing resources.
-func (w *DiskWAL[K, V]) Close() error {
-	_, l := logger_domain.From(w.closeCtx, log)
+// Concurrency: Close waits for the commit goroutine before releasing resources.
+func (w *DiskWAL[K, V]) Close(ctx context.Context) error {
+	ctx, l := logger_domain.From(context.WithoutCancel(ctx), log)
 	if w.closed.Swap(true) {
 		return wal_domain.ErrWALClosed
 	}
@@ -1125,16 +1121,16 @@ func (w *DiskWAL[K, V]) Close() error {
 	defer w.mu.Unlock()
 
 	if w.pendingSyncs > 0 {
-		if err := w.syncLocked(w.closeCtx); err != nil {
-			l.Warn("Final sync failed on close", logger_domain.Error(err))
+		if err := w.syncLocked(ctx); err != nil {
+			l.Warn(ctx, "Final sync failed on close", logger_domain.Error(err))
 		}
 	}
 
 	if w.alignWrites && w.fatalErr.Load() == nil {
 		if err := w.file.Truncate(w.nextOffset); err != nil {
-			l.Warn("Failed to truncate padding on close", logger_domain.Error(err))
+			l.Warn(ctx, "Failed to truncate padding on close", logger_domain.Error(err))
 		} else if err := w.file.Sync(); err != nil {
-			l.Warn("Failed to sync after truncating padding on close", logger_domain.Error(err))
+			l.Warn(ctx, "Failed to sync after truncating padding on close", logger_domain.Error(err))
 		}
 	}
 
@@ -1146,7 +1142,7 @@ func (w *DiskWAL[K, V]) Close() error {
 		return fmt.Errorf("closing WAL sandbox: %w", err)
 	}
 
-	l.Internal("WAL closed")
+	l.Internal(ctx, "WAL closed")
 	return nil
 }
 
@@ -1204,7 +1200,7 @@ func (w *DiskWAL[K, V]) rebuildTailBuf(ctx context.Context) {
 		n, err := w.file.ReadAt(w.tailBuf, physicalStart)
 		if err != nil && !errors.Is(err, io.EOF) {
 			_, l := logger_domain.From(ctx, log)
-			l.Warn("Failed to read tail sector after recovery", logger_domain.Error(err))
+			l.Warn(ctx, "Failed to read tail sector after recovery", logger_domain.Error(err))
 			w.tailBuf = w.tailBuf[:0]
 		} else {
 			w.tailBuf = w.tailBuf[:n]
@@ -1317,7 +1313,7 @@ func NewDiskWAL[K comparable, V any](
 		return nil, fmt.Errorf("validating WAL config: %w", err)
 	}
 
-	wal := newDiskWALState(ctx, config, codec)
+	wal := newDiskWALState(config, codec)
 
 	for _, opt := range opts {
 		opt(wal)
@@ -1339,8 +1335,8 @@ func NewDiskWAL[K comparable, V any](
 
 	go wal.commitLoop(ctx)
 
-	_, l := logger_domain.From(context.WithoutCancel(ctx), log)
-	l.Internal("WAL initialised",
+	appCtx, l := logger_domain.From(context.WithoutCancel(ctx), log)
+	l.Internal(appCtx, "WAL initialised",
 		logger_domain.String("sync_mode", config.SyncMode.String()),
 		logger_domain.Bool("align_writes", wal.alignWrites),
 		logger_domain.Int64("initial_size", wal.fileSize.Load()))
@@ -1355,11 +1351,10 @@ func NewDiskWAL[K comparable, V any](
 //
 // Returns *DiskWAL[K, V] which still needs its file opened and its commit goroutine
 // started.
-func newDiskWALState[K comparable, V any](ctx context.Context, config wal_domain.Config, codec *BinaryCodec[K, V]) *DiskWAL[K, V] {
+func newDiskWALState[K comparable, V any](config wal_domain.Config, codec *BinaryCodec[K, V]) *DiskWAL[K, V] {
 	return &DiskWAL[K, V]{
-		closeCtx: context.WithoutCancel(ctx),
-		codec:    codec,
-		config:   config,
+		codec:  codec,
+		config: config,
 
 		clock:        clock.RealClock(),
 		pendingChan:  make(chan pendingWrite, defaultChannelSize),
@@ -1422,8 +1417,8 @@ func openWALFile(ctx context.Context, config wal_domain.Config) (safedisk.Sandbo
 	file, err := sandbox.OpenFile(config.WALFileName, os.O_RDWR|os.O_CREATE, filePermissions)
 	if err != nil {
 		if closeErr := sandbox.Close(); closeErr != nil {
-			_, l := logger_domain.From(context.WithoutCancel(ctx), log)
-			l.Warn("closing sandbox after WAL file open failure", logger_domain.Error(closeErr))
+			appCtx, l := logger_domain.From(context.WithoutCancel(ctx), log)
+			l.Warn(appCtx, "closing sandbox after WAL file open failure", logger_domain.Error(closeErr))
 		}
 		return nil, nil, fmt.Errorf("opening WAL file: %w", err)
 	}
@@ -1501,7 +1496,7 @@ func cancellationError(ctx context.Context) error {
 // Takes entryStart (int64) which is the offset of the padding.
 func logPaddingReached(ctx context.Context, entryStart int64) {
 	_, l := logger_domain.From(ctx, log)
-	l.Trace("Zero-length entry detected (alignment padding), truncating",
+	l.Trace(ctx, "Zero-length entry detected (alignment padding), truncating",
 		logger_domain.Int64(recoverLogKey, entryStart))
 }
 
@@ -1511,7 +1506,7 @@ func logPaddingReached(ctx context.Context, entryStart int64) {
 // Takes length (uint32) which is the length it read.
 func logInvalidLength(ctx context.Context, entryStart int64, length uint32) {
 	_, l := logger_domain.From(ctx, log)
-	l.Warn("Invalid entry length detected, truncating",
+	l.Warn(ctx, "Invalid entry length detected, truncating",
 		logger_domain.Int64(recoverLogKey, entryStart),
 		logger_domain.Int64("length", int64(length)))
 }
@@ -1522,7 +1517,7 @@ func logInvalidLength(ctx context.Context, entryStart int64, length uint32) {
 // Takes err (error) which describes the corruption.
 func logCorruptedEntry(ctx context.Context, entryStart int64, err error) {
 	_, l := logger_domain.From(ctx, log)
-	l.Warn("Corrupted entry detected, truncating",
+	l.Warn(ctx, "Corrupted entry detected, truncating",
 		logger_domain.Int64(recoverLogKey, entryStart),
 		logger_domain.Error(err))
 }

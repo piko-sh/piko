@@ -148,7 +148,7 @@ func (r *Runtime) collect(ctx context.Context) {
 	ctx, l := logger_domain.From(ctx, log)
 	defer func() {
 		if rec := recover(); rec != nil {
-			l.Error("metric collector recovered from panic", logger_domain.String("panic", fmt.Sprint(rec)))
+			l.Error(ctx, "metric collector recovered from panic", logger_domain.String("panic", fmt.Sprint(rec)))
 		}
 	}()
 	nowMs := r.clock.Now().UnixMilli()

@@ -58,7 +58,7 @@ func newTestDB(t testing.TB, path string) *sql.DB {
 	conn.SetMaxIdleConns(1)
 	conn.SetConnMaxIdleTime(5 * time.Minute)
 
-	err = conn.Ping()
+	err = conn.PingContext(t.Context())
 	require.NoError(t, err)
 
 	return conn
@@ -277,7 +277,7 @@ func seedBenchmarkDataWithID(t testing.TB, dbConn *sql.DB, q *registry_db.Querie
 
 	fbsData := registry_schema.BuildArtefactMeta(art)
 
-	tx, err := dbConn.Begin()
+	tx, err := dbConn.BeginTx(t.Context(), nil)
 	require.NoError(t, err)
 	defer func() { _ = tx.Rollback() }()
 	qtx := q.WithTx(tx)

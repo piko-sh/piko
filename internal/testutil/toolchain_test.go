@@ -34,7 +34,28 @@ func TestToolchainEnvCapsProcs(t *testing.T) {
 
 	require.NotEmpty(t, environment)
 	assert.Contains(t, environment, "GOMAXPROCS=2")
-	assert.Len(t, environment, len(os.Environ())+1)
+	assert.Len(t, environment, len(os.Environ())+2)
+}
+
+func TestWithoutVCSStampingDisablesStampingUnlessGOFLAGSSetsIt(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name    string
+		goFlags string
+		want    string
+	}{
+		{name: "empty GOFLAGS", goFlags: "", want: "-buildvcs=false"},
+		{name: "other flags are kept", goFlags: "-mod=readonly", want: "-mod=readonly -buildvcs=false"},
+		{name: "an explicit buildvcs wins", goFlags: "-buildvcs=true", want: "-buildvcs=true"},
+		{name: "an explicit buildvcs among others wins", goFlags: "-mod=mod -buildvcs=auto", want: "-mod=mod -buildvcs=auto"},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, testCase.want, withoutVCSStamping(testCase.goFlags))
+		})
+	}
 }
 
 func TestToolchainEnvAppendsExtraAfterTheCap(t *testing.T) {

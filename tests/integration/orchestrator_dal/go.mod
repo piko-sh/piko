@@ -79,7 +79,7 @@ require (
 	golang.org/x/sync v0.25.0 // indirect
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
-	golang.org/x/tools v0.53.0 // indirect
+	golang.org/x/tools v0.53.1-0.20261126161324-9b1bd87ef490 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 	modernc.org/libc v1.80.1 // indirect
 	modernc.org/mathutil v1.7.1 // indirect
@@ -91,7 +91,7 @@ require (
 	piko.sh/safedisk v0.3.0 // indirect
 	piko.sh/sharded v0.2.0 // indirect
 	piko.sh/vectormaths v0.4.0 // indirect
-	seagull.sh/seagull v0.0.0-alpha.4 // indirect
+	seagull.sh/seagull v0.0.0-alpha.5 // indirect
 )
 
 replace piko.sh/piko v0.0.0 => ../../..

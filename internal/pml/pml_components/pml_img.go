@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"strings"
 
+	"piko.sh/piko/internal/assetpath"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/pml/pml_domain"
 	"piko.sh/piko/internal/resolver/resolver_adapters"
@@ -331,7 +332,7 @@ func handleEmailAssetRegistration(styles *pml_domain.StyleManager, widthPx int, 
 		return finalSrc
 	}
 
-	if strings.HasPrefix(originalSrc, resolver_adapters.ModuleAliasPrefix) && ctx.SourceFilePath != "" {
+	if strings.HasPrefix(originalSrc, assetpath.ModuleAliasPrefix) && ctx.SourceFilePath != "" {
 		if expanded, err := resolver_adapters.ExpandModuleAlias(originalSrc, ctx.SourceFilePath); err == nil {
 			finalSrc = expanded
 		}

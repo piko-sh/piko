@@ -98,16 +98,18 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 			tempVar5 := arena.GetNode()
 			tempVar5.NodeType = pikoruntime.NodeElement
 			tempVar5.TagName = "img"
-			_, tempVar6Slice := arena.GetAttrSlice(3)
-			tempVar5.Attributes = tempVar6Slice
-			_, tempVar7Slice := arena.GetAttrWriterSlice(3)
-			tempVar5.AttributeWriters = tempVar7Slice
-			tempVar5.Attributes = append(tempVar5.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
+			tempVar5.Attributes = staticAttrs_3
+			_, tempVar6Slice := arena.GetAttrWriterSlice(3)
+			tempVar5.AttributeWriters = tempVar6Slice
+			tempVar7 := arena.GetDirectWriter()
+			tempVar7.SetName("p-key")
+			tempVar7.AppendString("r.0:2:0.")
+			tempVar7.AppendFNVString(img)
+			tempVar5.AttributeWriters = append(tempVar5.AttributeWriters, tempVar7)
 			tempVar8 := arena.GetDirectWriter()
 			tempVar8.SetName("src")
 			tempVar8.AppendEscapeString(img)
 			tempVar5.AttributeWriters = append(tempVar5.AttributeWriters, tempVar8)
-			tempVar5.Attributes = append(tempVar5.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "photo-item"})
 			tempVar9 := pikoruntime.EncodeActionPayloadBytes2Arena(arena, "openLightbox", pikoruntime.ActionArgument{Type: "e"}, pikoruntime.ActionArgument{Type: "v", Value: int64(index) + 1})
 			tempVar10 := arena.GetDirectWriter()
 			tempVar10.AppendPooledBytes(tempVar9)
@@ -115,207 +117,187 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 				tempVar10.SetName("p-on:click")
 				tempVar5.AttributeWriters = append(tempVar5.AttributeWriters, tempVar10)
 			}
-			tempVar11 := arena.GetDirectWriter()
-			tempVar11.SetName("p-key")
-			tempVar11.AppendString("r.0:2:0.")
-			tempVar11.AppendFNVString(img)
-			tempVar5.AttributeWriters = append(tempVar5.AttributeWriters, tempVar11)
 			tempVar3.Children = append(tempVar3.Children, tempVar5)
 		}
 	}
 	tempVar1.Children = append(tempVar1.Children, tempVar3)
 	tempVar1.Children = append(tempVar1.Children, staticNode_3)
 	// line pages/main.pk:43
-	tempVar12 := arena.GetNode()
-	tempVar12.NodeType = pikoruntime.NodeElement
-	tempVar12.TagName = "div"
-	tempVar12.Attributes = staticAttrs_3
-	_, tempVar13Slice := arena.GetChildSlice(1)
-	tempVar12.Children = tempVar13Slice
+	tempVar11 := arena.GetNode()
+	tempVar11.NodeType = pikoruntime.NodeElement
+	tempVar11.TagName = "div"
+	tempVar11.Attributes = staticAttrs_4
+	_, tempVar12Slice := arena.GetChildSlice(1)
+	tempVar11.Children = tempVar12Slice
 	// line pages/main.pk:44
-	tempVar14 := arena.GetNode()
-	tempVar14.NodeType = pikoruntime.NodeElement
-	tempVar14.TagName = "button"
-	_, tempVar15Slice := arena.GetAttrSlice(3)
-	tempVar14.Attributes = tempVar15Slice
-	_, tempVar16Slice := arena.GetAttrWriterSlice(1)
-	tempVar14.AttributeWriters = tempVar16Slice
-	_, tempVar17Slice := arena.GetChildSlice(1)
-	tempVar14.Children = tempVar17Slice
-	tempVar14.Attributes = append(tempVar14.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	tempVar18 := pikoruntime.EncodeActionPayloadBytes1Arena(arena, "handleCounter", pikoruntime.ActionArgument{Type: "v", Value: pageData.Counter})
-	tempVar19 := arena.GetDirectWriter()
-	tempVar19.AppendPooledBytes(tempVar18)
-	if tempVar18 != nil {
-		tempVar19.SetName("p-on:click")
-		tempVar14.AttributeWriters = append(tempVar14.AttributeWriters, tempVar19)
+	tempVar13 := arena.GetNode()
+	tempVar13.NodeType = pikoruntime.NodeElement
+	tempVar13.TagName = "button"
+	tempVar13.Attributes = staticAttrs_5
+	_, tempVar14Slice := arena.GetAttrWriterSlice(1)
+	tempVar13.AttributeWriters = tempVar14Slice
+	_, tempVar15Slice := arena.GetChildSlice(1)
+	tempVar13.Children = tempVar15Slice
+	tempVar16 := pikoruntime.EncodeActionPayloadBytes1Arena(arena, "handleCounter", pikoruntime.ActionArgument{Type: "v", Value: pageData.Counter})
+	tempVar17 := arena.GetDirectWriter()
+	tempVar17.AppendPooledBytes(tempVar16)
+	if tempVar16 != nil {
+		tempVar17.SetName("p-on:click")
+		tempVar13.AttributeWriters = append(tempVar13.AttributeWriters, tempVar17)
 	}
-	tempVar14.Attributes = append(tempVar14.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:4:0"})
 	// line pages/main.pk:44
-	tempVar20 := arena.GetNode()
-	tempVar20.NodeType = pikoruntime.NodeText
-	tempVar21 := arena.GetDirectWriter()
-	tempVar21.AppendString("Counter: ")
-	tempVar21.AppendString(strconv.FormatInt(int64(pageData.Counter), 10))
-	tempVar20.TextContentWriter = tempVar21
-	tempVar14.Children = append(tempVar14.Children, tempVar20)
-	tempVar12.Children = append(tempVar12.Children, tempVar14)
-	tempVar1.Children = append(tempVar1.Children, tempVar12)
+	tempVar18 := arena.GetNode()
+	tempVar18.NodeType = pikoruntime.NodeText
+	tempVar19 := arena.GetDirectWriter()
+	tempVar19.AppendString("Counter: ")
+	tempVar19.AppendInt(int64(pageData.Counter))
+	tempVar18.TextContentWriter = tempVar19
+	tempVar13.Children = append(tempVar13.Children, tempVar18)
+	tempVar11.Children = append(tempVar11.Children, tempVar13)
+	tempVar1.Children = append(tempVar1.Children, tempVar11)
 	// line pages/main.pk:47
+	tempVar20 := arena.GetNode()
+	tempVar20.NodeType = pikoruntime.NodeElement
+	tempVar20.TagName = "div"
+	tempVar20.Attributes = staticAttrs_6
+	_, tempVar21Slice := arena.GetChildSlice(1)
+	tempVar20.Children = tempVar21Slice
+	// line pages/main.pk:48
 	tempVar22 := arena.GetNode()
 	tempVar22.NodeType = pikoruntime.NodeElement
-	tempVar22.TagName = "div"
-	tempVar22.Attributes = staticAttrs_4
-	_, tempVar23Slice := arena.GetChildSlice(1)
-	tempVar22.Children = tempVar23Slice
-	// line pages/main.pk:48
-	tempVar24 := arena.GetNode()
-	tempVar24.NodeType = pikoruntime.NodeElement
-	tempVar24.TagName = "button"
-	_, tempVar25Slice := arena.GetAttrSlice(3)
-	tempVar24.Attributes = tempVar25Slice
-	_, tempVar26Slice := arena.GetAttrWriterSlice(1)
-	tempVar24.AttributeWriters = tempVar26Slice
-	_, tempVar27Slice := arena.GetChildSlice(1)
-	tempVar24.Children = tempVar27Slice
-	tempVar24.Attributes = append(tempVar24.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	tempVar28 := pikoruntime.EncodeActionPayloadBytes3Arena(arena, "handleMultiple", pikoruntime.ActionArgument{Type: "e"}, pikoruntime.ActionArgument{Type: "v", Value: pageData.Counter}, pikoruntime.ActionArgument{Type: "v", Value: int64(pageData.Counter) * 2})
-	tempVar29 := arena.GetDirectWriter()
-	tempVar29.AppendPooledBytes(tempVar28)
-	if tempVar28 != nil {
-		tempVar29.SetName("p-on:click")
-		tempVar24.AttributeWriters = append(tempVar24.AttributeWriters, tempVar29)
+	tempVar22.TagName = "button"
+	tempVar22.Attributes = staticAttrs_7
+	_, tempVar23Slice := arena.GetAttrWriterSlice(1)
+	tempVar22.AttributeWriters = tempVar23Slice
+	_, tempVar24Slice := arena.GetChildSlice(1)
+	tempVar22.Children = tempVar24Slice
+	tempVar25 := pikoruntime.EncodeActionPayloadBytes3Arena(arena, "handleMultiple", pikoruntime.ActionArgument{Type: "e"}, pikoruntime.ActionArgument{Type: "v", Value: pageData.Counter}, pikoruntime.ActionArgument{Type: "v", Value: int64(pageData.Counter) * 2})
+	tempVar26 := arena.GetDirectWriter()
+	tempVar26.AppendPooledBytes(tempVar25)
+	if tempVar25 != nil {
+		tempVar26.SetName("p-on:click")
+		tempVar22.AttributeWriters = append(tempVar22.AttributeWriters, tempVar26)
 	}
-	tempVar24.Attributes = append(tempVar24.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:5:0"})
-	tempVar24.Children = append(tempVar24.Children, staticNode_4)
-	tempVar22.Children = append(tempVar22.Children, tempVar24)
-	tempVar1.Children = append(tempVar1.Children, tempVar22)
+	tempVar22.Children = append(tempVar22.Children, staticNode_4)
+	tempVar20.Children = append(tempVar20.Children, tempVar22)
+	tempVar1.Children = append(tempVar1.Children, tempVar20)
 	// line pages/main.pk:53
-	tempVar30 := arena.GetNode()
-	tempVar30.NodeType = pikoruntime.NodeElement
-	tempVar30.TagName = "div"
+	tempVar27 := arena.GetNode()
+	tempVar27.NodeType = pikoruntime.NodeElement
+	tempVar27.TagName = "div"
 	loopIter_2 := pageData.Categories
-	tempVar30.Attributes = staticAttrs_5
-	_, tempVar31Slice := arena.GetChildSlice(len(loopIter_2))
-	tempVar30.Children = tempVar31Slice
+	tempVar27.Attributes = staticAttrs_8
+	_, tempVar28Slice := arena.GetChildSlice(len(loopIter_2))
+	tempVar27.Children = tempVar28Slice
 	// line pages/main.pk:54:12
 	if loopIter_2 != nil {
 		for i, category := range loopIter_2 {
 			// line pages/main.pk:54
-			tempVar32 := arena.GetNode()
-			tempVar32.NodeType = pikoruntime.NodeElement
-			tempVar32.TagName = "div"
+			tempVar29 := arena.GetNode()
+			tempVar29.NodeType = pikoruntime.NodeElement
+			tempVar29.TagName = "div"
 			loopIter_3 := category.Items
-			_, tempVar33Slice := arena.GetAttrSlice(1)
-			tempVar32.Attributes = tempVar33Slice
+			tempVar29.Attributes = staticAttrs_9
+			_, tempVar30Slice := arena.GetAttrWriterSlice(1)
+			tempVar29.AttributeWriters = tempVar30Slice
+			_, tempVar31Slice := arena.GetChildSlice(1 + len(loopIter_3))
+			tempVar29.Children = tempVar31Slice
+			tempVar32 := arena.GetDirectWriter()
+			tempVar32.SetName("p-key")
+			tempVar32.AppendString("r.0:6:0.")
+			tempVar32.AppendFNVString(category.Name)
+			tempVar29.AttributeWriters = append(tempVar29.AttributeWriters, tempVar32)
+			// line pages/main.pk:55
+			tempVar33 := arena.GetNode()
+			tempVar33.NodeType = pikoruntime.NodeElement
+			tempVar33.TagName = "h3"
+			tempVar33.Attributes = staticAttrs_9
 			_, tempVar34Slice := arena.GetAttrWriterSlice(1)
-			tempVar32.AttributeWriters = tempVar34Slice
-			_, tempVar35Slice := arena.GetChildSlice(1 + len(loopIter_3))
-			tempVar32.Children = tempVar35Slice
-			tempVar32.Attributes = append(tempVar32.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
+			tempVar33.AttributeWriters = tempVar34Slice
+			_, tempVar35Slice := arena.GetChildSlice(1)
+			tempVar33.Children = tempVar35Slice
 			tempVar36 := arena.GetDirectWriter()
 			tempVar36.SetName("p-key")
 			tempVar36.AppendString("r.0:6:0.")
 			tempVar36.AppendFNVString(category.Name)
-			tempVar32.AttributeWriters = append(tempVar32.AttributeWriters, tempVar36)
+			tempVar36.AppendString(":0")
+			tempVar33.AttributeWriters = append(tempVar33.AttributeWriters, tempVar36)
 			// line pages/main.pk:55
 			tempVar37 := arena.GetNode()
-			tempVar37.NodeType = pikoruntime.NodeElement
-			tempVar37.TagName = "h3"
-			_, tempVar38Slice := arena.GetAttrSlice(1)
-			tempVar37.Attributes = tempVar38Slice
-			_, tempVar39Slice := arena.GetAttrWriterSlice(1)
-			tempVar37.AttributeWriters = tempVar39Slice
-			_, tempVar40Slice := arena.GetChildSlice(1)
-			tempVar37.Children = tempVar40Slice
-			tempVar37.Attributes = append(tempVar37.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-			tempVar41 := arena.GetDirectWriter()
-			tempVar41.SetName("p-key")
-			tempVar41.AppendString("r.0:6:0.")
-			tempVar41.AppendFNVString(category.Name)
-			tempVar41.AppendString(":0")
-			tempVar37.AttributeWriters = append(tempVar37.AttributeWriters, tempVar41)
-			// line pages/main.pk:55
-			tempVar42 := arena.GetNode()
-			tempVar42.NodeType = pikoruntime.NodeText
-			tempVar43 := arena.GetDirectWriter()
-			tempVar43.AppendEscapeString(category.Name)
-			tempVar42.TextContentWriter = tempVar43
-			tempVar37.Children = append(tempVar37.Children, tempVar42)
-			tempVar32.Children = append(tempVar32.Children, tempVar37)
+			tempVar37.NodeType = pikoruntime.NodeText
+			tempVar38 := arena.GetDirectWriter()
+			tempVar38.AppendEscapeString(category.Name)
+			tempVar37.TextContentWriter = tempVar38
+			tempVar33.Children = append(tempVar33.Children, tempVar37)
+			tempVar29.Children = append(tempVar29.Children, tempVar33)
 			// line pages/main.pk:57:11
 			if loopIter_3 != nil {
 				for j, item := range loopIter_3 {
 					// line pages/main.pk:56
-					tempVar44 := arena.GetNode()
-					tempVar44.NodeType = pikoruntime.NodeElement
-					tempVar44.TagName = "button"
-					_, tempVar45Slice := arena.GetAttrSlice(2)
-					tempVar44.Attributes = tempVar45Slice
-					_, tempVar46Slice := arena.GetAttrWriterSlice(2)
-					tempVar44.AttributeWriters = tempVar46Slice
-					_, tempVar47Slice := arena.GetChildSlice(1)
-					tempVar44.Children = tempVar47Slice
-					tempVar44.Attributes = append(tempVar44.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-					tempVar48 := pikoruntime.EncodeActionPayloadBytes3Arena(arena, "handleNested", pikoruntime.ActionArgument{Type: "v", Value: i}, pikoruntime.ActionArgument{Type: "v", Value: j}, pikoruntime.ActionArgument{Type: "v", Value: item})
-					tempVar49 := arena.GetDirectWriter()
-					tempVar49.AppendPooledBytes(tempVar48)
-					if tempVar48 != nil {
-						tempVar49.SetName("p-on:click")
-						tempVar44.AttributeWriters = append(tempVar44.AttributeWriters, tempVar49)
+					tempVar39 := arena.GetNode()
+					tempVar39.NodeType = pikoruntime.NodeElement
+					tempVar39.TagName = "button"
+					tempVar39.Attributes = staticAttrs_9
+					_, tempVar40Slice := arena.GetAttrWriterSlice(2)
+					tempVar39.AttributeWriters = tempVar40Slice
+					_, tempVar41Slice := arena.GetChildSlice(1)
+					tempVar39.Children = tempVar41Slice
+					tempVar42 := arena.GetDirectWriter()
+					tempVar42.SetName("p-key")
+					tempVar42.AppendString("r.0:6:0.")
+					tempVar42.AppendFNVString(category.Name)
+					tempVar42.AppendString(":1.")
+					tempVar42.AppendFNVString(item)
+					tempVar39.AttributeWriters = append(tempVar39.AttributeWriters, tempVar42)
+					tempVar43 := pikoruntime.EncodeActionPayloadBytes3Arena(arena, "handleNested", pikoruntime.ActionArgument{Type: "v", Value: i}, pikoruntime.ActionArgument{Type: "v", Value: j}, pikoruntime.ActionArgument{Type: "v", Value: item})
+					tempVar44 := arena.GetDirectWriter()
+					tempVar44.AppendPooledBytes(tempVar43)
+					if tempVar43 != nil {
+						tempVar44.SetName("p-on:click")
+						tempVar39.AttributeWriters = append(tempVar39.AttributeWriters, tempVar44)
 					}
-					tempVar50 := arena.GetDirectWriter()
-					tempVar50.SetName("p-key")
-					tempVar50.AppendString("r.0:6:0.")
-					tempVar50.AppendFNVString(category.Name)
-					tempVar50.AppendString(":1.")
-					tempVar50.AppendFNVString(item)
-					tempVar44.AttributeWriters = append(tempVar44.AttributeWriters, tempVar50)
 					// line pages/main.pk:60
-					tempVar51 := arena.GetNode()
-					tempVar51.NodeType = pikoruntime.NodeText
-					tempVar52 := arena.GetDirectWriter()
-					tempVar52.AppendString("\n          ")
-					tempVar52.AppendEscapeString(item)
-					tempVar52.AppendString("\n        ")
-					tempVar51.TextContentWriter = tempVar52
-					tempVar44.Children = append(tempVar44.Children, tempVar51)
-					tempVar32.Children = append(tempVar32.Children, tempVar44)
+					tempVar45 := arena.GetNode()
+					tempVar45.NodeType = pikoruntime.NodeText
+					tempVar46 := arena.GetDirectWriter()
+					tempVar46.AppendString("\n          ")
+					tempVar46.AppendEscapeString(item)
+					tempVar46.AppendString("\n        ")
+					tempVar45.TextContentWriter = tempVar46
+					tempVar39.Children = append(tempVar39.Children, tempVar45)
+					tempVar29.Children = append(tempVar29.Children, tempVar39)
 				}
 			}
-			tempVar30.Children = append(tempVar30.Children, tempVar32)
+			tempVar27.Children = append(tempVar27.Children, tempVar29)
 		}
 	}
-	tempVar1.Children = append(tempVar1.Children, tempVar30)
+	tempVar1.Children = append(tempVar1.Children, tempVar27)
 	// line pages/main.pk:66
-	tempVar53 := arena.GetNode()
-	tempVar53.NodeType = pikoruntime.NodeElement
-	tempVar53.TagName = "div"
-	tempVar53.Attributes = staticAttrs_6
-	_, tempVar54Slice := arena.GetChildSlice(1)
-	tempVar53.Children = tempVar54Slice
+	tempVar47 := arena.GetNode()
+	tempVar47.NodeType = pikoruntime.NodeElement
+	tempVar47.TagName = "div"
+	tempVar47.Attributes = staticAttrs_10
+	_, tempVar48Slice := arena.GetChildSlice(1)
+	tempVar47.Children = tempVar48Slice
 	// line pages/main.pk:67
-	tempVar55 := arena.GetNode()
-	tempVar55.NodeType = pikoruntime.NodeElement
-	tempVar55.TagName = "button"
-	_, tempVar56Slice := arena.GetAttrSlice(3)
-	tempVar55.Attributes = tempVar56Slice
-	_, tempVar57Slice := arena.GetAttrWriterSlice(1)
-	tempVar55.AttributeWriters = tempVar57Slice
-	_, tempVar58Slice := arena.GetChildSlice(1)
-	tempVar55.Children = tempVar58Slice
-	tempVar55.Attributes = append(tempVar55.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	tempVar59 := pikoruntime.EncodeActionPayloadBytes1Arena(arena, "deleteItem", pikoruntime.ActionArgument{Type: "v", Value: pageData.SelectedID})
-	tempVar60 := arena.GetDirectWriter()
-	tempVar60.AppendPooledBytes(tempVar59)
-	if tempVar59 != nil {
-		tempVar60.SetName("p-on:click")
-		tempVar55.AttributeWriters = append(tempVar55.AttributeWriters, tempVar60)
+	tempVar49 := arena.GetNode()
+	tempVar49.NodeType = pikoruntime.NodeElement
+	tempVar49.TagName = "button"
+	tempVar49.Attributes = staticAttrs_11
+	_, tempVar50Slice := arena.GetAttrWriterSlice(1)
+	tempVar49.AttributeWriters = tempVar50Slice
+	_, tempVar51Slice := arena.GetChildSlice(1)
+	tempVar49.Children = tempVar51Slice
+	tempVar52 := pikoruntime.EncodeActionPayloadBytes1Arena(arena, "deleteItem", pikoruntime.ActionArgument{Type: "v", Value: pageData.SelectedID})
+	tempVar53 := arena.GetDirectWriter()
+	tempVar53.AppendPooledBytes(tempVar52)
+	if tempVar52 != nil {
+		tempVar53.SetName("p-on:click")
+		tempVar49.AttributeWriters = append(tempVar49.AttributeWriters, tempVar53)
 	}
-	tempVar55.Attributes = append(tempVar55.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:7:0"})
-	tempVar55.Children = append(tempVar55.Children, staticNode_5)
-	tempVar53.Children = append(tempVar53.Children, tempVar55)
-	tempVar1.Children = append(tempVar1.Children, tempVar53)
+	tempVar49.Children = append(tempVar49.Children, staticNode_5)
+	tempVar47.Children = append(tempVar47.Children, tempVar49)
+	tempVar1.Children = append(tempVar1.Children, tempVar47)
 	rootAST.RootNodes = append(rootAST.RootNodes, tempVar1)
 	_ = pageData
 	_ = pageMeta
@@ -325,79 +307,51 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 }
 
 var (
-	staticAttrs_1                []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 22
-	staticAttrs_2                []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 29
-	staticAttrs_3                []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 43
-	staticAttrs_4                []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 47
-	staticAttrs_5                []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 53
-	staticAttrs_6                []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 66
-	staticNode_1                 *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 23
-	staticNode_1_child_0         *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 23
-	staticNode_2                 *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 24
-	staticNode_2_child_0         *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 24
-	staticNode_3                 *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 39
-	staticNode_3_child_0         *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 40
-	staticNode_3_child_0_child_0 *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 40
-	staticNode_4                 *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 48
-	staticNode_5                 *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 67
+	staticAttrs_1  []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 22
+	staticAttrs_10 []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 66
+	staticAttrs_11 []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 67
+	staticAttrs_2  []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 29
+	staticAttrs_3  []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 30
+	staticAttrs_4  []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 43
+	staticAttrs_5  []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 44
+	staticAttrs_6  []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 47
+	staticAttrs_7  []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 48
+	staticAttrs_8  []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 53
+	staticAttrs_9  []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 54
+	staticNode_1   *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 23
+	staticNode_2   *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 24
+	staticNode_3   *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 39
+	staticNode_4   *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 48
+	staticNode_5   *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 67
 )
 
 func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
-	staticNode_1.TagName = "h1"
-	staticNode_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0"})
-	staticNode_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_0.TextContent = "Event Handler Expression Type Checking"
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_0)
+	staticNode_1.PrerenderedHTML = []byte("<h1 partial=\"pages_main_594861c5\" p-key=\"r.0:0\">Event Handler Expression Type Checking</h1>")
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
-	staticNode_2.TagName = "p"
-	staticNode_2.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"})
-	staticNode_2.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_2_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_2_child_0.NodeType = pikoruntime.NodeText
-	staticNode_2_child_0.TextContent = " This test validates that the generator correctly handles various event handler expressions with proper type annotations from the annotator. "
-	staticNode_2.Children = append(staticNode_2.Children, staticNode_2_child_0)
+	staticNode_2.PrerenderedHTML = []byte("<p partial=\"pages_main_594861c5\" p-key=\"r.0:1\"> This test validates that the generator correctly handles various event handler expressions with proper type annotations from the annotator. </p>")
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2"}, pikoruntime.HTMLAttribute{Name: "class", Value: "scenario-1"}}
+	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "class", Value: "photo-item"}}
 	staticNode_3 = &pikoruntime.TemplateNode{}
 	staticNode_3.NodeType = pikoruntime.NodeElement
-	staticNode_3.TagName = "div"
-	staticNode_3.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
-	staticNode_3.Attributes = append(staticNode_3.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_3.Attributes = append(staticNode_3.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:3"})
-	staticNode_3.Attributes = append(staticNode_3.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "scenario-2"})
-	staticNode_3.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_3_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_3_child_0.NodeType = pikoruntime.NodeElement
-	staticNode_3_child_0.TagName = "button"
-	staticNode_3_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
-	staticNode_3_child_0.Attributes = append(staticNode_3_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_3_child_0.Attributes = append(staticNode_3_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:3:0"})
-	staticNode_3_child_0.Attributes = append(staticNode_3_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "p-on:click", Value: "eyJmIjoiaGFuZGxlQ2xpY2siLCJhIjpbeyJ0IjoiZSJ9XX0"})
-	staticNode_3_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_3_child_0_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_3_child_0_child_0.NodeType = pikoruntime.NodeText
-	staticNode_3_child_0_child_0.TextContent = "Click Me"
-	staticNode_3_child_0.Children = append(staticNode_3_child_0.Children, staticNode_3_child_0_child_0)
-	staticNode_3.Children = append(staticNode_3.Children, staticNode_3_child_0)
-	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:4"}, pikoruntime.HTMLAttribute{Name: "class", Value: "scenario-3"}}
-	staticAttrs_4 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:5"}, pikoruntime.HTMLAttribute{Name: "class", Value: "scenario-4"}}
+	staticNode_3.PrerenderedHTML = []byte("<div partial=\"pages_main_594861c5\" p-key=\"r.0:3\" class=\"scenario-2\"><button partial=\"pages_main_594861c5\" p-key=\"r.0:3:0\" p-on:click=\"eyJmIjoiaGFuZGxlQ2xpY2siLCJhIjpbeyJ0IjoiZSJ9XX0\">Click Me</button></div>")
+	staticAttrs_4 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:4"}, pikoruntime.HTMLAttribute{Name: "class", Value: "scenario-3"}}
+	staticAttrs_5 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:4:0"}}
+	staticAttrs_6 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:5"}, pikoruntime.HTMLAttribute{Name: "class", Value: "scenario-4"}}
+	staticAttrs_7 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:5:0"}}
 	staticNode_4 = &pikoruntime.TemplateNode{}
 	staticNode_4.NodeType = pikoruntime.NodeText
-	staticNode_4.TextContent = " Multiple Args "
-	staticAttrs_5 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:6"}, pikoruntime.HTMLAttribute{Name: "class", Value: "scenario-5"}}
-	staticAttrs_6 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:7"}, pikoruntime.HTMLAttribute{Name: "class", Value: "scenario-6"}}
+	staticNode_4.PrerenderedHTML = []byte(" Multiple Args ")
+	staticAttrs_8 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:6"}, pikoruntime.HTMLAttribute{Name: "class", Value: "scenario-5"}}
+	staticAttrs_9 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}}
+	staticAttrs_10 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:7"}, pikoruntime.HTMLAttribute{Name: "class", Value: "scenario-6"}}
+	staticAttrs_11 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:7:0"}}
 	staticNode_5 = &pikoruntime.TemplateNode{}
 	staticNode_5.NodeType = pikoruntime.NodeText
-	staticNode_5.TextContent = "Delete"
+	staticNode_5.PrerenderedHTML = []byte("Delete")
 }
 func init() {
 	pikoruntime.RegisterASTFunc("testcase_097_event_handler_binary_expr_loop_var/dist/pages/pages_main_594861c5", BuildAST)

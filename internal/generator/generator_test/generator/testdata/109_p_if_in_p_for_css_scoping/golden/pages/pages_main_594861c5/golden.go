@@ -106,94 +106,82 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 			tempVar7 := arena.GetNode()
 			tempVar7.NodeType = pikoruntime.NodeElement
 			tempVar7.TagName = "li"
-			_, tempVar8Slice := arena.GetAttrSlice(2)
-			tempVar7.Attributes = tempVar8Slice
-			_, tempVar9Slice := arena.GetAttrWriterSlice(2)
-			tempVar7.AttributeWriters = tempVar9Slice
-			_, tempVar10Slice := arena.GetChildSlice(3)
-			tempVar7.Children = tempVar10Slice
-			tempVar7.Attributes = append(tempVar7.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_task_list_07441b8b"})
+			tempVar7.Attributes = staticAttrs_4
+			_, tempVar8Slice := arena.GetAttrWriterSlice(2)
+			tempVar7.AttributeWriters = tempVar8Slice
+			_, tempVar9Slice := arena.GetChildSlice(3)
+			tempVar7.Children = tempVar9Slice
+			tempVar10 := arena.GetDirectWriter()
+			tempVar10.SetName("p-key")
+			tempVar10.AppendString("r.0:1:1:0.")
+			tempVar10.AppendInt(int64(idx))
+			tempVar7.AttributeWriters = append(tempVar7.AttributeWriters, tempVar10)
 			tempVar11 := arena.GetDirectWriter()
 			tempVar11.SetName("p-key")
 			tempVar11.AppendInt(int64(idx))
 			tempVar7.AttributeWriters = append(tempVar7.AttributeWriters, tempVar11)
-			tempVar7.Attributes = append(tempVar7.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "task-item"})
-			tempVar12 := arena.GetDirectWriter()
-			tempVar12.SetName("p-key")
-			tempVar12.AppendString("r.0:1:1:0.")
-			tempVar12.AppendInt(int64(idx))
-			tempVar7.AttributeWriters = append(tempVar7.AttributeWriters, tempVar12)
 			// line partials/task_list.pk:26
-			tempVar13 := arena.GetNode()
-			tempVar13.NodeType = pikoruntime.NodeElement
-			tempVar13.TagName = "span"
-			_, tempVar14Slice := arena.GetAttrSlice(2)
-			tempVar13.Attributes = tempVar14Slice
-			_, tempVar15Slice := arena.GetAttrWriterSlice(1)
-			tempVar13.AttributeWriters = tempVar15Slice
-			tempVar13.Attributes = append(tempVar13.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_task_list_07441b8b"})
-			tempVar13.Attributes = append(tempVar13.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "task-name"})
-			tempVar16 := arena.GetDirectWriter()
-			tempVar16.SetName("p-key")
-			tempVar16.AppendString("r.0:1:1:0.")
-			tempVar16.AppendInt(int64(idx))
-			tempVar16.AppendString(":0")
-			tempVar13.AttributeWriters = append(tempVar13.AttributeWriters, tempVar16)
-			tempVar17 := arena.GetDirectWriter()
-			tempVar17.AppendEscapeString(task.Name)
-			tempVar13.TextContentWriter = tempVar17
-			tempVar7.Children = append(tempVar7.Children, tempVar13)
+			tempVar12 := arena.GetNode()
+			tempVar12.NodeType = pikoruntime.NodeElement
+			tempVar12.TagName = "span"
+			tempVar12.Attributes = staticAttrs_5
+			_, tempVar13Slice := arena.GetAttrWriterSlice(1)
+			tempVar12.AttributeWriters = tempVar13Slice
+			tempVar14 := arena.GetDirectWriter()
+			tempVar14.SetName("p-key")
+			tempVar14.AppendString("r.0:1:1:0.")
+			tempVar14.AppendInt(int64(idx))
+			tempVar14.AppendString(":0")
+			tempVar12.AttributeWriters = append(tempVar12.AttributeWriters, tempVar14)
+			tempVar15 := arena.GetDirectWriter()
+			tempVar15.AppendEscapeString(task.Name)
+			tempVar12.TextContentWriter = tempVar15
+			tempVar7.Children = append(tempVar7.Children, tempVar12)
 			// line partials/task_list.pk:27:15
 			if task.Done {
 				// line partials/task_list.pk:27
-				tempVar18 := arena.GetNode()
-				tempVar18.NodeType = pikoruntime.NodeElement
-				tempVar18.TagName = "span"
-				_, tempVar19Slice := arena.GetAttrSlice(2)
-				tempVar18.Attributes = tempVar19Slice
-				_, tempVar20Slice := arena.GetAttrWriterSlice(1)
-				tempVar18.AttributeWriters = tempVar20Slice
-				_, tempVar21Slice := arena.GetChildSlice(1)
-				tempVar18.Children = tempVar21Slice
-				tempVar18.Attributes = append(tempVar18.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_task_list_07441b8b"})
-				tempVar18.Attributes = append(tempVar18.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "task-done"})
-				tempVar22 := arena.GetDirectWriter()
-				tempVar22.SetName("p-key")
-				tempVar22.AppendString("r.0:1:1:0.")
-				tempVar22.AppendInt(int64(idx))
-				tempVar22.AppendString(":1")
-				tempVar18.AttributeWriters = append(tempVar18.AttributeWriters, tempVar22)
+				tempVar16 := arena.GetNode()
+				tempVar16.NodeType = pikoruntime.NodeElement
+				tempVar16.TagName = "span"
+				tempVar16.Attributes = staticAttrs_6
+				_, tempVar17Slice := arena.GetAttrWriterSlice(1)
+				tempVar16.AttributeWriters = tempVar17Slice
+				_, tempVar18Slice := arena.GetChildSlice(1)
+				tempVar16.Children = tempVar18Slice
+				tempVar19 := arena.GetDirectWriter()
+				tempVar19.SetName("p-key")
+				tempVar19.AppendString("r.0:1:1:0.")
+				tempVar19.AppendInt(int64(idx))
+				tempVar19.AppendString(":1")
+				tempVar16.AttributeWriters = append(tempVar16.AttributeWriters, tempVar19)
 				// line partials/task_list.pk:27
-				tempVar23 := arena.GetNode()
-				tempVar23.NodeType = pikoruntime.NodeText
-				tempVar23.TextContent = "Done"
-				tempVar18.Children = append(tempVar18.Children, tempVar23)
-				tempVar7.Children = append(tempVar7.Children, tempVar18)
+				tempVar20 := arena.GetNode()
+				tempVar20.NodeType = pikoruntime.NodeText
+				tempVar20.TextContent = "Done"
+				tempVar16.Children = append(tempVar16.Children, tempVar20)
+				tempVar7.Children = append(tempVar7.Children, tempVar16)
 			} else {
 				// line partials/task_list.pk:28
-				tempVar24 := arena.GetNode()
-				tempVar24.NodeType = pikoruntime.NodeElement
-				tempVar24.TagName = "span"
-				_, tempVar25Slice := arena.GetAttrSlice(2)
-				tempVar24.Attributes = tempVar25Slice
-				_, tempVar26Slice := arena.GetAttrWriterSlice(1)
-				tempVar24.AttributeWriters = tempVar26Slice
-				_, tempVar27Slice := arena.GetChildSlice(1)
-				tempVar24.Children = tempVar27Slice
-				tempVar24.Attributes = append(tempVar24.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_task_list_07441b8b"})
-				tempVar24.Attributes = append(tempVar24.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "task-pending"})
-				tempVar28 := arena.GetDirectWriter()
-				tempVar28.SetName("p-key")
-				tempVar28.AppendString("r.0:1:1:0.")
-				tempVar28.AppendInt(int64(idx))
-				tempVar28.AppendString(":2")
-				tempVar24.AttributeWriters = append(tempVar24.AttributeWriters, tempVar28)
+				tempVar21 := arena.GetNode()
+				tempVar21.NodeType = pikoruntime.NodeElement
+				tempVar21.TagName = "span"
+				tempVar21.Attributes = staticAttrs_7
+				_, tempVar22Slice := arena.GetAttrWriterSlice(1)
+				tempVar21.AttributeWriters = tempVar22Slice
+				_, tempVar23Slice := arena.GetChildSlice(1)
+				tempVar21.Children = tempVar23Slice
+				tempVar24 := arena.GetDirectWriter()
+				tempVar24.SetName("p-key")
+				tempVar24.AppendString("r.0:1:1:0.")
+				tempVar24.AppendInt(int64(idx))
+				tempVar24.AppendString(":2")
+				tempVar21.AttributeWriters = append(tempVar21.AttributeWriters, tempVar24)
 				// line partials/task_list.pk:28
-				tempVar29 := arena.GetNode()
-				tempVar29.NodeType = pikoruntime.NodeText
-				tempVar29.TextContent = "Pending"
-				tempVar24.Children = append(tempVar24.Children, tempVar29)
-				tempVar7.Children = append(tempVar7.Children, tempVar24)
+				tempVar25 := arena.GetNode()
+				tempVar25.NodeType = pikoruntime.NodeText
+				tempVar25.TextContent = "Pending"
+				tempVar21.Children = append(tempVar21.Children, tempVar25)
+				tempVar7.Children = append(tempVar7.Children, tempVar21)
 			}
 			tempVar5.Children = append(tempVar5.Children, tempVar7)
 		}
@@ -209,42 +197,31 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 }
 
 var (
-	staticAttrs_1        []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 22
-	staticAttrs_2        []pikoruntime.HTMLAttribute // SOURCE: partials/task_list.pk, LINE: 22
-	staticAttrs_3        []pikoruntime.HTMLAttribute // SOURCE: partials/task_list.pk, LINE: 24
-	staticNode_1         *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 23
-	staticNode_1_child_0 *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 23
-	staticNode_2         *pikoruntime.TemplateNode   // SOURCE: partials/task_list.pk, LINE: 23
-	staticNode_2_child_0 *pikoruntime.TemplateNode   // SOURCE: partials/task_list.pk, LINE: 23
+	staticAttrs_1 []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 22
+	staticAttrs_2 []pikoruntime.HTMLAttribute // SOURCE: partials/task_list.pk, LINE: 22
+	staticAttrs_3 []pikoruntime.HTMLAttribute // SOURCE: partials/task_list.pk, LINE: 24
+	staticAttrs_4 []pikoruntime.HTMLAttribute // SOURCE: partials/task_list.pk, LINE: 25
+	staticAttrs_5 []pikoruntime.HTMLAttribute // SOURCE: partials/task_list.pk, LINE: 26
+	staticAttrs_6 []pikoruntime.HTMLAttribute // SOURCE: partials/task_list.pk, LINE: 27
+	staticAttrs_7 []pikoruntime.HTMLAttribute // SOURCE: partials/task_list.pk, LINE: 28
+	staticNode_1  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 23
+	staticNode_2  *pikoruntime.TemplateNode   // SOURCE: partials/task_list.pk, LINE: 23
 )
 
 func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
-	staticNode_1.TagName = "h1"
-	staticNode_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0"})
-	staticNode_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_0.TextContent = "P-If in P-For CSS Scoping Test"
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_0)
+	staticNode_1.PrerenderedHTML = []byte("<h1 partial=\"pages_main_594861c5\" p-key=\"r.0:0\">P-If in P-For CSS Scoping Test</h1>")
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_task_list_07441b8b"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "task_list"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "task-container"}}
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
-	staticNode_2.TagName = "h2"
-	staticNode_2.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
-	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_task_list_07441b8b"})
-	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:0"})
-	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "task-header"})
-	staticNode_2.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_2_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_2_child_0.NodeType = pikoruntime.NodeText
-	staticNode_2_child_0.TextContent = "Task List"
-	staticNode_2.Children = append(staticNode_2.Children, staticNode_2_child_0)
+	staticNode_2.PrerenderedHTML = []byte("<h2 partial=\"partials_task_list_07441b8b\" p-key=\"r.0:1:0\" class=\"task-header\">Task List</h2>")
 	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_task_list_07441b8b"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "task-list"}}
+	staticAttrs_4 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_task_list_07441b8b"}, pikoruntime.HTMLAttribute{Name: "class", Value: "task-item"}}
+	staticAttrs_5 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_task_list_07441b8b"}, pikoruntime.HTMLAttribute{Name: "class", Value: "task-name"}}
+	staticAttrs_6 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_task_list_07441b8b"}, pikoruntime.HTMLAttribute{Name: "class", Value: "task-done"}}
+	staticAttrs_7 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_task_list_07441b8b"}, pikoruntime.HTMLAttribute{Name: "class", Value: "task-pending"}}
 }
 func init() {
 	pikoruntime.RegisterASTFunc("testcase_109_p_if_in_p_for_css_scoping/dist/pages/pages_main_594861c5", BuildAST)

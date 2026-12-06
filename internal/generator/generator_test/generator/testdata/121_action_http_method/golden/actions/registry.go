@@ -10,7 +10,7 @@ import (
 )
 
 func init() {
-	piko.RegisterActions(map[string]piko.ActionHandlerEntry{"resource.Fetch": {Name: "resource.Fetch", Method: "POST", Create: func() any {
+	piko.RegisterActions(map[string]piko.ActionHandlerEntry{"resource.Fetch": {Name: "resource.Fetch", Method: "GET", Create: func() any {
 		return &resource_13254f2c.FetchAction{}
 	}, Invoke: invokeResourceFetch, HasSSE: false}})
 	pretouchTypes := []reflect.Type{reflect.TypeFor[resource_13254f2c.FetchInput](), reflect.TypeFor[resource_13254f2c.FetchOutput]()}
@@ -30,7 +30,7 @@ type ActionHandler struct {
 }
 
 func Registry() map[string]ActionHandler {
-	return map[string]ActionHandler{"resource.Fetch": {Name: "resource.Fetch", Method: "POST", Create: func() any {
+	return map[string]ActionHandler{"resource.Fetch": {Name: "resource.Fetch", Method: "GET", Create: func() any {
 		return &resource_13254f2c.FetchAction{}
 	}, Invoke: invokeResourceFetch, HasSSE: false}}
 }

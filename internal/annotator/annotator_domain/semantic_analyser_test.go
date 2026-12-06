@@ -27,6 +27,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/sfcparser"
 )
 
 func TestSemanticAnalyser_Enter_NilNode(t *testing.T) {
@@ -71,7 +72,7 @@ func TestSemanticAnalyser_Enter_SimpleNode(t *testing.T) {
 	node := &ast_domain.TemplateNode{
 		TagName:  "div",
 		NodeType: ast_domain.NodeElement,
-		Location: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location: ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	visitor, err := analyser.Enter(context.Background(), node)
@@ -130,7 +131,6 @@ func TestSemanticAnalyser_newVisitorForChild(t *testing.T) {
 		CurrentGoPackageName:     parentCtx.CurrentGoPackageName,
 		CurrentGoSourcePath:      parentCtx.CurrentGoSourcePath,
 		SFCSourcePath:            parentCtx.SFCSourcePath,
-		Logger:                   parentCtx.Logger,
 	}
 	childAnalyser := parentAnalyser.newVisitorForChild(childCtx, nil, nil)
 
@@ -209,7 +209,7 @@ func TestResolveAndValidate(t *testing.T) {
 			directive: &ast_domain.Directive{
 				Type:       ast_domain.DirectiveIf,
 				Expression: nil,
-				Location:   ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+				Location:   ast_domain.Location{Line: 1, Column: 1},
 			},
 			validateFunction: nil,
 			expectValidation: false,
@@ -219,7 +219,7 @@ func TestResolveAndValidate(t *testing.T) {
 			directive: &ast_domain.Directive{
 				Type:       ast_domain.DirectiveIf,
 				Expression: &ast_domain.Identifier{Name: "condition"},
-				Location:   ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+				Location:   ast_domain.Location{Line: 1, Column: 1},
 			},
 			validateFunction: nil,
 			expectValidation: false,
@@ -229,7 +229,7 @@ func TestResolveAndValidate(t *testing.T) {
 			directive: &ast_domain.Directive{
 				Type:       ast_domain.DirectiveIf,
 				Expression: &ast_domain.Identifier{Name: "condition"},
-				Location:   ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+				Location:   ast_domain.Location{Line: 1, Column: 1},
 			},
 			validateFunction: func(d *ast_domain.Directive, ctx *AnalysisContext) {},
 			expectValidation: true,
@@ -325,44 +325,76 @@ func TestStringPtr(t *testing.T) {
 func TestCreateEmptyAnnotationResult(t *testing.T) {
 	t.Parallel()
 
-	t.Run("returns result wrapping provided AST", func(t *testing.T) {
-		t.Parallel()
-
-		templateAST := &ast_domain.TemplateAST{
-			RootNodes: []*ast_domain.TemplateNode{
-				{TagName: "div", NodeType: ast_domain.NodeElement},
+	newFixture := func(t *testing.T) (*annotator_dto.LinkingResult, *annotator_dto.VirtualComponent) {
+		t.Helper()
+		mainComponent := &annotator_dto.VirtualComponent{
+			HashedName: "main_hash",
+			Source: &annotator_dto.ParsedComponent{
+				SourcePath:   "/project/main.pk",
+				ClientScript: "export function go() {}",
+				StyleBlocks:  []sfcparser.Style{{Content: "p { color: red; }"}},
 			},
 		}
-		diagnostics := []*ast_domain.Diagnostic{
-			ast_domain.NewDiagnostic(ast_domain.Warning, "test warn", "expr", ast_domain.Location{}, ""),
+		virtualModule := &annotator_dto.VirtualModule{
+			Graph: &annotator_dto.ComponentGraph{
+				PathToHashedName: map[string]string{"/project/main.pk": "main_hash"},
+			},
+			ComponentsByHash: map[string]*annotator_dto.VirtualComponent{"main_hash": mainComponent},
 		}
+		linkingResult := &annotator_dto.LinkingResult{VirtualModule: virtualModule, CombinedCSS: "p{color:red}"}
+		return linkingResult, mainComponent
+	}
 
-		result, diagnostics, err := createEmptyAnnotationResult(templateAST, diagnostics)
-
-		require.NoError(t, err)
-		require.NotNil(t, result)
-		assert.Same(t, templateAST, result.AnnotatedAST)
-		assert.Nil(t, result.VirtualModule)
-		assert.Empty(t, result.StyleBlock)
-		assert.Nil(t, result.AssetRefs)
-		assert.Nil(t, result.CustomTags)
-		assert.Nil(t, result.UniqueInvocations)
-		assert.Nil(t, result.AssetDependencies)
-		assert.Nil(t, result.AnalysisMap)
-		assert.Empty(t, result.ClientScript)
-		assert.Len(t, diagnostics, 1)
-		assert.Equal(t, "test warn", diagnostics[0].Message)
-	})
-
-	t.Run("handles nil AST and empty diagnostics", func(t *testing.T) {
+	t.Run("keeps the virtual module so the main component can be found", func(t *testing.T) {
 		t.Parallel()
 
-		result, diagnostics, err := createEmptyAnnotationResult(nil, nil)
+		linkingResult, mainComponent := newFixture(t)
+		templateAST := &ast_domain.TemplateAST{}
 
-		require.NoError(t, err)
+		result := createEmptyAnnotationResult(templateAST, linkingResult, mainComponent, "/project/main.pk")
+
 		require.NotNil(t, result)
-		assert.Nil(t, result.AnnotatedAST)
-		assert.Nil(t, diagnostics)
+		assert.Same(t, templateAST, result.AnnotatedAST)
+		assert.Same(t, linkingResult.VirtualModule, result.VirtualModule)
+		require.NotNil(t, result.AnnotatedAST.SourcePath)
+		assert.Equal(t, "/project/main.pk", *result.AnnotatedAST.SourcePath)
+		assert.Equal(t, "p{color:red}", result.StyleBlock)
+		assert.Equal(t, mainComponent.Source.StyleBlocks, result.EntryPointStyleBlocks)
+		assert.Equal(t, mainComponent.Source.ClientScript, result.ClientScript)
+		assert.True(t, result.ClientScriptFacts.HasClientScript)
+
+		found, err := getMainComponent(result)
+		require.NoError(t, err)
+		assert.Same(t, mainComponent, found)
+	})
+
+	t.Run("creates an AST with the entry point path when none was produced", func(t *testing.T) {
+		t.Parallel()
+
+		linkingResult, mainComponent := newFixture(t)
+
+		result := createEmptyAnnotationResult(nil, linkingResult, mainComponent, "/project/main.pk")
+
+		require.NotNil(t, result.AnnotatedAST)
+		require.NotNil(t, result.AnnotatedAST.SourcePath)
+		assert.Equal(t, "/project/main.pk", *result.AnnotatedAST.SourcePath)
+		assert.Empty(t, result.AnnotatedAST.RootNodes)
+
+		found, err := getMainComponent(result)
+		require.NoError(t, err)
+		assert.Same(t, mainComponent, found)
+	})
+
+	t.Run("keeps an existing source path", func(t *testing.T) {
+		t.Parallel()
+
+		linkingResult, mainComponent := newFixture(t)
+		existingPath := "/project/main.pk"
+		templateAST := &ast_domain.TemplateAST{SourcePath: &existingPath}
+
+		result := createEmptyAnnotationResult(templateAST, linkingResult, mainComponent, "/other.pk")
+
+		assert.Same(t, &existingPath, result.AnnotatedAST.SourcePath)
 	})
 }
 
@@ -581,9 +613,8 @@ func TestGetClientScriptLocation(t *testing.T) {
 		t.Parallel()
 
 		result := getClientScriptLocation(nil)
-		assert.Equal(t, 1, result.Line)
-		assert.Equal(t, 1, result.Column)
-		assert.Equal(t, 0, result.Offset)
+		assert.Equal(t, int32(1), result.Line)
+		assert.Equal(t, int32(1), result.Column)
 	})
 
 	t.Run("returns default location for nil source", func(t *testing.T) {
@@ -591,8 +622,8 @@ func TestGetClientScriptLocation(t *testing.T) {
 
 		vc := &annotator_dto.VirtualComponent{}
 		result := getClientScriptLocation(vc)
-		assert.Equal(t, 1, result.Line)
-		assert.Equal(t, 1, result.Column)
+		assert.Equal(t, int32(1), result.Line)
+		assert.Equal(t, int32(1), result.Column)
 	})
 
 	t.Run("returns default location for valid component", func(t *testing.T) {
@@ -605,80 +636,65 @@ func TestGetClientScriptLocation(t *testing.T) {
 			},
 		}
 		result := getClientScriptLocation(vc)
-		assert.Equal(t, 1, result.Line)
-		assert.Equal(t, 1, result.Column)
+		assert.Equal(t, int32(1), result.Line)
+		assert.Equal(t, int32(1), result.Column)
 	})
 }
 
-func TestBuildPartialInvocationMap(t *testing.T) {
+func TestWithPartialInvocation(t *testing.T) {
 	t.Parallel()
 
-	t.Run("returns existing map when pInfo is nil", func(t *testing.T) {
-		t.Parallel()
+	header := &ast_domain.PartialInvocationInfo{PartialPackageName: "header_pkg", InvocationKey: "inv_001"}
+	card := &ast_domain.PartialInvocationInfo{PartialPackageName: "card_pkg", InvocationKey: "inv_002"}
 
-		ctx := NewRootAnalysisContext(new([]*ast_domain.Diagnostic), "test/pkg", "testpkg", "test.go", "test.piko")
-		resolver := &TypeResolver{}
-		analyser := NewSemanticAnalyser(resolver, ctx, nil, nil, nil, nil, SemanticAnalyserConfig{})
+	testCases := []struct {
+		pInfo *ast_domain.PartialInvocationInfo
+		want  map[string]*ast_domain.PartialInvocationInfo
+		name  string
+	}{
+		{name: "no active invocation keeps the index", pInfo: nil, want: map[string]*ast_domain.PartialInvocationInfo{"header_pkg": header}},
+		{name: "an invocation without a package keeps the index", pInfo: &ast_domain.PartialInvocationInfo{InvocationKey: "inv_abc"}, want: map[string]*ast_domain.PartialInvocationInfo{"header_pkg": header}},
+		{name: "an active invocation joins the ancestors", pInfo: card, want: map[string]*ast_domain.PartialInvocationInfo{"header_pkg": header, "card_pkg": card}},
+		{name: "an invocation already indexed keeps the index", pInfo: header, want: map[string]*ast_domain.PartialInvocationInfo{"header_pkg": header}},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			ancestors := map[string]*ast_domain.PartialInvocationInfo{"header_pkg": header}
 
-		result := analyser.buildPartialInvocationMap(nil)
-		assert.NotNil(t, result)
-		assert.Empty(t, result)
-	})
+			result := withPartialInvocation(ancestors, testCase.pInfo)
 
-	t.Run("returns existing map when pInfo has empty package name", func(t *testing.T) {
-		t.Parallel()
+			assert.Equal(t, testCase.want, result)
+			assert.Equal(t, map[string]*ast_domain.PartialInvocationInfo{"header_pkg": header}, ancestors, "the given index is never written")
+		})
+	}
+}
 
-		ctx := NewRootAnalysisContext(new([]*ast_domain.Diagnostic), "test/pkg", "testpkg", "test.go", "test.piko")
-		resolver := &TypeResolver{}
-		analyser := NewSemanticAnalyser(resolver, ctx, nil, nil, nil, nil, SemanticAnalyserConfig{})
+func TestAuthoringInvocation(t *testing.T) {
+	t.Parallel()
 
-		pInfo := &ast_domain.PartialInvocationInfo{PartialPackageName: "", InvocationKey: "inv_abc"}
-		result := analyser.buildPartialInvocationMap(pInfo)
-		assert.NotNil(t, result)
-		assert.Empty(t, result)
-	})
+	enclosing := &ast_domain.PartialInvocationInfo{PartialPackageName: "layout_pkg", InvocationKey: "inv_layout"}
+	author := &ast_domain.PartialInvocationInfo{PartialPackageName: "card_pkg", InvocationKey: "inv_card"}
+	ancestors := map[string]*ast_domain.PartialInvocationInfo{"card_pkg": author}
 
-	t.Run("creates new map with active pInfo", func(t *testing.T) {
-		t.Parallel()
+	testCases := []struct {
+		annotations *ast_domain.GoGeneratorAnnotation
+		want        *ast_domain.PartialInvocationInfo
+		name        string
+	}{
+		{name: "a node without annotations uses the enclosing invocation", annotations: nil, want: enclosing},
+		{name: "a slot fill uses the invocation that authored it", annotations: &ast_domain.GoGeneratorAnnotation{OriginalPackageAlias: new("card_pkg")}, want: author},
+		{name: "content from no ancestor invocation uses the enclosing one", annotations: &ast_domain.GoGeneratorAnnotation{OriginalPackageAlias: new("page_pkg")}, want: enclosing},
+		{name: "a partial root uses the enclosing invocation", annotations: &ast_domain.GoGeneratorAnnotation{OriginalPackageAlias: new("card_pkg"), PartialInfo: author}, want: enclosing},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			node := &ast_domain.TemplateNode{GoAnnotations: testCase.annotations}
 
-		ctx := NewRootAnalysisContext(new([]*ast_domain.Diagnostic), "test/pkg", "testpkg", "test.go", "test.piko")
-		resolver := &TypeResolver{}
-		analyser := NewSemanticAnalyser(resolver, ctx, nil, nil, nil, nil, SemanticAnalyserConfig{})
-
-		pInfo := &ast_domain.PartialInvocationInfo{PartialPackageName: "card_pkg", InvocationKey: "inv_123", PartialAlias: "card"}
-		result := analyser.buildPartialInvocationMap(pInfo)
-		require.Len(t, result, 1)
-		assert.Same(t, pInfo, result["card_pkg"])
-	})
-
-	t.Run("preserves existing entries and adds new", func(t *testing.T) {
-		t.Parallel()
-
-		ctx := NewRootAnalysisContext(new([]*ast_domain.Diagnostic), "test/pkg", "testpkg", "test.go", "test.piko")
-		resolver := &TypeResolver{}
-		analyser := NewSemanticAnalyser(resolver, ctx, nil, nil, nil, nil, SemanticAnalyserConfig{})
-
-		existingPInfo := &ast_domain.PartialInvocationInfo{PartialPackageName: "header_pkg", InvocationKey: "inv_001"}
-		analyser.partialInvocationMap["header_pkg"] = existingPInfo
-
-		newPInfo := &ast_domain.PartialInvocationInfo{PartialPackageName: "card_pkg", InvocationKey: "inv_002"}
-		result := analyser.buildPartialInvocationMap(newPInfo)
-		require.Len(t, result, 2)
-		assert.Same(t, existingPInfo, result["header_pkg"])
-		assert.Same(t, newPInfo, result["card_pkg"])
-	})
-
-	t.Run("does not modify original map", func(t *testing.T) {
-		t.Parallel()
-
-		ctx := NewRootAnalysisContext(new([]*ast_domain.Diagnostic), "test/pkg", "testpkg", "test.go", "test.piko")
-		resolver := &TypeResolver{}
-		analyser := NewSemanticAnalyser(resolver, ctx, nil, nil, nil, nil, SemanticAnalyserConfig{})
-
-		pInfo := &ast_domain.PartialInvocationInfo{PartialPackageName: "card_pkg", InvocationKey: "inv_123"}
-		_ = analyser.buildPartialInvocationMap(pInfo)
-		assert.Empty(t, analyser.partialInvocationMap)
-	})
+			assert.Same(t, testCase.want, authoringInvocation(node, enclosing, ancestors))
+		})
+	}
 }
 
 func TestNewSemanticAnalyser_Extended(t *testing.T) {
@@ -689,17 +705,17 @@ func TestNewSemanticAnalyser_Extended(t *testing.T) {
 
 		ctx := NewRootAnalysisContext(new([]*ast_domain.Diagnostic), "test/pkg", "testpkg", "test.go", "test.piko")
 		resolver := &TypeResolver{}
-		analysisMap := make(map[*ast_domain.TemplateNode]*AnalysisContext)
+		scopes := newScopeRecorder(true)
 		pInfo := &ast_domain.PartialInvocationInfo{PartialPackageName: "card", InvocationKey: "inv_001"}
 		config := SemanticAnalyserConfig{MainComponentHash: "main_abc"}
 
-		sa := NewSemanticAnalyser(resolver, ctx, pInfo, nil, nil, analysisMap, config)
+		sa := NewSemanticAnalyser(resolver, ctx, pInfo, nil, nil, scopes, config)
 
 		require.NotNil(t, sa)
 		assert.Same(t, resolver, sa.typeResolver)
 		assert.Same(t, ctx, sa.ctx)
 		assert.Same(t, pInfo, sa.currentPartialInfo)
-		assert.NotNil(t, sa.analysisMap)
+		assert.Same(t, scopes, sa.contextManager.scopes)
 		assert.NotNil(t, sa.contextManager)
 		assert.NotNil(t, sa.attributeManager)
 		assert.NotNil(t, sa.keyAnalyser)
@@ -800,7 +816,7 @@ func TestLogAnalysisContext(t *testing.T) {
 	t.Run("does not panic for nil context", func(t *testing.T) {
 		t.Parallel()
 		assert.NotPanics(t, func() {
-			logAnalysisContext(nil, "test")
+			logAnalysisContext(context.Background(), nil, "test")
 		})
 	})
 
@@ -809,7 +825,7 @@ func TestLogAnalysisContext(t *testing.T) {
 		diagnostics := &[]*ast_domain.Diagnostic{}
 		ctx := NewRootAnalysisContext(diagnostics, "test/pkg", "testpkg", "test.go", "test.piko")
 		assert.NotPanics(t, func() {
-			logAnalysisContext(ctx, "Test Title")
+			logAnalysisContext(context.Background(), ctx, "Test Title")
 		})
 	})
 }
@@ -828,20 +844,20 @@ func TestBuildAnnotationResult(t *testing.T) {
 			CombinedCSS:       "body { color: red; }",
 			UniqueInvocations: []*annotator_dto.PartialInvocation{{InvocationKey: "inv1"}},
 		}
-		analysisMap := make(map[*ast_domain.TemplateNode]*AnalysisContext)
+		scopes := newScopeRecorder(true)
 		mainComp := &annotator_dto.VirtualComponent{
 			Source: &annotator_dto.ParsedComponent{
 				ClientScript: "export function onClick() {}",
 			},
 		}
 
-		result := buildAnnotationResult(flatAST, vm, linkResult, analysisMap, mainComp)
+		result := buildAnnotationResult(flatAST, vm, linkResult, scopes.finish(), mainComp)
 
 		require.NotNil(t, result)
 		assert.Same(t, flatAST, result.AnnotatedAST)
 		assert.Same(t, vm, result.VirtualModule)
 		assert.Equal(t, "body { color: red; }", result.StyleBlock)
-		assert.Equal(t, analysisMap, result.AnalysisMap)
+		assert.Equal(t, scopes.finish(), result.EditorScopes)
 		assert.Equal(t, "export function onClick() {}", result.ClientScript)
 		assert.Len(t, result.UniqueInvocations, 1)
 	})
@@ -860,7 +876,7 @@ func TestValidateForDirective(t *testing.T) {
 			Type:          ast_domain.DirectiveFor,
 			Expression:    &ast_domain.Identifier{Name: "notAForExpr"},
 			RawExpression: "notAForExpr",
-			Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+			Location:      ast_domain.Location{Line: 1, Column: 1},
 		}
 
 		validateForDirective(d, ctx)
@@ -890,7 +906,7 @@ func TestValidateForDirective(t *testing.T) {
 				Collection:   collectionExpr,
 			},
 			RawExpression: "item in myBool",
-			Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+			Location:      ast_domain.Location{Line: 1, Column: 1},
 		}
 
 		validateForDirective(d, ctx)
@@ -920,7 +936,7 @@ func TestValidateForDirective(t *testing.T) {
 				Collection:   collectionExpr,
 			},
 			RawExpression: "item in items",
-			Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+			Location:      ast_domain.Location{Line: 1, Column: 1},
 		}
 
 		validateForDirective(d, ctx)
@@ -941,7 +957,7 @@ func TestValidateForDirective(t *testing.T) {
 				Collection:   &ast_domain.Identifier{Name: "unknown"},
 			},
 			RawExpression: "item in unknown",
-			Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+			Location:      ast_domain.Location{Line: 1, Column: 1},
 		}
 
 		validateForDirective(d, ctx)
@@ -965,7 +981,7 @@ func TestValidateForDirective(t *testing.T) {
 				Collection:   collectionExpr,
 			},
 			RawExpression: "item in things",
-			Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+			Location:      ast_domain.Location{Line: 1, Column: 1},
 		}
 
 		validateForDirective(d, ctx)
@@ -1110,13 +1126,12 @@ func TestRunASTTraversal(t *testing.T) {
 
 		ctx := NewRootAnalysisContext(new([]*ast_domain.Diagnostic), "test/pkg", "testpkg", "test.go", "test.piko")
 		resolver := &TypeResolver{}
-		analysisMap := make(map[*ast_domain.TemplateNode]*AnalysisContext)
-		visitor := NewSemanticAnalyser(resolver, ctx, nil, nil, nil, analysisMap, SemanticAnalyserConfig{})
+		visitor := NewSemanticAnalyser(resolver, ctx, nil, nil, nil, newScopeRecorder(true), SemanticAnalyserConfig{})
 
 		node := &ast_domain.TemplateNode{
 			TagName:  "div",
 			NodeType: ast_domain.NodeElement,
-			Location: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+			Location: ast_domain.Location{Line: 1, Column: 1},
 		}
 		tree := &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{node},
@@ -1124,30 +1139,7 @@ func TestRunASTTraversal(t *testing.T) {
 
 		err := runASTTraversal(context.Background(), tree, visitor)
 		assert.NoError(t, err)
-		assert.Contains(t, analysisMap, node)
 	})
-}
-
-func TestSemanticAnalyser_Enter_PopulatesAnalysisMap(t *testing.T) {
-	t.Parallel()
-
-	ctx := NewRootAnalysisContext(new([]*ast_domain.Diagnostic), "test/pkg", "testpkg", "test.go", "test.piko")
-	resolver := &TypeResolver{}
-	analysisMap := make(map[*ast_domain.TemplateNode]*AnalysisContext)
-	analyser := NewSemanticAnalyser(resolver, ctx, nil, nil, nil, analysisMap, SemanticAnalyserConfig{})
-
-	node := &ast_domain.TemplateNode{
-		TagName:  "span",
-		NodeType: ast_domain.NodeElement,
-		Location: ast_domain.Location{Line: 5, Column: 3, Offset: 42},
-	}
-
-	visitor, err := analyser.Enter(context.Background(), node)
-
-	require.NoError(t, err)
-	require.NotNil(t, visitor)
-	assert.Contains(t, analysisMap, node)
-	assert.NotNil(t, analysisMap[node])
 }
 
 func TestValidateForDirective_RejectsEventPlaceholder(t *testing.T) {
@@ -1160,7 +1152,7 @@ func TestValidateForDirective_RejectsEventPlaceholder(t *testing.T) {
 		Type:          ast_domain.DirectiveFor,
 		RawExpression: "$event in items",
 		Expression:    &ast_domain.Identifier{Name: "$event"},
-		Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location:      ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	validateForDirective(d, ctx)
@@ -1180,7 +1172,7 @@ func TestValidateForDirective_RejectsFormPlaceholder(t *testing.T) {
 		Type:          ast_domain.DirectiveFor,
 		RawExpression: "$form in items",
 		Expression:    &ast_domain.Identifier{Name: "$form"},
-		Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location:      ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	validateForDirective(d, ctx)
@@ -1214,7 +1206,7 @@ func TestValidateForDirective_IterableMapType(t *testing.T) {
 			Collection:    collectionExpr,
 		},
 		RawExpression: "val, key in myMap",
-		Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location:      ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	validateForDirective(d, ctx)
@@ -1242,7 +1234,7 @@ func TestValidateForDirective_IterableStringType(t *testing.T) {
 			Collection:   collectionExpr,
 		},
 		RawExpression: "char in myString",
-		Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location:      ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	validateForDirective(d, ctx)
@@ -1270,7 +1262,7 @@ func TestValidateForDirective_NonIterableStructType(t *testing.T) {
 			Collection:   collectionExpr,
 		},
 		RawExpression: "item in myStruct",
-		Location:      ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location:      ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	validateForDirective(d, ctx)
@@ -1313,55 +1305,49 @@ func TestSemanticAnalyser_Enter_NodeWithDirIf(t *testing.T) {
 	t.Parallel()
 
 	h := newTypeResolverTestHarness()
-	analysisMap := make(map[*ast_domain.TemplateNode]*AnalysisContext)
-	analyser := NewSemanticAnalyser(h.Resolver, h.Context, nil, nil, nil, analysisMap, SemanticAnalyserConfig{})
+	analyser := NewSemanticAnalyser(h.Resolver, h.Context, nil, nil, nil, newScopeRecorder(true), SemanticAnalyserConfig{})
 
 	condExpr := &ast_domain.Identifier{Name: "someVar"}
-	node := &ast_domain.TemplateNode{
+	node := (&ast_domain.TemplateNode{
 		TagName:  "div",
 		NodeType: ast_domain.NodeElement,
-		Location: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
-		DirIf: &ast_domain.Directive{
-			Type:          ast_domain.DirectiveIf,
-			Expression:    condExpr,
-			RawExpression: "someVar",
-			Location:      ast_domain.Location{Line: 1, Column: 5, Offset: 4},
-		},
-	}
+		Location: ast_domain.Location{Line: 1, Column: 1},
+	}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
+		Type:          ast_domain.DirectiveIf,
+		Expression:    condExpr,
+		RawExpression: "someVar",
+		Location:      ast_domain.Location{Line: 1, Column: 5},
+	})
 
 	visitor, err := analyser.Enter(context.Background(), node)
 
 	require.NoError(t, err)
 	require.NotNil(t, visitor)
-	assert.Contains(t, analysisMap, node)
 }
 
 func TestSemanticAnalyser_Enter_NodeWithDynamicAttributes(t *testing.T) {
 	t.Parallel()
 
 	h := newTypeResolverTestHarness()
-	analysisMap := make(map[*ast_domain.TemplateNode]*AnalysisContext)
-	analyser := NewSemanticAnalyser(h.Resolver, h.Context, nil, nil, nil, analysisMap, SemanticAnalyserConfig{})
+	analyser := NewSemanticAnalyser(h.Resolver, h.Context, nil, nil, nil, newScopeRecorder(true), SemanticAnalyserConfig{})
 
-	node := &ast_domain.TemplateNode{
+	node := (&ast_domain.TemplateNode{
 		TagName:  "div",
 		NodeType: ast_domain.NodeElement,
-		Location: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
-		DynamicAttributes: []ast_domain.DynamicAttribute{
-			{
-				Name:          "title",
-				Expression:    &ast_domain.StringLiteral{Value: "hello"},
-				RawExpression: "'hello'",
-				Location:      ast_domain.Location{Line: 1, Column: 10, Offset: 9},
-			},
+		Location: ast_domain.Location{Line: 1, Column: 1},
+	}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+		{
+			Name:          "title",
+			Expression:    &ast_domain.StringLiteral{Value: "hello"},
+			RawExpression: "'hello'",
+			Location:      ast_domain.Location{Line: 1, Column: 10},
 		},
-	}
+	})
 
 	visitor, err := analyser.Enter(context.Background(), node)
 
 	require.NoError(t, err)
 	require.NotNil(t, visitor)
-	assert.Contains(t, analysisMap, node)
 }
 
 func TestSemanticAnalyser_Enter_NilAnalysisMap(t *testing.T) {
@@ -1374,7 +1360,7 @@ func TestSemanticAnalyser_Enter_NilAnalysisMap(t *testing.T) {
 	node := &ast_domain.TemplateNode{
 		TagName:  "div",
 		NodeType: ast_domain.NodeElement,
-		Location: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location: ast_domain.Location{Line: 1, Column: 1},
 	}
 
 	visitor, err := analyser.Enter(context.Background(), node)
@@ -1387,13 +1373,12 @@ func TestSemanticAnalyser_Enter_NodeWithDirKey(t *testing.T) {
 	t.Parallel()
 
 	h := newTypeResolverTestHarness()
-	analysisMap := make(map[*ast_domain.TemplateNode]*AnalysisContext)
-	analyser := NewSemanticAnalyser(h.Resolver, h.Context, nil, nil, nil, analysisMap, SemanticAnalyserConfig{})
+	analyser := NewSemanticAnalyser(h.Resolver, h.Context, nil, nil, nil, newScopeRecorder(true), SemanticAnalyserConfig{})
 
 	node := &ast_domain.TemplateNode{
 		TagName:  "li",
 		NodeType: ast_domain.NodeElement,
-		Location: ast_domain.Location{Line: 3, Column: 1, Offset: 0},
+		Location: ast_domain.Location{Line: 3, Column: 1},
 		Key:      &ast_domain.Identifier{Name: "item"},
 	}
 
@@ -1401,21 +1386,19 @@ func TestSemanticAnalyser_Enter_NodeWithDirKey(t *testing.T) {
 
 	require.NoError(t, err)
 	require.NotNil(t, visitor)
-	assert.Contains(t, analysisMap, node)
 }
 
 func TestSemanticAnalyser_Enter_NodeWithGoAnnotationsKey(t *testing.T) {
 	t.Parallel()
 
 	h := newTypeResolverTestHarness()
-	analysisMap := make(map[*ast_domain.TemplateNode]*AnalysisContext)
-	analyser := NewSemanticAnalyser(h.Resolver, h.Context, nil, nil, nil, analysisMap, SemanticAnalyserConfig{})
+	analyser := NewSemanticAnalyser(h.Resolver, h.Context, nil, nil, nil, newScopeRecorder(true), SemanticAnalyserConfig{})
 
 	keyExpr := &ast_domain.Identifier{Name: "effectiveKey"}
 	node := &ast_domain.TemplateNode{
 		TagName:  "div",
 		NodeType: ast_domain.NodeElement,
-		Location: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		Location: ast_domain.Location{Line: 1, Column: 1},
 		GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 			EffectiveKeyExpression: keyExpr,
 		},

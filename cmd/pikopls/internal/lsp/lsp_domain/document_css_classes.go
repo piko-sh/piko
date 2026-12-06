@@ -71,14 +71,11 @@ func (d *document) findCSSClassDefinitions() map[string]cssClassDefinition {
 		return meta.CSSClasses
 	}
 
-	if d.AnnotationResult == nil || d.AnnotationResult.EntryPointStyleBlocks == nil {
+	if d.annotation() == nil || d.annotation().EntryPointStyleBlocks == nil {
 		return nil
 	}
 
-	styleBlocks, ok := d.AnnotationResult.EntryPointStyleBlocks.([]sfcparser.Style)
-	if !ok {
-		return nil
-	}
+	styleBlocks := d.annotation().EntryPointStyleBlocks
 
 	result := make(map[string]cssClassDefinition)
 

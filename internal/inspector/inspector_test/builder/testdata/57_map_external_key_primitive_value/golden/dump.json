@@ -9,6 +9,8 @@
           "defined_in_file_path": "$GOMODCACHE/github.com/google/uuid@v1.6.0/dce.go",
           "type_string": "uuid.Domain",
           "underlying_type_string": "byte",
+          "canonical_type_string": "github.com/google/uuid.Domain",
+          "canonical_underlying_type_string": "byte",
           "fields": null,
           "methods": [
             {
@@ -22,10 +24,13 @@
                 "params": null,
                 "results": [
                   "string"
+                ],
+                "canonical_results": [
+                  "string"
                 ]
               },
               "definition_line": 70,
-              "definition_column": 1,
+              "definition_column": 17,
               "is_pointer_receiver": false
             }
           ],
@@ -33,7 +38,7 @@
           "stringability": 2,
           "is_alias": false,
           "definition_line": 14,
-          "definition_column": 1
+          "definition_column": 6
         },
         "NullUUID": {
           "name": "NullUUID",
@@ -41,6 +46,8 @@
           "defined_in_file_path": "$GOMODCACHE/github.com/google/uuid@v1.6.0/null.go",
           "type_string": "uuid.NullUUID",
           "underlying_type_string": "struct{UUID uuid.UUID; Valid bool}",
+          "canonical_type_string": "github.com/google/uuid.NullUUID",
+          "canonical_underlying_type_string": "struct{UUID github.com/google/uuid.UUID; Valid bool}",
           "fields": [
             {
               "definition_file_path": "$GOMODCACHE/github.com/google/uuid@v1.6.0/null.go",
@@ -50,11 +57,13 @@
               "declaring_type_name": "NullUUID",
               "name": "UUID",
               "type_string": "uuid.UUID",
+              "canonical_type_string": "github.com/google/uuid.UUID",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "element",
                   "type_string": "byte",
+                  "canonical_type_string": "byte",
                   "role": "element",
                   "underlying_type_string": "byte",
                   "pkg_path": "",
@@ -66,7 +75,7 @@
               ],
               "composite_type": 3,
               "definition_line": 30,
-              "definition_column": 1,
+              "definition_column": 2,
               "is_internal_type": false,
               "is_embedded": false,
               "is_underlying_internal_type": true
@@ -79,9 +88,10 @@
               "declaring_type_name": "NullUUID",
               "name": "Valid",
               "type_string": "bool",
+              "canonical_type_string": "bool",
               "raw_tag": "",
               "definition_line": 31,
-              "definition_column": 1,
+              "definition_column": 2,
               "is_underlying_primitive": true,
               "is_internal_type": true,
               "is_embedded": false,
@@ -101,10 +111,14 @@
                 "results": [
                   "[]byte",
                   "error"
+                ],
+                "canonical_results": [
+                  "[]byte",
+                  "error"
                 ]
               },
               "definition_line": 61,
-              "definition_column": 1,
+              "definition_column": 20,
               "is_pointer_receiver": false
             },
             {
@@ -119,10 +133,14 @@
                 "results": [
                   "[]byte",
                   "error"
+                ],
+                "canonical_results": [
+                  "[]byte",
+                  "error"
                 ]
               },
               "definition_line": 101,
-              "definition_column": 1,
+              "definition_column": 20,
               "is_pointer_receiver": false
             },
             {
@@ -137,10 +155,14 @@
                 "results": [
                   "[]byte",
                   "error"
+                ],
+                "canonical_results": [
+                  "[]byte",
+                  "error"
                 ]
               },
               "definition_line": 80,
-              "definition_column": 1,
+              "definition_column": 20,
               "is_pointer_receiver": false
             },
             {
@@ -159,10 +181,16 @@
                 ],
                 "results": [
                   "error"
+                ],
+                "canonical_params": [
+                  "interface{}"
+                ],
+                "canonical_results": [
+                  "error"
                 ]
               },
               "definition_line": 35,
-              "definition_column": 1,
+              "definition_column": 21,
               "is_pointer_receiver": true
             },
             {
@@ -181,10 +209,16 @@
                 ],
                 "results": [
                   "error"
+                ],
+                "canonical_params": [
+                  "[]byte"
+                ],
+                "canonical_results": [
+                  "error"
                 ]
               },
               "definition_line": 70,
-              "definition_column": 1,
+              "definition_column": 21,
               "is_pointer_receiver": true
             },
             {
@@ -203,10 +237,16 @@
                 ],
                 "results": [
                   "error"
+                ],
+                "canonical_params": [
+                  "[]byte"
+                ],
+                "canonical_results": [
+                  "error"
                 ]
               },
               "definition_line": 110,
-              "definition_column": 1,
+              "definition_column": 21,
               "is_pointer_receiver": true
             },
             {
@@ -225,10 +265,16 @@
                 ],
                 "results": [
                   "error"
+                ],
+                "canonical_params": [
+                  "[]byte"
+                ],
+                "canonical_results": [
+                  "error"
                 ]
               },
               "definition_line": 89,
-              "definition_column": 1,
+              "definition_column": 21,
               "is_pointer_receiver": true
             },
             {
@@ -243,10 +289,14 @@
                 "results": [
                   "driver.Value",
                   "error"
+                ],
+                "canonical_results": [
+                  "database/sql/driver.Value",
+                  "error"
                 ]
               },
               "definition_line": 52,
-              "definition_column": 1,
+              "definition_column": 20,
               "is_pointer_receiver": false
             }
           ],
@@ -254,7 +304,7 @@
           "stringability": 3,
           "is_alias": false,
           "definition_line": 29,
-          "definition_column": 1
+          "definition_column": 6
         },
         "Time": {
           "name": "Time",
@@ -262,6 +312,8 @@
           "defined_in_file_path": "$GOMODCACHE/github.com/google/uuid@v1.6.0/time.go",
           "type_string": "uuid.Time",
           "underlying_type_string": "int64",
+          "canonical_type_string": "github.com/google/uuid.Time",
+          "canonical_underlying_type_string": "int64",
           "fields": null,
           "methods": [
             {
@@ -276,10 +328,14 @@
                 "results": [
                   "int64",
                   "int64"
+                ],
+                "canonical_results": [
+                  "int64",
+                  "int64"
                 ]
               },
               "definition_line": 35,
-              "definition_column": 1,
+              "definition_column": 15,
               "is_pointer_receiver": false
             }
           ],
@@ -287,7 +343,7 @@
           "stringability": 0,
           "is_alias": false,
           "definition_line": 15,
-          "definition_column": 1
+          "definition_column": 6
         },
         "UUID": {
           "name": "UUID",
@@ -295,6 +351,8 @@
           "defined_in_file_path": "$GOMODCACHE/github.com/google/uuid@v1.6.0/uuid.go",
           "type_string": "uuid.UUID",
           "underlying_type_string": "[16]byte",
+          "canonical_type_string": "github.com/google/uuid.UUID",
+          "canonical_underlying_type_string": "[16]byte",
           "fields": null,
           "methods": [
             {
@@ -308,10 +366,13 @@
                 "params": null,
                 "results": [
                   "int"
+                ],
+                "canonical_results": [
+                  "int"
                 ]
               },
               "definition_line": 132,
-              "definition_column": 1,
+              "definition_column": 18,
               "is_pointer_receiver": false
             },
             {
@@ -325,10 +386,13 @@
                 "params": null,
                 "results": [
                   "uuid.Domain"
+                ],
+                "canonical_results": [
+                  "github.com/google/uuid.Domain"
                 ]
               },
               "definition_line": 60,
-              "definition_column": 1,
+              "definition_column": 18,
               "is_pointer_receiver": false
             },
             {
@@ -342,10 +406,13 @@
                 "params": null,
                 "results": [
                   "uint32"
+                ],
+                "canonical_results": [
+                  "uint32"
                 ]
               },
               "definition_line": 66,
-              "definition_column": 1,
+              "definition_column": 18,
               "is_pointer_receiver": false
             },
             {
@@ -360,10 +427,14 @@
                 "results": [
                   "[]byte",
                   "error"
+                ],
+                "canonical_results": [
+                  "[]byte",
+                  "error"
                 ]
               },
               "definition_line": 27,
-              "definition_column": 1,
+              "definition_column": 18,
               "is_pointer_receiver": false
             },
             {
@@ -378,10 +449,14 @@
                 "results": [
                   "[]byte",
                   "error"
+                ],
+                "canonical_results": [
+                  "[]byte",
+                  "error"
                 ]
               },
               "definition_line": 10,
-              "definition_column": 1,
+              "definition_column": 18,
               "is_pointer_receiver": false
             },
             {
@@ -395,10 +470,13 @@
                 "params": null,
                 "results": [
                   "[]byte"
+                ],
+                "canonical_results": [
+                  "[]byte"
                 ]
               },
               "definition_line": 86,
-              "definition_column": 1,
+              "definition_column": 18,
               "is_pointer_receiver": false
             },
             {
@@ -417,10 +495,16 @@
                 ],
                 "results": [
                   "error"
+                ],
+                "canonical_params": [
+                  "interface{}"
+                ],
+                "canonical_results": [
+                  "error"
                 ]
               },
               "definition_line": 15,
-              "definition_column": 1,
+              "definition_column": 19,
               "is_pointer_receiver": true
             },
             {
@@ -434,10 +518,13 @@
                 "params": null,
                 "results": [
                   "string"
+                ],
+                "canonical_results": [
+                  "string"
                 ]
               },
               "definition_line": 244,
-              "definition_column": 1,
+              "definition_column": 18,
               "is_pointer_receiver": false
             },
             {
@@ -451,10 +538,13 @@
                 "params": null,
                 "results": [
                   "uuid.Time"
+                ],
+                "canonical_results": [
+                  "github.com/google/uuid.Time"
                 ]
               },
               "definition_line": 112,
-              "definition_column": 1,
+              "definition_column": 18,
               "is_pointer_receiver": false
             },
             {
@@ -468,10 +558,13 @@
                 "params": null,
                 "results": [
                   "string"
+                ],
+                "canonical_results": [
+                  "string"
                 ]
               },
               "definition_line": 252,
-              "definition_column": 1,
+              "definition_column": 18,
               "is_pointer_receiver": false
             },
             {
@@ -490,10 +583,16 @@
                 ],
                 "results": [
                   "error"
+                ],
+                "canonical_params": [
+                  "[]byte"
+                ],
+                "canonical_results": [
+                  "error"
                 ]
               },
               "definition_line": 32,
-              "definition_column": 1,
+              "definition_column": 19,
               "is_pointer_receiver": true
             },
             {
@@ -512,10 +611,16 @@
                 ],
                 "results": [
                   "error"
+                ],
+                "canonical_params": [
+                  "[]byte"
+                ],
+                "canonical_results": [
+                  "error"
                 ]
               },
               "definition_line": 17,
-              "definition_column": 1,
+              "definition_column": 19,
               "is_pointer_receiver": true
             },
             {
@@ -530,10 +635,14 @@
                 "results": [
                   "driver.Value",
                   "error"
+                ],
+                "canonical_results": [
+                  "database/sql/driver.Value",
+                  "error"
                 ]
               },
               "definition_line": 57,
-              "definition_column": 1,
+              "definition_column": 18,
               "is_pointer_receiver": false
             },
             {
@@ -547,10 +656,13 @@
                 "params": null,
                 "results": [
                   "uuid.Variant"
+                ],
+                "canonical_results": [
+                  "github.com/google/uuid.Variant"
                 ]
               },
               "definition_line": 272,
-              "definition_column": 1,
+              "definition_column": 18,
               "is_pointer_receiver": false
             },
             {
@@ -564,10 +676,13 @@
                 "params": null,
                 "results": [
                   "uuid.Version"
+                ],
+                "canonical_results": [
+                  "github.com/google/uuid.Version"
                 ]
               },
               "definition_line": 286,
-              "definition_column": 1,
+              "definition_column": 18,
               "is_pointer_receiver": false
             }
           ],
@@ -575,7 +690,7 @@
           "stringability": 2,
           "is_alias": false,
           "definition_line": 20,
-          "definition_column": 1
+          "definition_column": 6
         },
         "UUIDs": {
           "name": "UUIDs",
@@ -583,6 +698,8 @@
           "defined_in_file_path": "$GOMODCACHE/github.com/google/uuid@v1.6.0/uuid.go",
           "type_string": "uuid.UUIDs",
           "underlying_type_string": "[]uuid.UUID",
+          "canonical_type_string": "github.com/google/uuid.UUIDs",
+          "canonical_underlying_type_string": "[]github.com/google/uuid.UUID",
           "fields": null,
           "methods": [
             {
@@ -596,10 +713,13 @@
                 "params": null,
                 "results": [
                   "[]string"
+                ],
+                "canonical_results": [
+                  "[]string"
                 ]
               },
               "definition_line": 359,
-              "definition_column": 1,
+              "definition_column": 20,
               "is_pointer_receiver": false
             }
           ],
@@ -607,7 +727,7 @@
           "stringability": 0,
           "is_alias": false,
           "definition_line": 356,
-          "definition_column": 1
+          "definition_column": 6
         },
         "Variant": {
           "name": "Variant",
@@ -615,6 +735,8 @@
           "defined_in_file_path": "$GOMODCACHE/github.com/google/uuid@v1.6.0/uuid.go",
           "type_string": "uuid.Variant",
           "underlying_type_string": "byte",
+          "canonical_type_string": "github.com/google/uuid.Variant",
+          "canonical_underlying_type_string": "byte",
           "fields": null,
           "methods": [
             {
@@ -628,10 +750,13 @@
                 "params": null,
                 "results": [
                   "string"
+                ],
+                "canonical_results": [
+                  "string"
                 ]
               },
               "definition_line": 297,
-              "definition_column": 1,
+              "definition_column": 18,
               "is_pointer_receiver": false
             }
           ],
@@ -639,7 +764,7 @@
           "stringability": 2,
           "is_alias": false,
           "definition_line": 26,
-          "definition_column": 1
+          "definition_column": 6
         },
         "Version": {
           "name": "Version",
@@ -647,6 +772,8 @@
           "defined_in_file_path": "$GOMODCACHE/github.com/google/uuid@v1.6.0/uuid.go",
           "type_string": "uuid.Version",
           "underlying_type_string": "byte",
+          "canonical_type_string": "github.com/google/uuid.Version",
+          "canonical_underlying_type_string": "byte",
           "fields": null,
           "methods": [
             {
@@ -660,10 +787,13 @@
                 "params": null,
                 "results": [
                   "string"
+                ],
+                "canonical_results": [
+                  "string"
                 ]
               },
               "definition_line": 290,
-              "definition_column": 1,
+              "definition_column": 18,
               "is_pointer_receiver": false
             }
           ],
@@ -671,7 +801,7 @@
           "stringability": 2,
           "is_alias": false,
           "definition_line": 23,
-          "definition_column": 1
+          "definition_column": 6
         }
       },
       "funcs": {
@@ -684,10 +814,13 @@
             "params": null,
             "results": [
               "int"
+            ],
+            "canonical_results": [
+              "int"
             ]
           },
           "definition_line": 76,
-          "definition_column": 1
+          "definition_column": 6
         },
         "DisableRandPool": {
           "name": "DisableRandPool",
@@ -699,7 +832,7 @@
             "results": null
           },
           "definition_line": 348,
-          "definition_column": 1
+          "definition_column": 6
         },
         "EnableRandPool": {
           "name": "EnableRandPool",
@@ -711,7 +844,7 @@
             "results": null
           },
           "definition_line": 338,
-          "definition_column": 1
+          "definition_column": 6
         },
         "FromBytes": {
           "name": "FromBytes",
@@ -728,10 +861,17 @@
             "results": [
               "uuid.UUID",
               "error"
+            ],
+            "canonical_params": [
+              "[]byte"
+            ],
+            "canonical_results": [
+              "github.com/google/uuid.UUID",
+              "error"
             ]
           },
           "definition_line": 176,
-          "definition_column": 1
+          "definition_column": 6
         },
         "GetTime": {
           "name": "GetTime",
@@ -744,10 +884,15 @@
               "uuid.Time",
               "uint16",
               "error"
+            ],
+            "canonical_results": [
+              "github.com/google/uuid.Time",
+              "uint16",
+              "error"
             ]
           },
           "definition_line": 45,
-          "definition_column": 1
+          "definition_column": 6
         },
         "IsInvalidLengthError": {
           "name": "IsInvalidLengthError",
@@ -763,10 +908,16 @@
             ],
             "results": [
               "bool"
+            ],
+            "canonical_params": [
+              "error"
+            ],
+            "canonical_results": [
+              "bool"
             ]
           },
           "definition_line": 54,
-          "definition_column": 1
+          "definition_column": 6
         },
         "Must": {
           "name": "Must",
@@ -784,10 +935,17 @@
             ],
             "results": [
               "uuid.UUID"
+            ],
+            "canonical_params": [
+              "github.com/google/uuid.UUID",
+              "error"
+            ],
+            "canonical_results": [
+              "github.com/google/uuid.UUID"
             ]
           },
           "definition_line": 182,
-          "definition_column": 1
+          "definition_column": 6
         },
         "MustParse": {
           "name": "MustParse",
@@ -803,10 +961,16 @@
             ],
             "results": [
               "uuid.UUID"
+            ],
+            "canonical_params": [
+              "string"
+            ],
+            "canonical_results": [
+              "github.com/google/uuid.UUID"
             ]
           },
           "definition_line": 166,
-          "definition_column": 1
+          "definition_column": 6
         },
         "New": {
           "name": "New",
@@ -817,10 +981,13 @@
             "params": null,
             "results": [
               "uuid.UUID"
+            ],
+            "canonical_results": [
+              "github.com/google/uuid.UUID"
             ]
           },
           "definition_line": 13,
-          "definition_column": 1
+          "definition_column": 6
         },
         "NewDCEGroup": {
           "name": "NewDCEGroup",
@@ -832,10 +999,14 @@
             "results": [
               "uuid.UUID",
               "error"
+            ],
+            "canonical_results": [
+              "github.com/google/uuid.UUID",
+              "error"
             ]
           },
           "definition_line": 54,
-          "definition_column": 1
+          "definition_column": 6
         },
         "NewDCEPerson": {
           "name": "NewDCEPerson",
@@ -847,10 +1018,14 @@
             "results": [
               "uuid.UUID",
               "error"
+            ],
+            "canonical_results": [
+              "github.com/google/uuid.UUID",
+              "error"
             ]
           },
           "definition_line": 46,
-          "definition_column": 1
+          "definition_column": 6
         },
         "NewDCESecurity": {
           "name": "NewDCESecurity",
@@ -869,10 +1044,18 @@
             "results": [
               "uuid.UUID",
               "error"
+            ],
+            "canonical_params": [
+              "github.com/google/uuid.Domain",
+              "uint32"
+            ],
+            "canonical_results": [
+              "github.com/google/uuid.UUID",
+              "error"
             ]
           },
           "definition_line": 32,
-          "definition_column": 1
+          "definition_column": 6
         },
         "NewHash": {
           "name": "NewHash",
@@ -894,10 +1077,19 @@
             ],
             "results": [
               "uuid.UUID"
+            ],
+            "canonical_params": [
+              "hash.Hash",
+              "github.com/google/uuid.UUID",
+              "[]byte",
+              "int"
+            ],
+            "canonical_results": [
+              "github.com/google/uuid.UUID"
             ]
           },
           "definition_line": 33,
-          "definition_column": 1
+          "definition_column": 6
         },
         "NewMD5": {
           "name": "NewMD5",
@@ -915,10 +1107,17 @@
             ],
             "results": [
               "uuid.UUID"
+            ],
+            "canonical_params": [
+              "github.com/google/uuid.UUID",
+              "[]byte"
+            ],
+            "canonical_results": [
+              "github.com/google/uuid.UUID"
             ]
           },
           "definition_line": 49,
-          "definition_column": 1
+          "definition_column": 6
         },
         "NewRandom": {
           "name": "NewRandom",
@@ -930,10 +1129,14 @@
             "results": [
               "uuid.UUID",
               "error"
+            ],
+            "canonical_results": [
+              "github.com/google/uuid.UUID",
+              "error"
             ]
           },
           "definition_line": 39,
-          "definition_column": 1
+          "definition_column": 6
         },
         "NewRandomFromReader": {
           "name": "NewRandomFromReader",
@@ -950,10 +1153,17 @@
             "results": [
               "uuid.UUID",
               "error"
+            ],
+            "canonical_params": [
+              "io.Reader"
+            ],
+            "canonical_results": [
+              "github.com/google/uuid.UUID",
+              "error"
             ]
           },
           "definition_line": 47,
-          "definition_column": 1
+          "definition_column": 6
         },
         "NewSHA1": {
           "name": "NewSHA1",
@@ -971,10 +1181,17 @@
             ],
             "results": [
               "uuid.UUID"
+            ],
+            "canonical_params": [
+              "github.com/google/uuid.UUID",
+              "[]byte"
+            ],
+            "canonical_results": [
+              "github.com/google/uuid.UUID"
             ]
           },
           "definition_line": 57,
-          "definition_column": 1
+          "definition_column": 6
         },
         "NewString": {
           "name": "NewString",
@@ -985,10 +1202,13 @@
             "params": null,
             "results": [
               "string"
+            ],
+            "canonical_results": [
+              "string"
             ]
           },
           "definition_line": 21,
-          "definition_column": 1
+          "definition_column": 6
         },
         "NewUUID": {
           "name": "NewUUID",
@@ -1000,10 +1220,14 @@
             "results": [
               "uuid.UUID",
               "error"
+            ],
+            "canonical_results": [
+              "github.com/google/uuid.UUID",
+              "error"
             ]
           },
           "definition_line": 19,
-          "definition_column": 1
+          "definition_column": 6
         },
         "NewV6": {
           "name": "NewV6",
@@ -1015,10 +1239,14 @@
             "results": [
               "uuid.UUID",
               "error"
+            ],
+            "canonical_results": [
+              "github.com/google/uuid.UUID",
+              "error"
             ]
           },
           "definition_line": 21,
-          "definition_column": 1
+          "definition_column": 6
         },
         "NewV7": {
           "name": "NewV7",
@@ -1030,10 +1258,14 @@
             "results": [
               "uuid.UUID",
               "error"
+            ],
+            "canonical_results": [
+              "github.com/google/uuid.UUID",
+              "error"
             ]
           },
           "definition_line": 23,
-          "definition_column": 1
+          "definition_column": 6
         },
         "NewV7FromReader": {
           "name": "NewV7FromReader",
@@ -1050,10 +1282,17 @@
             "results": [
               "uuid.UUID",
               "error"
+            ],
+            "canonical_params": [
+              "io.Reader"
+            ],
+            "canonical_results": [
+              "github.com/google/uuid.UUID",
+              "error"
             ]
           },
           "definition_line": 35,
-          "definition_column": 1
+          "definition_column": 6
         },
         "NodeID": {
           "name": "NodeID",
@@ -1064,10 +1303,13 @@
             "params": null,
             "results": [
               "[]byte"
+            ],
+            "canonical_results": [
+              "[]byte"
             ]
           },
           "definition_line": 60,
-          "definition_column": 1
+          "definition_column": 6
         },
         "NodeInterface": {
           "name": "NodeInterface",
@@ -1078,10 +1320,13 @@
             "params": null,
             "results": [
               "string"
+            ],
+            "canonical_results": [
+              "string"
             ]
           },
           "definition_line": 21,
-          "definition_column": 1
+          "definition_column": 6
         },
         "Parse": {
           "name": "Parse",
@@ -1098,10 +1343,17 @@
             "results": [
               "uuid.UUID",
               "error"
+            ],
+            "canonical_params": [
+              "string"
+            ],
+            "canonical_results": [
+              "github.com/google/uuid.UUID",
+              "error"
             ]
           },
           "definition_line": 68,
-          "definition_column": 1
+          "definition_column": 6
         },
         "ParseBytes": {
           "name": "ParseBytes",
@@ -1118,10 +1370,17 @@
             "results": [
               "uuid.UUID",
               "error"
+            ],
+            "canonical_params": [
+              "[]byte"
+            ],
+            "canonical_results": [
+              "github.com/google/uuid.UUID",
+              "error"
             ]
           },
           "definition_line": 120,
-          "definition_column": 1
+          "definition_column": 6
         },
         "SetClockSequence": {
           "name": "SetClockSequence",
@@ -1135,10 +1394,13 @@
             "param_names": [
               "seq"
             ],
-            "results": null
+            "results": null,
+            "canonical_params": [
+              "int"
+            ]
           },
           "definition_line": 91,
-          "definition_column": 1
+          "definition_column": 6
         },
         "SetNodeID": {
           "name": "SetNodeID",
@@ -1154,10 +1416,16 @@
             ],
             "results": [
               "bool"
+            ],
+            "canonical_params": [
+              "[]byte"
+            ],
+            "canonical_results": [
+              "bool"
             ]
           },
           "definition_line": 73,
-          "definition_column": 1
+          "definition_column": 6
         },
         "SetNodeInterface": {
           "name": "SetNodeInterface",
@@ -1173,10 +1441,16 @@
             ],
             "results": [
               "bool"
+            ],
+            "canonical_params": [
+              "string"
+            ],
+            "canonical_results": [
+              "bool"
             ]
           },
           "definition_line": 33,
-          "definition_column": 1
+          "definition_column": 6
         },
         "SetRand": {
           "name": "SetRand",
@@ -1190,10 +1464,13 @@
             "param_names": [
               "r"
             ],
-            "results": null
+            "results": null,
+            "canonical_params": [
+              "io.Reader"
+            ]
           },
           "definition_line": 319,
-          "definition_column": 1
+          "definition_column": 6
         },
         "Validate": {
           "name": "Validate",
@@ -1209,49 +1486,60 @@
             ],
             "results": [
               "error"
+            ],
+            "canonical_params": [
+              "string"
+            ],
+            "canonical_results": [
+              "error"
             ]
           },
           "definition_line": 195,
-          "definition_column": 1
+          "definition_column": 6
         }
       },
       "variables": {
         "Future": {
           "name": "Future",
           "type_string": "uuid.Variant",
+          "canonical_type_string": "github.com/google/uuid.Variant",
           "underlying_type_string": "byte",
           "defined_in_file_path": "$GOMODCACHE/github.com/google/uuid@v1.6.0/uuid.go",
           "definition_line": 34,
-          "definition_column": 1,
+          "definition_column": 2,
           "is_const": true
         },
         "Group": {
           "name": "Group",
           "type_string": "uuid.Domain",
+          "canonical_type_string": "github.com/google/uuid.Domain",
           "underlying_type_string": "byte",
           "defined_in_file_path": "$GOMODCACHE/github.com/google/uuid@v1.6.0/dce.go",
           "definition_line": 19,
-          "definition_column": 1,
+          "definition_column": 2,
           "is_const": true
         },
         "Invalid": {
           "name": "Invalid",
           "type_string": "uuid.Variant",
+          "canonical_type_string": "github.com/google/uuid.Variant",
           "underlying_type_string": "byte",
           "defined_in_file_path": "$GOMODCACHE/github.com/google/uuid@v1.6.0/uuid.go",
           "definition_line": 30,
-          "definition_column": 1,
+          "definition_column": 2,
           "is_const": true
         },
         "Max": {
           "name": "Max",
           "type_string": "uuid.UUID",
+          "canonical_type_string": "github.com/google/uuid.UUID",
           "underlying_type_string": "[16]byte",
           "defined_in_file_path": "$GOMODCACHE/github.com/google/uuid@v1.6.0/hash.go",
           "composite_parts": [
             {
               "type": "element",
               "type_string": "byte",
+              "canonical_type_string": "byte",
               "role": "element",
               "underlying_type_string": "byte",
               "pkg_path": "",
@@ -1262,27 +1550,30 @@
             }
           ],
           "definition_line": 22,
-          "definition_column": 1,
+          "definition_column": 2,
           "composite_type": 3
         },
         "Microsoft": {
           "name": "Microsoft",
           "type_string": "uuid.Variant",
+          "canonical_type_string": "github.com/google/uuid.Variant",
           "underlying_type_string": "byte",
           "defined_in_file_path": "$GOMODCACHE/github.com/google/uuid@v1.6.0/uuid.go",
           "definition_line": 33,
-          "definition_column": 1,
+          "definition_column": 2,
           "is_const": true
         },
         "NameSpaceDNS": {
           "name": "NameSpaceDNS",
           "type_string": "uuid.UUID",
+          "canonical_type_string": "github.com/google/uuid.UUID",
           "underlying_type_string": "[16]byte",
           "defined_in_file_path": "$GOMODCACHE/github.com/google/uuid@v1.6.0/hash.go",
           "composite_parts": [
             {
               "type": "element",
               "type_string": "byte",
+              "canonical_type_string": "byte",
               "role": "element",
               "underlying_type_string": "byte",
               "pkg_path": "",
@@ -1293,18 +1584,20 @@
             }
           ],
           "definition_line": 15,
-          "definition_column": 1,
+          "definition_column": 2,
           "composite_type": 3
         },
         "NameSpaceOID": {
           "name": "NameSpaceOID",
           "type_string": "uuid.UUID",
+          "canonical_type_string": "github.com/google/uuid.UUID",
           "underlying_type_string": "[16]byte",
           "defined_in_file_path": "$GOMODCACHE/github.com/google/uuid@v1.6.0/hash.go",
           "composite_parts": [
             {
               "type": "element",
               "type_string": "byte",
+              "canonical_type_string": "byte",
               "role": "element",
               "underlying_type_string": "byte",
               "pkg_path": "",
@@ -1315,18 +1608,20 @@
             }
           ],
           "definition_line": 17,
-          "definition_column": 1,
+          "definition_column": 2,
           "composite_type": 3
         },
         "NameSpaceURL": {
           "name": "NameSpaceURL",
           "type_string": "uuid.UUID",
+          "canonical_type_string": "github.com/google/uuid.UUID",
           "underlying_type_string": "[16]byte",
           "defined_in_file_path": "$GOMODCACHE/github.com/google/uuid@v1.6.0/hash.go",
           "composite_parts": [
             {
               "type": "element",
               "type_string": "byte",
+              "canonical_type_string": "byte",
               "role": "element",
               "underlying_type_string": "byte",
               "pkg_path": "",
@@ -1337,18 +1632,20 @@
             }
           ],
           "definition_line": 16,
-          "definition_column": 1,
+          "definition_column": 2,
           "composite_type": 3
         },
         "NameSpaceX500": {
           "name": "NameSpaceX500",
           "type_string": "uuid.UUID",
+          "canonical_type_string": "github.com/google/uuid.UUID",
           "underlying_type_string": "[16]byte",
           "defined_in_file_path": "$GOMODCACHE/github.com/google/uuid@v1.6.0/hash.go",
           "composite_parts": [
             {
               "type": "element",
               "type_string": "byte",
+              "canonical_type_string": "byte",
               "role": "element",
               "underlying_type_string": "byte",
               "pkg_path": "",
@@ -1359,18 +1656,20 @@
             }
           ],
           "definition_line": 18,
-          "definition_column": 1,
+          "definition_column": 2,
           "composite_type": 3
         },
         "Nil": {
           "name": "Nil",
           "type_string": "uuid.UUID",
+          "canonical_type_string": "github.com/google/uuid.UUID",
           "underlying_type_string": "[16]byte",
           "defined_in_file_path": "$GOMODCACHE/github.com/google/uuid@v1.6.0/hash.go",
           "composite_parts": [
             {
               "type": "element",
               "type_string": "byte",
+              "canonical_type_string": "byte",
               "role": "element",
               "underlying_type_string": "byte",
               "pkg_path": "",
@@ -1381,43 +1680,47 @@
             }
           ],
           "definition_line": 19,
-          "definition_column": 1,
+          "definition_column": 2,
           "composite_type": 3
         },
         "Org": {
           "name": "Org",
           "type_string": "uuid.Domain",
+          "canonical_type_string": "github.com/google/uuid.Domain",
           "underlying_type_string": "byte",
           "defined_in_file_path": "$GOMODCACHE/github.com/google/uuid@v1.6.0/dce.go",
           "definition_line": 20,
-          "definition_column": 1,
+          "definition_column": 2,
           "is_const": true
         },
         "Person": {
           "name": "Person",
           "type_string": "uuid.Domain",
+          "canonical_type_string": "github.com/google/uuid.Domain",
           "underlying_type_string": "byte",
           "defined_in_file_path": "$GOMODCACHE/github.com/google/uuid@v1.6.0/dce.go",
           "definition_line": 18,
-          "definition_column": 1,
+          "definition_column": 2,
           "is_const": true
         },
         "RFC4122": {
           "name": "RFC4122",
           "type_string": "uuid.Variant",
+          "canonical_type_string": "github.com/google/uuid.Variant",
           "underlying_type_string": "byte",
           "defined_in_file_path": "$GOMODCACHE/github.com/google/uuid@v1.6.0/uuid.go",
           "definition_line": 31,
-          "definition_column": 1,
+          "definition_column": 2,
           "is_const": true
         },
         "Reserved": {
           "name": "Reserved",
           "type_string": "uuid.Variant",
+          "canonical_type_string": "github.com/google/uuid.Variant",
           "underlying_type_string": "byte",
           "defined_in_file_path": "$GOMODCACHE/github.com/google/uuid@v1.6.0/uuid.go",
           "definition_line": 32,
-          "definition_column": 1,
+          "definition_column": 2,
           "is_const": true
         }
       },
@@ -1438,6 +1741,8 @@
           "defined_in_file_path": "57_map_external_key_primitive_value/src/main.go",
           "type_string": "main.Response",
           "underlying_type_string": "struct{ScoresByUUID map[uuid.UUID]int}",
+          "canonical_type_string": "testcase_57_map_external_key_primitive_value.Response",
+          "canonical_underlying_type_string": "struct{ScoresByUUID map[github.com/google/uuid.UUID]int}",
           "fields": [
             {
               "definition_file_path": "57_map_external_key_primitive_value/src/main.go",
@@ -1447,11 +1752,13 @@
               "declaring_type_name": "Response",
               "name": "ScoresByUUID",
               "type_string": "map[uuid.UUID]int",
+              "canonical_type_string": "map[github.com/google/uuid.UUID]int",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "key",
                   "type_string": "uuid.UUID",
+                  "canonical_type_string": "github.com/google/uuid.UUID",
                   "role": "key",
                   "underlying_type_string": "[16]byte",
                   "pkg_path": "github.com/google/uuid",
@@ -1459,6 +1766,7 @@
                     {
                       "type": "element",
                       "type_string": "byte",
+                      "canonical_type_string": "byte",
                       "role": "element",
                       "underlying_type_string": "byte",
                       "pkg_path": "",
@@ -1476,6 +1784,7 @@
                 {
                   "type": "value",
                   "type_string": "int",
+                  "canonical_type_string": "int",
                   "role": "value",
                   "underlying_type_string": "int",
                   "pkg_path": "",

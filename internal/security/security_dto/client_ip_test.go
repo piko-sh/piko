@@ -177,7 +177,7 @@ func TestRateLimitClientAddress(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			request := httptest.NewRequest(http.MethodGet, "/", nil)
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 			request.RemoteAddr = testCase.remoteAddr
 			if testCase.clientIP != "" {
 				request = request.WithContext(daemon_dto.WithPikoRequestCtx(request.Context(), &daemon_dto.PikoRequestCtx{
@@ -193,9 +193,9 @@ func TestRateLimitClientAddress(t *testing.T) {
 func TestRateLimitClientAddressGivesEachPortOfOnePeerOneKey(t *testing.T) {
 	t.Parallel()
 
-	first := httptest.NewRequest(http.MethodGet, "/", nil)
+	first := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	first.RemoteAddr = "203.0.113.5:1111"
-	second := httptest.NewRequest(http.MethodGet, "/", nil)
+	second := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	second.RemoteAddr = "203.0.113.5:2222"
 
 	assert.Equal(t, SanitiseRateLimitKey(RateLimitClientAddress(first)), SanitiseRateLimitKey(RateLimitClientAddress(second)),

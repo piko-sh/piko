@@ -1,5 +1,5 @@
 ---
-title: How to monitor a production deployment
+title: How to set up production logging, metrics and alerts
 description: Configure structured logging, OpenTelemetry export, health probes, Sentry, and notification alerts.
 nav:
   sidebar:
@@ -8,18 +8,19 @@ nav:
     order: 40
 ---
 
-# How to monitor a production deployment
+# How to set up production logging, metrics and alerts
 
-Piko ships structured logging, OpenTelemetry hooks, health probes, Prometheus metrics, Sentry integration, and a notification service out of the tree. This guide wires them into a typical production setup. See the [logger reference](../../reference/logger-api.md), [health API reference](../../reference/health-api.md), and [notification reference](../../reference/notification-api.md) for the authoritative surface.
+Piko ships structured logging, OpenTelemetry hooks, health probes, Prometheus metrics, Sentry integration and a notification service out of the box. This guide wires them into a typical production setup, and the [logger reference](../../reference/logger-api.md), [health API reference](../../reference/health-api.md) and [notification reference](../../reference/notification-api.md) describe each API in full.
 
 ## Switch logging to JSON in production
 
-The development default is a pretty, human-readable console logger. Production should emit structured JSON so log aggregators (Datadog, Splunk, Grafana Loki) can index the fields.
+The development default is a human-readable console logger. In production you want structured JSON instead, so that log aggregators such as Datadog, Splunk or Grafana Loki can index the fields. Choose the output from the run mode in `func main`:
 
 ```go
 package main
 
 import (
+    "context"
     "os"
 
     "piko.sh/piko"
@@ -39,27 +40,15 @@ func main() {
     }
 
     log := logger.GetLogger("myapp")
-    log.Info("Server started", logger.String("mode", mode))
+    log.Info(context.Background(), "Server started", logger.String("mode", mode))
     // ...
 }
 ```
 
-Piko's logger uses a seven-level scheme with Piko-internal levels kept separate from user application levels:
+Set the level explicitly with `piko.WithLogLevel("info")`, passing any level name (`trace`, `internal`, `debug`, `info`, `notice`, `warn`, `error`) or its numeric value. The [logger reference](../../reference/logger-api.md#log-levels) describes what each level is for. You can also change the level at startup without rebuilding, because two environment variables control it:
 
-| Level | Numeric | Zone | Typical use |
-|---|---|---|---|
-| `TRACE` | -8 | Framework | Loop-level detail, variable dumps. |
-| `INTERNAL` | -6 | Framework | Service registration, cache ops, adapter lifecycle. |
-| `DEBUG` | -4 | User | Request/response detail, state dumps. |
-| `INFO` | 0 | User | Normal operations. Production default. |
-| `NOTICE` | 2 | Shared | Startup, shutdown, other lifecycle events. |
-| `WARN` | 4 | Shared | Recoverable issues, deprecations. |
-| `ERROR` | 8 | Shared | Failures that need attention. |
-
-Set the level explicitly with `piko.WithLogLevel("info")` (or any of the names or numeric values above). The framework honours two environment variables at startup:
-
-- `PIKO_LOG_LEVEL` - read once by the framework's bootstrap logger before any options apply. `WithLogLevel` always wins when set.
-- `LOG_LEVEL` - read by `logger.AddPrettyOutput()` and `logger.AddJSONOutput()` in the scaffolded `cmd/main/main.go`. Affects the user-facing logger you call in your own code.
+- `PIKO_LOG_LEVEL` sets the framework's level. Piko reads it once before any options apply, so an explicit `WithLogLevel` always wins.
+- `LOG_LEVEL` sets the level of the outputs that `logger.AddPrettyOutput()` and `logger.AddJSONOutput()` add, which is the logger you call in your own code.
 
 ```bash
 PIKO_LOG_LEVEL=debug LOG_LEVEL=debug ./my-app prod
@@ -67,28 +56,30 @@ PIKO_LOG_LEVEL=debug LOG_LEVEL=debug ./my-app prod
 
 ## Add contextual attributes
 
-Attach per-request attributes with `With(...)`:
+Attach attributes that belong to the whole request with `With(...)`, so you do not repeat them on every call:
 
 ```go
+ctx := r.Context()
 log := logger.GetLogger("myapp/handlers").With(
     logger.String("request_id", getRequestID(r)),
     logger.String("method", r.Method),
     logger.String("path", r.URL.Path),
 )
 
-log.Info("Request received")
+log.Info(ctx, "Request received")
 // ... process ...
-log.Info("Request completed",
+log.Info(ctx, "Request completed",
     logger.Int("status_code", 200),
     logger.Duration("duration", time.Since(start)),
 )
 ```
 
-Every log line in that handler now carries `request_id`, `method`, and `path` automatically.
+Each log entry from this logger carries `request_id`, `method` and `path`. Pass
+the request or span context as well, so that each entry also includes its trace and span IDs.
 
-## Export traces and metrics via OpenTelemetry
+## Export traces and metrics with OpenTelemetry
 
-Configure OTLP via the per-field options (`piko.WithOTLPEnabled`, `piko.WithOTLPEndpoint`, etc.). They thread through the `OtlpConfig` struct internally without you having to manage its pointer fields directly:
+Configure OTLP with the per-field options such as `piko.WithOTLPEnabled` and `piko.WithOTLPEndpoint`, which save you from building the `OtlpConfig` struct and its pointer fields yourself:
 
 ```go
 piko.New(
@@ -102,7 +93,9 @@ piko.New(
 )
 ```
 
-`piko.WithOTLP(piko.OtlpConfig{...})` is also available if you prefer to build the struct yourself. Every settable field on `OtlpConfig` is a pointer (`*bool`, `*string`, `*float64`) and the insecure-TLS flag lives under `OtlpConfig.TLS.Insecure` instead of on the top-level struct. Use `new(true)` / `new("...")` to set them, or stick with the per-field options above.
+The endpoint scheme decides transport security. An `http://` endpoint sends plaintext (suitable for a collector on the same host or pod), and an `https://` endpoint uses TLS with certificate verification. A bare `host:port` uses TLS with the `grpc` and `https` protocols and plaintext with the `http` protocol. `piko.WithOTLPInsecureTLS(true)` keeps TLS but skips certificate verification, for collectors with self-signed certificates in test environments. It defaults to `false`.
+
+If you prefer to build the struct yourself, pass `piko.WithOTLP(piko.OtlpConfig{...})` instead. Every settable field on `OtlpConfig` is a pointer (`*bool`, `*string`, `*float64`), so set each one with `new(true)` or `new("...")`, and note that the insecure-TLS flag lives under `OtlpConfig.TLS.Insecure` rather than on the top-level struct.
 
 Wrap units of work in spans so traces correlate with log lines:
 
@@ -110,8 +103,9 @@ Wrap units of work in spans so traces correlate with log lines:
 func (s *OrderService) ProcessOrder(ctx context.Context, orderID string) error {
     log := logger.GetLogger("myapp/orders")
 
-    return log.RunInSpan(ctx, "ProcessOrder", func(spanCtx context.Context, spanLog logger.Logger) error {
-        spanLog.Info("Processing order")
+    return log.RunInSpan(ctx, "ProcessOrder", func(spanCtx context.Context) error {
+        spanCtx, spanLog := logger.From(spanCtx, log)
+        spanLog.Info(spanCtx, "Processing order")
 
         if err := s.validateOrder(spanCtx, orderID); err != nil {
             return fmt.Errorf("validation failed: %w", err)
@@ -119,15 +113,17 @@ func (s *OrderService) ProcessOrder(ctx context.Context, orderID string) error {
         if err := s.chargePayment(spanCtx, orderID); err != nil {
             return fmt.Errorf("payment failed: %w", err)
         }
-        spanLog.Info("Order completed")
+        spanLog.Info(spanCtx, "Order completed")
         return nil
     }, logger.String("order_id", orderID))
 }
 ```
 
-`RunInSpan` creates the span, passes a span-scoped logger into the closure, ends the span on return, and records any returned error.
+`RunInSpan` passes the span context to the callback, records any error the callback returns and ends the span when the callback returns. The callback receives no logger, so use `logger.From` to retrieve one bound to the span.
 
 ## Wire health probes to Kubernetes
+
+Enable the health probe server and bind it to all interfaces so that the kubelet can reach it:
 
 ```go
 ssr := piko.New(
@@ -142,7 +138,7 @@ ssr := piko.New(
 )
 ```
 
-The probe server runs on its own port, so application-level issues do not affect it.
+The probe server runs on its own port, so problems in the application server do not stop it from answering. Point the Deployment's liveness and readiness probes at that port:
 
 ```yaml
 apiVersion: apps/v1
@@ -171,7 +167,7 @@ spec:
             periodSeconds: 5
 ```
 
-The endpoints return JSON:
+Both endpoints return a JSON body that lists the state of the application and each of its dependencies:
 
 ```json
 {
@@ -185,48 +181,11 @@ The endpoints return JSON:
 }
 ```
 
-State values: `HEALTHY`, `DEGRADED`, `UNHEALTHY`. Liveness returns 200 when healthy, 503 when unhealthy. Readiness returns 200 for healthy or degraded, 503 for unhealthy.
+Each probe reports one of three states, `HEALTHY`, `DEGRADED` or `UNHEALTHY`. Liveness returns 200 when healthy and 503 when unhealthy, while readiness returns 200 for healthy or degraded and 503 for unhealthy.
 
 ## Register a custom health probe
 
-Implement `Check` for each external dependency:
-
-```go
-import (
-    "context"
-    "database/sql"
-    "time"
-
-    "piko.sh/piko/internal/healthprobe/healthprobe_dto"
-)
-
-type DatabaseProbe struct {
-    db *sql.DB
-}
-
-func (p *DatabaseProbe) Name() string { return "database" }
-
-func (p *DatabaseProbe) Check(ctx context.Context, checkType healthprobe_dto.CheckType) healthprobe_dto.Status {
-    start := time.Now()
-    if err := p.db.PingContext(ctx); err != nil {
-        return healthprobe_dto.Status{
-            Name:      p.Name(),
-            State:     healthprobe_dto.StateUnhealthy,
-            Message:   "database ping failed: " + err.Error(),
-            Timestamp: time.Now(),
-            Duration:  time.Since(start).String(),
-        }
-    }
-    return healthprobe_dto.Status{
-        Name:      p.Name(),
-        State:     healthprobe_dto.StateHealthy,
-        Timestamp: time.Now(),
-        Duration:  time.Since(start).String(),
-    }
-}
-```
-
-Register it as a `LifecycleHealthProbe` during bootstrap. See the [health checks how-to](../health-checks.md) for the full registration pattern.
+Each external dependency, such as a database or a cache, needs its own probe so that the readiness endpoint reflects its state. [How to add a custom health probe](../health-checks.md) shows how to write one and register it with `piko.WithCustomHealthProbe`.
 
 ## Scrape Prometheus metrics
 
@@ -239,11 +198,11 @@ scrape_configs:
       - targets: ["myapp.default.svc.cluster.local:9090"]
 ```
 
-Piko emits HTTP request counters, latencies, process stats, and any custom metrics registered through the metrics exporter.
+Piko emits HTTP request counters, latencies, process statistics and any custom metrics registered through the metrics exporter.
 
 ## Enable Sentry error reporting
 
-Import the Sentry integration and configure it at startup:
+Import the Sentry integration and enable it at startup, before you add the log outputs:
 
 ```go
 import (
@@ -264,11 +223,38 @@ func main() {
 }
 ```
 
-`log.Error(...)` calls automatically become Sentry events once `sentry.Enable(...)` has run.
+`log.Error(...)` calls automatically become Sentry events once `sentry.Enable(...)` has run. Call `sentry.Enable` before `piko.New` so that Piko's OpenTelemetry setup also installs the Sentry span processor and propagator, which send traces to Sentry.
+
+To configure Sentry declaratively instead (for example to set event and breadcrumb levels), list it in the logger config:
+
+```go
+import (
+    "piko.sh/piko"
+    _ "piko.sh/piko/wdk/logger/logger_integration_sentry"
+)
+
+ssr := piko.New(
+    piko.WithLogger(piko.LoggerConfig{
+        Integrations: []piko.LoggerIntegrationConfig{{
+            Type:    "sentry",
+            Enabled: true,
+            Sentry: &piko.LoggerSentryConfig{
+                DSN:              os.Getenv("SENTRY_DSN"),
+                Environment:      os.Getenv("APP_ENV"),
+                EventLevel:       "error",
+                BreadcrumbLevel:  "info",
+                TracesSampleRate: 0.1,
+                SampleRate:       1.0,
+                EnableTracing:    true,
+            },
+        }},
+    }),
+)
+```
 
 ## Send alerts to a chat channel
 
-Use the notification service for high-priority incidents. Piko's `wdk/notification` facade exposes the `Service`, the `ProviderPort` interface, the fluent `NotificationBuilder`, and provider-name constants (Slack, Discord, PagerDuty, Teams, Google Chat, ntfy.sh, Webhook, Stdout). The provider implementations themselves currently live under `internal/`, so user code cannot import them directly. The integration path is to implement `notification.ProviderPort` yourself (a webhook implementation is the smallest possible adapter) and register it at bootstrap:
+Use the notification service for high-priority incidents. Piko's `wdk/notification` package gives you the notification service, a fluent builder and the provider-name constants (Slack, Discord, PagerDuty, Teams, Google Chat, ntfy.sh, Webhook, Stdout), but you supply the provider itself. Implement `notification.ProviderPort` (a webhook sender is the smallest useful one) and register it at bootstrap:
 
 ```go
 piko.New(
@@ -277,9 +263,7 @@ piko.New(
 )
 ```
 
-The provider you pass must satisfy `notification.ProviderPort`. See the [notification API reference](../../reference/notification-api.md) for the full interface contract and the constants for each provider name.
-
-Dispatch notifications from code:
+The [notification API reference](../../reference/notification-api.md) describes the full `ProviderPort` contract. Once the provider is registered, send notifications from your code with the builder:
 
 ```go
 builder, err := notification.NewNotificationBuilderFromDefault()
@@ -293,40 +277,23 @@ return builder.
     Do(ctx)
 ```
 
-See the [notification reference](../../reference/notification-api.md) for the provider-name constants and the builder surface.
-
-## Forward log errors to notifications
-
-Wire the logger and notifier together so `ERROR` entries become alerts automatically:
-
-```go
-import (
-    "piko.sh/piko/internal/logger/logger_adapters/integrations"
-    "piko.sh/piko/wdk/notification"
-)
-
-notifyService, err := notification.GetDefaultService()
-if err != nil {
-    return err
-}
-adapter := integrations.NewNotificationServiceAdapter(notifyService)
-// Register `adapter` with the logger during startup.
-```
+To alert on log errors, call the notification builder from your own error-handling path. The [notification reference](../../reference/notification-api.md) lists every builder method.
 
 ## Uptime monitoring
 
-Point an external uptime service at one or both of:
+An external uptime service catches failures that the process cannot report itself, so point one at either or both of these URLs:
 
-- `https://<public-domain>/` (end-to-end path through the application).
-- `http://<host>:9090/ready` (readiness probe, cheaper, does not exercise the page stack).
+- `https://<public-domain>/`, which follows the full path through the application.
+- `http://<host>:9090/ready`, the readiness probe, which is cheaper because it does not render a page.
 
-Typical alert conditions include response time above 5 seconds, non-200 status, or downtime longer than one minute.
+Typical alert conditions are a response time above 5 seconds, a status other than 200, or downtime longer than one minute.
 
 ## See also
 
-- [How to health checks](../health-checks.md) for custom probes.
+- [How to add a custom health probe](../health-checks.md) for writing and registering probes.
+- [How to log from actions and pages](../observability/logging.md) for logging from your own code.
 - [Logger API reference](../../reference/logger-api.md).
 - [Health API reference](../../reference/health-api.md).
 - [Notification API reference](../../reference/notification-api.md).
-- [How to profiling](../profiling.md) for CPU and allocation analysis.
-- [How to troubleshooting deployment](troubleshooting.md).
+- [How to profile a Piko application](../profiling.md) for CPU and allocation analysis.
+- [How to troubleshoot a deployment](troubleshooting.md).

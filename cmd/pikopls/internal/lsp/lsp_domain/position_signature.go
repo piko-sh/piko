@@ -56,12 +56,12 @@ func (f *callExprFinder) visit(expression ast_domain.Expression) {
 
 	callRange := protocol.Range{
 		Start: protocol.Position{
-			Line:      safeconv.IntToUint32(leftParenLocation.Line - 1),
-			Character: safeconv.IntToUint32(leftParenLocation.Column - 1),
+			Line:      safeconv.Int32ToUint32(leftParenLocation.Line - 1),
+			Character: safeconv.Int32ToUint32(leftParenLocation.Column - 1),
 		},
 		End: protocol.Position{
-			Line:      safeconv.IntToUint32(rightParenLocation.Line - 1),
-			Character: safeconv.IntToUint32(rightParenLocation.Column),
+			Line:      safeconv.Int32ToUint32(rightParenLocation.Line - 1),
+			Character: safeconv.Int32ToUint32(rightParenLocation.Column),
 		},
 	}
 
@@ -216,8 +216,8 @@ func countActiveParameter(callExpr *ast_domain.CallExpression, position protocol
 
 	leftParenLocation := callExpr.LparenLocation
 	lparenPos := protocol.Position{
-		Line:      safeconv.IntToUint32(leftParenLocation.Line - 1),
-		Character: safeconv.IntToUint32(leftParenLocation.Column - 1),
+		Line:      safeconv.Int32ToUint32(leftParenLocation.Line - 1),
+		Character: safeconv.Int32ToUint32(leftParenLocation.Column - 1),
 	}
 
 	if position.Line < lparenPos.Line || (position.Line == lparenPos.Line && position.Character <= lparenPos.Character) {

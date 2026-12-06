@@ -12,18 +12,19 @@ package main
 import (
 	"piko.sh/piko"
 	_ "testcase_lsp_stress/partials/nav.pk"
+	"testcase_lsp_stress/sitetypes"
 )
 
 type ContactResponse struct {
-	Config SiteConfig
+	Config sitetypes.SiteConfig
 	Email  string
 }
 
 func Render(_ *piko.RequestData, _ piko.NoProps) (ContactResponse, piko.Metadata, error) {
 	return ContactResponse{
-		Config: SiteConfig{
+		Config: sitetypes.SiteConfig{
 			Title: "Contact",
-			Nav:   []NavItem{{Label: "Contact", URL: "/contact", Active: true}},
+			Nav:   []sitetypes.NavItem{{Label: "Contact", URL: "/contact", Active: true}},
 		},
 		Email: "hello@example.com",
 	}, piko.Metadata{}, nil

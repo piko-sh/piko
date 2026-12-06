@@ -11,6 +11,8 @@
           "defined_in_file_path": "26_any_and_empty_interface/src/main.go",
           "type_string": "main.Container",
           "underlying_type_string": "struct{GenericValue any; OldValue interface{}}",
+          "canonical_type_string": "testcase_26_any_and_empty_interface.Container",
+          "canonical_underlying_type_string": "struct{GenericValue any; OldValue interface{}}",
           "fields": [
             {
               "definition_file_path": "26_any_and_empty_interface/src/main.go",
@@ -20,6 +22,7 @@
               "declaring_type_name": "Container",
               "name": "GenericValue",
               "type_string": "main.Data",
+              "canonical_type_string": "testcase_26_any_and_empty_interface.Data",
               "raw_tag": "",
               "definition_line": 24,
               "definition_column": 2,
@@ -37,6 +40,7 @@
               "declaring_type_name": "Container",
               "name": "OldValue",
               "type_string": "interface{}",
+              "canonical_type_string": "interface{}",
               "raw_tag": "",
               "definition_line": 25,
               "definition_column": 2,
@@ -59,6 +63,8 @@
           "defined_in_file_path": "26_any_and_empty_interface/src/main.go",
           "type_string": "any",
           "underlying_type_string": "interface{}",
+          "canonical_type_string": "any",
+          "canonical_underlying_type_string": "interface{}",
           "fields": [],
           "methods": [],
           "type_params": null,

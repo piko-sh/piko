@@ -35,7 +35,7 @@ func BenchmarkRealIPMiddleware_DirectConnection(b *testing.B) {
 
 	}))
 
-	request := httptest.NewRequest("GET", "/", nil)
+	request := httptest.NewRequestWithContext(b.Context(), "GET", "/", nil)
 	request = request.WithContext(daemon_dto.WithPikoRequestCtx(request.Context(), &daemon_dto.PikoRequestCtx{}))
 	request.RemoteAddr = "192.168.1.100:54321"
 	recorder := httptest.NewRecorder()
@@ -58,7 +58,7 @@ func BenchmarkRealIPMiddleware_TrustedProxy_XFF(b *testing.B) {
 
 	}))
 
-	request := httptest.NewRequest("GET", "/", nil)
+	request := httptest.NewRequestWithContext(b.Context(), "GET", "/", nil)
 	request = request.WithContext(daemon_dto.WithPikoRequestCtx(request.Context(), &daemon_dto.PikoRequestCtx{}))
 	request.RemoteAddr = "10.0.0.1:54321"
 	request.Header.Set("X-Forwarded-For", "203.0.113.50, 10.0.0.1")
@@ -82,7 +82,7 @@ func BenchmarkRealIPMiddleware_TrustedProxy_XRealIP(b *testing.B) {
 
 	}))
 
-	request := httptest.NewRequest("GET", "/", nil)
+	request := httptest.NewRequestWithContext(b.Context(), "GET", "/", nil)
 	request = request.WithContext(daemon_dto.WithPikoRequestCtx(request.Context(), &daemon_dto.PikoRequestCtx{}))
 	request.RemoteAddr = "10.0.0.1:54321"
 	request.Header.Set("X-Real-IP", "203.0.113.50")
@@ -106,7 +106,7 @@ func BenchmarkRealIPMiddleware_IncomingRequestID_Trusted(b *testing.B) {
 
 	}))
 
-	request := httptest.NewRequest("GET", "/", nil)
+	request := httptest.NewRequestWithContext(b.Context(), "GET", "/", nil)
 	request = request.WithContext(daemon_dto.WithPikoRequestCtx(request.Context(), &daemon_dto.PikoRequestCtx{}))
 	request.RemoteAddr = "192.168.1.100:54321"
 	request.Header.Set("X-Request-Id", "existing-request-id-12345")
@@ -130,7 +130,7 @@ func BenchmarkRealIPMiddleware_IncomingRequestID_Untrusted(b *testing.B) {
 
 	}))
 
-	request := httptest.NewRequest("GET", "/", nil)
+	request := httptest.NewRequestWithContext(b.Context(), "GET", "/", nil)
 	request = request.WithContext(daemon_dto.WithPikoRequestCtx(request.Context(), &daemon_dto.PikoRequestCtx{}))
 	request.RemoteAddr = "192.168.1.100:54321"
 	request.Header.Set("X-Request-Id", "injected-request-id")

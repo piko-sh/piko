@@ -52,7 +52,7 @@ func (d *Discoverer) DiscoverForEditor(ctx context.Context) ([]annotator_dto.Ent
 	policy := devServerPolicy()
 	policy.onMisnamed = func(ctx context.Context, relPath string, err error) error {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Skipping a source file whose name is not a valid entry point",
+		l.Warn(ctx, "Skipping a source file whose name is not a valid entry point",
 			logger_domain.String("path", relPath), logger_domain.Error(err))
 		return nil
 	}
@@ -84,19 +84,19 @@ func devServerPolicy() walkPolicy {
 	return walkPolicy{
 		onMissingPages: func(ctx context.Context, absDir string) error {
 			_, l := logger_domain.From(ctx, log)
-			l.Warn("Pages source directory does not exist; starting without pages",
+			l.Warn(ctx, "Pages source directory does not exist; starting without pages",
 				logger_domain.String("dir", absDir))
 			return nil
 		},
 		onWalkError: func(ctx context.Context, relPath string, err error) error {
 			_, l := logger_domain.From(ctx, log)
-			l.Warn("Error during initial directory walk",
+			l.Warn(ctx, "Error during initial directory walk",
 				logger_domain.Error(err), logger_domain.String("path", relPath))
 			return nil
 		},
 		onStatError: func(ctx context.Context, relDir string, err error) error {
 			_, l := logger_domain.From(ctx, log)
-			l.Warn("Could not check a source directory; skipping it",
+			l.Warn(ctx, "Could not check a source directory; skipping it",
 				logger_domain.String("dir", relDir), logger_domain.Error(err))
 			return nil
 		},

@@ -257,11 +257,20 @@ func TestResolveTypeExpr(t *testing.T) {
 		assert.Equal(t, "", result.PackagePath)
 	})
 
+	t.Run("every predeclared type resolves as one", func(t *testing.T) {
+		t.Parallel()
+		for _, name := range []string{"comparable", "error", "any", "uintptr", "complex128", "nil"} {
+			result, err := resolver.ResolveTypeExpr(&ast.Ident{Name: name})
+			require.NoError(t, err, name)
+			assert.Equal(t, "", result.PackagePath, name)
+			assert.False(t, result.IsInternalType, name)
+		}
+	})
+
 	t.Run("known internal type", func(t *testing.T) {
 		t.Parallel()
 
-		reg := newTypeRegistry(minimalStdlib())
-		reg.RegisterPackage(&inspector_dto.Package{
+		reg := registryWithPackage(&inspector_dto.Package{
 			Name: "pkg",
 			Path: "test/pkg",
 			NamedTypes: map[string]*inspector_dto.Type{
@@ -426,7 +435,7 @@ func TestResolveTypeExpr(t *testing.T) {
 
 func TestNewSimpleResolvedType(t *testing.T) {
 	t.Parallel()
-	result := newSimpleresolvedType("interface{}")
+	result := newSimpleresolvedType("interface{}", "interface{}")
 	assert.Equal(t, "interface{}", result.TypeString)
 	assert.Equal(t, "interface{}", result.UnderlyingTypeString)
 	assert.Equal(t, "", result.PackagePath)

@@ -88,7 +88,7 @@ func releaseWatch(ctx context.Context, c valkey.DedicatedClient) {
 	defer cancel()
 	if err := c.Do(unwatchCtx, c.B().Unwatch().Build()).Error(); err != nil {
 		_, l := logger.From(ctx, log)
-		l.Warn("Closing a dedicated Valkey connection whose WATCH could not be cleared", logger.Error(err))
+		l.Warn(ctx, "Closing a dedicated Valkey connection whose WATCH could not be cleared", logger.Error(err))
 		c.Close()
 	}
 }

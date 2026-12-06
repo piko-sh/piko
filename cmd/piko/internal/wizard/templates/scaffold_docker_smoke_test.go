@@ -21,6 +21,7 @@
 package templates
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"os"
@@ -49,7 +50,7 @@ func TestScaffold_DockerImageBootsAsNonroot(t *testing.T) {
 	projectDir, env := scaffoldSmokeProject(t)
 	run := func(extraEnv []string, name string, args ...string) string {
 		t.Helper()
-		cmd := exec.Command(name, args...)
+		cmd := exec.CommandContext(t.Context(), name, args...)
 		cmd.Dir = projectDir
 		cmd.Env = append(env, extraEnv...)
 		out, err := cmd.CombinedOutput()
@@ -70,17 +71,17 @@ func TestScaffold_DockerImageBootsAsNonroot(t *testing.T) {
 	imageTag := fmt.Sprintf("piko-smoke-%d", os.Getpid())
 	runDocker := func(args ...string) string {
 		t.Helper()
-		cmd := exec.Command(dockerBin, args...)
+		cmd := exec.CommandContext(t.Context(), dockerBin, args...)
 		cmd.Dir = dockerContext
 		out, err := cmd.CombinedOutput()
 		require.NoErrorf(t, err, "docker %s failed: %v\n%s", strings.Join(args, " "), err, out)
 		return string(out)
 	}
 	runDocker("build", "-t", imageTag, ".")
-	t.Cleanup(func() { _ = exec.Command(dockerBin, "rmi", "-f", imageTag).Run() })
+	t.Cleanup(func() { _ = exec.CommandContext(context.Background(), dockerBin, "rmi", "-f", imageTag).Run() })
 
 	containerID := strings.TrimSpace(runDocker("run", "-d", "--read-only", "-p", "127.0.0.1:0:8080", imageTag))
-	t.Cleanup(func() { _ = exec.Command(dockerBin, "rm", "-f", containerID).Run() })
+	t.Cleanup(func() { _ = exec.CommandContext(context.Background(), dockerBin, "rm", "-f", containerID).Run() })
 
 	portOutput := strings.TrimSpace(runDocker("port", containerID, "8080/tcp"))
 	portLine, _, _ := strings.Cut(portOutput, "\n")
@@ -88,13 +89,15 @@ func TestScaffold_DockerImageBootsAsNonroot(t *testing.T) {
 
 	deadline := time.Now().Add(60 * time.Second)
 	for {
-		response, httpErr := http.Get("http://" + address + "/")
+		request, requestErr := http.NewRequestWithContext(t.Context(), http.MethodGet, "http://"+address+"/", nil)
+		require.NoError(t, requestErr)
+		response, httpErr := http.DefaultClient.Do(request)
 		if httpErr == nil {
 			_ = response.Body.Close()
 			return
 		}
 		if time.Now().After(deadline) {
-			logs, _ := exec.Command(dockerBin, "logs", containerID).CombinedOutput()
+			logs, _ := exec.CommandContext(t.Context(), dockerBin, "logs", containerID).CombinedOutput()
 			require.Failf(t, "container never answered HTTP", "the container never answered HTTP on %s: %v\ncontainer logs:\n%s", address, httpErr, logs)
 		}
 		time.Sleep(time.Second)
@@ -130,7 +133,7 @@ func scaffoldSmokeProject(t *testing.T) (string, []string) {
 	}
 
 	appendLocalFrameworkReplaces(t, projectDir, frameworkRoot)
-	tidy := exec.Command("go", "mod", "tidy", "-e")
+	tidy := exec.CommandContext(t.Context(), "go", "mod", "tidy", "-e")
 	tidy.Dir = projectDir
 	tidy.Env = append(os.Environ(), "GOWORK=off")
 	out, err := tidy.CombinedOutput()

@@ -19,6 +19,7 @@
 package render_domain
 
 import (
+	"context"
 	"fmt"
 	"slices"
 	"strings"
@@ -33,12 +34,12 @@ import (
 )
 
 const (
-	// tagPikoCaptcha is the tag name for the piko:captcha server-side element.
-	tagPikoCaptcha = "piko:captcha"
-
 	// defaultCaptchaFieldName is the default hidden input name for the captcha token when no
 	// name attribute is specified.
 	defaultCaptchaFieldName = "_captcha_token"
+
+	// hiddenInputOpening opens a hidden input element up to the start of its name value.
+	hiddenInputOpening = `<input type="hidden" name="`
 
 	// defaultCaptchaTheme is the default widget theme.
 	defaultCaptchaTheme = "light"
@@ -98,8 +99,9 @@ func renderPikoCaptcha(
 	qw *qt.Writer,
 	rctx *renderContext,
 ) error {
+	ctx, l := logger_domain.From(rctx.originalCtx, captchaRenderLog)
 	if ro.captchaService == nil || !ro.captchaService.IsEnabled() {
-		captchaRenderLog.Warn("piko:captcha element rendered but captcha service not configured")
+		l.Warn(ctx, "piko:captcha element rendered but captcha service not configured")
 		qw.N().S("<!-- piko:captcha: captcha service not configured -->")
 		return nil
 	}
@@ -111,27 +113,27 @@ func renderPikoCaptcha(
 		err      error
 	)
 	if attrs.providerName != "" {
-		provider, err = ro.captchaService.GetProviderByName(rctx.originalCtx, attrs.providerName)
+		provider, err = ro.captchaService.GetProviderByName(ctx, attrs.providerName)
 	} else {
-		provider, err = ro.captchaService.GetDefaultProvider(rctx.originalCtx)
+		provider, err = ro.captchaService.GetDefaultProvider(ctx)
 	}
 
 	if err != nil {
-		captchaRenderLog.Warn("piko:captcha provider lookup failed", logger_domain.Error(err))
+		l.Warn(ctx, "piko:captcha provider lookup failed", logger_domain.Error(err))
 		qw.N().S("<!-- piko:captcha: provider unavailable -->")
 		return nil
 	}
 
 	requirements := provider.RenderRequirements()
 	if requirements == nil {
-		captchaRenderLog.Warn("piko:captcha provider returned nil RenderRequirements",
+		l.Warn(ctx, "piko:captcha provider returned nil RenderRequirements",
 			logger_domain.String("provider", attrs.providerName))
 		qw.N().S("<!-- piko:captcha: provider returned nil render requirements -->")
 		return nil
 	}
 
 	if requirements.ServerSideToken {
-		return renderServerSideCaptcha(provider, qw, attrs.fieldName, attrs.action)
+		return renderServerSideCaptcha(ctx, provider, qw, attrs.fieldName, attrs.action)
 	}
 
 	attrs.elementID = generateCaptchaElementID()
@@ -153,6 +155,7 @@ func renderPikoCaptcha(
 //
 // Returns error which is non-nil if challenge generation fails.
 func renderServerSideCaptcha(
+	ctx context.Context,
 	provider captcha_domain.CaptchaProvider,
 	qw *qt.Writer,
 	fieldName, action string,
@@ -163,7 +166,8 @@ func renderServerSideCaptcha(
 
 	generator, ok := provider.(challengeGenerator)
 	if !ok {
-		captchaRenderLog.Error("piko:captcha provider claims ServerSideToken but does not implement GenerateChallenge")
+		_, l := logger_domain.From(ctx, captchaRenderLog)
+		l.Error(ctx, "piko:captcha provider claims ServerSideToken but does not implement GenerateChallenge")
 		qw.N().S("<!-- piko:captcha: provider does not support server-side token generation -->")
 		return nil
 	}
@@ -173,13 +177,32 @@ func renderServerSideCaptcha(
 		return fmt.Errorf("generating captcha challenge: %w", err)
 	}
 
-	qw.N().S(`<input type="hidden" name="`)
+	qw.N().S(hiddenInputOpening)
 	qw.E().S(fieldName)
 	qw.N().S(`" value="`)
 	qw.E().S(token)
 	qw.N().S(`" />`)
+	writeCaptchaFieldMarker(qw, fieldName)
 
 	return nil
+}
+
+// writeCaptchaFieldMarker outputs a hidden input that tells the action handler which form
+// field carries the captcha token, when a name attribute changed it from the default.
+// Nothing is written for the default field name.
+//
+// Takes qw (*qt.Writer) which is the output writer for the rendered HTML.
+//
+// Takes fieldName (string) which is the hidden input name that carries the token.
+func writeCaptchaFieldMarker(qw *qt.Writer, fieldName string) {
+	if fieldName == defaultCaptchaFieldName {
+		return
+	}
+	qw.N().S(hiddenInputOpening)
+	qw.N().S(captcha_dto.FieldMarkerName)
+	qw.N().S(`" value="`)
+	qw.E().S(fieldName)
+	qw.N().S(`" pk-no-track />`)
 }
 
 // captchaWidgetParams holds the resolved attribute values for a single piko:captcha
@@ -239,7 +262,7 @@ func renderClientSideCaptcha(
 	action := params.action
 
 	if requirements.Invisible {
-		qw.N().S(`<input type="hidden" name="`)
+		qw.N().S(hiddenInputOpening)
 		qw.E().S(fieldName)
 		qw.N().S(`" value="" pk-no-track data-captcha-provider="`)
 		qw.E().S(providerType)
@@ -269,10 +292,11 @@ func renderClientSideCaptcha(
 		qw.E().S(fieldName)
 		qw.N().S(`"></div>`)
 
-		qw.N().S(`<input type="hidden" name="`)
+		qw.N().S(hiddenInputOpening)
 		qw.E().S(fieldName)
 		qw.N().S(`" value="" pk-no-track />`)
 	}
+	writeCaptchaFieldMarker(qw, fieldName)
 
 	if rctx.collectedCaptchaScripts == nil {
 		rctx.collectedCaptchaScripts = make(map[string]*captchaScriptInfo)
@@ -366,7 +390,8 @@ func resolveCaptchaInitScriptPath(rctx *renderContext, providerName string, info
 			return probeInfo.InitScriptServePath
 		}
 	}
-	captchaRenderLog.Warn("Captcha init script serve path not resolved by probe, using fallback",
+	ctx, l := logger_domain.From(rctx.originalCtx, captchaRenderLog)
+	l.Warn(ctx, "Captcha init script serve path not resolved by probe, using fallback",
 		logger_domain.String("provider", providerName),
 		logger_domain.String("artefactID", info.InitScriptArtefactID))
 	return "/_piko/" + info.InitScriptArtefactID

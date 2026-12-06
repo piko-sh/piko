@@ -75,7 +75,7 @@ func (nb *NavigationBuilder) BuildNavigationGroups(
 	config collection_dto.NavigationConfig,
 ) *collection_dto.NavigationGroups {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("Building navigation groups",
+	l.Internal(ctx, "Building navigation groups",
 		logger_domain.Int("item_count", len(items)),
 		logger_domain.String("locale_filter", config.Locale))
 
@@ -92,14 +92,14 @@ func (nb *NavigationBuilder) BuildNavigationGroups(
 		if tree != nil {
 			groups.Groups[groupName] = tree
 
-			l.Trace("Built navigation tree for group",
+			l.Trace(ctx, "Built navigation tree for group",
 				logger_domain.String(logKeyGroup, groupName),
 				logger_domain.Int("locale_count", len(trees)),
 				logger_domain.String("selected_locale", tree.Locale))
 		}
 	}
 
-	l.Internal("Navigation groups built",
+	l.Internal(ctx, "Navigation groups built",
 		logger_domain.Int("group_count", len(groups.Groups)))
 
 	return groups
@@ -133,7 +133,7 @@ func (*NavigationBuilder) selectTreeForLocale(
 		if tree, ok := trees[requestedLocale]; ok {
 			return tree
 		}
-		l.Trace("Requested locale not found in navigation trees, using fallback",
+		l.Trace(ctx, "Requested locale not found in navigation trees, using fallback",
 			logger_domain.String(logKeyGroup, groupName),
 			logger_domain.String("requested_locale", requestedLocale))
 	}
@@ -237,7 +237,7 @@ func (nb *NavigationBuilder) processItemsIntoSections(
 		nb.processItem(ctx, &items[i], groupName, config, sections, &stats)
 	}
 
-	l.Trace("Items processing complete",
+	l.Trace(ctx, "Items processing complete",
 		logger_domain.String(logKeyGroup, groupName),
 		logger_domain.Int("total_items", len(items)),
 		logger_domain.Int("processed", stats.processed),
@@ -284,7 +284,7 @@ func (nb *NavigationBuilder) processItem(
 	}
 
 	if groupMeta.Hidden && !config.IncludeHidden {
-		l.Trace("Skipping hidden item",
+		l.Trace(ctx, "Skipping hidden item",
 			logger_domain.String(logKeySlug, item.Slug),
 			logger_domain.String(logKeyGroup, groupName))
 		stats.skippedHidden++
@@ -370,7 +370,7 @@ func (*NavigationBuilder) getGroupMetadata(
 	_, l := logger_domain.From(ctx, log)
 	navData, ok := item.Metadata[collection_dto.MetaKeyNavigation]
 	if !ok {
-		l.Trace("No Navigation field in metadata",
+		l.Trace(ctx, "No Navigation field in metadata",
 			logger_domain.String(logKeySlug, item.Slug),
 			logger_domain.String(logKeyGroup, groupName))
 		return nil
@@ -382,7 +382,7 @@ func (*NavigationBuilder) getGroupMetadata(
 
 	navMap, ok := navData.(map[string]any)
 	if !ok {
-		l.Warn("Navigation data is neither struct nor map",
+		l.Warn(ctx, "Navigation data is neither struct nor map",
 			logger_domain.String(logKeySlug, item.Slug),
 			logger_domain.String("type", fmt.Sprintf("%T", navData)))
 		return nil
@@ -390,7 +390,7 @@ func (*NavigationBuilder) getGroupMetadata(
 
 	groupsMap, ok := navMap["Groups"].(map[string]any)
 	if !ok {
-		l.Warn("No 'Groups' key or wrong type",
+		l.Warn(ctx, "No 'Groups' key or wrong type",
 			logger_domain.String(logKeySlug, item.Slug),
 			logger_domain.Strings("available_keys", getMapKeys(navMap)))
 		return nil
@@ -398,7 +398,7 @@ func (*NavigationBuilder) getGroupMetadata(
 
 	groupData, ok := groupsMap[groupName].(map[string]any)
 	if !ok {
-		l.Trace("Group name not found in Groups map",
+		l.Trace(ctx, "Group name not found in Groups map",
 			logger_domain.String(logKeySlug, item.Slug),
 			logger_domain.String(logKeyGroup, groupName),
 			logger_domain.Strings("available_groups", getMapKeys(groupsMap)))
@@ -436,7 +436,7 @@ func (nb *NavigationBuilder) ensureSection(
 ) *collection_dto.NavigationNode {
 	_, l := logger_domain.From(ctx, log)
 	if node, exists := sections[sectionID]; exists {
-		l.Trace("Section already exists",
+		l.Trace(ctx, "Section already exists",
 			logger_domain.String(logKeySection, sectionID),
 			logger_domain.Int("child_count", len(node.Children)))
 		return node
@@ -458,7 +458,7 @@ func (nb *NavigationBuilder) ensureSection(
 	}
 
 	sections[sectionID] = node
-	l.Trace("Created new section",
+	l.Trace(ctx, "Created new section",
 		logger_domain.String(logKeySection, sectionID),
 		logger_domain.String("title", node.Title))
 	return node
@@ -483,7 +483,7 @@ func (nb *NavigationBuilder) ensureSubsection(
 	_, l := logger_domain.From(ctx, log)
 	for _, child := range sectionNode.Children {
 		if child.ID == subsectionID && child.ContentItem == nil {
-			l.Trace("Subsection already exists",
+			l.Trace(ctx, "Subsection already exists",
 				logger_domain.String(logKeySection, sectionNode.Section),
 				logger_domain.String("subsection", subsectionID),
 				logger_domain.Int("child_count", len(child.Children)))
@@ -507,7 +507,7 @@ func (nb *NavigationBuilder) ensureSubsection(
 	}
 
 	sectionNode.Children = append(sectionNode.Children, node)
-	l.Trace("Created new subsection",
+	l.Trace(ctx, "Created new subsection",
 		logger_domain.String(logKeySection, sectionNode.Section),
 		logger_domain.String("subsection", subsectionID),
 		logger_domain.String("title", node.Title))
@@ -660,7 +660,7 @@ func logTreeStructure(ctx context.Context, tree *collection_dto.NavigationTree, 
 		if i >= maxSectionsToLog {
 			break
 		}
-		l.Trace("Section structure",
+		l.Trace(ctx, "Section structure",
 			logger_domain.String(logKeySection, section.ID),
 			logger_domain.String("title", section.Title),
 			logger_domain.Int("direct_children", len(section.Children)))
@@ -669,7 +669,7 @@ func logTreeStructure(ctx context.Context, tree *collection_dto.NavigationTree, 
 			if j >= maxChildrenToLog {
 				break
 			}
-			l.Trace("  Child node",
+			l.Trace(ctx, "  Child node",
 				logger_domain.String("child_id", child.ID),
 				logger_domain.String("child_title", child.Title),
 				logger_domain.String("child_url", child.URL),
@@ -677,7 +677,7 @@ func logTreeStructure(ctx context.Context, tree *collection_dto.NavigationTree, 
 		}
 	}
 
-	l.Trace("Built tree for locale",
+	l.Trace(ctx, "Built tree for locale",
 		logger_domain.String("locale", locale),
 		logger_domain.String(logKeyGroup, groupName),
 		logger_domain.Int("section_count", len(tree.Sections)))

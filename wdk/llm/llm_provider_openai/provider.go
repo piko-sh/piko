@@ -126,7 +126,7 @@ func (p *openaiProvider) Complete(ctx context.Context, request *llm_dto.Completi
 
 	params := p.buildChatParams(request, model)
 
-	l.Debug("Sending OpenAI completion request",
+	l.Debug(ctx, "Sending OpenAI completion request",
 		logger.String("model", model),
 		logger.Int("message_count", len(request.Messages)),
 	)
@@ -310,7 +310,7 @@ func (p *openaiProvider) Embed(ctx context.Context, request *llm_dto.EmbeddingRe
 		params.Dimensions = openai.Int(int64(*request.Dimensions))
 	}
 
-	l.Debug("Sending OpenAI embedding request",
+	l.Debug(ctx, "Sending OpenAI embedding request",
 		logger.String("model", model),
 		logger.Int("input_count", len(request.Input)),
 	)

@@ -84,9 +84,9 @@ var (
 // Returns error when the service could not be created.
 func (c *Container) GetCapabilityService() (capabilities.Service, error) {
 	c.capabilityOnce.Do(func() {
-		_, l := logger_domain.From(c.GetAppContext(), log)
+		ctx, l := logger_domain.From(c.GetAppContext(), log)
 		if c.capabilityServiceOverride != nil {
-			l.Internal("Using provided CapabilityService override.")
+			l.Internal(ctx, "Using provided CapabilityService override.")
 			c.capabilityService = c.capabilityServiceOverride
 			return
 		}
@@ -98,8 +98,8 @@ func (c *Container) GetCapabilityService() (capabilities.Service, error) {
 // createDefaultCapabilityService sets up the default capability service with image
 // transformation, video transcoding, and optional component compilation support.
 func (c *Container) createDefaultCapabilityService() {
-	_, l := logger_domain.From(c.GetAppContext(), log)
-	l.Internal("Creating default CapabilityService...")
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
+	l.Internal(ctx, "Creating default CapabilityService...")
 	serverConfig := c.serverConfig
 
 	imageService, err := c.GetImageService()
@@ -121,7 +121,7 @@ func (c *Container) createDefaultCapabilityService() {
 	}
 
 	if !localDirExists && !c.hasExternalModuleComponents() {
-		l.Internal("No components directory or external module components, skipping compiler setup",
+		l.Internal(ctx, "No components directory or external module components, skipping compiler setup",
 			logger_domain.String("path", componentsDir))
 		c.capabilityService, c.capabilityErr = capabilities.NewServiceWithBuiltins(
 			capabilities.WithImageProvider(imageService),
@@ -243,9 +243,9 @@ func (c *Container) hasExternalModuleComponents() bool {
 // Returns error when the service could not be created.
 func (c *Container) GetOrchestratorService() (orchestrator_domain.OrchestratorService, error) {
 	c.orchestratorOnce.Do(func() {
-		_, l := logger_domain.From(c.GetAppContext(), log)
+		ctx, l := logger_domain.From(c.GetAppContext(), log)
 		if c.orchestratorServiceOverride != nil {
-			l.Internal("Using provided OrchestratorService override.")
+			l.Internal(ctx, "Using provided OrchestratorService override.")
 			c.orchestratorService = c.orchestratorServiceOverride
 			return
 		}
@@ -331,18 +331,20 @@ func (r startupReconciler) bridge() *orchestrator_adapters.ArtefactWorkflowBridg
 // createDefaultOrchestratorService sets up the default orchestrator service and its
 // supporting parts.
 func (c *Container) createDefaultOrchestratorService() {
-	_, l := logger_domain.From(c.GetAppContext(), log)
-	l.Internal("Creating default OrchestratorService...")
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
+	l.Internal(ctx, "Creating default OrchestratorService...")
 
 	orcService, registryService, err := c.createOrchestratorServiceCore()
 	if err != nil {
 		c.orchestratorErr = err
+		l.Error(ctx, "Orchestrator service failed to start, so background tasks will not run", logger_domain.Error(err))
 		return
 	}
 
 	bridge, err := c.setupOrchestratorBridge(orcService, registryService)
 	if err != nil {
 		c.orchestratorErr = err
+		l.Error(ctx, "Orchestrator bridge failed to start, so background tasks will not run", logger_domain.Error(err))
 		return
 	}
 
@@ -447,18 +449,18 @@ func resolveOrchestratorTopology(
 			"with AddDatabase(%q) to share tasks between replicas, or use an in-process events provider",
 			errOrchestratorTopology, DatabaseNameOrchestrator)
 	case distributedBus:
-		l.Internal("Orchestrator is clustered",
+		l.Internal(ctx, "Orchestrator is clustered",
 			logger_domain.String("store", storeKind),
 			logger_domain.String("tasks", orchestrator_domain.TransportBus.String()),
 			logger_domain.String("events", busKind))
 		return orchestrator_domain.TransportBus, nil
 	case !localStore:
-		l.Warn("Orchestrator shares a task database but its event bus is in-process; replicas share work only "+
+		l.Warn(ctx, "Orchestrator shares a task database but its event bus is in-process; replicas share work only "+
 			"through the store's periodic sweep. Configure a distributed events provider for prompt sharing.",
 			logger_domain.String("store", storeKind),
 			logger_domain.String("events", busKind))
 	}
-	l.Internal("Orchestrator is standalone",
+	l.Internal(ctx, "Orchestrator is standalone",
 		logger_domain.String("store", storeKind),
 		logger_domain.String("tasks", orchestrator_domain.TransportLocal.String()),
 		logger_domain.String("events", busKind))
@@ -561,7 +563,7 @@ func (c *Container) ScheduleGCTasks() {
 	}
 	if recurring, ok := orcService.GetTaskDispatcher().(orchestrator_domain.RecurringRegistry); ok {
 		if err := recurring.RegisterRecurring(ctx, hints); err != nil && !errors.Is(err, orchestrator_domain.ErrDispatcherStopped) {
-			l.Warn("Failed to schedule the GC hints task", logger_domain.Error(err))
+			l.Warn(ctx, "Failed to schedule the GC hints task", logger_domain.Error(err))
 		}
 		return
 	}
@@ -574,9 +576,9 @@ func (c *Container) ScheduleGCTasks() {
 	switch {
 	case err == nil, errors.Is(err, orchestrator_domain.ErrDuplicateTask):
 	case errors.Is(err, orchestrator_domain.ErrOrchestratorShuttingDown):
-		l.Trace("Skipped GC task scheduling because the orchestrator is shutting down")
+		l.Trace(ctx, "Skipped GC task scheduling because the orchestrator is shutting down")
 	default:
-		l.Warn("Failed to schedule the GC hints task", logger_domain.Error(err))
+		l.Warn(ctx, "Failed to schedule the GC hints task", logger_domain.Error(err))
 	}
 }
 
@@ -681,8 +683,8 @@ func (c *Container) createProviderOrchestratorDAL() (orchestrator_domain.TaskSto
 // Returns orchestrator_domain.TaskStore which is the fresh in-memory task store.
 // Returns error when the DAL cannot be created or does not implement TaskStore.
 func (c *Container) createEmbeddedOrchestratorDAL() (orchestrator_domain.TaskStore, error) {
-	_, l := logger_domain.From(c.GetAppContext(), log)
-	l.Internal("Creating a fresh in-memory orchestrator DAL for embedded mode (task state is never embedded)")
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
+	l.Internal(ctx, "Creating a fresh in-memory orchestrator DAL for embedded mode (task state is never embedded)")
 
 	dalAny, otterErr := orchestrator_otter.NewOtterDAL(orchestrator_otter.Config{})
 	if otterErr != nil {

@@ -20,15 +20,10 @@ package inspector_domain
 
 import (
 	"context"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"hash"
 	"io/fs"
-
-	"github.com/cespare/xxhash/v2"
-	"piko.sh/piko/internal/inspector/inspector_dto"
-	"piko.sh/safedisk"
 )
 
 const (
@@ -43,14 +38,75 @@ var (
 	ErrReplaceTargetTooLarge = errors.New("local replace targets exceed the fingerprint entry limit")
 )
 
-// FingerprintOption configures TypeUniverseFingerprint.
+// FingerprintOption configures a UniverseFingerprinter.
 type FingerprintOption func(*fingerprintOptions)
 
 // fingerprintOptions holds the fingerprint's limits.
 type fingerprintOptions struct {
+	// replaceVersions reports changes beneath replace targets, sparing their stat walk on a
+	// memo hit, or nil to walk them on every hit.
+	replaceVersions ReplaceTargetVersionsPort
+
 	// maxReplaceTargetEntries limits how many directory entries the fingerprint can visit
 	// across replace targets.
 	maxReplaceTargetEntries int
+}
+
+// ReplaceTargetVersionsPort reports whether anything changed in the directories that hold
+// a module's local replace sources, from a long-lived process's file events.
+type ReplaceTargetVersionsPort interface {
+	// RootsVersion returns a number that changes whenever an entry directly inside one of
+	// the directories changes.
+	//
+	// Takes roots ([]string) which are the replace targets' roots and the directories of
+	// their loaded packages.
+	//
+	// Returns uint64 which is the version.
+	// Returns bool which is false when a directory's entries are not all watched.
+	RootsVersion(roots []string) (uint64, bool)
+}
+
+// ReplaceDirectoryWatcherPort is implemented by a ReplaceTargetVersionsPort that can
+// start watching directories on request, so the replace-target packages a build loads
+// become watched without watching the whole replace target.
+type ReplaceDirectoryWatcherPort interface {
+	// WatchReplaceDirectories watches the direct entries of each directory, within the
+	// watcher's own bound. Directories it cannot watch stay unvouched.
+	//
+	// Takes directories ([]string) which are the directories to watch.
+	WatchReplaceDirectories(ctx context.Context, directories []string)
+}
+
+// SourceChangeJournalPort is implemented by a ReplaceTargetVersionsPort whose file
+// watcher can name the files it reported changed since a version, so a module's type
+// session re-reads only those on a reload.
+type SourceChangeJournalPort interface {
+	// Version returns a number that increases on every reported change.
+	//
+	// Returns uint64 which is the current version.
+	Version() uint64
+
+	// ChangesSince returns the files reported changed after a version.
+	//
+	// Takes base (uint64) which is the version the consumer's state reflects.
+	//
+	// Returns []string which lists each changed file once.
+	// Returns uint64 which is the version the answer extends to.
+	// Returns bool which is false when only content changes were not all that happened since
+	// base, or the history no longer reaches it.
+	ChangesSince(base uint64) ([]string, uint64, bool)
+}
+
+// WithReplaceTargetVersions lets a memo hit trust a change version for the replace
+// targets instead of walking them.
+//
+// Takes versions (ReplaceTargetVersionsPort) which reports changes beneath them.
+//
+// Returns FingerprintOption which applies the port.
+func WithReplaceTargetVersions(versions ReplaceTargetVersionsPort) FingerprintOption {
+	return func(options *fingerprintOptions) {
+		options.replaceVersions = versions
+	}
 }
 
 // WithMaxReplaceTargetEntries sets how many directory entries the fingerprint may visit
@@ -65,54 +121,6 @@ func WithMaxReplaceTargetEntries(limit int) FingerprintOption {
 			options.maxReplaceTargetEntries = limit
 		}
 	}
-}
-
-// TypeUniverseFingerprint hashes external inputs to Go type resolution.
-//
-// The digest includes the toolchain, build environment, go.mod, go.sum, flags and loader
-// settings. Local replacements contribute file paths, sizes and modification times.
-//
-// Takes config (inspector_dto.Config) which provides the base directory, build flags and
-// loader settings.
-// Takes factory (safedisk.Factory) which opens module files through a sandbox, defaulting
-// to one rooted at the base directory.
-// Takes options (...FingerprintOption) which adjust the walk limits.
-//
-// Returns string which is the hex-encoded digest.
-// Returns error when a dependency file cannot be read, a replace target cannot be walked,
-// the entry limit is reached or ctx ends.
-func TypeUniverseFingerprint(ctx context.Context, config inspector_dto.Config, factory safedisk.Factory, options ...FingerprintOption) (string, error) {
-	settings := fingerprintOptions{maxReplaceTargetEntries: defaultMaxReplaceTargetEntries}
-	for _, option := range options {
-		option(&settings)
-	}
-
-	goMod, err := readDependencyFile(config.BaseDir, goModFileName, factory)
-	if err != nil {
-		return "", fmt.Errorf("reading go.mod: %w", err)
-	}
-	goSum, err := readDependencyFile(config.BaseDir, goSumFileName, factory)
-	if err != nil {
-		return "", fmt.Errorf("reading go.sum: %w", err)
-	}
-
-	hasher := xxhash.New()
-	if err := hashDependencyContents(hasher, goMod, goSum); err != nil {
-		return "", fmt.Errorf("hashing dependency files: %w", err)
-	}
-	if err := hashEnvironmentVariables(hasher); err != nil {
-		return "", fmt.Errorf("hashing environment variables: %w", err)
-	}
-	if err := hashBuildFlags(hasher, config.BuildFlags); err != nil {
-		return "", fmt.Errorf("hashing build flags: %w", err)
-	}
-	if err := hashLoaderConfig(hasher, config); err != nil {
-		return "", fmt.Errorf("hashing loader configuration: %w", err)
-	}
-	if err := hashLocalReplaceTargets(ctx, hasher, config.BaseDir, goMod, settings.maxReplaceTargetEntries); err != nil {
-		return "", fmt.Errorf("hashing local replace targets: %w", err)
-	}
-	return hex.EncodeToString(hasher.Sum(nil)), nil
 }
 
 // hashDependencyContents writes go.mod and go.sum, each length-prefixed so an empty or

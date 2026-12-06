@@ -26,7 +26,8 @@ import (
 	"piko.sh/piko/internal/inspector/inspector_dto"
 )
 
-// hashLoaderConfig hashes the loader's target platform and type-error policy.
+// hashLoaderConfig hashes the loader's target platform, loader kind and type-error
+// policy.
 //
 // Takes hasher (hash.Hash) which receives the settings.
 // Takes config (inspector_dto.Config) which provides them.
@@ -37,6 +38,7 @@ func hashLoaderConfig(hasher hash.Hash, config inspector_dto.Config) error {
 		"GOOS=" + config.GOOS,
 		"GOARCH=" + config.GOARCH,
 		"TolerateTypeErrors=" + strconv.FormatBool(config.TolerateTypeErrors),
+		"UseStandardLoader=" + strconv.FormatBool(config.UseStandardLoader),
 	} {
 		if _, err := hasher.Write([]byte(value)); err != nil {
 			return fmt.Errorf("writing loader setting to hasher: %w", err)

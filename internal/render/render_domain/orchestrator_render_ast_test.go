@@ -237,7 +237,7 @@ func TestRenderAST(t *testing.T) {
 			var request *http.Request
 			if tc.withReq {
 				response = httptest.NewRecorder()
-				request = httptest.NewRequest(http.MethodGet, "/test", nil)
+				request = httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 			}
 
 			err := ro.RenderAST(context.Background(), &buffer, response, request, tc.opts)
@@ -268,7 +268,7 @@ func TestRenderAST_ContextCancellation(t *testing.T) {
 
 	var buffer bytes.Buffer
 	response := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/cancelled", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/cancelled", nil)
 
 	err := ro.RenderAST(ctx, &buffer, response, request, RenderASTOptions{
 		Template: &ast_domain.TemplateAST{
@@ -292,7 +292,7 @@ func TestRenderAST_WithHTTPRequest(t *testing.T) {
 	ro := NewTestOrchestratorBuilder().Build()
 
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/with-http", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/with-http", nil)
 
 	var buffer bytes.Buffer
 	err := ro.RenderAST(context.Background(), &buffer, recorder, request, RenderASTOptions{
@@ -825,15 +825,14 @@ func TestWriteElementDirectivesExcluding(t *testing.T) {
 			buildRCtx: func() *renderContext {
 				return NewTestRenderContextBuilder().Build()
 			},
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeElement,
 				TagName:  "button",
-				OnEvents: map[string][]ast_domain.Directive{
-					"click": {
-						{RawExpression: "handleClick"},
-					},
+			}).SetOnEvents(map[string][]ast_domain.Directive{
+				"click": {
+					{RawExpression: "handleClick"},
 				},
-			},
+			}),
 			excludeAttrs: nil,
 			wantContains: []string{`p-on:click="handleClick"`},
 		},
@@ -845,15 +844,14 @@ func TestWriteElementDirectivesExcluding(t *testing.T) {
 			buildRCtx: func() *renderContext {
 				return NewTestRenderContextBuilder().Build()
 			},
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeElement,
 				TagName:  "div",
-				CustomEvents: map[string][]ast_domain.Directive{
-					"my-event": {
-						{RawExpression: "handleMyEvent"},
-					},
+			}).SetCustomEvents(map[string][]ast_domain.Directive{
+				"my-event": {
+					{RawExpression: "handleMyEvent"},
 				},
-			},
+			}),
 			excludeAttrs: nil,
 			wantContains: []string{`p-event:my-event="handleMyEvent"`},
 		},
@@ -865,15 +863,33 @@ func TestWriteElementDirectivesExcluding(t *testing.T) {
 			buildRCtx: func() *renderContext {
 				return NewTestRenderContextBuilder().Build()
 			},
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeElement,
 				TagName:  "input",
-				DirRef: &ast_domain.Directive{
-					Expression: &ast_domain.Identifier{Name: "myRef"},
-				},
-			},
+			}).SetDirective(ast_domain.DirectiveRef, &ast_domain.Directive{
+				Type:          ast_domain.DirectiveRef,
+				RawExpression: "myRef",
+			}),
 			excludeAttrs: nil,
 			wantContains: []string{`p-ref="myRef"`},
+		},
+		{
+			name: "p-ref directive without a parsed expression is escaped",
+			buildRO: func() *RenderOrchestrator {
+				return NewTestOrchestratorBuilder().Build()
+			},
+			buildRCtx: func() *renderContext {
+				return NewTestRenderContextBuilder().Build()
+			},
+			node: (&ast_domain.TemplateNode{
+				NodeType: ast_domain.NodeElement,
+				TagName:  "input",
+			}).SetDirective(ast_domain.DirectiveRef, &ast_domain.Directive{
+				Type:          ast_domain.DirectiveRef,
+				RawExpression: `a"b<c`,
+			}),
+			excludeAttrs: nil,
+			wantContains: []string{`p-ref="a&quot;b&lt;c"`},
 		},
 		{
 			name: "CSRF attributes are written when node needs CSRF",
@@ -1223,7 +1239,7 @@ func TestRenderAST_FragmentVsFullPage(t *testing.T) {
 
 			var buffer bytes.Buffer
 			response := httptest.NewRecorder()
-			request := httptest.NewRequest(http.MethodGet, "/test", nil)
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 
 			err := ro.RenderAST(context.Background(), &buffer, response, request, RenderASTOptions{
 				Template:   localTemplate,
@@ -1250,7 +1266,7 @@ func TestRenderAST_NilMetadata(t *testing.T) {
 
 	var buffer bytes.Buffer
 	response := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/nil-meta", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/nil-meta", nil)
 
 	err := ro.RenderAST(context.Background(), &buffer, response, request, RenderASTOptions{
 		Template: &ast_domain.TemplateAST{
@@ -1275,7 +1291,7 @@ func TestRenderAST_EmptyPageID(t *testing.T) {
 
 	var buffer bytes.Buffer
 	response := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/empty-id", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/empty-id", nil)
 
 	err := ro.RenderAST(context.Background(), &buffer, response, request, RenderASTOptions{
 		Template: &ast_domain.TemplateAST{
@@ -1305,19 +1321,18 @@ func TestWriteElementDirectivesExcluding_CombinesDirectivesAndExclusion(t *testi
 	classWriter := &ast_domain.DirectWriter{Name: "class"}
 	classWriter.AppendString("my-class")
 
-	node := &ast_domain.TemplateNode{
-		NodeType: ast_domain.NodeElement,
-		TagName:  "img",
-		OnEvents: map[string][]ast_domain.Directive{
-			"load": {
-				{RawExpression: "onLoad"},
-			},
-		},
-		DirRef: &ast_domain.Directive{
-			Expression: &ast_domain.Identifier{Name: "imgRef"},
-		},
+	node := (&ast_domain.TemplateNode{
+		NodeType:         ast_domain.NodeElement,
+		TagName:          "img",
 		AttributeWriters: []*ast_domain.DirectWriter{srcWriter, classWriter},
-	}
+	}).SetOnEvents(map[string][]ast_domain.Directive{
+		"load": {
+			{RawExpression: "onLoad"},
+		},
+	}).SetDirective(ast_domain.DirectiveRef, &ast_domain.Directive{
+		Type:          ast_domain.DirectiveRef,
+		RawExpression: "imgRef",
+	})
 
 	var buffer bytes.Buffer
 	qw := qt.AcquireWriter(&buffer)
@@ -1371,8 +1386,8 @@ func TestRenderFullPage_CarriesTheSRIHashOfTheServedCoreRuntime(t *testing.T) {
 
 	testCases := []struct {
 		name       string
-		build      daemon_frontend.CoreRuntimeBuild
 		servedFile string
+		build      daemon_frontend.CoreRuntimeBuild
 	}{
 		{name: "the dev modes serve the unminified core", build: daemon_frontend.CoreRuntimeBuildDevelopment, servedFile: "ppframework.core.es.js"},
 		{name: "production serves the minified core", build: daemon_frontend.CoreRuntimeBuildProduction, servedFile: "ppframework.core.min.es.js"},
@@ -1407,9 +1422,9 @@ func TestRenderFullPage_CarriesTheSRIHashOfTheServedExtensionModules(t *testing.
 		{Module: daemon_frontend.ModuleToasts},
 	}
 	testCases := []struct {
+		servedFileFor func(string) string
 		name          string
 		build         daemon_frontend.CoreRuntimeBuild
-		servedFileFor func(string) string
 	}{
 		{
 			name:          "the dev modes serve the unminified modules",

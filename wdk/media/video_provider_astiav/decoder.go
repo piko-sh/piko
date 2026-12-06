@@ -48,7 +48,7 @@ func (*Provider) createDecoderForStream(ctx context.Context, inputCtx *astiav.Fo
 
 	if streamIndex < 0 || streamIndex >= inputCtx.NbStreams() {
 		err := fmt.Errorf("invalid stream index: %d", streamIndex)
-		l.ReportError(span, err, "Invalid stream index")
+		l.ReportError(ctx, span, err, "Invalid stream index")
 		return nil, err
 	}
 
@@ -58,14 +58,14 @@ func (*Provider) createDecoderForStream(ctx context.Context, inputCtx *astiav.Fo
 	decoder := astiav.FindDecoder(codecParams.CodecID())
 	if decoder == nil {
 		err := fmt.Errorf("decoder not found for codec: %s", codecParams.CodecID().Name())
-		l.ReportError(span, err, "Decoder not found")
+		l.ReportError(ctx, span, err, "Decoder not found")
 		return nil, err
 	}
 
 	decoderCtx := astiav.AllocCodecContext(decoder)
 	if decoderCtx == nil {
 		err := errors.New("failed to allocate decoder context")
-		l.ReportError(span, err, "Allocation failed")
+		l.ReportError(ctx, span, err, "Allocation failed")
 		return nil, err
 	}
 
@@ -73,7 +73,7 @@ func (*Provider) createDecoderForStream(ctx context.Context, inputCtx *astiav.Fo
 
 	if err := decoderCtx.FromCodecParameters(codecParams); err != nil {
 		decoderCtx.Free()
-		l.ReportError(span, err, "Failed to copy codec parameters")
+		l.ReportError(ctx, span, err, "Failed to copy codec parameters")
 		return nil, fmt.Errorf("copying codec parameters to decoder: %w", err)
 	}
 
@@ -81,7 +81,7 @@ func (*Provider) createDecoderForStream(ctx context.Context, inputCtx *astiav.Fo
 
 	if err := decoderCtx.Open(decoder, nil); err != nil {
 		decoderCtx.Free()
-		l.ReportError(span, err, "Failed to open decoder")
+		l.ReportError(ctx, span, err, "Failed to open decoder")
 		return nil, fmt.Errorf("opening decoder: %w", err)
 	}
 
@@ -137,7 +137,7 @@ func (*Provider) decodePacket(ctx context.Context, decoderCtx *astiav.CodecConte
 
 	if err := decoderCtx.SendPacket(packet); err != nil {
 		if !errors.Is(err, astiav.ErrEof) && !errors.Is(err, astiav.ErrEagain) {
-			l.ReportError(span, err, "Failed to send packet to decoder")
+			l.ReportError(ctx, span, err, "Failed to send packet to decoder")
 			PacketErrors.Add(ctx, 1)
 			return fmt.Errorf("sending packet to decoder: %w", err)
 		}
@@ -152,7 +152,7 @@ func (*Provider) decodePacket(ctx context.Context, decoderCtx *astiav.CodecConte
 			if errors.Is(err, astiav.ErrEagain) || errors.Is(err, astiav.ErrEof) {
 				break
 			}
-			l.ReportError(span, err, "Failed to receive frame from decoder")
+			l.ReportError(ctx, span, err, "Failed to receive frame from decoder")
 			FrameErrors.Add(ctx, 1)
 			return fmt.Errorf("receiving frame from decoder: %w", err)
 		}
@@ -182,7 +182,7 @@ func (*Provider) flushDecoder(ctx context.Context, decoderCtx *astiav.CodecConte
 
 	if err := decoderCtx.SendPacket(nil); err != nil {
 		if !errors.Is(err, astiav.ErrEof) {
-			l.ReportError(span, err, "Failed to flush decoder")
+			l.ReportError(ctx, span, err, "Failed to flush decoder")
 			return fmt.Errorf("flushing decoder: %w", err)
 		}
 	}
@@ -199,7 +199,7 @@ func (*Provider) flushDecoder(ctx context.Context, decoderCtx *astiav.CodecConte
 			if errors.Is(err, astiav.ErrEagain) {
 				break
 			}
-			l.ReportError(span, err, "Error receiving frame during flush")
+			l.ReportError(ctx, span, err, "Error receiving frame during flush")
 			return fmt.Errorf("receiving frame during flush: %w", err)
 		}
 

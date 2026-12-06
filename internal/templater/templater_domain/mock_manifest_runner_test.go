@@ -41,7 +41,7 @@ func TestMockManifestRunnerPort_ZeroValueIsUsable(t *testing.T) {
 
 	ctx := context.Background()
 	page := templater_dto.PageDefinition{}
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 
 	astResult, meta, styling, err := m.RunPage(ctx, page, request)
 	assert.Nil(t, astResult)
@@ -88,7 +88,7 @@ func TestMockManifestRunnerPort_ConcurrentAccess(t *testing.T) {
 
 	ctx := context.Background()
 	page := templater_dto.PageDefinition{}
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 
 	var wg sync.WaitGroup
 
@@ -116,7 +116,7 @@ func TestMockManifestRunnerPort_RunPage(t *testing.T) {
 		t.Parallel()
 		m := &templater_domain.MockManifestRunnerPort{}
 		ctx := context.Background()
-		astResult, meta, styling, err := m.RunPage(ctx, templater_dto.PageDefinition{}, httptest.NewRequest(http.MethodGet, "/", nil))
+		astResult, meta, styling, err := m.RunPage(ctx, templater_dto.PageDefinition{}, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
 		assert.Nil(t, astResult)
 		assert.Equal(t, templater_dto.InternalMetadata{}, meta)
 		assert.Empty(t, styling)
@@ -135,7 +135,7 @@ func TestMockManifestRunnerPort_RunPage(t *testing.T) {
 			},
 		}
 		ctx := context.Background()
-		astResult, meta, styling, err := m.RunPage(ctx, templater_dto.PageDefinition{}, httptest.NewRequest(http.MethodGet, "/", nil))
+		astResult, meta, styling, err := m.RunPage(ctx, templater_dto.PageDefinition{}, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
 		assert.Same(t, expectedAST, astResult)
 		assert.Equal(t, expectedMeta, meta)
 		assert.Equal(t, "body{}", styling)
@@ -152,7 +152,7 @@ func TestMockManifestRunnerPort_RunPage(t *testing.T) {
 			},
 		}
 		ctx := context.Background()
-		astResult, _, _, err := m.RunPage(ctx, templater_dto.PageDefinition{}, httptest.NewRequest(http.MethodGet, "/", nil))
+		astResult, _, _, err := m.RunPage(ctx, templater_dto.PageDefinition{}, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
 		assert.Nil(t, astResult)
 		assert.ErrorIs(t, err, expectedErr)
 		assert.Equal(t, int64(1), m.RunPageCallCount.Load())
@@ -166,7 +166,7 @@ func TestMockManifestRunnerPort_RunPartial(t *testing.T) {
 		t.Parallel()
 		m := &templater_domain.MockManifestRunnerPort{}
 		ctx := context.Background()
-		astResult, meta, styling, err := m.RunPartial(ctx, templater_dto.PageDefinition{}, httptest.NewRequest(http.MethodGet, "/", nil))
+		astResult, meta, styling, err := m.RunPartial(ctx, templater_dto.PageDefinition{}, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
 		assert.Nil(t, astResult)
 		assert.Equal(t, templater_dto.InternalMetadata{}, meta)
 		assert.Empty(t, styling)
@@ -185,7 +185,7 @@ func TestMockManifestRunnerPort_RunPartial(t *testing.T) {
 			},
 		}
 		ctx := context.Background()
-		astResult, meta, styling, err := m.RunPartial(ctx, templater_dto.PageDefinition{}, httptest.NewRequest(http.MethodGet, "/", nil))
+		astResult, meta, styling, err := m.RunPartial(ctx, templater_dto.PageDefinition{}, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
 		assert.Same(t, expectedAST, astResult)
 		assert.Equal(t, expectedMeta, meta)
 		assert.Equal(t, "div{}", styling)
@@ -202,7 +202,7 @@ func TestMockManifestRunnerPort_RunPartial(t *testing.T) {
 			},
 		}
 		ctx := context.Background()
-		astResult, _, _, err := m.RunPartial(ctx, templater_dto.PageDefinition{}, httptest.NewRequest(http.MethodGet, "/", nil))
+		astResult, _, _, err := m.RunPartial(ctx, templater_dto.PageDefinition{}, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
 		assert.Nil(t, astResult)
 		assert.ErrorIs(t, err, expectedErr)
 		assert.Equal(t, int64(1), m.RunPartialCallCount.Load())
@@ -216,7 +216,7 @@ func TestMockManifestRunnerPort_RunPartialWithProps(t *testing.T) {
 		t.Parallel()
 		m := &templater_domain.MockManifestRunnerPort{}
 		ctx := context.Background()
-		astResult, meta, styling, err := m.RunPartialWithProps(ctx, templater_dto.PageDefinition{}, httptest.NewRequest(http.MethodGet, "/", nil), nil)
+		astResult, meta, styling, err := m.RunPartialWithProps(ctx, templater_dto.PageDefinition{}, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil), nil)
 		assert.Nil(t, astResult)
 		assert.Equal(t, templater_dto.InternalMetadata{}, meta)
 		assert.Empty(t, styling)
@@ -237,7 +237,7 @@ func TestMockManifestRunnerPort_RunPartialWithProps(t *testing.T) {
 			},
 		}
 		ctx := context.Background()
-		astResult, meta, styling, err := m.RunPartialWithProps(ctx, templater_dto.PageDefinition{}, httptest.NewRequest(http.MethodGet, "/", nil), props)
+		astResult, meta, styling, err := m.RunPartialWithProps(ctx, templater_dto.PageDefinition{}, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil), props)
 		assert.Same(t, expectedAST, astResult)
 		assert.Equal(t, expectedMeta, meta)
 		assert.Equal(t, "span{}", styling)
@@ -254,7 +254,7 @@ func TestMockManifestRunnerPort_RunPartialWithProps(t *testing.T) {
 			},
 		}
 		ctx := context.Background()
-		astResult, _, _, err := m.RunPartialWithProps(ctx, templater_dto.PageDefinition{}, httptest.NewRequest(http.MethodGet, "/", nil), nil)
+		astResult, _, _, err := m.RunPartialWithProps(ctx, templater_dto.PageDefinition{}, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil), nil)
 		assert.Nil(t, astResult)
 		assert.ErrorIs(t, err, expectedErr)
 		assert.Equal(t, int64(1), m.RunPartialWithPropsCallCount.Load())

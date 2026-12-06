@@ -498,8 +498,8 @@ func TestParser_Parse_ShortcodeDiagnosticsUseSourcePositions(t *testing.T) {
 
 	require.NoError(t, err)
 	require.Len(t, processed.Diagnostics, 1)
-	assert.Equal(t, 6, processed.Diagnostics[0].Location.Line)
-	assert.Equal(t, 27, processed.Diagnostics[0].Location.Column)
+	assert.Equal(t, int32(6), processed.Diagnostics[0].Location.Line)
+	assert.Equal(t, int32(27), processed.Diagnostics[0].Location.Column)
 	assert.Equal(t, "page.md", processed.Diagnostics[0].SourcePath)
 }
 

@@ -1,0 +1,106 @@
+[
+  {
+    "description": "Negating an error is rejected: error is not numeric.",
+    "expression": "-state.Err",
+    "expectedType": "any",
+    "expectedDiagnostics": 1,
+    "diagnostics": [
+      {
+        "severity": "error",
+        "messageContains": "Unary operator '-' is not defined for non-arithmetic type 'error'"
+      }
+    ]
+  },
+  {
+    "description": "Adding a number to an error is rejected: error is not numeric.",
+    "expression": "state.Err + 1",
+    "expectedType": "any",
+    "expectedDiagnostics": 1,
+    "diagnostics": [
+      {
+        "severity": "error",
+        "messageContains": "Operator '+' not defined for operand types 'error' and 'int64'"
+      }
+    ]
+  },
+  {
+    "description": "Arithmetic on any is rejected: any accepts every assignment but is not numeric.",
+    "expression": "state.Dynamic + 1",
+    "expectedType": "any",
+    "expectedDiagnostics": 1,
+    "diagnostics": [
+      {
+        "severity": "error",
+        "messageContains": "Operator '+' not defined for operand types 'any' and 'int64'"
+      }
+    ]
+  },
+  {
+    "description": "Comparing a fixed-length array with nil is rejected: arrays with a length cannot be nil.",
+    "expression": "state.Arr == nil",
+    "expectedType": "bool",
+    "expectedDiagnostics": 1,
+    "diagnostics": [
+      {
+        "severity": "error",
+        "messageContains": "Invalid operation"
+      }
+    ]
+  },
+  {
+    "description": "Comparing a slice with nil is accepted.",
+    "expression": "state.Slice == nil",
+    "expectedType": "bool",
+    "expectedDiagnostics": 0,
+    "diagnostics": []
+  },
+  {
+    "description": "Comparing an error with nil is accepted: error is an interface.",
+    "expression": "state.Err != nil",
+    "expectedType": "bool",
+    "expectedDiagnostics": 0,
+    "diagnostics": []
+  },
+  {
+    "description": "A named slice type compares with nil through its underlying type.",
+    "expression": "state.Tags == nil",
+    "expectedType": "bool",
+    "expectedDiagnostics": 0,
+    "diagnostics": []
+  },
+  {
+    "description": "A named numeric type is numeric through its underlying type and keeps its own type in arithmetic.",
+    "expression": "state.Price + 1",
+    "expectedType": "models.Cents",
+    "expectedDiagnostics": 0,
+    "diagnostics": []
+  },
+  {
+    "description": "A named numeric type orders against a number.",
+    "expression": "state.Price > 100",
+    "expectedType": "bool",
+    "expectedDiagnostics": 0,
+    "diagnostics": []
+  },
+  {
+    "description": "A generic struct's func field has its type parameter substituted.",
+    "expression": "state.Box.Handler",
+    "expectedType": "func(models.User)",
+    "expectedDiagnostics": 0,
+    "diagnostics": []
+  },
+  {
+    "description": "A generic struct's chan field has its type parameter substituted.",
+    "expression": "state.Box.C",
+    "expectedType": "chan models.User",
+    "expectedDiagnostics": 0,
+    "diagnostics": []
+  },
+  {
+    "description": "A generic struct's plain field has its type parameter substituted.",
+    "expression": "state.Box.Value",
+    "expectedType": "models.User",
+    "expectedDiagnostics": 0,
+    "diagnostics": []
+  }
+]

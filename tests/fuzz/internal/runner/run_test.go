@@ -490,7 +490,7 @@ func TestFakeHostProcess(t *testing.T) {
 			_, _ = io.WriteString(writer, os.Getenv("PIKO_FUZZ_TOKEN"))
 		})
 	}
-	listener, err := net.Listen("tcp4", "127.0.0.1:"+os.Getenv("PIKO_FUZZ_PORT"))
+	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp4", "127.0.0.1:"+os.Getenv("PIKO_FUZZ_PORT"))
 	require.NoError(t, err)
 	server := &http.Server{Handler: mux, ReadHeaderTimeout: time.Second}
 	assert.NoError(t, server.Serve(listener))

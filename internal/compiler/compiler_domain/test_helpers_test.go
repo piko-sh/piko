@@ -95,11 +95,10 @@ func richExpression(raw string) ast_domain.TextPart {
 }
 
 func makeRichTextNode(parts []ast_domain.TextPart, keyVal string) *ast_domain.TemplateNode {
-	return &ast_domain.TemplateNode{
+	return (&ast_domain.TemplateNode{
 		NodeType: ast_domain.NodeText,
-		RichText: parts,
 		Key:      &ast_domain.StringLiteral{Value: keyVal},
-	}
+	}).SetRichText(parts)
 }
 
 func domCallName(t *testing.T, expr js_ast.Expr) string {

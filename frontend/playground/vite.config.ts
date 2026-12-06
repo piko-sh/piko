@@ -24,14 +24,14 @@ import * as path from 'path';
 export default defineConfig({
   resolve: {
     alias: {
-      '@': path.resolve(__dirname, 'src'),
+      '@': path.resolve(import.meta.dirname, 'src'),
     },
   },
 
   plugins: [
     dts({
       insertTypesEntry: true,
-      rollupTypes: true,
+      bundleTypes: true,
       outDir: 'dist',
     }),
   ],
@@ -62,16 +62,18 @@ export default defineConfig({
       fileName: (format) => `piko.playground.${format}.js`,
     },
 
-    rollupOptions: {
+    rolldownOptions: {
       output: [
         {
           format: 'es',
           entryFileNames: 'piko.playground.es.js',
+          comments: { jsdoc: false },
           plugins: [],
         },
         {
           format: 'es',
           entryFileNames: 'piko.playground.min.es.js',
+          minify: false,
           plugins: [
             terser({
               compress: {
@@ -88,12 +90,16 @@ export default defineConfig({
           format: 'umd',
           entryFileNames: 'piko.playground.umd.js',
           name: 'PikoPlayground',
+          strict: true,
+          comments: { jsdoc: false },
           plugins: [],
         },
         {
           format: 'umd',
           entryFileNames: 'piko.playground.min.umd.js',
           name: 'PikoPlayground',
+          strict: true,
+          minify: false,
           plugins: [
             terser({
               compress: {

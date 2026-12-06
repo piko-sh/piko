@@ -170,7 +170,7 @@ func (b *astBuilder) buildASTFunctionBody(
 		statements = append(statements, populateStmts...)
 	}
 
-	renderStmts, renderDiags := b.buildComponentInitialisation(request, result)
+	renderStmts, renderDiags := b.buildComponentInitialisation(ctx, request, result)
 	statements = append(statements, renderStmts...)
 	allDiags = append(allDiags, renderDiags...)
 
@@ -185,7 +185,7 @@ func (b *astBuilder) buildASTFunctionBody(
 	contextCheckStmt := buildContextCancellationCheck()
 	statements = append(statements, contextCheckStmt)
 
-	rootStmts, rootDiags := b.buildRootNodesEmission(ctx, result)
+	rootStmts, rootDiags := b.buildRootNodesEmission(ctx, b.emitter.template)
 	statements = append(statements, rootStmts...)
 	allDiags = append(allDiags, rootDiags...)
 
@@ -207,6 +207,7 @@ func (b *astBuilder) buildASTFunctionBody(
 // Returns []goast.Stmt which contains the generated setup statements.
 // Returns []*ast_domain.Diagnostic which contains any issues found.
 func (b *astBuilder) buildComponentInitialisation(
+	ctx context.Context,
 	request generator_dto.GenerateRequest,
 	result *annotator_dto.AnnotationResult,
 ) ([]goast.Stmt, []*ast_domain.Diagnostic) {
@@ -225,7 +226,7 @@ func (b *astBuilder) buildComponentInitialisation(
 	sortedInvocations, sortDiags := b.topologicallySortInvocations(result.UniqueInvocations, result.VirtualModule)
 	allDiags = append(allDiags, sortDiags...)
 
-	partialStmts, partialDiags := b.buildPartialRenderCalls(result, sortedInvocations)
+	partialStmts, partialDiags := b.buildPartialRenderCalls(ctx, result, sortedInvocations)
 	statements = append(statements, partialStmts...)
 	allDiags = append(allDiags, partialDiags...)
 
@@ -267,33 +268,32 @@ func (b *astBuilder) buildLocalStoreStatement(
 
 // buildRootNodesEmission sets up the root AST and emits all root nodes.
 //
-// Takes result (*annotator_dto.AnnotationResult) which holds the annotated source to turn
-// into AST statements.
+// Takes template (*ast_domain.TemplateAST) which is the optimised template to turn into
+// AST statements.
 //
 // Returns []goast.Stmt which holds the generated AST statements.
 // Returns []*ast_domain.Diagnostic which holds any problems found during emission.
 func (b *astBuilder) buildRootNodesEmission(
 	ctx context.Context,
-	result *annotator_dto.AnnotationResult,
+	template *ast_domain.TemplateAST,
 ) ([]goast.Stmt, []*ast_domain.Diagnostic) {
 	statements := make([]goast.Stmt, 0, defaultEmissionStatementCapacity)
 	allDiags := make([]*ast_domain.Diagnostic, 0, defaultDiagnosticCapacity)
 
 	rootASTVar := cachedIdent("rootAST")
-	statements = append(statements, initialiseRootASTVar(rootASTVar, result)...)
+	statements = append(statements, initialiseRootASTVar(rootASTVar, template)...)
 
 	rootNodesSlice := &goast.SelectorExpr{X: rootASTVar, Sel: cachedIdent("RootNodes")}
-	nodeStmts, nodeDiags := b.emitAllRootNodes(ctx, result, rootNodesSlice)
+	nodeStmts, nodeDiags := b.emitAllRootNodes(ctx, template, rootNodesSlice)
 	statements = append(statements, nodeStmts...)
 	allDiags = append(allDiags, nodeDiags...)
 
 	return statements, allDiags
 }
 
-// emitAllRootNodes walks the annotated AST and emits all root nodes.
+// emitAllRootNodes walks the optimised template and emits all root nodes.
 //
-// Takes result (*annotator_dto.AnnotationResult) which holds the annotated AST with root
-// nodes to process.
+// Takes template (*ast_domain.TemplateAST) which holds the root nodes to process.
 // Takes rootNodesSlice (goast.Expr) which is the slice expression used to index the
 // emitted nodes.
 //
@@ -301,7 +301,7 @@ func (b *astBuilder) buildRootNodesEmission(
 // Returns []*ast_domain.Diagnostic which holds any diagnostics from emission.
 func (b *astBuilder) emitAllRootNodes(
 	ctx context.Context,
-	result *annotator_dto.AnnotationResult,
+	template *ast_domain.TemplateAST,
 	rootNodesSlice goast.Expr,
 ) ([]goast.Stmt, []*ast_domain.Diagnostic) {
 	var statements []goast.Stmt
@@ -313,14 +313,13 @@ func (b *astBuilder) emitAllRootNodes(
 	}
 
 	i := 0
-	for i < len(result.AnnotatedAST.RootNodes) {
-		node := result.AnnotatedAST.RootNodes[i]
+	for i < len(template.RootNodes) {
+		node := template.RootNodes[i]
 		emitCtx := newNodeEmissionContext(nodeEmissionParams{
 			Node:                  node,
 			ParentSliceExpression: rootNodesSlice,
 			Index:                 i,
-			Siblings:              result.AnnotatedAST.RootNodes,
-			IsRootNode:            true,
+			Siblings:              template.RootNodes,
 			PartialScopeID:        partialScopeID,
 			MainComponentScope:    partialScopeID,
 		})
@@ -345,12 +344,8 @@ func newAstBuilder(emitter *emitter) *astBuilder {
 	b := &astBuilder{}
 	b.emitter = emitter
 
-	mainComponentScope := ""
-	if mainComp, err := generator_domain.GetMainComponent(emitter.AnnotationResult); err == nil {
-		mainComponentScope = mainComp.HashedName
-	}
-
-	staticEmitter := newStaticEmitter(emitter, mainComponentScope)
+	emitter.attributePlanner = newEmissionAttributePlanner(emitter)
+	staticEmitter := newStaticEmitter(emitter)
 	stringConv := newStringConverter()
 
 	expressionEmitter := &expressionEmitter{
@@ -425,21 +420,17 @@ func initialiseDiagnosticsVar() goast.Stmt {
 	}
 }
 
-// initialiseRootASTVar creates the statements to initialise the arena and rootAST
-// variable. Uses a RenderArena for all allocations, reducing ~1,614 pool operations to
-// just 2 (Get arena + Put arena).
-//
-// Generated code: arena := pikoruntime.GetArena() rootAST := arena.GetTemplateAST()
-// rootAST.SetArena(arena) rootAST.RootNodes = arena.GetRootNodesSlice(n)
+// initialiseRootASTVar emits statements that allocate the root template and its root-node
+// slice from the same arena.
 //
 // Takes rootASTVar (*goast.Ident) which is the identifier for the root AST variable being
 // initialised.
-// Takes result (*annotator_dto.AnnotationResult) which provides the annotated AST data
-// including root node count for pre-allocation.
+// Takes template (*ast_domain.TemplateAST) which provides the root node count for
+// pre-allocation.
 //
 // Returns []goast.Stmt which contains the arena creation, AST initialisation, and arena
 // attachment statements.
-func initialiseRootASTVar(rootASTVar *goast.Ident, result *annotator_dto.AnnotationResult) []goast.Stmt {
+func initialiseRootASTVar(rootASTVar *goast.Ident, template *ast_domain.TemplateAST) []goast.Stmt {
 	arenaVar := cachedIdent(arenaVarName)
 	return []goast.Stmt{
 		defineAndAssign(arenaVarName, &goast.CallExpr{
@@ -459,7 +450,7 @@ func initialiseRootASTVar(rootASTVar *goast.Ident, result *annotator_dto.Annotat
 			Tok: token.ASSIGN,
 			Rhs: []goast.Expr{&goast.CallExpr{
 				Fun:  &goast.SelectorExpr{X: arenaVar, Sel: cachedIdent("GetRootNodesSlice")},
-				Args: []goast.Expr{intLit(len(result.AnnotatedAST.RootNodes))},
+				Args: []goast.Expr{intLit(len(template.RootNodes))},
 			}},
 		},
 	}

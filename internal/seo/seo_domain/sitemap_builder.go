@@ -188,7 +188,7 @@ type pageDiscovery struct {
 func (b *sitemapBuilder) Build(ctx context.Context, view *seo_dto.ProjectView) (*seo_dto.SitemapBuildResult, error) {
 	ctx, l := logger_domain.From(ctx, log)
 	pages := b.discoverPages(view)
-	l.Trace("Discovered pages for sitemap", logger_domain.Int(logFieldCount, len(pages)))
+	l.Trace(ctx, "Discovered pages for sitemap", logger_domain.Int(logFieldCount, len(pages)))
 
 	discoveredURLs := make([]seo_dto.SitemapURL, 0, len(pages))
 	for i := range pages {
@@ -198,7 +198,7 @@ func (b *sitemapBuilder) Build(ctx context.Context, view *seo_dto.ProjectView) (
 		page := &pages[i]
 
 		if isNonIndexableRoute(page.routePattern) {
-			l.Trace("Skipping non-indexable route", logger_domain.String(logFieldRoute, page.routePattern))
+			l.Trace(ctx, "Skipping non-indexable route", logger_domain.String(logFieldRoute, page.routePattern))
 			continue
 		}
 
@@ -226,7 +226,7 @@ func (b *sitemapBuilder) Build(ctx context.Context, view *seo_dto.ProjectView) (
 
 	result := b.buildSitemapResult(ctx, allURLs)
 
-	l.Trace("Generated sitemap",
+	l.Trace(ctx, "Generated sitemap",
 		logger_domain.Int("total_urls", len(allURLs)),
 		logger_domain.Int("sitemap_count", len(result.Sitemaps)),
 		logger_domain.Bool("uses_index", result.Index != nil))
@@ -325,19 +325,19 @@ func (b *sitemapBuilder) shouldExcludePage(
 	_, l := logger_domain.From(ctx, log)
 
 	if b.shouldExclude(ctx, routePattern) {
-		l.Trace("Excluding page from sitemap", logger_domain.String(logFieldRoute, routePattern))
+		l.Trace(ctx, "Excluding page from sitemap", logger_domain.String(logFieldRoute, routePattern))
 		return true
 	}
 	if isAuthGated && !b.config.IncludeAuthGatedPages {
-		l.Trace("Skipping auth-gated page", logger_domain.String(logFieldRoute, routePattern))
+		l.Trace(ctx, "Skipping auth-gated page", logger_domain.String(logFieldRoute, routePattern))
 		return true
 	}
 	if strings.Contains(strings.ToLower(metadata.RobotsRule), "noindex") {
-		l.Trace("Skipping noindex page", logger_domain.String(logFieldRoute, routePattern))
+		l.Trace(ctx, "Skipping noindex page", logger_domain.String(logFieldRoute, routePattern))
 		return true
 	}
 	if rule != nil && (rule.Exclude || strings.Contains(strings.ToLower(rule.Robots), "noindex")) {
-		l.Trace("Skipping page excluded by route rule", logger_domain.String(logFieldRoute, routePattern))
+		l.Trace(ctx, "Skipping page excluded by route rule", logger_domain.String(logFieldRoute, routePattern))
 		return true
 	}
 	return false
@@ -362,7 +362,7 @@ func matchRoutePattern(ctx context.Context, pattern, routePattern string) bool {
 	matched, err := filepath.Match(pattern, routePattern)
 	if err != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Invalid sitemap route pattern", logger_domain.String("pattern", pattern), logger_domain.Error(err))
+		l.Warn(ctx, "Invalid sitemap route pattern", logger_domain.String("pattern", pattern), logger_domain.Error(err))
 		return false
 	}
 	return matched
@@ -502,7 +502,7 @@ func (*sitemapBuilder) resolveValidChangeFreq(ctx context.Context, routePattern 
 		if _, ok := validChangeFreqs[lower]; ok {
 			return lower
 		}
-		l.Warn("Ignoring invalid sitemap changefreq value",
+		l.Warn(ctx, "Ignoring invalid sitemap changefreq value",
 			logger_domain.String(logFieldRoute, routePattern),
 			logger_domain.String("changefreq", candidate))
 	}
@@ -732,7 +732,7 @@ func (b *sitemapBuilder) fetchDynamicURLs(ctx context.Context) []seo_dto.Sitemap
 	for _, sourceURL := range b.config.Sources {
 		inputs, err := b.dynamicURLSource.FetchURLs(ctx, sourceURL)
 		if err != nil {
-			l.Warn("Failed to fetch dynamic URLs from source",
+			l.Warn(ctx, "Failed to fetch dynamic URLs from source",
 				logger_domain.String(logFieldSource, sourceURL),
 				logger_domain.Error(err))
 			continue
@@ -744,7 +744,7 @@ func (b *sitemapBuilder) fetchDynamicURLs(ctx context.Context) []seo_dto.Sitemap
 		}
 	}
 
-	l.Trace("Fetched dynamic URLs", logger_domain.Int(logFieldCount, len(allDynamicURLs)))
+	l.Trace(ctx, "Fetched dynamic URLs", logger_domain.Int(logFieldCount, len(allDynamicURLs)))
 	return allDynamicURLs
 }
 
@@ -768,12 +768,12 @@ func (b *sitemapBuilder) fetchProvidedURLs(ctx context.Context) []seo_dto.Sitema
 		return b.urlProvider.SitemapURLs(ctx)
 	})
 	if err != nil {
-		l.Warn("Failed to get URLs from sitemap URL provider", logger_domain.Error(err))
+		l.Warn(ctx, "Failed to get URLs from sitemap URL provider", logger_domain.Error(err))
 		return nil
 	}
 
 	if len(inputs) > maxProviderSitemapURLs {
-		l.Warn("Sitemap URL provider returned more URLs than the allowed maximum; truncating",
+		l.Warn(ctx, "Sitemap URL provider returned more URLs than the allowed maximum; truncating",
 			logger_domain.Int("returned", len(inputs)),
 			logger_domain.Int("max", maxProviderSitemapURLs))
 		inputs = inputs[:maxProviderSitemapURLs]
@@ -784,7 +784,7 @@ func (b *sitemapBuilder) fetchProvidedURLs(ctx context.Context) []seo_dto.Sitema
 		urls = append(urls, b.convertInputToURL(ctx, inputs[i]))
 	}
 
-	l.Trace("Collected build-time provider URLs", logger_domain.Int(logFieldCount, len(urls)))
+	l.Trace(ctx, "Collected build-time provider URLs", logger_domain.Int(logFieldCount, len(urls)))
 	return urls
 }
 
@@ -811,7 +811,7 @@ func (b *sitemapBuilder) fetchRouteSourceURLs(ctx context.Context, view *seo_dto
 	var urls []seo_dto.SitemapURL
 	for i := range view.Components {
 		if err := ctx.Err(); err != nil {
-			l.Warn("Route-source enumeration cancelled", logger_domain.Error(err))
+			l.Warn(ctx, "Route-source enumeration cancelled", logger_domain.Error(err))
 			break
 		}
 
@@ -824,7 +824,7 @@ func (b *sitemapBuilder) fetchRouteSourceURLs(ctx context.Context, view *seo_dto
 			return source.Enumerate(ctx, rc)
 		})
 		if err != nil {
-			l.Warn("Route source failed to enumerate URLs; skipping",
+			l.Warn(ctx, "Route source failed to enumerate URLs; skipping",
 				logger_domain.String(logFieldSource, rc.SourceName),
 				logger_domain.Error(err))
 			continue
@@ -833,7 +833,7 @@ func (b *sitemapBuilder) fetchRouteSourceURLs(ctx context.Context, view *seo_dto
 		expanded, capped := b.appendCappedRouteURLs(ctx, urls, rc, routeURLs)
 		urls = expanded
 		if capped {
-			l.Warn("Route sources returned more URLs than the allowed maximum; truncating",
+			l.Warn(ctx, "Route sources returned more URLs than the allowed maximum; truncating",
 				logger_domain.String(logFieldSource, rc.SourceName),
 				logger_domain.Int("collected", len(urls)),
 				logger_domain.Int("max", maxRouteSourceSitemapURLs))
@@ -841,7 +841,7 @@ func (b *sitemapBuilder) fetchRouteSourceURLs(ctx context.Context, view *seo_dto
 		}
 	}
 
-	l.Trace("Collected route-source URLs", logger_domain.Int(logFieldCount, len(urls)))
+	l.Trace(ctx, "Collected route-source URLs", logger_domain.Int(logFieldCount, len(urls)))
 	return urls
 }
 
@@ -897,7 +897,7 @@ func (b *sitemapBuilder) resolveRouteSourcePage(ctx context.Context, component *
 	}
 
 	if component.RouteSourceParamName == "" {
-		l.Warn("Page declares p-route-source without a p-param; its URLs are absent from the sitemap (add p-param to enumerate the dynamic segment)",
+		l.Warn(ctx, "Page declares p-route-source without a p-param; its URLs are absent from the sitemap (add p-param to enumerate the dynamic segment)",
 			logger_domain.String(logFieldRoute, component.RoutePattern),
 			logger_domain.String(logFieldSource, component.RouteSourceName))
 		return RouteContext{}, nil, false
@@ -910,7 +910,7 @@ func (b *sitemapBuilder) resolveRouteSourcePage(ctx context.Context, component *
 
 	source, ok := byName[component.RouteSourceName]
 	if !ok {
-		l.Warn("Page declares an unregistered route source; its URLs are absent from the sitemap",
+		l.Warn(ctx, "Page declares an unregistered route source; its URLs are absent from the sitemap",
 			logger_domain.String(logFieldRoute, component.RoutePattern),
 			logger_domain.String(logFieldSource, component.RouteSourceName))
 		return RouteContext{}, nil, false
@@ -941,7 +941,7 @@ func (b *sitemapBuilder) resolveRouteSourcePage(ctx context.Context, component *
 func (b *sitemapBuilder) routeURLToSitemapURLs(ctx context.Context, rc RouteContext, routeURL RouteURL) []seo_dto.SitemapURL {
 	ctx, l := logger_domain.From(ctx, log)
 	if !isEnumerableParamValue(routeURL.ParamValue) {
-		l.Warn("Route source produced a param value that does not name a real page; skipping its URL",
+		l.Warn(ctx, "Route source produced a param value that does not name a real page; skipping its URL",
 			logger_domain.String(logFieldSource, rc.SourceName),
 			logger_domain.String("paramValue", routeURL.ParamValue))
 		return nil
@@ -1063,7 +1063,7 @@ func (*sitemapBuilder) normaliseLastMod(ctx context.Context, location, lastMod s
 	}
 
 	_, l := logger_domain.From(ctx, log)
-	l.Warn("Dropping unparseable sitemap lastmod value",
+	l.Warn(ctx, "Dropping unparseable sitemap lastmod value",
 		logger_domain.String("location", location),
 		logger_domain.String("lastmod", lastMod))
 	return ""
@@ -1188,7 +1188,7 @@ func (b *sitemapBuilder) buildSitemapResult(ctx context.Context, allURLs []seo_d
 	index := b.buildSitemapIndex(sitemaps)
 
 	_, l := logger_domain.From(ctx, log)
-	l.Trace("Split sitemap into chunks",
+	l.Trace(ctx, "Split sitemap into chunks",
 		logger_domain.Int("total_urls", len(allURLs)),
 		logger_domain.Int("chunk_count", len(sitemaps)),
 		logger_domain.Int("max_per_sitemap", b.config.MaxURLsPerSitemap))
@@ -1241,7 +1241,7 @@ func (b *sitemapBuilder) chunkURLs(ctx context.Context, allURLs []seo_dto.Sitema
 		}
 
 		if len(current) == 0 && size > maxSitemapBytesBudget {
-			l.Warn("Sitemap URL exceeds the single-file byte budget on its own; emitting an over-budget file",
+			l.Warn(ctx, "Sitemap URL exceeds the single-file byte budget on its own; emitting an over-budget file",
 				logger_domain.String("location", allURLs[i].Location),
 				logger_domain.Int("estimated_bytes", size),
 				logger_domain.Int("budget", maxSitemapBytesBudget))

@@ -19,6 +19,7 @@
 package logger_domain_test
 
 import (
+	"context"
 	"log/slog"
 	"testing"
 
@@ -224,7 +225,7 @@ func TestStandardisedKeys_UsageExample(t *testing.T) {
 	baseLogger := slog.New(handler)
 	logger := logger_domain.New(baseLogger, "test")
 
-	logger.Info("User request received",
+	logger.Info(context.Background(), "User request received",
 		logger_domain.String(logger_domain.KeyMethod, "GET"),
 		logger_domain.String(logger_domain.KeyIPAddress, "192.168.1.1"),
 		logger_domain.String(logger_domain.KeyAccountID, "usr_123"),

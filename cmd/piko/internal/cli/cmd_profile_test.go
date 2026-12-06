@@ -1903,14 +1903,14 @@ func TestRunPipeline_InterruptSkipsPhases(t *testing.T) {
 	}
 
 	err = runPipeline(context.Background(), pipelineConfig{
-		factory:   factory,
-		flags:     flags,
-		url:       loadServer.URL,
-		pprofBase: pprofBase,
-		specs:     buildProfileSpecs(flags, nil),
-		stdout:    &stdout,
-		stderr:    &stderr,
-		interrupt: interruptCtx,
+		factory:     factory,
+		flags:       flags,
+		url:         loadServer.URL,
+		pprofBase:   pprofBase,
+		specs:       buildProfileSpecs(flags, nil),
+		stdout:      &stdout,
+		stderr:      &stderr,
+		interrupted: interruptCtx.Done(),
 	})
 
 	require.NoError(t, err, "runPipeline error: %v", err)

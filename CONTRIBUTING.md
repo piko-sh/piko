@@ -130,6 +130,9 @@ Configuration is in `.golangci.yml`. The limits that tend to come up are listed 
 
 Suppress with `//nolint:linter // reason` when you have a good reason (for example `//nolint:revive // cyclomatic: dispatch table`).
 
+Run `go fix -embedlit=false ./...` to keep empty struct literals followed by field
+assignments. Combining them into a partial literal triggers `exhaustruct`.
+
 ---
 
 ## Testing

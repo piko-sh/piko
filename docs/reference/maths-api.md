@@ -10,9 +10,11 @@ nav:
 
 # Maths API
 
-Piko's maths package provides three numeric types for applications that cannot tolerate IEEE-754 rounding. `BigInt` handles arbitrary-precision integers, `Decimal` handles 34-digit fixed-point numbers, and `Money` adds currency awareness on top of `Decimal`. All three types are immutable. Fluent operations return new values. Each value carries an optional error that propagates through the chain and is observable through `Err()`. For the rationale see [about maths](../explanation/about-maths.md). For task recipes see [how to maths](../how-to/maths.md). Source: [`wdk/maths/`](https://github.com/piko-sh/piko/tree/master/wdk/maths).
+Piko's maths package provides three numeric types for applications that cannot tolerate IEEE-754 floating-point rounding. `BigInt` handles arbitrary-precision integers, `Decimal` handles decimal numbers with 34 significant digits of precision, and `Money` adds currency awareness on top of `Decimal`. All three types are immutable, so fluent operations return new values. Each value carries an optional error that propagates through the chain and that `Err()` reports. For the rationale, see [about maths](../explanation/about-maths.md), and for task recipes, see [how to do financial arithmetic with Decimal and Money](../how-to/maths.md). The source lives in [`wdk/maths/`](https://github.com/piko-sh/piko/tree/master/wdk/maths).
 
 ## Constructors
+
+Each type has its own set of constructors, which the following subsections list one type at a time.
 
 ### BigInt
 
@@ -43,6 +45,8 @@ func ZeroDecimalWithError(err error) Decimal
 
 ### Money
 
+The following functions create a `Money` value from an amount and an ISO 4217 currency code:
+
 ```go
 func NewMoneyFromDecimal(amount Decimal, code string) Money
 func NewMoneyFromString(amount string, code string) Money
@@ -57,7 +61,7 @@ func ZeroMoneyWithError(code string, err error) Money
 
 `NewMoneyFromMinorInt` accepts minor units (pence for GBP, cents for USD). `RegisterCurrency(code string, definition CurrencyDefinition)` registers a currency outside the built-in ISO 4217 list.
 
-`CurrencyDefinition` is a type alias for [`github.com/bojanz/currency.Definition`](https://pkg.go.dev/github.com/bojanz/currency#Definition):
+`CurrencyDefinition` is a type alias for [`github.com/bojanz/currency.Definition`](https://pkg.go.dev/github.com/bojanz/currency#Definition), which has the following fields:
 
 | Field | Type | Purpose |
 |---|---|---|
@@ -67,80 +71,95 @@ func ZeroMoneyWithError(code string, err error) Money
 
 ## Arithmetic
 
-Each type exposes the same family of arithmetic operations. The `Int`, `String`, and `Float` variants accept the operand as that scalar type. The base form takes the same type as the receiver.
+The three types share a family of arithmetic operations, although not every type has every variant. The `*Int`, `*String` and `*Float` variants accept the operand as that scalar type. The base form takes the same type as the receiver, except that `Money.Multiply`, `Money.Divide`, `Money.Modulus` and `Money.Remainder` take a unitless `Decimal` factor.
 
-| Method | Also available as |
-|---|---|
-| `Add`, `Subtract`, `Multiply`, `Divide` | `*Int`, `*String`, `*Float` |
-| `Modulus`, `Remainder` | `*Int`, `*String`, `*Float` |
-| `Power` | `*Int`, `*String`, `*Float` |
+| Method | `BigInt` | `Decimal` | `Money` |
+|---|---|---|---|
+| `Add`, `Subtract`, `Multiply`, `Divide` | Base, `*Int`, `*String`, `*Float` | Base, `*Int`, `*String`, `*Float` | Base, `*Int`, `*String`, `*Float` |
+| `Modulus`, `Remainder` | Base, `*Int`, `*String` | Base, `*Int`, `*String`, `*Float` | Base, `*Int`, `*String`, `*Float` |
+| `Power` | Base, `*Int`, `*String`, `*Float` | Base, `*Int`, `*String`, `*Float` | Not available |
 
 ### Cross-type arithmetic
 
-`BigInt` and `Decimal` can operate on each other directly. Money operations accept `Decimal` amounts through `*Decimal` variants.
+`BigInt` and `Decimal` can operate on each other directly, and `Money` accepts `Decimal` and `BigInt` operands through the variants in the following table. Every `*Decimal` and `*Float` variant on `BigInt` returns a `Decimal`, because the result may have a fractional part.
 
 | Receiver | Available cross-type variants |
 |---|---|
 | `BigInt` | `AddDecimal`, `AddFloat`, `SubtractDecimal`, `SubtractFloat`, `MultiplyDecimal`, `MultiplyFloat`, `DivideDecimal`, `DivideFloat`, `PowerDecimal`, `PowerFloat` |
 | `Decimal` | `AddDecimal`, `AddBigInt`, `SubtractDecimal`, `SubtractBigInt`, `MultiplyDecimal`, `MultiplyBigInt`, `DivideDecimal`, `DivideBigInt` (plus `Modulus*`, `Remainder*`, `Power*` variants) |
-| `Money` | `AddDecimal`, `AddBigInt`, `SubtractDecimal`, `SubtractBigInt`, `MultiplyBigInt`, `DivideBigInt` (plus `*Int`, `*Float`, `*String`, `*MinorInt` for scalars; `Multiply(factor Decimal)` and `Divide(factor Decimal)` take a unitless `Decimal` factor; mixing currencies in addition or subtraction raises an error) |
+| `Money` | `AddDecimal`, `AddBigInt`, `SubtractDecimal`, `SubtractBigInt`, `MultiplyBigInt`, `DivideBigInt`, `ModulusBigInt` and `RemainderBigInt`, plus `AddMinorInt` and `SubtractMinorInt`, which take an amount in minor units. Adding or subtracting a value in a different currency sets the chain error. |
 
 ## Logic and comparison
 
 | Method | Purpose |
 |---|---|
-| `BigInt.Cmp(other) (int, error)` | Three-way compare for `BigInt` only. Returns `-1`, `0`, or `1` plus a chain error. `Decimal` and `Money` do not expose `Cmp`; use the `Check*` predicates below. |
-| `Equals`, `LessThan`, `GreaterThan` | Boolean comparisons returning `(bool, error)`. Available on `BigInt`, `Decimal`, and `Money`. `*Int` / `*String` / `*Float` variants exist where cross-type comparison makes sense. |
-| `LessThanOrEqual`, `GreaterThanOrEqual` | Available on `Decimal` only. Returns `(bool, error)`. `BigInt` and `Money` do not expose the `OrEqual` pair. |
-| `CheckEquals`, `CheckLessThan`, `CheckGreaterThan` | Plain `bool` form on all three types. A chain error folds to `false`. |
-| `MustEquals`, `MustLessThan`, `MustGreaterThan` | Plain `bool` form. Panics if the chain carries an error. |
-| `IsZero`, `IsPositive`, `IsNegative` | Sign predicates. |
-| `IsInteger` | Checks whether the value has no fractional part. Available on `BigInt`, `Decimal`, and `Money`. |
+| `BigInt.Cmp(other) (int, error)` | Three-way comparison, on `BigInt` only. Returns `-1`, `0` or `1` with the chain error. `Decimal` and `Money` have no `Cmp`, so they compare through the predicates below. |
+| `Equals`, `LessThan`, `GreaterThan` | Boolean comparisons that return `(bool, error)`, on `BigInt`, `Decimal` and `Money`. All three types have `*Int` and `*String` variants, and `Decimal` and `Money` also have `*Float` variants. |
+| `LessThanOrEqual`, `GreaterThanOrEqual` | Comparisons that return `(bool, error)`, on `Decimal` only. |
+| `CheckEquals`, `CheckLessThan`, `CheckGreaterThan` | Plain `bool` forms on all three types. A chain error gives `false`. |
+| `MustEquals`, `MustLessThan`, `MustGreaterThan` | Plain `bool` forms that panic when the chain carries an error. |
+| `IsZero`, `IsPositive`, `IsNegative` | Sign predicates that return `(bool, error)`. |
+| `IsInteger` | Checks whether the value has no fractional part, on `BigInt`, `Decimal` and `Money`. |
 | `IsBetween(min, max)` | Inclusive range check. |
-| `IsCloseTo(target, tolerance)` | Tolerance-based equality: returns `true` when `|self - target| <= tolerance`. Decimal signature `IsCloseTo(target, tolerance Decimal)`; Money signature `IsCloseTo(target, tolerance Money)`. Available on `Decimal` and `Money`. |
-| `IsEven`, `IsOdd`, `IsMultipleOf(divisor)` | Integer-style predicates (available on `BigInt`, `Decimal`, and `Money` for whole values). |
+| `IsCloseTo(target, tolerance)` | Returns `true` when `\|self - target\| <= tolerance`, on `Decimal` and `Money` only. The `Decimal` form takes `Decimal` arguments and the `Money` form takes `Money` arguments. |
+| `IsEven`, `IsOdd`, `IsMultipleOf(divisor)` | Integer-style predicates on `BigInt`, `Decimal` and `Money`, which apply to whole values. |
+| `CheckIsZero`, `CheckIsEven`, `CheckIsBetween` and the other `CheckIs*` methods | Plain `bool` forms of every `Is*` predicate. A chain error gives `false`. |
+| `MustIsZero`, `MustIsEven`, `MustIsBetween` and the other `MustIs*` methods | Plain `bool` forms of every `Is*` predicate that panic on a chain error. |
+| `When(condition, callback)`, `WhenZero`, `WhenPositive`, `WhenNegative`, `WhenEven`, `WhenOdd`, `WhenInteger`, `WhenMultipleOf`, `WhenBetween` | Conditional fluent steps. Each one applies the callback to the value when the condition holds and returns the value unchanged otherwise. `Decimal` and `Money` also have `WhenCloseTo`. |
 
-The `Check*` family returns plain `bool` with chain errors folded to `false`. The bare-named methods return `(bool, error)`. The `Must*` family panics on chain error.
+In summary, the bare-named methods return `(bool, error)`, the `Check*` family returns a plain `bool` with chain errors giving `false`, and the `Must*` family panics on a chain error.
 
 ## Fluent transformations
 
-Returns a new value of the same type. The chain retains any prior error state.
+Each of the following methods returns a new value and keeps any earlier chain error. Most return the receiver's type, but the percentage helpers on `BigInt` return a `Decimal`.
 
 | Method | Purpose |
 |---|---|
 | `Abs()` | Absolute value. |
-| `Negate()` | Sign flip. |
-| `Decimal.Round(places int32)` | Round to `places` decimal places using banker's rounding. |
-| `Money.RoundToStandard()`, `Money.RoundTo(places uint8, mode currency.RoundingMode)` | Round to the currency's standard precision, or to a chosen precision and rounding mode. |
+| `Negate()` | Reverses the sign. |
+| `Decimal.Round(places int32)` | Rounds to `places` decimal places using banker's rounding. |
+| `Money.RoundToStandard()`, `Money.RoundTo(places uint8, mode currency.RoundingMode)` | Rounds to the currency's standard precision, or to a chosen precision and rounding mode. |
 | `Ceil()`, `Floor()`, `Truncate()` | Rounding modes. |
-| `AddPercent(p)`, `SubtractPercent(p)`, `GetPercent(p)` | Percentage helpers. `GetPercent` returns `value * p / 100`. Variants: `*Int`, `*String`, `*Float`. |
+| `AddPercent(p)`, `SubtractPercent(p)`, `GetPercent(p)` | Percentage helpers with `*Int`, `*String` and `*Float` variants. `GetPercent` returns `value * p / 100`. |
+| `AsPercentOf(other)` | Expresses the receiver as a percentage of `other` and returns a `Decimal`. |
 
 ## Aggregates
 
-Aggregates take either a variadic list or a slice. Each type ships matching helpers.
+Each type has matching aggregate functions. The `Sum*`, `Average*`, `Min*`, `Max*` and `AbsSum*` functions take a variadic list, and the `Sort*` functions sort a slice in place and return an error:
 
 ```go
-SumBigInts(...BigInt) BigInt           AverageBigInts(...BigInt) Decimal     MinBigInt(b1, ...others) BigInt
-MaxBigInt(b1, ...others) BigInt        AbsSumBigInts(...BigInt) BigInt       SortBigInts(slice)
-SortBigIntsReverse(slice)
-// b.Allocate(ratios ...int64) ([]BigInt, error): method on BigInt; distributes b across ratios with fair rounding
+func SumBigInts(bigints ...BigInt) BigInt
+func AverageBigInts(bigints ...BigInt) Decimal
+func MinBigInt(b1 BigInt, others ...BigInt) BigInt
+func MaxBigInt(b1 BigInt, others ...BigInt) BigInt
+func AbsSumBigInts(bigints ...BigInt) BigInt
+func SortBigInts(bigints []BigInt) error
+func SortBigIntsReverse(bigints []BigInt) error
 
-SumDecimals(...Decimal) Decimal        AverageDecimals(...Decimal) Decimal   MinDecimal(d1, ...others) Decimal
-MaxDecimal(d1, ...others) Decimal      AbsSumDecimals(...Decimal) Decimal    SortDecimals(slice)
-SortDecimalsReverse(slice)
+func SumDecimals(decimals ...Decimal) Decimal
+func AverageDecimals(decimals ...Decimal) Decimal
+func MinDecimal(d1 Decimal, others ...Decimal) Decimal
+func MaxDecimal(d1 Decimal, others ...Decimal) Decimal
+func AbsSumDecimals(decimals ...Decimal) Decimal
+func SortDecimals(decimals []Decimal) error
+func SortDecimalsReverse(decimals []Decimal) error
 
-SumMoney(...Money) Money               AverageMoney(...Money) Money          MinMoney(m1, ...others) Money
-MaxMoney(m1, ...others) Money          AbsSumMoney(...Money) Money           SortMoney(slice)
-SortMoneyReverse(slice)
+func SumMoney(monies ...Money) Money
+func AverageMoney(monies ...Money) Money
+func MinMoney(m1 Money, others ...Money) Money
+func MaxMoney(m1 Money, others ...Money) Money
+func AbsSumMoney(monies ...Money) Money
+func SortMoney(monies []Money) error
+func SortMoneyReverse(monies []Money) error
 ```
 
-Note: `AverageBigInts` returns a `Decimal` (not a `BigInt`) because the average of integers can have a fractional part.
+`AverageBigInts` returns a `Decimal` rather than a `BigInt`, because the average of integers can have a fractional part.
 
-`Allocate` is a method on each numeric type (`BigInt.Allocate`, `Decimal.Allocate`, `Money.Allocate`) that splits the receiver across a set of integer ratios while ensuring the parts sum to the original. This is the right primitive for dividing an invoice total across line items without rounding drift.
+`Allocate(ratios ...int64)` is a method on each numeric type (`BigInt.Allocate`, `Decimal.Allocate` and `Money.Allocate`). It splits the receiver across a set of integer ratios and returns the parts as a slice with an error. Because the parts always sum to the original, dividing an invoice total across line items with `Allocate` leaves no rounding drift.
 
 ## In-place mutations
 
-The `*InPlace` methods mutate the receiver instead of returning a new value. They are available on `BigInt`, `Decimal`, and `Money`.
+The `*InPlace` methods change the receiver instead of returning a new value, and they are available on `BigInt`, `Decimal` and `Money`. `Money.MultiplyInPlace` takes a `Decimal` factor, and the other methods take the receiver's type:
 
 ```go
 AddInPlace(other)
@@ -155,13 +174,16 @@ MultiplyInPlace(other)
 | `BigInt.ToDecimal()` | Widens a `BigInt` to a `Decimal`. |
 | `Decimal.ToBigInt()` | Narrows a `Decimal` to a `BigInt`, truncating the fractional part. |
 | `Money.Amount() (Decimal, error)` | Extracts the `Decimal` amount. |
-| `Money.CurrencyCode() (string, error)` | Returns the ISO 4217 (or custom-registered) currency code, propagating any chain error. |
+| `Money.CurrencyCode() (string, error)` | Returns the ISO 4217 or custom-registered currency code, with any chain error. |
+| `Int64() (int64, error)`, `Float64() (float64, error)` | Converts a `BigInt` or `Decimal` to a Go number. `MustInt64` and `MustFloat64` panic on a chain error. |
 | `String() (string, error)` | Canonical string form. Returns the chain error alongside the rendered text. |
-| `MustString() string` | Canonical string form. Panics on chain error. |
+| `MustString() string` | Canonical string form, which panics on a chain error. |
 | `Err() error` | Returns any error accumulated through the fluent chain. |
-| `Must()` | Returns the value if no error; panics otherwise. |
+| `Must()` | Returns the value, or panics when the chain carries an error. |
 
 ## Currency conversion
+
+Exchange rates and converters turn a `Money` value into another currency. The single-base form has the following functions:
 
 ```go
 func NewExchangeRates(baseCurrency string, rates map[string]Decimal) (ExchangeRates, error)
@@ -170,9 +192,9 @@ func NewConverter(rates ExchangeRates) *Converter
 func (c *Converter) Convert(source Money, targetCode string) Money
 ```
 
-`Converter` handles single-base conversions. `InvertRates` rebuilds an `ExchangeRates` set against a new base currency without losing precision.
+`Converter` handles conversions through one base currency, and `InvertRates` rebuilds an `ExchangeRates` set against a new base currency without losing precision.
 
-For cross-rate accuracy (EUR to JPY without routing through USD), use the matrix form. `RateMatrix` stores a full source-to-target rate map, so the converter handles any pair of supported currencies directly:
+The matrix form gives accurate cross rates, such as EUR to JPY without routing through USD. `RateMatrix` stores a full source-to-target rate map, so its converter handles any pair of supported currencies directly:
 
 ```go
 type RateMatrix struct {
@@ -188,9 +210,11 @@ func (c *MatrixConverter) Supports(code string) bool
 func (c *MatrixConverter) CanConvert(from, to string) bool
 ```
 
-`NewRateMatrix` initialises identity rates for every currency it sees, populates the matrix from `baseRates` (and their inverses), then applies any direct `overrides` so cross-rates can bypass routing through the base currency.
+`NewRateMatrix` sets identity rates for every currency it sees and fills the matrix from `baseRates` and their inverses. It then applies any direct `overrides`, so that cross rates can bypass the base currency.
 
 ## Number formatting
+
+Locale-aware formatting of plain numbers uses the following type and functions:
 
 ```go
 type NumberLocale struct { /* ... */ }
@@ -198,42 +222,51 @@ func GetNumberLocale(locale string) NumberLocale
 func FormatNumberString(s string, locale NumberLocale) string
 ```
 
-`NumberLocale` is a struct describing the formatting rules for a locale. `GetNumberLocale` is the constructor that resolves a locale tag to a populated `NumberLocale` value. Unrecognised locales fall back to `LocaleEnGB`.
+`NumberLocale` is a struct that describes the formatting rules for a locale. `GetNumberLocale` resolves a locale tag to a populated `NumberLocale` value, and unrecognised locales fall back to `LocaleEnGB`.
 
 ### Decimal formatting
+
+`Decimal` has the following formatting methods:
 
 ```go
 func (d Decimal) Format(locale string) (string, error)
 func (d Decimal) MustFormat(locale string) string
 ```
 
-`Format` keeps full precision while applying the locale's separators. `MustFormat` panics on chain error.
+`Format` keeps full precision while it applies the locale's separators, and `MustFormat` panics on a chain error.
 
 ### Money formatting
 
+`Money` has the following formatting methods:
+
 ```go
+func (m Money) Number() (string, error)               // Full-precision amount, plain digits
+func (m Money) MustNumber() string                    // Panics on error
 func (m Money) RoundedNumber() (string, error)        // Currency-rounded amount, plain digits
+func (m Money) MustRoundedNumber() string             // Panics on error
 func (m Money) FormattedNumber() (string, error)      // Default-locale grouped number
-func (m Money) MustFormattedNumber() string           // Panic on error
+func (m Money) MustFormattedNumber() string           // Panics on error
 func (m Money) Format(localeID string) (string, error)        // Currency string with symbol for the locale
-func (m Money) MustFormat(localeID string) string             // Panic on error
+func (m Money) MustFormat(localeID string) string             // Panics on error
 func (m Money) DefaultFormat() string                         // Currency string in en-GB
 func (m Money) RoundedDefaultFormat() string                  // Currency-rounded amount in en-GB
 ```
 
-`Money.Format` emits a fully localised currency string (symbol position, separators, fraction digits) while `RoundedNumber` and `FormattedNumber` return digit-only renderings useful for embedding in custom layouts.
+`Money.Format` formats the amount and currency for the locale. To get a number without a currency symbol, use `Number` for full precision, `RoundedNumber` for currency rounding or `FormattedNumber` to retain the currency’s trailing decimal places.
 
 ## Currency registration
+
+One function adds currencies to the built-in list:
 
 ```go
 func RegisterCurrency(code string, definition CurrencyDefinition)
 ```
 
-Registers a non-standard currency (cryptocurrency, test currency, legacy unit).
+`RegisterCurrency` registers a non-standard currency, such as a cryptocurrency, a test currency or a legacy unit.
 
 ## Error propagation
 
-Every `BigInt`, `Decimal`, and `Money` carries an optional error. When an operation in a fluent chain fails, subsequent operations become no-ops and the error is observable through `Err()`.
+Every `BigInt`, `Decimal` and `Money` value carries an optional error. When an operation in a fluent chain fails, the later operations do nothing and `Err()` reports the error, as the following example shows:
 
 ```go
 total := maths.NewDecimalFromString("19.99").
@@ -246,18 +279,20 @@ if err := total.Err(); err != nil {
 }
 ```
 
-The `Check*` family of predicates folds chain errors to `false`. The `Must*` family panics on chain error.
+The `Check*` family of predicates returns `false` when the chain carries an error, and the `Must*` family panics.
 
 ## Constants
 
-| Constant | Value |
-|---|---|
-| `Base10` | Common base for formatting. |
-| `Value10` | Decimal literal `10`. |
-| `Value100` | Decimal literal `100`. |
+The package exports the following untyped integer constants.
+
+| Constant | Value | Meaning |
+|---|---|---|
+| `Base10` | `10` | Number base used when parsing number strings. |
+| `Value10` | `10` | The value ten, used by `TenBigInt` and `TenDecimal`. |
+| `Value100` | `100` | The value one hundred, used by `HundredBigInt` and `HundredDecimal`. |
 
 ## See also
 
 - [About maths](../explanation/about-maths.md) for IEEE-754 pitfalls and design rationale.
-- [How to maths](../how-to/maths.md) for tax calculation, invoice splitting, and multi-currency recipes.
+- [How to do financial arithmetic with Decimal and Money](../how-to/maths.md) for tax calculation, invoice splitting and multi-currency recipes.
 - [`doc.go`](https://github.com/piko-sh/piko/blob/master/wdk/maths/doc.go) for allocation and precision rationale in source form.

@@ -78,7 +78,7 @@ func logCollectedDiagnostics(ctx context.Context, rctx *renderContext) {
 			for k, v := range w.Details {
 				attrs = append(attrs, logger_domain.String(k, v))
 			}
-			l.Warn(w.Message, attrs...)
+			l.Warn(ctx, w.Message, attrs...)
 		}
 	}
 
@@ -88,7 +88,7 @@ func logCollectedDiagnostics(ctx context.Context, rctx *renderContext) {
 			for k, v := range e.Details {
 				attrs = append(attrs, logger_domain.String(k, v))
 			}
-			l.Error(e.Message, append(attrs, logger_domain.Error(e.Err))...)
+			l.Error(ctx, e.Message, append(attrs, logger_domain.Error(e.Err))...)
 		}
 	}
 }
@@ -145,7 +145,7 @@ var (
 		ast_domain.WriterPartEscapeString: func(p *ast_domain.WriterPart, qw *qt.Writer) { qw.E().S(p.StringValue) },
 		ast_domain.WriterPartInt:          func(p *ast_domain.WriterPart, qw *qt.Writer) { qw.N().DL(p.IntValue) },
 		ast_domain.WriterPartUint:         func(p *ast_domain.WriterPart, qw *qt.Writer) { qw.N().DUL(p.UintValue) },
-		ast_domain.WriterPartFloat:        func(p *ast_domain.WriterPart, qw *qt.Writer) { qw.N().F(p.FloatValue) },
+		ast_domain.WriterPartFloat:        func(p *ast_domain.WriterPart, qw *qt.Writer) { qw.N().FPrec(p.FloatValue, -1) },
 		ast_domain.WriterPartBool:         func(p *ast_domain.WriterPart, qw *qt.Writer) { writePartBool(p.BoolValue, qw) },
 		ast_domain.WriterPartAny:          func(p *ast_domain.WriterPart, qw *qt.Writer) { writePartAny(p.AnyValue, qw) },
 		ast_domain.WriterPartFNVString:    writePartFNVString,

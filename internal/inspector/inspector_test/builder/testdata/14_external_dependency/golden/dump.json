@@ -13,6 +13,8 @@
           "defined_in_file_path": "14_external_dependency/src/main.go",
           "type_string": "main.Request",
           "underlying_type_string": "struct{ID uuid.UUID}",
+          "canonical_type_string": "testcase_14_external_dependency.Request",
+          "canonical_underlying_type_string": "struct{ID github.com/google/uuid.UUID}",
           "fields": [
             {
               "definition_file_path": "14_external_dependency/src/main.go",
@@ -22,11 +24,13 @@
               "declaring_type_name": "Request",
               "name": "ID",
               "type_string": "uuid.UUID",
+              "canonical_type_string": "github.com/google/uuid.UUID",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "element",
                   "type_string": "byte",
+                  "canonical_type_string": "byte",
                   "role": "element",
                   "underlying_type_string": "byte",
                   "pkg_path": "",

@@ -213,7 +213,8 @@ func watchdogDownload(ctx context.Context, cc *CommandContext, arguments []strin
 	fs := flag.NewFlagSet("watchdog download", flag.ContinueOnError)
 	fs.SetOutput(cc.Stderr)
 
-	outputDirectory := fs.String("output", ".", "Directory to save downloaded profile")
+	directoryFlag := fs.String(flagNameDir, ".", "Directory to save downloaded profile")
+	fs.StringVar(directoryFlag, "d", ".", "Directory to save downloaded profile (shorthand)")
 	latest := fs.Bool("latest", false, "Download the latest profile of the given type")
 	typeFilter := fs.String(flagNameType, "", "Profile type for --latest (e.g. heap, goroutine)")
 	skipSidecar := fs.Bool("skip-sidecar", false, "Skip downloading the paired JSON sidecar metadata file")
@@ -223,6 +224,12 @@ func watchdogDownload(ctx context.Context, cc *CommandContext, arguments []strin
 	positional, err := parseInterspersed(fs, arguments)
 	if err != nil {
 		return helpOrError(err)
+	}
+
+	outputDirectory, err := resolveOutputDirectory(cc.Opts, *directoryFlag, isFlagSet(fs, flagNameDir, "d"),
+		"watchdog download", directoryCommandFormats)
+	if err != nil {
+		return err
 	}
 
 	filename, err := resolveDownloadFilename(ctx, cc, positional, *latest, *typeFilter)
@@ -241,14 +248,14 @@ func watchdogDownload(ctx context.Context, cc *CommandContext, arguments []strin
 		return err
 	}
 
-	filePath, err := writeWatchdogProfileFile(cc, filename, profileData, *outputDirectory)
+	filePath, err := writeWatchdogProfileFile(cc, filename, profileData, outputDirectory)
 	if err != nil {
 		return err
 	}
 
 	sidecarPath := ""
 	if !*skipSidecar {
-		sidecarPath = downloadSidecarBestEffort(downloadCtx, cc, filename, *outputDirectory)
+		sidecarPath = downloadSidecarBestEffort(downloadCtx, cc, filename, outputDirectory)
 	}
 
 	return displayDownloadResult(cc, filename, filePath, profileData, sidecarPath)
@@ -312,7 +319,7 @@ Flags:
 Examples:
   piko watchdog download heap-2026-04-18T10-30-00.pprof
   piko watchdog download --latest --type heap
-  piko watchdog download --latest --type goroutine --output ./profiles
+  piko watchdog download --latest --type goroutine --dir ./profiles
 `)
 	}
 }

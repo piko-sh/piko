@@ -26,6 +26,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko/internal/apitest"
+	"piko.sh/piko/internal/email/email_domain"
 	"piko.sh/piko/wdk/email"
 )
 
@@ -48,9 +49,39 @@ func TestEmailFacadeAPI(t *testing.T) {
 		"DeadLetterEntry": email.DeadLetterEntry{},
 
 		"EmailNameDefault": email.EmailNameDefault,
+
+		"PremailerOptions": email.PremailerOptions{},
+
+		"DefaultPremailerOptions": email.DefaultPremailerOptions,
+
+		"WithRateLimit": email.WithRateLimit,
+
+		"WithUnlimitedRate": email.WithUnlimitedRate,
 	}
 
 	apitest.Check(t, surface, filepath.Join("facade_test.golden.yaml"))
+}
+
+func TestDefaultPremailerOptions_KeepsInliningDefaults(t *testing.T) {
+	t.Parallel()
+
+	opts := email.DefaultPremailerOptions()
+
+	require.True(t, opts.ExpandShorthands)
+	require.True(t, opts.MakeLeftoverImportant)
+	require.True(t, opts.KeepBangImportant)
+	require.Empty(t, opts.Theme, "an empty theme lets the renderer fall back to the site theme")
+}
+
+func TestProviderOptions_ConfigureRateLimit(t *testing.T) {
+	t.Parallel()
+
+	defaults := email_domain.ProviderRateLimitConfig{CallsPerSecond: 10, Burst: 5}
+
+	require.NotNil(t, email_domain.ApplyProviderOptions(defaults))
+	require.NotNil(t, email_domain.ApplyProviderOptions(defaults, email.WithRateLimit(1, 1)))
+	require.Nil(t, email_domain.ApplyProviderOptions(defaults, email.WithUnlimitedRate()),
+		"WithUnlimitedRate must turn the limiter off")
 }
 
 func TestNewEmailBuilder_NilServiceYieldsPanicSafeBuilder(t *testing.T) {

@@ -1010,6 +1010,215 @@ describe('ActionExecutor', () => {
         });
     });
 
+    describe('HTTP method', () => {
+        const okResponse = (): Response => new Response(JSON.stringify({status: 200, data: {}}), {
+            status: 200,
+            headers: {'Content-Type': 'application/json'}
+        });
+
+        it('sends GET arguments in the query string without a body', async () => {
+            fetchSpy.mockResolvedValueOnce(okResponse());
+
+            await callServerActionDirect('resource.Fetch', [{id: 'a b', tags: ['x', 'y']}], 'GET');
+
+            const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+            expect(init.method).toBe('GET');
+            expect(init.body).toBeUndefined();
+            const params = new URL(url, 'http://localhost').searchParams;
+            expect(new URL(url, 'http://localhost').pathname).toBe('/_piko/actions/resource.Fetch');
+            expect(params.get('id')).toBe('a b');
+            expect(params.get('tags[0]')).toBe('x');
+            expect(params.get('tags[1]')).toBe('y');
+            expect(params.get('_csrf_ephemeral_token')).toBe('test-ephemeral-token');
+            expect((init.headers as Record<string, string>)['X-CSRF-Action-Token']).toBe('test-action-token');
+        });
+
+        it('sends DELETE arguments in a JSON body', async () => {
+            fetchSpy.mockResolvedValueOnce(okResponse());
+
+            await callServerActionDirect('resource.Remove', [{id: 7}], 'DELETE');
+
+            const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+            expect(url).toBe('/_piko/actions/resource.Remove');
+            expect(init.method).toBe('DELETE');
+            expect(JSON.parse(init.body as string)).toMatchObject({id: 7});
+        });
+
+        it('resolves a HEAD request without parsing its empty body', async () => {
+            fetchSpy.mockResolvedValueOnce(new Response(null, {status: 200}));
+
+            const result = await callServerActionDirect('resource.Exists', [{id: 1}], 'HEAD');
+
+            expect(result.status).toBe(200);
+            expect((fetchSpy.mock.calls[0] as [string, RequestInit])[1].method).toBe('HEAD');
+        });
+
+        it('rejects a failed HEAD request with its status', async () => {
+            fetchSpy.mockResolvedValueOnce(new Response(null, {status: 404}));
+
+            await expect(callServerActionDirect('resource.Exists', [], 'HEAD'))
+                .rejects.toMatchObject({status: 404, message: 'Action failed with status 404'});
+        });
+
+        it('resolves a 204 response without parsing a body', async () => {
+            fetchSpy.mockResolvedValueOnce(new Response(null, {status: 204}));
+
+            const result = await callServerActionDirect('resource.Remove', [{id: 1}], 'DELETE');
+
+            expect(result.status).toBe(204);
+        });
+
+        it('resolves a streamed HEAD request with no data', async () => {
+            fetchSpy.mockResolvedValueOnce(new Response(null, {status: 200, headers: {'Content-Type': 'text/event-stream'}}));
+
+            const result = await callServerActionDirect('resource.Exists', [], 'HEAD', {onProgress: vi.fn()});
+
+            expect(result.data).toBeUndefined();
+        });
+
+        it('resolves a streamed 204 response with no data', async () => {
+            fetchSpy.mockResolvedValueOnce(new Response(null, {status: 204}));
+
+            const result = await callServerActionDirect('resource.Touch', [], 'POST', {onProgress: vi.fn()});
+
+            expect(result.data).toBeUndefined();
+        });
+
+        it('rejects a failed streamed HEAD request with its status', async () => {
+            fetchSpy.mockResolvedValueOnce(new Response(null, {status: 410}));
+
+            await expect(callServerActionDirect('resource.Exists', [], 'HEAD', {onProgress: vi.fn()}))
+                .rejects.toMatchObject({status: 410, message: 'Action failed with status 410'});
+        });
+
+        it.each([
+            ['a direct call', undefined],
+            ['a streamed call', {onProgress: vi.fn()}]
+        ])('rejects file arguments on GET in %s without sending', async (_name, options) => {
+            await expect(callServerActionDirect('resource.Fetch', [{upload: new File(['x'], 'a.txt')}], 'GET', options))
+                .rejects.toMatchObject({status: 400, data: 'invalid_arguments'});
+
+            expect(fetchSpy).not.toHaveBeenCalled();
+        });
+
+        it.each(['TOO_MANY_QUERY_ARGUMENTS', 'INVALID_QUERY'])('surfaces the %s code from a rejected query string', async (code) => {
+            fetchSpy.mockResolvedValueOnce(new Response(JSON.stringify({status: 400, code, message: 'Rejected query'}), {
+                status: 400,
+                headers: {'Content-Type': 'application/json'}
+            }));
+
+            await expect(callServerActionDirect('resource.Fetch', [{id: 1}], 'GET'))
+                .rejects.toMatchObject({status: 400, message: 'Rejected query', data: code});
+        });
+
+        it('does not retry arguments a GET request cannot carry', async () => {
+            const onError = vi.fn();
+
+            await expect(handleAction(
+                action('resource.Fetch', {upload: new Blob(['x'])}).setMethod('GET').setRetry(3).setOnError(onError),
+                element
+            )).rejects.toMatchObject({status: 400, data: 'invalid_arguments'});
+
+            expect(fetchSpy).not.toHaveBeenCalled();
+            expect(onError).toHaveBeenCalledWith(expect.objectContaining({status: 400}));
+        });
+
+        it('uses the method set on a generated action builder', async () => {
+            fetchSpy.mockResolvedValueOnce(okResponse());
+
+            await action<unknown>('resource.Fetch', {id: '1'}).setMethod('GET').call();
+
+            const [url, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+            expect(init.method).toBe('GET');
+            expect(url).toContain('id=1');
+        });
+    });
+
+    describe('captcha token refresh', () => {
+        const okResponse = (): Response => new Response(JSON.stringify({status: 200, data: {}}), {
+            status: 200,
+            headers: {'Content-Type': 'application/json'}
+        });
+
+        afterEach(() => {
+            delete window.__pikoCaptchaRefreshers;
+            vi.useRealTimers();
+        });
+
+        it('sends the token issued for the action', async () => {
+            window.__pikoCaptchaRefreshers = [async () => 'fresh'];
+            fetchSpy.mockResolvedValueOnce(okResponse());
+
+            await callServerActionDirect('contact.Submit', [{_captcha_token: 'old'}]);
+
+            const [, init] = fetchSpy.mock.calls[0] as [string, RequestInit];
+            expect(JSON.parse(init.body as string)).toMatchObject({_captcha_token: 'fresh'});
+        });
+
+        it('applies the request timeout to a refresh that never settles', async () => {
+            vi.useFakeTimers();
+            window.__pikoCaptchaRefreshers = [() => new Promise<string | null>(() => {})];
+
+            const pending = callServerActionDirect('contact.Submit', [{_captcha_token: 'old'}], 'POST', {timeout: 50});
+            const assertion = expect(pending).rejects.toMatchObject({status: 408, message: 'Request timeout'});
+            await vi.advanceTimersByTimeAsync(50);
+
+            await assertion;
+            expect(fetchSpy).not.toHaveBeenCalled();
+        });
+
+        it('cancels a refresh when the caller aborts', async () => {
+            const controller = new AbortController();
+            window.__pikoCaptchaRefreshers = [() => new Promise<string | null>(() => {})];
+
+            const pending = callServerActionDirect('contact.Submit', [{_captcha_token: 'old'}], 'POST', {signal: controller.signal});
+            controller.abort();
+
+            await expect(pending).rejects.toMatchObject({status: 0, message: 'Request cancelled'});
+            expect(fetchSpy).not.toHaveBeenCalled();
+        });
+
+        it('applies the request timeout to a streamed refresh that never settles', async () => {
+            vi.useFakeTimers();
+            window.__pikoCaptchaRefreshers = [() => new Promise<string | null>(() => {})];
+
+            const pending = callServerActionDirect('contact.Submit', [{_captcha_token: 'old'}], 'POST', {
+                timeout: 50,
+                onProgress: vi.fn()
+            });
+            const assertion = expect(pending).rejects.toMatchObject({status: 408, message: 'Request timeout'});
+            await vi.advanceTimersByTimeAsync(50);
+
+            await assertion;
+            expect(fetchSpy).not.toHaveBeenCalled();
+        });
+
+        it('refreshes the token again for each stream reconnect', async () => {
+            vi.useFakeTimers();
+            const issued = ['fresh-1', 'fresh-2'];
+            const refresher = vi.fn(async () => issued.shift() ?? null);
+            window.__pikoCaptchaRefreshers = [refresher];
+            fetchSpy
+                .mockResolvedValueOnce(new Response('{}', {status: 503}))
+                .mockResolvedValueOnce(new Response('event: complete\ndata: {"ok":true}\n\n', {
+                    status: 200,
+                    headers: {'Content-Type': 'text/event-stream'}
+                }));
+
+            const pending = callServerActionDirect('contact.Submit', [{_captcha_token: 'page-load'}], 'POST', {
+                onProgress: vi.fn(),
+                retryStream: {maxReconnects: 1, baseDelay: 10}
+            });
+            await vi.advanceTimersByTimeAsync(10);
+            await pending;
+
+            expect(refresher.mock.calls).toEqual([['page-load', 'contact.Submit'], ['fresh-1', 'contact.Submit']]);
+            const bodies = (fetchSpy.mock.calls as Array<[string, RequestInit]>)
+                .map(([, init]) => JSON.parse(init.body as string) as Record<string, unknown>);
+            expect(bodies.map(body => body._captcha_token)).toEqual(['fresh-1', 'fresh-2']);
+        });
+    });
+
     describe('callServerActionDirect() SSE', () => {
         function createSSEResponse(sseText: string): Response {
             const stream = new ReadableStream({

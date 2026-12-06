@@ -27,6 +27,7 @@ import (
 	"go/token"
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
+	"piko.sh/piko/internal/typefacts"
 )
 
 // collectionPropInfo holds details about a Props struct field that should be populated
@@ -329,34 +330,15 @@ func buildScalarMetadataAssignment(prop collectionPropInfo, sourceMap goast.Expr
 	baseType := getBaseTypeName(prop.TypeExpr)
 
 	var innerAssignment goast.Stmt
-
-	switch baseType {
-	case "string":
-		innerAssignment = buildDirectTypeAssertAssignment(fieldAccess, "string", prop.IsPointer, depth)
-
-	case "bool":
-		innerAssignment = buildDirectTypeAssertAssignment(fieldAccess, "bool", prop.IsPointer, depth)
-
-	case "int":
-		innerAssignment = buildCoercionAssignment(fieldAccess, "CoerceInt", prop.IsPointer, depth)
-	case "int8", "int16", "int32", "int64":
-		innerAssignment = buildGenericCoercionAssignment(fieldAccess, "CoerceSignedInt", baseType, prop.IsPointer, depth)
-	case "uint", "uint8", "uint16", "uint32", "uint64":
-		innerAssignment = buildGenericCoercionAssignment(fieldAccess, "CoerceUnsignedInt", baseType, prop.IsPointer, depth)
-	case "float64":
-		innerAssignment = buildCoercionAssignment(fieldAccess, "CoerceFloat64", prop.IsPointer, depth)
-	case "float32":
-		innerAssignment = buildCoercionAssignment(fieldAccess, "CoerceFloat32", prop.IsPointer, depth)
-
+	switch {
+	case typefacts.IsParsablePrimitive(baseType):
+		innerAssignment = buildPrimitiveMetadataAssignment(fieldAccess, baseType, prop.IsPointer, depth)
+	case isTimeType(prop.TypeExpr):
+		innerAssignment = buildCoercionAssignment(fieldAccess, "CoerceTime", prop.IsPointer, depth)
+	case isStringSliceType(prop.TypeExpr):
+		innerAssignment = buildCoercionAssignment(fieldAccess, "CoerceStringSlice", prop.IsPointer, depth)
 	default:
-
-		if isTimeType(prop.TypeExpr) {
-			innerAssignment = buildCoercionAssignment(fieldAccess, "CoerceTime", prop.IsPointer, depth)
-		} else if isStringSliceType(prop.TypeExpr) {
-			innerAssignment = buildCoercionAssignment(fieldAccess, "CoerceStringSlice", prop.IsPointer, depth)
-		} else {
-			return nil
-		}
+		return nil
 	}
 
 	if innerAssignment == nil {
@@ -364,6 +346,36 @@ func buildScalarMetadataAssignment(prop collectionPropInfo, sourceMap goast.Expr
 	}
 
 	return wrapInMetadataLookup(sourceMap, prop.PropTagName, innerAssignment, depth)
+}
+
+// buildPrimitiveMetadataAssignment generates the assignment of a metadata value to a
+// field whose type typefacts classifies as a parsable primitive.
+//
+// Takes fieldAccess (*goast.SelectorExpr) which is the target field.
+// Takes baseType (string) which is the field's predeclared type name.
+// Takes isPointer (bool) which is true when the field is a pointer.
+// Takes depth (int) which is the nesting depth for variable name generation.
+//
+// Returns goast.Stmt which is the generated assignment, or nil for an unsupported type.
+func buildPrimitiveMetadataAssignment(fieldAccess *goast.SelectorExpr, baseType string, isPointer bool, depth int) goast.Stmt {
+	switch typefacts.BasicKind(baseType) {
+	case typefacts.KindString, typefacts.KindBool:
+		return buildDirectTypeAssertAssignment(fieldAccess, baseType, isPointer, depth)
+	case typefacts.KindSignedInteger:
+		if baseType == IntTypeName {
+			return buildCoercionAssignment(fieldAccess, "CoerceInt", isPointer, depth)
+		}
+		return buildGenericCoercionAssignment(fieldAccess, "CoerceSignedInt", baseType, isPointer, depth)
+	case typefacts.KindUnsignedInteger:
+		return buildGenericCoercionAssignment(fieldAccess, "CoerceUnsignedInt", baseType, isPointer, depth)
+	case typefacts.KindFloat:
+		if baseType == Float32TypeName {
+			return buildCoercionAssignment(fieldAccess, "CoerceFloat32", isPointer, depth)
+		}
+		return buildCoercionAssignment(fieldAccess, "CoerceFloat64", isPointer, depth)
+	default:
+		return nil
+	}
 }
 
 // buildNestedStructAssignment generates code that extracts a nested map from metadata and

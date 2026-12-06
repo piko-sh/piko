@@ -47,37 +47,37 @@ func (s *registryService) GetVariantData(ctx context.Context, variant *registry_
 
 	if variant.StorageBackendID == "" {
 		err := fmt.Errorf("variant %s has empty StorageBackendID", variant.VariantID)
-		l.ReportError(span, err, "Invalid variant: empty StorageBackendID")
+		l.ReportError(ctx, span, err, "Invalid variant: empty StorageBackendID")
 		return nil, fmt.Errorf("getting variant data: %w", err)
 	}
 	if variant.StorageKey == "" {
 		err := fmt.Errorf("variant %s has empty StorageKey", variant.VariantID)
-		l.ReportError(span, err, "Invalid variant: empty StorageKey")
+		l.ReportError(ctx, span, err, "Invalid variant: empty StorageKey")
 		return nil, fmt.Errorf("getting variant data: %w", err)
 	}
 
-	l.Trace("Looking up blob store for variant")
+	l.Trace(ctx, "Looking up blob store for variant")
 	store, ok := s.blobStores[variant.StorageBackendID]
 	if !ok {
-		l.ReportError(span, errors.New(errMessageStorageBackendNotFound), errStorageBackendNotFound,
+		l.ReportError(ctx, span, errors.New(errMessageStorageBackendNotFound), errStorageBackendNotFound,
 			logger_domain.String(logKeyStorageBackendID, variant.StorageBackendID),
 			logger_domain.String(logKeyVariantID, variant.VariantID))
 		return nil, fmt.Errorf("storage backend '%s' not found for variant %s", variant.StorageBackendID, variant.VariantID)
 	}
 
-	l.Trace("Retrieving variant data from blob store")
+	l.Trace(ctx, "Retrieving variant data from blob store")
 	data, err := store.Get(ctx, variant.StorageKey)
 	if err != nil {
 		if errors.Is(err, ErrBlobNotFound) {
-			l.Warn("Variant blob not found",
+			l.Warn(ctx, "Variant blob not found",
 				logger_domain.String(logKeyStorageKey, variant.StorageKey))
 		} else {
-			l.ReportError(span, err, "Failed to retrieve variant data")
+			l.ReportError(ctx, span, err, "Failed to retrieve variant data")
 		}
 		return nil, fmt.Errorf("retrieving variant %q data: %w", variant.VariantID, err)
 	}
 
-	l.Trace("Retrieved variant data successfully")
+	l.Trace(ctx, "Retrieved variant data successfully")
 	return data, nil
 }
 
@@ -102,7 +102,7 @@ func (s *registryService) GetVariantChunk(ctx context.Context, variant *registry
 
 	chunk, err := findAndValidateChunk(variant, chunkID)
 	if err != nil {
-		l.Warn("Chunk lookup failed", logger_domain.Error(err),
+		l.Warn(ctx, "Chunk lookup failed", logger_domain.Error(err),
 			logger_domain.String(logKeyChunkID, chunkID),
 			logger_domain.String(logKeyVariantID, variant.VariantID))
 		return nil, fmt.Errorf("finding chunk %q in variant %q: %w", chunkID, variant.VariantID, err)
@@ -110,26 +110,26 @@ func (s *registryService) GetVariantChunk(ctx context.Context, variant *registry
 
 	store, ok := s.blobStores[chunk.StorageBackendID]
 	if !ok {
-		l.ReportError(span, errors.New(errMessageStorageBackendNotFound), errStorageBackendNotFound,
+		l.ReportError(ctx, span, errors.New(errMessageStorageBackendNotFound), errStorageBackendNotFound,
 			logger_domain.String(logKeyStorageBackendID, chunk.StorageBackendID),
 			logger_domain.String(logKeyChunkID, chunkID))
 		return nil, fmt.Errorf("storage backend '%s' not found for chunk %s", chunk.StorageBackendID, chunkID)
 	}
 
-	l.Trace("Retrieving chunk data from blob store",
+	l.Trace(ctx, "Retrieving chunk data from blob store",
 		logger_domain.String(logKeyStorageKey, chunk.StorageKey),
 		logger_domain.Int64("sizeBytes", chunk.SizeBytes))
 	data, err := store.Get(ctx, chunk.StorageKey)
 	if err != nil {
 		if errors.Is(err, ErrBlobNotFound) {
-			l.Warn("Chunk blob not found", logger_domain.String(logKeyStorageKey, chunk.StorageKey))
+			l.Warn(ctx, "Chunk blob not found", logger_domain.String(logKeyStorageKey, chunk.StorageKey))
 		} else {
-			l.ReportError(span, err, "Failed to retrieve chunk data")
+			l.ReportError(ctx, span, err, "Failed to retrieve chunk data")
 		}
 		return nil, fmt.Errorf("retrieving chunk %q data: %w", chunkID, err)
 	}
 
-	l.Trace("Retrieved chunk data successfully", logger_domain.Int("sequenceNumber", chunk.SequenceNumber))
+	l.Trace(ctx, "Retrieved chunk data successfully", logger_domain.Int("sequenceNumber", chunk.SequenceNumber))
 	return data, nil
 }
 
@@ -155,7 +155,7 @@ func (s *registryService) GetVariantDataRange(ctx context.Context, variant *regi
 	defer span.End()
 
 	if offset < 0 || length <= 0 {
-		l.Warn("Invalid range parameters",
+		l.Warn(ctx, "Invalid range parameters",
 			logger_domain.Int64("offset", offset),
 			logger_domain.Int64("length", length))
 		return nil, ErrRangeNotSatisfiable
@@ -163,65 +163,55 @@ func (s *registryService) GetVariantDataRange(ctx context.Context, variant *regi
 
 	if variant.StorageBackendID == "" {
 		err := fmt.Errorf("variant %s has empty StorageBackendID", variant.VariantID)
-		l.ReportError(span, err, "Invalid variant: empty StorageBackendID")
+		l.ReportError(ctx, span, err, "Invalid variant: empty StorageBackendID")
 		return nil, fmt.Errorf("getting variant data range: %w", err)
 	}
 	if variant.StorageKey == "" {
 		err := fmt.Errorf("variant %s has empty StorageKey", variant.VariantID)
-		l.ReportError(span, err, "Invalid variant: empty StorageKey")
+		l.ReportError(ctx, span, err, "Invalid variant: empty StorageKey")
 		return nil, fmt.Errorf("getting variant data range: %w", err)
 	}
 
-	l.Trace("Looking up blob store for variant range request")
+	l.Trace(ctx, "Looking up blob store for variant range request")
 	store, ok := s.blobStores[variant.StorageBackendID]
 	if !ok {
-		l.ReportError(span, errors.New(errMessageStorageBackendNotFound), errStorageBackendNotFound,
+		l.ReportError(ctx, span, errors.New(errMessageStorageBackendNotFound), errStorageBackendNotFound,
 			logger_domain.String(logKeyStorageBackendID, variant.StorageBackendID),
 			logger_domain.String(logKeyVariantID, variant.VariantID))
 		return nil, fmt.Errorf("storage backend '%s' not found for variant %s", variant.StorageBackendID, variant.VariantID)
 	}
 
-	l.Trace("Retrieving variant data range from blob store")
+	l.Trace(ctx, "Retrieving variant data range from blob store")
 	data, err := store.RangeGet(ctx, variant.StorageKey, offset, length)
 	if err != nil {
 		if errors.Is(err, ErrBlobNotFound) {
-			l.Warn("Variant blob not found for range request",
+			l.Warn(ctx, "Variant blob not found for range request",
 				logger_domain.String(logKeyStorageKey, variant.StorageKey))
 		} else if errors.Is(err, ErrRangeNotSatisfiable) {
-			l.Warn("Range not satisfiable",
+			l.Warn(ctx, "Range not satisfiable",
 				logger_domain.Int64("offset", offset),
 				logger_domain.Int64("length", length))
 		} else {
-			l.ReportError(span, err, "Failed to retrieve variant data range")
+			l.ReportError(ctx, span, err, "Failed to retrieve variant data range")
 		}
 		return nil, fmt.Errorf("retrieving variant %q data range (offset=%d, length=%d): %w", variant.VariantID, offset, length, err)
 	}
 
-	l.Trace("Retrieved variant data range successfully")
+	l.Trace(ctx, "Retrieved variant data range successfully")
 	return data, nil
 }
 
-// GetBlobStore retrieves a blob storage backend by its ID.
+// GetBlobStore finds the storage backend by ID. The caller reports missing backends.
 //
 // Takes backendID (string) which identifies the storage backend to retrieve.
 //
 // Returns BlobStore which provides access to the blob storage operations.
 // Returns error when the specified backend ID is not configured.
 func (s *registryService) GetBlobStore(backendID string) (BlobStore, error) {
-	_, span, l := log.Span(context.Background(), "RegistryService.GetBlobStore",
-		logger_domain.String("backendID", backendID),
-	)
-	defer span.End()
-
-	l.Trace("Looking up blob store by ID")
 	store, ok := s.blobStores[backendID]
 	if !ok {
-		l.ReportError(span, errors.New(errMessageStorageBackendNotFound), errStorageBackendNotFound,
-			logger_domain.String("backendID", backendID))
 		return nil, fmt.Errorf("storage backend '%s' not configured or found", backendID)
 	}
-
-	l.Trace("Blob store found successfully")
 	return store, nil
 }
 
@@ -238,17 +228,17 @@ func (s *registryService) PopGCHints(ctx context.Context, limit int) ([]registry
 	)
 	defer span.End()
 
-	l.Trace("Retrieving GC hints from metadata store")
+	l.Trace(ctx, "Retrieving GC hints from metadata store")
 	hints, err := s.metaStore.PopGCHints(ctx, limit)
 	if err != nil {
-		l.ReportError(span, err, "Failed to pop GC hints")
+		l.ReportError(ctx, span, err, "Failed to pop GC hints")
 		return nil, fmt.Errorf("popping GC hints: %w", err)
 	}
 
 	if len(hints) == 0 {
-		l.Trace("No GC hints available")
+		l.Trace(ctx, "No GC hints available")
 	} else {
-		l.Trace("Retrieved GC hints successfully", logger_domain.Int("hintCount", len(hints)))
+		l.Trace(ctx, "Retrieved GC hints successfully", logger_domain.Int("hintCount", len(hints)))
 	}
 
 	return hints, nil

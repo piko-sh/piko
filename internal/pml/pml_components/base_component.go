@@ -56,6 +56,16 @@ const (
 	paddingIndexFourth = 3
 )
 
+var (
+	// transferredDirectives lists the directive slots a PML component hands from its own
+	// node to the root of the HTML it generates.
+	transferredDirectives = []ast_domain.DirectiveType{
+		ast_domain.DirectiveIf, ast_domain.DirectiveElseIf, ast_domain.DirectiveElse, ast_domain.DirectiveFor,
+		ast_domain.DirectiveShow, ast_domain.DirectiveModel, ast_domain.DirectiveRef, ast_domain.DirectiveKey,
+		ast_domain.DirectiveContext, ast_domain.DirectiveScaffold,
+	}
+)
+
 // BaseComponent provides default implementations for common methods in the
 // pml_domain.Component interface. Concrete components can embed the type to reduce
 // boilerplate code.
@@ -101,28 +111,20 @@ func transferPikoDirectives(from *ast_domain.TemplateNode, to *ast_domain.Templa
 		return
 	}
 
-	to.DirIf = from.DirIf
-	to.DirElseIf = from.DirElseIf
-	to.DirElse = from.DirElse
-	to.DirFor = from.DirFor
-	to.DirShow = from.DirShow
-	to.DirModel = from.DirModel
-	to.DirRef = from.DirRef
-	to.DirKey = from.DirKey
-	to.DirContext = from.DirContext
-	to.DirScaffold = from.DirScaffold
+	for _, kind := range transferredDirectives {
+		to.SetDirective(kind, from.GetDirective(kind))
+		from.SetDirective(kind, nil)
+	}
 
-	to.Binds = from.Binds
-	to.OnEvents = from.OnEvents
-	to.CustomEvents = from.CustomEvents
-	to.DynamicAttributes = from.DynamicAttributes
+	to.SetBinds(from.Binds())
+	to.SetOnEvents(from.OnEvents())
+	to.SetCustomEvents(from.CustomEvents())
+	to.SetDynamicAttributes(from.DynamicAttributes())
 
-	from.DirIf, from.DirElseIf, from.DirElse, from.DirFor, from.DirShow = nil, nil, nil, nil, nil
-	from.DirModel, from.DirRef, from.DirKey, from.DirContext, from.DirScaffold = nil, nil, nil, nil, nil
-	from.Binds = nil
-	from.OnEvents = nil
-	from.CustomEvents = nil
-	from.DynamicAttributes = nil
+	from.SetBinds(nil)
+	from.SetOnEvents(nil)
+	from.SetCustomEvents(nil)
+	from.SetDynamicAttributes(nil)
 }
 
 // getNodeDataAttr reads a data attribute value from a node's attribute list.

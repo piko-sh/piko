@@ -51,6 +51,16 @@ type Location struct {
 	Column int
 }
 
+// Diagnostic describes a structural problem found while splitting a single-file component
+// into its blocks.
+type Diagnostic struct {
+	// Message explains the problem.
+	Message string
+
+	// Location is where the unclosed comment, tag or block starts.
+	Location Location
+}
+
 // Script represents a script block with its content, attributes, and location
 // information.
 type Script struct {
@@ -148,6 +158,10 @@ type ParseResult struct {
 	// Timelines holds the parsed piko:timeline blocks. Multiple blocks are supported, each
 	// optionally targeting a different viewport via a media attribute on the tag.
 	Timelines []TimelineBlock
+
+	// Diagnostics lists structural errors encountered while recovering the component's
+	// blocks.
+	Diagnostics []Diagnostic
 
 	// TemplateLocation is where the template tag starts in the source file.
 	TemplateLocation Location

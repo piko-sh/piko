@@ -25,11 +25,12 @@
 //
 // # Getting started
 //
-// Obtain a logger for your package using [GetLogger], then call its level methods (Trace,
-// Debug, Info, Warn, Error) with structured attributes:
+// Use [From] to select the request logger, with the package logger as a fallback.
 //
-//	log := logger.GetLogger("mypackage")
-//	log.Info("Request processed",
+//	var log = logger.GetLogger("mypackage")
+//
+//	ctx, l := logger.From(ctx, log)
+//	l.Info(ctx, "Request processed",
 //	    logger.String("user_id", userID),
 //	    logger.Int("status_code", 200),
 //	)
@@ -64,6 +65,6 @@
 //
 // # Thread safety
 //
-// All exported functions and the [Logger] interface are safe for concurrent use. Output
+// All exported functions and [Logger] methods are safe for concurrent use. Output
 // handlers are managed through an internal mutex-protected registry.
 package logger

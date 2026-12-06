@@ -64,8 +64,8 @@ type ActionSpec struct {
 	// from the action path, for example "customerCreate" from "customer.create".
 	TSFunctionName string
 
-	// Configuration (from optional interfaces) HTTPMethod is the HTTP method (default:
-	// "POST"). Set via MethodOverridable interface.
+	// HTTPMethod names the HTTP method returned by the action's Method method, or POST by
+	// default.
 	HTTPMethod string
 
 	// CallParams contains the parameters of the Call method. May be empty if the action
@@ -126,6 +126,10 @@ type ParamSpec struct {
 	// null").
 	TSType string
 
+	// Instantiation describes the parameter's type when it is a generic instantiation, so
+	// its TypeScript declaration can be emitted, or nil otherwise.
+	Instantiation *TypeSpec
+
 	// JSONName is the JSON field name (from json tag or converted from Go name).
 	JSONName string
 
@@ -162,8 +166,20 @@ type TypeSpec struct {
 	// Description is the godoc comment for the type.
 	Description string
 
-	// Fields contains the struct fields.
+	// Fields contains the struct fields. For a generic type they are written in terms of
+	// TypeParams.
 	Fields []FieldSpec
+
+	// TypeParams names the type parameters of a generic type, in declaration order.
+	TypeParams []string
+
+	// Generic is the generic type a generic instantiation instantiates, or nil for any other
+	// type.
+	Generic *TypeSpec
+
+	// TypeArguments holds the type arguments of a generic instantiation, one per type
+	// parameter of Generic.
+	TypeArguments []*TypeSpec
 }
 
 // FieldSpec describes a field within a struct type.

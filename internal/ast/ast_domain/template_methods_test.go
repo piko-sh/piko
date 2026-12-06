@@ -435,140 +435,126 @@ func TestGetDirective(t *testing.T) {
 
 	t.Run("gets DirIf from dedicated field", func(t *testing.T) {
 		directive := &Directive{Type: DirectiveIf, RawExpression: "condition"}
-		node := &TemplateNode{
+		node := (&TemplateNode{
 			NodeType: NodeElement,
-			DirIf:    directive,
-		}
+		}).SetDirective(DirectiveIf, directive)
 		result := node.GetDirective(DirectiveIf)
 		assert.Equal(t, directive, result)
 	})
 
 	t.Run("gets DirElseIf from dedicated field", func(t *testing.T) {
 		directive := &Directive{Type: DirectiveElseIf, RawExpression: "other"}
-		node := &TemplateNode{
-			NodeType:  NodeElement,
-			DirElseIf: directive,
-		}
+		node := (&TemplateNode{
+			NodeType: NodeElement,
+		}).SetDirective(DirectiveElseIf, directive)
 		result := node.GetDirective(DirectiveElseIf)
 		assert.Equal(t, directive, result)
 	})
 
 	t.Run("gets DirElse from dedicated field", func(t *testing.T) {
 		directive := &Directive{Type: DirectiveElse}
-		node := &TemplateNode{
+		node := (&TemplateNode{
 			NodeType: NodeElement,
-			DirElse:  directive,
-		}
+		}).SetDirective(DirectiveElse, directive)
 		result := node.GetDirective(DirectiveElse)
 		assert.Equal(t, directive, result)
 	})
 
 	t.Run("gets DirFor from dedicated field", func(t *testing.T) {
 		directive := &Directive{Type: DirectiveFor, RawExpression: "item in items"}
-		node := &TemplateNode{
+		node := (&TemplateNode{
 			NodeType: NodeElement,
-			DirFor:   directive,
-		}
+		}).SetDirective(DirectiveFor, directive)
 		result := node.GetDirective(DirectiveFor)
 		assert.Equal(t, directive, result)
 	})
 
 	t.Run("gets DirShow from dedicated field", func(t *testing.T) {
 		directive := &Directive{Type: DirectiveShow, RawExpression: "visible"}
-		node := &TemplateNode{
+		node := (&TemplateNode{
 			NodeType: NodeElement,
-			DirShow:  directive,
-		}
+		}).SetDirective(DirectiveShow, directive)
 		result := node.GetDirective(DirectiveShow)
 		assert.Equal(t, directive, result)
 	})
 
 	t.Run("gets DirModel from dedicated field", func(t *testing.T) {
 		directive := &Directive{Type: DirectiveModel, RawExpression: "inputValue"}
-		node := &TemplateNode{
+		node := (&TemplateNode{
 			NodeType: NodeElement,
-			DirModel: directive,
-		}
+		}).SetDirective(DirectiveModel, directive)
 		result := node.GetDirective(DirectiveModel)
 		assert.Equal(t, directive, result)
 	})
 
 	t.Run("gets DirRef from dedicated field", func(t *testing.T) {
 		directive := &Directive{Type: DirectiveRef, Arg: "myRef"}
-		node := &TemplateNode{
+		node := (&TemplateNode{
 			NodeType: NodeElement,
-			DirRef:   directive,
-		}
+		}).SetDirective(DirectiveRef, directive)
 		result := node.GetDirective(DirectiveRef)
 		assert.Equal(t, directive, result)
 	})
 
 	t.Run("gets DirClass from dedicated field", func(t *testing.T) {
 		directive := &Directive{Type: DirectiveClass}
-		node := &TemplateNode{
+		node := (&TemplateNode{
 			NodeType: NodeElement,
-			DirClass: directive,
-		}
+		}).SetDirective(DirectiveClass, directive)
 		result := node.GetDirective(DirectiveClass)
 		assert.Equal(t, directive, result)
 	})
 
 	t.Run("gets DirStyle from dedicated field", func(t *testing.T) {
 		directive := &Directive{Type: DirectiveStyle}
-		node := &TemplateNode{
+		node := (&TemplateNode{
 			NodeType: NodeElement,
-			DirStyle: directive,
-		}
+		}).SetDirective(DirectiveStyle, directive)
 		result := node.GetDirective(DirectiveStyle)
 		assert.Equal(t, directive, result)
 	})
 
 	t.Run("gets DirText from dedicated field", func(t *testing.T) {
 		directive := &Directive{Type: DirectiveText, RawExpression: "message"}
-		node := &TemplateNode{
+		node := (&TemplateNode{
 			NodeType: NodeElement,
-			DirText:  directive,
-		}
+		}).SetDirective(DirectiveText, directive)
 		result := node.GetDirective(DirectiveText)
 		assert.Equal(t, directive, result)
 	})
 
 	t.Run("gets DirHTML from dedicated field", func(t *testing.T) {
 		directive := &Directive{Type: DirectiveHTML, RawExpression: "rawContent"}
-		node := &TemplateNode{
+		node := (&TemplateNode{
 			NodeType: NodeElement,
-			DirHTML:  directive,
-		}
+		}).SetDirective(DirectiveHTML, directive)
 		result := node.GetDirective(DirectiveHTML)
 		assert.Equal(t, directive, result)
 	})
 
 	t.Run("gets DirKey from dedicated field", func(t *testing.T) {
 		directive := &Directive{Type: DirectiveKey, RawExpression: "item.id"}
-		node := &TemplateNode{
+		node := (&TemplateNode{
 			NodeType: NodeElement,
-			DirKey:   directive,
-		}
+		}).SetDirective(DirectiveKey, directive)
 		result := node.GetDirective(DirectiveKey)
 		assert.Equal(t, directive, result)
 	})
 
 	t.Run("gets DirContext from dedicated field", func(t *testing.T) {
 		directive := &Directive{Type: DirectiveContext}
-		node := &TemplateNode{
-			NodeType:   NodeElement,
-			DirContext: directive,
-		}
+		node := (&TemplateNode{
+			NodeType: NodeElement,
+		}).SetDirective(DirectiveContext, directive)
 		result := node.GetDirective(DirectiveContext)
 		assert.Equal(t, directive, result)
 	})
 
 	t.Run("falls back to Directives slice for unknown types", func(t *testing.T) {
 		directive := Directive{Type: DirectiveTimeline}
-		node := &TemplateNode{
-			NodeType:   NodeElement,
-			Directives: []Directive{directive},
-		}
+		node := (&TemplateNode{
+			NodeType: NodeElement,
+		}).SetDirectives([]Directive{directive})
 		result := node.GetDirective(DirectiveTimeline)
 		assert.NotNil(t, result)
 		assert.Equal(t, DirectiveTimeline, result.Type)
@@ -576,7 +562,7 @@ func TestGetDirective(t *testing.T) {
 
 	t.Run("DirScaffold via accessor map", func(t *testing.T) {
 		directive := &Directive{Type: DirectiveScaffold}
-		node := &TemplateNode{NodeType: NodeElement, DirScaffold: directive}
+		node := (&TemplateNode{NodeType: NodeElement}).SetDirective(DirectiveScaffold, directive)
 		result := node.GetDirective(DirectiveScaffold)
 		require.Equal(t, directive, result)
 	})
@@ -596,84 +582,77 @@ func TestGetDirectives(t *testing.T) {
 
 	t.Run("returns single directive as slice for dedicated field", func(t *testing.T) {
 		directive := &Directive{Type: DirectiveIf, RawExpression: "cond"}
-		node := &TemplateNode{
+		node := (&TemplateNode{
 			NodeType: NodeElement,
-			DirIf:    directive,
-		}
+		}).SetDirective(DirectiveIf, directive)
 		result := node.GetDirectives(DirectiveIf)
 		assert.Len(t, result, 1)
 		assert.Equal(t, "cond", result[0].RawExpression)
 	})
 
 	t.Run("returns OnEvents for DirectiveOn", func(t *testing.T) {
-		node := &TemplateNode{
+		node := (&TemplateNode{
 			NodeType: NodeElement,
-			OnEvents: map[string][]Directive{
-				"click": {
-					{Type: DirectiveOn, Arg: "click", RawExpression: "handleClick"},
-				},
-				"submit": {
-					{Type: DirectiveOn, Arg: "submit", RawExpression: "handleSubmit"},
-				},
+		}).SetOnEvents(map[string][]Directive{
+			"click": {
+				{Type: DirectiveOn, Arg: "click", RawExpression: "handleClick"},
 			},
-		}
+			"submit": {
+				{Type: DirectiveOn, Arg: "submit", RawExpression: "handleSubmit"},
+			},
+		})
 		result := node.GetDirectives(DirectiveOn)
 		assert.Len(t, result, 2)
 	})
 
 	t.Run("returns CustomEvents for DirectiveEvent", func(t *testing.T) {
-		node := &TemplateNode{
+		node := (&TemplateNode{
 			NodeType: NodeElement,
-			CustomEvents: map[string][]Directive{
-				"custom-event": {
-					{Type: DirectiveEvent, Arg: "custom-event"},
-				},
+		}).SetCustomEvents(map[string][]Directive{
+			"custom-event": {
+				{Type: DirectiveEvent, Arg: "custom-event"},
 			},
-		}
+		})
 		result := node.GetDirectives(DirectiveEvent)
 		assert.Len(t, result, 1)
 	})
 
 	t.Run("returns Binds for DirectiveBind", func(t *testing.T) {
-		node := &TemplateNode{
+		node := (&TemplateNode{
 			NodeType: NodeElement,
-			Binds: map[string]*Directive{
-				"class": {Type: DirectiveBind, Arg: "class"},
-				"style": {Type: DirectiveBind, Arg: "style"},
-			},
-		}
+		}).SetBinds(map[string]*Directive{
+			"class": {Type: DirectiveBind, Arg: "class"},
+			"style": {Type: DirectiveBind, Arg: "style"},
+		})
 		result := node.GetDirectives(DirectiveBind)
 		assert.Len(t, result, 2)
 	})
 
 	t.Run("returns empty for Binds with nil values", func(t *testing.T) {
-		node := &TemplateNode{
+		node := (&TemplateNode{
 			NodeType: NodeElement,
-			Binds: map[string]*Directive{
-				"class": nil,
-			},
-		}
+		}).SetBinds(map[string]*Directive{
+			"class": nil,
+		})
 		result := node.GetDirectives(DirectiveBind)
 		assert.Empty(t, result)
 	})
 
 	t.Run("returns empty for empty events map", func(t *testing.T) {
-		node := &TemplateNode{
+		node := (&TemplateNode{
 			NodeType: NodeElement,
-			OnEvents: map[string][]Directive{},
-		}
+		}).SetOnEvents(map[string][]Directive{})
 		result := node.GetDirectives(DirectiveOn)
 		assert.Nil(t, result)
 	})
 
 	t.Run("finds directive in raw slice returns first only", func(t *testing.T) {
 
-		node := &TemplateNode{
+		node := (&TemplateNode{
 			NodeType: NodeElement,
-			Directives: []Directive{
-				{Type: DirectiveScaffold, RawExpression: "scaffold1"},
-			},
-		}
+		}).SetDirectives([]Directive{
+			{Type: DirectiveScaffold, RawExpression: "scaffold1"},
+		})
 		result := node.GetDirectives(DirectiveScaffold)
 		assert.Len(t, result, 1)
 		assert.Equal(t, "scaffold1", result[0].RawExpression)
@@ -688,30 +667,27 @@ func TestHasDirective(t *testing.T) {
 	})
 
 	t.Run("returns true when OnEvents has entries", func(t *testing.T) {
-		node := &TemplateNode{
+		node := (&TemplateNode{
 			NodeType: NodeElement,
-			OnEvents: map[string][]Directive{
-				"click": {{Type: DirectiveOn}},
-			},
-		}
+		}).SetOnEvents(map[string][]Directive{
+			"click": {{Type: DirectiveOn}},
+		})
 		assert.True(t, node.HasDirective(DirectiveOn))
 	})
 
 	t.Run("returns false when OnEvents is empty", func(t *testing.T) {
-		node := &TemplateNode{
+		node := (&TemplateNode{
 			NodeType: NodeElement,
-			OnEvents: map[string][]Directive{},
-		}
+		}).SetOnEvents(map[string][]Directive{})
 		assert.False(t, node.HasDirective(DirectiveOn))
 	})
 
 	t.Run("returns true when CustomEvents has entries", func(t *testing.T) {
-		node := &TemplateNode{
+		node := (&TemplateNode{
 			NodeType: NodeElement,
-			CustomEvents: map[string][]Directive{
-				"custom": {{Type: DirectiveEvent}},
-			},
-		}
+		}).SetCustomEvents(map[string][]Directive{
+			"custom": {{Type: DirectiveEvent}},
+		})
 		assert.True(t, node.HasDirective(DirectiveEvent))
 	})
 
@@ -721,28 +697,25 @@ func TestHasDirective(t *testing.T) {
 	})
 
 	t.Run("returns true when Binds has entries", func(t *testing.T) {
-		node := &TemplateNode{
+		node := (&TemplateNode{
 			NodeType: NodeElement,
-			Binds: map[string]*Directive{
-				"class": {Type: DirectiveBind},
-			},
-		}
+		}).SetBinds(map[string]*Directive{
+			"class": {Type: DirectiveBind},
+		})
 		assert.True(t, node.HasDirective(DirectiveBind))
 	})
 
 	t.Run("returns false when Binds is empty", func(t *testing.T) {
-		node := &TemplateNode{
+		node := (&TemplateNode{
 			NodeType: NodeElement,
-			Binds:    map[string]*Directive{},
-		}
+		}).SetBinds(map[string]*Directive{})
 		assert.False(t, node.HasDirective(DirectiveBind))
 	})
 
 	t.Run("returns true when directive exists in dedicated field", func(t *testing.T) {
-		node := &TemplateNode{
+		node := (&TemplateNode{
 			NodeType: NodeElement,
-			DirIf:    &Directive{},
-		}
+		}).SetDirective(DirectiveIf, &Directive{})
 		assert.True(t, node.HasDirective(DirectiveIf))
 	})
 
@@ -1084,8 +1057,8 @@ func TestRecordDuplicateDirectiveDiagnostic(t *testing.T) {
 
 	recordDuplicateDirectiveDiagnostic(node, directive, firstLocation)
 
-	require.Len(t, node.Diagnostics, 1, "Should have exactly one diagnostic")
-	diagnostic := node.Diagnostics[0]
+	require.Len(t, node.Diagnostics(), 1, "Should have exactly one diagnostic")
+	diagnostic := node.Diagnostics()[0]
 	assert.Equal(t, Warning, diagnostic.Severity, "Diagnostic should be a warning")
 	assert.Contains(t, diagnostic.Message, "Duplicate", "Message should mention 'Duplicate'")
 	assert.Contains(t, diagnostic.Message, "p-if", "Message should mention the directive name")
@@ -1105,36 +1078,33 @@ func TestFindDirectivesInSlice(t *testing.T) {
 	}{
 		{
 			name: "matching directive type found",
-			node: &TemplateNode{
+			node: (&TemplateNode{
 				NodeType: NodeElement,
-				Directives: []Directive{
-					{Type: DirectiveScaffold, RawExpression: "scaffold1"},
-					{Type: DirectiveIf, RawExpression: "cond"},
-					{Type: DirectiveScaffold, RawExpression: "scaffold2"},
-				},
-			},
+			}).SetDirectives([]Directive{
+				{Type: DirectiveScaffold, RawExpression: "scaffold1"},
+				{Type: DirectiveIf, RawExpression: "cond"},
+				{Type: DirectiveScaffold, RawExpression: "scaffold2"},
+			}),
 			dirType: DirectiveScaffold,
 			wantLen: 2,
 			wantNil: false,
 		},
 		{
 			name: "no matching directive type returns nil",
-			node: &TemplateNode{
+			node: (&TemplateNode{
 				NodeType: NodeElement,
-				Directives: []Directive{
-					{Type: DirectiveIf, RawExpression: "cond"},
-				},
-			},
+			}).SetDirectives([]Directive{
+				{Type: DirectiveIf, RawExpression: "cond"},
+			}),
 			dirType: DirectiveScaffold,
 			wantLen: 0,
 			wantNil: true,
 		},
 		{
 			name: "empty directives slice returns nil",
-			node: &TemplateNode{
-				NodeType:   NodeElement,
-				Directives: []Directive{},
-			},
+			node: (&TemplateNode{
+				NodeType: NodeElement,
+			}).SetDirectives([]Directive{}),
 			dirType: DirectiveScaffold,
 			wantLen: 0,
 			wantNil: true,

@@ -105,7 +105,7 @@ func (w wrappedLoader[K, V]) admit(ctx context.Context, key K, value V, isReload
 	}
 
 	_, l := logger_domain.From(ctx, log)
-	l.Warn("Loaded value refused: it exceeds the cache's MaxEntryWeight",
+	l.Warn(ctx, "Loaded value refused: it exceeds the cache's MaxEntryWeight",
 		logger_domain.Bool("reload", isReload))
 
 	w.adapter.reportRejection(key, value)
@@ -207,7 +207,7 @@ func (w wrappedBulkLoader[K, V]) admitAll(ctx context.Context, loaded map[K]V) m
 	for key, value := range loaded {
 		if w.adapter.exceedsEntryCeiling(key, value) {
 			_, l := logger_domain.From(ctx, log)
-			l.Warn("Bulk loaded value refused: it exceeds the cache's MaxEntryWeight")
+			l.Warn(ctx, "Bulk loaded value refused: it exceeds the cache's MaxEntryWeight")
 			w.adapter.reportRejection(key, value)
 
 			continue

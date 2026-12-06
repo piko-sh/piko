@@ -83,7 +83,7 @@ func WarnUnbounded[K comparable, V any](ctx context.Context, options cache_dto.O
 	}
 
 	_, l := logger_domain.From(ctx, log)
-	l.Warn("Cache has no declared memory bound (MaximumEntries/MaximumWeight); growth is unbounded",
+	l.Warn(ctx, "Cache has no declared memory bound (MaximumEntries/MaximumWeight); growth is unbounded",
 		logger_domain.String("namespace", options.Namespace),
 		logger_domain.String("provider", options.Provider))
 }

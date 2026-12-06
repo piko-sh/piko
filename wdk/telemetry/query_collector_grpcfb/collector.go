@@ -123,7 +123,7 @@ func (c *Collector) ObserveQuery(ctx context.Context, obs *piko.QueryObservation
 	defer func() {
 		if r := recover(); r != nil {
 			_, l := logger_domain.From(ctx, log)
-			l.Error("recovered panic while observing query", logger_domain.String("panic", fmt.Sprint(r)))
+			l.Error(ctx, "recovered panic while observing query", logger_domain.String("panic", fmt.Sprint(r)))
 		}
 	}()
 

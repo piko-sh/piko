@@ -105,9 +105,9 @@ func (*HTTPRouterBuilder) setupAuthGuard(ctx context.Context, r chi.Router, depe
 
 	if dependencies.AuthProvider == nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Error("An auth guard is configured but no auth provider is set, so every request " +
-			"would resolve as unauthenticated and the whole site would redirect to a login " +
-			"page that cannot be passed. The guard has not been installed; add " +
+		l.Error(ctx, "An auth guard is configured but no auth provider is set, so every request "+
+			"would resolve as unauthenticated and the whole site would redirect to a login "+
+			"page that cannot be passed. The guard has not been installed; add "+
 			"WithAuthProvider to enable it.")
 
 		return
@@ -121,9 +121,9 @@ func (*HTTPRouterBuilder) setupAuthGuard(ctx context.Context, r chi.Router, depe
 //
 // Takes r (chi.Router) which receives the CORS middleware.
 // Takes routerConfig (*daemon_domain.RouterConfig) which provides the allowed origins.
-func (*HTTPRouterBuilder) setupCORS(r chi.Router, routerConfig *daemon_domain.RouterConfig) {
+func (*HTTPRouterBuilder) setupCORS(ctx context.Context, r chi.Router, routerConfig *daemon_domain.RouterConfig) {
 	r.Use(cors.Handler(cors.Options{
-		AllowedOrigins:   buildAllowedOrigins(routerConfig),
+		AllowedOrigins:   buildAllowedOrigins(ctx, routerConfig),
 		AllowedMethods:   []string{"GET", "POST", "PUT", "DELETE", "OPTIONS", "HEAD"},
 		AllowedHeaders:   []string{"Accept", "Authorization", headerContentType, "X-CSRF-Token", "X-CSRF-Action-Token"},
 		ExposedHeaders:   []string{"Link"},

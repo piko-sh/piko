@@ -19,15 +19,20 @@
 package llm_domain
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/ratelimiter/ratelimiter_adapters"
+	"piko.sh/piko/internal/ratelimiter/ratelimiter_domain"
 )
 
 func TestNewRateLimiter(t *testing.T) {
@@ -78,8 +83,50 @@ func TestRateLimiter_RemoveLimits(t *testing.T) {
 	limiter.SetLimits("test-scope", 100, 1000)
 	assert.True(t, limiter.HasLimits("test-scope"))
 
-	limiter.RemoveLimits("test-scope")
+	limiter.RemoveLimits(t.Context(), "test-scope")
 	assert.False(t, limiter.HasLimits("test-scope"))
+}
+
+type failingDeleteBucketStore struct {
+	ratelimiter_domain.TokenBucketStorePort
+	err error
+}
+
+func (s failingDeleteBucketStore) DeleteBucket(context.Context, string) error {
+	return s.err
+}
+
+func TestRateLimiter_RemoveLimitsReportsBucketDeletionFailuresThroughTheContextLogger(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name         string
+		deleteErr    error
+		wantWarnings int
+	}{
+		{name: "both bucket deletion failures are warned", deleteErr: errors.New("store unavailable"), wantWarnings: 2},
+		{name: "successful deletions warn nothing", deleteErr: nil, wantWarnings: 0},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var buffer bytes.Buffer
+			ctx := logger_domain.WithLogger(t.Context(), logger_domain.New(
+				slog.New(slog.NewJSONHandler(&buffer, &slog.HandlerOptions{Level: slog.LevelDebug})), "test"))
+			limiter := NewRateLimiter(failingDeleteBucketStore{
+				TokenBucketStorePort: ratelimiter_adapters.NewInMemoryTokenBucketStore(),
+				err:                  tc.deleteErr,
+			})
+			limiter.SetLimits("test-scope", 100, 1000)
+
+			limiter.RemoveLimits(ctx, "test-scope")
+
+			assert.False(t, limiter.HasLimits("test-scope"))
+			assert.Equal(t, tc.wantWarnings, bytes.Count(buffer.Bytes(), []byte(`"level":"WARN"`)))
+		})
+	}
 }
 
 func TestRateLimiter_AllowWithNoLimits(t *testing.T) {

@@ -21,7 +21,9 @@ package provider_disk
 import (
 	"bytes"
 	"context"
+	"errors"
 	"io"
+	"sync/atomic"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -57,4 +59,67 @@ func TestDeferredDurabilityWritesReadableObjectsAndFlushes(t *testing.T) {
 			require.NoError(t, provider.Flush(ctx), "flushing makes the writes durable")
 		})
 	}
+}
+
+func newDeferredTestProvider(t *testing.T, syncer func(fd uintptr) error) *DiskProvider {
+	t.Helper()
+
+	port, err := NewDiskProvider(Config{BaseDirectory: t.TempDir(), Durability: DurabilityDeferred})
+	require.NoError(t, err)
+	provider, ok := port.(*DiskProvider)
+	require.True(t, ok)
+	if provider.durability != DurabilityDeferred {
+		t.Skip("this platform falls back to immediate durability")
+	}
+	provider.filesystemSyncer = syncer
+	return provider
+}
+
+func TestDeferredDurabilityCloseFlushesThenCloses(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	var syncCalls atomic.Int32
+	provider := newDeferredTestProvider(t, func(fd uintptr) error {
+		syncCalls.Add(1)
+		return syncFilesystem(fd)
+	})
+
+	require.NoError(t, provider.Put(ctx, &storage_dto.PutParams{
+		Repository: "blobs",
+		Key:        "pending.txt",
+		Reader:     bytes.NewReader([]byte("content")),
+	}))
+	assert.Zero(t, syncCalls.Load(), "a deferred write is not synced when it is put")
+
+	require.NoError(t, provider.Close(ctx), "close flushes deferred writes before releasing the sandbox")
+	assert.Equal(t, int32(1), syncCalls.Load(), "close syncs the filesystem once")
+	assert.Error(t, provider.Flush(ctx), "the sandbox is released after close")
+}
+
+func TestDiskProviderCloseIsIdempotent(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	var syncCalls atomic.Int32
+	provider := newDeferredTestProvider(t, func(uintptr) error {
+		syncCalls.Add(1)
+		return nil
+	})
+
+	require.NoError(t, provider.Close(ctx))
+	require.NoError(t, provider.Close(ctx), "a second close reports the first close's result")
+	assert.Equal(t, int32(1), syncCalls.Load(), "only the first close flushes")
+}
+
+func TestDiskProviderCloseReportsFlushFailureEveryTime(t *testing.T) {
+	t.Parallel()
+
+	ctx := context.Background()
+	syncErr := errors.New("sync failed")
+	provider := newDeferredTestProvider(t, func(uintptr) error { return syncErr })
+
+	first := provider.Close(ctx)
+	require.ErrorIs(t, first, syncErr)
+	assert.Equal(t, first, provider.Close(ctx), "a later close returns the same error without retrying")
 }

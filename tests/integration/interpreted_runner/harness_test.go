@@ -78,6 +78,7 @@ type TemplaterTestSpec struct {
 	CrossPackageNamedType bool     `json:"crossPackageNamedType,omitempty"`
 	CrossPackageTimeField bool     `json:"crossPackageTimeField,omitempty"`
 	DeclaredPackageNames  bool     `json:"declaredPackageNames,omitempty"`
+	ExperimentalPrerender bool     `json:"experimentalPrerendering,omitempty"`
 	ConcurrentRequests    int      `json:"concurrentRequests,omitempty"`
 }
 
@@ -91,7 +92,7 @@ func serveWithin(t *testing.T, handler http.Handler, url string, timeout time.Du
 	done := make(chan *http.Response, 1)
 	go func() {
 		recorder := httptest.NewRecorder()
-		handler.ServeHTTP(recorder, httptest.NewRequest("GET", url, nil))
+		handler.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), "GET", url, nil))
 		done <- recorder.Result()
 	}()
 	select {
@@ -113,7 +114,7 @@ type crossPackageSession struct {
 	ExpiresAt time.Time
 }
 
-func setupServer(t *testing.T, tc testCase, spec TemplaterTestSpec) (*piko.SSRServer, string, func()) {
+func setupServer(t *testing.T, tc testCase, spec TemplaterTestSpec, options ...piko.Option) (*piko.SSRServer, string, func()) {
 	t.Helper()
 
 	absTestCasePath, err := filepath.Abs(tc.Path)
@@ -132,9 +133,10 @@ func setupServer(t *testing.T, tc testCase, spec TemplaterTestSpec) (*piko.SSRSe
 		_ = os.Chdir(originalWd)
 	}
 
-	server := piko.New(
+	server := piko.New(append([]piko.Option{
 		piko.WithCSSReset(piko.WithCSSResetComplete()),
-	)
+		piko.WithExperimentalPrerendering(spec.ExperimentalPrerender),
+	}, options...)...)
 	server.WithInterpreterProvider(interp_provider_pipit.NewProvider())
 
 	if spec.RegisteredPackages {
@@ -218,11 +220,11 @@ func readModuleName(t *testing.T, srcDir string) string {
 	return ""
 }
 
-func runTestCase(t *testing.T, tc testCase) {
+func runTestCase(t *testing.T, tc testCase, options ...piko.Option) {
 	resetGlobalStateForTestIsolation()
 
 	spec := loadTestSpec(t, tc)
-	server, absTestCasePath, cleanup := setupServer(t, tc, spec)
+	server, absTestCasePath, cleanup := setupServer(t, tc, spec, options...)
 	defer cleanup()
 	defer server.Close()
 
@@ -280,7 +282,7 @@ func assertConcurrentRequestsMatchGolden(t *testing.T, handler http.Handler, spe
 	for range spec.ConcurrentRequests {
 		go func() {
 			recorder := httptest.NewRecorder()
-			handler.ServeHTTP(recorder, httptest.NewRequest("GET", spec.RequestURL, nil))
+			handler.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), "GET", spec.RequestURL, nil))
 			bodies <- string(normaliseHTML(recorder.Body.Bytes()))
 		}()
 	}

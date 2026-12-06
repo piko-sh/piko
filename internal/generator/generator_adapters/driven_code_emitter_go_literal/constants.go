@@ -18,6 +18,10 @@
 
 package driven_code_emitter_go_literal
 
+import (
+	"piko.sh/piko/internal/typefacts"
+)
+
 const (
 	// HTMLAttributeTypeFmt is the format string for building HTMLAttribute type names in
 	// generated Go AST code.
@@ -38,58 +42,58 @@ const (
 	DiagnosticsVarName = "diagnostics"
 
 	// StringTypeName is the Go type name for string literals in generated code.
-	StringTypeName = "string"
+	StringTypeName = typefacts.NameString
 
 	// MakeFuncName is the name of the built-in make function in Go.
 	MakeFuncName = "make"
 
 	// Int64TypeName is the Go type name for 64-bit signed integers.
-	Int64TypeName = "int64"
+	Int64TypeName = typefacts.NameInt64
 
 	// Int32TypeName is the name of the Go int32 type.
-	Int32TypeName = "int32"
+	Int32TypeName = typefacts.NameInt32
 
 	// Int16TypeName is the type name for the Go int16 type.
-	Int16TypeName = "int16"
+	Int16TypeName = typefacts.NameInt16
 
 	// Int8TypeName is the type name for the int8 type.
-	Int8TypeName = "int8"
+	Int8TypeName = typefacts.NameInt8
 
 	// UintTypeName is the Go type name for uint.
-	UintTypeName = "uint"
+	UintTypeName = typefacts.NameUint
 
 	// Uint64TypeName is the Go type name for unsigned 64-bit integers.
-	Uint64TypeName = "uint64"
+	Uint64TypeName = typefacts.NameUint64
 
 	// Uint32TypeName is the Go type name for uint32.
-	Uint32TypeName = "uint32"
+	Uint32TypeName = typefacts.NameUint32
 
 	// Uint16TypeName is the Go type name for uint16.
-	Uint16TypeName = "uint16"
+	Uint16TypeName = typefacts.NameUint16
 
 	// Uint8TypeName is the Go type name for uint8.
-	Uint8TypeName = "uint8"
+	Uint8TypeName = typefacts.NameUint8
 
 	// ByteTypeName is the Go type name for byte, which is an alias for uint8.
-	ByteTypeName = "byte"
+	ByteTypeName = typefacts.NameByte
 
 	// Float64TypeName is the Go type name for float64.
-	Float64TypeName = "float64"
+	Float64TypeName = typefacts.NameFloat64
 
 	// Float32TypeName is the Go type name for 32-bit floating-point numbers.
-	Float32TypeName = "float32"
+	Float32TypeName = typefacts.NameFloat32
 
 	// BoolTypeName is the Go type name for boolean values.
-	BoolTypeName = "bool"
+	BoolTypeName = typefacts.NameBool
 
 	// IntTypeName is the name of the int built-in type in Go.
-	IntTypeName = "int"
+	IntTypeName = typefacts.NameInt
 
 	// NoPropsTypeName is the type name for components that do not accept props.
 	NoPropsTypeName = "NoProps"
 
 	// EmptyInterfaceTypeName is the Go type name for the empty interface.
-	EmptyInterfaceTypeName = "interface{}"
+	EmptyInterfaceTypeName = typefacts.NameEmptyInterface
 
 	// RequestVarName is the variable name for the HTTP request parameter in generated
 	// function signatures.
@@ -107,30 +111,6 @@ const (
 	// MainCachePolicyVarName is the variable name for the main cache policy.
 	MainCachePolicyVarName = "mainCachePolicy"
 
-	// NumericRankFloat64 is the highest numeric rank, used for float64 types.
-	NumericRankFloat64 = 10
-
-	// NumericRankFloat32 is the numeric rank for float32 types in type promotion.
-	NumericRankFloat32 = 9
-
-	// NumericRankInt64 is the numeric rank for int64 and uint64 types.
-	NumericRankInt64 = 6
-
-	// NumericRankInt is the numeric rank for int, uint, and uintptr types.
-	NumericRankInt = 5
-
-	// NumericRankInt32 is the numeric rank for int32, uint32, and rune types.
-	NumericRankInt32 = 4
-
-	// NumericRankInt16 is the numeric rank for int16 and uint16 types.
-	NumericRankInt16 = 3
-
-	// NumericRankInt8 is the numeric rank for int8, uint8, and byte types.
-	NumericRankInt8 = 2
-
-	// NumericRankUnknown is the rank for types that are nil or not numeric.
-	NumericRankUnknown = 0
-
 	// IntValueZero represents the integer value zero.
 	IntValueZero = 0
 
@@ -141,35 +121,9 @@ const (
 	// used instead of dynamic rendering.
 	ChildCountThreshold = 3
 
-	// AttributeCapacityBuffer is the extra space added to attribute slice capacity
-	// estimates. It provides room for attributes that directives may add, such as class,
-	// style, and event handlers.
-	AttributeCapacityBuffer = 8
-
 	// StatementSliceCapacity is the default capacity for statement slices created during
 	// template node emission.
 	StatementSliceCapacity = 16
-
-	// PartialAttributeCapacity is the number of attributes added for public partial
-	// invocations: "partial", "partial_name", and "partial_src".
-	PartialAttributeCapacity = 3
-
-	// PartialPropsAttributeCapacity is the extra capacity for the "partial_props" attribute,
-	// added only when a public partial has query-bound primitive props.
-	PartialPropsAttributeCapacity = 1
-
-	// SingleDirectiveAttrCount is the count for directive-based attributes (DirClass,
-	// DirStyle, Key) that each contribute one attribute.
-	SingleDirectiveAttrCount = 1
-
-	// PikoImgSrcsetAttrCount is the number of attributes added for srcset on piko:img
-	// elements.
-	PikoImgSrcsetAttrCount = 1
-
-	// PikoImgSizesAttrCount is the number of attributes added for the sizes attribute on
-	// piko:img elements. This is only added when width descriptors are present and sizes is
-	// specified.
-	PikoImgSizesAttrCount = 1
 
 	// MiscDirectiveCapacity is the starting slice capacity for miscellaneous directive
 	// statements during code generation.
@@ -178,10 +132,6 @@ const (
 	// defaultDiagnosticCapacity is the default pre-allocation capacity for diagnostic slices
 	// during code emission.
 	defaultDiagnosticCapacity = 4
-
-	// largeDiagnosticCapacity is a larger pre-allocation capacity for diagnostic slices when
-	// more diagnostics are expected.
-	largeDiagnosticCapacity = 8
 
 	// defaultEmissionStatementCapacity is the default pre-allocation capacity for statement
 	// slices during code emission.

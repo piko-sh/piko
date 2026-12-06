@@ -25,9 +25,9 @@ import (
 	"slices"
 	"strings"
 
-	"piko.sh/goastutil"
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/generator/generator_domain/optimisation"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 )
 
 // tryEmitOperatorExpression handles operator-based expressions.
@@ -70,7 +70,7 @@ func (ee *expressionEmitter) tryEmitOperatorExpression(expression ast_domain.Exp
 // Returns []goast.Stmt which holds any statements needed for safe access.
 // Returns []*ast_domain.Diagnostic which holds any errors found.
 func (ee *expressionEmitter) emitMemberExpr(n *ast_domain.MemberExpression) (goast.Expr, []goast.Stmt, []*ast_domain.Diagnostic) {
-	ann := getAnnotationFromExpression(n)
+	ann := optimisation.AnnotationFromExpression(n)
 
 	if !n.Optional && ann != nil && ann.NeedsRuntimeSafetyCheck {
 		return ee.emitSafeMemberAccess(n, ann)
@@ -232,7 +232,7 @@ func (ee *expressionEmitter) buildNilAccessDiagnostic(
 
 	return ee.buildDiagnosticCall(
 		message,
-		generator_dto.CodeNilPropertyAccess,
+		pagecontract_dto.CodeNilPropertyAccess,
 		"Warning",
 		ann,
 		n.String(),
@@ -275,8 +275,8 @@ func (ee *expressionEmitter) buildDiagnosticCall(
 			strLit(code),
 			strLit(sourcePath),
 			strLit(expressionString),
-			intLit(location.Line),
-			intLit(location.Column),
+			intLit(int(location.Line)),
+			intLit(int(location.Column)),
 		},
 	}
 }
@@ -289,7 +289,7 @@ func (ee *expressionEmitter) buildDiagnosticCall(
 // Returns []goast.Stmt which contains any statements needed for safe access.
 // Returns []*ast_domain.Diagnostic which contains any diagnostics found.
 func (ee *expressionEmitter) emitIndexExpr(n *ast_domain.IndexExpression) (goast.Expr, []goast.Stmt, []*ast_domain.Diagnostic) {
-	ann := getAnnotationFromExpression(n)
+	ann := optimisation.AnnotationFromExpression(n)
 
 	if !n.Optional && ann != nil && ann.NeedsRuntimeSafetyCheck {
 		return ee.emitSafeIndexAccess(n, ann)
@@ -374,8 +374,7 @@ func (ee *expressionEmitter) buildSafeIndexAccessIIFE(
 	varType := ee.getTypeExprForVarDecl(ann)
 	zeroValue := getZeroValueExpr(varType)
 
-	baseAnn := getAnnotationFromExpression(n.Base)
-	iifeBodyList := ee.buildIndexAccessChecks(n, baseGoExpr, indexGoExpr, baseAnn, zeroValue, ann)
+	iifeBodyList := ee.buildIndexAccessChecks(n, baseGoExpr, indexGoExpr, optimisation.AnnotationFromExpression(n.Base), zeroValue, ann)
 
 	return &goast.CallExpr{
 		Fun: &goast.FuncLit{
@@ -534,6 +533,9 @@ func asTypeInstantiation(callee ast_domain.Expression) (*ast_domain.IndexExpress
 // emitGenericCallee emits a generic callee together with its explicit type arguments,
 // producing base[T] or base[K, V].
 //
+// The annotator records the type each argument names on the argument's annotation, so the
+// arguments are not parsed again here.
+//
 // Takes n (*ast_domain.IndexExpression) which is the generic callee.
 //
 // Returns goast.Expr which is the instantiated callee expression.
@@ -551,7 +553,11 @@ func (ee *expressionEmitter) emitGenericCallee(
 
 	typeExprs := make([]goast.Expr, 0, len(indices))
 	for _, index := range indices {
-		typeExprs = append(typeExprs, goastutil.TypeStringToAST(index.String()))
+		typeExpression, diagnostic := typeArgumentExpression(index)
+		if diagnostic != nil {
+			return baseGoExpr, stmts, append(diags, diagnostic)
+		}
+		typeExprs = append(typeExprs, typeExpression)
 	}
 
 	if len(typeExprs) == 1 {
@@ -559,6 +565,28 @@ func (ee *expressionEmitter) emitGenericCallee(
 	}
 
 	return &goast.IndexListExpr{X: baseGoExpr, Indices: typeExprs}, stmts, diags
+}
+
+// typeArgumentExpression returns the type an explicit type argument names, as the
+// annotator recorded it.
+//
+// Takes index (ast_domain.Expression) which is one type argument of an instantiation.
+//
+// Returns goast.Expr which is the type expression.
+// Returns *ast_domain.Diagnostic which reports a type argument the annotator left
+// unannotated, or nil.
+func typeArgumentExpression(index ast_domain.Expression) (goast.Expr, *ast_domain.Diagnostic) {
+	annotation := index.GetGoAnnotation()
+	if annotation != nil && annotation.ResolvedType != nil && annotation.ResolvedType.TypeExpression != nil {
+		return annotation.ResolvedType.TypeExpression, nil
+	}
+	return nil, ast_domain.NewDiagnostic(
+		ast_domain.Error,
+		fmt.Sprintf("Type argument '%s' has no resolved type", index.String()),
+		index.String(),
+		index.GetRelativeLocation(),
+		"",
+	)
 }
 
 // emitCoercionCallExpr handles type coercion function calls such as string, int, and
@@ -583,7 +611,7 @@ func (ee *expressionEmitter) emitCoercionCallExpr(n *ast_domain.CallExpression, 
 	}
 
 	argExpr, argStmts, argDiags := ee.emit(n.Args[0])
-	argAnn := getAnnotationFromExpression(n.Args[0])
+	argAnn := optimisation.AnnotationFromExpression(n.Args[0])
 
 	coercionEmitter := newCoercionEmitter(ee)
 	result := coercionEmitter.emitCoercionCall(functionName, n, argExpr, argAnn)
@@ -644,8 +672,7 @@ func (ee *expressionEmitter) emitUnaryExpr(n *ast_domain.UnaryExpression) (goast
 	}
 
 	if n.Operator == ast_domain.OpTruthy {
-		ann := getAnnotationFromExpression(n.Right)
-		return emitTruthinessCheck(rightGoExpr, ann), rightStmts, rightDiags
+		return emitTruthinessCheck(rightGoExpr, optimisation.AnnotationFromExpression(n.Right)), rightStmts, rightDiags
 	}
 
 	op, _ := unaryOpToToken(n.Operator)
@@ -814,7 +841,7 @@ func buildNilCheckWithContext(ctx *indexCheckContext) goast.Stmt {
 	nilCheckMessage := fmt.Sprintf("Cannot index a nil slice/map in expression '%s'", ctx.expression.String())
 	nilDiagnosticCall := ctx.emitter.buildDiagnosticCall(
 		nilCheckMessage,
-		generator_dto.CodeNilIndexAccess,
+		pagecontract_dto.CodeNilIndexAccess,
 		"Warning",
 		ctx.ann,
 		ctx.expression.String(),
@@ -845,7 +872,7 @@ func buildBoundsCheckWithContext(ctx *indexCheckContext) goast.Stmt {
 	boundsCheckMessage := fmt.Sprintf("Index out of bounds while accessing '%s'", ctx.expression.String())
 	boundsDiagnosticCall := ctx.emitter.buildDiagnosticCall(
 		boundsCheckMessage,
-		generator_dto.CodeIndexOutOfBounds,
+		pagecontract_dto.CodeIndexOutOfBounds,
 		"Warning",
 		ctx.ann,
 		ctx.expression.String(),
@@ -854,7 +881,7 @@ func buildBoundsCheckWithContext(ctx *indexCheckContext) goast.Stmt {
 
 	return &goast.IfStmt{
 		Cond: &goast.BinaryExpr{
-			X:  &goast.CallExpr{Fun: cachedIdent("int"), Args: []goast.Expr{ctx.indexExpr}},
+			X:  &goast.CallExpr{Fun: cachedIdent(IntTypeName), Args: []goast.Expr{ctx.indexExpr}},
 			Op: token.GEQ,
 			Y:  &goast.CallExpr{Fun: cachedIdent("len"), Args: []goast.Expr{ctx.baseExpr}},
 		},

@@ -19,7 +19,6 @@
 package lsp_domain
 
 import (
-	"context"
 	"testing"
 
 	protocol "github.com/politepixels/golang-language-server"
@@ -31,8 +30,8 @@ import (
 func TestHandleGoplsDiagnosticsUnknownOverlayIsIgnored(t *testing.T) {
 	t.Parallel()
 
-	workspace := &workspace{}
-	workspace.handleGoplsDiagnostics(context.Background(), &protocol.PublishDiagnosticsParams{
+	workspace := newTestWorkspace(nil)
+	workspace.handleGoplsDiagnostics(t.Context(), &protocol.PublishDiagnosticsParams{
 		URI:         "file:///site/pikopls/unknown/source.pk.go",
 		Diagnostics: []protocol.Diagnostic{{Message: "boom"}},
 	})
@@ -43,11 +42,11 @@ func TestHandleGoplsDiagnosticsUnknownOverlayIsIgnored(t *testing.T) {
 func TestHandleGoplsDiagnosticsReverseMapsAndStores(t *testing.T) {
 	t.Parallel()
 
-	workspace := &workspace{}
+	workspace := newTestWorkspace(nil)
 	mapper := gopls_bridge.NewMapper(testRealURI, testPrimaryURI, 10, 1)
 	workspace.registerGoplsOverlay(testPrimaryURI, testRealURI, mapper, 50)
 
-	workspace.handleGoplsDiagnostics(context.Background(), &protocol.PublishDiagnosticsParams{
+	workspace.handleGoplsDiagnostics(t.Context(), &protocol.PublishDiagnosticsParams{
 		URI: testPrimaryURI,
 		Diagnostics: []protocol.Diagnostic{
 			{Range: sampleRange(2, 4, 9), Message: "undeclared name"},
@@ -67,12 +66,12 @@ func TestHandleGoplsDiagnosticsReverseMapsAndStores(t *testing.T) {
 func TestHandleGoplsDiagnosticsClampsMultiLineEndToBlock(t *testing.T) {
 	t.Parallel()
 
-	workspace := &workspace{}
+	workspace := newTestWorkspace(nil)
 
 	mapper := gopls_bridge.NewMapper(testRealURI, testPrimaryURI, 10, 1)
 	workspace.registerGoplsOverlay(testPrimaryURI, testRealURI, mapper, 5)
 
-	workspace.handleGoplsDiagnostics(context.Background(), &protocol.PublishDiagnosticsParams{
+	workspace.handleGoplsDiagnostics(t.Context(), &protocol.PublishDiagnosticsParams{
 		URI: testPrimaryURI,
 		Diagnostics: []protocol.Diagnostic{
 			{
@@ -92,12 +91,12 @@ func TestHandleGoplsDiagnosticsClampsMultiLineEndToBlock(t *testing.T) {
 func TestHandleGoplsDiagnosticsWindowsAndDenyLists(t *testing.T) {
 	t.Parallel()
 
-	workspace := &workspace{}
+	workspace := newTestWorkspace(nil)
 	mapper := gopls_bridge.NewMapper(testRealURI, testPrimaryURI, 10, 1)
 
 	workspace.registerGoplsOverlay(testPrimaryURI, testRealURI, mapper, 5)
 
-	workspace.handleGoplsDiagnostics(context.Background(), &protocol.PublishDiagnosticsParams{
+	workspace.handleGoplsDiagnostics(t.Context(), &protocol.PublishDiagnosticsParams{
 		URI: testPrimaryURI,
 		Diagnostics: []protocol.Diagnostic{
 			{Range: sampleRange(1, 0, 3), Message: "real Go error in the block"},
@@ -115,7 +114,7 @@ func TestHandleGoplsDiagnosticsWindowsAndDenyLists(t *testing.T) {
 func TestInvalidateGoplsDiagnostics(t *testing.T) {
 	t.Parallel()
 
-	workspace := &workspace{}
+	workspace := newTestWorkspace(nil)
 	workspace.setGoplsDiagnostics(testRealURI, []protocol.Diagnostic{{Message: "stale"}})
 	workspace.invalidateGoplsDiagnostics(testRealURI)
 	assert.Nil(t, workspace.goplsDiagnosticsFor(testRealURI), "an edit discards stale gopls diagnostics")
@@ -124,10 +123,10 @@ func TestInvalidateGoplsDiagnostics(t *testing.T) {
 func TestOnGoplsChildDeathClearsCache(t *testing.T) {
 	t.Parallel()
 
-	workspace := &workspace{}
+	workspace := newTestWorkspace(nil)
 	workspace.setGoplsDiagnostics(testRealURI, []protocol.Diagnostic{{Message: "pre-crash error"}})
 
-	workspace.onGoplsChildDeath("/module/root")
+	workspace.onGoplsChildDeath(t.Context(), "/module/root")
 
 	assert.Nil(t, workspace.goplsDiagnosticsFor(testRealURI), "a gopls crash clears cached Go diagnostics")
 }
@@ -135,7 +134,7 @@ func TestOnGoplsChildDeathClearsCache(t *testing.T) {
 func TestUnregisterGoplsOverlays(t *testing.T) {
 	t.Parallel()
 
-	workspace := &workspace{}
+	workspace := newTestWorkspace(nil)
 	mapper := gopls_bridge.NewMapper(testRealURI, testPrimaryURI, 10, 1)
 	workspace.registerGoplsOverlay(testPrimaryURI, testRealURI, mapper, 50)
 	workspace.registerGoplsOverlay(testSatelliteU, testRealURI, mapper, 50)

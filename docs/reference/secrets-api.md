@@ -10,22 +10,31 @@ nav:
 
 # Secrets API
 
-`Secret[T]` provides lazy-loaded, scoped access to secret configuration values (API keys, tokens, signing secrets). Secrets resolve on first `Acquire()` instead of at startup, track their own reference count, and release their memory when the last holder closes its handle. This page documents the surface. For task recipes see the [secrets how-to](../how-to/secrets.md). Source of truth: [`secrets.go`](https://github.com/piko-sh/piko/blob/master/secrets.go).
+`Secret[T]` provides lazy-loaded, scoped access to secret configuration values such as API keys, tokens and signing secrets. Secrets resolve on the first `Acquire()` instead of at startup, track their own reference count, and release their memory when the last holder closes its handle. This page documents the types, functions and errors. For task recipes, see the [secrets how-to](../how-to/secrets.md), and for the source, see [`secrets.go`](https://github.com/piko-sh/piko/blob/master/secrets.go).
 
 ## Types
 
+The `piko` package exports four secret types, which the following sections describe.
+
 ### `Secret[T any]`
 
-Type alias for `config_domain.Secret[T]`. Holds a resolver reference and resolves the value on demand.
+`Secret[T any]` holds a reference to a resolver and resolves the value on demand. It has the following methods:
 
-Supported type parameters:
+| Method | Behaviour |
+|---|---|
+| `Acquire(ctx context.Context) (*SecretHandle[T], error)` | Resolves the secret if it is not already cached and returns a handle. Returns `ErrSecretNotSet`, `ErrSecretClosed` or a resolution error on failure. |
+| `Refresh(ctx context.Context)` | Clears the cached value so the next `Acquire()` resolves again. Piko skips the refresh and logs a warning while handles are active. |
+| `IsSet() bool` | Reports whether the secret has a value to resolve. |
+| `Close() error` | Releases every resource the secret holds, after which `Acquire()` returns `ErrSecretClosed`. |
+
+The type parameter decides how Piko stores the resolved value:
 
 | `T` | Storage characteristics |
 |---|---|
-| `string` | Memory zeroing is best-effort (Go's garbage collector may retain copies). |
-| `[]byte` | Stored in `SecureBytes` backed by `mmap` + `mlock`; no GC copies. |
+| `string` | Memory zeroing is best-effort, because Go's garbage collector may retain copies. |
+| `[]byte` | Stored in `SecureBytes`, which `mmap` and `mlock` back, so the garbage collector makes no copies. |
 
-Security properties:
+Secrets have the following security properties:
 
 | Property | Behaviour |
 |---|---|
@@ -37,32 +46,44 @@ Security properties:
 
 ### `SecretHandle[T any]`
 
-Type alias for `config_domain.SecretHandle[T]`. A scoped accessor to a resolved secret value.
+`SecretHandle[T any]` is a scoped accessor to a resolved secret value, which `Acquire()` returns. It behaves as follows:
 
-- Implements `io.Closer`, which makes it suitable for `defer handle.Close()`.
-- `Value()` returns the resolved value while the handle is active.
-- `Release()` and `Close()` are equivalent.
+- `Value() (T, error)` returns the resolved value, or an error wrapping `ErrSecretHandleClosed` after release. It wraps errors in a sanitised error, so an HTTP response never shows the underlying message.
+- `TryValue() (T, error)` returns the same value as `Value()`, but returns its errors unwrapped, so a released handle gives `ErrSecretHandleClosed` itself.
+- `Release()` frees the handle and lowers the secret's reference count. Calling it more than once is safe.
+- `Close() error` calls `Release()` and always returns `nil`, so the handle implements `io.Closer` and suits `defer handle.Close()`.
 
 ### `SecretManager`
 
-Type alias for `config_domain.SecretManager`. Singleton that coordinates the lifecycle of every `Secret[T]` instance.
+`SecretManager` is a singleton that coordinates the lifecycle of every `Secret[T]` instance. It has the following methods:
 
-Access via `GetSecretManager()`:
+| Method | Behaviour |
+|---|---|
+| `Stats() SecretStats` | Returns the current counts of registered and resolved secrets. |
+| `Count() int` | Returns the number of registered secrets. |
+| `Shutdown(ctx context.Context) error` | Closes every registered secret. |
+
+`GetSecretManager()` returns the singleton, as in the following example, where `log` is a `*logger.Logger`:
 
 ```go
 stats := piko.GetSecretManager().Stats()
-log.Info("active secrets", "count", stats.TotalSecrets)
+log.Info(ctx, "active secrets", logger.Int("count", stats.TotalSecrets))
 ```
 
 ### `SecretStats`
 
-Type alias for `config_domain.SecretStats`. Returned by `SecretManager.Stats()`.
+`SecretManager.Stats()` returns a `SecretStats` value, which has the following fields:
+
+| Field | Meaning |
+|---|---|
+| `TotalSecrets int` | The number of secrets that have registered. |
+| `ActiveSecrets int` | The number of secrets that have resolved. |
 
 ## Functions
 
 ### `GetSecretManager() *SecretManager`
 
-Returns the singleton secret manager. Use it for statistics access or manual shutdown coordination.
+Returns the singleton secret manager, which gives access to statistics and to manual shutdown.
 
 ## Errors
 
@@ -76,7 +97,7 @@ Returns the singleton secret manager. Use it for statistics access or manual shu
 
 ## Resolver registration
 
-Applications register resolvers via the [`WithConfigResolvers`](bootstrap-options.md#security) bootstrap option. A resolver matches a URI prefix (for example `env://`, `vault://`, `awssm://`) and returns the raw value on demand.
+The `env:`, `file:` and `base64:` resolvers are built in and always available to `Secret[T]`. Applications register further resolvers through the [`WithConfigResolvers`](bootstrap-options.md#security) bootstrap option, which adds them to the global resolver registry that `Secret[T]` consults, or through `config.RegisterResolver` from `piko.sh/piko/wdk/config`. A resolver matches a prefix (for example `env:`, `vault:` or `aws-secret:`) and returns the raw value on demand. A registered resolver takes precedence over a built-in one with the same prefix, both for `Secret[T]` and for placeholders that Piko expands in `With*` option values at bootstrap.
 
 ## See also
 

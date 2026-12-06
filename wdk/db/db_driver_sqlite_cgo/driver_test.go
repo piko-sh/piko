@@ -34,7 +34,7 @@ func readPragma(t *testing.T, database *sql.DB, name string) string {
 	t.Helper()
 
 	var value string
-	require.NoError(t, database.QueryRow("PRAGMA "+name).Scan(&value))
+	require.NoError(t, database.QueryRowContext(t.Context(), "PRAGMA "+name).Scan(&value))
 
 	return value
 }
@@ -46,7 +46,7 @@ func TestOpenAppliesPragmas(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, database.Close()) })
 
-	require.NoError(t, database.Ping())
+	require.NoError(t, database.PingContext(t.Context()))
 
 	pragmas := map[string]string{
 		"journal_mode":       "wal",
@@ -137,7 +137,7 @@ func TestOpenCreatesParentDirectory(t *testing.T) {
 	require.NoError(t, err)
 	t.Cleanup(func() { assert.NoError(t, database.Close()) })
 
-	require.NoError(t, database.Ping())
+	require.NoError(t, database.PingContext(t.Context()))
 	assert.FileExists(t, path)
 }
 

@@ -11,6 +11,8 @@
           "defined_in_file_path": "69_generic_method_on_generic_receiver/src/main.go",
           "type_string": "main.Box[T]",
           "underlying_type_string": "struct{Value T}",
+          "canonical_type_string": "testcase_69_generic_method_on_generic_receiver.Box[T]",
+          "canonical_underlying_type_string": "struct{Value T}",
           "fields": [
             {
               "declaring_pkg_path": "testcase_69_generic_method_on_generic_receiver",
@@ -19,6 +21,7 @@
               "declaring_type_name": "Box",
               "name": "Value",
               "type_string": "T",
+              "canonical_type_string": "T",
               "raw_tag": "",
               "is_internal_type": false,
               "is_embedded": false,
@@ -37,6 +40,9 @@
               "signature": {
                 "params": null,
                 "results": [
+                  "T"
+                ],
+                "canonical_results": [
                   "T"
                 ]
               },
@@ -60,6 +66,12 @@
                 ],
                 "results": [
                   "main.Box[U]"
+                ],
+                "canonical_params": [
+                  "func(T) U"
+                ],
+                "canonical_results": [
+                  "testcase_69_generic_method_on_generic_receiver.Box[U]"
                 ],
                 "type_param_names": [
                   "U"
@@ -87,6 +99,8 @@
           "defined_in_file_path": "69_generic_method_on_generic_receiver/src/main.go",
           "type_string": "main.StringBox",
           "underlying_type_string": "struct{main.Box[string]}",
+          "canonical_type_string": "testcase_69_generic_method_on_generic_receiver.StringBox",
+          "canonical_underlying_type_string": "struct{testcase_69_generic_method_on_generic_receiver.Box[string]}",
           "fields": [
             {
               "definition_file_path": "69_generic_method_on_generic_receiver/src/main.go",
@@ -96,11 +110,13 @@
               "declaring_type_name": "StringBox",
               "name": "Box",
               "type_string": "main.Box[string]",
+              "canonical_type_string": "testcase_69_generic_method_on_generic_receiver.Box[string]",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "generic_arg",
                   "type_string": "string",
+                  "canonical_type_string": "string",
                   "role": "generic_arg_0",
                   "underlying_type_string": "string",
                   "pkg_path": "",
@@ -130,6 +146,9 @@
                 "params": null,
                 "results": [
                   "string"
+                ],
+                "canonical_results": [
+                  "string"
                 ]
               },
               "definition_line": 25,
@@ -152,6 +171,12 @@
                 ],
                 "results": [
                   "main.Box[U]"
+                ],
+                "canonical_params": [
+                  "func(string) U"
+                ],
+                "canonical_results": [
+                  "testcase_69_generic_method_on_generic_receiver.Box[U]"
                 ],
                 "type_param_names": [
                   "U"

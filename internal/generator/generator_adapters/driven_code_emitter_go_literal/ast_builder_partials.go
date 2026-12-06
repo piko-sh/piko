@@ -29,8 +29,8 @@ import (
 	"piko.sh/goastutil"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 )
 
 const (
@@ -53,9 +53,11 @@ const (
 // Returns []goast.Stmt which contains the generated render call statements.
 // Returns []*ast_domain.Diagnostic which contains any diagnostics produced.
 func (b *astBuilder) buildPartialRenderCalls(
+	ctx context.Context,
 	result *annotator_dto.AnnotationResult,
 	sortedInvocations []*annotator_dto.PartialInvocation,
 ) ([]goast.Stmt, []*ast_domain.Diagnostic) {
+	ctx, l := logger_domain.From(ctx, log)
 	var statements []goast.Stmt
 	var allDiags []*ast_domain.Diagnostic
 
@@ -66,24 +68,23 @@ func (b *astBuilder) buildPartialRenderCalls(
 
 	guardedKeys := b.emitter.conditionallyGuardedKeys()
 
-	_, l := logger_domain.From(context.Background(), log)
 	for _, invocation := range sortedInvocations {
 		visited := make(map[string]bool)
 		if isPartialInvocationLoopDependent(invocation, invocationsByKey, visited) {
-			l.Trace("[Generator] Skipping hoisted render call for loop-dependent partial",
+			l.Trace(ctx, "[Generator] Skipping hoisted render call for loop-dependent partial",
 				logger_domain.String("invocationKey", invocation.InvocationKey),
 			)
 			continue
 		}
 
 		if guardedKeys[invocation.InvocationKey] {
-			l.Trace("[Generator] Skipping hoisted render call for conditionally-guarded partial",
+			l.Trace(ctx, "[Generator] Skipping hoisted render call for conditionally-guarded partial",
 				logger_domain.String("invocationKey", invocation.InvocationKey),
 			)
 			continue
 		}
 
-		l.Trace("[Generator] Generating hoisted render call for static partial",
+		l.Trace(ctx, "[Generator] Generating hoisted render call for static partial",
 			logger_domain.String("invocationKey", invocation.InvocationKey),
 		)
 
@@ -314,7 +315,7 @@ func buildPartialErrorHandler(errVar *goast.Ident, packageName string) goast.Stm
 						cachedIdent(DiagnosticsVarName),
 						&goast.SelectorExpr{X: cachedIdent(runtimePackageName), Sel: cachedIdent("Error")},
 						&goast.CallExpr{Fun: &goast.SelectorExpr{X: errVar, Sel: cachedIdent("Error")}, Args: []goast.Expr{}},
-						strLit(generator_dto.CodePartialRenderError),
+						strLit(pagecontract_dto.CodePartialRenderError),
 						strLit(""),
 						strLit("Partial Render() error for " + packageName),
 						intLit(0),
@@ -393,7 +394,7 @@ func propToField(propName string) string {
 //
 // Returns bool which is true when the node carries a conditional directive.
 func isConditionalNode(node *ast_domain.TemplateNode) bool {
-	return node.DirIf != nil || node.DirElseIf != nil || node.DirElse != nil
+	return node.GetDirective(ast_domain.DirectiveIf) != nil || node.GetDirective(ast_domain.DirectiveElseIf) != nil || node.GetDirective(ast_domain.DirectiveElse) != nil
 }
 
 // governingConditional returns the conditional directive that governs the node,
@@ -404,12 +405,12 @@ func isConditionalNode(node *ast_domain.TemplateNode) bool {
 // Returns *ast_domain.Directive which is the governing conditional directive, or nil.
 func governingConditional(node *ast_domain.TemplateNode) *ast_domain.Directive {
 	switch {
-	case node.DirIf != nil:
-		return node.DirIf
-	case node.DirElseIf != nil:
-		return node.DirElseIf
-	case node.DirElse != nil:
-		return node.DirElse
+	case node.GetDirective(ast_domain.DirectiveIf) != nil:
+		return node.GetDirective(ast_domain.DirectiveIf)
+	case node.GetDirective(ast_domain.DirectiveElseIf) != nil:
+		return node.GetDirective(ast_domain.DirectiveElseIf)
+	case node.GetDirective(ast_domain.DirectiveElse) != nil:
+		return node.GetDirective(ast_domain.DirectiveElse)
 	default:
 		return nil
 	}
@@ -573,7 +574,7 @@ func collectGovernedPartialsRecursive(
 		return
 	}
 
-	if node != scopeNode && (node.DirFor != nil || isConditionalNode(node)) {
+	if node != scopeNode && (node.GetDirective(ast_domain.DirectiveFor) != nil || isConditionalNode(node)) {
 		return
 	}
 

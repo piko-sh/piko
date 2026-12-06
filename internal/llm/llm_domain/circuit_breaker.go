@@ -170,7 +170,7 @@ func newCircuitBreakerProvider(ctx context.Context, name string, inner LLMProvid
 			},
 			OnStateChange: func(cbName string, from gobreaker.State, to gobreaker.State) {
 				_, l := logger_domain.From(ctx, log)
-				l.Warn("LLM provider circuit breaker state changed",
+				l.Warn(ctx, "LLM provider circuit breaker state changed",
 					logger_domain.String("breaker", cbName),
 					logger_domain.String("from_state", from.String()),
 					logger_domain.String("to_state", to.String()),

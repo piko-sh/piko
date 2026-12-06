@@ -31,9 +31,8 @@ const (
 	contextTestCardImport = "example.com/partials/card.pk"
 )
 
-func contextTestPage(name string) *generator_dto.GeneratedArtefact {
-	return &generator_dto.GeneratedArtefact{
-		SuggestedPath: "/output/pages/" + name + ".go",
+func contextTestPage(name string) *EmittedComponent {
+	return &EmittedComponent{
 		Component: &annotator_dto.VirtualComponent{
 			IsPage:                 true,
 			IsPublic:               true,
@@ -47,13 +46,14 @@ func contextTestPage(name string) *generator_dto.GeneratedArtefact {
 			},
 		},
 		Result: &annotator_dto.AnnotationResult{},
+		GeneratedArtefact: generator_dto.GeneratedArtefact{
+			SuggestedPath: "/output/pages/" + name + ".go",
+		},
 	}
 }
 
-func contextTestCard(jsArtefactID string) *generator_dto.GeneratedArtefact {
-	return &generator_dto.GeneratedArtefact{
-		SuggestedPath: "/output/partials/card.go",
-		JSArtefactID:  jsArtefactID,
+func contextTestCard(jsArtefactID string) *EmittedComponent {
+	return &EmittedComponent{
 		Component: &annotator_dto.VirtualComponent{
 			IsPublic:               true,
 			HashedName:             "partials_card",
@@ -67,6 +67,10 @@ func contextTestCard(jsArtefactID string) *generator_dto.GeneratedArtefact {
 			},
 		},
 		Result: &annotator_dto.AnnotationResult{},
+		GeneratedArtefact: generator_dto.GeneratedArtefact{
+			SuggestedPath: "/output/partials/card.go",
+			JSArtefactID:  jsArtefactID,
+		},
 	}
 }
 
@@ -78,7 +82,7 @@ func TestManifestBuilder_BuildWithContext(t *testing.T) {
 	t.Run("a page rebuilt alone loses its partials' scripts without context", func(t *testing.T) {
 		t.Parallel()
 
-		manifest, err := builder.Build([]*generator_dto.GeneratedArtefact{contextTestPage("home")})
+		manifest, err := builder.Build([]*EmittedComponent{contextTestPage("home")})
 
 		require.NoError(t, err)
 		assert.Empty(t, manifest.Pages["pages/home.pk"].JSArtefactIDs)
@@ -88,8 +92,8 @@ func TestManifestBuilder_BuildWithContext(t *testing.T) {
 		t.Parallel()
 
 		manifest, err := builder.BuildWithContext(
-			[]*generator_dto.GeneratedArtefact{contextTestPage("home")},
-			[]*generator_dto.GeneratedArtefact{contextTestPage("about"), contextTestCard("pk-js/partials/card.js")},
+			[]*EmittedComponent{contextTestPage("home")},
+			[]*EmittedComponent{contextTestPage("about"), contextTestCard("pk-js/partials/card.js")},
 		)
 
 		require.NoError(t, err)
@@ -105,8 +109,8 @@ func TestManifestBuilder_BuildWithContext(t *testing.T) {
 		t.Parallel()
 
 		manifest, err := builder.BuildWithContext(
-			[]*generator_dto.GeneratedArtefact{contextTestPage("home"), contextTestCard("")},
-			[]*generator_dto.GeneratedArtefact{contextTestCard("pk-js/partials/card.js")},
+			[]*EmittedComponent{contextTestPage("home"), contextTestCard("")},
+			[]*EmittedComponent{contextTestCard("pk-js/partials/card.js")},
 		)
 
 		require.NoError(t, err)

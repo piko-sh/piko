@@ -184,7 +184,7 @@ func TestUserCodeLineDirectives_DoesNotMutateTheSharedScriptAST(t *testing.T) {
 
 	em := &emitter{
 		ctx:    NewEmitterContext(),
-		config: EmitterConfig{BaseDir: "/project", EnableDwarfLineDirectives: true},
+		config: EmitterConfig{BaseDir: "/project", Policy: generator_dto.EmissionPolicy{EmissionSettings: generator_dto.EmissionSettings{DwarfLineDirectives: true}}},
 	}
 	fileAST := &goast.File{Name: goast.NewIdent("main")}
 	require.NoError(t, copyUserCode(t.Context(), fileAST, component, em))
@@ -473,13 +473,13 @@ func TestResolveGeneratedFilePath(t *testing.T) {
 	require.NoError(t, err)
 	assert.Empty(t, path, "directives off needs no path")
 
-	path, err = resolveGeneratedFilePath(t.Context(), generator_dto.GenerateRequest{EnableDwarfLineDirectives: true})
+	path, err = resolveGeneratedFilePath(t.Context(), generator_dto.GenerateRequest{Policy: generator_dto.EmissionPolicy{EmissionSettings: generator_dto.EmissionSettings{DwarfLineDirectives: true}}})
 	require.NoError(t, err)
 	assert.Empty(t, path, "no output path leaves resets off")
 
 	path, err = resolveGeneratedFilePath(t.Context(), generator_dto.GenerateRequest{
-		EnableDwarfLineDirectives: true,
-		OutputPath:                "/gen/generated.go",
+		Policy:     generator_dto.EmissionPolicy{EmissionSettings: generator_dto.EmissionSettings{DwarfLineDirectives: true}},
+		OutputPath: "/gen/generated.go",
 	})
 	require.NoError(t, err)
 	assert.Equal(t, "/gen/generated.go", path)
@@ -495,15 +495,15 @@ func TestUserCodeLineDirectives_CancelledContextStopsResets(t *testing.T) {
 	cause := errors.New("build abandoned")
 	cancel(cause)
 
-	_, _, err := NewEmitter().EmitCode(ctx, result, generator_dto.GenerateRequest{
-		SourcePath:                lineFidelityPkPath,
-		OutputPath:                lineFidelityGeneratedPath,
-		PackageName:               "main",
-		HashedName:                "test_hash",
-		CanonicalGoPackagePath:    "test.com/pkg",
-		BaseDir:                   "/project",
-		IsPage:                    true,
-		EnableDwarfLineDirectives: true,
+	_, _, err := emitThroughStage(ctx, t, NewEmitter(), result, generator_dto.GenerateRequest{
+		SourcePath:             lineFidelityPkPath,
+		OutputPath:             lineFidelityGeneratedPath,
+		PackageName:            "main",
+		HashedName:             "test_hash",
+		CanonicalGoPackagePath: "test.com/pkg",
+		BaseDir:                "/project",
+		IsPage:                 true,
+		Policy:                 generator_dto.EmissionPolicy{EmissionSettings: generator_dto.EmissionSettings{DwarfLineDirectives: true}},
 	})
 
 	require.ErrorIs(t, err, cause)
@@ -519,15 +519,15 @@ func emitLineFidelityComponent(t *testing.T, enableDirectives bool) []byte {
 	sourcePath := lineFidelityPkPath
 	result.AnnotatedAST.SourcePath = &sourcePath
 
-	code, _, err := NewEmitter().EmitCode(context.Background(), result, generator_dto.GenerateRequest{
-		SourcePath:                lineFidelityPkPath,
-		OutputPath:                lineFidelityGeneratedPath,
-		PackageName:               "main",
-		HashedName:                "test_hash",
-		CanonicalGoPackagePath:    "test.com/pkg",
-		BaseDir:                   "/project",
-		IsPage:                    true,
-		EnableDwarfLineDirectives: enableDirectives,
+	code, _, err := emitThroughStage(context.Background(), t, NewEmitter(), result, generator_dto.GenerateRequest{
+		SourcePath:             lineFidelityPkPath,
+		OutputPath:             lineFidelityGeneratedPath,
+		PackageName:            "main",
+		HashedName:             "test_hash",
+		CanonicalGoPackagePath: "test.com/pkg",
+		BaseDir:                "/project",
+		IsPage:                 true,
+		Policy:                 generator_dto.EmissionPolicy{EmissionSettings: generator_dto.EmissionSettings{DwarfLineDirectives: enableDirectives}},
 	})
 	require.NoError(t, err)
 	return code
@@ -616,7 +616,7 @@ func findFunction(file *goast.File, name string) *goast.FuncDecl {
 
 func newTestStatementMapper(fileSet *token.FileSet) *userCodeStatementMapper {
 	return &userCodeStatementMapper{
-		emitter:         &emitter{config: EmitterConfig{EnableDwarfLineDirectives: true}},
+		emitter:         &emitter{config: EmitterConfig{Policy: generator_dto.EmissionPolicy{EmissionSettings: generator_dto.EmissionSettings{DwarfLineDirectives: true}}}},
 		originalFileSet: fileSet,
 		directivePath:   "/project/main.pk",
 		scriptStartLine: lineFidelityScriptStartLine,

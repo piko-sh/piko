@@ -25,7 +25,6 @@ import (
 	"fmt"
 	"html"
 	"net/http"
-	"net/http/httptest"
 	"net/url"
 	"strings"
 
@@ -440,8 +439,11 @@ func (h *DevPreviewHandler) renderComponentPreview(w http.ResponseWriter, r *htt
 		return
 	}
 
-	syntheticRequest := httptest.NewRequest(http.MethodGet, "/", nil)
-	syntheticRequest = syntheticRequest.WithContext(r.Context())
+	syntheticRequest, err := http.NewRequestWithContext(r.Context(), http.MethodGet, "/", nil)
+	if err != nil {
+		http.Error(w, fmt.Sprintf("building preview request failed: %v", err), http.StatusInternalServerError)
+		return
+	}
 
 	pageDef := templater_dto.PageDefinition{
 		OriginalPath:   sourcePath,

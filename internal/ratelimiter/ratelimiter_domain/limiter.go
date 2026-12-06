@@ -350,7 +350,7 @@ func (l *Limiter) handleStoreError(ctx context.Context, start time.Time, err err
 	l.totalErrors.Add(1)
 	l.recordLatency(ctx, start)
 
-	lg.Warn("Rate limiter store error",
+	lg.Warn(ctx, "Rate limiter store error",
 		logger_domain.String("operation", operation),
 		logger_domain.String("key", key),
 		logger_domain.Error(err),

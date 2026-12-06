@@ -21,22 +21,28 @@ package bootstrap
 // This file contains coordinator, annotator, generator, and resolver container methods.
 
 import (
+	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
 	"piko.sh/piko/internal/annotator/annotator_adapters"
 	"piko.sh/piko/internal/annotator/annotator_domain"
+	"piko.sh/piko/internal/bootstrap/runtimeservices"
 	"piko.sh/piko/internal/collection/collection_adapters"
 	"piko.sh/piko/internal/collection/collection_domain"
 	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/coordinator/coordinator_adapters"
 	"piko.sh/piko/internal/coordinator/coordinator_domain"
 	"piko.sh/piko/internal/generator/generator_adapters"
+	"piko.sh/piko/internal/generator/generator_adapters/driven_code_emitter_go_literal"
 	"piko.sh/piko/internal/generator/generator_domain"
+	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/i18n/i18n_domain"
 	"piko.sh/piko/internal/inspector/inspector_adapters"
 	"piko.sh/piko/internal/inspector/inspector_domain"
@@ -45,7 +51,7 @@ import (
 	"piko.sh/piko/internal/resolver/resolver_adapters"
 	"piko.sh/piko/internal/resolver/resolver_domain"
 	"piko.sh/piko/internal/search/search_domain"
-	"piko.sh/piko/internal/seo/seo_domain"
+	"piko.sh/piko/internal/seo/seo_adapters"
 	"piko.sh/piko/internal/shutdown"
 	"piko.sh/safedisk"
 )
@@ -56,9 +62,9 @@ import (
 // Returns error when service creation fails.
 func (c *Container) GetAnnotatorService() (annotator_domain.AnnotatorPort, error) {
 	c.annotatorOnce.Do(func() {
-		_, l := logger_domain.From(c.GetAppContext(), log)
+		ctx, l := logger_domain.From(c.GetAppContext(), log)
 		if c.annotatorServiceOverride != nil {
-			l.Internal("Using provided AnnotatorService override.")
+			l.Internal(ctx, "Using provided AnnotatorService override.")
 			c.annotatorService = c.annotatorServiceOverride
 			return
 		}
@@ -71,8 +77,8 @@ func (c *Container) GetAnnotatorService() (annotator_domain.AnnotatorPort, error
 //
 // Stores any error in c.annotatorErr rather than returning it.
 func (c *Container) createDefaultAnnotatorService() {
-	_, l := logger_domain.From(c.GetAppContext(), log)
-	l.Internal("Creating default AnnotatorService...")
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
+	l.Internal(ctx, "Creating default AnnotatorService...")
 	baseDir := deref(c.serverConfig.Paths.BaseDir, ".")
 
 	resolver, err := c.GetResolver()
@@ -87,7 +93,12 @@ func (c *Container) createDefaultAnnotatorService() {
 		return
 	}
 
-	c.annotatorService, c.annotatorErr = c.createAnnotatorServiceInstance(resolver, fsReader, c.annotatorProfile())
+	service, err := c.createAnnotatorServiceInstance(resolver, fsReader, c.annotatorProfile())
+	if err != nil {
+		c.annotatorErr = err
+		return
+	}
+	c.annotatorService, c.annotatorComponentFacts = service, service
 }
 
 // createAnnotatorFSReader creates the file system reader for the annotator service.
@@ -118,23 +129,23 @@ func (c *Container) createAnnotatorFSReader(baseDir string) (annotator_domain.FS
 // Takes fsReader (annotator_domain.FSReaderPort) which reads files from disk.
 // Takes profile (annotator_domain.AnnotatorProfile) which holds the origin's settings.
 //
-// Returns annotator_domain.AnnotatorPort which is the configured annotator.
+// Returns *annotator_domain.AnnotatorService which is the configured annotator.
 // Returns error when a required dependency cannot be obtained.
 func (c *Container) createAnnotatorServiceInstance(
 	resolver resolver_domain.ResolverPort,
 	fsReader annotator_domain.FSReaderPort,
 	profile annotator_domain.AnnotatorProfile,
-) (annotator_domain.AnnotatorPort, error) {
+) (*annotator_domain.AnnotatorService, error) {
 	typeInspectorManager, err := c.GetTypeInspectorManager()
 	if err != nil {
 		return nil, fmt.Errorf("getting type inspector manager for annotator: %w", err)
 	}
 
-	_, l := logger_domain.From(c.GetAppContext(), log)
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
 
 	collectionService, err := c.GetCollectionService()
 	if err != nil {
-		l.Warn("Collection service not available, GetCollection() calls will fail",
+		l.Warn(ctx, "Collection service not available, GetCollection() calls will fail",
 			logger_domain.Error(err))
 		collectionService = nil
 	}
@@ -147,19 +158,23 @@ func (c *Container) createAnnotatorServiceInstance(
 	return annotator_domain.NewAnnotatorService(&annotator_domain.AnnotatorServiceConfig{
 		Resolver:              resolver,
 		FSReader:              fsReader,
-		TypeInspector:         annotator_domain.NewTypeInspectorBuilderAdapter(typeInspectorManager),
+		TypeInspector:         annotator_domain.NewTypeInspectorBuilderAdapter(c.typeOrigin.prepareFunc(typeInspectorManager)),
 		CSSProcessor:          profile.NewCSSProcessor(resolver),
 		PathsConfig:           NewAnnotatorPathsConfig(&c.serverConfig),
 		AssetsConfig:          c.GetAssetsConfig(),
-		Cache:                 annotator_adapters.NewComponentCache(),
+		Cache:                 annotator_adapters.NewComponentCache(c.annotatorMemoLimits.componentCacheOptions()...),
 		CompilationLogLevel:   profile.CompilationLogLevel,
 		EnableDebugLogFiles:   profile.EnableDebugLogFiles,
 		DebugLogDir:           profile.DebugLogDir,
 		CollectionService:     collectionService,
 		ComponentRegistry:     c.GetComponentRegistry(),
 		GlobalTranslationKeys: c.loadGlobalTranslationKeys(c.GetAppContext()),
+		TypeInspectorConfig:   c.typeInspectorConfig,
 		InMemoryMode:          false,
-	}, annotator_domain.WithCompilationLogSandboxFactory(sandboxFactory)), nil
+	}, append(c.annotatorMemoLimits.serviceOptions(),
+		annotator_domain.WithCompilationLogSandboxFactory(sandboxFactory),
+		annotator_domain.WithWorkBudget(c.getWorkBudget()),
+		annotator_domain.WithGoSourceTree(c.sourceIndexTree))...), nil
 }
 
 // loadGlobalTranslationKeys returns the union of project-level translation keys across
@@ -177,7 +192,7 @@ func (c *Container) loadGlobalTranslationKeys(ctx context.Context) map[string]st
 
 	sandbox, err := c.createSandbox("annotator-i18n-keys", baseDir, safedisk.ModeReadOnly)
 	if err != nil {
-		l.Warn("Could not open i18n source for translation-key validation; T() keys will not be checked",
+		l.Warn(ctx, "Could not open i18n source for translation-key validation; T() keys will not be checked",
 			logger_domain.Error(err))
 		return nil
 	}
@@ -195,13 +210,13 @@ func (c *Container) loadGlobalTranslationKeys(ctx context.Context) map[string]st
 		}
 		content, readErr := sandbox.ReadFile(filepath.Join(i18nSourceDir, entry.Name()))
 		if readErr != nil {
-			l.Warn("Could not read i18n source file for translation-key validation",
+			l.Warn(ctx, "Could not read i18n source file for translation-key validation",
 				logger_domain.String("file", entry.Name()), logger_domain.Error(readErr))
 			continue
 		}
 		flattened, flattenErr := i18n_domain.ParseAndFlatten(content)
 		if flattenErr != nil {
-			l.Warn("Could not parse i18n source file for translation-key validation",
+			l.Warn(ctx, "Could not parse i18n source file for translation-key validation",
 				logger_domain.String("file", entry.Name()), logger_domain.Error(flattenErr))
 			continue
 		}
@@ -223,9 +238,9 @@ func (c *Container) loadGlobalTranslationKeys(ctx context.Context) map[string]st
 // Concurrency: Callers share one initialisation and its result.
 func (c *Container) GetCoordinatorService() (coordinator_domain.CoordinatorService, error) {
 	c.coordinatorOnce.Do(func() {
-		_, l := logger_domain.From(c.GetAppContext(), log)
+		ctx, l := logger_domain.From(c.GetAppContext(), log)
 		if c.coordinatorServiceOverride != nil {
-			l.Internal("Using provided CoordinatorService override.")
+			l.Internal(ctx, "Using provided CoordinatorService override.")
 			c.setCoordinatorService(c.coordinatorServiceOverride)
 			return
 		}
@@ -247,11 +262,16 @@ func (c *Container) setCoordinatorService(service coordinator_domain.Coordinator
 	c.interpretedMu.Unlock()
 }
 
-// createDefaultCoordinatorService sets up the coordinator service with its default
-// components.
+// createDefaultCoordinatorService creates the coordinator and records its component facts
+// for editor use.
+//
+// An annotator override uses a standalone source of facts.
+//
+// Concurrency: The container stores the coordinator and its facts source together under
+// interpretedMu.
 func (c *Container) createDefaultCoordinatorService() {
-	_, l := logger_domain.From(c.GetAppContext(), log)
-	l.Internal("Creating default CoordinatorService...")
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
+	l.Internal(ctx, "Creating default CoordinatorService...")
 	annotator, err := c.GetAnnotatorService()
 	if err != nil {
 		c.coordinatorErr = err
@@ -276,15 +296,22 @@ func (c *Container) createDefaultCoordinatorService() {
 		return
 	}
 
-	c.setCoordinatorService(coordinator_domain.NewService(
+	facts := c.annotatorComponentFacts
+	if facts == nil {
+		facts = annotator_domain.NewComponentFactsSource(nil, annotator_domain.AnnotatorPathsConfig{})
+	}
+	service := coordinator_domain.NewService(
 		c.GetAppContext(),
 		annotator,
 		buildCache,
 		introspectionCache,
 		fsReader,
 		resolver,
-		c.getCoordinatorOptions()...,
-	))
+		append(c.getCoordinatorOptions(), coordinator_domain.WithComponentFacts(facts))...,
+	)
+	c.interpretedMu.Lock()
+	c.coordinatorService, c.coordinatorComponentFacts = service, facts
+	c.interpretedMu.Unlock()
 }
 
 // coordinatorCaches initialises and returns the container's annotation and introspection
@@ -334,7 +361,7 @@ func (c *Container) ResetInterpretedServices(ctx context.Context) {
 	if c.coordinatorBuildCache != nil {
 		if err := c.coordinatorBuildCache.Clear(ctx); err != nil {
 			_, l := logger_domain.From(ctx, log)
-			l.Warn("Failed to clear the annotation cache between dev-i daemons", logger_domain.Error(err))
+			l.Warn(ctx, "Failed to clear the annotation cache between dev-i daemons", logger_domain.Error(err))
 		}
 	}
 	c.coordinatorOnce = sync.Once{}
@@ -343,9 +370,13 @@ func (c *Container) ResetInterpretedServices(ctx context.Context) {
 	c.annotatorService = nil
 	c.annotatorErr = nil
 	c.annotatorServiceOverride = nil
+	c.annotatorComponentFacts = nil
 	c.generatorOnce = sync.Once{}
 	c.generatorService = nil
 	c.generatorErr = nil
+	c.generationCommitterOnce = sync.Once{}
+	c.generationCommitter = nil
+	c.generationCommitterErr = nil
 }
 
 // createCoordinatorCaches creates the build result and introspection caches, using
@@ -364,7 +395,7 @@ func (c *Container) createCoordinatorCaches() (coordinator_domain.BuildResultCac
 	if c.coordinatorCacheOverride != nil {
 		buildCache = c.coordinatorCacheOverride
 	} else {
-		buildCache, err = coordinator_adapters.NewBuildResultCache(c.GetAppContext(), cacheService)
+		buildCache, err = coordinator_adapters.NewBuildResultCache(c.GetAppContext(), cacheService, c.buildResultCacheOptions()...)
 		if err != nil {
 			return nil, nil, fmt.Errorf("creating coordinator build result cache: %w", err)
 		}
@@ -381,6 +412,20 @@ func (c *Container) createCoordinatorCaches() (coordinator_domain.BuildResultCac
 	}
 
 	return buildCache, introspectionCache, nil
+}
+
+// buildResultCacheOptions configures a short result history for the editor or one result
+// for other builds.
+//
+// Returns []coordinator_adapters.BuildResultCacheOption which holds the origin's
+// settings.
+func (c *Container) buildResultCacheOptions() []coordinator_adapters.BuildResultCacheOption {
+	if c.typeOrigin == typeOriginEditor {
+		return []coordinator_adapters.BuildResultCacheOption{
+			coordinator_adapters.WithBuildResultCacheEntries(coordinator_adapters.EditorBuildResultCacheEntries),
+		}
+	}
+	return nil
 }
 
 // createCoordinatorFSReader creates the file system reader for the coordinator service.
@@ -402,6 +447,30 @@ func (c *Container) createCoordinatorFSReader() (annotator_domain.FSReaderPort, 
 	return fsReader, nil
 }
 
+// recentContentsBytes sets the source byte cache size for the editor or build process.
+//
+// Returns int64 which is the bound in bytes.
+func (c *Container) recentContentsBytes() int64 {
+	if c.typeOrigin == typeOriginEditor {
+		return coordinator_domain.EditorRecentContentsBytes
+	}
+	return coordinator_domain.DefaultRecentContentsBytes
+}
+
+// entryResultCacheBytes sets the annotation result cache bound for the editor or build
+// process, with any configured override taking precedence.
+//
+// Returns int64 which is the bound in bytes.
+func (c *Container) entryResultCacheBytes() int64 {
+	if c.entryResultCacheBytesOverride > 0 {
+		return c.entryResultCacheBytesOverride
+	}
+	if c.typeOrigin == typeOriginEditor {
+		return coordinator_domain.EditorEntryResultCacheBytes
+	}
+	return coordinator_domain.DefaultEntryResultCacheBytes
+}
+
 // getCoordinatorOptions returns the functional options for the coordinator service.
 //
 // Returns []coordinator_domain.CoordinatorOption which contains the configured options
@@ -417,9 +486,20 @@ func (c *Container) getCoordinatorOptions() []coordinator_domain.CoordinatorOpti
 		opts = append(opts, coordinator_domain.WithFileHashCache(c.coordinatorFileHashCacheOverride))
 	}
 
+	if c.sourceIndex != nil {
+		opts = append(opts, coordinator_domain.WithSourceIndex(c.sourceIndex))
+	}
+
 	opts = append(opts,
 		coordinator_domain.WithTypeUniverseFingerprint(c.newTypeUniverseFingerprinter()),
 		coordinator_domain.WithVerifyFileHashesOnHit(deref(c.serverConfig.Build.VerifyFileHashesOnHit, false)),
+		coordinator_domain.WithShutdownTimeout(time.Duration(deref(c.serverConfig.Build.CoordinatorShutdownTimeout,
+			int(coordinator_domain.DefaultShutdownTimeout/time.Second)))*time.Second),
+		coordinator_domain.WithContentVersion(coordinator_adapters.NewDiskContentVersion(c.openProjectSandbox,
+			coordinator_adapters.WithContentVersionFileLimit(int64(deref(c.serverConfig.Build.CollectionContentMaxFileBytes,
+				coordinator_adapters.DefaultContentVersionFileLimit))))),
+		coordinator_domain.WithRecentContentsBytes(c.recentContentsBytes()),
+		coordinator_domain.WithEntryResultCacheBytes(c.entryResultCacheBytes()),
 	)
 
 	serverConfig := c.serverConfig
@@ -428,6 +508,7 @@ func (c *Container) getCoordinatorOptions() []coordinator_domain.CoordinatorOpti
 	if err == nil {
 		opts = append(opts, coordinator_domain.WithBaseDirSandbox(baseDirSandbox))
 	}
+	opts = append(opts, coordinator_domain.WithAnnotationPersistence(c.annotationPersistence(baseDir)))
 
 	diagnosticOutput := c.coordinatorDiagnosticOutputOverride
 	if diagnosticOutput == nil {
@@ -558,25 +639,47 @@ func (c *Container) createDefaultGeneratorService() {
 		return
 	}
 
+	generatorService, err := c.newDefaultGeneratorService(serverConfig, sandboxes)
+	if err != nil {
+		c.generatorErr = errors.Join(err, sandboxes.close())
+		return
+	}
+	c.registerResettableCloser("generator sandboxes", func(context.Context) error { return sandboxes.close() })
+	c.generatorService = generatorService
+}
+
+// newDefaultGeneratorService builds the generator and prepares its dist package.
+//
+// Takes serverConfig (*ServerConfig) which provides server settings.
+// Takes sandboxes (*generatorSandboxes) which the caller owns and closes.
+//
+// Returns generator_domain.GeneratorService which is ready to generate.
+// Returns error when the generation sequence, ports, service or dist package cannot be
+// prepared.
+func (c *Container) newDefaultGeneratorService(serverConfig *ServerConfig, sandboxes *generatorSandboxes) (generator_domain.GeneratorService, error) {
 	ports, err := c.createGeneratorPorts(serverConfig, sandboxes)
 	if err != nil {
-		c.generatorErr = err
-		return
+		return nil, err
 	}
-
+	generations, err := c.getGenerationSequence()
+	if err != nil {
+		return nil, err
+	}
 	generatorService, err := generator_domain.NewGeneratorService(NewGeneratorPathsConfig(serverConfig), deref(serverConfig.I18nDefaultLocale, "en"), ports,
-		generator_domain.WithEmissionPolicy(c.emissionPolicy()),
-		generator_domain.WithI18nLocales(c.GetWebsiteConfig().I18n.Locales),
+		generator_dto.ProductionPolicy(c.emissionSettings()),
+		generator_domain.WithGenerationSequence(generations),
+		generator_domain.WithWorkBudget(c.getWorkBudget()),
+		generator_domain.WithWebsiteConfig(c.websiteConfig),
+		generator_domain.WithWebsiteConfigFingerprint(c.websiteConfigFingerprint),
+		generator_domain.WithMaxStagedBytes(deref(serverConfig.Build.GenerationMaxStagedBytes, generator_domain.DefaultMaxStagedBytes)),
 	)
 	if err != nil {
-		c.generatorErr = err
-		return
+		return nil, err
 	}
 	if err := generatorService.EnsureDistPackage(c.GetAppContext()); err != nil {
-		c.generatorErr = err
-		return
+		return nil, err
 	}
-	c.generatorService = generatorService
+	return generatorService, nil
 }
 
 // generatorSandboxes holds the sandboxes for the generator service.
@@ -585,46 +688,56 @@ type generatorSandboxes struct {
 	source safedisk.Sandbox
 
 	// base is the read-write sandbox rooted at the project base directory, used by the
-	// generator for creating action stubs and reading TypeScript sources.
+	// generator for the dist package placeholder.
 	base safedisk.Sandbox
 
-	// output is the sandbox folder where generated files are written.
-	output safedisk.Sandbox
+	// pageOutputs is the read-write sandbox over the page output cache, or nil when the
+	// generator regenerates every page.
+	pageOutputs safedisk.Sandbox
 }
 
-// createGeneratorSandboxes creates the source and output sandboxes for the generator.
+// close releases every sandbox the generator opened.
+//
+// Returns error which joins every close failure.
+func (s *generatorSandboxes) close() error {
+	closeErrs := []error{s.source.Close(), s.base.Close()}
+	if s.pageOutputs != nil {
+		closeErrs = append(closeErrs, s.pageOutputs.Close())
+	}
+	return errors.Join(closeErrs...)
+}
+
+// createGeneratorSandboxes creates the source and base sandboxes for the generator.
 //
 // Takes serverConfig (*ServerConfig) which provides the paths configuration.
 //
-// Returns generatorSandboxes which contains the source and output sandboxes.
-// Returns error when either sandbox cannot be created.
-func (c *Container) createGeneratorSandboxes(serverConfig *ServerConfig) (generatorSandboxes, error) {
+// Returns *generatorSandboxes which holds the source and base sandboxes for the caller to
+// close.
+// Returns error when either sandbox cannot be opened, including any cleanup failure.
+func (c *Container) createGeneratorSandboxes(serverConfig *ServerConfig) (*generatorSandboxes, error) {
 	sourceSandbox, err := c.createSandbox("generator-source", deref(serverConfig.Paths.BaseDir, "."), safedisk.ModeReadOnly)
 	if err != nil {
-		return generatorSandboxes{}, fmt.Errorf("creating generator source sandbox: %w", err)
+		return nil, fmt.Errorf("creating generator source sandbox: %w", err)
 	}
 	baseSandbox, err := c.createSandbox("generator-base", deref(serverConfig.Paths.BaseDir, "."), safedisk.ModeReadWrite)
 	if err != nil {
-		return generatorSandboxes{}, fmt.Errorf("creating generator base sandbox: %w", err)
+		return nil, errors.Join(fmt.Errorf("creating generator base sandbox: %w", err), sourceSandbox.Close())
 	}
-	outputDir := filepath.Join(deref(serverConfig.Paths.BaseDir, "."), "dist")
-	outputSandbox, err := c.createSandbox("generator-output", outputDir, safedisk.ModeReadWrite)
-	if err != nil {
-		return generatorSandboxes{}, fmt.Errorf("creating generator output sandbox: %w", err)
-	}
-	return generatorSandboxes{source: sourceSandbox, base: baseSandbox, output: outputSandbox}, nil
+	return &generatorSandboxes{source: sourceSandbox, base: baseSandbox, pageOutputs: nil}, nil
 }
 
 // createGeneratorPorts creates all the ports for the generator service.
 //
 // Takes serverConfig (*ServerConfig) which provides server settings.
-// Takes sandboxes (generatorSandboxes) which specifies input and output paths.
+// Takes sandboxes (*generatorSandboxes) which read the project and write under it.
 //
 // Returns generator_domain.GeneratorPorts which contains all configured ports.
 // Returns error when any port dependency fails to initialise.
-func (c *Container) createGeneratorPorts(serverConfig *ServerConfig, sandboxes generatorSandboxes) (generator_domain.GeneratorPorts, error) {
-	fsWriter := generator_adapters.NewFSWriter(sandboxes.output)
-
+func (c *Container) createGeneratorPorts(serverConfig *ServerConfig, sandboxes *generatorSandboxes) (generator_domain.GeneratorPorts, error) {
+	generatedFiles, err := generator_adapters.NewSandboxGenerationFileStore(sandboxes.source)
+	if err != nil {
+		return generator_domain.GeneratorPorts{}, fmt.Errorf("creating the generated file lister: %w", err)
+	}
 	coordinator, err := c.GetCoordinatorService()
 	if err != nil {
 		return generator_domain.GeneratorPorts{}, fmt.Errorf("getting coordinator service for generator: %w", err)
@@ -633,95 +746,250 @@ func (c *Container) createGeneratorPorts(serverConfig *ServerConfig, sandboxes g
 	if err != nil {
 		return generator_domain.GeneratorPorts{}, fmt.Errorf("getting resolver for generator: %w", err)
 	}
-	manifestEmitter, err := createManifestEmitterFromConfig(sandboxes.output)
+	pkJSEmitter, err := c.getProductionScriptSink()
 	if err != nil {
-		return generator_domain.GeneratorPorts{}, fmt.Errorf("creating manifest emitter for generator: %w", err)
+		return generator_domain.GeneratorPorts{}, err
 	}
-
+	_, seoViewTranslator, err := c.createGeneratorSEO()
+	if err != nil {
+		return generator_domain.GeneratorPorts{}, err
+	}
+	outputReuse, err := c.createPageOutputReuse(serverConfig, sandboxes)
+	if err != nil {
+		return generator_domain.GeneratorPorts{}, err
+	}
 	return generator_domain.GeneratorPorts{
-		FSWriter:           fsWriter,
+		GeneratedFiles:     generatedFiles,
 		BaseSandbox:        sandboxes.base,
-		ManifestEmitter:    manifestEmitter,
 		Coordinator:        coordinator,
 		Resolver:           resolver,
-		RegisterEmitter:    generator_adapters.NewRegisterEmitter(fsWriter),
-		CodeEmitterFactory: c.newCodeEmitterFactory(),
-		CollectionEmitter:  c.createCollectionEmitter(fsWriter, sandboxes.output, resolver),
-		SearchIndexEmitter: c.createSearchIndexEmitter(fsWriter, sandboxes.output, resolver),
-		PKJSEmitter:        c.createPKJSEmitter(),
+		RegisterEmitter:    generator_adapters.NewRegisterEmitter(),
+		CodeEmitterFactory: driven_code_emitter_go_literal.NewEmitterFactory(),
+		StaticRenderer:     newStaticRenderer(),
+		CollectionEmitter:  c.createCollectionEmitter(resolver),
+		SearchIndexEmitter: c.createSearchIndexEmitter(resolver),
+		PKJSEmitter:        pkJSEmitter,
 		I18nEmitter: generator_adapters.NewDrivenI18nEmitter(generator_adapters.I18nEmitterConfig{
 			BaseDir:       deref(serverConfig.Paths.BaseDir, "."),
 			I18nSourceDir: deref(serverConfig.Paths.I18nSourceDir, "locales"),
 			DefaultLocale: deref(serverConfig.I18nDefaultLocale, "en"),
-		}, sandboxes.source, sandboxes.output),
-		ActionGenerator: generator_adapters.NewActionGeneratorAdapter(generator_adapters.WithActionSandbox(sandboxes.output)),
-		SEOService:      c.getSEOServiceOptional(),
-		SandboxFactory:  nil,
+		}, sandboxes.source),
+		ActionGenerator:   generator_adapters.NewActionGeneratorAdapter(),
+		SEOViewTranslator: seoViewTranslator,
+		OutputReuse:       outputReuse,
+		SandboxFactory:    nil,
 	}, nil
+}
+
+// createPageOutputReuse configures reuse of generated files for production builds.
+//
+// Without a build identity, every page is regenerated. When reuse is enabled, the caller
+// owns the cache sandbox along with the source and base sandboxes.
+//
+// Takes serverConfig (*ServerConfig) which provides the project root.
+// Takes sandboxes (*generatorSandboxes) which receives the cache sandbox on success.
+//
+// Returns *generator_domain.PageOutputReuse which controls reuse for this build.
+// Returns error when cache setup fails, including any error closing the cache sandbox.
+func (c *Container) createPageOutputReuse(serverConfig *ServerConfig, sandboxes *generatorSandboxes) (*generator_domain.PageOutputReuse, error) {
+	identity := generator_adapters.RunningBuildIdentity()
+	if identity == "" {
+		ctx, l := logger_domain.From(c.GetAppContext(), log)
+		l.Warn(ctx, "The running binary has no build identity; every page is regenerated on each build")
+		return generator_domain.NewAlwaysRegenerate(), nil
+	}
+	cacheDir := filepath.Join(config.PikoInternalPath, "cache", "generator")
+	if err := sandboxes.base.MkdirAll(cacheDir, generator_domain.DirectoryPermission); err != nil {
+		return nil, fmt.Errorf("creating the page output cache directory: %w", err)
+	}
+	cache, err := c.createSandbox("generator-page-outputs", filepath.Join(deref(serverConfig.Paths.BaseDir, "."), cacheDir), safedisk.ModeReadWrite)
+	if err != nil {
+		return nil, fmt.Errorf("creating the page output cache sandbox: %w", err)
+	}
+	store, err := generator_adapters.NewSandboxPageOutputStore(sandboxes.source, cache,
+		generator_adapters.WithMaxPageOutputFileBytes(deref(serverConfig.Build.PageOutputMaxFileBytes, 0)))
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("creating the page output store: %w", err), cache.Close())
+	}
+	reuse, err := generator_domain.NewPageOutputReuse(store, identity,
+		generator_domain.WithMaxPageOutputRecords(deref(c.serverConfig.Build.PageOutputMaxRecords, generator_domain.DefaultMaxPageOutputRecords)))
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("creating page output reuse: %w", err), cache.Close())
+	}
+	sandboxes.pageOutputs = cache
+	return reuse, nil
 }
 
 // createCollectionEmitter creates the collection emitter for the generator.
 //
-// Takes fsWriter (generator_domain.FSWriterPort) which handles writing files.
-// Takes outputSandbox (safedisk.Sandbox) which provides a safe output folder.
 // Takes resolver (resolver_domain.ResolverPort) which resolves module names.
 //
-// Returns generator_domain.CollectionEmitterPort which writes collection data to files.
-func (*Container) createCollectionEmitter(fsWriter generator_domain.FSWriterPort, outputSandbox safedisk.Sandbox, resolver resolver_domain.ResolverPort) generator_domain.CollectionEmitterPort {
+// Returns generator_domain.CollectionEmitterPort which stages collection data files.
+func (*Container) createCollectionEmitter(resolver resolver_domain.ResolverPort) generator_domain.CollectionEmitterPort {
 	return generator_adapters.NewDrivenCollectionEmitter(
 		collection_adapters.NewFlatBufferEncoder(),
-		fsWriter,
-		outputSandbox,
 		resolver.GetModuleName(),
 	)
 }
 
 // createSearchIndexEmitter creates the search index emitter for the generator.
 //
-// Takes fsWriter (generator_domain.FSWriterPort) which handles file system writes.
-// Takes outputSandbox (safedisk.Sandbox) which restricts output to a safe directory.
 // Takes resolver (resolver_domain.ResolverPort) which provides the module name.
 //
-// Returns generator_domain.SearchIndexEmitterPort which emits search index data.
-func (*Container) createSearchIndexEmitter(
-	fsWriter generator_domain.FSWriterPort,
-	outputSandbox safedisk.Sandbox,
-	resolver resolver_domain.ResolverPort,
-) generator_domain.SearchIndexEmitterPort {
+// Returns generator_domain.SearchIndexEmitterPort which stages search index data.
+func (*Container) createSearchIndexEmitter(resolver resolver_domain.ResolverPort) generator_domain.SearchIndexEmitterPort {
 	return generator_adapters.NewDrivenSearchIndexEmitter(
 		search_domain.NewIndexBuilder(),
-		fsWriter,
-		outputSandbox,
 		resolver.GetModuleName(),
 		config.ManifestFormat,
 	)
 }
 
-// createPKJSEmitter creates the PK JavaScript emitter for the generator.
+// createPKJSEmitter creates a client script compiler and registry sink for one build
+// origin.
 //
-// Returns generator_domain.PKJSEmitterPort which outputs JavaScript for PK client
-// scripts.
-func (c *Container) createPKJSEmitter() generator_domain.PKJSEmitterPort {
-	_, l := logger_domain.From(c.GetAppContext(), log)
+// Returns *generator_adapters.PKJSEmitter which compiles and stores client scripts.
+// Returns error when the registry service the scripts are stored in is unavailable.
+// Emission never silently drops client scripts.
+func (c *Container) createPKJSEmitter() (*generator_adapters.PKJSEmitter, error) {
 	registryService, err := c.GetRegistryService()
 	if err != nil {
-		l.Internal("Failed to get registry service for PK JS emitter, client scripts will be disabled", logger_domain.Error(err))
-		registryService = nil
+		return nil, fmt.Errorf("getting the registry service for client scripts: %w", err)
 	}
-	return generator_adapters.NewPKJSEmitter(registryService)
+	emitter, err := generator_adapters.NewPKJSEmitter(registryService, generator_domain.WithCompileMemoBytes(
+		int64(deref(c.serverConfig.Build.ClientScriptCompileMemoBytes, generator_domain.DefaultCompileMemoBytes))))
+	if err != nil {
+		return nil, fmt.Errorf("creating the client script emitter: %w", err)
+	}
+	return emitter, nil
 }
 
-// getSEOServiceOptional returns the SEO service, or nil if not available.
+// getProductionScriptSink returns the production script sink shared across generations.
 //
-// Returns seo_domain.SEOService which is the SEO service, or nil if setup fails.
-func (c *Container) getSEOServiceOptional() seo_domain.SEOService {
-	_, l := logger_domain.From(c.GetAppContext(), log)
+// Returns *generator_adapters.PKJSEmitter which compiles and stores client scripts.
+// Returns error when the sink cannot be created.
+func (c *Container) getProductionScriptSink() (*generator_adapters.PKJSEmitter, error) {
+	c.productionScriptSinkOnce.Do(func() {
+		c.productionScriptSink, c.productionScriptSinkErr = c.createPKJSEmitter()
+	})
+	return c.productionScriptSink, c.productionScriptSinkErr
+}
+
+// getGenerationSequence returns the project's shared generation counter.
+//
+// The counter continues from the committed generation in dist and survives generator
+// resets.
+//
+// Returns *generator_domain.GenerationSequence which issues generation numbers.
+// Returns error when the sandbox or the sequence cannot be created.
+func (c *Container) getGenerationSequence() (*generator_domain.GenerationSequence, error) {
+	c.generationSequenceOnce.Do(func() {
+		c.generationSequence, c.generationSequenceErr = c.createGenerationSequence()
+	})
+	return c.generationSequence, c.generationSequenceErr
+}
+
+// createGenerationSequence creates the generation sequence over a project-root sandbox.
+//
+// Returns *generator_domain.GenerationSequence which issues generation numbers.
+// Returns error when the sandbox or the sequence cannot be created.
+func (c *Container) createGenerationSequence() (*generator_domain.GenerationSequence, error) {
+	sandbox, err := c.createSandbox("generation-sequence", deref(c.serverConfig.Paths.BaseDir, "."), safedisk.ModeReadWrite)
+	if err != nil {
+		return nil, fmt.Errorf("creating the generation sequence sandbox: %w", err)
+	}
+	files, err := generator_adapters.NewSandboxGenerationFileStore(sandbox)
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("creating the generation sequence file store: %w", err), sandbox.Close())
+	}
+	sequence, err := generator_domain.PersistedGenerationSequence(files)
+	if err != nil {
+		return nil, errors.Join(fmt.Errorf("creating the generation sequence: %w", err), sandbox.Close())
+	}
+	shutdown.Register(c.GetAppContext(), "GenerationSequenceSandbox", func(context.Context) error { return sandbox.Close() })
+	return sequence, nil
+}
+
+// getGenerationCommitter returns the committer for project files, client scripts and SEO
+// artefacts.
+//
+// It rejects generations at or below the last committed number in dist. Reset and
+// shutdown close its sandbox.
+//
+// Returns *generator_domain.GenerationCommitter which applies generations.
+// Returns error when the sandbox or a commit port cannot be created.
+func (c *Container) getGenerationCommitter() (*generator_domain.GenerationCommitter, error) {
+	c.generationCommitterOnce.Do(func() {
+		c.generationCommitter, c.generationCommitterErr = c.createGenerationCommitter()
+	})
+	return c.generationCommitter, c.generationCommitterErr
+}
+
+// createGenerationCommitter creates the generation committer and the project-root sandbox
+// it writes through.
+//
+// Returns *generator_domain.GenerationCommitter which applies generations.
+// Returns error when the sandbox or a commit port cannot be created.
+func (c *Container) createGenerationCommitter() (*generator_domain.GenerationCommitter, error) {
+	sandbox, err := c.createSandbox("generation-commit", deref(c.serverConfig.Paths.BaseDir, "."), safedisk.ModeReadWrite)
+	if err != nil {
+		return nil, fmt.Errorf("creating the generation commit sandbox: %w", err)
+	}
+	committer, err := c.newGenerationCommitter(sandbox)
+	if err != nil {
+		return nil, errors.Join(err, sandbox.Close())
+	}
+	c.registerResettableCloser("generation commit sandbox", func(context.Context) error { return sandbox.Close() })
+	return committer, nil
+}
+
+// newGenerationCommitter creates a committer over a project-root sandbox.
+//
+// Takes sandbox (safedisk.Sandbox) which is rooted at the project root. The caller owns
+// and closes it.
+//
+// Returns *generator_domain.GenerationCommitter which applies the generation.
+// Returns error when a commit port cannot be created.
+func (c *Container) newGenerationCommitter(sandbox safedisk.Sandbox) (*generator_domain.GenerationCommitter, error) {
+	files, err := generator_adapters.NewSandboxGenerationFileStore(sandbox)
+	if err != nil {
+		return nil, fmt.Errorf("creating the generation file store: %w", err)
+	}
+	scripts, err := c.getProductionScriptSink()
+	if err != nil {
+		return nil, err
+	}
+	seoService, _, err := c.createGeneratorSEO()
+	if err != nil {
+		return nil, err
+	}
+	committer, err := generator_domain.NewGenerationCommitter(generator_domain.GenerationCommitPorts{
+		Files:   files,
+		Scripts: scripts,
+		SEO:     seoService,
+	}, generator_domain.WithMaxJournalEntries(deref(c.serverConfig.Build.GenerationCommitMaxFiles, generator_domain.DefaultMaxJournalEntries)),
+		generator_domain.WithMaxJournalBytes(deref(c.serverConfig.Build.GenerationCommitMaxJournalBytes, generator_domain.DefaultMaxJournalBytes)))
+	if err != nil {
+		return nil, fmt.Errorf("creating the generation committer: %w", err)
+	}
+	return committer, nil
+}
+
+// createGeneratorSEO selects the configured SEO service and translator or their disabled
+// equivalents.
+//
+// Returns generator_domain.SEOServicePort which writes the SEO artefacts.
+// Returns generator_domain.SEOViewTranslatorPort which builds the view it reads.
+// Returns error when the SEO service is configured but cannot be initialised.
+func (c *Container) createGeneratorSEO() (generator_domain.SEOServicePort, generator_domain.SEOViewTranslatorPort, error) {
 	seoService, err := c.GetSEOService()
 	if err != nil {
-		l.Internal("Failed to initialise SEO service for generator, continuing without SEO features", logger_domain.Error(err))
-		return nil
+		return nil, nil, fmt.Errorf("initialising the SEO service for the generator: %w", err)
 	}
-	return seoService
+	if seoService == nil {
+		return generator_domain.DisabledSEOService(), generator_domain.DisabledSEOViewTranslator(), nil
+	}
+	return seoService, seo_adapters.NewProjectViewTranslator(c.GetWebsiteConfig().I18n.Locales), nil
 }
 
 // SetTypeInspectorMaxCachedBuilds sets the default inspector's cache limit before the
@@ -733,15 +1001,37 @@ func (c *Container) SetTypeInspectorMaxCachedBuilds(maxBuilds int) {
 	c.typeInspectorMaxCachedBuilds = maxBuilds
 }
 
+// SetTypeInspectorMaxResidentModules sets how many modules the default inspector keeps a
+// resident type session for, before the inspector is first requested.
+//
+// Takes count (int) which is the number of modules. Zero or less uses the inspector's
+// default.
+func (c *Container) SetTypeInspectorMaxResidentModules(count int) {
+	c.typeInspectorMaxResidentModules = count
+}
+
+// ReleaseTypeSessions drops the type inspector's resident type sessions, keeping its
+// cached builds.
+//
+// Returns int which is the number of sessions dropped, or zero when the inspector cannot
+// be created.
+func (c *Container) ReleaseTypeSessions(ctx context.Context) int {
+	builder, err := c.GetTypeInspectorManager()
+	if err != nil || builder == nil {
+		return 0
+	}
+	return builder.ReleaseTypeSessions(ctx)
+}
+
 // GetTypeInspectorManager returns the type inspection manager, creating it if needed.
 //
 // Returns *inspector_domain.TypeBuilder which provides type inspection.
 // Returns error when the manager cannot be created.
 func (c *Container) GetTypeInspectorManager() (*inspector_domain.TypeBuilder, error) {
 	c.typeInspectorBuilderOnce.Do(func() {
-		_, l := logger_domain.From(c.GetAppContext(), log)
+		ctx, l := logger_domain.From(c.GetAppContext(), log)
 		if c.typeInspectorBuilderOverride != nil {
-			l.Internal("Using provided TypeInspectorManager override.")
+			l.Internal(ctx, "Using provided TypeInspectorManager override.")
 			c.typeInspectorBuilder = c.typeInspectorBuilderOverride
 			return
 		}
@@ -753,8 +1043,8 @@ func (c *Container) GetTypeInspectorManager() (*inspector_domain.TypeBuilder, er
 // createDefaultTypeInspectorManager sets up the type inspector builder with default
 // settings.
 func (c *Container) createDefaultTypeInspectorManager() {
-	_, l := logger_domain.From(c.GetAppContext(), log)
-	l.Internal("Creating default TypeInspectorManager...")
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
+	l.Internal(ctx, "Creating default TypeInspectorManager...")
 	serverConfig := c.serverConfig
 	cacheDir, cacheDirErr := resolveTypeInspectorCacheDir(deref(serverConfig.Paths.BaseDir, "."))
 	if cacheDirErr != nil {
@@ -765,12 +1055,12 @@ func (c *Container) createDefaultTypeInspectorManager() {
 	var provider inspector_domain.TypeDataProvider
 	cacheSandbox, err := c.createSandbox("type-inspector-cache", cacheDir, safedisk.ModeReadWrite)
 	if err != nil {
-		l.Warn("Type inspector disk cache unavailable (read-only filesystem?); continuing without it, so type inspection recomputes instead of caching",
+		l.Warn(ctx, "Type inspector disk cache unavailable (read-only filesystem?); continuing without it, so type inspection recomputes instead of caching",
 			logger_domain.String("cacheDir", cacheDir), logger_domain.Error(err))
 	} else if c.typeDataProvider != nil {
 		provider = c.typeDataProvider(cacheSandbox)
 	} else {
-		provider, err = createTypeDataProviderFromConfig(cacheSandbox)
+		provider, err = createTypeDataProviderFromConfig(cacheSandbox, c.typeCacheRetentionPolicy(), c.typeCacheMaxFileBytes())
 		if err != nil {
 			c.typeInspectorBuilderErr = fmt.Errorf("creating type data provider: %w", err)
 			return
@@ -796,34 +1086,52 @@ func (c *Container) createDefaultTypeInspectorManager() {
 	if c.typeInspectorMaxCachedBuilds > 0 {
 		builderOptions = append(builderOptions, inspector_domain.WithMaxCachedBuilds(c.typeInspectorMaxCachedBuilds))
 	}
-	if fingerprintOptions := c.typeUniverseFingerprintOptions(); len(fingerprintOptions) > 0 {
-		builderOptions = append(builderOptions, inspector_domain.WithBuilderFingerprintOptions(fingerprintOptions...))
+	if c.typeInspectorMaxResidentModules > 0 {
+		builderOptions = append(builderOptions, inspector_domain.WithMaxResidentModules(c.typeInspectorMaxResidentModules))
 	}
+	builderOptions = append(builderOptions,
+		inspector_domain.WithUniverseFingerprinter(c.getUniverseFingerprinter()),
+		inspector_domain.WithWorkBudget(c.getWorkBudget()),
+	)
 	c.typeInspectorBuilder = inspector_domain.NewTypeBuilder(
-		c.typeInspectorConfig(resolver.GetModuleName()),
+		c.typeInspectorConfig(c.defaultTypeInspectorBaseDir(), resolver.GetModuleName()),
 		builderOptions...,
 	)
 }
 
-// typeInspectorConfig returns the package loading settings used for type inspection and
-// cache keys.
+// typeInspectorConfig supplies common package loading settings for type inspection and
+// universe keys.
 //
-// Takes moduleName (string) which is the project module name.
+// Takes baseDir (string) which is the module root.
+// Takes moduleName (string) which is the module path.
 //
 // Returns inspector_dto.Config which is the configuration.
-func (c *Container) typeInspectorConfig(moduleName string) inspector_dto.Config {
+func (c *Container) typeInspectorConfig(baseDir string, moduleName string) inspector_dto.Config {
 	return inspector_dto.Config{
-		BaseDir:            deref(c.serverConfig.Paths.BaseDir, "."),
-		ModuleName:         moduleName,
-		BuildFlags:         inspector_dto.AnalysisBuildFlags,
-		UseStandardLoader:  c.useStandardLoader,
-		TolerateTypeErrors: true,
-		MaxParseWorkers:    nil,
-		GOOS:               "",
-		GOARCH:             "",
-		GOCACHE:            "",
-		GOMODCACHE:         "",
+		BaseDir:              baseDir,
+		ModuleName:           moduleName,
+		BuildFlags:           inspector_dto.AnalysisBuildFlags,
+		UseStandardLoader:    c.useStandardLoader,
+		TolerateTypeErrors:   true,
+		MaxParseWorkers:      nil,
+		GOOS:                 "",
+		GOARCH:               "",
+		GOCACHE:              "",
+		GOMODCACHE:           "",
+		ExportCacheDirectory: cmp.Or(c.typeExportCacheDirectory, deref(c.serverConfig.Build.TypeExportCacheDirectory, "")),
+		GoListTimeout:        time.Duration(deref(c.serverConfig.Build.TypeLoadGoListTimeout, 0)) * time.Second,
+		MaxGoListOutputBytes: deref(c.serverConfig.Build.TypeLoadMaxGoListOutputBytes, 0),
+		LoadWorkers:          deref(c.serverConfig.Build.TypeLoadWorkers, 0),
+		MaxExportCacheBytes:  deref(c.serverConfig.Build.TypeExportCacheMaxBytes, 0),
+		DisableListingCache:  deref(c.serverConfig.Build.TypeLoadDisableListingCache, false),
 	}
+}
+
+// defaultTypeInspectorBaseDir returns the configured project base directory.
+//
+// Returns string which is the base directory, "." when unset.
+func (c *Container) defaultTypeInspectorBaseDir() string {
+	return deref(c.serverConfig.Paths.BaseDir, ".")
 }
 
 // GetCollectionService returns the collection service, initialising it if needed. The
@@ -843,12 +1151,12 @@ func (c *Container) GetCollectionService() (collection_domain.CollectionService,
 // createDefaultCollectionService sets up the collection service with default settings and
 // stores any error in the container.
 func (c *Container) createDefaultCollectionService() {
-	_, l := logger_domain.From(c.GetAppContext(), log)
-	l.Internal("Creating default CollectionService...")
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
+	l.Internal(ctx, "Creating default CollectionService...")
 	service, err := createCollectionService(c)
 	if err != nil {
 		c.collectionServiceErr = err
-		l.Error("Failed to create collection service", logger_domain.Error(err))
+		l.Error(ctx, "Failed to create collection service", logger_domain.Error(err))
 		return
 	}
 	c.collectionService = service
@@ -874,14 +1182,14 @@ func (c *Container) GetSearchService() (collection_domain.SearchServicePort, err
 // createDefaultSearchService sets up the search service with default settings, or uses an
 // override if one has been provided.
 func (c *Container) createDefaultSearchService() {
-	_, l := logger_domain.From(c.GetAppContext(), log)
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
 	if c.searchServiceOverride != nil {
 		c.searchService = c.searchServiceOverride
-		l.Internal("Using overridden SearchService")
+		l.Internal(ctx, "Using overridden SearchService")
 		return
 	}
 
-	l.Internal("Creating default SearchService...")
+	l.Internal(ctx, "Creating default SearchService...")
 	c.searchService = collection_domain.NewSearchService()
 }
 
@@ -891,6 +1199,15 @@ func (c *Container) createDefaultSearchService() {
 // Takes service (SearchServicePort) which is the search service to use.
 func (c *Container) SetSearchService(service collection_domain.SearchServicePort) {
 	c.searchServiceOverride = service
+}
+
+// publishRuntimeServices publishes the global container's search service for generated
+// code.
+func (c *Container) publishRuntimeServices() {
+	if globalContainer.Load() != c {
+		return
+	}
+	runtimeservices.SetSearchServiceSource(c.GetSearchService)
 }
 
 // resolveTypeInspectorCacheDir resolves a writable directory for the type inspector's
@@ -934,22 +1251,35 @@ func isFilesystemRoot(dir string) bool {
 	return filepath.Dir(cleaned) == cleaned
 }
 
-// createManifestEmitterFromConfig creates a FlatBuffer manifest emitter.
+// typeCacheRetentionPolicy returns the persisted type cache's retention budget, with the
+// configured bounds over the defaults.
 //
-// Takes sandbox (safedisk.Sandbox) which provides safe file system access.
+// Returns inspector_adapters.TypeCacheRetentionPolicy which holds the bounds.
+func (c *Container) typeCacheRetentionPolicy() inspector_adapters.TypeCacheRetentionPolicy {
+	policy := inspector_adapters.DefaultTypeCacheRetentionPolicy()
+	policy.MaxTotalBytes = int64(deref(c.serverConfig.Build.TypeCacheMaxBytes, int(policy.MaxTotalBytes)))
+	policy.MaxEntriesPerModule = deref(c.serverConfig.Build.TypeCacheMaxEntriesPerModule, policy.MaxEntriesPerModule)
+	return policy
+}
+
+// typeCacheMaxFileBytes returns the largest persisted type cache file read back.
 //
-// Returns generator_domain.ManifestEmitterPort which is the configured emitter.
-// Returns error when creation fails.
-func createManifestEmitterFromConfig(sandbox safedisk.Sandbox) (generator_domain.ManifestEmitterPort, error) {
-	return generator_adapters.NewFlatBufferManifestEmitter(sandbox), nil
+// Returns int64 which is the configured bound, or zero to keep the cache's default.
+func (c *Container) typeCacheMaxFileBytes() int64 {
+	return deref(c.serverConfig.Build.TypeCacheMaxFileBytes, 0)
 }
 
 // createTypeDataProviderFromConfig creates a FlatBuffer type data provider.
 //
 // Takes sandbox (safedisk.Sandbox) which provides safe file system access.
+// Takes policy (inspector_adapters.TypeCacheRetentionPolicy) which bounds the cache
+// directory.
+// Takes maxFileBytes (int64) which limits the bytes read from each cache file. A
+// non-positive limit keeps the default.
 //
 // Returns inspector_domain.TypeDataProvider which is the configured provider.
 // Returns error when creation fails.
-func createTypeDataProviderFromConfig(sandbox safedisk.Sandbox) (inspector_domain.TypeDataProvider, error) {
-	return inspector_adapters.NewFlatBufferCache(sandbox), nil
+func createTypeDataProviderFromConfig(sandbox safedisk.Sandbox, policy inspector_adapters.TypeCacheRetentionPolicy, maxFileBytes int64) (inspector_domain.TypeDataProvider, error) {
+	return inspector_adapters.NewFlatBufferCache(sandbox, inspector_adapters.WithFlatBufferCacheRetention(policy),
+		inspector_adapters.WithFlatBufferCacheMaxFileBytes(maxFileBytes)), nil
 }

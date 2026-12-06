@@ -33,14 +33,11 @@ const (
 	maxOutputLineBytes = 64 << 10
 )
 
-// outputRelay is an io.Writer that relays the managed Ollama server's output to the
-// logger one line at a time.
-//
-// It never blocks or fails a write, so the subprocess can never stall on a full pipe, and
-// it bounds the memory held for a partial line.
+// outputRelay logs managed Ollama output one line at a time and bounds the partial-line
+// buffer.
 type outputRelay struct {
-	// l receives one trace entry per relayed line.
-	l logger.Logger
+	// relayLine logs a line and may be called concurrently outside mu.
+	relayLine func(line relayedLine)
 
 	// pending holds the current partial line.
 	pending []byte
@@ -52,41 +49,70 @@ type outputRelay struct {
 	mu sync.Mutex
 }
 
+// relayedLine is one complete line of subprocess output ready to be logged.
+type relayedLine struct {
+	// output holds the line without its line ending.
+	output string
+
+	// truncatedBytes counts the bytes cut off the line by maxOutputLineBytes.
+	truncatedBytes int
+}
+
 // Write relays every complete line in data and buffers any trailing partial line.
+//
+// Each call waits for its lines to be logged. Concurrent writes can log out of order.
 //
 // Takes data ([]byte) which is the next chunk of subprocess output.
 //
 // Returns int which is always len(data).
-// Returns error which is always nil, so output is never left unread.
-//
-// Safe for concurrent use.
+// Returns error which is always nil.
 func (r *outputRelay) Write(data []byte) (int, error) {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-
 	written := len(data)
-	for len(data) > 0 {
-		line, rest, found := bytes.Cut(data, []byte{'\n'})
-		r.appendPending(line)
-		if !found {
-			break
-		}
-		r.emit()
-		data = rest
+	for _, line := range r.collectLines(data) {
+		r.relayLine(line)
 	}
 	return written, nil
 }
 
 // Flush relays any buffered partial line.
 //
-// Safe for concurrent use.
+// Concurrency: Flush releases the buffer lock before logging and may overlap a write.
 func (r *outputRelay) Flush() {
+	r.mu.Lock()
+	hasPending := len(r.pending) > 0 || r.droppedBytes > 0
+	var line relayedLine
+	if hasPending {
+		line = r.takePending()
+	}
+	r.mu.Unlock()
+
+	if hasPending {
+		r.relayLine(line)
+	}
+}
+
+// collectLines splits subprocess output into lines and keeps the unfinished line.
+//
+// Takes data ([]byte) which is the next chunk of subprocess output.
+//
+// Returns []relayedLine which holds the completed lines in order.
+//
+// Concurrency: The relay locks the partial-line buffer while appending data.
+func (r *outputRelay) collectLines(data []byte) []relayedLine {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	if len(r.pending) > 0 || r.droppedBytes > 0 {
-		r.emit()
+	var lines []relayedLine
+	for len(data) > 0 {
+		line, rest, found := bytes.Cut(data, []byte{'\n'})
+		r.appendPending(line)
+		if !found {
+			break
+		}
+		lines = append(lines, r.takePending())
+		data = rest
 	}
+	return lines
 }
 
 // appendPending adds chunk to the partial line, cutting it at a rune boundary once the
@@ -108,28 +134,37 @@ func (r *outputRelay) appendPending(chunk []byte) {
 	r.droppedBytes += len(chunk) - cut
 }
 
-// emit logs the buffered line and resets the buffer.
-func (r *outputRelay) emit() {
-	line := string(bytes.TrimSuffix(r.pending, []byte{'\r'}))
-	if r.droppedBytes > 0 {
-		r.l.Trace("Ollama output",
-			logger.String("output", line),
-			logger.Int("truncated_bytes", r.droppedBytes),
-		)
-	} else {
-		r.l.Trace("Ollama output", logger.String("output", line))
+// takePending returns the buffered line and resets the buffer.
+//
+// The caller must hold mu.
+//
+// Returns relayedLine which is the buffered line.
+func (r *outputRelay) takePending() relayedLine {
+	line := relayedLine{
+		output:         string(bytes.TrimSuffix(r.pending, []byte{'\r'})),
+		truncatedBytes: r.droppedBytes,
 	}
 	r.pending = r.pending[:0]
 	r.droppedBytes = 0
+	return line
 }
 
 // newOutputRelay creates an output relay that logs through the context logger.
 //
 // Returns *outputRelay which is ready to be used as a subprocess output writer.
 func newOutputRelay(ctx context.Context) *outputRelay {
-	_, l := logger.From(ctx, log)
 	return &outputRelay{
-		l:            l,
+		relayLine: func(line relayedLine) {
+			ctx, l := logger.From(ctx, log)
+			if line.truncatedBytes > 0 {
+				l.Trace(ctx, "Ollama output",
+					logger.String("output", line.output),
+					logger.Int("truncated_bytes", line.truncatedBytes),
+				)
+				return
+			}
+			l.Trace(ctx, "Ollama output", logger.String("output", line.output))
+		},
 		pending:      nil,
 		droppedBytes: 0,
 		mu:           sync.Mutex{},

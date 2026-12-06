@@ -55,7 +55,8 @@ type Service interface {
 	SendBulkWithProvider(ctx context.Context, providerName string, notifications []*notification_dto.SendParams) error
 
 	// SendToProviders sends a single notification to multiple providers at once
-	// (multi-cast).
+	// (multi-cast). When a dispatcher is registered, the notification is queued on it so
+	// each provider gets retry, backoff and dead-letter handling.
 	//
 	// Takes params (*notification_dto.SendParams) which contains the notification details.
 	// Takes providers ([]string) which specifies the provider names to send to.

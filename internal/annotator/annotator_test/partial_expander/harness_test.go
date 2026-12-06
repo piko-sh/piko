@@ -21,6 +21,7 @@ package partial_expander_test
 import (
 	"context"
 	"flag"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -410,6 +411,10 @@ type testFSReader struct{}
 
 func (r *testFSReader) ReadFile(_ context.Context, filePath string) ([]byte, error) {
 	return os.ReadFile(filePath)
+}
+
+func (r *testFSReader) StatFile(_ context.Context, filePath string) (fs.FileInfo, error) {
+	return os.Stat(filePath)
 }
 
 func fileExists(filename string) bool {

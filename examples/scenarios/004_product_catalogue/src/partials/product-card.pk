@@ -1,6 +1,5 @@
-<!-- Product card partial. Receives data via props (mapped by the prop:"..." struct tags).
-     Returns props directly as the Response, so the template uses state.Name, state.Price, etc.
-     See https://piko.sh/docs/guide/partials -->
+<!-- Render returns the props as its response, so the template reads them through state.
+     -->
 <template>
   <article class="product-card">
     <span class="product-category" p-class="'category-' + state.Category" p-text="state.Category"></span>

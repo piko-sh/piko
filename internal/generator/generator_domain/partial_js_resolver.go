@@ -28,7 +28,7 @@ import (
 type partialJSDependencyResolver struct {
 	// artefactsByHashedName maps hashed component names to their generated artefacts. Used
 	// to find dependencies and look up JSArtefactID values.
-	artefactsByHashedName map[string]*generator_dto.GeneratedArtefact
+	artefactsByHashedName map[string]*EmittedComponent
 
 	// partialJSLookup maps hashed partial names to their JS artefact IDs. Only partials that
 	// have JS are included.
@@ -121,13 +121,13 @@ func (r *partialJSDependencyResolver) collectDependencies(
 // newPartialJSDependencyResolver indexes partial scripts, with the last artefact winning
 // even when it removes a script.
 //
-// Takes artefacts ([]*generator_dto.GeneratedArtefact) which contains all generated
-// artefacts for the project.
+// Takes artefacts ([]*EmittedComponent) which contains all generated artefacts for the
+// project.
 //
 // Returns *partialJSDependencyResolver which is ready to resolve dependencies.
-func newPartialJSDependencyResolver(artefacts []*generator_dto.GeneratedArtefact) *partialJSDependencyResolver {
+func newPartialJSDependencyResolver(artefacts []*EmittedComponent) *partialJSDependencyResolver {
 	resolver := &partialJSDependencyResolver{
-		artefactsByHashedName:  make(map[string]*generator_dto.GeneratedArtefact),
+		artefactsByHashedName:  make(map[string]*EmittedComponent),
 		partialJSLookup:        make(map[string]string),
 		importPathToHashedName: make(map[string]string),
 	}
@@ -163,13 +163,13 @@ func newPartialJSDependencyResolver(artefacts []*generator_dto.GeneratedArtefact
 // source lives in, so a partial under a custom partials directory or from another module
 // is found too.
 //
-// Takes artefact (*generator_dto.GeneratedArtefact) which is the artefact to check.
+// Takes artefact (*EmittedComponent) which is the artefact to check.
 //
 // Returns bool which is true when the artefact's script is a partial script.
-func isPartialWithScript(artefact *generator_dto.GeneratedArtefact) bool {
+func isPartialWithScript(artefact *EmittedComponent) bool {
 	if artefact.JSArtefactID == "" {
 		return false
 	}
-	target, err := generator_dto.ClientScriptTargetFor(artefact.Component)
+	target, err := clientScriptTargetFor(artefact.Component)
 	return err == nil && target.Kind == generator_dto.ClientScriptPartial
 }

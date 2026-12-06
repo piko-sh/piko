@@ -448,7 +448,7 @@ func TestRenderPikoVideo_PlaybackScriptCSPToken(t *testing.T) {
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
 			rctx := NewTestRenderContextBuilder().Build()
-			request := httptest.NewRequest(http.MethodGet, "/", nil)
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 			rctx.httpRequest = request.WithContext(daemon_dto.WithPikoRequestCtx(request.Context(), &daemon_dto.PikoRequestCtx{CSPToken: testCase.cspToken}))
 			ro := NewTestOrchestratorBuilder().Build()
 			node := &ast_domain.TemplateNode{

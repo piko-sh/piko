@@ -41,8 +41,8 @@ var (
 // Takes collector (analytics_domain.Collector) which handles event delivery.
 func (c *Container) AddAnalyticsCollector(collector analytics_domain.Collector) {
 	if collector == nil {
-		_, l := logger_domain.From(c.GetAppContext(), log)
-		l.Warn("Nil analytics collector ignored")
+		ctx, l := logger_domain.From(c.GetAppContext(), log)
+		l.Warn(ctx, "Nil analytics collector ignored")
 		return
 	}
 	c.analyticsCollectors = append(c.analyticsCollectors, collector)
@@ -64,7 +64,11 @@ func (c *Container) GetAnalyticsService() *analytics_domain.Service {
 
 		ctx, l := logger_domain.From(c.GetAppContext(), log)
 
-		service := analytics_domain.NewService(c.analyticsCollectors)
+		service, err := analytics_domain.NewService(c.analyticsCollectors)
+		if err != nil {
+			l.Error(ctx, "Backend analytics service not initialised", logger_domain.Error(err))
+			return
+		}
 		service.Start(ctx)
 		c.analyticsService = service
 		activeAnalyticsService.Store(service)
@@ -74,7 +78,7 @@ func (c *Container) GetAnalyticsService() *analytics_domain.Service {
 			return service.Close(ctx)
 		})
 
-		l.Internal("Backend analytics service initialised",
+		l.Internal(ctx, "Backend analytics service initialised",
 			logger_domain.Int("collector_count", len(c.analyticsCollectors)))
 	})
 	return c.analyticsService

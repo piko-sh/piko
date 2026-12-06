@@ -44,7 +44,7 @@ func TestMockTemplaterService_ZeroValueIsUsable(t *testing.T) {
 
 	ctx := context.Background()
 	page := templater_dto.PageDefinition{}
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	websiteConfig := &config.WebsiteConfig{}
 
 	result, err := m.ProbePage(ctx, page, request, websiteConfig)
@@ -100,7 +100,7 @@ func TestMockTemplaterService_ConcurrentAccess(t *testing.T) {
 	const goroutines = 50
 	ctx := context.Background()
 	page := templater_dto.PageDefinition{}
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	websiteConfig := &config.WebsiteConfig{}
 
 	var wg sync.WaitGroup
@@ -146,7 +146,7 @@ func TestMockTemplaterService_ProbePage(t *testing.T) {
 		m := &templater_domain.MockTemplaterService{}
 		ctx := context.Background()
 		page := templater_dto.PageDefinition{}
-		request := httptest.NewRequest(http.MethodGet, "/", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 		websiteConfig := &config.WebsiteConfig{}
 
 		result, err := m.ProbePage(ctx, page, request, websiteConfig)
@@ -165,7 +165,7 @@ func TestMockTemplaterService_ProbePage(t *testing.T) {
 			},
 		}
 		ctx := context.Background()
-		result, err := m.ProbePage(ctx, templater_dto.PageDefinition{}, httptest.NewRequest(http.MethodGet, "/", nil), &config.WebsiteConfig{})
+		result, err := m.ProbePage(ctx, templater_dto.PageDefinition{}, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil), &config.WebsiteConfig{})
 		assert.Equal(t, expected, result)
 		assert.NoError(t, err)
 		assert.Equal(t, int64(1), m.ProbePageCallCount.Load())
@@ -180,7 +180,7 @@ func TestMockTemplaterService_ProbePage(t *testing.T) {
 			},
 		}
 		ctx := context.Background()
-		result, err := m.ProbePage(ctx, templater_dto.PageDefinition{}, httptest.NewRequest(http.MethodGet, "/", nil), &config.WebsiteConfig{})
+		result, err := m.ProbePage(ctx, templater_dto.PageDefinition{}, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil), &config.WebsiteConfig{})
 		assert.Zero(t, result)
 		assert.ErrorIs(t, err, expectedErr)
 		assert.Equal(t, int64(1), m.ProbePageCallCount.Load())
@@ -198,7 +198,7 @@ func TestMockTemplaterService_RenderPage(t *testing.T) {
 			Page:          templater_dto.PageDefinition{},
 			Writer:        io.Discard,
 			Response:      httptest.NewRecorder(),
-			Request:       httptest.NewRequest(http.MethodGet, "/", nil),
+			Request:       httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil),
 			IsFragment:    false,
 			WebsiteConfig: &config.WebsiteConfig{},
 		})
@@ -220,7 +220,7 @@ func TestMockTemplaterService_RenderPage(t *testing.T) {
 			Page:          templater_dto.PageDefinition{},
 			Writer:        &buffer,
 			Response:      httptest.NewRecorder(),
-			Request:       httptest.NewRequest(http.MethodGet, "/", nil),
+			Request:       httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil),
 			IsFragment:    false,
 			WebsiteConfig: &config.WebsiteConfig{},
 		})
@@ -242,7 +242,7 @@ func TestMockTemplaterService_RenderPage(t *testing.T) {
 			Page:          templater_dto.PageDefinition{},
 			Writer:        io.Discard,
 			Response:      httptest.NewRecorder(),
-			Request:       httptest.NewRequest(http.MethodGet, "/", nil),
+			Request:       httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil),
 			IsFragment:    false,
 			WebsiteConfig: &config.WebsiteConfig{},
 		})
@@ -258,7 +258,7 @@ func TestMockTemplaterService_ProbePartial(t *testing.T) {
 		t.Parallel()
 		m := &templater_domain.MockTemplaterService{}
 		ctx := context.Background()
-		result, err := m.ProbePartial(ctx, templater_dto.PageDefinition{}, httptest.NewRequest(http.MethodGet, "/", nil), &config.WebsiteConfig{})
+		result, err := m.ProbePartial(ctx, templater_dto.PageDefinition{}, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil), &config.WebsiteConfig{})
 		assert.Zero(t, result)
 		assert.NoError(t, err)
 		assert.Equal(t, int64(1), m.ProbePartialCallCount.Load())
@@ -273,7 +273,7 @@ func TestMockTemplaterService_ProbePartial(t *testing.T) {
 			},
 		}
 		ctx := context.Background()
-		result, err := m.ProbePartial(ctx, templater_dto.PageDefinition{}, httptest.NewRequest(http.MethodGet, "/", nil), &config.WebsiteConfig{})
+		result, err := m.ProbePartial(ctx, templater_dto.PageDefinition{}, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil), &config.WebsiteConfig{})
 		assert.Equal(t, expected, result)
 		assert.NoError(t, err)
 		assert.Equal(t, int64(1), m.ProbePartialCallCount.Load())
@@ -288,7 +288,7 @@ func TestMockTemplaterService_ProbePartial(t *testing.T) {
 			},
 		}
 		ctx := context.Background()
-		result, err := m.ProbePartial(ctx, templater_dto.PageDefinition{}, httptest.NewRequest(http.MethodGet, "/", nil), &config.WebsiteConfig{})
+		result, err := m.ProbePartial(ctx, templater_dto.PageDefinition{}, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil), &config.WebsiteConfig{})
 		assert.Zero(t, result)
 		assert.ErrorIs(t, err, expectedErr)
 		assert.Equal(t, int64(1), m.ProbePartialCallCount.Load())
@@ -306,7 +306,7 @@ func TestMockTemplaterService_RenderPartial(t *testing.T) {
 			Page:          templater_dto.PageDefinition{},
 			Writer:        io.Discard,
 			Response:      httptest.NewRecorder(),
-			Request:       httptest.NewRequest(http.MethodGet, "/", nil),
+			Request:       httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil),
 			IsFragment:    false,
 			WebsiteConfig: &config.WebsiteConfig{},
 		})
@@ -328,7 +328,7 @@ func TestMockTemplaterService_RenderPartial(t *testing.T) {
 			Page:          templater_dto.PageDefinition{},
 			Writer:        &buffer,
 			Response:      httptest.NewRecorder(),
-			Request:       httptest.NewRequest(http.MethodGet, "/", nil),
+			Request:       httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil),
 			IsFragment:    false,
 			WebsiteConfig: &config.WebsiteConfig{},
 		})
@@ -350,7 +350,7 @@ func TestMockTemplaterService_RenderPartial(t *testing.T) {
 			Page:          templater_dto.PageDefinition{},
 			Writer:        io.Discard,
 			Response:      httptest.NewRecorder(),
-			Request:       httptest.NewRequest(http.MethodGet, "/", nil),
+			Request:       httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil),
 			IsFragment:    false,
 			WebsiteConfig: &config.WebsiteConfig{},
 		})

@@ -243,7 +243,8 @@ func (a *Assertion) IsDisabled() *Assertion {
 
 // MatchesGolden compares the element's normalised HTML against a golden file stored at
 // testdata/golden/<name>.html relative to the test working directory, creating or
-// updating the file when the PIKO_UPDATE_GOLDEN=1 environment variable is set.
+// updating the file when the PIKO_UPDATE_GOLDEN=1 environment variable or the
+// -update-goldens flag is set.
 //
 // Takes name (string) which specifies the golden file name (without extension).
 //
@@ -255,7 +256,7 @@ func (a *Assertion) MatchesGolden(name string) *Assertion {
 			return fmt.Errorf("capturing DOM for %q: %w", a.selector, err)
 		}
 		normalised := browser_provider_chromedp.NormaliseDOM(html, browser_provider_chromedp.DefaultNormaliseOptions())
-		return compareGolden(a.t, name, normalised)
+		return compareGolden(a.t, name, normalised, false)
 	})
 	return a
 }

@@ -18,10 +18,6 @@
 
 package annotator_domain
 
-// Validates template structures and expressions against component contracts and Go type
-// rules during semantic analysis. Performs compile-time checks for type safety, required
-// props, valid member access, and expression correctness across the AST.
-
 import (
 	"fmt"
 	"strings"

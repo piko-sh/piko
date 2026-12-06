@@ -89,7 +89,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	if tempVar6 != nil {
 		tempVar7 := arena.GetDirectWriter()
 		tempVar7.SetName("class")
-		tempVar7.AppendPooledBytes(tempVar6)
+		tempVar7.AppendEscapePooledBytes(tempVar6)
 		tempVar3.AttributeWriters = append(tempVar3.AttributeWriters, tempVar7)
 	}
 	// line pages/main.pk:23

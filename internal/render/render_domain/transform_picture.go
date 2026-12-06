@@ -29,9 +29,6 @@ import (
 )
 
 const (
-	// tagPikoPicture is the tag name for the piko:picture custom element.
-	tagPikoPicture = "piko:picture"
-
 	// elementPicture is the HTML picture element name.
 	elementPicture = "picture"
 

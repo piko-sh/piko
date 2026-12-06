@@ -106,19 +106,19 @@ func sendSpecificEarlyHints(w http.ResponseWriter, r *http.Request, headersToSen
 		w.Header().Add(headerLink, value)
 	}
 	if tokenErr != nil {
-		l.Warn("Sending Early Hints without the CSP token", logger_domain.Error(tokenErr))
+		l.Warn(ctx, "Sending Early Hints without the CSP token", logger_domain.Error(tokenErr))
 	}
 
-	l.Trace("Attempting to send 103 Early Hints", logger_domain.Int("count", len(headersToSend)))
+	l.Trace(ctx, "Attempting to send 103 Early Hints", logger_domain.Int("count", len(headersToSend)))
 	w.WriteHeader(http.StatusEarlyHints)
 
 	flusher, ok := w.(http.Flusher)
 	if !ok {
-		l.Warn("ResponseWriter does not support flushing, 103 Early Hints might not be sent effectively.")
+		l.Warn(ctx, "ResponseWriter does not support flushing, 103 Early Hints might not be sent effectively.")
 		return false
 	}
 	flusher.Flush()
-	l.Trace("Flushed 103 Early Hints")
+	l.Trace(ctx, "Flushed 103 Early Hints")
 	return true
 }
 

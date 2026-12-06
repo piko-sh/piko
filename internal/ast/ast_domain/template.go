@@ -18,13 +18,10 @@
 
 package ast_domain
 
-// Defines core template AST types including TemplateAST, TemplateNode, and related
-// structures for representing parsed templates. Provides node types, HTML attributes,
-// text parts, and methods for cloning, resetting, and managing template tree structures.
-
 import (
 	"cmp"
 	"fmt"
+	"slices"
 	"strings"
 )
 
@@ -290,14 +287,6 @@ type TemplateNode struct {
 	// auto-generated indices (e.g., "r.0:1:2" for root 0, child 1, child 2).
 	Key Expression
 
-	// DirScaffold holds the p-scaffold directive for component structure generation.
-	// Framework-internal directive used during compilation to build static scaffold HTML.
-	DirScaffold *Directive
-
-	// DirHTML holds the p-html directive for injecting raw HTML content. Expression results
-	// bypass HTML escaping (like Vue's v-html); use only with trusted content.
-	DirHTML *Directive
-
 	// GoAnnotations holds code generation settings found during analysis. It contains type
 	// information, variable names, and optimisation hints for the Go generator; nil means no
 	// annotations are present.
@@ -312,87 +301,8 @@ type TemplateNode struct {
 	// the node is returned to pool.
 	TextContentWriter *DirectWriter
 
-	// CustomEvents maps custom event names to their p-event handlers for component-specific
-	// events (e.g., p-event:update="handleUpdate"). Multiple handlers can be registered for
-	// the same event name.
-	CustomEvents map[string][]Directive
-
-	// OnEvents maps DOM event names to their p-on handlers for standard browser events
-	// (e.g., p-on:click="handleClick"), equivalent to Vue's v-on/@ shorthand with support
-	// for modifiers like .prevent and .stop.
-	OnEvents map[string][]Directive
-
-	// Binds maps attribute names to p-bind directives for dynamic attribute binding. Works
-	// like Vue's v-bind or the : shorthand.
-	Binds map[string]*Directive
-
-	// TimelineDirectives maps timeline directive arguments to their p-timeline directives
-	// (e.g. p-timeline:hidden).
-	//
-	// Used by the animation behaviour to control element visibility during timeline
-	// playback.
-	TimelineDirectives map[string]*Directive
-
-	// DirContext holds the p-context directive for scoping key generation. It sets a prefix
-	// for automatic key assignment within the subtree, which affects how child node Key
-	// fields are computed during TidyAST.
-	DirContext *Directive
-
-	// DirElse holds the p-else directive, the fallback branch in an if-else chain rendered
-	// when all preceding p-if and p-else-if conditions are false, with no expression (always
-	// nil) and a ChainKey linking back to the originating p-if.
-	DirElse *Directive
-
-	// DirText holds the p-text directive for setting element text content from an expression
-	// whose evaluated result is HTML-escaped and replaces any static text content,
-	// equivalent to Vue's v-text.
-	DirText *Directive
-
-	// DirStyle holds the p-style directive for dynamic inline style binding.
-	DirStyle *Directive
-
-	// DirClass holds the p-class directive for dynamic class binding.
-	DirClass *Directive
-
-	// DirIf holds the p-if directive for conditional rendering.
-	//
-	// Equivalent to Vue's v-if. When the expression evaluates to false, the element and all
-	// its descendants are excluded from output.
-	DirIf *Directive
-
-	// DirElseIf holds the p-else-if directive, forming part of an if-else chain. Evaluated
-	// only when the preceding p-if was false; uses ChainKey to link back to the originating
-	// p-if node.
-	DirElseIf *Directive
-
-	// DirFor holds the p-for loop directive for iterating over collections. The expression
-	// is a ForInExpression with format "item in items" or "(index, item) in items";
-	// equivalent to Vue's v-for.
-	DirFor *Directive
-
-	// DirShow holds the p-show directive for visibility control via CSS display. Unlike
-	// p-if, the element is always rendered but conditionally shown/hidden, similar to Vue's
-	// v-show.
-	DirShow *Directive
-
-	// DirRef holds the p-ref directive for creating a named reference to this element,
-	// making the DOM element accessible to scripts. It is equivalent to Vue's ref attribute.
-	DirRef *Directive
-
-	// DirMemo holds the p-memo directive, which lists the values a keyed row renders from.
-	DirMemo *Directive
-
-	// DirSlot holds the p-slot directive for assigning this element to a named slot during
-	// partial expansion. The value is a raw string slot name (e.g., "header").
-	DirSlot *Directive
-
-	// DirModel holds the p-model directive for two-way data binding on form elements (input,
-	// textarea, select), similar to Vue's v-model.
-	DirModel *Directive
-
-	// DirKey holds the p-key directive for setting a unique key in loops. This key
-	// identifies each item when the list changes.
-	DirKey *Directive
+	// extras holds optional node fields or is nil when all are empty.
+	extras *templateNodeExtras
 
 	// TextContent holds plain text for NodeText nodes without interpolations.
 	//
@@ -420,29 +330,12 @@ type TemplateNode struct {
 	// Children contains the nested child nodes within this element or fragment.
 	Children []*TemplateNode
 
-	// RichText contains text parts for nodes with {{ }} interpolations. Alternates between
-	// literal strings and expression parts; when empty, TextContent holds plain static text
-	// instead.
-	//
-	// This is the build-time carrier of an interpolated text node and is set only by the
-	// parser. Once the node has been rendered the parts live in TextContentWriter instead,
-	// so read text through OwnText or OwnRawText rather than RichText alone.
-	RichText []TextPart
-
 	// Attributes holds static HTML attributes as name-value pairs. For dynamic attributes,
 	// use DynamicAttributes or Binds instead.
 	Attributes []HTMLAttribute
 
-	// Diagnostics holds parsing warnings and errors for this node.
-	Diagnostics []*Diagnostic
-
-	// DynamicAttributes holds attributes that use the :attr="expr" shorthand. Each entry has
-	// a name and an expression that is checked at render time.
-	DynamicAttributes []DynamicAttribute
-
-	// Directives holds directives that do not have their own fields. Most directives are
-	// moved to specific Dir* fields during TidyAST.
-	Directives []Directive
+	// directives stores at most one directive of each single-instance type.
+	directives []directiveSlot
 
 	// AttributeWriters holds DirectWriters for dynamic attributes that need zero-allocation
 	// rendering, each identified by a Name field (e.g., "title", "href", "p-key") and
@@ -485,6 +378,9 @@ type TemplateNode struct {
 	// spaces) must not be collapsed. Set for text inside pre, code, textarea, and
 	// contenteditable elements.
 	PreserveWhitespace bool
+
+	// IsHoisted marks a subtree the generator builds once and shares across requests.
+	IsHoisted bool
 }
 
 // NewTextNode returns a text node holding text, with every other attribute unset.
@@ -514,76 +410,6 @@ func NewElementNode(tagName string, attributes []HTMLAttribute, children []*Temp
 	node.Attributes = attributes
 	node.Children = children
 	return &node
-}
-
-// directiveSetter assigns a directive to the appropriate field on a node.
-type directiveSetter func(n *TemplateNode, d *Directive)
-
-var (
-	// directiveSetters maps directive types to their corresponding setter functions.
-	directiveSetters = map[DirectiveType]directiveSetter{ //nolint:exhaustive // exhaustive case-set intentionally partial; missing entries are no-ops
-		DirectiveIf:       func(n *TemplateNode, d *Directive) { n.DirIf = d },
-		DirectiveElseIf:   func(n *TemplateNode, d *Directive) { n.DirElseIf = d },
-		DirectiveElse:     func(n *TemplateNode, d *Directive) { n.DirElse = d },
-		DirectiveFor:      func(n *TemplateNode, d *Directive) { n.DirFor = d },
-		DirectiveShow:     func(n *TemplateNode, d *Directive) { n.DirShow = d },
-		DirectiveModel:    func(n *TemplateNode, d *Directive) { n.DirModel = d },
-		DirectiveRef:      func(n *TemplateNode, d *Directive) { n.DirRef = d },
-		DirectiveMemo:     func(n *TemplateNode, d *Directive) { n.DirMemo = d },
-		DirectiveSlot:     func(n *TemplateNode, d *Directive) { n.DirSlot = d },
-		DirectiveClass:    func(n *TemplateNode, d *Directive) { n.DirClass = d },
-		DirectiveStyle:    func(n *TemplateNode, d *Directive) { n.DirStyle = d },
-		DirectiveText:     func(n *TemplateNode, d *Directive) { n.DirText = d },
-		DirectiveHTML:     func(n *TemplateNode, d *Directive) { n.DirHTML = d },
-		DirectiveKey:      func(n *TemplateNode, d *Directive) { n.DirKey = d },
-		DirectiveContext:  func(n *TemplateNode, d *Directive) { n.DirContext = d },
-		DirectiveScaffold: func(n *TemplateNode, d *Directive) { n.DirScaffold = d },
-	}
-
-	// directiveAccessors maps directive types to functions that retrieve the corresponding
-	// directive field from a TemplateNode. This dispatch table replaces conditional logic
-	// with a lookup.
-	directiveAccessors = map[DirectiveType]func(*TemplateNode) *Directive{ //nolint:exhaustive // exhaustive case-set intentionally partial; missing entries are no-ops
-		DirectiveIf:       func(n *TemplateNode) *Directive { return n.DirIf },
-		DirectiveElseIf:   func(n *TemplateNode) *Directive { return n.DirElseIf },
-		DirectiveElse:     func(n *TemplateNode) *Directive { return n.DirElse },
-		DirectiveFor:      func(n *TemplateNode) *Directive { return n.DirFor },
-		DirectiveShow:     func(n *TemplateNode) *Directive { return n.DirShow },
-		DirectiveModel:    func(n *TemplateNode) *Directive { return n.DirModel },
-		DirectiveRef:      func(n *TemplateNode) *Directive { return n.DirRef },
-		DirectiveMemo:     func(n *TemplateNode) *Directive { return n.DirMemo },
-		DirectiveSlot:     func(n *TemplateNode) *Directive { return n.DirSlot },
-		DirectiveClass:    func(n *TemplateNode) *Directive { return n.DirClass },
-		DirectiveStyle:    func(n *TemplateNode) *Directive { return n.DirStyle },
-		DirectiveText:     func(n *TemplateNode) *Directive { return n.DirText },
-		DirectiveHTML:     func(n *TemplateNode) *Directive { return n.DirHTML },
-		DirectiveKey:      func(n *TemplateNode) *Directive { return n.DirKey },
-		DirectiveContext:  func(n *TemplateNode) *Directive { return n.DirContext },
-		DirectiveScaffold: func(n *TemplateNode) *Directive { return n.DirScaffold },
-	}
-)
-
-// GetDirective retrieves the first directive of a given type from the distributed fields.
-//
-// Takes dirType (DirectiveType) which specifies the type of directive to find.
-//
-// Returns *Directive which is the matching directive, or nil if not found.
-func (n *TemplateNode) GetDirective(dirType DirectiveType) *Directive {
-	if n == nil {
-		return nil
-	}
-
-	if accessor, ok := directiveAccessors[dirType]; ok {
-		return accessor(n)
-	}
-
-	for i := range n.Directives {
-		if n.Directives[i].Type == dirType {
-			return &n.Directives[i]
-		}
-	}
-
-	return nil
 }
 
 // GetDirectives retrieves all directives of a given type, especially for repeatable
@@ -618,11 +444,11 @@ func (n *TemplateNode) GetDirectives(dirType DirectiveType) []Directive {
 func (n *TemplateNode) HasDirective(dirType DirectiveType) bool {
 	switch dirType {
 	case DirectiveOn:
-		return len(n.OnEvents) > 0
+		return len(n.OnEvents()) > 0
 	case DirectiveEvent:
-		return len(n.CustomEvents) > 0
+		return len(n.CustomEvents()) > 0
 	case DirectiveBind:
-		return len(n.Binds) > 0
+		return len(n.Binds()) > 0
 	default:
 		return n.GetDirective(dirType) != nil
 	}
@@ -638,11 +464,11 @@ func (n *TemplateNode) HasDirective(dirType DirectiveType) bool {
 func (n *TemplateNode) getMultiInstanceDirectives(dirType DirectiveType) ([]Directive, bool) {
 	switch dirType {
 	case DirectiveOn:
-		return collectEventDirectives(n.OnEvents), true
+		return collectEventDirectives(n.OnEvents()), true
 	case DirectiveEvent:
-		return collectEventDirectives(n.CustomEvents), true
+		return collectEventDirectives(n.CustomEvents()), true
 	case DirectiveBind:
-		return collectBindDirectives(n.Binds), true
+		return collectBindDirectives(n.Binds()), true
 	default:
 		return nil, false
 	}
@@ -656,32 +482,71 @@ func (n *TemplateNode) getMultiInstanceDirectives(dirType DirectiveType) ([]Dire
 // Returns []Directive which contains all matching directives, or nil if none are found.
 func (n *TemplateNode) findDirectivesInSlice(dirType DirectiveType) []Directive {
 	var found []Directive
-	for i := range n.Directives {
-		if n.Directives[i].Type == dirType {
-			found = append(found, n.Directives[i])
+	for i := range n.Directives() {
+		if n.Directives()[i].Type == dirType {
+			found = append(found, n.Directives()[i])
 		}
 	}
 	return found
 }
 
-// distributeDirectives moves directives from the raw Directives slice into typed fields,
-// checking that non-repeatable directives appear only once on the element.
+// distributeDirectives moves valid directives into their slots, maps or lists.
+//
+// The parser's slots are processed in source order, followed by the unslotted directives.
+// Directives with invalid expressions and duplicate non-repeatable directives are
+// dropped.
+//
+// Only call on an unshared node. Redistributing a node leaves it unchanged.
 func (n *TemplateNode) distributeDirectives() {
+	pending := n.directives
+	raw := n.Directives()
+	if len(pending) == 0 && len(raw) == 0 {
+		return
+	}
+	if len(raw) == 0 {
+		n.directives = pending[:0]
+	} else {
+		n.directives = make([]directiveSlot, 0, len(pending)+countSlotDirectives(raw))
+	}
 	var filtered []Directive
 	seenDirectives := make(map[DirectiveType]Location)
-	for i := range n.Directives {
-		d := &n.Directives[i]
-		if !isValidDirective(d) {
-			continue
-		}
-		if shouldCheckDuplicate(d.Type) && isDuplicateDirective(d, seenDirectives, n) {
-			continue
-		}
-		if !distributeDirectiveToNode(n, d, &filtered) {
-			filtered = append(filtered, *d)
-		}
+	for _, slot := range pending {
+		filtered = n.distributeDirective(slot.directive, seenDirectives, filtered)
 	}
-	n.Directives = filtered
+	for i := range raw {
+		filtered = n.distributeDirective(&raw[i], seenDirectives, filtered)
+	}
+	if len(n.directives) == 0 {
+		n.directives = nil
+	} else {
+		n.directives = slices.Clip(n.directives)
+	}
+	if filtered != nil || n.extras != nil {
+		n.buildingExtras().directives = filtered
+		n.dropEmptyExtras()
+	}
+}
+
+// distributeDirective moves one directive into its slot or map, unless it is invalid or a
+// repeat of a non-repeatable directive.
+//
+// Takes d (*Directive) which is the directive to distribute.
+// Takes seenDirectives (map[DirectiveType]Location) which records where each
+// non-repeatable directive type first appeared.
+// Takes filtered ([]Directive) which collects the directives that stay unslotted.
+//
+// Returns []Directive which is filtered, with d appended when it stays unslotted.
+func (n *TemplateNode) distributeDirective(d *Directive, seenDirectives map[DirectiveType]Location, filtered []Directive) []Directive {
+	if !isValidDirective(d) {
+		return filtered
+	}
+	if shouldCheckDuplicate(d.Type) && isDuplicateDirective(d, seenDirectives, n) {
+		return filtered
+	}
+	if !distributeDirectiveToNode(n, d, &filtered) {
+		return append(filtered, *d)
+	}
+	return filtered
 }
 
 // distributeDirectivesRecursively applies the distribution logic to the node and all its
@@ -773,7 +638,7 @@ func recordDuplicateDirectiveDiagnostic(n *TemplateNode, d *Directive, firstLoca
 	directiveName := cmp.Or(DirectiveTypeToName[d.Type], "p-"+strings.ToLower(d.Type.String()))
 	message := fmt.Sprintf("Duplicate '%s' directive found on the same element. The first instance was at line %d, column %d.",
 		directiveName, firstLocation.Line, firstLocation.Column)
-	n.Diagnostics = append(n.Diagnostics, NewDiagnosticWithCode(Warning, message, directiveName, CodeDuplicateDirective, d.NameLocation, ""))
+	n.SetDiagnostics(append(n.Diagnostics(), NewDiagnosticWithCode(Warning, message, directiveName, CodeDuplicateDirective, d.NameLocation, "")))
 }
 
 // distributeDirectiveToNode assigns a directive to the appropriate field on the node.
@@ -784,8 +649,8 @@ func recordDuplicateDirectiveDiagnostic(n *TemplateNode, d *Directive, firstLoca
 // Returns bool which is true if the directive was handled, or false if it should be added
 // to the filtered list.
 func distributeDirectiveToNode(n *TemplateNode, d *Directive, _ *[]Directive) bool {
-	if setter, ok := directiveSetters[d.Type]; ok {
-		setter(n, d)
+	if isSlotDirective(d.Type) {
+		n.putDirectiveSlot(d.Type, d)
 		return true
 	}
 
@@ -813,16 +678,16 @@ func distributeDirectiveToNode(n *TemplateNode, d *Directive, _ *[]Directive) bo
 //
 // Returns bool which is always true to show processing succeeded.
 func handleBindDirective(n *TemplateNode, d *Directive) bool {
-	if n.Binds == nil {
-		n.Binds = make(map[string]*Directive)
+	if n.Binds() == nil {
+		n.buildingExtras().binds = make(map[string]*Directive)
 	}
-	if existing, exists := n.Binds[d.Arg]; exists {
+	if existing, exists := n.Binds()[d.Arg]; exists {
 		message := fmt.Sprintf("Duplicate 'p-bind:%s' directive. The first instance was at line %d, column %d.",
 			d.Arg, existing.NameLocation.Line, existing.NameLocation.Column)
-		n.Diagnostics = append(n.Diagnostics, NewDiagnosticWithCode(Warning, message, "p-bind:"+d.Arg, CodeDuplicateDirective, d.NameLocation, ""))
+		n.SetDiagnostics(append(n.Diagnostics(), NewDiagnosticWithCode(Warning, message, "p-bind:"+d.Arg, CodeDuplicateDirective, d.NameLocation, "")))
 		return true
 	}
-	n.Binds[d.Arg] = d
+	n.Binds()[d.Arg] = d
 	return true
 }
 
@@ -833,10 +698,10 @@ func handleBindDirective(n *TemplateNode, d *Directive) bool {
 //
 // Returns bool which indicates whether the directive was handled.
 func handleOnDirective(n *TemplateNode, d *Directive) bool {
-	if n.OnEvents == nil {
-		n.OnEvents = make(map[string][]Directive)
+	if n.OnEvents() == nil {
+		n.buildingExtras().onEvents = make(map[string][]Directive)
 	}
-	n.OnEvents[d.Arg] = append(n.OnEvents[d.Arg], *d)
+	n.OnEvents()[d.Arg] = append(n.OnEvents()[d.Arg], *d)
 	return true
 }
 
@@ -847,10 +712,10 @@ func handleOnDirective(n *TemplateNode, d *Directive) bool {
 //
 // Returns bool which is true when the directive was handled.
 func handleEventDirective(n *TemplateNode, d *Directive) bool {
-	if n.CustomEvents == nil {
-		n.CustomEvents = make(map[string][]Directive)
+	if n.CustomEvents() == nil {
+		n.buildingExtras().customEvents = make(map[string][]Directive)
 	}
-	n.CustomEvents[d.Arg] = append(n.CustomEvents[d.Arg], *d)
+	n.CustomEvents()[d.Arg] = append(n.CustomEvents()[d.Arg], *d)
 	return true
 }
 
@@ -861,10 +726,10 @@ func handleEventDirective(n *TemplateNode, d *Directive) bool {
 //
 // Returns bool which is always true to show processing succeeded.
 func handleTimelineDirective(n *TemplateNode, d *Directive) bool {
-	if n.TimelineDirectives == nil {
-		n.TimelineDirectives = make(map[string]*Directive)
+	if n.TimelineDirectives() == nil {
+		n.buildingExtras().timelineDirectives = make(map[string]*Directive)
 	}
-	n.TimelineDirectives[d.Arg] = d
+	n.TimelineDirectives()[d.Arg] = d
 	return true
 }
 

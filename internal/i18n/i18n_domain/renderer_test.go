@@ -26,7 +26,7 @@ import (
 
 func TestRender_NilEntry(t *testing.T) {
 	buffer := NewStrBuf(64)
-	result := Render(nil, nil, nil, "en", buffer)
+	result := Render(t.Context(), nil, nil, nil, "en", buffer)
 	assert.Equal(t, "", result)
 }
 
@@ -38,7 +38,7 @@ func TestRender_SimpleLiteral(t *testing.T) {
 		Parts:    parts,
 	}
 
-	result := Render(entry, nil, nil, "en", buffer)
+	result := Render(t.Context(), entry, nil, nil, "en", buffer)
 	assert.Equal(t, "Hello, World!", result)
 }
 
@@ -51,7 +51,7 @@ func TestRender_SinglePlaceholder(t *testing.T) {
 	}
 	vars := map[string]any{"name": "Alice"}
 
-	result := Render(entry, vars, nil, "en", buffer)
+	result := Render(t.Context(), entry, vars, nil, "en", buffer)
 	assert.Equal(t, "Hello, Alice!", result)
 }
 
@@ -68,7 +68,7 @@ func TestRender_MultiplePlaceholders(t *testing.T) {
 		"count":    42,
 	}
 
-	result := Render(entry, vars, nil, "en", buffer)
+	result := Render(t.Context(), entry, vars, nil, "en", buffer)
 	assert.Equal(t, "Hello, Bob! You have 42 messages.", result)
 }
 
@@ -80,7 +80,7 @@ func TestRender_MissingPlaceholder(t *testing.T) {
 		Parts:    parts,
 	}
 
-	result := Render(entry, nil, nil, "en", buffer)
+	result := Render(t.Context(), entry, nil, nil, "en", buffer)
 	assert.Equal(t, "Hello, ${name}!", result)
 }
 
@@ -91,7 +91,7 @@ func TestRender_CountPlaceholder(t *testing.T) {
 		Template: "You have ${count} items.",
 		Parts:    parts,
 	}
-	result := Render(entry, nil, new(5), "en", buffer)
+	result := Render(t.Context(), entry, nil, new(5), "en", buffer)
 	assert.Equal(t, "You have 5 items.", result)
 }
 
@@ -102,7 +102,7 @@ func TestRender_CountPlaceholderZero(t *testing.T) {
 		Template: "You have ${count} items.",
 		Parts:    parts,
 	}
-	result := Render(entry, nil, new(0), "en", buffer)
+	result := Render(t.Context(), entry, nil, new(0), "en", buffer)
 	assert.Equal(t, "You have 0 items.", result)
 }
 
@@ -115,11 +115,11 @@ func TestRender_PluralForms(t *testing.T) {
 	}
 
 	count := 1
-	result := Render(entry, nil, &count, "en", buffer)
+	result := Render(t.Context(), entry, nil, &count, "en", buffer)
 	assert.Equal(t, "one item", result)
 
 	count = 5
-	result = Render(entry, nil, &count, "en", buffer)
+	result = Render(t.Context(), entry, nil, &count, "en", buffer)
 	assert.Equal(t, "5 items", result)
 }
 
@@ -133,11 +133,11 @@ func TestRender_PluralFormsWithVars(t *testing.T) {
 	vars := map[string]any{"name": "Alice"}
 
 	count := 1
-	result := Render(entry, vars, &count, "en", buffer)
+	result := Render(t.Context(), entry, vars, &count, "en", buffer)
 	assert.Equal(t, "Alice has one item", result)
 
 	count = 3
-	result = Render(entry, vars, &count, "en", buffer)
+	result = Render(t.Context(), entry, vars, &count, "en", buffer)
 	assert.Equal(t, "Alice has 3 items", result)
 }
 
@@ -150,7 +150,7 @@ func TestRender_IntVariable(t *testing.T) {
 	}
 	vars := map[string]any{"total": 100}
 
-	result := Render(entry, vars, nil, "en", buffer)
+	result := Render(t.Context(), entry, vars, nil, "en", buffer)
 	assert.Equal(t, "Total: 100", result)
 }
 
@@ -163,36 +163,13 @@ func TestRender_FloatVariable(t *testing.T) {
 	}
 	vars := map[string]any{"price": 19.99}
 
-	result := Render(entry, vars, nil, "en", buffer)
+	result := Render(t.Context(), entry, vars, nil, "en", buffer)
 	assert.Equal(t, "Price: 19.99", result)
-}
-
-func TestRenderSimple_Basic(t *testing.T) {
-	buffer := NewStrBuf(64)
-	vars := map[string]any{"name": "World"}
-
-	result := renderSimple("Hello, ${name}!", vars, buffer)
-	assert.Equal(t, "Hello, World!", result)
-}
-
-func TestRenderSimple_NoVars(t *testing.T) {
-	buffer := NewStrBuf(64)
-
-	result := renderSimple("Hello, World!", nil, buffer)
-	assert.Equal(t, "Hello, World!", result)
-}
-
-func TestRenderSimple_MissingVar(t *testing.T) {
-	buffer := NewStrBuf(64)
-	vars := map[string]any{}
-
-	result := renderSimple("Hello, ${name}!", vars, buffer)
-	assert.Equal(t, "Hello, ${name}!", result)
 }
 
 func TestRenderWithVars_Translation(t *testing.T) {
 	store := NewStore("en")
-	store.AddTranslations("en", map[string]string{
+	store.AddTranslations(t.Context(), "en", map[string]string{
 		"greeting": "Hello, ${name}!",
 	})
 
@@ -207,7 +184,7 @@ func TestRenderWithVars_Translation(t *testing.T) {
 
 func TestRenderWithVars_TranslationWithCount(t *testing.T) {
 	store := NewStore("en")
-	store.AddTranslations("en", map[string]string{
+	store.AddTranslations(t.Context(), "en", map[string]string{
 		"items": "one item|${count} items",
 	})
 
@@ -227,7 +204,7 @@ func TestRenderWithVars_TranslationWithCount(t *testing.T) {
 
 func TestRender_LinkedMessage(t *testing.T) {
 	store := NewStore("en")
-	store.AddTranslations("en", map[string]string{
+	store.AddTranslations(t.Context(), "en", map[string]string{
 		"app_name":        "MyApp",
 		"welcome_message": "Welcome to @app_name!",
 	})
@@ -250,7 +227,7 @@ func TestRender_LinkedMessage(t *testing.T) {
 
 func TestRender_LinkedMessageWithVars(t *testing.T) {
 	store := NewStore("en")
-	store.AddTranslations("en", map[string]string{
+	store.AddTranslations(t.Context(), "en", map[string]string{
 		"greeting": "Hello, ${name}",
 		"message":  "@greeting! Welcome back.",
 	})
@@ -273,7 +250,7 @@ func TestRender_LinkedMessageWithVars(t *testing.T) {
 
 func TestRender_LinkedMessageNotFound(t *testing.T) {
 	store := NewStore("en")
-	store.AddTranslations("en", map[string]string{
+	store.AddTranslations(t.Context(), "en", map[string]string{
 		"message": "Check out @missing.key here.",
 	})
 
@@ -301,7 +278,7 @@ func TestRender_EscapedDollar(t *testing.T) {
 		Parts:    parts,
 	}
 
-	result := Render(entry, nil, nil, "en", buffer)
+	result := Render(t.Context(), entry, nil, nil, "en", buffer)
 	assert.Equal(t, "Price: $100", result)
 }
 
@@ -313,7 +290,7 @@ func TestRender_EscapedAt(t *testing.T) {
 		Parts:    parts,
 	}
 
-	result := Render(entry, nil, nil, "en", buffer)
+	result := Render(t.Context(), entry, nil, nil, "en", buffer)
 	assert.Equal(t, "Email: user@example.com", result)
 }
 
@@ -330,7 +307,7 @@ func TestRender_MemberAccess(t *testing.T) {
 		},
 	}
 
-	result := Render(entry, vars, nil, "en", buffer)
+	result := Render(t.Context(), entry, vars, nil, "en", buffer)
 	assert.Equal(t, "Hello, Alice!", result)
 }
 
@@ -345,7 +322,7 @@ func BenchmarkRender_Simple(b *testing.B) {
 	b.ResetTimer()
 
 	for b.Loop() {
-		_ = Render(entry, vars, nil, "en", buffer)
+		_ = Render(b.Context(), entry, vars, nil, "en", buffer)
 	}
 }
 
@@ -365,7 +342,7 @@ func BenchmarkRender_Complex(b *testing.B) {
 	b.ResetTimer()
 
 	for b.Loop() {
-		_ = Render(entry, vars, nil, "en", buffer)
+		_ = Render(b.Context(), entry, vars, nil, "en", buffer)
 	}
 }
 
@@ -380,13 +357,13 @@ func BenchmarkRender_Plurals(b *testing.B) {
 	b.ResetTimer()
 
 	for b.Loop() {
-		_ = Render(entry, nil, &count, "en", buffer)
+		_ = Render(b.Context(), entry, nil, &count, "en", buffer)
 	}
 }
 
 func BenchmarkRenderWithVars_Translation(b *testing.B) {
 	store := NewStore("en")
-	store.AddTranslations("en", map[string]string{
+	store.AddTranslations(b.Context(), "en", map[string]string{
 		"greeting": "Hello, ${name}!",
 	})
 	pool := NewStrBufPool(256)
@@ -447,7 +424,44 @@ func TestRender_BrokenTemplatesRenderLiterally(t *testing.T) {
 
 			buffer := NewStrBuf(64)
 
-			assert.Equal(t, tc.want, Render(tc.entry, map[string]any{"name": "Ana"}, tc.count, "en-GB", buffer))
+			assert.Equal(t, tc.want, Render(t.Context(), tc.entry, map[string]any{"name": "Ana"}, tc.count, "en-GB", buffer))
+		})
+	}
+}
+
+func TestRender_NeverModifiesAnEntryWhoseExpressionsWereNotParsed(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		render func(t *testing.T, entry *Entry) string
+		name   string
+		want   string
+	}{
+		{
+			name: "Render parses a copy under its context",
+			render: func(t *testing.T, entry *Entry) string {
+				return Render(t.Context(), entry, map[string]any{"name": "Ana"}, nil, "en", NewStrBuf(64))
+			},
+			want: "Hello, Ana!",
+		},
+		{
+			name: "a Translation renders the source of an expression a store never parsed",
+			render: func(_ *testing.T, entry *Entry) string {
+				return NewTranslation("greeting", entry, nil).StringVar("name", "Ana").String()
+			},
+			want: "Hello, ${name}!",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			parts, _ := ParseTemplate("Hello, ${name}!")
+			entry := &Entry{Template: "Hello, ${name}!", Parts: parts}
+
+			assert.Equal(t, tc.want, tc.render(t, entry))
+			assert.Nil(t, entry.Parts[1].Expression, "rendering leaves the entry as it was")
 		})
 	}
 }

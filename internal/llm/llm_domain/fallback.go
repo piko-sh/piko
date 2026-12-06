@@ -157,7 +157,7 @@ func (r *FallbackRouter) attemptProvider(
 
 	fallbackAttemptCount.Add(ctx, 1)
 
-	l.Debug("Attempting provider in fallback chain",
+	l.Debug(ctx, "Attempting provider in fallback chain",
 		logger_domain.String(AttrKeyProvider, providerName),
 		logger_domain.String("model", reqCopy.Model),
 		logger_domain.Int("attempt", len(result.AttemptedProviders)),
@@ -216,7 +216,7 @@ func (*FallbackRouter) handleProviderSuccess(
 	if len(result.AttemptedProviders) > 1 {
 		fallbackSuccessCount.Add(ctx, 1)
 	}
-	l.Debug("Provider succeeded in fallback chain",
+	l.Debug(ctx, "Provider succeeded in fallback chain",
 		logger_domain.String(AttrKeyProvider, providerName),
 		logger_domain.Int("attempts", len(result.AttemptedProviders)),
 	)
@@ -243,14 +243,14 @@ func (r *FallbackRouter) handleProviderFailure(
 	_, l := logger_domain.From(ctx, log)
 
 	if !r.shouldFallback(err, params.triggers) {
-		l.Debug("Error not eligible for fallback",
+		l.Debug(ctx, "Error not eligible for fallback",
 			logger_domain.String(AttrKeyProvider, providerName),
 			logger_domain.Error(err),
 		)
 		return nil, false, err
 	}
 
-	l.Debug("Provider failed, trying next in fallback chain",
+	l.Debug(ctx, "Provider failed, trying next in fallback chain",
 		logger_domain.String(AttrKeyProvider, providerName),
 		logger_domain.Error(err),
 	)

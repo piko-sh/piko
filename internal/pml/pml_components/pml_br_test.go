@@ -178,9 +178,9 @@ func TestLineBreak_Transform_PreservesPikoDirectives(t *testing.T) {
 		WithAttribute(AttrHeight, "25px").
 		Build()
 
-	node.DirIf = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 		Expression: &ast_domain.Identifier{Name: "showSpacer"},
-	}
+	})
 
 	ctx := NewTestContext().Build(node, br)
 
@@ -189,10 +189,10 @@ func TestLineBreak_Transform_PreservesPikoDirectives(t *testing.T) {
 	require.Nil(t, errs)
 	require.NotNil(t, result)
 
-	assert.NotNil(t, result.DirIf)
-	assert.Equal(t, "showSpacer", result.DirIf.Expression.(*ast_domain.Identifier).Name)
+	assert.NotNil(t, result.GetDirective(ast_domain.DirectiveIf))
+	assert.Equal(t, "showSpacer", result.GetDirective(ast_domain.DirectiveIf).Expression.(*ast_domain.Identifier).Name)
 
-	assert.Nil(t, node.DirIf)
+	assert.Nil(t, node.GetDirective(ast_domain.DirectiveIf))
 }
 
 func TestLineBreak_Transform_MultipleHeights(t *testing.T) {
@@ -470,9 +470,9 @@ func TestLineBreak_Transform_InlineBr_PreservesPikoDirectives(t *testing.T) {
 		WithTagName("pml-br").
 		Build()
 
-	node.DirIf = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 		Expression: &ast_domain.Identifier{Name: "showBreak"},
-	}
+	})
 
 	ctx := NewTestContext().
 		WithParentComponent(NewParagraph()).
@@ -482,8 +482,8 @@ func TestLineBreak_Transform_InlineBr_PreservesPikoDirectives(t *testing.T) {
 
 	require.Nil(t, errs)
 	assert.Equal(t, "br", result.TagName)
-	assert.NotNil(t, result.DirIf)
-	assert.Equal(t, "showBreak", result.DirIf.Expression.(*ast_domain.Identifier).Name)
+	assert.NotNil(t, result.GetDirective(ast_domain.DirectiveIf))
+	assert.Equal(t, "showBreak", result.GetDirective(ast_domain.DirectiveIf).Expression.(*ast_domain.Identifier).Name)
 }
 
 func TestLineBreak_Transform_ContextAware_TableDriven(t *testing.T) {

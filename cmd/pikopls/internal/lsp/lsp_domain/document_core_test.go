@@ -24,6 +24,9 @@ import (
 
 	protocol "github.com/politepixels/golang-language-server"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"piko.sh/piko/internal/annotator/annotator_dto"
+	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/sfcparser"
 )
 
@@ -256,4 +259,64 @@ func TestCountNewlinesInContent(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestDocument_ComponentAccessors(t *testing.T) {
+	t.Parallel()
+
+	node := &ast_domain.TemplateNode{}
+	annotation := &annotator_dto.AnnotationResult{
+		AnnotatedAST: &ast_domain.TemplateAST{RootNodes: []*ast_domain.TemplateNode{node}},
+		EditorScopes: testScopeFrames(&annotator_dto.EditorScope{CurrentGoFullPackagePath: "example/page"}),
+	}
+	unscoped := &annotator_dto.AnnotationResult{AnnotatedAST: annotation.AnnotatedAST}
+
+	testCases := []struct {
+		document       *document
+		wantAnnotation *annotator_dto.AnnotationResult
+		name           string
+		wantPackage    string
+		wantScopes     bool
+	}{
+		{name: "not analysed", document: &document{}, wantAnnotation: nil},
+		{name: "component without annotation", document: &document{component: &annotator_dto.EditorComponent{}}, wantAnnotation: nil},
+		{name: "analysed without scopes", document: &document{component: &annotator_dto.EditorComponent{Annotation: unscoped}}, wantAnnotation: unscoped},
+		{name: "analysed component", document: &document{component: &annotator_dto.EditorComponent{Annotation: annotation}}, wantAnnotation: annotation, wantScopes: true, wantPackage: "example/page"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Same(t, tc.wantAnnotation, tc.document.annotation())
+			assert.Equal(t, tc.wantScopes, tc.document.hasScopes())
+			scope, ok := tc.document.scopeAt(node)
+			assert.Equal(t, tc.wantScopes, ok)
+			if ok {
+				assert.Equal(t, tc.wantPackage, scope.CurrentGoFullPackagePath)
+			}
+		})
+	}
+}
+
+func TestWorkspace_DirtyDocumentKeepsItsComponentForFastPathCompletion(t *testing.T) {
+	t.Parallel()
+	workspace := createTestWorkspace()
+	uri := protocol.DocumentURI("file:///test.pk")
+	component := &annotator_dto.EditorComponent{
+		Annotation: &annotator_dto.AnnotationResult{
+			AnnotatedAST: &ast_domain.TemplateAST{},
+			EditorScopes: testScopeFrames(&annotator_dto.EditorScope{}),
+		},
+	}
+
+	generation := workspace.UpdateDocument(uri, []byte("v1"), 1)
+	require.True(t, workspace.commitAnalysedDocument(uri, &document{URI: uri, component: component, TypeInspector: &mockTypeInspector{}}, analysisOwner{token: 1, gen: generation}, noDiagnostics))
+
+	workspace.UpdateDocument(uri, []byte("v2"), 2)
+
+	stored, ok := workspace.GetDocument(uri)
+	require.True(t, ok)
+	assert.True(t, stored.dirty)
+	assert.Same(t, component, stored.component)
+	assert.True(t, stored.hasCompletionPrerequisites())
 }

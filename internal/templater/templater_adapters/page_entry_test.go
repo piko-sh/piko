@@ -31,8 +31,8 @@ import (
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/daemon/daemon_dto"
-	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 	"piko.sh/piko/internal/templater/templater_domain"
 	"piko.sh/piko/internal/templater/templater_dto"
 )
@@ -55,7 +55,7 @@ func TestPageEntry_GetStyling_Empty(t *testing.T) {
 func TestPageEntry_GetAssetRefs(t *testing.T) {
 	t.Parallel()
 
-	refs := []templater_dto.AssetRef{
+	refs := []pagecontract_dto.AssetRef{
 		{Kind: "svg", Path: "/icon.svg"},
 		{Kind: "css", Path: "/style.css"},
 	}
@@ -227,7 +227,7 @@ func TestPageEntry_SetASTFunc(t *testing.T) {
 	pe := &PageEntry{}
 	assert.Nil(t, pe.astFunc)
 
-	registryFunction := func(_ *templater_dto.RequestData, _ any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic) {
+	registryFunction := func(_ *templater_dto.RequestData, _ any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 		return nil, templater_dto.InternalMetadata{}, nil
 	}
 	pe.SetASTFunc(registryFunction)
@@ -351,13 +351,13 @@ func TestPageEntry_GetStaticMetadata(t *testing.T) {
 	pe := &PageEntry{
 		supportedLocalesFunc: func() []string { return []string{"en"} },
 	}
-	pe.AssetRefs = []templater_dto.AssetRef{{Kind: "svg", Path: "/icon.svg"}}
+	pe.AssetRefs = []pagecontract_dto.AssetRef{{Kind: "svg", Path: "/icon.svg"}}
 	pe.CustomTags = []string{"my-tag"}
 	pe.initialiseCachedStaticMetadata()
 
 	meta := pe.GetStaticMetadata()
 	require.NotNil(t, meta)
-	assert.Equal(t, []templater_dto.AssetRef{{Kind: "svg", Path: "/icon.svg"}}, meta.AssetRefs)
+	assert.Equal(t, []pagecontract_dto.AssetRef{{Kind: "svg", Path: "/icon.svg"}}, meta.AssetRefs)
 	assert.Equal(t, []string{"my-tag"}, meta.CustomTags)
 	assert.Equal(t, []string{"en"}, meta.SupportedLocales)
 }
@@ -403,7 +403,7 @@ func TestPageEntry_GetASTRoot_WithFunc(t *testing.T) {
 	}
 
 	pe := &PageEntry{}
-	pe.SetASTFunc(func(_ *templater_dto.RequestData, _ any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic) {
+	pe.SetASTFunc(func(_ *templater_dto.RequestData, _ any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 		return expectedAST, expectedMeta, nil
 	})
 
@@ -417,7 +417,7 @@ func TestPageEntry_GetASTRootWithProps_WithFunc(t *testing.T) {
 
 	var capturedProps any
 	pe := &PageEntry{}
-	pe.SetASTFunc(func(_ *templater_dto.RequestData, props any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic) {
+	pe.SetASTFunc(func(_ *templater_dto.RequestData, props any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 		capturedProps = props
 		return &ast_domain.TemplateAST{}, templater_dto.InternalMetadata{}, nil
 	})
@@ -433,7 +433,7 @@ func TestPageEntry_LinkFuncs_WithIsolatedRegistry(t *testing.T) {
 	registry := templater_domain.NewIsolatedRegistry()
 	packagePath := "test/pages/home"
 
-	registry.RegisterASTFunc(packagePath, func(_ *templater_dto.RequestData, _ any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic) {
+	registry.RegisterASTFunc(packagePath, func(_ *templater_dto.RequestData, _ any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 		return &ast_domain.TemplateAST{}, templater_dto.InternalMetadata{}, nil
 	})
 
@@ -456,7 +456,7 @@ func TestPageEntry_LinkFuncsFor_LinksEveryFunctionKind(t *testing.T) {
 	registry := templater_domain.NewIsolatedRegistry()
 	registryKey := "test/pages/members"
 
-	registry.RegisterASTFunc(registryKey, func(_ *templater_dto.RequestData, _ any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic) {
+	registry.RegisterASTFunc(registryKey, func(_ *templater_dto.RequestData, _ any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 		return &ast_domain.TemplateAST{}, templater_dto.InternalMetadata{}, nil
 	})
 	registry.RegisterAuthPolicyFunc(registryKey, func(_ *templater_dto.RequestData) daemon_dto.AuthPolicy {
@@ -666,8 +666,9 @@ func TestSimpleRenderer_RenderEmail(t *testing.T) {
 		Styling: ".email { color: blue; }",
 	}
 
-	err := renderer.RenderEmail(context.Background(), params)
+	requests, err := renderer.RenderEmail(t.Context(), params)
 	require.NoError(t, err)
+	assert.Empty(t, requests)
 	output := buffer.String()
 	assert.Contains(t, output, "Email: emails/welcome")
 	assert.Contains(t, output, "AST RootNodes: 2")
@@ -687,7 +688,7 @@ func TestSimpleRenderer_RenderEmail_NilAST(t *testing.T) {
 		TemplateAST: nil,
 	}
 
-	err := renderer.RenderEmail(context.Background(), params)
+	_, err := renderer.RenderEmail(t.Context(), params)
 	require.NoError(t, err)
 	assert.Contains(t, buffer.String(), "AST RootNodes: 0")
 }
@@ -696,7 +697,7 @@ func TestSimpleRenderer_CollectMetadata(t *testing.T) {
 	t.Parallel()
 
 	renderer := newSimpleRenderer()
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	headers, _, err := renderer.CollectMetadata(context.Background(), request, nil, nil)
 	require.NoError(t, err)
 	assert.Empty(t, headers)
@@ -769,14 +770,6 @@ func TestSimpleRenderer_RenderASTToPlainText(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "", text)
 	})
-}
-
-func TestSimpleRenderer_GetLastEmailAssetRequests(t *testing.T) {
-	t.Parallel()
-
-	renderer := newSimpleRenderer()
-	requests := renderer.GetLastEmailAssetRequests()
-	assert.Empty(t, requests)
 }
 
 func TestNewDrivenRenderer(t *testing.T) {
@@ -906,7 +899,7 @@ func TestGenerateCacheKey(t *testing.T) {
 	t.Run("consistent for same input", func(t *testing.T) {
 		t.Parallel()
 
-		request := httptest.NewRequest(http.MethodGet, "/about?lang=en", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/about?lang=en", nil)
 		entry := &PageEntry{}
 		entry.OriginalSourcePath = "pages/about.pk"
 
@@ -919,8 +912,8 @@ func TestGenerateCacheKey(t *testing.T) {
 	t.Run("different for different paths", func(t *testing.T) {
 		t.Parallel()
 
-		req1 := httptest.NewRequest(http.MethodGet, "/about", nil)
-		req2 := httptest.NewRequest(http.MethodGet, "/home", nil)
+		req1 := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/about", nil)
+		req2 := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/home", nil)
 
 		entry := &PageEntry{}
 		entry.OriginalSourcePath = "pages/about.pk"
@@ -933,8 +926,8 @@ func TestGenerateCacheKey(t *testing.T) {
 	t.Run("different for fragment vs full", func(t *testing.T) {
 		t.Parallel()
 
-		reqFull := httptest.NewRequest(http.MethodGet, "/about", nil)
-		reqFragment := httptest.NewRequest(http.MethodGet, "/about?_f=true", nil)
+		reqFull := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/about", nil)
+		reqFragment := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/about?_f=true", nil)
 
 		entry := &PageEntry{}
 		entry.OriginalSourcePath = "pages/about.pk"
@@ -947,8 +940,8 @@ func TestGenerateCacheKey(t *testing.T) {
 	t.Run("different for different query params", func(t *testing.T) {
 		t.Parallel()
 
-		req1 := httptest.NewRequest(http.MethodGet, "/about?page=1", nil)
-		req2 := httptest.NewRequest(http.MethodGet, "/about?page=2", nil)
+		req1 := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/about?page=1", nil)
+		req2 := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/about?page=2", nil)
 
 		entry := &PageEntry{}
 		entry.OriginalSourcePath = "pages/about.pk"
@@ -964,17 +957,17 @@ func TestSortKeysByRouteSpecificityWithLookup(t *testing.T) {
 
 	entries := map[string]*PageEntry{
 		"pages/{slug}.pk": {
-			ManifestPageEntry: generator_dto.ManifestPageEntry{
+			ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
 				RoutePatterns: map[string]string{"en": "/{slug}"},
 			},
 		},
 		"pages/index.pk": {
-			ManifestPageEntry: generator_dto.ManifestPageEntry{
+			ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
 				RoutePatterns: map[string]string{"en": "/"},
 			},
 		},
 		"pages/docs/api.pk": {
-			ManifestPageEntry: generator_dto.ManifestPageEntry{
+			ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
 				RoutePatterns: map[string]string{"en": "/docs/api"},
 			},
 		},
@@ -1120,7 +1113,7 @@ func TestSimpleRenderer_RenderEmail_WriterError(t *testing.T) {
 		Metadata: &templater_dto.InternalMetadata{},
 	}
 
-	err := renderer.RenderEmail(context.Background(), params)
+	_, err := renderer.RenderEmail(t.Context(), params)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "writing email render output")
 }
@@ -1131,12 +1124,12 @@ func TestInterpretedManifestRunner_GetKeys_NoOrchestrator(t *testing.T) {
 	runner := &InterpretedManifestRunner{
 		progCache: map[string]*PageEntry{
 			"pages/b.pk": {
-				ManifestPageEntry: generator_dto.ManifestPageEntry{
+				ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
 					RoutePatterns: map[string]string{"en": "/b"},
 				},
 			},
 			"pages/a.pk": {
-				ManifestPageEntry: generator_dto.ManifestPageEntry{
+				ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
 					RoutePatterns: map[string]string{"en": "/a"},
 				},
 			},
@@ -1162,15 +1155,15 @@ func TestMaxDiagnosticSeverity(t *testing.T) {
 
 	tests := []struct {
 		name        string
-		diagnostics []*generator_dto.RuntimeDiagnostic
-		want        generator_dto.Severity
+		diagnostics []*pagecontract_dto.RuntimeDiagnostic
+		want        pagecontract_dto.Severity
 	}{
-		{name: "empty", diagnostics: nil, want: generator_dto.Debug},
-		{name: "single warning", diagnostics: []*generator_dto.RuntimeDiagnostic{{Severity: generator_dto.Warning}}, want: generator_dto.Warning},
-		{name: "warning then error returns error", diagnostics: []*generator_dto.RuntimeDiagnostic{{Severity: generator_dto.Warning}, {Severity: generator_dto.Error}}, want: generator_dto.Error},
-		{name: "error then warning returns error", diagnostics: []*generator_dto.RuntimeDiagnostic{{Severity: generator_dto.Error}, {Severity: generator_dto.Warning}}, want: generator_dto.Error},
-		{name: "info and debug", diagnostics: []*generator_dto.RuntimeDiagnostic{{Severity: generator_dto.Debug}, {Severity: generator_dto.Info}}, want: generator_dto.Info},
-		{name: "nil entry ignored", diagnostics: []*generator_dto.RuntimeDiagnostic{nil, {Severity: generator_dto.Warning}}, want: generator_dto.Warning},
+		{name: "empty", diagnostics: nil, want: pagecontract_dto.Debug},
+		{name: "single warning", diagnostics: []*pagecontract_dto.RuntimeDiagnostic{{Severity: pagecontract_dto.Warning}}, want: pagecontract_dto.Warning},
+		{name: "warning then error returns error", diagnostics: []*pagecontract_dto.RuntimeDiagnostic{{Severity: pagecontract_dto.Warning}, {Severity: pagecontract_dto.Error}}, want: pagecontract_dto.Error},
+		{name: "error then warning returns error", diagnostics: []*pagecontract_dto.RuntimeDiagnostic{{Severity: pagecontract_dto.Error}, {Severity: pagecontract_dto.Warning}}, want: pagecontract_dto.Error},
+		{name: "info and debug", diagnostics: []*pagecontract_dto.RuntimeDiagnostic{{Severity: pagecontract_dto.Debug}, {Severity: pagecontract_dto.Info}}, want: pagecontract_dto.Info},
+		{name: "nil entry ignored", diagnostics: []*pagecontract_dto.RuntimeDiagnostic{nil, {Severity: pagecontract_dto.Warning}}, want: pagecontract_dto.Warning},
 	}
 
 	for _, tt := range tests {
@@ -1187,10 +1180,10 @@ func TestPageEntry_logRenderDiagnostics(t *testing.T) {
 		wantMessage     string
 		wantLevel       string
 		unwantedMessage string
-		severity        generator_dto.Severity
+		severity        pagecontract_dto.Severity
 	}{
-		{name: "warning logs at warn, not error", severity: generator_dto.Warning, wantMessage: "AST function reported diagnostics", wantLevel: "WARN", unwantedMessage: "Error running AST function"},
-		{name: "error logs at error", severity: generator_dto.Error, wantMessage: "Error running AST function", wantLevel: "ERROR", unwantedMessage: "AST function reported diagnostics"},
+		{name: "warning logs at warn, not error", severity: pagecontract_dto.Warning, wantMessage: "AST function reported diagnostics", wantLevel: "WARN", unwantedMessage: "Error running AST function"},
+		{name: "error logs at error", severity: pagecontract_dto.Error, wantMessage: "Error running AST function", wantLevel: "ERROR", unwantedMessage: "AST function reported diagnostics"},
 	}
 
 	for _, tt := range tests {
@@ -1203,7 +1196,7 @@ func TestPageEntry_logRenderDiagnostics(t *testing.T) {
 			defer func() { log = previous }()
 
 			pe := &PageEntry{}
-			pe.logRenderDiagnostics(context.Background(), []*generator_dto.RuntimeDiagnostic{{
+			pe.logRenderDiagnostics(t.Context(), []*pagecontract_dto.RuntimeDiagnostic{{
 				Severity:   tt.severity,
 				Message:    "Cannot access property",
 				SourcePath: "page.pk",
@@ -1229,10 +1222,10 @@ func TestPageEntry_logRenderDiagnostics_NamesCodesAndDocs(t *testing.T) {
 	defer func() { log = previous }()
 
 	pe := &PageEntry{}
-	pe.logRenderDiagnostics(context.Background(), []*generator_dto.RuntimeDiagnostic{
-		{Severity: generator_dto.Warning, Message: "Cannot access property 'Name' because 'state.User' is nil", SourcePath: "pages/index.pk", Code: generator_dto.CodeNilPropertyAccess, Line: 4, Column: 9},
-		{Severity: generator_dto.Warning, Message: "Index out of bounds", SourcePath: "pages/index.pk", Code: generator_dto.CodeIndexOutOfBounds, Line: 7, Column: 3},
-		{Severity: generator_dto.Warning, Message: "Cannot access property 'Name' because 'state.User' is nil", SourcePath: "pages/index.pk", Code: generator_dto.CodeNilPropertyAccess, Line: 4, Column: 9},
+	pe.logRenderDiagnostics(t.Context(), []*pagecontract_dto.RuntimeDiagnostic{
+		{Severity: pagecontract_dto.Warning, Message: "Cannot access property 'Name' because 'state.User' is nil", SourcePath: "pages/index.pk", Code: pagecontract_dto.CodeNilPropertyAccess, Line: 4, Column: 9},
+		{Severity: pagecontract_dto.Warning, Message: "Index out of bounds", SourcePath: "pages/index.pk", Code: pagecontract_dto.CodeIndexOutOfBounds, Line: 7, Column: 3},
+		{Severity: pagecontract_dto.Warning, Message: "Cannot access property 'Name' because 'state.User' is nil", SourcePath: "pages/index.pk", Code: pagecontract_dto.CodeNilPropertyAccess, Line: 4, Column: 9},
 	})
 
 	output := buffer.String()

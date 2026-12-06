@@ -27,6 +27,8 @@ import (
 	"slices"
 	"strings"
 
+	"piko.sh/piko/internal/sourceset/sourceset_domain"
+
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/assetprofile/assetprofile_domain"
 	"piko.sh/piko/internal/coordinator/coordinator_domain"
@@ -49,23 +51,23 @@ func (ls *lifecycleService) watchLoop(ctx context.Context, events <-chan lifecyc
 	defer span.End()
 	defer goroutine.RecoverPanic(ctx, "lifecycle.watchLoop")
 
-	l.Internal("File watch loop started.")
-	defer l.Internal("File watch loop finished.")
+	l.Internal(ctx, "File watch loop started.")
+	defer l.Internal(ctx, "File watch loop finished.")
 
 	for {
 		select {
 		case <-ctx.Done():
-			l.Trace("Context done, exiting watch loop.")
+			l.Trace(ctx, "Context done, exiting watch loop.")
 			return
 		case <-ls.stopChan:
-			l.Trace("Stop signal received, exiting watch loop.")
+			l.Trace(ctx, "Stop signal received, exiting watch loop.")
 			return
 		case event, ok := <-events:
 			if !ok {
-				l.Trace("Events channel closed, exiting watch loop.")
+				l.Trace(ctx, "Events channel closed, exiting watch loop.")
 				return
 			}
-			l.Trace("Received file event", logger_domain.String(fieldPath, event.Path))
+			l.Trace(ctx, "Received file event", logger_domain.String(fieldPath, event.Path))
 			ls.handleFileEvent(ctx, event, false)
 		}
 	}
@@ -131,7 +133,7 @@ func (ls *lifecycleService) maybeHandleStyleDependencyChange(ctx context.Context
 	}
 
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("Imported stylesheet changed, rebuilding importing components",
+	l.Internal(ctx, "Imported stylesheet changed, rebuilding importing components",
 		logger_domain.String(fieldPath, event.Path),
 		logger_domain.Int("importer_count", len(importers)))
 
@@ -162,13 +164,13 @@ func (ls *lifecycleService) buildFileEvent(ctx context.Context, event lifecycle_
 	ctx, l := logger_domain.From(ctx, log)
 	relPath, err := ls.fs.Rel(ls.pathsConfig.BaseDir, event.Path)
 	if err != nil {
-		l.Warn("Failed to compute relative path", logger_domain.Error(err))
+		l.Warn(ctx, "Failed to compute relative path", logger_domain.Error(err))
 		return fileEvent{}, false
 	}
 	relPathSlash := filepath.ToSlash(relPath)
 
 	if !ls.sourceClassifier().IsRelevant(relPathSlash) {
-		l.Trace("Ignoring event for irrelevant file")
+		l.Trace(ctx, "Ignoring event for irrelevant file")
 		return fileEvent{}, false
 	}
 
@@ -203,7 +205,7 @@ func (ls *lifecycleService) handleCoreSourceChange(ctx context.Context, change f
 
 	ext := strings.ToLower(filepath.Ext(change.relPath))
 	if ext == ".pkc" && !initialSeed {
-		l.Trace("PKC file changed, upserting artefact for recompilation.")
+		l.Trace(ctx, "PKC file changed, upserting artefact for recompilation.")
 		ls.clearComponentCacheIfNeeded(ctx, change)
 		ls.upsertAssetArtefact(ctx, change)
 	}
@@ -212,7 +214,7 @@ func (ls *lifecycleService) handleCoreSourceChange(ctx context.Context, change f
 		return
 	}
 
-	if ls.interpretedOrchestrator != nil && isGoSourceFile(change.relPath) {
+	if ls.interpretedOrchestrator != nil && needsFreshInterpreter(change.relPath) {
 		ls.handleUserPackageChange(ctx, change.relPath)
 		return
 	}
@@ -238,7 +240,7 @@ func (ls *lifecycleService) handleCoreSourceChange(ctx context.Context, change f
 	}
 
 	if ls.coordinatorService != nil {
-		l.Trace("Core source file changed, requesting rebuild.")
+		l.Trace(ctx, "Core source file changed, requesting rebuild.")
 		ls.RequestRebuild(ctx, fmt.Sprintf("file-change:%s", change.relPath))
 	}
 }
@@ -251,7 +253,7 @@ func (ls *lifecycleService) handleCoreSourceChange(ctx context.Context, change f
 // Takes relPath (string) which is the project-relative path of the changed Go file.
 func (ls *lifecycleService) handleUserPackageChange(ctx context.Context, relPath string) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("User Go package changed, rebuilding with a fresh interpreter",
+	l.Internal(ctx, "User Go package changed, rebuilding with a fresh interpreter",
 		logger_domain.String(fieldPath, relPath))
 
 	ls.interpretedOrchestrator.InvalidateUserPackages()
@@ -268,14 +270,14 @@ func (ls *lifecycleService) handleUserPackageChange(ctx context.Context, relPath
 // "pages/old.pk").
 func (ls *lifecycleService) handlePageRemoval(ctx context.Context, relPath string) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("Page removed, cleaning up dependencies and reloading routes",
+	l.Internal(ctx, "Page removed, cleaning up dependencies and reloading routes",
 		logger_domain.String(fieldPath, relPath))
 
 	ls.forgetComponentStyles(relPath)
 
 	if ls.publisher != nil {
 		if err := ls.publisher.removePage(ctx, relPath); err != nil {
-			l.Error("Failed to reload routes after a page was removed", logger_domain.Error(err))
+			l.Error(ctx, "Failed to reload routes after a page was removed", logger_domain.Error(err))
 		}
 	}
 }
@@ -286,7 +288,7 @@ func (ls *lifecycleService) handlePageRemoval(ctx context.Context, relPath strin
 func (ls *lifecycleService) handleAssetChange(ctx context.Context, change fileEvent) {
 	ctx, l := logger_domain.From(ctx, log)
 
-	l.Trace("Asset file changed, processing via orchestrator pipeline.")
+	l.Trace(ctx, "Asset file changed, processing via orchestrator pipeline.")
 
 	switch change.event.Type {
 	case lifecycle_dto.FileEventTypeCreate, lifecycle_dto.FileEventTypeWrite:
@@ -294,7 +296,7 @@ func (ls *lifecycleService) handleAssetChange(ctx context.Context, change fileEv
 	case lifecycle_dto.FileEventTypeRemove, lifecycle_dto.FileEventTypeRename:
 		ls.deleteAssetArtefact(ctx, change)
 	default:
-		l.Warn("Unknown file event type for asset change",
+		l.Warn(ctx, "Unknown file event type for asset change",
 			logger_domain.Int("event_type", int(change.event.Type)),
 			logger_domain.String("path", change.event.Path))
 		return
@@ -344,7 +346,7 @@ func (ls *lifecycleService) clearComponentCacheIfNeeded(ctx context.Context, cha
 		ctx, l := logger_domain.From(ctx, log)
 
 		tagName := strings.TrimSuffix(filepath.Base(change.relPath), ext)
-		l.Trace("Clearing component cache for PKC file",
+		l.Trace(ctx, "Clearing component cache for PKC file",
 			logger_domain.String("tagName", tagName))
 		ls.renderRegistryPort.ClearComponentCache(ctx, tagName)
 	}
@@ -358,19 +360,19 @@ func (ls *lifecycleService) upsertAssetArtefact(ctx context.Context, change file
 	ctx, l := logger_domain.From(ctx, log)
 
 	if ls.registryBlobsReadOnly {
-		l.Trace("Registry blobs are read-only; skipping asset upsert (served from the embedded base)",
+		l.Trace(ctx, "Registry blobs are read-only; skipping asset upsert (served from the embedded base)",
 			logger_domain.String(fieldPath, change.relPath))
 		return
 	}
 
 	file, err := ls.fs.Open(change.event.Path)
 	if errors.Is(err, fs.ErrNotExist) {
-		l.Trace("Asset file no longer exists, ignoring the event (likely an editor or tool temporary file)",
+		l.Trace(ctx, "Asset file no longer exists, ignoring the event (likely an editor or tool temporary file)",
 			logger_domain.String(fieldPath, change.relPath))
 		return
 	}
 	if err != nil {
-		l.Error("Failed to read updated asset file", logger_domain.Error(err))
+		l.Error(ctx, "Failed to read updated asset file", logger_domain.Error(err))
 		return
 	}
 	defer func() { _ = file.Close() }()
@@ -380,7 +382,7 @@ func (ls *lifecycleService) upsertAssetArtefact(ctx context.Context, change file
 	_, err = ls.registryService.UpsertArtefact(ctx, normalisedID, change.relPath, file, "local_disk_cache", profiles,
 		registry_domain.WithProfileMerge())
 	if err != nil {
-		l.Error("Failed to upsert asset artefact", logger_domain.Error(err))
+		l.Error(ctx, "Failed to upsert asset artefact", logger_domain.Error(err))
 	}
 }
 
@@ -393,7 +395,7 @@ func (ls *lifecycleService) deleteAssetArtefact(ctx context.Context, change file
 	normalisedID := assetprofile_domain.NormaliseAssetArtefactID(change.artefactID)
 	err := ls.registryService.DeleteArtefact(ctx, normalisedID)
 	if err != nil && !errors.Is(err, registry_domain.ErrArtefactNotFound) {
-		l.Error("Failed to delete asset artefact", logger_domain.Error(err))
+		l.Error(ctx, "Failed to delete asset artefact", logger_domain.Error(err))
 	}
 }
 
@@ -413,7 +415,7 @@ func (ls *lifecycleService) updateBuildContext(ctx context.Context, event lifecy
 	entryPoint, _, ok, err := ls.sourceClassifier().Classify(relPath)
 	if err != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Ignoring a source file whose name is not a valid entry point",
+		l.Warn(ctx, "Ignoring a source file whose name is not a valid entry point",
 			logger_domain.String(fieldPath, relPath), logger_domain.Error(err))
 		return
 	}
@@ -432,7 +434,7 @@ func (ls *lifecycleService) updateBuildContext(ctx context.Context, event lifecy
 	case lifecycle_dto.FileEventTypeWrite:
 	default:
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Unknown file event type for component change",
+		l.Warn(ctx, "Unknown file event type for component change",
 			logger_domain.Int("event_type", int(event.Type)),
 			logger_domain.String("path", entryPoint.Path))
 	}
@@ -451,7 +453,7 @@ func (ls *lifecycleService) addEntryPointIfNotExists(ctx context.Context, entryP
 	}
 
 	_, l := logger_domain.From(ctx, log)
-	l.Trace("New component file created, adding to entry points.",
+	l.Trace(ctx, "New component file created, adding to entry points.",
 		logger_domain.String(fieldPath, entryPoint.Path))
 	ls.entryPoints = append(ls.entryPoints, entryPoint)
 }
@@ -496,8 +498,8 @@ func (ls *lifecycleService) targetedRebuildBatcher() *targetedRebuildBatcher {
 //
 // Called by the batcher on its own goroutine, one batch at a time. The rebuild is
 // cancelled if the service stops while it runs.
-func (ls *lifecycleService) executeTargetedRebuildBatch(batch *targetedRebuildBatch) {
-	ctx, cancel := ls.withLifetime(batch.ctx)
+func (ls *lifecycleService) executeTargetedRebuildBatch(ctx context.Context, batch *targetedRebuildBatch) {
+	ctx, cancel := ls.withLifetime(ctx)
 	defer cancel()
 	defer goroutine.RecoverPanic(ctx, "lifecycle.executeTargetedRebuildBatch")
 
@@ -532,26 +534,26 @@ func (ls *lifecycleService) runTargetedRebuild(ctx context.Context, changedLabel
 	targetedEntryPoints := ls.filterEntryPointsByPaths(allPaths)
 
 	if len(targetedEntryPoints) == 0 {
-		l.Warn("No entry points found for targeted rebuild, falling back to full rebuild",
+		l.Warn(ctx, "No entry points found for targeted rebuild, falling back to full rebuild",
 			logger_domain.String(fieldPath, changedLabel))
 		ls.RequestRebuild(ctx, fmt.Sprintf("fallback-file-change:%s", changedLabel))
 		return
 	}
 
-	l.Internal("Starting targeted rebuild",
+	l.Internal(ctx, "Starting targeted rebuild",
 		logger_domain.String("changed", changedLabel),
 		logger_domain.Int("affected_count", len(targetedEntryPoints)))
 
 	outcome, err := ls.coordinatorService.GetOrBuildGeneration(ctx,
 		coordinator_dto.NewTargetedBuild(targetedEntryPoints, ls.GetEntryPoints(), fmt.Sprintf("targeted:%s", changedLabel)))
 	if errors.Is(err, coordinator_domain.ErrBuildInvalidated) || (err != nil && ctx.Err() != nil) {
-		l.Internal("Targeted rebuild abandoned; the build was invalidated or the service is stopping",
+		l.Internal(ctx, "Targeted rebuild abandoned; the build was invalidated or the service is stopping",
 			logger_domain.String(fieldPath, changedLabel),
 			logger_domain.Error(err))
 		return
 	}
 	if err != nil {
-		l.Error("Targeted rebuild failed, falling back to full rebuild",
+		l.Error(ctx, "Targeted rebuild failed, falling back to full rebuild",
 			logger_domain.String(fieldPath, changedLabel),
 			logger_domain.Error(err))
 		ls.RequestRebuild(ctx, fmt.Sprintf("fallback-file-change:%s", changedLabel))
@@ -560,7 +562,7 @@ func (ls *lifecycleService) runTargetedRebuild(ctx context.Context, changedLabel
 
 	ls.publishBuild(ctx, newTargetedUpdate(outcome.Result, outcome.Generation, allPaths, reloadRoutes))
 
-	l.Internal("Targeted rebuild complete",
+	l.Internal(ctx, "Targeted rebuild complete",
 		logger_domain.String("changed", changedLabel))
 }
 
@@ -593,6 +595,16 @@ func (ls *lifecycleService) filterEntryPointsByPaths(relPaths []string) []annota
 		}
 	}
 	return filtered
+}
+
+// needsFreshInterpreter reports whether a Go source, go.mod, go.sum or vendor manifest
+// change invalidates compiled user packages.
+//
+// Takes relPath (string) which is the project-relative path of the changed file.
+//
+// Returns bool which is true for those files.
+func needsFreshInterpreter(relPath string) bool {
+	return isGoSourceFile(relPath) || sourceset_domain.IsTypeUniverseFile(relPath)
 }
 
 // isGoSourceFile reports whether a project-relative path names a Go source file.

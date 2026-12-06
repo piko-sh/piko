@@ -23,6 +23,8 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"os"
+	"path/filepath"
 	"sync"
 	"testing"
 	"time"
@@ -33,22 +35,27 @@ import (
 	"piko.sh/piko/internal/annotator/annotator_domain"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/config"
+	"piko.sh/piko/internal/coordinator/coordinator_dto"
 	"piko.sh/piko/internal/resolver/resolver_domain"
 )
 
+type cancellingProjectBuilder struct {
+	cancel context.CancelCauseFunc
+	cause  error
+}
+
+func (b *cancellingProjectBuilder) BuildEditorAnalysis(context.Context, coordinator_dto.PreparedRequest) (*annotator_dto.EditorAnalysis, error) {
+	b.cancel(b.cause)
+	return nil, errors.New("reading component sources failed")
+}
+
 func createTestWorkspace() *workspace {
 	docCache := NewDocumentCache()
-	return &workspace{
-		documents:           make(map[protocol.DocumentURI]*document),
-		docCache:            docCache,
-		cancelFuncs:         make(map[protocol.DocumentURI]context.CancelCauseFunc),
-		analysisDone:        make(map[protocol.DocumentURI]chan struct{}),
-		versions:            make(map[protocol.DocumentURI]int32),
-		committedVersion:    make(map[protocol.DocumentURI]int32),
-		requestedGeneration: make(map[protocol.DocumentURI]uint64),
-		inFlight:            make(map[protocol.DocumentURI]analysisOwner),
-		client:              &mockClient{},
-	}
+	return newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.docCache = docCache
+		testWorkspace.client = &mockClient{}
+	})
 }
 
 func TestWorkspace_GetDocument_NotFound(t *testing.T) {
@@ -227,7 +234,7 @@ func TestWorkspace_SetupAnalysisContext_CancelsPrevious(t *testing.T) {
 	uri := protocol.DocumentURI("file:///test.pk")
 	ctx := t.Context()
 
-	_, doneChan1, _ := ws.setupAnalysisContext(ctx, uri, 1)
+	_, doneChan1, _ := ws.setupAnalysisContext(ctx, uri, analysisRequest{generation: 1})
 
 	ws.mu.RLock()
 	_, hasCancel := ws.cancelFuncs[uri]
@@ -241,7 +248,7 @@ func TestWorkspace_SetupAnalysisContext_CancelsPrevious(t *testing.T) {
 		t.Error("expected done channel to be registered")
 	}
 
-	_, doneChan2, _ := ws.setupAnalysisContext(ctx, uri, 2)
+	_, doneChan2, _ := ws.setupAnalysisContext(ctx, uri, analysisRequest{generation: 2})
 
 	select {
 	case <-doneChan1:
@@ -263,7 +270,7 @@ func TestWorkspace_CleanupAnalysisContext_SignalsCompletion(t *testing.T) {
 	uri := protocol.DocumentURI("file:///test.pk")
 	ctx := t.Context()
 
-	_, doneChan, token := ws.setupAnalysisContext(ctx, uri, 1)
+	_, doneChan, token := ws.setupAnalysisContext(ctx, uri, analysisRequest{generation: 1})
 
 	ws.cleanupAnalysisContext(ctx, uri, doneChan, token)
 
@@ -304,7 +311,7 @@ func TestWorkspace_ConcurrentSetupCleanup(t *testing.T) {
 			ctx := t.Context()
 
 			for range iterations {
-				_, doneChan, token := ws.setupAnalysisContext(ctx, uri, 1)
+				_, doneChan, token := ws.setupAnalysisContext(ctx, uri, analysisRequest{generation: 1})
 
 				ws.cleanupAnalysisContext(ctx, uri, doneChan, token)
 			}
@@ -331,7 +338,7 @@ func TestWorkspace_ConcurrentSetupCleanup_SameURI(t *testing.T) {
 			ctx := t.Context()
 
 			for range iterations {
-				_, doneChan, token := ws.setupAnalysisContext(ctx, uri, 1)
+				_, doneChan, token := ws.setupAnalysisContext(ctx, uri, analysisRequest{generation: 1})
 				ws.cleanupAnalysisContext(ctx, uri, doneChan, token)
 			}
 		})
@@ -540,210 +547,144 @@ func TestCopyActionProviders_EmptyMap(t *testing.T) {
 	}
 }
 
-func TestHandleNilProjectResult_WithNonCancelError_ReturnsErrorDoc(t *testing.T) {
-	ws := createTestWorkspace()
-	testURI := protocol.DocumentURI("file:///test.pk")
-	ws.docCache.Set(testURI, []byte("<template>content</template>"))
-
-	moduleCtx := &ModuleContext{
-		Resolver: &resolver_domain.MockResolver{},
-	}
-
-	document, err := ws.handleNilProjectResult(t.Context(), testURI, moduleCtx, errors.New("analysis failed"), 0)
-
-	if err != nil {
-		t.Errorf("expected nil error from handleNilProjectResult, got %v", err)
-	}
-	if document == nil {
-		t.Fatal("expected non-nil document")
-	}
-	if document.URI != testURI {
-		t.Errorf("document.URI = %q, want %q", document.URI, testURI)
-	}
-	if string(document.Content) != "<template>content</template>" {
-		t.Errorf("document.Content = %q, want cached content", document.Content)
-	}
-	if document.dirty {
-		t.Error("expected document to be clean")
-	}
-}
-
-func TestHandleNilProjectResult_WithCancelError_ReturnsErrorDoc(t *testing.T) {
-	ws := createTestWorkspace()
-	testURI := protocol.DocumentURI("file:///test.pk")
-	ws.docCache.Set(testURI, []byte("content"))
-
-	moduleCtx := &ModuleContext{
-		Resolver: &resolver_domain.MockResolver{},
-	}
-
-	document, err := ws.handleNilProjectResult(t.Context(), testURI, moduleCtx, context.Canceled, 0)
-
-	if err != nil {
-		t.Errorf("expected nil error, got %v", err)
-	}
-	if document == nil {
-		t.Fatal("expected non-nil document")
-	}
-}
-
-func TestHandleNilProjectResult_NilError_ReturnsErrorDoc(t *testing.T) {
-	ws := createTestWorkspace()
-	testURI := protocol.DocumentURI("file:///test.pk")
-
-	moduleCtx := &ModuleContext{
-		Resolver: &resolver_domain.MockResolver{},
-	}
-
-	document, err := ws.handleNilProjectResult(t.Context(), testURI, moduleCtx, nil, 0)
-
-	if err != nil {
-		t.Errorf("expected nil error, got %v", err)
-	}
-	if document == nil {
-		t.Fatal("expected non-nil document")
-	}
-}
-
-func TestHandleNilProjectResult_StoresDocumentInWorkspace(t *testing.T) {
-	ws := createTestWorkspace()
-	testURI := protocol.DocumentURI("file:///test.pk")
-
-	moduleCtx := &ModuleContext{
-		Resolver: &resolver_domain.MockResolver{},
-	}
-
-	document, _ := ws.handleNilProjectResult(t.Context(), testURI, moduleCtx, errors.New("fail"), 0)
-
-	storedDoc, exists := ws.GetDocument(testURI)
-	if !exists {
-		t.Fatal("expected document to be stored in workspace")
-	}
-	if storedDoc != document {
-		t.Error("expected stored document to be the same as returned")
-	}
-}
-
-func TestLogAnnotationResultStatus_NilAnnotation_DoesNotPanic(t *testing.T) {
-	ws := createTestWorkspace()
-	testURI := protocol.DocumentURI("file:///test.pk")
-
-	projectResult := &annotator_dto.ProjectAnnotationResult{}
-
-	ws.logAnnotationResultStatus(t.Context(), testURI, "/test/file.pk", projectResult, nil)
-}
-
-func TestLogAnnotationResultStatus_WithAnnotation_DoesNotPanic(t *testing.T) {
-	ws := createTestWorkspace()
-	testURI := protocol.DocumentURI("file:///test.pk")
-
-	projectResult := &annotator_dto.ProjectAnnotationResult{}
-	annotationResult := &annotator_dto.AnnotationResult{
-		AnnotatedAST: newTestAnnotatedAST(),
-	}
-
-	ws.logAnnotationResultStatus(t.Context(), testURI, "/test/file.pk", projectResult, annotationResult)
-}
-
-func TestLogAnnotationResultStatus_NilAnnotation_WithVirtualModule_DoesNotPanic(t *testing.T) {
-	ws := createTestWorkspace()
-	testURI := protocol.DocumentURI("file:///test.pk")
-
-	projectResult := &annotator_dto.ProjectAnnotationResult{
-		VirtualModule: &annotator_dto.VirtualModule{
-			Graph: &annotator_dto.ComponentGraph{
-				PathToHashedName: map[string]string{
-					"/test/file.pk": "file_abc123",
-				},
-			},
-		},
-	}
-
-	ws.logAnnotationResultStatus(t.Context(), testURI, "/test/file.pk", projectResult, nil)
-}
-
-func TestExtractTypedAnalysisMap(t *testing.T) {
+func TestHandleNilProjectResult(t *testing.T) {
+	const testURI = protocol.DocumentURI("file:///project/pages/test.pk")
 	testCases := []struct {
-		result    *annotator_dto.AnnotationResult
-		name      string
-		uri       protocol.DocumentURI
-		wantCount int
-		wantNil   bool
+		analysisErr   error
+		name          string
+		wantMessage   string
+		wantErr       error
+		requested     uint64
+		wantCommitted bool
 	}{
 		{
-			name:    "nil annotation result returns nil",
-			uri:     "file:///test.pk",
-			result:  nil,
-			wantNil: true,
+			name:          "a failed analysis commits a fallback document and shows the failure",
+			analysisErr:   errors.New("type check broke"),
+			requested:     3,
+			wantCommitted: true,
+			wantMessage:   "Analysis failed: type check broke",
 		},
 		{
-			name:    "nil analysis map returns nil",
-			uri:     "file:///test.pk",
-			result:  &annotator_dto.AnnotationResult{},
-			wantNil: true,
+			name:          "an analysis with no result and no error shows that it produced nothing",
+			requested:     3,
+			wantCommitted: true,
+			wantMessage:   "Analysis completed but produced no result",
 		},
 		{
-			name: "wrong type assertion returns nil",
-			uri:  "file:///test.pk",
-			result: &annotator_dto.AnnotationResult{
-				AnalysisMap: "not a map",
-			},
-			wantNil: true,
+			name:        "a cancelled analysis commits nothing and shows nothing",
+			analysisErr: fmt.Errorf("hashing build inputs: %w", errAnalysisSuperseded),
+			requested:   3,
+			wantErr:     errAnalysisSuperseded,
 		},
 		{
-			name: "correct type returns map",
-			uri:  "file:///test.pk",
-			result: &annotator_dto.AnnotationResult{
-				AnalysisMap: map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{
-					newTestNode("div", 1, 1): {},
-				},
-			},
-			wantNil:   false,
-			wantCount: 1,
-		},
-		{
-			name: "empty map of correct type returns empty map",
-			uri:  "file:///test.pk",
-			result: &annotator_dto.AnnotationResult{
-				AnalysisMap: map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{},
-			},
-			wantNil:   false,
-			wantCount: 0,
+			name:        "a failure of a superseded generation is never shown",
+			analysisErr: errors.New("type check broke"),
+			requested:   4,
+			wantErr:     errAnalysisSuperseded,
 		},
 	}
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			recorder := newPublishRecorder()
 			ws := createTestWorkspace()
-			result := ws.extractTypedAnalysisMap(t.Context(), tc.uri, tc.result)
+			ws.client = recorder.client()
+			ws.docCache.Set(testURI, []byte("<template>content</template>"))
+			ws.requestedGeneration[testURI] = testCase.requested
+			moduleCtx := &ModuleContext{Resolver: &resolver_domain.MockResolver{}}
 
-			if tc.wantNil {
-				if result != nil {
-					t.Errorf("expected nil, got map with %d entries", len(result))
-				}
+			result, err := ws.handleNilProjectResult(t.Context(), testURI, moduleCtx, testCase.analysisErr, analysisOwner{token: 1, gen: 3})
+			ws.goroutineWG.Wait()
+
+			stored, committed := ws.GetDocument(testURI)
+			assert.Equal(t, testCase.wantCommitted, committed)
+			if testCase.wantErr != nil {
+				require.ErrorIs(t, err, testCase.wantErr)
+				assert.Nil(t, result)
+				assert.Empty(t, recorder.published, "nothing is published for a cancelled or superseded analysis")
 				return
 			}
-
-			if result == nil {
-				t.Fatal("expected non-nil map")
-			}
-			if len(result) != tc.wantCount {
-				t.Errorf("map has %d entries, want %d", len(result), tc.wantCount)
-			}
+			require.NoError(t, err)
+			require.NotNil(t, result)
+			assert.Same(t, result, stored)
+			assert.Equal(t, "<template>content</template>", string(result.Content))
+			assert.False(t, result.dirty)
+			require.Len(t, recorder.published, 1)
+			published := <-recorder.published
+			require.Len(t, published.Diagnostics, 1)
+			assert.Equal(t, testCase.wantMessage, published.Diagnostics[0].Message)
 		})
 	}
 }
 
-func TestGetTypeQuerier_NilManager_ReturnsNil(t *testing.T) {
+func TestPrepareAnalysisInputs_ACancelledDiscoveryPublishesNothing(t *testing.T) {
+	root := t.TempDir()
+	require.NoError(t, os.MkdirAll(filepath.Join(root, "pages"), 0o750))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.com/app\n\ngo 1.27\n"), 0o600))
+	pagePath := filepath.Join(root, "pages", "index.pk")
+	require.NoError(t, os.WriteFile(pagePath, []byte("<template></template>"), 0o600))
+	recorder := newPublishRecorder()
 	ws := createTestWorkspace()
-	ws.typeInspectorManager = nil
+	ws.client = recorder.client()
+	ws.moduleManager = NewModuleContextManager(&config.PathsConfig{PagesSourceDir: new("pages")}, root, nil)
+	_, err := ws.moduleManager.GetContextForFile(t.Context(), pagePath)
+	require.NoError(t, err)
+	analysisCtx, cancel := context.WithCancelCause(t.Context())
+	cancel(errAnalysisSuperseded)
 
-	result := ws.getTypeQuerier(t.Context())
-	if result != nil {
-		t.Error("expected nil when typeInspectorManager is nil")
-	}
+	_, _, err = ws.prepareAnalysisInputs(analysisCtx, documentURIForPath(pagePath), analysisOwner{token: 1, gen: 1})
+	ws.goroutineWG.Wait()
+
+	require.ErrorIs(t, err, errAnalysisSuperseded, "the error is the cancellation's cause")
+	assert.Empty(t, recorder.published, "a cancelled discovery is not shown to the user as a failure")
 }
 
-func TestExtractAnnotationResultForURI(t *testing.T) {
+func TestRunScopedAnalysis_ASupersededBuildReturnsItsCause(t *testing.T) {
+	ws := createTestWorkspace()
+	analysisCtx, cancel := context.WithCancelCause(t.Context())
+	defer cancel(nil)
+	ws.coordinator = &cancellingProjectBuilder{cancel: cancel, cause: errAnalysisSuperseded}
+	ws.requestedGeneration[editTestURI] = 1
+	moduleCtx := &ModuleContext{
+		ModuleRoot: "/project",
+		ModuleName: "example.com/app",
+		Resolver:   &resolver_domain.MockResolver{GetBaseDirFunc: func() string { return "/project" }},
+	}
+	entryPoints := []annotator_dto.EntryPoint{{Path: "example.com/app/pages/typing.pk", IsPage: true}}
+
+	result, err := ws.runScopedAnalysis(t.Context(), analysisCtx, editTestURI, moduleCtx, entryPoints, 1, 1)
+	ws.goroutineWG.Wait()
+
+	assert.Nil(t, result)
+	require.ErrorIs(t, err, errAnalysisSuperseded, "the caller learns why the build stopped, not only that it did")
+}
+
+func TestLogComponentStatus_MissingComponent_DoesNotPanic(t *testing.T) {
+	ws := createTestWorkspace()
+	testURI := protocol.DocumentURI("file:///test.pk")
+
+	ws.logComponentStatus(t.Context(), testURI, "/test/file.pk", &annotator_dto.EditorAnalysis{}, nil)
+}
+
+func TestLogComponentStatus_WithComponent_DoesNotPanic(t *testing.T) {
+	ws := createTestWorkspace()
+	testURI := protocol.DocumentURI("file:///test.pk")
+	component := &annotator_dto.EditorComponent{
+		Annotation: &annotator_dto.AnnotationResult{AnnotatedAST: newTestAnnotatedAST()},
+		SourcePath: "/test/file.pk",
+		HashedName: "file_abc123",
+	}
+
+	ws.logComponentStatus(t.Context(), testURI, "/test/file.pk", &annotator_dto.EditorAnalysis{}, component)
+}
+
+func TestEditorAnalysisComponentForPath(t *testing.T) {
+	graphWith := func(paths map[string]string) *annotator_dto.VirtualModule {
+		hashes := make(map[string]string, len(paths))
+		for path, hash := range paths {
+			hashes[hash] = path
+		}
+		return &annotator_dto.VirtualModule{Graph: &annotator_dto.ComponentGraph{PathToHashedName: paths, HashedNameToPath: hashes}}
+	}
 	testCases := []struct {
 		name    string
 		project *annotator_dto.ProjectAnnotationResult
@@ -757,23 +698,16 @@ func TestExtractAnnotationResultForURI(t *testing.T) {
 			wantNil: true,
 		},
 		{
-			name: "nil Graph returns nil",
-			project: &annotator_dto.ProjectAnnotationResult{
-				VirtualModule: &annotator_dto.VirtualModule{},
-			},
+			name:    "nil Graph returns nil",
+			project: &annotator_dto.ProjectAnnotationResult{VirtualModule: &annotator_dto.VirtualModule{}},
 			absPath: "/test.pk",
 			wantNil: true,
 		},
 		{
-			name: "path not in PathToHashedName returns nil",
+			name: "path not in the graph returns nil",
 			project: &annotator_dto.ProjectAnnotationResult{
-				VirtualModule: &annotator_dto.VirtualModule{
-					Graph: &annotator_dto.ComponentGraph{
-						PathToHashedName: map[string]string{
-							"/other.pk": "other_abc",
-						},
-					},
-				},
+				VirtualModule:    graphWith(map[string]string{"/other.pk": "other_abc"}),
+				ComponentResults: map[string]*annotator_dto.AnnotationResult{"other_abc": {}},
 			},
 			absPath: "/test.pk",
 			wantNil: true,
@@ -781,32 +715,18 @@ func TestExtractAnnotationResultForURI(t *testing.T) {
 		{
 			name: "hashed name not in ComponentResults returns nil",
 			project: &annotator_dto.ProjectAnnotationResult{
-				VirtualModule: &annotator_dto.VirtualModule{
-					Graph: &annotator_dto.ComponentGraph{
-						PathToHashedName: map[string]string{
-							"/test.pk": "test_abc",
-						},
-					},
-				},
+				VirtualModule:    graphWith(map[string]string{"/test.pk": "test_abc"}),
 				ComponentResults: map[string]*annotator_dto.AnnotationResult{},
 			},
 			absPath: "/test.pk",
 			wantNil: true,
 		},
 		{
-			name: "valid path and result returns annotation result",
+			name: "valid path and result returns the component",
 			project: &annotator_dto.ProjectAnnotationResult{
-				VirtualModule: &annotator_dto.VirtualModule{
-					Graph: &annotator_dto.ComponentGraph{
-						PathToHashedName: map[string]string{
-							"/test.pk": "test_abc",
-						},
-					},
-				},
+				VirtualModule: graphWith(map[string]string{"/test.pk": "test_abc"}),
 				ComponentResults: map[string]*annotator_dto.AnnotationResult{
-					"test_abc": {
-						AnnotatedAST: newTestAnnotatedAST(),
-					},
+					"test_abc": {AnnotatedAST: newTestAnnotatedAST()},
 				},
 			},
 			absPath: "/test.pk",
@@ -815,91 +735,77 @@ func TestExtractAnnotationResultForURI(t *testing.T) {
 	}
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			ws := createTestWorkspace()
-			result := ws.extractAnnotationResultForURI(tc.project, tc.absPath)
+			component := testModuleSnapshot(tc.project).Load().Component(tc.absPath)
 
 			if tc.wantNil {
-				if result != nil {
-					t.Error("expected nil result")
-				}
+				assert.Nil(t, component)
 				return
 			}
-
-			if result == nil {
-				t.Fatal("expected non-nil result")
-			}
+			require.NotNil(t, component)
+			assert.Equal(t, "test_abc", component.HashedName)
+			assert.Same(t, tc.project.ComponentResults["test_abc"], component.Annotation)
 		})
 	}
 }
 
-func TestPublishDiagnostics_NilClient_DoesNotPanic(t *testing.T) {
-	ws := createTestWorkspace()
-	ws.client = nil
-
-	document := &document{URI: "file:///test.pk"}
-
-	ws.publishDiagnostics(t.Context(), "file:///test.pk", document)
-}
-
-func TestPublishDiagnostics_NilProjectResult_ClearsDiagnostics(t *testing.T) {
-	published := make(chan *protocol.PublishDiagnosticsParams, 1)
-	client := &mockClient{
-		PublishDiagnosticsFunc: func(_ context.Context, params *protocol.PublishDiagnosticsParams) error {
-			published <- params
-			return nil
+func TestDocumentDiagnostics(t *testing.T) {
+	const testURI = protocol.DocumentURI("file:///test.pk")
+	testCases := []struct {
+		document *document
+		name     string
+	}{
+		{
+			name:     "a document without a module snapshot clears the diagnostics",
+			document: &document{URI: testURI},
+		},
+		{
+			name: "a document with a clean analysis publishes an empty list",
+			document: &document{URI: testURI, module: testModuleSnapshot(&annotator_dto.ProjectAnnotationResult{
+				AllDiagnostics: []*ast_domain.Diagnostic{},
+			})},
 		},
 	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			ws := createTestWorkspace()
 
-	ws := createTestWorkspace()
-	ws.client = client
+			diagnostics := ws.documentDiagnostics(testURI, testCase.document)(t.Context())
 
-	testURI := protocol.DocumentURI("file:///test.pk")
-	document := &document{URI: testURI, ProjectResult: nil}
-
-	ws.publishDiagnostics(t.Context(), testURI, document)
-
-	select {
-	case params := <-published:
-		if params.URI != testURI {
-			t.Errorf("URI = %q, want %q", params.URI, testURI)
-		}
-		if len(params.Diagnostics) != 0 {
-			t.Errorf("expected empty diagnostics, got %d", len(params.Diagnostics))
-		}
-	case <-time.After(2 * time.Second):
-		t.Error("timed out waiting for diagnostics")
+			assert.NotNil(t, diagnostics, "an empty list clears the client's diagnostics")
+			assert.Empty(t, diagnostics)
+		})
 	}
 }
 
-func TestPublishDiagnostics_WithProjectResult_PublishesDiagnostics(t *testing.T) {
-	published := make(chan *protocol.PublishDiagnosticsParams, 1)
-	client := &mockClient{
-		PublishDiagnosticsFunc: func(_ context.Context, params *protocol.PublishDiagnosticsParams) error {
-			published <- params
-			return nil
+func TestSendDiagnostics(t *testing.T) {
+	refused := errors.New("publish failed")
+	testCases := []struct {
+		client  protocol.Client
+		wantErr error
+		name    string
+	}{
+		{name: "a missing client is skipped"},
+		{
+			name: "a client failure is returned",
+			client: &mockClient{PublishDiagnosticsFunc: func(context.Context, *protocol.PublishDiagnosticsParams) error {
+				return refused
+			}},
+			wantErr: refused,
 		},
 	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			ws := createTestWorkspace()
+			ws.client = testCase.client
 
-	ws := createTestWorkspace()
-	ws.client = client
+			err := ws.sendDiagnostics(t.Context(), &protocol.PublishDiagnosticsParams{URI: "file:///test.pk"})
 
-	testURI := protocol.DocumentURI("file:///test.pk")
-	document := &document{
-		URI: testURI,
-		ProjectResult: &annotator_dto.ProjectAnnotationResult{
-			AllDiagnostics: []*ast_domain.Diagnostic{},
-		},
-	}
-
-	ws.publishDiagnostics(t.Context(), testURI, document)
-
-	select {
-	case params := <-published:
-		if params.URI != testURI {
-			t.Errorf("URI = %q, want %q", params.URI, testURI)
-		}
-	case <-time.After(2 * time.Second):
-		t.Error("timed out waiting for diagnostics")
+			if testCase.wantErr == nil {
+				assert.NoError(t, err)
+				return
+			}
+			assert.ErrorIs(t, err, testCase.wantErr)
+		})
 	}
 }
 
@@ -913,7 +819,7 @@ func (e *testDirEntry) IsDir() bool                { return e.isDir }
 func (e *testDirEntry) Type() fs.FileMode          { return 0 }
 func (e *testDirEntry) Info() (fs.FileInfo, error) { return nil, nil }
 
-func TestCreateDocumentFromResult(t *testing.T) {
+func TestCreateDocumentFromAnalysis(t *testing.T) {
 	ws := createTestWorkspace()
 	testURI := protocol.DocumentURI("file:///test.pk")
 	ws.docCache.Set(testURI, []byte("<template>test</template>"))
@@ -922,16 +828,16 @@ func TestCreateDocumentFromResult(t *testing.T) {
 		Resolver: &resolver_domain.MockResolver{},
 	}
 
-	projectResult := &annotator_dto.ProjectAnnotationResult{
+	module := testModuleSnapshot(&annotator_dto.ProjectAnnotationResult{
 		VirtualModule: &annotator_dto.VirtualModule{
 			Graph: &annotator_dto.ComponentGraph{
 				PathToHashedName: map[string]string{},
 			},
 		},
 		ComponentResults: map[string]*annotator_dto.AnnotationResult{},
-	}
+	})
 
-	document := ws.createDocumentFromResult(t.Context(), testURI, projectResult, moduleCtx)
+	document := ws.createDocumentFromAnalysis(t.Context(), testURI, module.Load(), module, moduleCtx)
 
 	if document == nil {
 		t.Fatal("expected non-nil document")
@@ -945,8 +851,8 @@ func TestCreateDocumentFromResult(t *testing.T) {
 	if document.dirty {
 		t.Error("expected document to be clean")
 	}
-	if document.ProjectResult != projectResult {
-		t.Error("expected ProjectResult to be set")
+	if document.snapshot() != module.Load() {
+		t.Error("expected the document to refer to the module snapshot")
 	}
 	if document.Resolver != moduleCtx.Resolver {
 		t.Error("expected Resolver to be set from moduleCtx")
@@ -983,60 +889,13 @@ func TestWorkspace_ConcurrentSetConnGetConn(t *testing.T) {
 	wg.Wait()
 }
 
-func TestPublishErrorDiagnostic_NilClient(t *testing.T) {
+func TestFailureDiagnostics(t *testing.T) {
+	diagnostics := failureDiagnostics("test error message")(t.Context())
 
-	ws := &workspace{
-		documents:    make(map[protocol.DocumentURI]*document),
-		docCache:     NewDocumentCache(),
-		cancelFuncs:  make(map[protocol.DocumentURI]context.CancelCauseFunc),
-		analysisDone: make(map[protocol.DocumentURI]chan struct{}),
-	}
-
-	ws.publishErrorDiagnostic(t.Context(), "file:///test.pk", "some error")
-}
-
-func TestPublishErrorDiagnostic_WithClient(t *testing.T) {
-	ws := createTestWorkspace()
-
-	var receivedParams *protocol.PublishDiagnosticsParams
-	client := &mockClient{
-		PublishDiagnosticsFunc: func(_ context.Context, params *protocol.PublishDiagnosticsParams) error {
-			receivedParams = params
-			return nil
-		},
-	}
-	ws.setClient(client)
-
-	ws.publishErrorDiagnostic(t.Context(), "file:///test.pk", "test error message")
-
-	if receivedParams == nil {
-		t.Fatal("expected PublishDiagnostics to be called")
-	}
-	if receivedParams.URI != "file:///test.pk" {
-		t.Errorf("expected URI file:///test.pk, got %s", receivedParams.URI)
-	}
-	if len(receivedParams.Diagnostics) != 1 {
-		t.Fatalf("expected 1 diagnostic, got %d", len(receivedParams.Diagnostics))
-	}
-	if receivedParams.Diagnostics[0].Message != "test error message" {
-		t.Errorf("expected message 'test error message', got %q", receivedParams.Diagnostics[0].Message)
-	}
-	if receivedParams.Diagnostics[0].Severity != protocol.DiagnosticSeverityError {
-		t.Errorf("expected error severity, got %v", receivedParams.Diagnostics[0].Severity)
-	}
-}
-
-func TestPublishErrorDiagnostic_ClientReturnsError(t *testing.T) {
-	ws := createTestWorkspace()
-
-	client := &mockClient{
-		PublishDiagnosticsFunc: func(_ context.Context, _ *protocol.PublishDiagnosticsParams) error {
-			return errors.New("publish failed")
-		},
-	}
-	ws.setClient(client)
-
-	ws.publishErrorDiagnostic(t.Context(), "file:///test.pk", "error message")
+	require.Len(t, diagnostics, 1)
+	assert.Equal(t, "test error message", diagnostics[0].Message)
+	assert.Equal(t, protocol.DiagnosticSeverityError, diagnostics[0].Severity)
+	assert.Equal(t, "pikopls", diagnostics[0].Source)
 }
 
 func TestWorkspace_Close_DrainsAllGoroutines(t *testing.T) {
@@ -1085,62 +944,25 @@ func TestWorkspace_Close_NilSafe(t *testing.T) {
 	}
 }
 
-func TestWorkspace_PublishErrorDiagnosticAsync_Tracked(t *testing.T) {
-	t.Parallel()
-
-	receivedURIs := make(chan protocol.DocumentURI, 1)
-	client := &mockClient{
-		PublishDiagnosticsFunc: func(_ context.Context, params *protocol.PublishDiagnosticsParams) error {
-			receivedURIs <- params.URI
-			return nil
-		},
-	}
-	ws := createTestWorkspace()
-	ws.setClient(client)
-
-	uri := protocol.DocumentURI("file:///drain.pk")
-	ws.publishErrorDiagnosticAsync(t.Context(), uri, "boom", "lsp.workspace.test")
-
-	if err := ws.Close(t.Context()); err != nil {
-		t.Fatalf("Close returned an error: %v", err)
-	}
-
-	select {
-	case got := <-receivedURIs:
-		if got != uri {
-			t.Fatalf("expected %s, got %s", uri, got)
-		}
-	default:
-		t.Fatal("publishErrorDiagnosticAsync did not run before Close drained")
-	}
-}
-
 func TestPublishComponentDiagnosticsAcrossRepair(t *testing.T) {
 	workspace := createTestWorkspace()
-	var published *protocol.PublishDiagnosticsParams
-	workspace.client = &mockClient{PublishDiagnosticsFunc: func(_ context.Context, parameters *protocol.PublishDiagnosticsParams) error {
-		published = parameters
-		return nil
-	}}
 	const componentURI = protocol.DocumentURI("file:///components/status-field.pkc")
 	for _, withProject := range []bool{false, true} {
 		for _, member := range []string{"missing", "count"} {
 			component := &document{URI: componentURI, Content: []byte(`<template name="status-field"><output>{{ state.` + member + ` }}</output></template>
 <script lang="ts">const state={count:1};</script>`)}
 			if withProject {
-				component.ProjectResult = &annotator_dto.ProjectAnnotationResult{}
+				component.module = testModuleSnapshot(&annotator_dto.ProjectAnnotationResult{})
 			}
 
-			workspace.publishDiagnostics(t.Context(), componentURI, component)
+			diagnostics := workspace.documentDiagnostics(componentURI, component)(t.Context())
 
-			require.NotNil(t, published, "missing publication")
-			assert.Equal(t, componentURI, published.URI)
 			if member == "missing" {
-				require.Len(t, published.Diagnostics, 1, "project result %t", withProject)
-				assert.Equal(t, "Unknown state property 'missing'", published.Diagnostics[0].Message)
+				require.Len(t, diagnostics, 1, "project result %t", withProject)
+				assert.Equal(t, "Unknown state property 'missing'", diagnostics[0].Message)
 			} else {
-				assert.Empty(t, published.Diagnostics, "project result %t", withProject)
-				assert.NotNil(t, published.Diagnostics, "an empty list clears the client's diagnostics")
+				assert.Empty(t, diagnostics, "project result %t", withProject)
+				assert.NotNil(t, diagnostics, "an empty list clears the client's diagnostics")
 			}
 		}
 	}
@@ -1148,18 +970,12 @@ func TestPublishComponentDiagnosticsAcrossRepair(t *testing.T) {
 
 func TestPublishDiagnosticsDropsStaleGoplsDiagnosticsWithoutAProject(t *testing.T) {
 	workspace := createTestWorkspace()
-	var published *protocol.PublishDiagnosticsParams
-	workspace.client = &mockClient{PublishDiagnosticsFunc: func(_ context.Context, parameters *protocol.PublishDiagnosticsParams) error {
-		published = parameters
-		return nil
-	}}
 	const pageURI = protocol.DocumentURI("file:///pages/index.pk")
 	workspace.goplsDiagnostics = map[protocol.DocumentURI][]protocol.Diagnostic{pageURI: {{Message: "stale gopls error"}}}
 
-	workspace.publishDiagnostics(t.Context(), pageURI, &document{URI: pageURI, Content: []byte("<template><p>x</p></template>")})
+	diagnostics := workspace.documentDiagnostics(pageURI, &document{URI: pageURI, Content: []byte("<template><p>x</p></template>")})(t.Context())
 
-	require.NotNil(t, published)
-	assert.Empty(t, published.Diagnostics, "gopls diagnostics from an earlier analysis must not be republished")
+	assert.Empty(t, diagnostics, "gopls diagnostics from an earlier analysis must not be republished")
 }
 
 func TestMergeDiagnosticsDropsRepeats(t *testing.T) {
@@ -1170,4 +986,71 @@ func TestMergeDiagnosticsDropsRepeats(t *testing.T) {
 
 	assert.Equal(t, []protocol.Diagnostic{first, other}, merged)
 	assert.NotNil(t, mergeDiagnostics(), "no diagnostics is an empty, not nil, list")
+}
+
+func TestGetTypeQuerier_ResultWithoutTypeFacts_ReturnsNil(t *testing.T) {
+	ws := createTestWorkspace()
+
+	if result := ws.getTypeQuerier(t.Context(), &annotator_dto.EditorAnalysis{}); result != nil {
+		t.Error("expected nil without a type facts port")
+	}
+}
+
+func TestGetDocumentForCompletion(t *testing.T) {
+	const uri = protocol.DocumentURI("file:///project/pages/index.pk")
+	stopped := errors.New("client cancelled the completion")
+	testCases := []struct {
+		prepare func(t *testing.T, ws *workspace) context.Context
+		wantErr error
+		name    string
+	}{
+		{
+			name: "the committed document of the asked generation is returned",
+			prepare: func(t *testing.T, ws *workspace) context.Context {
+				generation := ws.UpdateDocument(uri, []byte("v1"), 1)
+				require.True(t, ws.commitAnalysedDocument(uri, &document{URI: uri}, analysisOwner{token: 1, gen: generation}, noDiagnostics))
+				return t.Context()
+			},
+		},
+		{
+			name: "an edit that arrives while it waits supersedes the request",
+			prepare: func(t *testing.T, ws *workspace) context.Context {
+				ws.UpdateDocument(uri, []byte("v1"), 1)
+				done := make(chan struct{})
+				ws.analysisDone[uri] = done
+				return WithOrderingRelease(t.Context(), sync.OnceFunc(func() {
+					ws.UpdateDocument(uri, []byte("v2"), 2)
+					close(done)
+				}))
+			},
+			wantErr: errAnalysisSuperseded,
+		},
+		{
+			name: "a request cancelled while it waits returns its cause",
+			prepare: func(t *testing.T, ws *workspace) context.Context {
+				ws.UpdateDocument(uri, []byte("v1"), 1)
+				ws.analysisDone[uri] = make(chan struct{})
+				ctx, cancel := context.WithCancelCause(t.Context())
+				cancel(stopped)
+				return ctx
+			},
+			wantErr: stopped,
+		},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			ws := createTestWorkspace()
+			ctx := testCase.prepare(t, ws)
+
+			result, err := ws.GetDocumentForCompletion(ctx, uri)
+
+			if testCase.wantErr != nil {
+				require.ErrorIs(t, err, testCase.wantErr)
+				assert.Nil(t, result)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, uri, result.URI)
+		})
+	}
 }

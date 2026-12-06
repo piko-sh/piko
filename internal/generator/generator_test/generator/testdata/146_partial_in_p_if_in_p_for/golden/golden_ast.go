@@ -95,6 +95,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 										},
 										BaseCodeGenVarName: new("__pikoLoopIdx"),
 										OriginalSourcePath: new("pages/main.pk"),
+										Stringability:      1,
 									},
 								},
 								ItemVariable: &ast_domain.Identifier{
@@ -113,8 +114,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 										Symbol: &ast_domain.ResolvedSymbol{
 											Name: "item",
 											ReferenceLocation: ast_domain.Location{
-												Line:   22,
-												Column: 3,
+												Line:   23,
+												Column: 16,
 											},
 											DeclarationLocation: ast_domain.Location{
 												Line:   0,
@@ -122,7 +123,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 											},
 										},
 										BaseCodeGenVarName: new("item"),
-										OriginalSourcePath: new("partials/badge.pk"),
+										OriginalSourcePath: new("pages/main.pk"),
 									},
 								},
 								Collection: &ast_domain.MemberExpression{
@@ -174,8 +175,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 													Column: 16,
 												},
 												DeclarationLocation: ast_domain.Location{
-													Line:   43,
-													Column: 23,
+													Line:   44,
+													Column: 5,
 												},
 											},
 											BaseCodeGenVarName:  new("pageData"),
@@ -203,8 +204,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 												Column: 16,
 											},
 											DeclarationLocation: ast_domain.Location{
-												Line:   43,
-												Column: 23,
+												Line:   44,
+												Column: 5,
 											},
 										},
 										BaseCodeGenVarName:  new("pageData"),
@@ -230,8 +231,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 											Column: 16,
 										},
 										DeclarationLocation: ast_domain.Location{
-											Line:   43,
-											Column: 23,
+											Line:   44,
+											Column: 5,
 										},
 									},
 									BaseCodeGenVarName:  new("pageData"),
@@ -252,8 +253,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 											Column: 16,
 										},
 										DeclarationLocation: ast_domain.Location{
-											Line:   43,
-											Column: 23,
+											Line:   44,
+											Column: 5,
 										},
 									},
 									BaseCodeGenVarName:  new("pageData"),
@@ -275,8 +276,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 										Column: 16,
 									},
 									DeclarationLocation: ast_domain.Location{
-										Line:   43,
-										Column: 23,
+										Line:   44,
+										Column: 5,
 									},
 								},
 								BaseCodeGenVarName:  new("pageData"),
@@ -334,8 +335,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 											Symbol: &ast_domain.ResolvedSymbol{
 												Name: "item",
 												ReferenceLocation: ast_domain.Location{
-													Line:   22,
-													Column: 3,
+													Line:   23,
+													Column: 16,
 												},
 												DeclarationLocation: ast_domain.Location{
 													Line:   0,
@@ -343,7 +344,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 												},
 											},
 											BaseCodeGenVarName: new("item"),
-											OriginalSourcePath: new("partials/badge.pk"),
+											OriginalSourcePath: new("pages/main.pk"),
 										},
 									},
 								},
@@ -433,8 +434,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 														Column: 21,
 													},
 													DeclarationLocation: ast_domain.Location{
-														Line:   40,
-														Column: 2,
+														Line:   39,
+														Column: 5,
 													},
 												},
 												BaseCodeGenVarName:  new("item"),
@@ -462,8 +463,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 													Column: 21,
 												},
 												DeclarationLocation: ast_domain.Location{
-													Line:   40,
-													Column: 2,
+													Line:   39,
+													Column: 5,
 												},
 											},
 											BaseCodeGenVarName:  new("item"),
@@ -485,8 +486,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 												Column: 21,
 											},
 											DeclarationLocation: ast_domain.Location{
-												Line:   40,
-												Column: 2,
+												Line:   39,
+												Column: 5,
 											},
 										},
 										BaseCodeGenVarName:  new("item"),
@@ -530,31 +531,31 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 												Stringability:      1,
 											},
 											Expression: &ast_domain.Identifier{
-												Name: "item",
+												Name: "__pikoLoopIdx",
 												RelativeLocation: ast_domain.Location{
-													Line:   1,
-													Column: 1,
+													Line:   0,
+													Column: 0,
 												},
 												GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 													ResolvedType: &ast_domain.ResolvedTypeInfo{
-														TypeExpression:       typeExprFromString("pages_main_594861c5.Item"),
-														PackageAlias:         "pages_main_594861c5",
-														CanonicalPackagePath: "testcase_146_partial_in_p_if_in_p_for/dist/pages/pages_main_594861c5",
-														UnderlyingTypeString: "struct{Name string; Featured bool}",
+														TypeExpression:       typeExprFromString("int"),
+														PackageAlias:         "",
+														CanonicalPackagePath: "",
 													},
 													Symbol: &ast_domain.ResolvedSymbol{
-														Name: "item",
+														Name: "__pikoLoopIdx",
 														ReferenceLocation: ast_domain.Location{
-															Line:   22,
-															Column: 3,
+															Line:   24,
+															Column: 7,
 														},
 														DeclarationLocation: ast_domain.Location{
 															Line:   0,
 															Column: 0,
 														},
 													},
-													BaseCodeGenVarName: new("item"),
-													OriginalSourcePath: new("partials/badge.pk"),
+													BaseCodeGenVarName: new("__pikoLoopIdx"),
+													OriginalSourcePath: new("pages/main.pk"),
+													Stringability:      1,
 												},
 											},
 										},
@@ -660,8 +661,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																	Column: 61,
 																},
 																DeclarationLocation: ast_domain.Location{
-																	Line:   40,
-																	Column: 2,
+																	Line:   39,
+																	Column: 5,
 																},
 															},
 															PropDataSource: &ast_domain.PropDataSource{
@@ -677,8 +678,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																		Column: 61,
 																	},
 																	DeclarationLocation: ast_domain.Location{
-																		Line:   40,
-																		Column: 2,
+																		Line:   39,
+																		Column: 5,
 																	},
 																},
 																BaseCodeGenVarName: new("item"),
@@ -708,8 +709,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																Column: 61,
 															},
 															DeclarationLocation: ast_domain.Location{
-																Line:   40,
-																Column: 2,
+																Line:   39,
+																Column: 5,
 															},
 														},
 														PropDataSource: &ast_domain.PropDataSource{
@@ -725,8 +726,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																	Column: 61,
 																},
 																DeclarationLocation: ast_domain.Location{
-																	Line:   40,
-																	Column: 2,
+																	Line:   39,
+																	Column: 5,
 																},
 															},
 															BaseCodeGenVarName: new("item"),
@@ -755,8 +756,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 															Column: 61,
 														},
 														DeclarationLocation: ast_domain.Location{
-															Line:   40,
-															Column: 2,
+															Line:   39,
+															Column: 5,
 														},
 													},
 													PropDataSource: &ast_domain.PropDataSource{
@@ -772,8 +773,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																Column: 61,
 															},
 															DeclarationLocation: ast_domain.Location{
-																Line:   40,
-																Column: 2,
+																Line:   39,
+																Column: 5,
 															},
 														},
 														BaseCodeGenVarName: new("item"),
@@ -850,8 +851,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 														Column: 27,
 													},
 													DeclarationLocation: ast_domain.Location{
-														Line:   41,
-														Column: 2,
+														Line:   40,
+														Column: 5,
 													},
 												},
 												BaseCodeGenVarName:  new("item"),
@@ -879,8 +880,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 													Column: 27,
 												},
 												DeclarationLocation: ast_domain.Location{
-													Line:   41,
-													Column: 2,
+													Line:   40,
+													Column: 5,
 												},
 											},
 											BaseCodeGenVarName:  new("item"),
@@ -902,8 +903,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 												Column: 27,
 											},
 											DeclarationLocation: ast_domain.Location{
-												Line:   41,
-												Column: 2,
+												Line:   40,
+												Column: 5,
 											},
 										},
 										BaseCodeGenVarName:  new("item"),
@@ -971,8 +972,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 														Column: 31,
 													},
 													DeclarationLocation: ast_domain.Location{
-														Line:   30,
-														Column: 2,
+														Line:   31,
+														Column: 5,
 													},
 												},
 												BaseCodeGenVarName:  new("partials_badge_63370d86Data_badge_label_item_name_23d808a2"),
@@ -1000,8 +1001,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 													Column: 31,
 												},
 												DeclarationLocation: ast_domain.Location{
-													Line:   30,
-													Column: 2,
+													Line:   31,
+													Column: 5,
 												},
 											},
 											BaseCodeGenVarName:  new("partials_badge_63370d86Data_badge_label_item_name_23d808a2"),
@@ -1023,8 +1024,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 												Column: 31,
 											},
 											DeclarationLocation: ast_domain.Location{
-												Line:   30,
-												Column: 2,
+												Line:   31,
+												Column: 5,
 											},
 										},
 										BaseCodeGenVarName:  new("partials_badge_63370d86Data_badge_label_item_name_23d808a2"),
@@ -1068,20 +1069,19 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 												Stringability:      1,
 											},
 											Expression: &ast_domain.Identifier{
-												Name: "item",
+												Name: "__pikoLoopIdx",
 												RelativeLocation: ast_domain.Location{
-													Line:   1,
-													Column: 1,
+													Line:   0,
+													Column: 0,
 												},
 												GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 													ResolvedType: &ast_domain.ResolvedTypeInfo{
-														TypeExpression:       typeExprFromString("pages_main_594861c5.Item"),
-														PackageAlias:         "pages_main_594861c5",
-														CanonicalPackagePath: "testcase_146_partial_in_p_if_in_p_for/dist/pages/pages_main_594861c5",
-														UnderlyingTypeString: "struct{Name string; Featured bool}",
+														TypeExpression:       typeExprFromString("int"),
+														PackageAlias:         "",
+														CanonicalPackagePath: "",
 													},
 													Symbol: &ast_domain.ResolvedSymbol{
-														Name: "item",
+														Name: "__pikoLoopIdx",
 														ReferenceLocation: ast_domain.Location{
 															Line:   22,
 															Column: 3,
@@ -1091,8 +1091,9 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 															Column: 0,
 														},
 													},
-													BaseCodeGenVarName: new("item"),
+													BaseCodeGenVarName: new("__pikoLoopIdx"),
 													OriginalSourcePath: new("partials/badge.pk"),
+													Stringability:      1,
 												},
 											},
 										},
@@ -1194,8 +1195,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 															Column: 61,
 														},
 														DeclarationLocation: ast_domain.Location{
-															Line:   40,
-															Column: 2,
+															Line:   39,
+															Column: 5,
 														},
 													},
 													BaseCodeGenVarName:  new("item"),
@@ -1223,8 +1224,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 														Column: 61,
 													},
 													DeclarationLocation: ast_domain.Location{
-														Line:   40,
-														Column: 2,
+														Line:   39,
+														Column: 5,
 													},
 												},
 												BaseCodeGenVarName:  new("item"),
@@ -1254,8 +1255,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 													Column: 61,
 												},
 												DeclarationLocation: ast_domain.Location{
-													Line:   40,
-													Column: 2,
+													Line:   39,
+													Column: 5,
 												},
 											},
 											BaseCodeGenVarName:  new("item"),

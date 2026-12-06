@@ -196,7 +196,7 @@ func TestRace_ConcurrentCheckpoint(t *testing.T) {
 				return
 			default:
 				cache.checkpointMu.Lock()
-				cache.performCheckpointLocked()
+				cache.performCheckpointLocked(t.Context())
 				cache.checkpointMu.Unlock()
 				time.Sleep(5 * time.Millisecond)
 			}
@@ -467,7 +467,7 @@ func TestStress_ContinuousWritesDuringCheckpoint(t *testing.T) {
 			default:
 				time.Sleep(50 * time.Millisecond)
 				cache.checkpointMu.Lock()
-				cache.performCheckpointLocked()
+				cache.performCheckpointLocked(t.Context())
 				cache.checkpointMu.Unlock()
 				checkpointCount.Add(1)
 			}
@@ -520,7 +520,7 @@ func TestDeadlock_SetDuringCheckpoint(t *testing.T) {
 	}()
 
 	cache.checkpointMu.Lock()
-	cache.performCheckpointLocked()
+	cache.performCheckpointLocked(t.Context())
 	cache.checkpointMu.Unlock()
 
 	select {
@@ -581,7 +581,7 @@ func TestDeadlock_CheckpointDuringBulkSet(t *testing.T) {
 				return
 			default:
 				cache.checkpointMu.Lock()
-				cache.performCheckpointLocked()
+				cache.performCheckpointLocked(t.Context())
 				cache.checkpointMu.Unlock()
 			}
 		}

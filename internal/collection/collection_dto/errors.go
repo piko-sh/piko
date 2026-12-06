@@ -26,4 +26,7 @@ var (
 	// ErrProviderNotFound is returned when a requested collection provider is not
 	// registered.
 	ErrProviderNotFound = errors.New("collection provider not found")
+
+	// ErrNilDirective identifies a missing collection directive.
+	ErrNilDirective = errors.New("collection directive is nil")
 )

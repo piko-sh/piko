@@ -1,0 +1,11 @@
+{
+  "description": "Passing an error value to an int prop is a type mismatch: error is not numeric.",
+  "expectedDiagnostics": 1,
+  "diagnostics": [
+    {
+      "severity": "error",
+      "messageContains": "Type mismatch for prop 'count'. Component <card> expects type 'int', but received type 'error'"
+    }
+  ],
+  "expectedUniqueInvocations": 1
+}

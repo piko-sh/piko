@@ -74,8 +74,21 @@ func (rcv *ExpressionNodeFB) MutateSourceLength(n int32) bool {
 	return rcv._tab.MutateInt32Slot(8, n)
 }
 
+func (rcv *ExpressionNodeFB) GoAnnotations(obj *GoGeneratorAnnotationFB) *GoGeneratorAnnotationFB {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(10))
+	if o != 0 {
+		x := rcv._tab.Indirect(o + rcv._tab.Pos)
+		if obj == nil {
+			obj = new(GoGeneratorAnnotationFB)
+		}
+		obj.Init(rcv._tab.Bytes, x)
+		return obj
+	}
+	return nil
+}
+
 func ExpressionNodeFBStart(builder *flatbuffers.Builder) {
-	builder.StartObject(3)
+	builder.StartObject(4)
 }
 func ExpressionNodeFBAddPayloadType(builder *flatbuffers.Builder, payloadType ExpressionPayloadFB) {
 	builder.PrependByteSlot(0, byte(payloadType), 0)
@@ -85,6 +98,9 @@ func ExpressionNodeFBAddPayload(builder *flatbuffers.Builder, payload flatbuffer
 }
 func ExpressionNodeFBAddSourceLength(builder *flatbuffers.Builder, sourceLength int32) {
 	builder.PrependInt32Slot(2, sourceLength, 0)
+}
+func ExpressionNodeFBAddGoAnnotations(builder *flatbuffers.Builder, goAnnotations flatbuffers.UOffsetT) {
+	builder.PrependUOffsetTSlot(3, flatbuffers.UOffsetT(goAnnotations), 0)
 }
 func ExpressionNodeFBEnd(builder *flatbuffers.Builder) flatbuffers.UOffsetT {
 	return builder.EndObject()

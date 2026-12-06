@@ -11,6 +11,8 @@
           "defined_in_file_path": "59_generic_struct_with_generic_map/src/main.go",
           "type_string": "main.Cache[K, V]",
           "underlying_type_string": "struct{Items map[K]V}",
+          "canonical_type_string": "testcase_59_generic_struct_with_generic_map.Cache[K, V]",
+          "canonical_underlying_type_string": "struct{Items map[K]V}",
           "fields": [
             {
               "definition_file_path": "59_generic_struct_with_generic_map/src/main.go",
@@ -20,11 +22,13 @@
               "declaring_type_name": "Cache",
               "name": "Items",
               "type_string": "map[K]V",
+              "canonical_type_string": "map[K]V",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "key",
                   "type_string": "K",
+                  "canonical_type_string": "K",
                   "role": "key",
                   "underlying_type_string": "K",
                   "pkg_path": "",
@@ -36,6 +40,7 @@
                 {
                   "type": "value",
                   "type_string": "V",
+                  "canonical_type_string": "V",
                   "role": "value",
                   "underlying_type_string": "V",
                   "pkg_path": "",

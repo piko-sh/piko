@@ -10,66 +10,64 @@ nav:
 
 # Premailer
 
-The premailer is the stage of the email pipeline that turns a PML-transformed template into email-client-safe HTML. It resolves CSS variables, expands shorthand properties, inlines CSS into `style` attributes, and validates against the email-client compatibility matrix. Rules that the premailer cannot inline (pseudo-classes, `@media` queries) stay in a `<style>` block in the body. Source: [`internal/premailer/`](https://github.com/piko-sh/piko/tree/master/internal/premailer).
+The premailer is the stage of the email pipeline that turns a PML-transformed template into HTML that email clients can display. It resolves CSS variables, expands shorthand properties, inlines CSS into `style` attributes and validates the result against what email clients support. Rules that the premailer cannot inline, such as pseudo-classes and `@media` queries, stay in a `<style>` block in the body. Piko runs the premailer for you whenever it renders an email template.
 
-For the design rationale (why Piko ships its own premailer instead of using an external library) see [about email rendering](../explanation/about-email-rendering.md).
+For the design rationale, including why Piko ships its own premailer instead of using an external library, see [about email rendering](../explanation/about-email-rendering.md).
 
 ## Pipeline stages
 
-The premailer runs ten stages in order. Each stage reads the template AST produced by PML and the extracted CSS.
+The premailer runs ten stages in order, and each stage works on the template produced by PML together with the CSS from its `<style>` blocks.
 
 ### 1. Collection and validation
 
-[`internal/premailer/premailer.go`](https://github.com/piko-sh/piko/blob/master/internal/premailer/premailer.go) `collectAndValidate()` scans the template for `<style>` tags, concatenates their content, and flags email-incompatible HTML elements (`<script>`, `<form>`, `<iframe>`, `<svg>`) as diagnostics. The pipeline marks the original `<style>` tags for removal.
+The premailer gathers the content of every `<style>` block and marks the original blocks for removal. It also reports HTML elements that email clients do not support, such as `<script>`, `<form>`, `<iframe>` and `<svg>`, as diagnostics.
 
 ### 2. Variable resolution
 
-[`internal/premailer/resolver.go`](https://github.com/piko-sh/piko/blob/master/internal/premailer/resolver.go) substitutes every `var()` reference with a concrete value from the theme passed to `WithTheme(...)`. Email clients cannot evaluate CSS custom properties, so the resolver must inline every `var()`. Undefined variables surface as diagnostics.
+Email clients cannot evaluate CSS custom properties, so the premailer replaces each `var()` reference with a concrete value from its theme. A variable that the theme does not define is reported as a diagnostic.
 
 ### 3. CSS parsing and cascade
 
-[`internal/premailer/rules.go`](https://github.com/piko-sh/piko/blob/master/internal/premailer/rules.go) parses the CSS into an AST, calculates specificity for each selector, and matches selectors against template nodes. The parser splits matches into two sets:
+The premailer parses the CSS, calculates the specificity of each selector and matches selectors against the template's elements. The matches fall into two sets:
 
-- **Inlineable rules** target plain elements, and the pipeline copies their declarations to `style` attributes.
-- **Leftover rules** target pseudo-classes (`:hover`, `:focus`), pseudo-elements (`::before`, `::after`), `@media` queries, keyframes, and animations. The pipeline preserves these for a later stage because they cannot live inside inline attributes.
+- **Inlineable rules** target plain elements, so their declarations can be copied to `style` attributes.
+- **Leftover rules** use pseudo-classes (`:hover`, `:focus`), pseudo-elements (`::before`, `::after`), `@media` queries, keyframes or animations. They cannot live inside inline attributes, so a later stage places them separately.
 
 ### 4. Shorthand expansion
 
-[`internal/premailer/shorthand.go`](https://github.com/piko-sh/piko/blob/master/internal/premailer/shorthand.go) and its siblings expand shorthand properties to longhands:
+Outlook and Yahoo Mail ignore most shorthand properties, so the premailer expands them to longhand properties, which these clients handle reliably. The following examples show the expansion:
 
 - `margin: 10px 20px` becomes `margin-top: 10px; margin-right: 20px; margin-bottom: 10px; margin-left: 20px`.
-- `border: 1px solid red` becomes `border-width`, `border-style`, and `border-color`.
-- `background: #fff url(x) no-repeat` becomes its expanded components.
-
-Outlook and Yahoo Mail ignore most shorthand. The longhand form works reliably.
+- `border: 1px solid red` becomes `border-width`, `border-style` and `border-color`.
+- `background: #fff url(x) no-repeat` becomes its separate background properties.
 
 ### 5. Colour normalisation
 
-[`internal/premailer/colours.go`](https://github.com/piko-sh/piko/blob/master/internal/premailer/colours.go) converts colour values to hex. `rgb()`, `rgba()`, `hsl()`, and named colours become `#RRGGBB` (or `#RRGGBBAA` when alpha is non-opaque). Hex is the most broadly supported colour format.
+Hex is the most widely supported colour format, so the premailer converts `rgb()`, `rgba()`, `hsl()` and named colours to `#RRGGBB`, or to `#RRGGBBAA` when the colour is not fully opaque.
 
 ### 6. Style inlining
 
-[`internal/premailer/style_application.go`](https://github.com/piko-sh/piko/blob/master/internal/premailer/style_application.go) walks the inlineable rules in specificity order and writes each declaration into the matched node's `style` attribute. The writer merges existing inline styles, and `!important` flags preserve priority.
+The premailer writes each inlineable declaration into the `style` attribute of every element it matches, in specificity order. Existing inline styles are merged, and `!important` flags keep their priority.
 
 ### 7. Link-parameter injection
 
-When the builder passes `WithLinkQueryParams(...)`, every `<a>` tag has the configured query parameters appended (typical use: UTM tags). URL parsing catches existing parameters so the injector skips duplicates.
+When link query parameters are configured, the premailer appends them to every `<a>` tag, which is typically used for UTM tags. It parses each URL first, so a parameter that is already present is not added twice.
 
 ### 8. Leftover-rule placement
 
-Rules that resist inlining (pseudo-classes, media queries) emit as a `<style>` block at the bottom of the `<body>`. Gmail strips `<style>` in `<head>` but respects `<style>` in `<body>`. If the builder passes `WithMakeLeftoverImportant(true)`, the premailer marks every declaration in the leftover block `!important` so it overrides Gmail's own injected rules when a recipient forwards the email.
+Rules that cannot be inlined are placed in a `<style>` block at the end of the `<body>`, because Gmail strips `<style>` from the `<head>` but keeps it in the `<body>`. By default, the premailer marks every declaration in this block `!important`, so that it takes priority over conflicting styles.
 
 ### 9. Pseudo-element resolution
 
-Email clients do not render pseudo-element rules (`::before`, `::after`), and the premailer does not inline them. The output object preserves the resolved property maps (`ResolvedProperties.PseudoElements`) so downstream code can use them if needed.
+Email clients do not render `::before` and `::after` rules, so the premailer does not inline them. When pseudo-element resolution is on, as it is for PDF layout, the premailer keeps their resolved properties for that later stage to use.
 
 ### 10. Cleanup
 
-[`internal/premailer/dom_cleanup.go`](https://github.com/piko-sh/piko/blob/master/internal/premailer/dom_cleanup.go) removes the original `<style>` tags (already processed), strips empty text nodes and comments, normalises anchor targets, and validates the resulting HTML.
+The premailer removes the original `<style>` tags, strips empty text nodes and comments, normalises link targets and validates the resulting HTML.
 
 ## Diagnostics
 
-Validation emits diagnostics (info, warning, error) for patterns that email clients reject or handle unreliably. The warnings surface during development. CI can log them or fail the build on them.
+Validation reports diagnostics at info, warning or error severity for patterns that email clients reject or handle unreliably. The diagnostics appear during development, and a CI job can log them or fail the build on them. The following table lists the categories that the premailer checks.
 
 | Category | Examples |
 |---|---|
@@ -80,41 +78,36 @@ Validation emits diagnostics (info, warning, error) for patterns that email clie
 | Bad HTML | `<script>`, `<form>`, `<iframe>`, `<svg>` |
 | Unknown variables | `var(--missing)` |
 
-Diagnostics carry severity, source location (line and column), and a short message. The pipeline returns them alongside the rendered HTML.
+Each diagnostic carries a severity, a source location (line and column) and a short message, and Piko returns the diagnostics alongside the rendered HTML.
 
-## Configuration
+## Settings
 
-The premailer accepts options via the `wdk/email` service's builder, or directly through `premailer.New(tree, opts...)` for custom invocations.
+Start with `email.DefaultPremailerOptions()`, change the fields you need, then pass the result to `TemplatedEmailBuilder.PremailerOptions`. An empty `Theme` resolves CSS variables against the site theme from `WithWebsiteConfig`. For example, the site theme key `accent` supplies `--g-accent`.
 
-| Option | Purpose |
-|---|---|
-| `WithTheme(map[string]string)` | CSS custom-property values used by `var()` resolution. |
-| `WithLinkQueryParams(map[string]string)` | Query parameters appended to every `<a href>`. |
-| `WithMakeLeftoverImportant(bool)` | Marks leftover-block declarations `!important`. |
-| `WithExpandShorthands(bool)` | Expands shorthand properties (`margin`, `border`, `background`) to longhands. Default `true`. |
-| `WithKeepBangImportant(bool)` | Keeps `!important` declarations in both inline styles and the leftover `<style>` block. |
-| `WithRemoveClasses(bool)` | Strips `class` attributes from elements after applying styles. |
-| `WithRemoveIDs(bool)` | Strips `id` attributes from elements after applying styles. |
-| `WithResolvePseudoElements(bool)` | Collects `::before` and `::after` rules into `RuleSet.PseudoElementRules` instead of discarding them. |
-| `WithSkipEmailValidation(bool)` | Disables email-specific HTML and CSS validation (used for non-email targets such as PDF layout). |
-| `WithSkipHTMLAttributeMapping(bool)` | Disables conversion of CSS properties to HTML attributes (`width`, `bgcolor`). |
-| `WithSkipStyleExtraction(bool)` | Leaves the original `<style>` tags in the AST instead of removing them. |
-| `WithExternalCSS(string)` | Provides additional CSS to merge with any `<style>` tags found in the AST. |
+| Setting | Default | Effect |
+|---|---|---|
+| Theme | Empty | CSS custom-property values used to resolve `var()`. |
+| Link query parameters | None | Query parameters appended to every `<a href>`. |
+| Make leftover important | `true` | Marks the declarations in the leftover `<style>` block `!important`. |
+| Expand shorthands | `true` | Expands shorthand properties such as `margin`, `border` and `background` to longhand properties. |
+| Keep `!important` | `true` | Keeps `!important` declarations in both inline styles and the leftover `<style>` block. |
+| Remove classes | `false` | Strips `class` attributes from elements after applying styles. |
+| Remove IDs | `false` | Strips `id` attributes from elements after applying styles. |
+| Resolve pseudo-elements | `false` | Collects `::before` and `::after` rules instead of discarding them. |
+| Skip email validation | `false` | Turns off the email-specific HTML and CSS validation, for targets other than email such as PDF layout. |
+| Skip HTML attribute mapping | `false` | Turns off the conversion of CSS properties to HTML attributes such as `width` and `bgcolor`. |
+| Skip style extraction | `false` | Leaves the original `<style>` tags in place instead of removing them. |
+| External CSS | None | Additional CSS merged with the template's `<style>` blocks. |
 
 ## Outputs
 
-The premailer produces:
+The premailer produces the email HTML, with inline styles on every matched element and a leftover `<style>` block in the body, together with the list of diagnostics.
 
-- **Transformed template AST**, the in-place mutated `*ast_domain.TemplateAST` with inline styles on every matched element and a leftover `<style>` block in the body. Returned from `Transform()`.
-- **Diagnostics**, the validation and resolution warnings, appended to `tree.Diagnostics`.
-- **Resolved properties map**, returned by `ResolveProperties()` (`Elements`, `PseudoElements`, `Diagnostics`), including pseudo-element styles for downstream use.
-
-The list of images flagged for CID embedding is *not* a premailer output. PML rendering produces `EmailAssetRequest` entries (see [`internal/email/email_dto/attachment_request.go`](https://github.com/piko-sh/piko/blob/master/internal/email/email_dto/attachment_request.go)). The premailer does not populate that list.
+The PML stage, not the premailer, collects the images that Piko embeds in the message as CID attachments.
 
 ## See also
 
-- [PML components reference](pml-components.md) for the tag vocabulary consumed by the premailer.
-- [Email API reference](email-api.md) for the service that invokes the premailer and sends the output.
+- [PML components reference](pml-components.md) for the tag vocabulary that the premailer processes.
+- [Email API reference](email-api.md) for the service that runs the premailer and sends the output.
 - [Email templates how-to](../how-to/email-templates.md) for end-to-end authoring.
 - [About email rendering](../explanation/about-email-rendering.md) for the design rationale.
-- Source: [`internal/premailer/`](https://github.com/piko-sh/piko/tree/master/internal/premailer).

@@ -27,7 +27,7 @@ enum DirectiveType : ushort {
   ON = 6, EVENT = 7, MODEL = 8, REF = 9, CLASS = 10, STYLE = 11,
   TEXT = 12,
   HTML = 13, KEY = 14, CONTEXT = 15, SCAFFOLD = 16, SLOT = 17,
-  MEMO = 18
+  MEMO = 18, TIMELINE = 19
 }
 
 enum UnaryOperatorFB : ubyte { NOT = 0, NEG = 1, ADDR_OF = 2, TRUTHY = 3 }
@@ -45,7 +45,7 @@ enum WriterPartTypeFB : ubyte {
 
 enum FormatHintFB : byte { AUTO = 0, INLINE = 1, BLOCK = 2 }
 
-table LocationFB { line:int32; column:int32; offset:int32; }
+table LocationFB { line:int32; column:int32; offset:int32 (deprecated); }
 table RangeFB { start:LocationFB; end:LocationFB; }
 
 table WriterPartFB {
@@ -77,7 +77,7 @@ table DiagnosticFB {
   source_length:int32;
 }
 
-table IdentifierFB { name:string; relative_location:LocationFB; }
+table IdentifierFB { name:string; relative_location:LocationFB; source_length:int32; go_annotations:GoGeneratorAnnotationFB; }
 table StringLiteralFB { value:string; relative_location:LocationFB; }
 table IntegerLiteralFB { value:int64; relative_location:LocationFB; }
 table RuneLiteralFB { value:int32; relative_location:LocationFB; }
@@ -116,6 +116,7 @@ union ExpressionPayloadFB {
 table ExpressionNodeFB {
   payload:ExpressionPayloadFB;
   source_length:int32;
+  go_annotations:GoGeneratorAnnotationFB;
 }
 
 table JSAnnotationFB { javascript_type:string; is_client_safe:bool; }
@@ -129,6 +130,7 @@ table ResolvedTypeInfoFB {
   initial_file_path:string;
   is_synthetic:bool = false;
   is_exported_package_symbol:bool = false;
+  canonical_type_string:string;
 }
 table ResolvedSymbolFB { name:string; reference_location:LocationFB; declaration_location:LocationFB; }
 table PropDataSourceFB { resolved_type:ResolvedTypeInfoFB; symbol:ResolvedSymbolFB; base_code_gen_var_name:string; }
@@ -163,6 +165,7 @@ table GoGeneratorAnnotationFB {
   is_hybrid_collection:bool = false;
   is_map_access:bool = false;
   is_fully_prerenderable:bool = false;
+  is_type_instantiation:bool = false;
 }
 
 table HTMLAttributeFB { name:string; value:string; location:LocationFB; name_location:LocationFB; attribute_range:RangeFB; }
@@ -252,6 +255,7 @@ table TemplateNodeFB {
   prerendered_html:[ubyte];
   preserve_whitespace:bool;
   directive_memo:DirectiveFB;
+  timeline_directives:[BindEntryFB];
 }
 
 table TemplateASTFB {
@@ -262,6 +266,12 @@ table TemplateASTFB {
   expires_at_unix_nano:int64;
   metadata:string;
   source_size:int64;
+}
+
+table AnnotatedTemplateFB {
+  ast:TemplateASTFB;
+  diagnostics:[DiagnosticFB];
+  invocations:[PartialInvocationInfoFB];
 }
 
 root_type TemplateASTFB;

@@ -19,6 +19,7 @@
 package crypto_domain
 
 import (
+	"cmp"
 	"context"
 	"encoding/base64"
 	"errors"
@@ -116,8 +117,7 @@ func TestRotateKey(t *testing.T) {
 
 		err = service.RotateKey(context.Background(), "wrong-key", "new-key")
 
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "not the active key")
+		require.ErrorIs(t, err, errOldKeyNotActive)
 	})
 
 	t.Run("returns error when old key is already deprecated", func(t *testing.T) {
@@ -133,8 +133,48 @@ func TestRotateKey(t *testing.T) {
 		require.NoError(t, err)
 
 		err = service.RotateKey(context.Background(), "key-2", "key-4")
-		require.Error(t, err)
-		assert.Contains(t, err.Error(), "not the active key")
+		require.ErrorIs(t, err, errOldKeyNotActive)
+	})
+
+	t.Run("returns sentinel when the active key is listed as deprecated", func(t *testing.T) {
+		t.Parallel()
+
+		provider := newMockProvider()
+		config := createTestConfig("key-1")
+		config.DeprecatedKeyIDs = []string{"key-1"}
+		service, err := createTestService(provider, config)
+		require.NoError(t, err)
+
+		err = service.RotateKey(context.Background(), "key-1", "key-2")
+		require.ErrorIs(t, err, errOldKeyDeprecated)
+
+		keyID, err := service.GetActiveKeyID(context.Background())
+		require.NoError(t, err)
+		assert.Equal(t, "key-1", keyID)
+	})
+
+	t.Run("never writes to the deprecated list owned by the config", func(t *testing.T) {
+		t.Parallel()
+
+		provider := newMockProvider()
+		config := createTestConfig("key-1")
+		backing := make([]string, 2, 8)
+		backing[0] = "key-2"
+		backing[1] = "key-0"
+		config.DeprecatedKeyIDs = backing
+		service, err := createTestService(provider, config)
+		require.NoError(t, err)
+
+		require.NoError(t, service.RotateKey(context.Background(), "key-1", "key-2"))
+
+		assert.Equal(t, []string{"key-2", "key-0"}, config.DeprecatedKeyIDs)
+		assert.Equal(t, []string{"key-2", "key-0", "", ""}, backing[:4])
+
+		cryptoService, ok := service.(*cryptoService)
+		require.True(t, ok)
+		assert.True(t, cryptoService.isDeprecatedKey("key-1"))
+		assert.True(t, cryptoService.isDeprecatedKey("key-0"))
+		assert.False(t, cryptoService.isDeprecatedKey("key-2"))
 	})
 
 	t.Run("supports multiple consecutive rotations", func(t *testing.T) {
@@ -160,6 +200,123 @@ func TestRotateKey(t *testing.T) {
 		assert.True(t, cryptoService.isDeprecatedKey("key-1"))
 		assert.True(t, cryptoService.isDeprecatedKey("key-2"))
 		assert.False(t, cryptoService.isDeprecatedKey("key-3"))
+	})
+}
+
+func TestRotateKey_VerifiesNewKeyWithProvider(t *testing.T) {
+	t.Parallel()
+
+	t.Run("rejects a key the provider does not hold and keeps the old key active", func(t *testing.T) {
+		t.Parallel()
+
+		provider := newMockProvider()
+		provider.getKeyInfoFunc = func(_ context.Context, keyID string) (*crypto_dto.KeyInfo, error) {
+			if keyID == "missing-key" {
+				return nil, crypto_dto.ErrKeyNotFound
+			}
+			return &crypto_dto.KeyInfo{KeyID: keyID, Status: crypto_dto.KeyStatusActive}, nil
+		}
+		service, err := createTestService(provider, createTestConfig("old-key"))
+		require.NoError(t, err)
+
+		err = service.RotateKey(context.Background(), "old-key", "missing-key")
+
+		require.ErrorIs(t, err, crypto_dto.ErrKeyNotFound)
+		keyID, err := service.GetActiveKeyID(context.Background())
+		require.NoError(t, err)
+		assert.Equal(t, "old-key", keyID)
+		cryptoService, ok := service.(*cryptoService)
+		require.True(t, ok)
+		assert.False(t, cryptoService.isDeprecatedKey("old-key"))
+	})
+
+	t.Run("rejects a key the provider reports as disabled", func(t *testing.T) {
+		t.Parallel()
+
+		provider := newMockProvider()
+		provider.getKeyInfoFunc = func(_ context.Context, keyID string) (*crypto_dto.KeyInfo, error) {
+			return &crypto_dto.KeyInfo{KeyID: keyID, Status: crypto_dto.KeyStatusDisabled}, nil
+		}
+		service, err := createTestService(provider, createTestConfig("old-key"))
+		require.NoError(t, err)
+
+		err = service.RotateKey(context.Background(), "old-key", "disabled-key")
+
+		require.ErrorIs(t, err, errKeyNotActive)
+		keyID, err := service.GetActiveKeyID(context.Background())
+		require.NoError(t, err)
+		assert.Equal(t, "old-key", keyID)
+	})
+
+	t.Run("without an explicit active key the provider's own key is used and can be rotated away", func(t *testing.T) {
+		t.Parallel()
+
+		var requestedKeyIDs []string
+		provider := newMockProvider()
+		provider.encryptFunc = func(_ context.Context, request *crypto_dto.EncryptRequest) (*crypto_dto.EncryptResponse, error) {
+			requestedKeyIDs = append(requestedKeyIDs, request.KeyID)
+			return &crypto_dto.EncryptResponse{
+				Ciphertext: "ciphertext",
+				KeyID:      cmp.Or(request.KeyID, "provider-key"),
+				Provider:   crypto_dto.ProviderTypeLocalAESGCM,
+			}, nil
+		}
+		service, err := createTestService(provider, createTestConfig(""))
+		require.NoError(t, err)
+		ctx := context.Background()
+
+		_, err = service.Encrypt(ctx, "secret")
+		require.NoError(t, err)
+
+		require.NoError(t, service.RotateKey(ctx, "provider-key", "new-key"))
+
+		_, err = service.Encrypt(ctx, "secret")
+		require.NoError(t, err)
+		assert.Equal(t, []string{"", "new-key"}, requestedKeyIDs)
+		cryptoService, ok := service.(*cryptoService)
+		require.True(t, ok)
+		assert.True(t, cryptoService.isDeprecatedKey("provider-key"))
+	})
+
+	t.Run("new encryptions use the new key and old ciphertexts still decrypt", func(t *testing.T) {
+		t.Parallel()
+
+		provider := newMockProvider()
+		service, err := createTestService(provider, createTestConfig("old-key"))
+		require.NoError(t, err)
+		ctx := context.Background()
+
+		oldCiphertext, err := service.Encrypt(ctx, "secret")
+		require.NoError(t, err)
+
+		require.NoError(t, service.RotateKey(ctx, "old-key", "new-key"))
+
+		newCiphertext, err := service.Encrypt(ctx, "secret")
+		require.NoError(t, err)
+		metadata, err := extractCiphertextMetadata(newCiphertext)
+		require.NoError(t, err)
+		assert.Equal(t, "new-key", metadata.KeyID)
+
+		plaintext, err := service.Decrypt(ctx, oldCiphertext)
+		require.NoError(t, err)
+		assert.Equal(t, "secret", plaintext)
+	})
+
+	t.Run("re-activating a deprecated key removes it from the deprecated list", func(t *testing.T) {
+		t.Parallel()
+
+		provider := newMockProvider()
+		service, err := createTestService(provider, createTestConfig("key-1"))
+		require.NoError(t, err)
+		ctx := context.Background()
+
+		require.NoError(t, service.RotateKey(ctx, "key-1", "key-2"))
+		require.NoError(t, service.RotateKey(ctx, "key-2", "key-1"))
+
+		cryptoService, ok := service.(*cryptoService)
+		require.True(t, ok)
+		assert.False(t, cryptoService.isDeprecatedKey("key-1"))
+		assert.True(t, cryptoService.isDeprecatedKey("key-2"))
 	})
 }
 

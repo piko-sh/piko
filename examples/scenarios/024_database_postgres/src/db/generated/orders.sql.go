@@ -8,7 +8,7 @@ import (
 	"piko.sh/piko/wdk/maths"
 )
 
-const createorder = `INSERT INTO orders (product_id, quantity, total, ordered_at)
+const createOrder = `INSERT INTO orders (product_id, quantity, total, ordered_at)
 VALUES ($1, $2, $3, $4)
 RETURNING id, product_id, quantity, total, ordered_at;`
 
@@ -28,14 +28,14 @@ type CreateOrderRow struct {
 
 func (queries *Queries) CreateOrder(ctx context.Context, params CreateOrderParams) (CreateOrderRow, error) {
 	var row CreateOrderRow
-	err := queries.writer.QueryRowContext(ctx, createorder, params.ProductID, params.Quantity, params.Total, params.OrderedAt).Scan(&row.ID, &row.ProductID, &row.Quantity, &row.Total, &row.OrderedAt)
+	err := queries.writer.QueryRowContext(ctx, createOrder, params.ProductID, params.Quantity, params.Total, params.OrderedAt).Scan(pikoScanNumber(&row.ID), pikoScanNumber(&row.ProductID), pikoScanNumber(&row.Quantity), &row.Total, &row.OrderedAt)
 	if err != nil {
 		return CreateOrderRow{}, err
 	}
 	return row, nil
 }
 
-const listrecentorders = `SELECT o.id, o.quantity, o.total, o.ordered_at,
+const listRecentOrders = `SELECT o.id, o.quantity, o.total, o.ordered_at,
        p.name as product_name, p.category as product_category
 FROM orders o
 JOIN products p ON o.product_id = p.id
@@ -52,18 +52,23 @@ type ListRecentOrdersRow struct {
 }
 
 func (queries *Queries) ListRecentOrders(ctx context.Context, limit int) ([]ListRecentOrdersRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, listrecentorders, limit)
+	rows, err := queries.reader.QueryContext(ctx, listRecentOrders, limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var results []ListRecentOrdersRow
-	for rows.Next() {
-		var row ListRecentOrdersRow
-		if err := rows.Scan(&row.ID, &row.Quantity, &row.Total, &row.OrderedAt, &row.ProductName, &row.ProductCategory); err != nil {
-			return nil, err
+	if rows.Next() {
+		if limit > 0 {
+			results = make([]ListRecentOrdersRow, 0, min(limit, 256))
 		}
-		results = append(results, row)
+		for more := true; more; more = rows.Next() {
+			var row ListRecentOrdersRow
+			if err := rows.Scan(pikoScanNumber(&row.ID), pikoScanNumber(&row.Quantity), &row.Total, &row.OrderedAt, &row.ProductName, &row.ProductCategory); err != nil {
+				return nil, err
+			}
+			results = append(results, row)
+		}
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

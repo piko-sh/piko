@@ -22,7 +22,6 @@ import (
 	"context"
 	"reflect"
 
-	"piko.sh/piko/internal/generator/generator_helpers"
 	"piko.sh/piko/wdk/runtime"
 )
 
@@ -164,8 +163,7 @@ func GetData[T any](r *RequestData) T {
 // Returns a reflect.Value of concrete type tType carrying the page data, or a zero value
 // of tType if conversion fails.
 func GetDataLink(tType reflect.Type, r *RequestData) reflect.Value {
-	value, _ := generator_helpers.GetDataReflect(r, tType)
-	return value
+	return runtime.GetDataLink(tType, r)
 }
 
 // GetSections extracts the table of contents sections from collection data.

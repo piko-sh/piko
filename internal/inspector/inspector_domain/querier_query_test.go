@@ -16,10 +16,6 @@
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
 
-// This file contains unit tests for the TypeQuerier's query logic.
-// It operates on hand-crafted, in-memory TypeData structures to test the
-// querier in complete isolation from the encoding process.
-
 package inspector_domain_test
 
 import (
@@ -37,6 +33,7 @@ import (
 )
 
 func newLocalFiles(t *testing.T, packageName string, content string) map[string]*ast.File {
+	t.Helper()
 	fset := token.NewFileSet()
 
 	filePath := packageName + "/local.go"
@@ -294,7 +291,7 @@ func TestTypeQuerier_Queries(t *testing.T) {
 				},
 			}
 			inspector := inspector_domain.NewTypeQuerier(nil, typeData, inspector_dto.Config{})
-			fieldType := inspector.FindFieldType(ast.NewIdent("User"), "Manager", importerPackagePath, importerFilePath)
+			fieldType := inspector.FindFieldType(t.Context(), ast.NewIdent("User"), "Manager", importerPackagePath, importerFilePath)
 			require.NotNil(t, fieldType)
 			_, ok := fieldType.(*ast.StarExpr)
 			assert.True(t, ok)
@@ -338,7 +335,7 @@ func TestTypeQuerier_Queries(t *testing.T) {
 				},
 			}
 			inspector := inspector_domain.NewTypeQuerier(nil, typeData, inspector_dto.Config{})
-			fieldType := inspector.FindFieldType(ast.NewIdent("Container"), "StringBox", importerPackagePath, importerFilePath)
+			fieldType := inspector.FindFieldType(t.Context(), ast.NewIdent("Container"), "StringBox", importerPackagePath, importerFilePath)
 			require.NotNil(t, fieldType)
 			_, ok := fieldType.(*ast.IndexExpr)
 			assert.True(t, ok, "Expected AST node to be an IndexExpr for generic type")
@@ -427,7 +424,7 @@ func TestTypeQuerier_Queries(t *testing.T) {
 				},
 			}
 			inspector := inspector_domain.NewTypeQuerier(nil, typeData, inspector_dto.Config{})
-			fieldType := inspector.FindFieldType(ast.NewIdent("Runner"), "Callback", importerPackagePath, importerFilePath)
+			fieldType := inspector.FindFieldType(t.Context(), ast.NewIdent("Runner"), "Callback", importerPackagePath, importerFilePath)
 			require.NotNil(t, fieldType)
 			_, ok := fieldType.(*ast.FuncType)
 			assert.True(t, ok)
@@ -461,7 +458,7 @@ func TestTypeQuerier_Queries(t *testing.T) {
 				},
 			}
 			inspector := inspector_domain.NewTypeQuerier(nil, typeData, inspector_dto.Config{})
-			sig := inspector.FindMethodSignature(ast.NewIdent("User"), "GetID", importerPackagePath, importerFilePath)
+			sig := inspector.FindMethodSignature(t.Context(), ast.NewIdent("User"), "GetID", importerPackagePath, importerFilePath)
 			require.NotNil(t, sig)
 			assert.Equal(t, []string{"int"}, sig.Results)
 		})
@@ -489,10 +486,10 @@ func TestTypeQuerier_Queries(t *testing.T) {
 			}
 			inspector := inspector_domain.NewTypeQuerier(nil, typeData, inspector_dto.Config{})
 
-			sigOnValue := inspector.FindMethodSignature(ast.NewIdent("User"), "SetName", importerPackagePath, importerFilePath)
+			sigOnValue := inspector.FindMethodSignature(t.Context(), ast.NewIdent("User"), "SetName", importerPackagePath, importerFilePath)
 			assert.Nil(t, sigOnValue, "Strict check should not find pointer method on value")
 
-			sigOnPtr := inspector.FindMethodSignature(&ast.StarExpr{X: ast.NewIdent("User")}, "SetName", importerPackagePath, importerFilePath)
+			sigOnPtr := inspector.FindMethodSignature(t.Context(), &ast.StarExpr{X: ast.NewIdent("User")}, "SetName", importerPackagePath, importerFilePath)
 			require.NotNil(t, sigOnPtr)
 			assert.Equal(t, []string{"string"}, sigOnPtr.Params)
 		})
@@ -519,7 +516,7 @@ func TestTypeQuerier_Queries(t *testing.T) {
 				},
 			}
 			inspector := inspector_domain.NewTypeQuerier(nil, typeData, inspector_dto.Config{})
-			sig := inspector.FindMethodSignature(ast.NewIdent("Outer"), "Ping", importerPackagePath, importerFilePath)
+			sig := inspector.FindMethodSignature(t.Context(), ast.NewIdent("Outer"), "Ping", importerPackagePath, importerFilePath)
 			require.NotNil(t, sig)
 		})
 
@@ -551,7 +548,7 @@ func TestTypeQuerier_Queries(t *testing.T) {
 				},
 			}
 			inspector := inspector_domain.NewTypeQuerier(nil, typeData, inspector_dto.Config{})
-			sig := inspector.FindMethodSignature(&ast.SelectorExpr{X: ast.NewIdent("io"), Sel: ast.NewIdent("Reader")}, "Read", importerPackagePath, importerFilePath)
+			sig := inspector.FindMethodSignature(t.Context(), &ast.SelectorExpr{X: ast.NewIdent("io"), Sel: ast.NewIdent("Reader")}, "Read", importerPackagePath, importerFilePath)
 			require.NotNil(t, sig)
 			assert.Equal(t, []string{"[]uint8"}, sig.Params)
 			assert.Equal(t, []string{"int", "error"}, sig.Results)
@@ -578,7 +575,7 @@ func TestTypeQuerier_Queries(t *testing.T) {
 				},
 			}
 			inspector := inspector_domain.NewTypeQuerier(nil, typeData, inspector_dto.Config{})
-			retType := inspector.FindMethodReturnType(ast.NewIdent("Client"), "Connect", importerPackagePath, importerFilePath)
+			retType := inspector.FindMethodReturnType(t.Context(), ast.NewIdent("Client"), "Connect", importerPackagePath, importerFilePath)
 			require.NotNil(t, retType)
 			assert.Equal(t, "*proj.Conn", goastutil.ASTToTypeString(retType))
 		})
@@ -665,7 +662,7 @@ func TestTypeQuerier_Queries(t *testing.T) {
 			t.Parallel()
 			files := newLocalFiles(t, "main", `type UserID = string`)
 			inspector := inspector_domain.NewTypeQuerier(files, nil, inspector_dto.Config{})
-			resolved := inspector.ResolveToUnderlyingAST(ast.NewIdent("UserID"), "main/local.go")
+			resolved := inspector.ResolveToUnderlyingAST(t.Context(), ast.NewIdent("UserID"), "main/local.go")
 			assert.Equal(t, "string", goastutil.ASTToTypeString(resolved))
 		})
 
@@ -674,7 +671,7 @@ func TestTypeQuerier_Queries(t *testing.T) {
 
 			files := newLocalFiles(t, "main", `import "models"; type User = models.User`)
 			inspector := inspector_domain.NewTypeQuerier(files, nil, inspector_dto.Config{})
-			resolved := inspector.ResolveToUnderlyingAST(ast.NewIdent("User"), "main/local.go")
+			resolved := inspector.ResolveToUnderlyingAST(t.Context(), ast.NewIdent("User"), "main/local.go")
 			assert.Equal(t, "models.User", goastutil.ASTToTypeString(resolved))
 		})
 
@@ -683,7 +680,7 @@ func TestTypeQuerier_Queries(t *testing.T) {
 
 			files := newLocalFiles(t, "main", `type A = B; type B = A`)
 			inspector := inspector_domain.NewTypeQuerier(files, nil, inspector_dto.Config{})
-			resolved := inspector.ResolveToUnderlyingAST(ast.NewIdent("A"), "main/local.go")
+			resolved := inspector.ResolveToUnderlyingAST(t.Context(), ast.NewIdent("A"), "main/local.go")
 			assert.Contains(t, []string{"A", "B"}, goastutil.ASTToTypeString(resolved))
 		})
 	})
@@ -972,7 +969,7 @@ func TestTypeQuerier_Queries(t *testing.T) {
 				},
 			}
 			inspector := inspector_domain.NewTypeQuerier(nil, typeData, inspector_dto.Config{})
-			sig := inspector.FindMethodSignature(ast.NewIdent("ServiceContainer"), "Ping", importerPackagePath, importerFilePath)
+			sig := inspector.FindMethodSignature(t.Context(), ast.NewIdent("ServiceContainer"), "Ping", importerPackagePath, importerFilePath)
 
 			require.NotNil(t, sig, "Should have found the 'Ping' method through generic type argument traversal")
 			require.Len(t, sig.Results, 1)

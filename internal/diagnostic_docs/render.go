@@ -21,13 +21,19 @@ package diagnostic_docs
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/colour"
+	"piko.sh/safeconv"
 )
 
 const (
+	// unusedSeverityLabel is the overview severity shown for a code that is no longer
+	// reported.
+	unusedSeverityLabel = "Not reported"
+
 	// MarkdownFile is the generated reference page.
 	MarkdownFile = "diagnostics.md"
 
@@ -115,6 +121,14 @@ type jsonDocument struct {
 }
 
 var (
+	// markdownTagPattern matches an HTML or Piko tag written in catalogue prose, such as
+	// <input>, </template>, <piko:partial is> or <pml-*>.
+	markdownTagPattern = regexp.MustCompile(`</?[A-Za-z][^<>\n]*>`)
+
+	// markdownStrayAnglePattern matches a '<' outside a tag span that a Markdown renderer
+	// could still read as the start of raw HTML.
+	markdownStrayAnglePattern = regexp.MustCompile(`<([A-Za-z/!?])`)
+
 	// severityLabels are the severities as written in the reference page.
 	severityLabels = map[Severity]string{
 		SeverityError:   "Error",
@@ -162,7 +176,7 @@ func (e *Entry) RenderExample() string {
 		example.Message,
 		string(runes[start:end]),
 		e.Code,
-		ast_domain.Location{Line: example.Line, Column: example.Column, Offset: 0},
+		ast_domain.Location{Line: safeconv.IntToInt32(example.Line), Column: safeconv.IntToInt32(example.Column)},
 		example.File,
 	)
 	source := strings.Repeat("\n", max(example.Line-1, 0)) + example.Source
@@ -250,8 +264,63 @@ func writeOverview(page *strings.Builder, group *Group) {
 	page.WriteString("| Code | Severity | Meaning |\n|---|---|---|\n")
 	for index := range group.Entries {
 		entry := &group.Entries[index]
-		_, _ = fmt.Fprintf(page, "| [%s](#%s) | %s | %s |\n", entry.Code, strings.ToLower(entry.Code), entry.SeverityLabel(), entry.Title)
+		_, _ = fmt.Fprintf(page, "| [%s](#%s) | %s | %s |\n", entry.Code, strings.ToLower(entry.Code), markdownTableCell(overviewSeverity(entry)), markdownTableCell(entry.Title))
 	}
+}
+
+// overviewSeverity returns the severity column for an entry in a family's overview table,
+// marking codes that are no longer reported so they do not read as live.
+//
+// Takes entry (*Entry) which is the entry to describe.
+//
+// Returns string which is the severity label, or unusedSeverityLabel for an unused code.
+func overviewSeverity(entry *Entry) string {
+	if entry.Unused {
+		return unusedSeverityLabel
+	}
+	return entry.SeverityLabel()
+}
+
+// markdownText makes catalogue prose safe to place in Markdown. Tag-like spans such as
+// <input> or <piko:partial is> become code spans so a Markdown renderer neither swallows
+// them as raw HTML nor runs them, and any other '<' is escaped as an entity.
+//
+// Takes text (string) which is the catalogue prose.
+//
+// Returns string which is the escaped Markdown.
+func markdownText(text string) string {
+	var out strings.Builder
+	last := 0
+	for _, match := range markdownTagPattern.FindAllStringIndex(text, -1) {
+		out.WriteString(escapeStrayAngle(text[last:match[0]]))
+		out.WriteString("`")
+		out.WriteString(text[match[0]:match[1]])
+		out.WriteString("`")
+		last = match[1]
+	}
+	out.WriteString(escapeStrayAngle(text[last:]))
+	return out.String()
+}
+
+// escapeStrayAngle replaces each '<' that could open raw HTML (one followed by a letter,
+// '/', '!' or '?') with its HTML entity. A '<' followed by a space or an operator, as in
+// "<=", is left as written because Markdown already treats it as text.
+//
+// Takes text (string) which holds no code spans.
+//
+// Returns string which is the escaped text.
+func escapeStrayAngle(text string) string {
+	return markdownStrayAnglePattern.ReplaceAllString(text, "&lt;$1")
+}
+
+// markdownTableCell escapes catalogue text for a Markdown table cell, which also needs
+// pipes escaped so they do not split the cell.
+//
+// Takes text (string) which is the catalogue text.
+//
+// Returns string which is the escaped cell content.
+func markdownTableCell(text string) string {
+	return strings.ReplaceAll(markdownText(text), "|", `\|`)
 }
 
 // writeFamily writes a family's section, with a subsection per code.
@@ -262,13 +331,13 @@ func writeFamily(page *strings.Builder, group *Group) {
 	_, _ = fmt.Fprintf(page, "\n## %s {#%s}\n\n%s\n", group.Family, group.Slug, familyIntroductions[group.Family])
 	for index := range group.Entries {
 		entry := &group.Entries[index]
-		_, _ = fmt.Fprintf(page, "\n### %s %s {#%s}\n\n", entry.Code, entry.Title, strings.ToLower(entry.Code))
+		_, _ = fmt.Fprintf(page, "\n### %s %s {#%s}\n\n", entry.Code, markdownText(entry.Title), strings.ToLower(entry.Code))
 		if entry.Unused {
 			page.WriteString("Not currently reported. The number stays assigned so it is never reused.\n\n")
 		}
-		_, _ = fmt.Fprintf(page, "**%s.** %s\n\n", entry.SeverityLabel(), entry.Summary)
-		_, _ = fmt.Fprintf(page, "**When it is reported.** %s\n\n", entry.Detail)
-		_, _ = fmt.Fprintf(page, "**How to fix it.** %s\n", entry.Fix)
+		_, _ = fmt.Fprintf(page, "**%s.** %s\n\n", entry.SeverityLabel(), markdownText(entry.Summary))
+		_, _ = fmt.Fprintf(page, "**When it is reported.** %s\n\n", markdownText(entry.Detail))
+		_, _ = fmt.Fprintf(page, "**How to fix it.** %s\n", markdownText(entry.Fix))
 		if example := markdownExample(entry); example != "" {
 			_, _ = fmt.Fprintf(page, "\n```text\n%s\n```\n", example)
 		}

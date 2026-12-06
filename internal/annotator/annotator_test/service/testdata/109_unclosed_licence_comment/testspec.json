@@ -1,0 +1,13 @@
+{
+  "description": "A component whose licence comment is never closed fails with a located diagnostic for the unclosed comment, not an internal error about a missing virtual module.",
+  "shouldError": true,
+  "expectedErrorContains": "comment is never closed with -->",
+  "expectedDiagnostics": 1,
+  "diagnostics": [
+    {
+      "severity": "error",
+      "messageContains": "comment is never closed with -->, so the rest of the file is treated as part of it",
+      "onLine": 1
+    }
+  ]
+}

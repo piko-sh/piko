@@ -23,14 +23,18 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"net/http"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"piko.sh/goastutil"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/daemon/daemon_frontend"
 	"piko.sh/piko/internal/jsident"
+	"piko.sh/piko/internal/typefacts"
+	"piko.sh/piko/internal/typefacts/tstype"
 )
 
 const (
@@ -72,12 +76,6 @@ const (
 	// tsStringType is the TypeScript type for Go strings and for the values Go encodes as
 	// strings, such as time.Time and []byte.
 	tsStringType = "string"
-
-	// tsNumberType is the TypeScript type for every Go numeric type.
-	tsNumberType = "number"
-
-	// tsBooleanType is the TypeScript type for Go bools.
-	tsBooleanType = "boolean"
 
 	// tsArraySuffix turns a TypeScript type into an array of that type.
 	tsArraySuffix = "[]"
@@ -144,22 +142,16 @@ const (
 
 	// tsArgumentSeparator separates the arguments of a TypeScript generic type.
 	tsArgumentSeparator = ','
+
+	// tsGenericOpen opens the argument list of a TypeScript generic type.
+	tsGenericOpen = "<"
+
+	// tsArgumentListSeparator separates the arguments written into a TypeScript generic type
+	// or type parameter list.
+	tsArgumentListSeparator = ", "
 )
 
 var (
-	// goBuiltinTSTypes maps the Go builtin type names to their TypeScript equivalents. "any"
-	// becomes "unknown" rather than "any" so client code has to narrow the value before
-	// using it, which is what the Go side forces too.
-	goBuiltinTSTypes = map[string]string{
-		"string": tsStringType, "bool": tsBooleanType,
-		"int": tsNumberType, "int8": tsNumberType, "int16": tsNumberType,
-		"int32": tsNumberType, "int64": tsNumberType, "uint": tsNumberType,
-		"uint8": tsNumberType, "uint16": tsNumberType, "uint32": tsNumberType,
-		"uint64": tsNumberType, "uintptr": tsNumberType, "float32": tsNumberType,
-		"float64": tsNumberType, "byte": tsNumberType, "rune": tsNumberType,
-		"any": tsUnknownType, "interface{}": tsUnknownType,
-	}
-
 	// tsTypeKeywords lists the TypeScript type names the language provides, which a type
 	// expression may name even though the module declares nothing under that name.
 	tsTypeKeywords = map[string]struct{}{
@@ -174,6 +166,12 @@ var (
 	tsKnownGlobalTypes = map[string]struct{}{
 		"Date": {}, "File": {}, "Blob": {}, "FormData": {}, "ArrayBuffer": {},
 		"Uint8Array": {}, "ReadableStream": {}, "URL": {}, "Error": {},
+	}
+
+	// tsKnownGlobalGenerics maps the generic type names TypeScript provides to the number of
+	// type arguments each takes.
+	tsKnownGlobalGenerics = map[string]int{
+		"Record": 2, "Array": 1, "ReadonlyArray": 1, "Partial": 1, "Promise": 1,
 	}
 
 	// tsModuleScopeNames lists the names the generated module already binds at the top
@@ -194,6 +192,14 @@ type actionTSTypeNames struct {
 	// byName maps a bare type name to its declared TypeScript name, and holds only the names
 	// no second package also declares.
 	byName map[string]string
+
+	// generics maps the declared name of each generic interface to its number of type
+	// parameters.
+	generics map[string]int
+
+	// scope holds the type parameters of the generic interface being emitted, which its
+	// members may name.
+	scope map[string]struct{}
 }
 
 // actionTSTypeKey builds the key that identifies a type across packages.
@@ -307,7 +313,12 @@ func (*ActionTypeScriptEmitter) emitInterface(
 	names actionTSTypeNames,
 	typeSpec *annotator_dto.TypeSpec,
 ) error {
-	fmt.Fprintf(b, "export interface %s {\n", names.byKey[actionTSTypeKey(typeSpec)])
+	declared := names.byKey[actionTSTypeKey(typeSpec)]
+	if _, generic := names.generics[declared]; generic {
+		names = names.withTypeParams(typeSpec.TypeParams)
+		declared += tsGenericOpen + strings.Join(typeSpec.TypeParams, tsArgumentListSeparator) + tsGenericClose
+	}
+	fmt.Fprintf(b, "export interface %s {\n", declared)
 
 	members := make(map[string]struct{}, len(typeSpec.Fields))
 	for index := range typeSpec.Fields {
@@ -380,8 +391,13 @@ func (*ActionTypeScriptEmitter) emitActionFunction(
 	fmt.Fprintf(b, "export function %s(%s): ActionBuilder<%s> {\n",
 		functionName, actionTSBuildParams(params), returnType)
 
-	fmt.Fprintf(b, "  return createActionBuilder<%s>(%s, %s);\n",
-		returnType, actionTSQuote(spec.Name), actionTSBuildArgObject(params))
+	methodCall := ""
+	if method := spec.Method(); method != http.MethodPost {
+		methodCall = ".setMethod(" + actionTSQuote(method) + ")"
+	}
+
+	fmt.Fprintf(b, "  return createActionBuilder<%s>(%s, %s)%s;\n",
+		returnType, actionTSQuote(spec.Name), actionTSBuildArgObject(params), methodCall)
 	b.WriteString(tsBlockCloseConst)
 	return nil
 }
@@ -582,11 +598,8 @@ func actionTSCollectTypeSpecs(specs []annotator_dto.ActionSpec) []*annotator_dto
 			if p.Name == "_" || p.IsFileUpload || p.IsFileUploadSlice || p.IsRawBody {
 				continue
 			}
-			if ts := p.Struct; ts != nil && !seen[actionTSTypeKey(ts)] {
-				seen[actionTSTypeKey(ts)] = true
-				result = append(result, ts)
-				actionTSCollectNestedTypes(ts, seen, &result)
-			}
+			actionTSCollectType(p.Struct, seen, &result)
+			actionTSCollectType(p.Instantiation, seen, &result)
 		}
 	}
 
@@ -629,13 +642,27 @@ func actionTSCollectResponseTypes(specs []annotator_dto.ActionSpec) []*annotator
 // Takes seen (map[string]bool) which tracks the type keys already collected.
 // Takes result (*[]*annotator_dto.TypeSpec) which accumulates discovered types.
 func actionTSCollectNestedTypes(ts *annotator_dto.TypeSpec, seen map[string]bool, result *[]*annotator_dto.TypeSpec) {
-	for _, field := range ts.Fields {
-		if nt := field.NestedType; nt != nil && !seen[actionTSTypeKey(nt)] {
-			seen[actionTSTypeKey(nt)] = true
-			*result = append(*result, nt)
-			actionTSCollectNestedTypes(nt, seen, result)
-		}
+	for index := range ts.Fields {
+		actionTSCollectType(ts.Fields[index].NestedType, seen, result)
 	}
+	actionTSCollectType(ts.Generic, seen, result)
+	for _, argument := range ts.TypeArguments {
+		actionTSCollectType(argument, seen, result)
+	}
+}
+
+// actionTSCollectType collects a type and the types nested in it, once each.
+//
+// Takes ts (*annotator_dto.TypeSpec) which is the type to collect, or nil.
+// Takes seen (map[string]bool) which tracks the type keys already collected.
+// Takes result (*[]*annotator_dto.TypeSpec) which accumulates discovered types.
+func actionTSCollectType(ts *annotator_dto.TypeSpec, seen map[string]bool, result *[]*annotator_dto.TypeSpec) {
+	if ts == nil || seen[actionTSTypeKey(ts)] {
+		return
+	}
+	seen[actionTSTypeKey(ts)] = true
+	*result = append(*result, ts)
+	actionTSCollectNestedTypes(ts, seen, result)
 }
 
 // actionTSNamespaceEntry pairs an action with the TypeScript function generated for it,
@@ -747,8 +774,10 @@ func actionTSAssignTypeNames(
 ) actionTSTypeNames {
 	capacity := len(typeSpecs) + len(responseTypes)
 	names := actionTSTypeNames{
-		byKey:  make(map[string]string, capacity),
-		byName: make(map[string]string, capacity),
+		byKey:    make(map[string]string, capacity),
+		byName:   make(map[string]string, capacity),
+		generics: make(map[string]int),
+		scope:    nil,
 	}
 	ambiguous := make(map[string]struct{}, capacity)
 
@@ -762,8 +791,7 @@ func actionTSAssignTypeNames(
 				continue
 			}
 
-			declared := goastutil.ReserveIdentifier(jsident.SanitiseIdentifier(typeSpec.Name), used)
-			names.byKey[key] = declared
+			declared := names.declare(typeSpec, used)
 
 			if _, taken := names.byName[typeSpec.Name]; taken {
 				ambiguous[typeSpec.Name] = struct{}{}
@@ -780,16 +808,67 @@ func actionTSAssignTypeNames(
 	return names
 }
 
+// declare reserves the TypeScript name a type is declared under and records it, with its
+// number of type parameters when it is generic.
+//
+// Takes typeSpec (*annotator_dto.TypeSpec) which is the type to declare.
+// Takes used (map[string]struct{}) which holds the names already taken.
+//
+// Returns string which is the declared name.
+func (n actionTSTypeNames) declare(typeSpec *annotator_dto.TypeSpec, used map[string]struct{}) string {
+	declared := goastutil.ReserveIdentifier(jsident.SanitiseIdentifier(typeSpec.Name), used)
+	n.byKey[actionTSTypeKey(typeSpec)] = declared
+	if actionTSHasDeclarableTypeParams(typeSpec) {
+		n.generics[declared] = len(typeSpec.TypeParams)
+	}
+	return declared
+}
+
 // actionTSIsDeclarable reports whether a Go type can become an interface.
 //
 // Takes typeSpec (*annotator_dto.TypeSpec) which is the type to test.
 //
 // Returns bool which is true when an interface may be declared for the type.
 func actionTSIsDeclarable(typeSpec *annotator_dto.TypeSpec) bool {
-	if _, builtin := goBuiltinTSTypes[typeSpec.Name]; builtin {
+	if typefacts.IsPredeclared(typeSpec.Name) {
 		return false
 	}
 	return goastutil.IsValidGoIdentifier(typeSpec.Name)
+}
+
+// actionTSHasDeclarableTypeParams reports whether a generic type's parameters can be
+// declared on its interface as they are named in Go.
+//
+// Takes typeSpec (*annotator_dto.TypeSpec) which is the type to test.
+//
+// Returns bool which is true when the type has type parameters and each is a valid
+// TypeScript identifier.
+func actionTSHasDeclarableTypeParams(typeSpec *annotator_dto.TypeSpec) bool {
+	if len(typeSpec.TypeParams) == 0 {
+		return false
+	}
+	for _, parameter := range typeSpec.TypeParams {
+		if !jsident.IsValidIdentifier(parameter) {
+			return false
+		}
+	}
+	return true
+}
+
+// withTypeParams returns the names as seen inside a generic interface, where its type
+// parameters may be named.
+//
+// Takes parameters ([]string) which are the interface's type parameters.
+//
+// Returns actionTSTypeNames which shares the declared names and adds the parameters to
+// the scope.
+func (n actionTSTypeNames) withTypeParams(parameters []string) actionTSTypeNames {
+	scope := make(map[string]struct{}, len(parameters))
+	for _, parameter := range parameters {
+		scope[parameter] = struct{}{}
+	}
+	n.scope = scope
+	return n
 }
 
 // actionParams resolves the parameters of an action's generated function.
@@ -849,11 +928,68 @@ func (n actionTSTypeNames) typeSpecType(typeSpec *annotator_dto.TypeSpec) (strin
 	if typeSpec == nil {
 		return tsVoidType, true
 	}
+	if typeSpec.Generic != nil {
+		if declared, ok := n.byKey[actionTSTypeKey(typeSpec.Generic)]; ok {
+			if arity, generic := n.generics[declared]; generic {
+				return n.genericReference(declared, arity, typeSpec.TypeArguments), true
+			}
+		}
+	}
 	if declared, ok := n.byKey[actionTSTypeKey(typeSpec)]; ok {
+		if _, generic := n.generics[declared]; generic {
+			return tsUnknownType, true
+		}
 		return declared, true
 	}
 
 	return n.goType(typeSpec.Name)
+}
+
+// declaredNamesIn lists the declared interfaces a TypeScript type expression refers to.
+//
+// Takes tsType (string) which is a type expression written with declared names.
+//
+// Returns []string which holds each declared name once, in order of appearance.
+func (n actionTSTypeNames) declaredNamesIn(tsType string) []string {
+	declared := make(map[string]struct{}, len(n.byKey))
+	for _, name := range n.byKey {
+		declared[name] = struct{}{}
+	}
+	var found []string
+	for _, name := range strings.FieldsFunc(tsType, func(character rune) bool { return !isTSNameCharacter(character) }) {
+		if _, ok := declared[name]; ok && !slices.Contains(found, name) {
+			found = append(found, name)
+		}
+	}
+	return found
+}
+
+// genericReference writes a reference to a generic interface instantiated with the given
+// type arguments.
+//
+// Takes declared (string) which is the interface's declared name.
+// Takes arity (int) which is its number of type parameters.
+// Takes arguments ([]*annotator_dto.TypeSpec) which are the instantiation's type
+// arguments.
+//
+// Returns string which is the instantiated reference, or unknown when the arguments do
+// not match the parameters or one cannot be expressed.
+func (n actionTSTypeNames) genericReference(declared string, arity int, arguments []*annotator_dto.TypeSpec) string {
+	if len(arguments) != arity {
+		return tsUnknownType
+	}
+	written := make([]string, len(arguments))
+	for index, argument := range arguments {
+		if argument == nil {
+			return tsUnknownType
+		}
+		argumentType, ok := n.typeSpecType(argument)
+		if !ok {
+			return tsUnknownType
+		}
+		written[index] = argumentType
+	}
+	return declared + tsGenericOpen + strings.Join(written, tsArgumentListSeparator) + tsGenericClose
 }
 
 // typeExpression resolves the TypeScript type of a value, preferring the type the
@@ -871,24 +1007,53 @@ func (n actionTSTypeNames) typeExpression(goType, tsType string) (string, bool) 
 	return n.goType(goType)
 }
 
-// applyDeclaredNames rewrites a TypeScript type expression so a named type is referred to
-// by the name it was declared under.
+// applyDeclaredNames rewrites a TypeScript type expression so every named type is
+// referred to by the name it was declared under, including inside unions and type
+// arguments.
 //
 // Takes tsType (string) which is the TypeScript type expression to rewrite.
 //
 // Returns string which is the rewritten expression.
 func (n actionTSTypeNames) applyDeclaredNames(tsType string) string {
-	stem := strings.TrimSpace(tsType)
-	depth := 0
-	for strings.HasSuffix(stem, tsArraySuffix) {
-		stem = stem[:len(stem)-len(tsArraySuffix)]
-		depth++
+	var builder strings.Builder
+	builder.Grow(len(tsType))
+	start := -1
+	for index, character := range tsType {
+		if isTSNameCharacter(character) {
+			if start < 0 {
+				start = index
+			}
+			continue
+		}
+		if start >= 0 {
+			builder.WriteString(n.declaredName(tsType[start:index]))
+			start = -1
+		}
+		_, _ = builder.WriteRune(character)
 	}
+	if start >= 0 {
+		builder.WriteString(n.declaredName(tsType[start:]))
+	}
+	return builder.String()
+}
 
-	if declared, ok := n.byName[stem]; ok {
-		return declared + strings.Repeat(tsArraySuffix, depth)
+// declaredName returns the name a type is declared under.
+//
+// Takes name (string) which is a name read from a type expression.
+//
+// Returns string which is the declared name, or the name itself for a type parameter, a
+// language type or a name the module does not declare.
+func (n actionTSTypeNames) declaredName(name string) string {
+	if _, parameter := n.scope[name]; parameter {
+		return name
 	}
-	return tsType
+	if _, keyword := tsTypeKeywords[name]; keyword {
+		return name
+	}
+	if declared, ok := n.byName[name]; ok {
+		return declared
+	}
+	return name
 }
 
 // goType maps a Go type expression onto a TypeScript type.
@@ -925,7 +1090,7 @@ func (n actionTSTypeNames) goTypeAtDepth(goType string, depth int) (string, bool
 		if !ok {
 			return "", false
 		}
-		if inner == tsUnknownType {
+		if inner == tsUnknownType || strings.HasSuffix(inner, tsNullUnionSuffix) {
 			return inner, true
 		}
 		return inner + tsNullUnionSuffix, true
@@ -993,8 +1158,8 @@ func (n actionTSTypeNames) goMapType(goType string, depth int) (string, bool) {
 // Returns string which is the TypeScript type.
 // Returns bool which is false when the name is not a Go named type at all.
 func (n actionTSTypeNames) namedGoType(goType string) (string, bool) {
-	if builtin, ok := goBuiltinTSTypes[goType]; ok {
-		return builtin, true
+	if typefacts.IsPredeclared(goType) {
+		return tstype.OfTypeString(goType, tstype.ModeWire), true
 	}
 
 	name := actionTSStripTypeArguments(goType)
@@ -1006,6 +1171,9 @@ func (n actionTSTypeNames) namedGoType(goType string) (string, bool) {
 	}
 
 	if declared, ok := n.byName[name]; ok {
+		if _, generic := n.generics[declared]; generic {
+			return tsUnknownType, true
+		}
 		return declared, true
 	}
 	if strings.HasSuffix(goType, goTimeTypeSuffix) || strings.HasSuffix(goType, goUUIDTypeSuffix) {
@@ -1163,16 +1331,18 @@ func (n actionTSTypeNames) isResolvableTSTerm(term string) bool {
 // Takes term (string) which is the whole generic term, such as "Record<string, User>".
 // Takes open (int) which is the byte offset of its opening angle bracket.
 //
-// Returns bool which is true when the term and every argument resolve.
+// Returns bool which is true when the term names a generic this module can reach with as
+// many type arguments as it takes, and every argument resolves.
 func (n actionTSTypeNames) isResolvableGeneric(term string, open int) bool {
 	if !strings.HasSuffix(term, tsGenericClose) {
 		return false
 	}
-	if !jsident.IsValidIdentifier(strings.TrimSpace(term[:open])) {
+
+	arguments := actionTSSplitTopLevel(term[open+1:len(term)-1], tsArgumentSeparator)
+	if n.genericArity(strings.TrimSpace(term[:open])) != len(arguments) {
 		return false
 	}
-
-	for _, argument := range actionTSSplitTopLevel(term[open+1:len(term)-1], tsArgumentSeparator) {
+	for _, argument := range arguments {
 		if !n.isResolvableTSType(argument) {
 			return false
 		}
@@ -1181,22 +1351,42 @@ func (n actionTSTypeNames) isResolvableGeneric(term string, open int) bool {
 	return true
 }
 
+// genericArity reports how many type arguments a generic name takes.
+//
+// Takes name (string) which is the name before a type argument list.
+//
+// Returns int which is the number of type arguments, or zero when the name is not a
+// generic this module can reach.
+func (n actionTSTypeNames) genericArity(name string) int {
+	if declared, ok := n.byName[name]; ok {
+		return n.generics[declared]
+	}
+	return tsKnownGlobalGenerics[name]
+}
+
 // namesAReachableType reports whether a bare name refers to a type this module can reach.
 //
 // Takes name (string) which is the bare type name.
 //
-// Returns bool which is true for a language type, a known global, or a type the module
-// declares under exactly one package.
+// Returns bool which is true for a type parameter in scope, a language type, a known
+// global, or a non-generic type the module declares under exactly one package.
 func (n actionTSTypeNames) namesAReachableType(name string) bool {
+	if _, parameter := n.scope[name]; parameter {
+		return true
+	}
 	if _, keyword := tsTypeKeywords[name]; keyword {
 		return true
 	}
 	if _, global := tsKnownGlobalTypes[name]; global {
 		return true
 	}
-	_, declared := n.byName[name]
+	declared, ok := n.byName[name]
+	if !ok {
+		return false
+	}
+	_, generic := n.generics[declared]
 
-	return declared
+	return !generic
 }
 
 // actionTSSplitTopLevel splits a type expression on a separator, ignoring separators
@@ -1226,4 +1416,13 @@ func actionTSSplitTopLevel(expression string, separator byte) []string {
 	}
 
 	return append(parts, expression[start:])
+}
+
+// isTSNameCharacter reports whether a character can appear in a TypeScript type name.
+//
+// Takes character (rune) which is the character to test.
+//
+// Returns bool which is true for letters, digits, underscores and dollar signs.
+func isTSNameCharacter(character rune) bool {
+	return unicode.IsLetter(character) || unicode.IsDigit(character) || character == '_' || character == '$'
 }

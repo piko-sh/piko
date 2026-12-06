@@ -91,7 +91,7 @@ func TestCSSInliner_StopsAtTheImportDepthLimit(t *testing.T) {
 		fsReader, "TEST", "TEST-IMPORT", nil, Limits{MaxDepth: 3})
 
 	tree, diagnostics := inliner.InlineAndParse(context.Background(),
-		`@import "/test/level0.css";`, "/test/main.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0})
+		`@import "/test/level0.css";`, "/test/main.css", ast_domain.Location{Line: 1, Column: 1})
 
 	assert.Nil(t, tree, "a chain past the depth limit must not produce a tree")
 	require.NotEmpty(t, diagnostics, "the limit must be reported, never applied silently")
@@ -109,7 +109,7 @@ func TestCSSInliner_StopsAtTheTotalSizeLimit(t *testing.T) {
 		fsReader, "TEST", "TEST-IMPORT", nil, Limits{MaxTotalBytes: 64})
 
 	tree, diagnostics := inliner.InlineAndParse(context.Background(),
-		`@import "/test/big.css";`, "/test/main.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0})
+		`@import "/test/big.css";`, "/test/main.css", ast_domain.Location{Line: 1, Column: 1})
 
 	assert.Nil(t, tree, "imports past the size limit must not produce a tree")
 	require.NotEmpty(t, diagnostics, "the limit must be reported, never applied silently")
@@ -128,7 +128,7 @@ func TestCSSInliner_InlinesASharedImportOnce(t *testing.T) {
 
 	result, diagnostics, err := processor.Process(context.Background(),
 		"@import \"/test/a.css\";\n@import \"/test/b.css\";", "/test/main.css",
-		ast_domain.Location{Line: 1, Column: 1, Offset: 0}, fsReader)
+		ast_domain.Location{Line: 1, Column: 1}, fsReader)
 
 	require.NoError(t, err)
 	assert.Empty(t, diagnostics)

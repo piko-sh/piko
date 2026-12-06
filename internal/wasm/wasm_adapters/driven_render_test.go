@@ -27,7 +27,11 @@ import (
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
+	"piko.sh/piko/internal/render/render_adapters"
+	"piko.sh/piko/internal/render/render_domain"
 	"piko.sh/piko/internal/templater/templater_dto"
+	"piko.sh/piko/internal/wasm/wasm_data"
 	"piko.sh/piko/internal/wasm/wasm_domain"
 	"piko.sh/piko/internal/wasm/wasm_dto"
 )
@@ -90,6 +94,123 @@ func TestRenderAdapter_RenderFromAST_NoRendererConfigured(t *testing.T) {
 	assert.Contains(t, response.Error, "headless renderer not configured")
 }
 
+func previewedAnnotation(template *ast_domain.TemplateAST, component *annotator_dto.VirtualComponent) *annotator_dto.AnnotationResult {
+	sourcePath := "/app/" + component.HashedName + ".pk"
+	template.SourcePath = &sourcePath
+	result := &annotator_dto.AnnotationResult{AnnotatedAST: template}
+	result.VirtualModule = &annotator_dto.VirtualModule{
+		ComponentsByHash: map[string]*annotator_dto.VirtualComponent{component.HashedName: component},
+		Graph:            &annotator_dto.ComponentGraph{PathToHashedName: map[string]string{sourcePath: component.HashedName}},
+	}
+	return result
+}
+
+func TestRenderAdapter_RenderToHTML_RendersTheStageTemplate(t *testing.T) {
+	t.Parallel()
+
+	paragraph := &ast_domain.TemplateNode{
+		NodeType:   ast_domain.NodeElement,
+		TagName:    "p",
+		Attributes: []ast_domain.HTMLAttribute{{Name: "title", Value: `say "hi" & <wave>`}},
+		Children: []*ast_domain.TemplateNode{
+			{NodeType: ast_domain.NodeText, TextContent: "<b>bold</b> & more"},
+		},
+	}
+	paragraph.SetDirective(ast_domain.DirectiveRef, &ast_domain.Directive{Type: ast_domain.DirectiveRef, RawExpression: "intro"})
+	source := &ast_domain.TemplateAST{RootNodes: []*ast_domain.TemplateNode{paragraph}}
+	component := &annotator_dto.VirtualComponent{HashedName: "partials_card_1a2b3c4d", PartialName: "card"}
+	capture := &captureHeadlessRenderer{html: "<p></p>"}
+	adapter := NewRenderAdapter(WithHeadlessRenderer(capture))
+
+	html, failure := adapter.renderToHTML(t.Context(), previewedAnnotation(source, component), "")
+	require.Nil(t, failure)
+	assert.Equal(t, "<p></p>", html)
+
+	rendered := capture.lastOptions.Template
+	require.NotNil(t, rendered)
+	require.Len(t, rendered.RootNodes, 1)
+	assert.Equal(t, []ast_domain.HTMLAttribute{
+		{Name: "p-ref", Value: "intro"},
+		{Name: "data-pk-partial", Value: "partials_card_1a2b3c4d"},
+		{Name: "title", Value: "say &quot;hi&quot; &amp; &lt;wave&gt;"},
+		{Name: "partial", Value: "partials_card_1a2b3c4d"},
+		{Name: "partial_name", Value: "card"},
+	}, attributeNamesAndValues(rendered.RootNodes[0].Attributes))
+	assert.Nil(t, rendered.RootNodes[0].GetDirective(ast_domain.DirectiveRef), "the renderer must not write the ref a second time")
+	assert.Equal(t, "&lt;b&gt;bold&lt;/b&gt; &amp; more", rendered.RootNodes[0].Children[0].TextContent)
+
+	assert.NotSame(t, source, rendered)
+	assert.Equal(t, []ast_domain.HTMLAttribute{{Name: "title", Value: `say "hi" & <wave>`}}, source.RootNodes[0].Attributes)
+	assert.NotNil(t, source.RootNodes[0].GetDirective(ast_domain.DirectiveRef))
+	assert.Equal(t, "<b>bold</b> & more", source.RootNodes[0].Children[0].TextContent)
+}
+
+func TestRenderAdapter_RenderToHTML_WithoutAVirtualModuleIsAnError(t *testing.T) {
+	t.Parallel()
+
+	sourcePath := "/app/page.pk"
+	capture := &captureHeadlessRenderer{html: "<p></p>"}
+	adapter := NewRenderAdapter(WithHeadlessRenderer(capture))
+
+	html, failure := adapter.renderToHTML(t.Context(), &annotator_dto.AnnotationResult{
+		AnnotatedAST: &ast_domain.TemplateAST{SourcePath: &sourcePath},
+	}, "")
+
+	assert.Empty(t, html)
+	require.NotNil(t, failure)
+	assert.Contains(t, failure.Error, "finding the previewed component")
+	assert.Nil(t, capture.lastOptions.Template, "nothing is rendered")
+}
+
+func TestRenderAdapter_Render_PreviewWritesProductionStaticAttributesOnce(t *testing.T) {
+	t.Parallel()
+
+	adapter := NewRenderAdapter(
+		WithRendererStdlibDataGetter(wasm_data.GetStdlibTypeData),
+		WithHeadlessRenderer(render_adapters.NewHeadlessRendererAdapter(render_domain.NewRenderOrchestrator(nil, nil, nil, nil))),
+	)
+	response, err := adapter.Render(t.Context(), &wasm_dto.RenderFromSourcesRequest{
+		Sources: map[string]string{"pages/home.pk": `<template><div class="a&amp;b" p-key="'k'">` +
+			`<input p-ref="email" title="x &lt; y"/><p :class="'x'" class="s">T &amp; U</p></div></template>`},
+		ModuleName: "example.test/app",
+	})
+
+	require.NoError(t, err)
+	require.True(t, response.Success, response.Error)
+	assert.Contains(t, response.HTML, `<div partial="pages_home_dab9c3dd" p-key="k" class="a&amp;b">`+
+		`<input partial="pages_home_dab9c3dd" p-key="k:0" p-ref="email" data-pk-partial="pages_home_dab9c3dd" title="x &lt; y" />`+
+		`<p partial="pages_home_dab9c3dd" p-key="k:1" class="s">T &amp; U</p></div>`)
+}
+
+func TestRenderAdapter_Render_PreviewKeepsTheStaticPartOfAFoldableClassOrStyle(t *testing.T) {
+	t.Parallel()
+
+	adapter := NewRenderAdapter(
+		WithRendererStdlibDataGetter(wasm_data.GetStdlibTypeData),
+		WithHeadlessRenderer(render_adapters.NewHeadlessRendererAdapter(render_domain.NewRenderOrchestrator(nil, nil, nil, nil))),
+	)
+	response, err := adapter.Render(t.Context(), &wasm_dto.RenderFromSourcesRequest{
+		Sources: map[string]string{"pages/home.pk": `<template><p class="card" p-class="{active: true}" ` +
+			`style="margin: 0" p-style="{color: 'red'}">T</p></template>`},
+		ModuleName: "example.test/app",
+	})
+
+	require.NoError(t, err)
+	require.True(t, response.Success, response.Error)
+	assert.Contains(t, response.HTML, `class="card"`, "the preview runs no fold row and keeps the static class")
+	assert.Contains(t, response.HTML, `style="margin: 0"`, "the preview runs no fold row and keeps the static style")
+	assert.NotContains(t, response.HTML, "classParts")
+	assert.NotContains(t, response.HTML, "styleDeclarations")
+}
+
+func attributeNamesAndValues(attributes []ast_domain.HTMLAttribute) []ast_domain.HTMLAttribute {
+	pairs := make([]ast_domain.HTMLAttribute, 0, len(attributes))
+	for _, attribute := range attributes {
+		pairs = append(pairs, ast_domain.HTMLAttribute{Name: attribute.Name, Value: attribute.Value})
+	}
+	return pairs
+}
+
 func TestRenderAdapterBuildMetadata(t *testing.T) {
 	t.Parallel()
 	adapter := NewRenderAdapter()
@@ -99,7 +220,7 @@ func TestRenderAdapterBuildMetadata(t *testing.T) {
 	assert.Empty(t, empty.AssetRefs)
 
 	metadata := adapter.buildMetadata(&annotator_dto.AnnotationResult{
-		AssetRefs:  []templater_dto.AssetRef{{Kind: "img", Path: "lib/icon.svg"}},
+		AssetRefs:  []pagecontract_dto.AssetRef{{Kind: "img", Path: "lib/icon.svg"}},
 		CustomTags: []string{"piko-card"},
 	})
 	require.NotNil(t, metadata)

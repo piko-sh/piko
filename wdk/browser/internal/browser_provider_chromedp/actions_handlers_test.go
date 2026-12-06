@@ -22,7 +22,19 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/stretchr/testify/assert"
 )
+
+func TestIsAssertionActionMatchesHandlerTables(t *testing.T) {
+	for action := range assertionHandlers {
+		assert.True(t, IsAssertionAction(action), "assertion handler %q is not reported by IsAssertionAction", action)
+		assert.NotContains(t, stepHandlers, action, "action %q has both a step and an assertion handler", action)
+	}
+	for action := range stepHandlers {
+		assert.False(t, IsAssertionAction(action), "step handler %q is reported as an assertion", action)
+	}
+}
 
 func TestHandleSetFiles_NoFilesNoValue(t *testing.T) {
 	step := &BrowserStep{Action: "setFiles", Selector: "input[type=file]"}

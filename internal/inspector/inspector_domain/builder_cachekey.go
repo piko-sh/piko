@@ -18,9 +18,6 @@
 
 package inspector_domain
 
-// This file specifically holds the implementation for generating a stable cache key based
-// on project dependencies, environment, and source code content.
-
 import (
 	"context"
 	"encoding/hex"
@@ -33,62 +30,55 @@ import (
 
 	"github.com/cespare/xxhash/v2"
 	"piko.sh/piko/internal/inspector/inspector_dto"
-	"piko.sh/safedisk"
 )
 
-// generateCacheKey hashes the type universe, source contents and component scripts.
+// generateCacheKey hashes the type universe, the overlay and the user Go source digest.
+// Edits with identical printed overlay text leave the overlay's contribution unchanged.
 //
-// Uses xxhash for speed and to make clear this is not for cryptographic use.
-//
-// The sourceContents map holds stub Go files from the virtualiser. These files do not
-// change when script blocks change, which would cause cache key clashes. To fix this, the
-// function also hashes the scriptHashes map, which holds hashes of actual script block
-// content from .pk files. This means script changes invalidate the cache.
-//
-// Takes config (inspector_dto.Config) which provides the base directory path.
-// Takes sourceContents (map[string][]byte) which holds virtualised Go files.
-// Takes scriptHashes (map[string]string) which maps script paths to their content hashes.
-// Takes factory (safedisk.Factory) which creates sandboxes for reading dependency files.
-// Takes options (...FingerprintOption) which configure the type universe fingerprint.
+// Takes request (inspector_dto.TypeBuildRequest) which carries the universe key,
+// configuration and overlay.
+// Takes fingerprinter (*UniverseFingerprinter) which computes the universe key when the
+// request carries none.
 //
 // Returns string which is the hex-encoded xxhash of all inputs.
 // Returns error when hashing any part fails.
 func generateCacheKey(
 	ctx context.Context,
-	config inspector_dto.Config,
-	sourceContents map[string][]byte,
-	scriptHashes map[string]string,
-	factory safedisk.Factory,
-	options ...FingerprintOption,
+	request inspector_dto.TypeBuildRequest,
+	fingerprinter *UniverseFingerprinter,
 ) (string, error) {
 	hasher := xxhash.New()
 
-	fingerprint, err := TypeUniverseFingerprint(ctx, config, factory, options...)
-	if err != nil {
-		return "", fmt.Errorf("fingerprinting the type universe: %w", err)
+	universe := request.Universe
+	if universe.IsZero() {
+		computed, err := fingerprinter.UniverseKey(ctx, request.Config)
+		if err != nil {
+			return "", fmt.Errorf("fingerprinting the type universe: %w", err)
+		}
+		universe = computed
 	}
-	if _, err := hasher.WriteString(fingerprint); err != nil {
-		return "", fmt.Errorf("writing type universe fingerprint to hasher: %w", err)
+	if _, err := hasher.WriteString(universe.String()); err != nil {
+		return "", fmt.Errorf("writing type universe key to hasher: %w", err)
 	}
-	if err := hashSourceContents(hasher, sourceContents); err != nil {
+	if err := hashSourceContents(hasher, request.Overlay); err != nil {
 		return "", fmt.Errorf("hashing source contents: %w", err)
 	}
-	if err := hashScriptHashes(hasher, scriptHashes); err != nil {
-		return "", fmt.Errorf("hashing script hashes: %w", err)
+	if _, err := hasher.WriteString("\x00go-sources:" + request.GoSourceDigest); err != nil {
+		return "", fmt.Errorf("writing the Go source digest to hasher: %w", err)
 	}
 
 	return hex.EncodeToString(hasher.Sum(nil)), nil
 }
 
-// hashEnvironmentVariables writes Go build environment variables to the given hasher for
-// cache key generation.
+// hashEnvironmentVariables hashes the encoder's Go version and build environment. The
+// loader's module-specific toolchain is hashed separately.
 //
 // Takes hasher (hash.Hash) which receives the variable names and values.
 //
 // Returns error when writing to the hasher fails.
 func hashEnvironmentVariables(hasher hash.Hash) error {
-	if _, err := hasher.Write([]byte(runtime.Version())); err != nil {
-		return fmt.Errorf("writing Go runtime version to hasher: %w", err)
+	if _, err := hasher.Write([]byte("encoder-runtime=" + runtime.Version())); err != nil {
+		return fmt.Errorf("writing the encoder runtime version to hasher: %w", err)
 	}
 
 	goBuildEnvVars := []string{
@@ -105,7 +95,8 @@ func hashEnvironmentVariables(hasher hash.Hash) error {
 	return nil
 }
 
-// hashSourceContents hashes all source file contents in a fixed order.
+// hashSourceContents hashes each overlay path and its length-delimited contents in stable
+// order.
 //
 // Takes hasher (hash.Hash) which receives the path and content bytes.
 // Takes sourceContents (map[string][]byte) which maps file paths to their contents.
@@ -113,35 +104,11 @@ func hashEnvironmentVariables(hasher hash.Hash) error {
 // Returns error when writing to the hasher fails.
 func hashSourceContents(hasher hash.Hash, sourceContents map[string][]byte) error {
 	for _, path := range slices.Sorted(maps.Keys(sourceContents)) {
-		if _, err := hasher.Write([]byte(path)); err != nil {
+		if _, err := fmt.Fprintf(hasher, "%s\x00%d\x00", path, len(sourceContents[path])); err != nil {
 			return fmt.Errorf("writing source path %q to hasher: %w", path, err)
 		}
 		if _, err := hasher.Write(sourceContents[path]); err != nil {
 			return fmt.Errorf("writing source content for %q to hasher: %w", path, err)
-		}
-	}
-	return nil
-}
-
-// hashScriptHashes adds script block hashes to the cache key. This means changes to
-// scripts alone will make the cache invalid.
-//
-// When scriptHashes is nil, returns at once without error.
-//
-// Takes hasher (hash.Hash) which receives the hash data.
-// Takes scriptHashes (map[string]string) which maps paths to their hashes.
-//
-// Returns error when writing to the hasher fails.
-func hashScriptHashes(hasher hash.Hash, scriptHashes map[string]string) error {
-	if scriptHashes == nil {
-		return nil
-	}
-	for _, path := range slices.Sorted(maps.Keys(scriptHashes)) {
-		if _, err := hasher.Write([]byte(path)); err != nil {
-			return fmt.Errorf("writing script path %q to hasher: %w", path, err)
-		}
-		if _, err := hasher.Write([]byte(scriptHashes[path])); err != nil {
-			return fmt.Errorf("writing script hash for %q to hasher: %w", path, err)
 		}
 	}
 	return nil

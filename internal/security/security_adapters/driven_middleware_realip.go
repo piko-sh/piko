@@ -122,7 +122,7 @@ func (m *RealIPMiddleware) nextRequestIDCounter(ctx context.Context) uint64 {
 	}
 	if m.counterFailureLogged.CompareAndSwap(false, true) {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Request ID sequence failed, using random request IDs",
+		l.Warn(ctx, "Request ID sequence failed, using random request IDs",
 			logger_domain.Error(err))
 	}
 	return daemon_dto.FallbackRequestIDCounter()

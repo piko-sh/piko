@@ -20,6 +20,7 @@ package ast_adapters
 
 import (
 	"fmt"
+	goast "go/ast"
 	"go/parser"
 
 	flatbuffers "github.com/google/flatbuffers/go"
@@ -219,6 +220,7 @@ func (s *encoder) addGoGenAnnotationFields(
 	ast_schema_gen.GoGeneratorAnnotationFBAddIsHybridCollection(s.builder, ann.IsHybridCollection)
 	ast_schema_gen.GoGeneratorAnnotationFBAddIsMapAccess(s.builder, ann.IsMapAccess)
 	ast_schema_gen.GoGeneratorAnnotationFBAddIsFullyPrerenderable(s.builder, ann.IsFullyPrerenderable)
+	ast_schema_gen.GoGeneratorAnnotationFBAddIsTypeInstantiation(s.builder, ann.IsTypeInstantiation)
 }
 
 // buildGoGeneratorAnnotation converts a Go generator annotation to FlatBuffers.
@@ -226,10 +228,17 @@ func (s *encoder) addGoGenAnnotationFields(
 // Takes ann (*ast_domain.GoGeneratorAnnotation) which is the annotation to serialise.
 //
 // Returns flatbuffers.UOffsetT which is the offset of the serialised data.
-// Returns error when nested elements fail to build.
+// Returns error when nested elements fail to build, or wrapping ErrNonPersistedAnnotation
+// when a complete encoding meets a field the format does not persist.
 func (s *encoder) buildGoGeneratorAnnotation(ann *ast_domain.GoGeneratorAnnotation) (flatbuffers.UOffsetT, error) {
 	if ann == nil {
 		return 0, nil
+	}
+	if offset, written := s.annotationOffsets[ann]; written {
+		return offset, nil
+	}
+	if field := nonPersistedFieldOf(ann); s.complete && field != "" {
+		return 0, fmt.Errorf("%w: %s", ErrNonPersistedAnnotation, field)
 	}
 
 	nested, err := s.buildGoGenAnnotationNestedOffsets(ann)
@@ -241,7 +250,12 @@ func (s *encoder) buildGoGeneratorAnnotation(ann *ast_domain.GoGeneratorAnnotati
 
 	ast_schema_gen.GoGeneratorAnnotationFBStart(s.builder)
 	s.addGoGenAnnotationFields(ann, nested, strings)
-	return ast_schema_gen.GoGeneratorAnnotationFBEnd(s.builder), nil
+	offset := ast_schema_gen.GoGeneratorAnnotationFBEnd(s.builder)
+	if s.annotationOffsets == nil {
+		s.annotationOffsets = make(map[*ast_domain.GoGeneratorAnnotation]flatbuffers.UOffsetT)
+	}
+	s.annotationOffsets[ann] = offset
+	return offset, nil
 }
 
 // buildRuntimeAnnotation writes a runtime annotation to the flatbuffer.
@@ -272,8 +286,7 @@ func (s *encoder) buildResolvedTypeInfo(info *ast_domain.ResolvedTypeInfo) (flat
 
 	var typeExprStrOff flatbuffers.UOffsetT
 	if info.TypeExpression != nil {
-		typeString := goastutil.ASTToTypeString(info.TypeExpression, info.PackageAlias)
-		typeExprStrOff = s.builder.CreateString(typeString)
+		typeExprStrOff = s.builder.CreateString(goastutil.ASTToTypeString(info.TypeExpression))
 	}
 
 	pkgAliasOff := s.builder.CreateString(info.PackageAlias)
@@ -281,6 +294,10 @@ func (s *encoder) buildResolvedTypeInfo(info *ast_domain.ResolvedTypeInfo) (flat
 	canonicalPackagePathOff := s.builder.CreateString(info.CanonicalPackagePath)
 	initialPackagePathOff := s.builder.CreateString(info.InitialPackagePath)
 	initialFilePathOff := s.builder.CreateString(info.InitialFilePath)
+	var canonicalTypeStringOff flatbuffers.UOffsetT
+	if info.CanonicalTypeString != "" {
+		canonicalTypeStringOff = s.builder.CreateString(info.CanonicalTypeString)
+	}
 
 	ast_schema_gen.ResolvedTypeInfoFBStart(s.builder)
 	if info.TypeExpression != nil {
@@ -293,6 +310,9 @@ func (s *encoder) buildResolvedTypeInfo(info *ast_domain.ResolvedTypeInfo) (flat
 	ast_schema_gen.ResolvedTypeInfoFBAddInitialFilePath(s.builder, initialFilePathOff)
 	ast_schema_gen.ResolvedTypeInfoFBAddIsSynthetic(s.builder, info.IsSynthetic)
 	ast_schema_gen.ResolvedTypeInfoFBAddIsExportedPackageSymbol(s.builder, info.IsExportedPackageSymbol)
+	if info.CanonicalTypeString != "" {
+		ast_schema_gen.ResolvedTypeInfoFBAddCanonicalTypeString(s.builder, canonicalTypeStringOff)
+	}
 	return ast_schema_gen.ResolvedTypeInfoFBEnd(s.builder), nil
 }
 
@@ -459,8 +479,9 @@ func (*decoder) unpackResponsiveVariantMetadata(fb *ast_schema_gen.ResponsiveVar
 	}, nil
 }
 
-// unpackGoGeneratorAnnotation converts a FlatBuffer Go generator annotation to its domain
-// representation.
+// unpackGoGeneratorAnnotation decodes a generator annotation.
+//
+// It copies the wrapper before decoding nested annotations that may reuse it.
 //
 // Takes fb (*ast_schema_gen.GoGeneratorAnnotationFB) which is the FlatBuffer annotation
 // to convert.
@@ -471,6 +492,33 @@ func (d *decoder) unpackGoGeneratorAnnotation(fb *ast_schema_gen.GoGeneratorAnno
 	if fb == nil {
 		return nil, nil
 	}
+	position := fb.Table().Pos
+	if annotation, decoded := d.annotations[position]; decoded {
+		return annotation, nil
+	}
+	if err := d.descend(); err != nil {
+		return nil, err
+	}
+	annotation, err := d.unpackGoGeneratorAnnotationTable(*fb)
+	d.ascend()
+	if d.depthErr != nil {
+		return nil, d.depthErr
+	}
+	if err == nil && d.annotations != nil {
+		d.annotations[position] = annotation
+	}
+	return annotation, err
+}
+
+// unpackGoGeneratorAnnotationTable converts a copy of a FlatBuffer annotation wrapper to
+// a domain model.
+//
+// Takes own (ast_schema_gen.GoGeneratorAnnotationFB) which is a copy of the wrapper.
+//
+// Returns *ast_domain.GoGeneratorAnnotation which is the domain model.
+// Returns error when field unpacking fails.
+func (d *decoder) unpackGoGeneratorAnnotationTable(own ast_schema_gen.GoGeneratorAnnotationFB) (*ast_domain.GoGeneratorAnnotation, error) {
+	fb := &own
 
 	ann := &ast_domain.GoGeneratorAnnotation{
 		NeedsCSRF:               fb.NeedsCsrf(),
@@ -483,6 +531,7 @@ func (d *decoder) unpackGoGeneratorAnnotation(fb *ast_schema_gen.GoGeneratorAnno
 		IsHybridCollection:      fb.IsHybridCollection(),
 		IsMapAccess:             fb.IsMapAccess(),
 		IsFullyPrerenderable:    fb.IsFullyPrerenderable(),
+		IsTypeInstantiation:     fb.IsTypeInstantiation(),
 		EffectiveKeyExpression:  nil,
 		DynamicCollectionInfo:   nil,
 		StaticCollectionLiteral: nil,
@@ -500,7 +549,6 @@ func (d *decoder) unpackGoGeneratorAnnotation(fb *ast_schema_gen.GoGeneratorAnno
 		SourceInvocationKey:     nil,
 		StaticCollectionData:    nil,
 		Srcset:                  nil,
-		IsTypeInstantiation:     false,
 	}
 
 	if err := d.unpackGoGeneratorAnnotationFields(fb, ann); err != nil {
@@ -607,13 +655,14 @@ func (*decoder) unpackRuntimeAnnotation(fb *ast_schema_gen.RuntimeAnnotationFB) 
 // Returns *ast_domain.ResolvedTypeInfo which is the unpacked domain object, or nil if fb
 // is nil.
 // Returns error when the stored type expression string cannot be parsed.
-func (*decoder) unpackResolvedTypeInfo(fb *ast_schema_gen.ResolvedTypeInfoFB) (*ast_domain.ResolvedTypeInfo, error) {
+func (d *decoder) unpackResolvedTypeInfo(fb *ast_schema_gen.ResolvedTypeInfoFB) (*ast_domain.ResolvedTypeInfo, error) {
 	if fb == nil {
 		return nil, nil
 	}
 	info := &ast_domain.ResolvedTypeInfo{
 		PackageAlias:            mem.String(fb.PackageAlias()),
 		CanonicalPackagePath:    mem.String(fb.CanonicalPackagePath()),
+		CanonicalTypeString:     mem.String(fb.CanonicalTypeString()),
 		UnderlyingTypeString:    mem.String(fb.UnderlyingTypeString()),
 		InitialPackagePath:      mem.String(fb.InitialPackagePath()),
 		InitialFilePath:         mem.String(fb.InitialFilePath()),
@@ -624,14 +673,35 @@ func (*decoder) unpackResolvedTypeInfo(fb *ast_schema_gen.ResolvedTypeInfoFB) (*
 	if typeStrBytes := fb.TypeExprString(); typeStrBytes != nil {
 		typeString := string(typeStrBytes)
 		if typeString != "" {
-			expression, err := parser.ParseExpr(typeString)
+			expression, err := d.typeExpression(typeString)
 			if err != nil {
-				return nil, fmt.Errorf("failed to re-parse type expression string '%s': %w", typeString, err)
+				return nil, err
 			}
 			info.TypeExpression = expression
 		}
 	}
 	return info, nil
+}
+
+// typeExpression parses a persisted type expression, once per decode.
+//
+// Takes typeString (string) which is the persisted expression text.
+//
+// Returns goast.Expr which is the parsed expression, shared by every reference to the
+// same text in the decoded template.
+// Returns error when the text is not a Go expression.
+func (d *decoder) typeExpression(typeString string) (goast.Expr, error) {
+	if expression, ok := d.typeExpressions[typeString]; ok {
+		return expression, nil
+	}
+	expression, err := parser.ParseExpr(typeString)
+	if err != nil {
+		return nil, fmt.Errorf("failed to re-parse type expression string '%s': %w", typeString, err)
+	}
+	if d.typeExpressions != nil {
+		d.typeExpressions[typeString] = expression
+	}
+	return expression, nil
 }
 
 // unpackResolvedSymbol converts a FlatBuffer resolved symbol to a domain type.
@@ -688,8 +758,9 @@ func (d *decoder) unpackPropDataSource(fb *ast_schema_gen.PropDataSourceFB) (*as
 	return pds, nil
 }
 
-// unpackPartialInvocationInfo converts a FlatBuffer partial invocation info into its
-// domain representation.
+// unpackPartialInvocationInfo decodes a partial invocation.
+//
+// It copies the wrapper before nested property values reuse it.
 //
 // Takes fb (*ast_schema_gen.PartialInvocationInfoFB) which is the FlatBuffer message to
 // unpack.
@@ -701,6 +772,8 @@ func (d *decoder) unpackPartialInvocationInfo(fb *ast_schema_gen.PartialInvocati
 	if fb == nil {
 		return nil, nil
 	}
+	own := *fb
+	fb = &own
 	info := &ast_domain.PartialInvocationInfo{
 		InvocationKey:        mem.String(fb.InvocationKey()),
 		PartialAlias:         mem.String(fb.PartialAlias()),
@@ -727,7 +800,9 @@ func (d *decoder) unpackPartialInvocationInfo(fb *ast_schema_gen.PartialInvocati
 	return info, nil
 }
 
-// unpackPropValue converts a FlatBuffer property value into a domain model.
+// unpackPropValue decodes a property value.
+//
+// It copies the wrapper before a nested expression can reuse it.
 //
 // Takes fb (*ast_schema_gen.PropValueFB) which is the serialised property value to
 // convert.
@@ -738,6 +813,8 @@ func (d *decoder) unpackPropValue(fb *ast_schema_gen.PropValueFB) (ast_domain.Pr
 	if fb == nil {
 		return ast_domain.PropValue{}, nil
 	}
+	own := *fb
+	fb = &own
 	pv := ast_domain.PropValue{
 		GoFieldName:       mem.String(fb.GoFieldName()),
 		IsLoopDependent:   fb.IsLoopDependent(),

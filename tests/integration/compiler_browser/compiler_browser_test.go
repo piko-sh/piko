@@ -24,6 +24,7 @@ import (
 	"context"
 	"flag"
 	"fmt"
+	"io/fs"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -577,6 +578,10 @@ type testFSReader struct{}
 
 func (r *testFSReader) ReadFile(_ context.Context, path string) ([]byte, error) {
 	return os.ReadFile(path)
+}
+
+func (r *testFSReader) StatFile(_ context.Context, filePath string) (fs.FileInfo, error) {
+	return os.Stat(filePath)
 }
 
 const (

@@ -32,6 +32,8 @@ import (
 	"piko.sh/piko/internal/inspector/inspector_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/typefacts"
+	"piko.sh/safeconv"
 )
 
 // CollectionServicePort is the interface for collection integration.
@@ -68,6 +70,17 @@ type CollectionServicePort interface {
 		ctx context.Context,
 		directive *collection_dto.CollectionDirectiveInfo,
 	) ([]*collection_dto.CollectionEntryPoint, error)
+
+	// ContentVersion returns the content digest of a directive's collection, which keys
+	// memoised expansions.
+	//
+	// Takes directive (*collection_dto.CollectionDirectiveInfo) which names the collection.
+	//
+	// Returns string which is the digest.
+	// Returns bool which is false when the collection cannot be versioned. It is then
+	// expanded afresh every time.
+	// Returns error when versioning fails.
+	ContentVersion(ctx context.Context, directive *collection_dto.CollectionDirectiveInfo) (string, bool, error)
 }
 
 // TypeResolver looks up and resolves types within a given scope.
@@ -80,6 +93,9 @@ type TypeResolver struct {
 
 	// collectionService resolves collection calls and is nil when disabled.
 	collectionService CollectionServicePort
+
+	// typeFacts is the handle on the type facts inspector queries. Results carry it.
+	typeFacts annotator_dto.TypeFacts
 
 	// componentsByVirtualFile indexes components by their virtual Go file path, so a
 	// declaration can be traced back to the component whose script block produced it.
@@ -100,6 +116,10 @@ type packageMemberAnnotationParams struct {
 	// canonicalPath is the full import path of the package.
 	canonicalPath string
 
+	// canonicalType is the member's type with every package qualified by its full import
+	// path, or empty when unknown.
+	canonicalType string
+
 	// memberName is the name of the package member being annotated.
 	memberName string
 
@@ -111,9 +131,6 @@ type packageMemberAnnotationParams struct {
 
 	// defColumn is the column number where the symbol is defined.
 	defColumn int
-
-	// defOffset is the byte position of the definition in the source file.
-	defOffset int
 
 	// isConst indicates whether the package member is a constant.
 	isConst bool
@@ -136,6 +153,7 @@ func NewTypeResolver(
 		inspector:               inspector,
 		virtualModule:           virtualModule,
 		collectionService:       collectionService,
+		typeFacts:               nil,
 		componentsByVirtualFile: nil,
 		virtualFileIndexOnce:    sync.Once{},
 	}
@@ -149,7 +167,16 @@ func NewTypeResolver(
 //
 // Returns *TypeResolver which is the new view, leaving the receiver unchanged.
 func (tr *TypeResolver) WithVirtualModule(virtualModule *annotator_dto.VirtualModule) *TypeResolver {
-	return NewTypeResolver(tr.inspector, virtualModule, tr.collectionService)
+	view := NewTypeResolver(tr.inspector, virtualModule, tr.collectionService)
+	view.typeFacts = tr.typeFacts
+	return view
+}
+
+// TypeFacts returns the handle on the type facts the resolver queries.
+//
+// Returns annotator_dto.TypeFacts which is nil when the type inspector has no handle.
+func (tr *TypeResolver) TypeFacts() annotator_dto.TypeFacts {
+	return tr.typeFacts
 }
 
 // Resolve annotates a template expression with its Go type.
@@ -194,23 +221,25 @@ func (tr *TypeResolver) DetermineIterationItemType(
 // DetermineIterationIndexType determines the type of the index when iterating over a
 // collection.
 //
-// Takes ctx (*AnalysisContext) which provides the analysis context.
+// Takes analysisContext (*AnalysisContext) which provides the analysis context.
 // Takes collectionTypeInfo (*ast_domain.ResolvedTypeInfo) which describes the collection
 // being iterated.
 //
 // Returns *ast_domain.ResolvedTypeInfo which is the resolved type of the iteration index,
 // defaulting to int for non-map types.
-func (tr *TypeResolver) DetermineIterationIndexType(ctx *AnalysisContext, collectionTypeInfo *ast_domain.ResolvedTypeInfo) *ast_domain.ResolvedTypeInfo {
+func (tr *TypeResolver) DetermineIterationIndexType(ctx context.Context, analysisContext *AnalysisContext, collectionTypeInfo *ast_domain.ResolvedTypeInfo) *ast_domain.ResolvedTypeInfo {
 	if collectionTypeInfo != nil && collectionTypeInfo.TypeExpression != nil {
-		underlyingType := tr.inspector.ResolveToUnderlyingAST(collectionTypeInfo.TypeExpression, ctx.CurrentGoFullPackagePath)
+		underlyingType := tr.resolveUnderlyingTypeAST(ctx, collectionTypeInfo.TypeExpression, collectionTypeInfo.CanonicalTypeString, analysisContext.CurrentGoFullPackagePath)
 		if star, ok := underlyingType.(*goast.StarExpr); ok {
 			underlyingType = star.X
 		}
 		if mapType, isMap := underlyingType.(*goast.MapType); isMap {
-			return tr.newResolvedTypeInfo(ctx, mapType.Key)
+			keyInfo := tr.newResolvedTypeInfo(analysisContext, mapType.Key)
+			keyInfo.CanonicalTypeString, _ = tr.collectionPartCanonicals(collectionTypeInfo)
+			return keyInfo
 		}
 	}
-	return tr.newResolvedTypeInfo(ctx, goast.NewIdent(typeInt))
+	return tr.newResolvedTypeInfo(analysisContext, goast.NewIdent(typeInt))
 }
 
 // indexedElementType resolves the item type of an indexed collection.
@@ -236,7 +265,7 @@ func (tr *TypeResolver) indexedElementType(
 		return nil
 	}
 
-	return tr.determineItemTypeFromCollectionType(analysisContext, collectionTypeInfo)
+	return tr.determineItemTypeFromCollectionType(ctx, analysisContext, collectionTypeInfo)
 }
 
 // lookupPikoImportAlias checks if the given alias is a user-defined Piko import alias and
@@ -259,7 +288,7 @@ func (tr *TypeResolver) lookupPikoImportAlias(goPackagePath, alias string) strin
 
 // resolveRecursive resolves and annotates an expression in its current scope.
 //
-// Takes analysisContext (*AnalysisContext) which provides the analysis state and logger.
+// Takes analysisContext (*AnalysisContext) which provides the analysis state.
 // Takes expression (ast_domain.Expression) which is the expression to resolve.
 // Takes location (ast_domain.Location) which specifies the source location.
 // Takes depth (int) which tracks recursion depth for logging.
@@ -273,23 +302,22 @@ func (tr *TypeResolver) resolveRecursive(
 	location ast_domain.Location,
 	depth int,
 ) *ast_domain.GoGeneratorAnnotation {
+	ctx, l := logger_domain.From(ctx, log)
 	if expression == nil {
-		if analysisContext.Logger.Enabled(logger_domain.LevelTrace) {
-			analysisContext.Logger.Trace("resolveRecursive: nil expression", logger_domain.Int(logKeyDepth, depth))
-		}
+		l.Trace(ctx, "resolveRecursive: nil expression", logger_domain.Int(logKeyDepth, depth))
 		return nil
 	}
 
-	if analysisContext.Logger.Enabled(logger_domain.LevelTrace) {
-		analysisContext.Logger.Trace("Enter resolveRecursive", logger_domain.Int(logKeyDepth, depth), logger_domain.String("expr", expression.String()))
+	if l.Enabled(ctx, logger_domain.LevelTrace) {
+		l.Trace(ctx, "Enter resolveRecursive", logger_domain.Int(logKeyDepth, depth), logger_domain.String("expr", expression.String()))
 	}
 
 	ann := tr.dispatchExpressionType(ctx, analysisContext, expression, location, depth)
 	tr.stampUnderlyingType(ann)
 	tr.propagateAnnotation(expression, ann)
 
-	if analysisContext.Logger.Enabled(logger_domain.LevelTrace) {
-		analysisContext.Logger.Trace("Exit resolveRecursive", logger_domain.Int(logKeyDepth, depth), logger_domain.String("resolvedType", tr.logAnn(ann)))
+	if l.Enabled(ctx, logger_domain.LevelTrace) {
+		l.Trace(ctx, "Exit resolveRecursive", logger_domain.Int(logKeyDepth, depth), logger_domain.String("resolvedType", tr.logAnn(ann)))
 	}
 	return ann
 }
@@ -379,7 +407,8 @@ func (tr *TypeResolver) dispatchExpressionType(
 // Returns *ast_domain.GoGeneratorAnnotation which holds the type information, or a blank
 // identifier annotation when the name is "_".
 func (*TypeResolver) resolveIdentifierExpression(
-	ctx context.Context, analysisContext *AnalysisContext, analyser *typeExpressionAnalyser, n *ast_domain.Identifier,
+	ctx context.Context,
+	analysisContext *AnalysisContext, analyser *typeExpressionAnalyser, n *ast_domain.Identifier,
 	location ast_domain.Location, depth int,
 ) *ast_domain.GoGeneratorAnnotation {
 	if n.Name == "_" {
@@ -391,10 +420,10 @@ func (*TypeResolver) resolveIdentifierExpression(
 	}
 
 	if unexportedFunction := analyser.typeResolver.findUnexportedFuncDeclInCurrentContext(analysisContext, n.Name); unexportedFunction != nil {
-		return handleUnexportedFunctionAccess(analysisContext, n, location, depth+1)
+		return handleUnexportedFunctionAccess(ctx, analysisContext, n, location, depth+1)
 	}
 
-	return handleUndefinedIdentifier(analysisContext, n, location, depth+1)
+	return handleUndefinedIdentifier(ctx, analysisContext, n, location, depth+1)
 }
 
 // propagateAnnotation sets the given annotation on an expression and all its child
@@ -452,7 +481,7 @@ func (tr *TypeResolver) tryResolveSymbol(ctx context.Context, analysisContext *A
 
 // resolvePackageMember resolves a member access on an imported package.
 //
-// Takes ctx (*AnalysisContext) which provides the analysis state.
+// Takes analysisContext (*AnalysisContext) which provides the analysis state.
 // Takes packageAlias (string) which is the package alias used in the source.
 // Takes prop (*ast_domain.Identifier) which is the member being accessed.
 // Takes n (*ast_domain.MemberExpression) which is the full member expression node.
@@ -462,71 +491,50 @@ func (tr *TypeResolver) tryResolveSymbol(ctx context.Context, analysisContext *A
 // Returns *ast_domain.GoGeneratorAnnotation which contains the resolved type information,
 // or a fallback annotation if resolution fails.
 func (tr *TypeResolver) resolvePackageMember(
-	ctx *AnalysisContext,
+	ctx context.Context,
+	analysisContext *AnalysisContext,
 	packageAlias string,
 	prop *ast_domain.Identifier,
 	n *ast_domain.MemberExpression,
 	location ast_domain.Location,
 	depth int,
 ) *ast_domain.GoGeneratorAnnotation {
-	if ctx.Logger.Enabled(logger_domain.LevelTrace) {
-		ctx.Logger.Trace("Enter resolvePackageMember",
-			logger_domain.String("pkg", packageAlias),
-			logger_domain.String("member", prop.Name),
-			logger_domain.Int(logKeyDepth, depth))
-	}
+	ctx, l := logger_domain.From(ctx, log)
+	l.Trace(ctx, "Enter resolvePackageMember",
+		logger_domain.String("pkg", packageAlias),
+		logger_domain.String("member", prop.Name),
+		logger_domain.Int(logKeyDepth, depth))
 
 	if packageAlias == "" {
 		return newFallbackAnnotation()
 	}
 
-	imports := tr.inspector.GetImportsForFile(ctx.CurrentGoFullPackagePath, ctx.CurrentGoSourcePath)
-	canonicalPath := imports[packageAlias]
+	canonicalPath := tr.inspector.GetImportsForFile(analysisContext.CurrentGoFullPackagePath, analysisContext.CurrentGoSourcePath)[packageAlias]
 
-	if tr.inspector.FindFuncSignature(packageAlias, prop.Name, ctx.CurrentGoFullPackagePath, ctx.CurrentGoSourcePath) != nil {
-		if ctx.Logger.Enabled(logger_domain.LevelTrace) {
-			ctx.Logger.Trace("Found function in package",
-				logger_domain.String("func", prop.Name),
-				logger_domain.String("pkg", packageAlias))
-		}
+	if tr.inspector.FindFuncSignature(packageAlias, prop.Name, analysisContext.CurrentGoFullPackagePath, analysisContext.CurrentGoSourcePath) != nil {
+		l.Trace(ctx, "Found function in package",
+			logger_domain.String("func", prop.Name),
+			logger_domain.String("pkg", packageAlias))
 		return newPackageFunctionAnnotation(packageMemberAnnotationParams{
 			typeExpr:      nil,
 			packageAlias:  packageAlias,
 			canonicalPath: canonicalPath,
+			canonicalType: "",
 			memberName:    prop.Name,
 			loc:           location,
 			defLine:       0,
 			defColumn:     0,
-			defOffset:     0,
 			isConst:       false,
 		})
 	}
 
-	if variable := tr.inspector.FindPackageVariable(packageAlias, prop.Name, ctx.CurrentGoFullPackagePath, ctx.CurrentGoSourcePath); variable != nil {
-		if ctx.Logger.Enabled(logger_domain.LevelTrace) {
-			ctx.Logger.Trace("Found variable in package",
-				logger_domain.String("var", prop.Name),
-				logger_domain.String("pkg", packageAlias),
-				logger_domain.String("type", variable.TypeString))
-		}
-		return newPackageVariableAnnotation(packageMemberAnnotationParams{
-			typeExpr:      goastutil.TypeStringToAST(variable.TypeString),
-			packageAlias:  packageAlias,
-			canonicalPath: canonicalPath,
-			memberName:    prop.Name,
-			loc:           location,
-			defLine:       variable.DefinitionLine,
-			defColumn:     variable.DefinitionColumn,
-			defOffset:     0,
-			isConst:       variable.IsConst,
-		})
+	if variable := tr.inspector.FindPackageVariable(packageAlias, prop.Name, analysisContext.CurrentGoFullPackagePath, analysisContext.CurrentGoSourcePath); variable != nil {
+		return tr.packageVariableAnnotation(ctx, analysisContext, variable, packageAlias, canonicalPath, prop.Name, location)
 	}
 
 	message := fmt.Sprintf("Undefined symbol '%s' in package '%s'", prop.Name, packageAlias)
-	if ctx.Logger.Enabled(logger_domain.LevelTrace) {
-		ctx.Logger.Trace(logKeyDiagnostic, logger_domain.String(logKeyMessage, message))
-	}
-	ctx.addDiagnosticForExpression(ast_domain.Error, message, n, location.Add(n.RelativeLocation), n.GoAnnotations, annotator_dto.CodeUndefinedMember)
+	l.Trace(ctx, logKeyDiagnostic, logger_domain.String(logKeyMessage, message))
+	analysisContext.addDiagnosticForExpression(ast_domain.Error, message, n, location.Add(n.RelativeLocation), n.GoAnnotations, annotator_dto.CodeUndefinedMember)
 	return newFallbackAnnotation()
 }
 
@@ -556,28 +564,28 @@ func (tr *TypeResolver) tryInferFromArrayLiteral(ctx context.Context, analysisCo
 
 // determineItemTypeFromCollectionType finds the item type of a collection.
 //
-// Takes ctx (*AnalysisContext) which provides the current analysis context.
+// Takes analysisContext (*AnalysisContext) which provides the current analysis context.
 // Takes collectionTypeInfo (*ast_domain.ResolvedTypeInfo) which describes the collection
 // type to get the item type from.
 //
 // Returns *ast_domain.ResolvedTypeInfo which describes the item type of the collection,
 // or nil if the type cannot be indexed.
-func (tr *TypeResolver) determineItemTypeFromCollectionType(ctx *AnalysisContext, collectionTypeInfo *ast_domain.ResolvedTypeInfo) *ast_domain.ResolvedTypeInfo {
-	effectiveCtx := ctx
-	if collectionTypeInfo.CanonicalPackagePath != "" && collectionTypeInfo.CanonicalPackagePath != ctx.CurrentGoFullPackagePath {
+func (tr *TypeResolver) determineItemTypeFromCollectionType(ctx context.Context, analysisContext *AnalysisContext, collectionTypeInfo *ast_domain.ResolvedTypeInfo) *ast_domain.ResolvedTypeInfo {
+	effectiveCtx := analysisContext
+	if collectionTypeInfo.CanonicalPackagePath != "" && collectionTypeInfo.CanonicalPackagePath != analysisContext.CurrentGoFullPackagePath {
 		pkgFiles := tr.inspector.GetFilesForPackage(collectionTypeInfo.CanonicalPackagePath)
 		if len(pkgFiles) > 0 {
 			effectiveFilePath := pkgFiles[0]
-			effectiveCtx = ctx.ForNewPackageContext(
+			effectiveCtx = analysisContext.ForNewPackageContext(
 				collectionTypeInfo.CanonicalPackagePath,
-				ctx.CurrentGoPackageName,
+				analysisContext.CurrentGoPackageName,
 				effectiveFilePath,
-				ctx.SFCSourcePath,
+				analysisContext.SFCSourcePath,
 			)
 		}
 	}
 
-	underlyingType := tr.inspector.ResolveToUnderlyingAST(collectionTypeInfo.TypeExpression, effectiveCtx.CurrentGoSourcePath)
+	underlyingType := tr.resolveUnderlyingTypeAST(ctx, collectionTypeInfo.TypeExpression, collectionTypeInfo.CanonicalTypeString, effectiveCtx.CurrentGoSourcePath)
 
 	if star, ok := underlyingType.(*goast.StarExpr); ok {
 		underlyingType = star.X
@@ -609,6 +617,9 @@ func (tr *TypeResolver) determineItemTypeFromCollectionType(ctx *AnalysisContext
 func (tr *TypeResolver) resolveCollectionElementType(ctx *AnalysisContext, elementType goast.Expr, collectionTypeInfo *ast_domain.ResolvedTypeInfo) *ast_domain.ResolvedTypeInfo {
 	result := tr.newResolvedTypeInfo(ctx, elementType)
 	tr.inheritPackagePathFromCollection(result, elementType, collectionTypeInfo)
+	if result != nil {
+		_, result.CanonicalTypeString = tr.collectionPartCanonicals(collectionTypeInfo)
+	}
 	return result
 }
 
@@ -645,7 +656,7 @@ func (tr *TypeResolver) newResolvedTypeInfo(ctx *AnalysisContext, typeExpr goast
 		return nil
 	}
 
-	if identifier, ok := typeExpr.(*goast.Ident); ok && goastutil.IsPrimitiveOrBuiltin(identifier.Name) {
+	if identifier, ok := typeExpr.(*goast.Ident); ok && (typefacts.IsPredeclared(identifier.Name) || typefacts.IsTypeExpressionKeyword(identifier.Name)) {
 		info := ast_domain.ResolvedTypeInfo{}
 		info.TypeExpression = typeExpr
 		return &info
@@ -670,6 +681,7 @@ func (tr *TypeResolver) newResolvedTypeInfo(ctx *AnalysisContext, typeExpr goast
 		TypeExpression:          typeExpr,
 		PackageAlias:            finalAlias,
 		CanonicalPackagePath:    canonicalPath,
+		CanonicalTypeString:     "",
 		IsSynthetic:             false,
 		IsExportedPackageSymbol: false,
 		InitialPackagePath:      "",
@@ -703,7 +715,7 @@ func findPackagePathDefiningType(packages map[string]*inspector_dto.Package, pac
 // validateCallArguments validates function call arguments against a function signature by
 // checking argument count and each argument's type compatibility.
 //
-// Takes ctx (*AnalysisContext) which collects diagnostics.
+// Takes analysisContext (*AnalysisContext) which collects diagnostics.
 // Takes n (*ast_domain.CallExpression) which is the call expression to validate.
 // Takes sig (*inspector_dto.FunctionSignature) which describes the expected parameters. A
 // nil signature skips validation.
@@ -713,13 +725,13 @@ func findPackagePathDefiningType(packages map[string]*inspector_dto.Package, pac
 // function being called.
 // Takes location (ast_domain.Location) which is the source position for error reporting.
 func (*TypeResolver) validateCallArguments(
-	ctx *AnalysisContext,
+	ctx context.Context,
+	analysisContext *AnalysisContext,
 	n *ast_domain.CallExpression,
 	sig *inspector_dto.FunctionSignature,
 	argAnns []*ast_domain.GoGeneratorAnnotation,
 	baseAnn *ast_domain.GoGeneratorAnnotation,
 	location ast_domain.Location,
-	_ int,
 ) {
 	if sig == nil {
 		return
@@ -727,16 +739,33 @@ func (*TypeResolver) validateCallArguments(
 
 	isVariadic := isSignatureVariadic(sig)
 
-	if !validateArgumentCount(ctx, n, sig, isVariadic, location) {
+	if !validateArgumentCount(ctx, analysisContext, n, sig, isVariadic, location) {
 		return
 	}
 
-	validateEachArgument(ctx, n, sig, argAnns, baseAnn, isVariadic, location)
+	for i, sourceAnn := range argAnns[:min(len(argAnns), len(n.Args))] {
+		argExpr := n.Args[i]
+		if sourceAnn == nil || sourceAnn.ResolvedType == nil || sourceAnn.ResolvedType.TypeExpression == nil {
+			continue
+		}
+
+		validateSingleArgument(ctx, &argumentValidationContext{
+			ctx:        analysisContext,
+			callExpr:   n,
+			signature:  sig,
+			argExpr:    argExpr,
+			sourceAnn:  sourceAnn,
+			baseAnn:    baseAnn,
+			argIndex:   i,
+			isVariadic: isVariadic,
+			location:   location,
+		})
+	}
 }
 
 // argumentValidationContext holds the data needed to check argument types.
 type argumentValidationContext struct {
-	// ctx provides logging and diagnostic reporting during validation.
+	// ctx collects the diagnostics reported during validation.
 	ctx *AnalysisContext
 
 	// callExpr is the function call expression being validated.
@@ -809,17 +838,21 @@ func (tr *TypeResolver) buildReturnTypeAnnotation(
 	baseAnn *ast_domain.GoGeneratorAnnotation,
 	methodInfo *inspector_dto.Method,
 ) *ast_domain.GoGeneratorAnnotation {
-	returnType := goastutil.TypeStringToAST(sig.Results[0])
+	returnType := inspector_domain.FirstResultExpression(sig)
 	newPackageAlias := ""
 	if baseAnn != nil && baseAnn.ResolvedType != nil {
 		newPackageAlias = getPackageAliasFromType(returnType, baseAnn.ResolvedType.PackageAlias)
 	}
 
-	canonicalPackagePath := tr.resolveReturnTypeCanonicalPath(analysisContext, returnType, newPackageAlias, methodInfo)
+	canonicalPackagePath, fromSignature := returnTypeCanonicalPath(sig, newPackageAlias)
+	if !fromSignature {
+		canonicalPackagePath = tr.resolveReturnTypeCanonicalPath(ctx, analysisContext, returnType, newPackageAlias, methodInfo)
+	}
 	resolvedTypeInfo := &ast_domain.ResolvedTypeInfo{
 		TypeExpression:          returnType,
 		PackageAlias:            newPackageAlias,
 		CanonicalPackagePath:    canonicalPackagePath,
+		CanonicalTypeString:     signatureResultCanonical(sig, 0),
 		IsSynthetic:             false,
 		IsExportedPackageSymbol: false,
 		InitialPackagePath:      "",
@@ -835,8 +868,8 @@ func (tr *TypeResolver) buildReturnTypeAnnotation(
 
 // resolveReturnTypeCanonicalPath resolves the canonical package path for a return type.
 //
-// Takes ctx (*AnalysisContext) which provides the current analysis state for fallback
-// context.
+// Takes analysisContext (*AnalysisContext) which provides the current analysis state for
+// fallback context.
 // Takes packageAlias (string) which is the package alias extracted from the return type
 // expression.
 // Takes methodInfo (*inspector_dto.Method) which provides the method's defining context
@@ -845,11 +878,13 @@ func (tr *TypeResolver) buildReturnTypeAnnotation(
 // Returns string which is the canonical package path for the return type, or empty if the
 // alias cannot be resolved.
 func (tr *TypeResolver) resolveReturnTypeCanonicalPath(
-	ctx *AnalysisContext,
+	ctx context.Context,
+	analysisContext *AnalysisContext,
 	_ goast.Expr,
 	packageAlias string,
 	methodInfo *inspector_dto.Method,
 ) string {
+	ctx, l := logger_domain.From(ctx, log)
 	if packageAlias == "" {
 		return ""
 	}
@@ -858,39 +893,33 @@ func (tr *TypeResolver) resolveReturnTypeCanonicalPath(
 	if methodInfo != nil && methodInfo.DefinitionFilePath != "" {
 		importerPackagePath = methodInfo.DeclaringPackagePath
 		importerFilePath = methodInfo.DefinitionFilePath
-		if ctx.Logger.Enabled(logger_domain.LevelTrace) {
-			ctx.Logger.Trace("[resolveReturnTypeCanonicalPath] Using method's defining context",
-				logger_domain.String("packageAlias", packageAlias),
-				logger_domain.String("methodPackage", importerPackagePath),
-				logger_domain.String("methodFile", importerFilePath),
-			)
-		}
+		l.Trace(ctx, "[resolveReturnTypeCanonicalPath] Using method's defining context",
+			logger_domain.String("packageAlias", packageAlias),
+			logger_domain.String("methodPackage", importerPackagePath),
+			logger_domain.String("methodFile", importerFilePath),
+		)
 	} else {
-		importerPackagePath = ctx.CurrentGoFullPackagePath
-		importerFilePath = ctx.CurrentGoSourcePath
-		if ctx.Logger.Enabled(logger_domain.LevelTrace) {
-			ctx.Logger.Trace("[resolveReturnTypeCanonicalPath] Using caller's context (no method info)",
-				logger_domain.String("packageAlias", packageAlias),
-				logger_domain.String("callerPackage", importerPackagePath),
-				logger_domain.String("callerFile", importerFilePath),
-			)
-		}
+		importerPackagePath = analysisContext.CurrentGoFullPackagePath
+		importerFilePath = analysisContext.CurrentGoSourcePath
+		l.Trace(ctx, "[resolveReturnTypeCanonicalPath] Using caller's context (no method info)",
+			logger_domain.String("packageAlias", packageAlias),
+			logger_domain.String("callerPackage", importerPackagePath),
+			logger_domain.String("callerFile", importerFilePath),
+		)
 	}
 
 	canonicalPath := tr.inspector.ResolvePackageAlias(packageAlias, importerPackagePath, importerFilePath)
-	if ctx.Logger.Enabled(logger_domain.LevelTrace) {
-		ctx.Logger.Trace("[resolveReturnTypeCanonicalPath] Resolved canonical path",
-			logger_domain.String("packageAlias", packageAlias),
-			logger_domain.String("canonicalPath", canonicalPath),
-		)
-	}
+	l.Trace(ctx, "[resolveReturnTypeCanonicalPath] Resolved canonical path",
+		logger_domain.String("packageAlias", packageAlias),
+		logger_domain.String("canonicalPath", canonicalPath),
+	)
 	return canonicalPath
 }
 
 // diagnoseCallFailure logs details when a call cannot be resolved and returns a fallback
 // annotation.
 //
-// Takes ctx (*AnalysisContext) which provides the analysis state and logger.
+// Takes analysisContext (*AnalysisContext) which provides the analysis state.
 // Takes n (*ast_domain.CallExpression) which is the call that could not be resolved.
 // Takes calleeAnn (*ast_domain.GoGeneratorAnnotation) which is the callee annotation if
 // known.
@@ -899,42 +928,42 @@ func (tr *TypeResolver) resolveReturnTypeCanonicalPath(
 //
 // Returns *ast_domain.GoGeneratorAnnotation which is a fallback annotation.
 func (tr *TypeResolver) diagnoseCallFailure(
-	ctx *AnalysisContext,
+	ctx context.Context,
+	analysisContext *AnalysisContext,
 	n *ast_domain.CallExpression,
 	calleeAnn *ast_domain.GoGeneratorAnnotation,
 	location ast_domain.Location,
 	depth int,
 ) *ast_domain.GoGeneratorAnnotation {
-	if ctx.Logger.Enabled(logger_domain.LevelTrace) {
-		ctx.Logger.Trace("Enter diagnoseCallFailure", logger_domain.String("callee", n.Callee.String()), logger_domain.Int(logKeyDepth, depth))
+	ctx, l := logger_domain.From(ctx, log)
+	if l.Enabled(ctx, logger_domain.LevelTrace) {
+		l.Trace(ctx, "Enter diagnoseCallFailure", logger_domain.String("callee", n.Callee.String()), logger_domain.Int(logKeyDepth, depth))
 	}
 
 	fallback := newFallbackAnnotation()
 
-	if diagnoseNonCallableExpression(ctx, n, calleeAnn, location) {
+	if diagnoseNonCallableExpression(ctx, analysisContext, n, calleeAnn, location) {
 		return fallback
 	}
 
-	message := tr.buildUndefinedCalleeMessage(ctx, n)
-	if ctx.Logger.Enabled(logger_domain.LevelTrace) {
-		ctx.Logger.Trace(logKeyDiagnostic, logger_domain.String(logKeyMessage, message))
-	}
-	ctx.addDiagnosticForExpression(ast_domain.Error, message, n.Callee, location.Add(n.Callee.GetRelativeLocation()), n.GoAnnotations, annotator_dto.CodeInvalidFunctionCall)
+	message := tr.buildUndefinedCalleeMessage(ctx, analysisContext, n)
+	l.Trace(ctx, logKeyDiagnostic, logger_domain.String(logKeyMessage, message))
+	analysisContext.addDiagnosticForExpression(ast_domain.Error, message, n.Callee, location.Add(n.Callee.GetRelativeLocation()), n.GoAnnotations, annotator_dto.CodeInvalidFunctionCall)
 	return fallback
 }
 
 // buildUndefinedCalleeMessage builds an error message for a call to a function or method
 // that cannot be found.
 //
-// Takes ctx (*AnalysisContext) which provides the analysis context.
+// Takes analysisContext (*AnalysisContext) which provides the analysis context.
 // Takes n (*ast_domain.CallExpression) which is the call expression with the unknown
 // callee.
 //
 // Returns string which is the error message, with a suggestion if one is found.
-func (tr *TypeResolver) buildUndefinedCalleeMessage(ctx *AnalysisContext, n *ast_domain.CallExpression) string {
+func (tr *TypeResolver) buildUndefinedCalleeMessage(ctx context.Context, analysisContext *AnalysisContext, n *ast_domain.CallExpression) string {
 	message := fmt.Sprintf("Could not find definition for function/method '%s'", n.Callee.String())
 
-	suggestion := tr.findCallSuggestion(ctx, n.Callee)
+	suggestion := tr.findCallSuggestion(ctx, analysisContext, n.Callee)
 	if suggestion != "" {
 		message += fmt.Sprintf(". Did you mean '%s'?", suggestion)
 	}
@@ -944,17 +973,17 @@ func (tr *TypeResolver) buildUndefinedCalleeMessage(ctx *AnalysisContext, n *ast
 
 // findCallSuggestion finds a suggestion for a mistyped function call.
 //
-// Takes ctx (*AnalysisContext) which holds the current analysis state.
+// Takes analysisContext (*AnalysisContext) which holds the current analysis state.
 // Takes callee (ast_domain.Expression) which is the mistyped callee.
 //
 // Returns string which is the suggested correction, or empty if none found.
-func (tr *TypeResolver) findCallSuggestion(ctx *AnalysisContext, callee ast_domain.Expression) string {
+func (tr *TypeResolver) findCallSuggestion(ctx context.Context, analysisContext *AnalysisContext, callee ast_domain.Expression) string {
 	if baseIdent, isIdent := callee.(*ast_domain.Identifier); isIdent {
-		return tr.findIdentifierCallSuggestion(ctx, baseIdent.Name)
+		return tr.findIdentifierCallSuggestion(analysisContext, baseIdent.Name)
 	}
 
 	if member, isMember := callee.(*ast_domain.MemberExpression); isMember {
-		return tr.findMemberCallSuggestion(ctx, member)
+		return tr.findMemberCallSuggestion(ctx, analysisContext, member)
 	}
 
 	return ""
@@ -969,7 +998,7 @@ func (tr *TypeResolver) findCallSuggestion(ctx *AnalysisContext, callee ast_doma
 // found.
 func (*TypeResolver) findIdentifierCallSuggestion(ctx *AnalysisContext, name string) string {
 	var functionSymbols []string
-	for _, symbol := range ctx.Symbols.symbols {
+	for symbol := range ctx.Symbols.CurrentScopeSymbols() {
 		if typeIdent, isIdent := symbol.TypeInfo.TypeExpression.(*goast.Ident); isIdent && typeIdent.Name == typeFunction {
 			functionSymbols = append(functionSymbols, symbol.Name)
 		}
@@ -979,12 +1008,12 @@ func (*TypeResolver) findIdentifierCallSuggestion(ctx *AnalysisContext, name str
 
 // findMemberCallSuggestion finds a suggestion for a misspelt method name.
 //
-// Takes ctx (*AnalysisContext) which provides the current analysis state.
+// Takes analysisContext (*AnalysisContext) which provides the current analysis state.
 // Takes member (*ast_domain.MemberExpression) which is the member expression to find
 // suggestions for.
 //
 // Returns string which is the closest matching method name, or empty if none is found.
-func (tr *TypeResolver) findMemberCallSuggestion(ctx *AnalysisContext, member *ast_domain.MemberExpression) string {
+func (tr *TypeResolver) findMemberCallSuggestion(ctx context.Context, analysisContext *AnalysisContext, member *ast_domain.MemberExpression) string {
 	baseAnn := getAnnotationFromExpression(member.Base)
 	if baseAnn == nil || baseAnn.ResolvedType == nil || baseAnn.ResolvedType.TypeExpression == nil {
 		return ""
@@ -992,9 +1021,10 @@ func (tr *TypeResolver) findMemberCallSuggestion(ctx *AnalysisContext, member *a
 
 	propName := getPropertyName(member)
 	candidates := tr.inspector.GetAllFieldsAndMethods(
+		ctx,
 		baseAnn.ResolvedType.TypeExpression,
-		ctx.CurrentGoFullPackagePath,
-		ctx.CurrentGoSourcePath,
+		analysisContext.CurrentGoFullPackagePath,
+		analysisContext.CurrentGoSourcePath,
 	)
 
 	return findClosestMatch(propName, candidates)
@@ -1015,6 +1045,8 @@ func (*TypeResolver) parseSignatureFromFuncType(fnType *goast.FuncType, packageA
 	return &inspector_dto.FunctionSignature{
 		Params:               parseFieldListTypeStrings(fnType.Params, packageAlias),
 		Results:              parseFieldListTypeStrings(fnType.Results, packageAlias),
+		CanonicalParams:      nil,
+		CanonicalResults:     nil,
 		ParamNames:           nil,
 		TypeParamNames:       nil,
 		TypeParamConstraints: nil,
@@ -1044,6 +1076,7 @@ func newPackageFunctionAnnotation(p packageMemberAnnotationParams) *ast_domain.G
 		TypeExpression:          goast.NewIdent(typeFunction),
 		PackageAlias:            p.packageAlias,
 		CanonicalPackagePath:    p.canonicalPath,
+		CanonicalTypeString:     "",
 		IsSynthetic:             false,
 		IsExportedPackageSymbol: false,
 		InitialPackagePath:      "",
@@ -1056,6 +1089,50 @@ func newPackageFunctionAnnotation(p packageMemberAnnotationParams) *ast_domain.G
 		DeclarationLocation: ast_domain.Location{},
 	}
 	return &annotation
+}
+
+// packageVariableAnnotation records an imported variable or constant and maps its
+// declaration in a virtual Go file back to the component source.
+//
+// Takes analysisContext (*AnalysisContext) which provides the logger.
+// Takes variable (*inspector_dto.Variable) which is the package-level variable.
+// Takes packageAlias (string) which is the alias the package is imported under.
+// Takes canonicalPath (string) which is the package's import path.
+// Takes memberName (string) which is the variable's name.
+// Takes location (ast_domain.Location) which is where the variable is referenced.
+//
+// Returns *ast_domain.GoGeneratorAnnotation which holds the variable's type and symbol.
+func (tr *TypeResolver) packageVariableAnnotation(
+	ctx context.Context,
+	analysisContext *AnalysisContext,
+	variable *inspector_dto.Variable,
+	packageAlias, canonicalPath, memberName string,
+	location ast_domain.Location,
+) *ast_domain.GoGeneratorAnnotation {
+	ctx, l := logger_domain.From(ctx, log)
+	l.Trace(ctx, "Found variable in package",
+		logger_domain.String("var", memberName),
+		logger_domain.String("pkg", packageAlias),
+		logger_domain.String("type", variable.TypeString))
+	declaration := ast_domain.Location{Line: safeconv.IntToInt32(variable.DefinitionLine), Column: safeconv.IntToInt32(variable.DefinitionColumn)}
+	if variable.DefinedInFilePath != "" {
+		declaration = tr.unmapVirtualLocationToOriginal(analysisContext, variable.DefinedInFilePath, declaration)
+	}
+	annotation := newPackageVariableAnnotation(packageMemberAnnotationParams{
+		typeExpr:      inspector_domain.VariableTypeExpression(variable),
+		packageAlias:  packageAlias,
+		canonicalPath: canonicalPath,
+		canonicalType: variable.CanonicalTypeString,
+		memberName:    memberName,
+		loc:           location,
+		defLine:       int(declaration.Line),
+		defColumn:     int(declaration.Column),
+		isConst:       variable.IsConst,
+	})
+	if variable.DefinedInFilePath != "" {
+		annotation.GeneratedSourcePath = new(variable.DefinedInFilePath)
+	}
+	return annotation
 }
 
 // newPackageVariableAnnotation creates an annotation for a package-level variable
@@ -1073,6 +1150,7 @@ func newPackageVariableAnnotation(p packageMemberAnnotationParams) *ast_domain.G
 		TypeExpression:          p.typeExpr,
 		PackageAlias:            p.packageAlias,
 		CanonicalPackagePath:    p.canonicalPath,
+		CanonicalTypeString:     p.canonicalType,
 		IsSynthetic:             false,
 		IsExportedPackageSymbol: false,
 		InitialPackagePath:      "",
@@ -1083,9 +1161,8 @@ func newPackageVariableAnnotation(p packageMemberAnnotationParams) *ast_domain.G
 		Name:              p.memberName,
 		ReferenceLocation: p.loc,
 		DeclarationLocation: ast_domain.Location{
-			Line:   p.defLine,
-			Column: p.defColumn,
-			Offset: p.defOffset,
+			Line:   safeconv.IntToInt32(p.defLine),
+			Column: safeconv.IntToInt32(p.defColumn),
 		},
 	}
 	annotation.IsStatic = p.isConst
@@ -1109,7 +1186,7 @@ func isSignatureVariadic(sig *inspector_dto.FunctionSignature) bool {
 // validateArgumentCount checks that the number of arguments in a function call matches
 // the expected count from the function signature.
 //
-// Takes ctx (*AnalysisContext) which provides the analysis state and logger.
+// Takes analysisContext (*AnalysisContext) which provides the analysis state.
 // Takes n (*ast_domain.CallExpression) which is the call expression to check.
 // Takes sig (*inspector_dto.FunctionSignature) which defines the expected parameters.
 // Takes isVariadic (bool) which shows whether a variable number of arguments is
@@ -1117,15 +1194,21 @@ func isSignatureVariadic(sig *inspector_dto.FunctionSignature) bool {
 // Takes location (ast_domain.Location) which is the source location for errors.
 //
 // Returns bool which is true when the argument count is valid.
-func validateArgumentCount(ctx *AnalysisContext, n *ast_domain.CallExpression, sig *inspector_dto.FunctionSignature, isVariadic bool, location ast_domain.Location) bool {
+func validateArgumentCount(
+	ctx context.Context,
+	analysisContext *AnalysisContext,
+	n *ast_domain.CallExpression,
+	sig *inspector_dto.FunctionSignature,
+	isVariadic bool,
+	location ast_domain.Location,
+) bool {
+	ctx, l := logger_domain.From(ctx, log)
 	if isVariadic {
 		minArgs := len(sig.Params) - 1
 		if len(n.Args) < minArgs {
 			message := fmt.Sprintf("Incorrect number of arguments for call to '%s': expected at least %d, but got %d", n.Callee.String(), minArgs, len(n.Args))
-			if ctx.Logger.Enabled(logger_domain.LevelTrace) {
-				ctx.Logger.Trace(logKeyDiagnostic, logger_domain.String(logKeyMessage, message))
-			}
-			ctx.addDiagnosticForExpression(ast_domain.Error, message, n, location.Add(n.RelativeLocation), n.GoAnnotations, annotator_dto.CodeInvalidFunctionCall)
+			l.Trace(ctx, logKeyDiagnostic, logger_domain.String(logKeyMessage, message))
+			analysisContext.addDiagnosticForExpression(ast_domain.Error, message, n, location.Add(n.RelativeLocation), n.GoAnnotations, annotator_dto.CodeInvalidFunctionCall)
 			return false
 		}
 		return true
@@ -1133,55 +1216,11 @@ func validateArgumentCount(ctx *AnalysisContext, n *ast_domain.CallExpression, s
 
 	if len(n.Args) != len(sig.Params) {
 		message := fmt.Sprintf("Incorrect number of arguments for call to '%s': expected %d, but got %d", n.Callee.String(), len(sig.Params), len(n.Args))
-		if ctx.Logger.Enabled(logger_domain.LevelTrace) {
-			ctx.Logger.Trace(logKeyDiagnostic, logger_domain.String(logKeyMessage, message))
-		}
-		ctx.addDiagnosticForExpression(ast_domain.Error, message, n, location.Add(n.RelativeLocation), n.GoAnnotations, annotator_dto.CodeInvalidFunctionCall)
+		l.Trace(ctx, logKeyDiagnostic, logger_domain.String(logKeyMessage, message))
+		analysisContext.addDiagnosticForExpression(ast_domain.Error, message, n, location.Add(n.RelativeLocation), n.GoAnnotations, annotator_dto.CodeInvalidFunctionCall)
 		return false
 	}
 	return true
-}
-
-// validateEachArgument checks each argument type against the expected parameter type in a
-// function call.
-//
-// Takes ctx (*AnalysisContext) which holds the analysis state.
-// Takes n (*ast_domain.CallExpression) which is the call expression being checked.
-// Takes sig (*inspector_dto.FunctionSignature) which defines the expected parameter
-// types.
-// Takes argAnns ([]*ast_domain.GoGeneratorAnnotation) which holds type details for each
-// argument.
-// Takes baseAnn (*ast_domain.GoGeneratorAnnotation) which provides the base type context.
-// Takes isVariadic (bool) which indicates whether a variable number of arguments is
-// supported.
-// Takes location (ast_domain.Location) which specifies where to report any errors.
-func validateEachArgument(
-	ctx *AnalysisContext,
-	n *ast_domain.CallExpression,
-	sig *inspector_dto.FunctionSignature,
-	argAnns []*ast_domain.GoGeneratorAnnotation,
-	baseAnn *ast_domain.GoGeneratorAnnotation,
-	isVariadic bool,
-	location ast_domain.Location,
-) {
-	for i, argExpr := range n.Args {
-		sourceAnn := argAnns[i]
-		if sourceAnn == nil || sourceAnn.ResolvedType == nil || sourceAnn.ResolvedType.TypeExpression == nil {
-			continue
-		}
-
-		validateSingleArgument(&argumentValidationContext{
-			ctx:        ctx,
-			callExpr:   n,
-			signature:  sig,
-			argExpr:    argExpr,
-			sourceAnn:  sourceAnn,
-			baseAnn:    baseAnn,
-			argIndex:   i,
-			isVariadic: isVariadic,
-			location:   location,
-		})
-	}
 }
 
 // validateSingleArgument checks that a single argument can be assigned to its matching
@@ -1189,30 +1228,28 @@ func validateEachArgument(
 //
 // Takes params (*argumentValidationContext) which holds the argument, its expected type
 // from the function signature, and the context for reporting any type mismatch errors.
-func validateSingleArgument(params *argumentValidationContext) {
+func validateSingleArgument(ctx context.Context, params *argumentValidationContext) {
+	ctx, l := logger_domain.From(ctx, log)
 	destParamType := getExpectedParamType(params.signature, params.argIndex, params.isVariadic)
-	destTypeExpr := goastutil.TypeStringToAST(destParamType)
+	destTypeExpr := inspector_domain.ParseTypeExpression(destParamType)
 
 	destPackageAlias := params.ctx.CurrentGoPackageName
 	if params.baseAnn != nil && params.baseAnn.ResolvedType != nil {
 		destPackageAlias = getPackageAliasFromType(destTypeExpr, params.baseAnn.ResolvedType.PackageAlias)
 	}
 	destInfo := newSimpleTypeInfoWithAlias(destTypeExpr, destPackageAlias)
+	destInfo.CanonicalTypeString = expectedParamCanonical(params.signature, params.argIndex, params.isVariadic)
 
 	sourceTypeString := goastutil.ASTToTypeString(params.sourceAnn.ResolvedType.TypeExpression, params.sourceAnn.ResolvedType.PackageAlias)
-	if params.ctx.Logger.Enabled(logger_domain.LevelTrace) {
-		params.ctx.Logger.Trace("Validating call argument",
-			logger_domain.Int("argIndex", params.argIndex+1),
-			logger_domain.String("sourceType", sourceTypeString),
-			logger_domain.String("destParamType", destParamType))
-	}
+	l.Trace(ctx, "Validating call argument",
+		logger_domain.Int("argIndex", params.argIndex+1),
+		logger_domain.String("sourceType", sourceTypeString),
+		logger_domain.String("destParamType", destParamType))
 
 	if !isAssignable(params.sourceAnn.ResolvedType, destInfo) {
 		expectedTypeForError := getExpectedTypeForError(params.signature, params.argIndex, params.isVariadic)
 		message := fmt.Sprintf("Cannot use type '%s' as argument %d of type '%s' in call to '%s'", sourceTypeString, params.argIndex+1, expectedTypeForError, params.callExpr.Callee.String())
-		if params.ctx.Logger.Enabled(logger_domain.LevelTrace) {
-			params.ctx.Logger.Trace(logKeyDiagnostic, logger_domain.String(logKeyMessage, message))
-		}
+		l.Trace(ctx, logKeyDiagnostic, logger_domain.String(logKeyMessage, message))
 		params.ctx.addDiagnosticForExpression(
 			ast_domain.Error, message, params.argExpr,
 			params.location.Add(params.argExpr.GetRelativeLocation()),
@@ -1266,6 +1303,7 @@ func newNilTypeAnnotation() *ast_domain.GoGeneratorAnnotation {
 			TypeExpression:          goast.NewIdent(typeNil),
 			PackageAlias:            "",
 			CanonicalPackagePath:    "",
+			CanonicalTypeString:     "",
 			IsSynthetic:             false,
 			IsExportedPackageSymbol: false,
 			InitialPackagePath:      "",
@@ -1279,14 +1317,21 @@ func newNilTypeAnnotation() *ast_domain.GoGeneratorAnnotation {
 // diagnoseNonCallableExpression reports an error when the callee exists but cannot be
 // called.
 //
-// Takes ctx (*AnalysisContext) which provides the analysis state and logger.
+// Takes analysisContext (*AnalysisContext) which provides the analysis state.
 // Takes n (*ast_domain.CallExpression) which is the call expression being checked.
 // Takes calleeAnn (*ast_domain.GoGeneratorAnnotation) which holds type details for the
 // callee.
 // Takes location (ast_domain.Location) which specifies where to report the error.
 //
 // Returns bool which is true if an error was reported, false otherwise.
-func diagnoseNonCallableExpression(ctx *AnalysisContext, n *ast_domain.CallExpression, calleeAnn *ast_domain.GoGeneratorAnnotation, location ast_domain.Location) bool {
+func diagnoseNonCallableExpression(
+	ctx context.Context,
+	analysisContext *AnalysisContext,
+	n *ast_domain.CallExpression,
+	calleeAnn *ast_domain.GoGeneratorAnnotation,
+	location ast_domain.Location,
+) bool {
+	ctx, l := logger_domain.From(ctx, log)
 	if calleeAnn == nil || calleeAnn.ResolvedType == nil || calleeAnn.ResolvedType.TypeExpression == nil {
 		return false
 	}
@@ -1298,10 +1343,8 @@ func diagnoseNonCallableExpression(ctx *AnalysisContext, n *ast_domain.CallExpre
 
 	typeName := goastutil.ASTToTypeString(calleeAnn.ResolvedType.TypeExpression, calleeAnn.ResolvedType.PackageAlias)
 	message := fmt.Sprintf("Expression is not callable. '%s' is a value of type '%s', not a function or method", n.Callee.String(), typeName)
-	if ctx.Logger.Enabled(logger_domain.LevelTrace) {
-		ctx.Logger.Trace(logKeyDiagnostic, logger_domain.String(logKeyMessage, message))
-	}
-	ctx.addDiagnosticForExpression(ast_domain.Error, message, n.Callee, location.Add(n.Callee.GetRelativeLocation()), n.GoAnnotations, annotator_dto.CodeInvalidFunctionCall)
+	l.Trace(ctx, logKeyDiagnostic, logger_domain.String(logKeyMessage, message))
+	analysisContext.addDiagnosticForExpression(ast_domain.Error, message, n.Callee, location.Add(n.Callee.GetRelativeLocation()), n.GoAnnotations, annotator_dto.CodeInvalidFunctionCall)
 	return true
 }
 

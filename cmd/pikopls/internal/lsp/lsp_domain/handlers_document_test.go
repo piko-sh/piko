@@ -47,7 +47,7 @@ func TestOnTypeFormatting_DisabledReturnsEmpty(t *testing.T) {
 		Ch:       "\n",
 	}
 
-	edits, err := server.OnTypeFormatting(context.Background(), params)
+	edits, err := server.OnTypeFormatting(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -66,7 +66,7 @@ func TestFormatting_DisabledReturnsEmpty(t *testing.T) {
 		},
 	}
 
-	edits, err := server.Formatting(context.Background(), params)
+	edits, err := server.Formatting(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -89,7 +89,7 @@ func TestRangeFormatting_DisabledReturnsEmpty(t *testing.T) {
 		},
 	}
 
-	edits, err := server.RangeFormatting(context.Background(), params)
+	edits, err := server.RangeFormatting(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -109,7 +109,7 @@ func TestWillSaveWaitUntil_DisabledReturnsEmpty(t *testing.T) {
 		Reason: protocol.TextDocumentSaveReasonManual,
 	}
 
-	edits, err := server.WillSaveWaitUntil(context.Background(), params)
+	edits, err := server.WillSaveWaitUntil(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -226,7 +226,7 @@ func TestCalculateFormatRange(t *testing.T) {
 
 func TestDidOpen_DelegatesToDidOpenTextDocument(t *testing.T) {
 	ws := createTestWorkspace()
-	serverCtx, cancel := context.WithCancelCause(context.Background())
+	serverCtx, cancel := context.WithCancelCause(t.Context())
 	defer cancel(fmt.Errorf("test: cleanup"))
 
 	server := &Server{
@@ -243,7 +243,7 @@ func TestDidOpen_DelegatesToDidOpenTextDocument(t *testing.T) {
 		},
 	}
 
-	err := server.DidOpen(context.Background(), params)
+	err := server.DidOpen(t.Context(), params)
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
 	}
@@ -259,7 +259,7 @@ func TestDidOpen_DelegatesToDidOpenTextDocument(t *testing.T) {
 
 func TestDidChange_UpdatesDocument(t *testing.T) {
 	ws := createTestWorkspace()
-	serverCtx, cancel := context.WithCancelCause(context.Background())
+	serverCtx, cancel := context.WithCancelCause(t.Context())
 	defer cancel(fmt.Errorf("test: cleanup"))
 
 	server := &Server{
@@ -279,7 +279,7 @@ func TestDidChange_UpdatesDocument(t *testing.T) {
 		},
 	}
 
-	err := server.DidChange(context.Background(), params)
+	err := server.DidChange(t.Context(), params)
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
 	}
@@ -295,7 +295,7 @@ func TestDidChange_UpdatesDocument(t *testing.T) {
 
 func TestDidChangeTextDocument_EmptyContentChanges_NoUpdate(t *testing.T) {
 	ws := createTestWorkspace()
-	serverCtx, cancel := context.WithCancelCause(context.Background())
+	serverCtx, cancel := context.WithCancelCause(t.Context())
 	defer cancel(fmt.Errorf("test: cleanup"))
 
 	server := &Server{
@@ -313,7 +313,7 @@ func TestDidChangeTextDocument_EmptyContentChanges_NoUpdate(t *testing.T) {
 		ContentChanges: []protocol.TextDocumentContentChangeEvent{},
 	}
 
-	err := server.DidChangeTextDocument(context.Background(), params)
+	err := server.DidChangeTextDocument(t.Context(), params)
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
 	}
@@ -325,7 +325,7 @@ func TestDidChangeTextDocument_EmptyContentChanges_NoUpdate(t *testing.T) {
 
 func TestDidSave_WithText_UpdatesDocument(t *testing.T) {
 	ws := createTestWorkspace()
-	serverCtx, cancel := context.WithCancelCause(context.Background())
+	serverCtx, cancel := context.WithCancelCause(t.Context())
 	defer cancel(fmt.Errorf("test: cleanup"))
 
 	server := &Server{
@@ -341,7 +341,7 @@ func TestDidSave_WithText_UpdatesDocument(t *testing.T) {
 		Text:         "<template>saved</template>",
 	}
 
-	err := server.DidSave(context.Background(), params)
+	err := server.DidSave(t.Context(), params)
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
 	}
@@ -357,7 +357,7 @@ func TestDidSave_WithText_UpdatesDocument(t *testing.T) {
 
 func TestDidSaveTextDocument_EmptyText_DoesNotUpdateContent(t *testing.T) {
 	ws := createTestWorkspace()
-	serverCtx, cancel := context.WithCancelCause(context.Background())
+	serverCtx, cancel := context.WithCancelCause(t.Context())
 	defer cancel(fmt.Errorf("test: cleanup"))
 
 	testURI := protocol.DocumentURI("file:///test.pk")
@@ -374,7 +374,7 @@ func TestDidSaveTextDocument_EmptyText_DoesNotUpdateContent(t *testing.T) {
 		Text:         "",
 	}
 
-	err := server.DidSaveTextDocument(context.Background(), params)
+	err := server.DidSaveTextDocument(t.Context(), params)
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
 	}
@@ -403,7 +403,7 @@ func TestDidClose_RemovesDocument(t *testing.T) {
 		TextDocument: protocol.TextDocumentIdentifier{URI: testURI},
 	}
 
-	err := server.DidClose(context.Background(), params)
+	err := server.DidClose(t.Context(), params)
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
 	}
@@ -423,7 +423,7 @@ func TestWillSave_ReturnsNil(t *testing.T) {
 		Reason: protocol.TextDocumentSaveReasonManual,
 	}
 
-	err := server.WillSave(context.Background(), params)
+	err := server.WillSave(t.Context(), params)
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
 	}
@@ -439,7 +439,7 @@ func TestWillSave_AfterSave_ReturnsNil(t *testing.T) {
 		Reason: protocol.TextDocumentSaveReasonAfterDelay,
 	}
 
-	err := server.WillSave(context.Background(), params)
+	err := server.WillSave(t.Context(), params)
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
 	}
@@ -447,7 +447,7 @@ func TestWillSave_AfterSave_ReturnsNil(t *testing.T) {
 
 func TestDidOpenTextDocument_CreatesDocumentEntry(t *testing.T) {
 	ws := createTestWorkspace()
-	serverCtx, cancel := context.WithCancelCause(context.Background())
+	serverCtx, cancel := context.WithCancelCause(t.Context())
 	defer cancel(fmt.Errorf("test: cleanup"))
 
 	server := &Server{
@@ -464,7 +464,7 @@ func TestDidOpenTextDocument_CreatesDocumentEntry(t *testing.T) {
 		},
 	}
 
-	err := server.DidOpenTextDocument(context.Background(), params)
+	err := server.DidOpenTextDocument(t.Context(), params)
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
 	}
@@ -493,7 +493,7 @@ func TestDidCloseTextDocument_RemovesDocumentAndClearsCache(t *testing.T) {
 		TextDocument: protocol.TextDocumentIdentifier{URI: testURI},
 	}
 
-	err := server.DidCloseTextDocument(context.Background(), params)
+	err := server.DidCloseTextDocument(t.Context(), params)
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
 	}

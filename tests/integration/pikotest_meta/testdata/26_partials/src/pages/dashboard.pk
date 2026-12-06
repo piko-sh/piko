@@ -51,20 +51,20 @@ func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, e
 </script>
 <template>
 	<div class="dashboard-page">
-		<div is="header" :title="'Admin Dashboard'" :subtitle="'Welcome back, ' + state.Username"></div>
+		<piko:partial is="header" :title="'Admin Dashboard'" :subtitle="'Welcome back, ' + state.Username"></piko:partial>
 
 		<main class="dashboard-main">
 			<h2 class="section-title">Overview</h2>
 			<div class="cards-grid">
-				<div is="card" :title="'Total Users'" :content="state.TotalUsers" :type="'users'">
+				<piko:partial is="card" :title="'Total Users'" :content="state.TotalUsers" :type="'users'">
 					<button class="btn-view">View All Users</button>
-				</div>
-				<div is="card" :title="'Total Orders'" :content="state.TotalOrders" :type="'orders'">
+				</piko:partial>
+				<piko:partial is="card" :title="'Total Orders'" :content="state.TotalOrders" :type="'orders'">
 					<button class="btn-view">View All Orders</button>
-				</div>
-				<div is="card" :title="'Revenue'" :content="state.Revenue" :type="'revenue'">
+				</piko:partial>
+				<piko:partial is="card" :title="'Revenue'" :content="state.Revenue" :type="'revenue'">
 					<button class="btn-view">View Report</button>
-				</div>
+				</piko:partial>
 			</div>
 
 			<section class="recent-activity">
@@ -81,6 +81,6 @@ func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, e
 			<piko:partial is="pager" :total_pages="state.PageCount"></piko:partial>
 		</div>
 
-		<div is="footer" :year="2024" :company="'Acme Corp'"></div>
+		<piko:partial is="footer" :year="2024" :company="'Acme Corp'"></piko:partial>
 	</div>
 </template>

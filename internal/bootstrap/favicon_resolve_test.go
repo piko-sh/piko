@@ -20,11 +20,15 @@ package bootstrap
 
 import (
 	"context"
+	"errors"
 	"testing"
+
+	"testing/fstest"
 
 	"github.com/stretchr/testify/assert"
 
 	"piko.sh/piko/internal/config"
+	"piko.sh/piko/internal/resolver/resolver_domain"
 )
 
 func TestResolveFaviconSrcPaths_EmptySrc(t *testing.T) {
@@ -259,4 +263,96 @@ func TestApplyCanonicalBaseURL(t *testing.T) {
 			assert.Equal(t, testCase.wantBase, container.websiteConfig.CanonicalBaseURL)
 		})
 	}
+}
+
+func TestResolveFaviconSources_ModuleNamePrecedence(t *testing.T) {
+	t.Parallel()
+
+	const (
+		workingDirModule = "example.com/unrelated"
+		builtModule      = "example.com/site"
+		explicitModule   = "example.com/explicit"
+	)
+
+	testCases := []struct {
+		name     string
+		wantHref string
+		options  []Option
+	}{
+		{
+			name: "embedded build ignores an unrelated go.mod above the working directory",
+			options: []Option{
+				WithEmbeddedPikoFolder(fstest.MapFS{}),
+				WithEmbeddedModuleName(builtModule),
+			},
+			wantHref: "/_piko/assets/" + builtModule + "/lib/favicon.png",
+		},
+		{
+			name: "explicit WithModuleName wins over the embedded build",
+			options: []Option{
+				WithEmbeddedPikoFolder(fstest.MapFS{}),
+				WithEmbeddedModuleName(builtModule),
+				WithModuleName(explicitModule),
+			},
+			wantHref: "/_piko/assets/" + explicitModule + "/lib/favicon.png",
+		},
+		{
+			name: "explicit WithModuleName wins over the resolver",
+			options: []Option{
+				WithModuleName(explicitModule),
+			},
+			wantHref: "/_piko/assets/" + explicitModule + "/lib/favicon.png",
+		},
+		{
+			name: "embedded module name is ignored outside embedded mode",
+			options: []Option{
+				WithEmbeddedModuleName(builtModule),
+			},
+			wantHref: "/_piko/assets/" + workingDirModule + "/lib/favicon.png",
+		},
+		{
+			name: "embedded build without a recorded module name falls back to the resolver",
+			options: []Option{
+				WithEmbeddedPikoFolder(fstest.MapFS{}),
+			},
+			wantHref: "/_piko/assets/" + workingDirModule + "/lib/favicon.png",
+		},
+		{
+			name: "WithoutEmbeddedRuntime clears the embedded module name",
+			options: []Option{
+				WithEmbeddedPikoFolder(fstest.MapFS{}),
+				WithEmbeddedModuleName(builtModule),
+				WithoutEmbeddedRuntime(),
+			},
+			wantHref: "/_piko/assets/" + workingDirModule + "/lib/favicon.png",
+		},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			resolver := &resolver_domain.MockResolver{
+				GetModuleNameFunc: func() string { return workingDirModule },
+			}
+			container := NewContainer(append([]Option{WithResolver(resolver)}, testCase.options...)...)
+			container.websiteConfig.Favicons = []config.FaviconDefinition{
+				{Rel: "icon", Src: "@/lib/favicon.png"},
+			}
+
+			resolveFaviconSources(container)
+
+			assert.Equal(t, testCase.wantHref, container.websiteConfig.Favicons[0].Href)
+		})
+	}
+}
+
+func TestRuntimeModuleName_ReportsAResolverFailure(t *testing.T) {
+	t.Parallel()
+
+	c := NewContainer()
+	c.resolverOnce.Do(func() { c.resolverErr = errors.New("no go.mod") })
+
+	name, ok := runtimeModuleName(c)
+
+	assert.False(t, ok)
+	assert.Empty(t, name)
 }

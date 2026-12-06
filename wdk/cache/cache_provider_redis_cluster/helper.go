@@ -21,6 +21,7 @@ package cache_provider_redis_cluster
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"sync"
@@ -31,15 +32,36 @@ import (
 	"piko.sh/piko/wdk/logger"
 )
 
-// createRedisClusterCache creates a Redis Cluster cache for the given namespace using
-// type assertions.
+var (
+	// typedFactories holds the namespace constructors for K/V pairs registered through
+	// RegisterTypes.
+	typedFactories cache_domain.TypedNamespaceFactories[*RedisClusterProvider]
+
+	// errUnsupportedCacheType is returned when a cache is created for a key and value pair
+	// that is neither built in nor registered through RegisterTypes.
+	errUnsupportedCacheType = errors.New("unsupported cache type")
+)
+
+// RegisterTypes enables Redis Cluster caches with key type K and value type V.
 //
-// Takes p (*RedisClusterProvider) which provides the Redis Cluster connection.
-// Takes namespace (string) which identifies the cache namespace.
-// Takes optionsAny (any) which specifies the cache options with type info.
+// Call RegisterTypes before creating a cache with a custom type pair. Repeated calls
+// for the same pair have no effect. String keys support []byte, string, int, int64 and
+// any values without registration. Int keys support string, int and any values without
+// registration.
+func RegisterTypes[K comparable, V any]() {
+	cache_domain.RegisterTypedNamespaceFactory(&typedFactories, createNamespaceGeneric[K, V])
+}
+
+// createRedisClusterCache opens a namespace for a built-in or registered key and value
+// type pair. An empty namespace selects "default".
 //
-// Returns any which is the created cache instance.
-// Returns error when the options type is not supported.
+// Takes p (*RedisClusterProvider) which owns the namespace.
+// Takes namespace (string) which names the cache.
+// Takes optionsAny (any) which supplies the typed cache options.
+//
+// Returns any which holds the new or existing cache.
+// Returns error when the type pair is unsupported or an existing namespace uses
+// different types.
 func createRedisClusterCache(p *RedisClusterProvider, namespace string, optionsAny any) (any, error) {
 	switch opts := optionsAny.(type) {
 	case cache.Options[string, []byte]:
@@ -48,6 +70,8 @@ func createRedisClusterCache(p *RedisClusterProvider, namespace string, optionsA
 		return createNamespaceGeneric[string, string](p, namespace, opts)
 	case cache.Options[string, int]:
 		return createNamespaceGeneric[string, int](p, namespace, opts)
+	case cache.Options[string, int64]:
+		return createNamespaceGeneric[string, int64](p, namespace, opts)
 	case cache.Options[int, string]:
 		return createNamespaceGeneric[int, string](p, namespace, opts)
 	case cache.Options[string, any]:
@@ -56,14 +80,15 @@ func createRedisClusterCache(p *RedisClusterProvider, namespace string, optionsA
 		return createNamespaceGeneric[int, int](p, namespace, opts)
 	case cache.Options[int, any]:
 		return createNamespaceGeneric[int, any](p, namespace, opts)
-	default:
-		optionsType := reflect.TypeOf(optionsAny)
-		return nil, fmt.Errorf(
-			"unsupported cache type %v - for custom domain types, register a ProviderFactoryBlueprint "+
-				"via cache.RegisterProviderFactory()",
-			optionsType,
-		)
 	}
+	if created, found, err := typedFactories.Create(p, namespace, optionsAny); found {
+		return created, err
+	}
+	return nil, fmt.Errorf(
+		"%w %v for the redis cluster provider: call "+
+			"cache_provider_redis_cluster.RegisterTypes[K, V]() for the key and value types before creating the cache",
+		errUnsupportedCacheType, reflect.TypeOf(optionsAny),
+	)
 }
 
 // createNamespaceGeneric is a helper that handles the type-specific Redis Cluster cache
@@ -80,7 +105,7 @@ func createRedisClusterCache(p *RedisClusterProvider, namespace string, optionsA
 //
 // Safe for concurrent use. Access is serialised by the provider mutex.
 func createNamespaceGeneric[K comparable, V any](p *RedisClusterProvider, namespace string, options cache.Options[K, V]) (cache.Cache[K, V], error) {
-	_, l := logger.From(context.Background(), log)
+	ctx, l := logger.From(context.Background(), log)
 
 	namespace = cmp.Or(namespace, "default")
 
@@ -89,7 +114,7 @@ func createNamespaceGeneric[K comparable, V any](p *RedisClusterProvider, namesp
 
 	if existing, exists := p.caches[namespace]; exists {
 		if cachedEntry, ok := existing.(cache.Cache[K, V]); ok {
-			l.Internal("Reusing existing Redis Cluster namespace",
+			l.Internal(ctx, "Reusing existing Redis Cluster namespace",
 				logger.String("namespace", namespace))
 			return cachedEntry, nil
 		}
@@ -129,7 +154,7 @@ func createNamespaceGeneric[K comparable, V any](p *RedisClusterProvider, namesp
 
 	p.caches[namespace] = adapter
 
-	l.Internal("Created new Redis Cluster namespace",
+	l.Internal(ctx, "Created new Redis Cluster namespace",
 		logger.String("namespace", namespace),
 		logger.String("prefix", formattedNamespace))
 

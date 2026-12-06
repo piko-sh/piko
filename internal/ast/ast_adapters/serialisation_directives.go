@@ -19,21 +19,22 @@
 package ast_adapters
 
 import (
+	"fmt"
+
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/ast/ast_schema/ast_schema_gen"
 )
 
-// directiveSlot names one directive field, and says how to read it from the buffer and
-// where to put it on the node.
+// directiveSlot identifies a directive field and how to read and store it.
 type directiveSlot struct {
 	// fetch reads the serialised directive out of the node buffer.
 	fetch func(*ast_schema_gen.TemplateNodeFB, *ast_schema_gen.DirectiveFB) *ast_schema_gen.DirectiveFB
 
-	// target points at the node field that receives the directive.
-	target func(*ast_domain.TemplateNode) **ast_domain.Directive
-
 	// name identifies the field when a decode fails.
 	name string
+
+	// kind is the directive slot on the node that receives the directive.
+	kind ast_domain.DirectiveType
 }
 
 var (
@@ -41,84 +42,102 @@ var (
 	// control-flow directives come first, then the ones that bind data or behaviour.
 	directiveSlots = []directiveSlot{
 		{
-			fetch:  (*ast_schema_gen.TemplateNodeFB).DirectiveIf,
-			target: func(node *ast_domain.TemplateNode) **ast_domain.Directive { return &node.DirIf },
-			name:   "DirIf",
+			fetch: (*ast_schema_gen.TemplateNodeFB).DirectiveIf,
+			kind:  ast_domain.DirectiveIf,
+			name:  "DirIf",
 		},
 		{
-			fetch:  (*ast_schema_gen.TemplateNodeFB).DirectiveElseIf,
-			target: func(node *ast_domain.TemplateNode) **ast_domain.Directive { return &node.DirElseIf },
-			name:   "DirElseIf",
+			fetch: (*ast_schema_gen.TemplateNodeFB).DirectiveElseIf,
+			kind:  ast_domain.DirectiveElseIf,
+			name:  "DirElseIf",
 		},
 		{
-			fetch:  (*ast_schema_gen.TemplateNodeFB).DirectiveElse,
-			target: func(node *ast_domain.TemplateNode) **ast_domain.Directive { return &node.DirElse },
-			name:   "DirElse",
+			fetch: (*ast_schema_gen.TemplateNodeFB).DirectiveElse,
+			kind:  ast_domain.DirectiveElse,
+			name:  "DirElse",
 		},
 		{
-			fetch:  (*ast_schema_gen.TemplateNodeFB).DirectiveFor,
-			target: func(node *ast_domain.TemplateNode) **ast_domain.Directive { return &node.DirFor },
-			name:   "DirFor",
+			fetch: (*ast_schema_gen.TemplateNodeFB).DirectiveFor,
+			kind:  ast_domain.DirectiveFor,
+			name:  "DirFor",
 		},
 		{
-			fetch:  (*ast_schema_gen.TemplateNodeFB).DirectiveShow,
-			target: func(node *ast_domain.TemplateNode) **ast_domain.Directive { return &node.DirShow },
-			name:   "DirShow",
+			fetch: (*ast_schema_gen.TemplateNodeFB).DirectiveShow,
+			kind:  ast_domain.DirectiveShow,
+			name:  "DirShow",
 		},
 		{
-			fetch:  (*ast_schema_gen.TemplateNodeFB).DirectiveKey,
-			target: func(node *ast_domain.TemplateNode) **ast_domain.Directive { return &node.DirKey },
-			name:   "DirKey",
+			fetch: (*ast_schema_gen.TemplateNodeFB).DirectiveKey,
+			kind:  ast_domain.DirectiveKey,
+			name:  "DirKey",
 		},
 		{
-			fetch:  (*ast_schema_gen.TemplateNodeFB).DirectiveMemo,
-			target: func(node *ast_domain.TemplateNode) **ast_domain.Directive { return &node.DirMemo },
-			name:   "DirMemo",
+			fetch: (*ast_schema_gen.TemplateNodeFB).DirectiveMemo,
+			kind:  ast_domain.DirectiveMemo,
+			name:  "DirMemo",
 		},
 		{
-			fetch:  (*ast_schema_gen.TemplateNodeFB).DirectiveContext,
-			target: func(node *ast_domain.TemplateNode) **ast_domain.Directive { return &node.DirContext },
-			name:   "DirContext",
+			fetch: (*ast_schema_gen.TemplateNodeFB).DirectiveContext,
+			kind:  ast_domain.DirectiveContext,
+			name:  "DirContext",
 		},
 		{
-			fetch:  (*ast_schema_gen.TemplateNodeFB).DirectiveModel,
-			target: func(node *ast_domain.TemplateNode) **ast_domain.Directive { return &node.DirModel },
-			name:   "DirModel",
+			fetch: (*ast_schema_gen.TemplateNodeFB).DirectiveModel,
+			kind:  ast_domain.DirectiveModel,
+			name:  "DirModel",
 		},
 		{
-			fetch:  (*ast_schema_gen.TemplateNodeFB).DirectiveRef,
-			target: func(node *ast_domain.TemplateNode) **ast_domain.Directive { return &node.DirRef },
-			name:   "DirRef",
+			fetch: (*ast_schema_gen.TemplateNodeFB).DirectiveRef,
+			kind:  ast_domain.DirectiveRef,
+			name:  "DirRef",
 		},
 		{
-			fetch:  (*ast_schema_gen.TemplateNodeFB).DirectiveSlot,
-			target: func(node *ast_domain.TemplateNode) **ast_domain.Directive { return &node.DirSlot },
-			name:   "DirSlot",
+			fetch: (*ast_schema_gen.TemplateNodeFB).DirectiveSlot,
+			kind:  ast_domain.DirectiveSlot,
+			name:  "DirSlot",
 		},
 		{
-			fetch:  (*ast_schema_gen.TemplateNodeFB).DirectiveClass,
-			target: func(node *ast_domain.TemplateNode) **ast_domain.Directive { return &node.DirClass },
-			name:   "DirClass",
+			fetch: (*ast_schema_gen.TemplateNodeFB).DirectiveClass,
+			kind:  ast_domain.DirectiveClass,
+			name:  "DirClass",
 		},
 		{
-			fetch:  (*ast_schema_gen.TemplateNodeFB).DirectiveStyle,
-			target: func(node *ast_domain.TemplateNode) **ast_domain.Directive { return &node.DirStyle },
-			name:   "DirStyle",
+			fetch: (*ast_schema_gen.TemplateNodeFB).DirectiveStyle,
+			kind:  ast_domain.DirectiveStyle,
+			name:  "DirStyle",
 		},
 		{
-			fetch:  (*ast_schema_gen.TemplateNodeFB).DirectiveText,
-			target: func(node *ast_domain.TemplateNode) **ast_domain.Directive { return &node.DirText },
-			name:   "DirText",
+			fetch: (*ast_schema_gen.TemplateNodeFB).DirectiveText,
+			kind:  ast_domain.DirectiveText,
+			name:  "DirText",
 		},
 		{
-			fetch:  (*ast_schema_gen.TemplateNodeFB).DirectiveHtml,
-			target: func(node *ast_domain.TemplateNode) **ast_domain.Directive { return &node.DirHTML },
-			name:   "DirHTML",
+			fetch: (*ast_schema_gen.TemplateNodeFB).DirectiveHtml,
+			kind:  ast_domain.DirectiveHTML,
+			name:  "DirHTML",
 		},
 		{
-			fetch:  (*ast_schema_gen.TemplateNodeFB).DirectiveScaffold,
-			target: func(node *ast_domain.TemplateNode) **ast_domain.Directive { return &node.DirScaffold },
-			name:   "DirScaffold",
+			fetch: (*ast_schema_gen.TemplateNodeFB).DirectiveScaffold,
+			kind:  ast_domain.DirectiveScaffold,
+			name:  "DirScaffold",
 		},
 	}
 )
+
+// unpackTemplateNodeDirectives unpacks all distributed directive fields into the node.
+//
+// Takes fb (*ast_schema_gen.TemplateNodeFB) which provides the serialised template node
+// data.
+// Takes node (*ast_domain.TemplateNode) which receives the unpacked directives.
+//
+// Returns error when any directive fails to unpack.
+func (d *decoder) unpackTemplateNodeDirectives(fb *ast_schema_gen.TemplateNodeFB, node *ast_domain.TemplateNode) error {
+	for _, slot := range directiveSlots {
+		directive, err := d.unpackDirective(slot.fetch(fb, &d.dirFB))
+		if err != nil {
+			return fmt.Errorf("unpacking %s: %w", slot.name, err)
+		}
+		node.SetDirective(slot.kind, directive)
+	}
+	return nil
+}

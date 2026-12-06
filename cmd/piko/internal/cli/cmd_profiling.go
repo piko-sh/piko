@@ -346,13 +346,20 @@ func profilingCapture(ctx context.Context, cc *CommandContext, arguments []strin
 	fs := flag.NewFlagSet("profiling capture", flag.ContinueOnError)
 	fs.SetOutput(cc.Stderr)
 
-	outputDirectory := fs.String("output", ".", "Directory to save profile files")
+	directoryFlag := fs.String(flagNameDir, ".", "Directory to save profile files")
+	fs.StringVar(directoryFlag, "d", ".", "Directory to save profile files (shorthand)")
 
 	fs.Usage = profilingCaptureUsage(fs, cc)
 
 	positional, err := parseInterspersed(fs, arguments)
 	if err != nil {
 		return helpOrError(err)
+	}
+
+	outputDirectory, err := resolveOutputDirectory(cc.Opts, *directoryFlag, isFlagSet(fs, flagNameDir, "d"),
+		"profiling capture", directoryCommandFormats)
+	if err != nil {
+		return err
 	}
 
 	profileType, durationSeconds, err := parseCaptureArguments(positional)
@@ -374,7 +381,7 @@ func profilingCapture(ctx context.Context, cc *CommandContext, arguments []strin
 		return err
 	}
 
-	filePath, err := writeProfileFile(cc, profileType, profileData, *outputDirectory)
+	filePath, err := writeProfileFile(cc, profileType, profileData, outputDirectory)
 	if err != nil {
 		return err
 	}
@@ -419,7 +426,7 @@ Examples:
   piko profiling capture heap
   piko profiling capture cpu 30s
   piko profiling capture trace 5s
-  piko profiling capture goroutine --output ./profiles
+  piko profiling capture goroutine --dir ./profiles
 `)
 	}
 }

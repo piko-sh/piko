@@ -21,7 +21,14 @@ package notification_domain
 import (
 	"context"
 	"errors"
+	"maps"
+	"slices"
+	"sync/atomic"
 	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko/internal/notification/notification_dto"
 )
@@ -286,5 +293,118 @@ func TestBuilder_Chaining(t *testing.T) {
 	}
 	if b.params.Context.Priority != notification_dto.PriorityCritical {
 		t.Error("chaining broke Priority")
+	}
+}
+
+func newDispatchTestService(t *testing.T, providers map[string]*mockProvider) (Service, *[]*notification_dto.SendParams) {
+	t.Helper()
+
+	queued := &[]*notification_dto.SendParams{}
+	dispatcher := &mockDispatcher{
+		QueueFunc: func(_ context.Context, params *notification_dto.SendParams) error {
+			*queued = append(*queued, params)
+			return nil
+		},
+	}
+
+	service := NewService()
+	for _, name := range slices.Sorted(maps.Keys(providers)) {
+		require.NoError(t, service.RegisterProvider(name, providers[name]), "registering provider %q", name)
+	}
+	require.NoError(t, service.RegisterDispatcher(dispatcher))
+	return service, queued
+}
+
+func countingProvider(counter *atomic.Int32) *mockProvider {
+	return &mockProvider{
+		SendFunc: func(context.Context, *notification_dto.SendParams) error {
+			counter.Add(1)
+			return nil
+		},
+	}
+}
+
+func TestBuilderDo_QueuesThroughDispatcher(t *testing.T) {
+	var sends atomic.Int32
+	service, queued := newDispatchTestService(t, map[string]*mockProvider{"slack": countingProvider(&sends)})
+
+	err := service.NewNotification().Title("Deploy").Message("started").Do(context.Background())
+	require.NoError(t, err)
+
+	require.Len(t, *queued, 1)
+	assert.Zero(t, sends.Load(), "expected no direct sends")
+	assert.Equal(t, "Deploy", (*queued)[0].Content.Title)
+}
+
+func TestBuilderDo_MultiCastQueuesOnceWithAllProviders(t *testing.T) {
+	var sends atomic.Int32
+	service, queued := newDispatchTestService(t, map[string]*mockProvider{
+		"slack":     countingProvider(&sends),
+		"pagerduty": countingProvider(&sends),
+	})
+
+	err := service.NewNotification().Title("Failover").ToProviders("slack", "pagerduty").Do(context.Background())
+	require.NoError(t, err)
+
+	require.Len(t, *queued, 1)
+	assert.Equal(t, []string{"slack", "pagerduty"}, (*queued)[0].Providers)
+	assert.Zero(t, sends.Load(), "expected no direct sends")
+}
+
+func TestBuilderDo_UnknownProviderFailsBeforeQueueing(t *testing.T) {
+	service, queued := newDispatchTestService(t, map[string]*mockProvider{"slack": {}})
+
+	err := service.NewNotification().Title("x").Provider("missing").Do(context.Background())
+	require.ErrorIs(t, err, ErrProviderNotFound)
+	assert.Empty(t, *queued)
+}
+
+func TestBuilderDo_ImmediateBypassesDispatcher(t *testing.T) {
+	var sends atomic.Int32
+	service, queued := newDispatchTestService(t, map[string]*mockProvider{"slack": countingProvider(&sends)})
+
+	err := service.NewNotification().Title("x").Immediate().Do(context.Background())
+	require.NoError(t, err)
+	assert.Equal(t, int32(1), sends.Load())
+	assert.Empty(t, *queued)
+}
+
+func TestBuilderDo_QueuedCopyIsIndependentOfBuilder(t *testing.T) {
+	service, queued := newDispatchTestService(t, map[string]*mockProvider{"slack": {}})
+
+	builder := service.NewNotification().Title("x").Field("host", "a").ProviderOption("channel", "#ops")
+	require.NoError(t, builder.Do(context.Background()))
+	require.Len(t, *queued, 1)
+
+	builder.Field("host", "b").ProviderOption("channel", "#dev")
+
+	assert.Equal(t, "a", (*queued)[0].Content.Fields["host"])
+	assert.Equal(t, "#ops", (*queued)[0].ProviderOptions["channel"])
+}
+
+func TestBuilderDo_RealDispatcherDelivers(t *testing.T) {
+	delivered := make(chan *notification_dto.SendParams, 1)
+	service := NewService()
+	require.NoError(t, service.RegisterProvider("slack", &mockProvider{
+		SendFunc: func(_ context.Context, params *notification_dto.SendParams) error {
+			delivered <- params
+			return nil
+		},
+	}))
+
+	dispatcher := NewNotificationDispatcher(service, nil, &notification_dto.DispatcherConfig{
+		Enabled:   true,
+		BatchSize: 1,
+	})
+	require.NoError(t, service.RegisterDispatcher(dispatcher))
+	t.Cleanup(func() { assert.NoError(t, service.Close(context.Background())) })
+
+	require.NoError(t, service.NewNotification().Title("hello").Do(context.Background()))
+
+	select {
+	case params := <-delivered:
+		assert.Equal(t, "hello", params.Content.Title)
+	case <-time.After(10 * time.Second):
+		require.FailNow(t, "dispatcher did not deliver the notification")
 	}
 }

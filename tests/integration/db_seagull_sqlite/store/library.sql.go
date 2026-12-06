@@ -8,7 +8,7 @@ import (
 	"piko.sh/piko/wdk/maths"
 )
 
-const countbooksbyauthor = `SELECT count(*) AS book_count FROM books WHERE author_id = ?1;`
+const countBooksByAuthor = `SELECT count(*) AS book_count FROM books WHERE author_id = ?1;`
 
 type CountBooksByAuthorRow struct {
 	BookCount int64 `json:"book_count"`
@@ -16,14 +16,14 @@ type CountBooksByAuthorRow struct {
 
 func (queries *Queries) CountBooksByAuthor(ctx context.Context, authorID int32) (CountBooksByAuthorRow, error) {
 	var row CountBooksByAuthorRow
-	err := queries.reader.QueryRowContext(ctx, countbooksbyauthor, authorID).Scan(&row.BookCount)
+	err := queries.reader.QueryRowContext(ctx, countBooksByAuthor, authorID).Scan(&row.BookCount)
 	if err != nil {
 		return CountBooksByAuthorRow{}, err
 	}
 	return row, nil
 }
 
-const createbook = `INSERT INTO books (author_id, title, price, rating)
+const createBook = `INSERT INTO books (author_id, title, price, rating)
 VALUES (?1, ?2, ?3, ?4)
 RETURNING id, title, price, rating;`
 
@@ -42,21 +42,21 @@ type CreateBookRow struct {
 
 func (queries *Queries) CreateBook(ctx context.Context, params CreateBookParams) (CreateBookRow, error) {
 	var row CreateBookRow
-	err := queries.writer.QueryRowContext(ctx, createbook, params.AuthorID, params.Title, params.Price, params.Rating).Scan(&row.ID, &row.Title, &row.Price, &row.Rating)
+	err := queries.writer.QueryRowContext(ctx, createBook, params.AuthorID, params.Title, params.Price, params.Rating).Scan(&row.ID, &row.Title, &row.Price, &row.Rating)
 	if err != nil {
 		return CreateBookRow{}, err
 	}
 	return row, nil
 }
 
-const deletebook = `DELETE FROM books WHERE id = ?1;`
+const deleteBook = `DELETE FROM books WHERE id = ?1;`
 
 func (queries *Queries) DeleteBook(ctx context.Context, id int64) error {
-	_, err := queries.writer.ExecContext(ctx, deletebook, id)
+	_, err := queries.writer.ExecContext(ctx, deleteBook, id)
 	return err
 }
 
-const getauthor = `SELECT id, name, born_year FROM authors WHERE id = ?1;`
+const getAuthor = `SELECT id, name, born_year FROM authors WHERE id = ?1;`
 
 type GetAuthorRow struct {
 	ID       int64       `json:"id"`
@@ -66,14 +66,14 @@ type GetAuthorRow struct {
 
 func (queries *Queries) GetAuthor(ctx context.Context, id int64) (GetAuthorRow, error) {
 	var row GetAuthorRow
-	err := queries.reader.QueryRowContext(ctx, getauthor, id).Scan(&row.ID, &row.Name, &row.BornYear)
+	err := queries.reader.QueryRowContext(ctx, getAuthor, id).Scan(&row.ID, &row.Name, &row.BornYear)
 	if err != nil {
 		return GetAuthorRow{}, err
 	}
 	return row, nil
 }
 
-const listauthors = `SELECT id, name, born_year FROM authors ORDER BY id;`
+const listAuthors = `SELECT id, name, born_year FROM authors ORDER BY id;`
 
 type ListAuthorsRow struct {
 	ID       int64       `json:"id"`
@@ -82,7 +82,7 @@ type ListAuthorsRow struct {
 }
 
 func (queries *Queries) ListAuthors(ctx context.Context) ([]ListAuthorsRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, listauthors)
+	rows, err := queries.reader.QueryContext(ctx, listAuthors)
 	if err != nil {
 		return nil, err
 	}
@@ -105,7 +105,7 @@ func (queries *Queries) ListAuthors(ctx context.Context) ([]ListAuthorsRow, erro
 	return results, nil
 }
 
-const listauthorswithbooks = `SELECT a.id AS author_id, a.name, b.id AS book_id, b.title
+const listAuthorsWithBooks = `SELECT a.id AS author_id, a.name, b.id AS book_id, b.title
 FROM authors a
 LEFT JOIN books b ON b.author_id = a.id
 ORDER BY a.id, b.id;`
@@ -118,7 +118,7 @@ type ListAuthorsWithBooksRow struct {
 }
 
 func (queries *Queries) ListAuthorsWithBooks(ctx context.Context) ([]ListAuthorsWithBooksRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, listauthorswithbooks)
+	rows, err := queries.reader.QueryContext(ctx, listAuthorsWithBooks)
 	if err != nil {
 		return nil, err
 	}

@@ -28,7 +28,9 @@ import (
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/collection/collection_dto"
+	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/inspector/inspector_dto"
 )
 
 const (
@@ -46,10 +48,10 @@ func newEmitterDeterminismResult() *annotator_dto.AnnotationResult {
 		{Name: "class", Value: "link"},
 		{Name: "data-static", Value: "fixed"},
 	}
-	element.Binds = make(map[string]*ast_domain.Directive)
+	element.SetBinds(make(map[string]*ast_domain.Directive))
 	for _, name := range []string{"title", "href", "id", "rel", "data-alpha", "data-beta", "data-gamma", "aria-label"} {
 		identifier := createTypedIdentifier(name, "string")
-		element.Binds[name] = &ast_domain.Directive{
+		element.Binds()[name] = &ast_domain.Directive{
 			Type:          ast_domain.DirectiveBind,
 			Arg:           name,
 			RawExpression: name,
@@ -59,12 +61,12 @@ func newEmitterDeterminismResult() *annotator_dto.AnnotationResult {
 	}
 	for _, name := range []string{"data-first", "data-second"} {
 		identifier := createTypedIdentifier(name, "string")
-		element.DynamicAttributes = append(element.DynamicAttributes, ast_domain.DynamicAttribute{
+		element.SetDynamicAttributes(append(element.DynamicAttributes(), ast_domain.DynamicAttribute{
 			Name:          name,
 			RawExpression: name,
 			Expression:    identifier,
 			GoAnnotations: identifier.GoAnnotations,
-		})
+		}))
 	}
 
 	result.AnnotatedAST = &ast_domain.TemplateAST{
@@ -88,7 +90,7 @@ func TestEmitCode_IsDeterministic(t *testing.T) {
 
 	var first []byte
 	for run := range emitterDeterminismRuns {
-		code, _, err := NewEmitter().EmitCode(context.Background(), newEmitterDeterminismResult(), request)
+		code, _, err := emitThroughStage(context.Background(), t, NewEmitter(), newEmitterDeterminismResult(), request)
 		require.NoError(t, err)
 		require.NotEmpty(t, code)
 
@@ -100,6 +102,48 @@ func TestEmitCode_IsDeterministic(t *testing.T) {
 	}
 }
 
+func TestEmitCode_EmittingOneStageResultTwiceIsByteEqual(t *testing.T) {
+	t.Parallel()
+
+	request := generator_dto.GenerateRequest{
+		SourcePath:             "/test/component.pk",
+		PackageName:            "testpkg",
+		HashedName:             emitterDeterminismHash,
+		CanonicalGoPackagePath: "test.com/pkg",
+		BaseDir:                "/test",
+		IsPage:                 true,
+		Policy: generator_dto.ProductionPolicy(generator_dto.EmissionSettings{
+			StaticHoisting: true, Prerendering: true, FoldClassObjects: true, FoldStyleObjects: true,
+		}),
+	}
+	result := newEmitterDeterminismResult()
+	link := result.AnnotatedAST.RootNodes[0]
+	link.SetDirective(ast_domain.DirectiveClass, &ast_domain.Directive{Type: ast_domain.DirectiveClass, Expression: &ast_domain.ObjectLiteral{
+		Pairs:         map[string]ast_domain.Expression{"active": createTypedIdentifier("isActive", "bool")},
+		GoAnnotations: createMockAnnotationWithTypeExpr(&goast.MapType{Key: cachedIdent("string"), Value: cachedIdent("bool")}, inspector_dto.StringableNone),
+	}})
+	heading := createMockTemplateNode(ast_domain.NodeElement, "h1", "")
+	heading.GoAnnotations = &ast_domain.GoGeneratorAnnotation{IsStatic: true, IsStructurallyStatic: true, IsFullyPrerenderable: true}
+	heading.Children = []*ast_domain.TemplateNode{createMockTemplateNode(ast_domain.NodeText, "", "Title")}
+	result.AnnotatedAST.RootNodes = append(result.AnnotatedAST.RootNodes, heading)
+	optimised := optimisedForRequest(t.Context(), t, result, request)
+	require.Positive(t, optimised.Report.Rewrites[optimisation.FoldClassObjects])
+	require.Positive(t, optimised.Report.Rewrites[optimisation.PrerenderStaticSubtrees])
+	staged := ast_domain.DumpAST(t.Context(), optimised.Template)
+
+	reused := NewEmitter()
+	first, _, err := reused.EmitCode(t.Context(), result, optimised, request)
+	require.NoError(t, err)
+	second, _, err := reused.EmitCode(t.Context(), result, optimised, request)
+	require.NoError(t, err)
+	fresh, _, err := NewEmitter().EmitCode(t.Context(), result, optimised, request)
+	require.NoError(t, err)
+
+	require.Equal(t, string(first), string(second), "the same emitter emits one stage result the same way twice")
+	require.Equal(t, string(first), string(fresh), "a fresh emitter emits one stage result the same way")
+	require.Equal(t, staged, ast_domain.DumpAST(t.Context(), optimised.Template), "emission never writes the stage result")
+}
+
 func TestEmitMiscDirectives_ModelBeforeScaffold(t *testing.T) {
 	t.Parallel()
 
@@ -108,8 +152,8 @@ func TestEmitMiscDirectives_ModelBeforeScaffold(t *testing.T) {
 		ae := newRecordingAttributeEmitter(&visited)
 		ne := &nodeEmitter{emitter: ae.emitter, expressionEmitter: ae.expressionEmitter, attributeEmitter: ae}
 		node := createMockTemplateNode(ast_domain.NodeElement, "input", "")
-		node.DirModel = &ast_domain.Directive{Type: ast_domain.DirectiveModel, Expression: createTypedIdentifier("model", "string")}
-		node.DirScaffold = &ast_domain.Directive{Type: ast_domain.DirectiveScaffold, Expression: createTypedIdentifier("scaffold", "string")}
+		node.SetDirective(ast_domain.DirectiveModel, &ast_domain.Directive{Type: ast_domain.DirectiveModel, Expression: createTypedIdentifier("model", "string")})
+		node.SetDirective(ast_domain.DirectiveScaffold, &ast_domain.Directive{Type: ast_domain.DirectiveScaffold, Expression: createTypedIdentifier("scaffold", "string")})
 
 		statements, diagnostics := ne.emitMiscDirectives(cachedIdent("node"), node)
 

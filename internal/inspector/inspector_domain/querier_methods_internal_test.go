@@ -103,7 +103,7 @@ func TestFindMethodInfo(t *testing.T) {
 	t.Run("nil base type returns nil", func(t *testing.T) {
 		t.Parallel()
 		querier := newQuerierWithMethods(t)
-		result := querier.FindMethodInfo(nil, "GetName", "my/pkg", "/src/main.go")
+		result := querier.FindMethodInfo(t.Context(), nil, "GetName", "my/pkg", "/src/main.go")
 		assert.Nil(t, result)
 	})
 
@@ -111,7 +111,7 @@ func TestFindMethodInfo(t *testing.T) {
 		t.Parallel()
 		querier := newQuerierWithMethods(t)
 		baseType := goast.NewIdent("User")
-		result := querier.FindMethodInfo(baseType, "GetName", "my/pkg", "/src/user.go")
+		result := querier.FindMethodInfo(t.Context(), baseType, "GetName", "my/pkg", "/src/user.go")
 		require.NotNil(t, result)
 		assert.Equal(t, "GetName", result.Name)
 		assert.Equal(t, 10, result.DefinitionLine)
@@ -121,7 +121,7 @@ func TestFindMethodInfo(t *testing.T) {
 		t.Parallel()
 		querier := newQuerierWithMethods(t)
 		baseType := &goast.StarExpr{X: goast.NewIdent("User")}
-		result := querier.FindMethodInfo(baseType, "SetName", "my/pkg", "/src/user.go")
+		result := querier.FindMethodInfo(t.Context(), baseType, "SetName", "my/pkg", "/src/user.go")
 		require.NotNil(t, result)
 		assert.Equal(t, "SetName", result.Name)
 		assert.Equal(t, 15, result.DefinitionLine)
@@ -131,7 +131,7 @@ func TestFindMethodInfo(t *testing.T) {
 		t.Parallel()
 		querier := newQuerierWithMethods(t)
 		baseType := goast.NewIdent("User")
-		result := querier.FindMethodInfo(baseType, "NonExistent", "my/pkg", "/src/user.go")
+		result := querier.FindMethodInfo(t.Context(), baseType, "NonExistent", "my/pkg", "/src/user.go")
 		assert.Nil(t, result)
 	})
 
@@ -143,7 +143,7 @@ func TestFindMethodInfo(t *testing.T) {
 			X:   goast.NewIdent("pkg"),
 			Sel: goast.NewIdent("User"),
 		}
-		result := querier.FindMethodInfo(baseType, "SetName", "my/pkg", "/src/main.go")
+		result := querier.FindMethodInfo(t.Context(), baseType, "SetName", "my/pkg", "/src/main.go")
 
 		require.NotNil(t, result)
 		assert.Equal(t, "SetName", result.Name)

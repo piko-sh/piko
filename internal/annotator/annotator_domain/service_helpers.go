@@ -18,18 +18,13 @@
 
 package annotator_domain
 
-// Provides helper functions for the annotator service including diagnostic collection,
-// error handling, and result aggregation. Contains utility methods that support the main
-// service operations during the compilation pipeline execution.
-
 import (
-	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"path/filepath"
-	"runtime"
+	"runtime/debug"
 
-	"golang.org/x/sync/errgroup"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/logger/logger_domain"
@@ -43,6 +38,9 @@ type annotationWorkerConfig struct {
 	// virtualModule is the virtual module being processed.
 	virtualModule *annotator_dto.VirtualModule
 
+	// publishedModule holds the working virtual module or its fork with released templates.
+	publishedModule *annotator_dto.VirtualModule
+
 	// typeResolver provides type information for annotations.
 	typeResolver *TypeResolver
 
@@ -51,15 +49,13 @@ type annotationWorkerConfig struct {
 
 	// options holds the settings for annotation processing.
 	options *annotationOptions
-}
 
-// annotationJob represents a single task for a worker to process.
-type annotationJob struct {
-	// ctx carries the session logger for this annotation job.
-	ctx context.Context
+	// analysis holds the facts derived once for the whole run.
+	analysis *buildAnalysisContext
 
-	// vc is the virtual component to annotate.
-	vc *annotator_dto.VirtualComponent
+	// interner shares annotation content across the run's finished trees, or nil to leave
+	// them as annotated.
+	interner *annotationInterner
 }
 
 // annotationJobResult holds the outcome of processing an annotation job.
@@ -67,76 +63,53 @@ type annotationJobResult struct {
 	// result holds the annotation output for this job; nil if the job failed.
 	result *annotator_dto.AnnotationResult
 
+	// sourcePath identifies the annotated component, or empty for a run-wide failure.
+	sourcePath string
+
 	// diagnostics holds the lint issues found for this annotation job.
 	diagnostics []*ast_domain.Diagnostic
 }
 
-// createAnnotationWorker creates a worker function for the annotation errgroup.
+// processAnnotationJob annotates one component under its compilation log session and
+// returns the result.
 //
-// Takes jobs (<-chan *annotationJob) which provides annotation jobs to process.
-// Takes results (chan<- *annotationJobResult) which receives completed job results.
-// Takes config (*annotationWorkerConfig) which sets worker behaviour.
-//
-// Returns func() error which processes jobs until the channel closes or the context is
-// cancelled.
-func (s *AnnotatorService) createAnnotationWorker(
-	ctx context.Context,
-	jobs <-chan *annotationJob,
-	results chan<- *annotationJobResult,
-	config *annotationWorkerConfig,
-) func() error {
-	return func() error {
-		for {
-			select {
-			case <-ctx.Done():
-				return ctx.Err()
-			case job, ok := <-jobs:
-				if !ok {
-					return nil
-				}
-				result := s.processAnnotationJob(ctx, job, config)
-				select {
-				case results <- result:
-				case <-ctx.Done():
-					return ctx.Err()
-				}
-			}
-		}
-	}
-}
-
-// processAnnotationJob handles a single annotation job and returns the result.
-//
-// Takes job (*annotationJob) which specifies the task to process.
+// Takes vc (*annotator_dto.VirtualComponent) which is the component to annotate.
 // Takes config (*annotationWorkerConfig) which provides the worker settings.
 //
 // Returns *annotationJobResult which contains the result or error details.
 func (s *AnnotatorService) processAnnotationJob(
-	_ context.Context,
-	job *annotationJob,
+	ctx context.Context,
+	vc *annotator_dto.VirtualComponent,
 	config *annotationWorkerConfig,
 ) *annotationJobResult {
+	ctx = s.withComponentLogSession(ctx, vc)
 	pipeline := &componentAnnotationPipeline{
 		service:            s,
-		vc:                 job.vc,
+		vc:                 vc,
 		componentGraph:     config.componentGraph,
 		virtualModule:      config.virtualModule,
 		typeResolver:       config.typeResolver,
 		actions:            config.actions,
 		options:            config.options,
+		analysis:           config.analysis,
 		diagnostics:        nil,
 		componentRegistry:  s.componentRegistry,
 		importedStylePaths: nil,
 	}
-	compResult, compDiags, err := pipeline.run(job.ctx)
+	compResult, compDiags, err := pipeline.run(ctx)
 
 	if err != nil {
-		return s.createErrorJobResult(job.ctx, job.vc, err)
+		return s.createErrorJobResult(ctx, vc, err)
 	}
+	if compResult != nil {
+		ast_domain.ClearLoopItemMarks(compResult.AnnotatedAST)
+	}
+	recordTreeFacts(compResult, vc)
 
 	return &annotationJobResult{
 		result:      compResult,
 		diagnostics: compDiags,
+		sourcePath:  vc.Source.SourcePath,
 	}
 }
 
@@ -152,110 +125,162 @@ func (*AnnotatorService) createErrorJobResult(
 	err error,
 ) *annotationJobResult {
 	_, l := logger_domain.From(ctx, log)
-	errorDiag := ast_domain.NewDiagnosticWithCode(
-		ast_domain.Error,
-		fmt.Sprintf("Fatal error during annotation: %v", err),
-		"",
-		annotator_dto.CodeFatalAnnotationError,
-		ast_domain.Location{Line: 1, Column: 1, Offset: 0},
-		vc.Source.SourcePath,
-	)
-	l.Error("Component annotation failed, continuing with others",
+	errorDiag := fatalAnnotationDiagnostic(err, vc.Source.SourcePath)
+	l.Error(ctx, "Component annotation failed, continuing with others",
 		logger_domain.String("component", vc.Source.SourcePath),
 		logger_domain.Error(err))
 
 	return &annotationJobResult{
 		result:      nil,
 		diagnostics: []*ast_domain.Diagnostic{errorDiag},
+		sourcePath:  vc.Source.SourcePath,
 	}
 }
 
-// prepareAnnotationJob creates an annotation job for a virtual component.
+// withComponentLogSession starts a component's compilation log session.
 //
-// The job's context is derived from ctx.
+// Takes vc (*annotator_dto.VirtualComponent) which is the component being annotated.
 //
-// Takes vc (*annotator_dto.VirtualComponent) which specifies the component to annotate.
-//
-// Returns *annotationJob which contains the component and a context carrying the session
-// logger.
-func (s *AnnotatorService) prepareAnnotationJob(ctx context.Context, vc *annotator_dto.VirtualComponent) *annotationJob {
+// Returns context.Context which is derived from ctx and carries the session logger.
+func (s *AnnotatorService) withComponentLogSession(ctx context.Context, vc *annotator_dto.VirtualComponent) context.Context {
 	relPath, err := filepath.Rel(s.resolver.GetBaseDir(), vc.Source.SourcePath)
 	if err != nil {
 		relPath = vc.Source.SourcePath
 	}
 
-	sessionLogger := s.logStore.StartSession(ctx, vc.Source.SourcePath, relPath)
-
-	return &annotationJob{
-		ctx: logger_domain.WithLogger(ctx, sessionLogger),
-		vc:  vc,
-	}
+	return logger_domain.WithLogger(ctx, s.logStore.StartSession(ctx, vc.Source.SourcePath, relPath))
 }
 
-// runSrcsetAnnotation adds srcset attributes to images for responsive display.
+// runAnnotationWorkerPool annotates components in parallel.
 //
-// Takes finalResult (*annotator_dto.ProjectAnnotationResult) which holds the component
-// results to update with srcset attributes.
-func (s *AnnotatorService) runSrcsetAnnotation(
-	ctx context.Context,
-	finalResult *annotator_dto.ProjectAnnotationResult,
-) {
-	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("--- [STAGE 10/10] Starting: Srcset Annotation for Responsive Images ---")
-
-	allAssetDependencies := make([]*annotator_dto.StaticAssetDependency, 0)
-	for _, result := range finalResult.ComponentResults {
-		if result.AssetDependencies != nil {
-			allAssetDependencies = append(allAssetDependencies, result.AssetDependencies...)
-		}
-	}
-
-	for _, result := range finalResult.ComponentResults {
-		if result.AnnotatedAST != nil {
-			AnnotateSrcsetForWebImages(ctx, result.AnnotatedAST, allAssetDependencies, s.pathsConfig)
-		}
-	}
-
-	l.Internal("--- [STAGE 10/10] Finished: Srcset Annotation ---")
-}
-
-// runAnnotationWorkerPool starts workers that annotate components in parallel.
+// A component panic yields a fatal diagnostic for that component. If the group stops
+// early, the channel also delivers a diagnostic for the incomplete run.
 //
-// Takes components (map[string]*annotator_dto.VirtualComponent) which are the components
-// to annotate.
+// Takes components (map[string]*annotator_dto.VirtualComponent) which lists the
+// components to annotate.
 // Takes config (*annotationWorkerConfig) which sets worker behaviour.
 //
-// Returns <-chan *annotationJobResult which yields annotation results and closes when all
-// workers finish.
-// Returns error which is always nil (kept for future use).
+// Returns <-chan *annotationJobResult which delivers results until the workers finish.
 //
-// Spawns a goroutine that sends jobs to the workers, plus one goroutine per worker. An
-// additional goroutine waits for all workers to finish and then closes the results
-// channel. The spawned workers run until all jobs are processed.
+// Concurrency: Each task holds a budget slot. The pool submits tasks in hashed-name
+// order, with components requested by sinks first. The channel closes after all workers
+// return.
 func (s *AnnotatorService) runAnnotationWorkerPool(
 	ctx context.Context,
 	components map[string]*annotator_dto.VirtualComponent,
 	config *annotationWorkerConfig,
-) (<-chan *annotationJobResult, error) {
-	g, gCtx := errgroup.WithContext(ctx)
-
-	numComponents := len(components)
-	jobs := make(chan *annotationJob, numComponents)
-	results := make(chan *annotationJobResult, numComponents)
-
-	numWorkers := calculateWorkerCount(numComponents)
-	for range numWorkers {
-		g.Go(s.createAnnotationWorker(gCtx, jobs, results, config))
-	}
-
-	go feedAnnotationJobs(gCtx, jobs, s.prepareAnnotationJob, components)
+) <-chan *annotationJobResult {
+	results := make(chan *annotationJobResult, len(components)+1)
+	group, groupCtx := s.workBudget.NewGroup(ctx)
 
 	go func() {
-		_ = g.Wait()
+		for _, vc := range config.options.streamOrder(components) {
+			group.Go(groupCtx, func(taskCtx context.Context) error {
+				if taskCtx.Err() != nil {
+					return context.Cause(taskCtx)
+				}
+				jobResult := s.processAnnotationJobRecovering(taskCtx, vc, config)
+				config.publishResult(jobResult)
+				config.freezeResult(jobResult)
+				config.options.streamAnnotatedComponent(taskCtx, vc, jobResult)
+				config.options.releaseUnretainedTree(vc, jobResult)
+				results <- jobResult
+				return nil
+			})
+		}
+		if err := group.Wait(); err != nil {
+			results <- annotationPoolFailureResult(err)
+		}
 		close(results)
 	}()
 
-	return results, nil
+	return results
+}
+
+// publishResult points a finished component's result at the published module, before the
+// result is shared with any sink.
+//
+// Takes jobResult (*annotationJobResult) which holds the component's result, if any.
+func (c *annotationWorkerConfig) publishResult(jobResult *annotationJobResult) {
+	if c == nil || c.publishedModule == nil || jobResult == nil || jobResult.result == nil {
+		return
+	}
+	if jobResult.result.VirtualModule == c.virtualModule {
+		jobResult.result.VirtualModule = c.publishedModule
+	}
+}
+
+// freezeResult interns the tree of a finished component, after which it is read-only.
+//
+// Takes jobResult (*annotationJobResult) which holds the component's result, if any.
+func (c *annotationWorkerConfig) freezeResult(jobResult *annotationJobResult) {
+	if c == nil || jobResult == nil || jobResult.result == nil {
+		return
+	}
+	c.interner.freeze(jobResult.result.AnnotatedAST)
+}
+
+// processAnnotationJobRecovering annotates one component, turning a panic into a fatal
+// diagnostic for that component so the other components are still annotated.
+//
+// Takes vc (*annotator_dto.VirtualComponent) which is the component to annotate.
+// Takes config (*annotationWorkerConfig) which provides the worker settings.
+//
+// Returns jobResult (*annotationJobResult) which holds the result, or a nil result and a
+// fatal diagnostic when the annotation panicked.
+func (s *AnnotatorService) processAnnotationJobRecovering(
+	ctx context.Context,
+	vc *annotator_dto.VirtualComponent,
+	config *annotationWorkerConfig,
+) (jobResult *annotationJobResult) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			_, l := logger_domain.From(ctx, log)
+			l.Warn(ctx, "Recovered from a panic while annotating a component",
+				logger_domain.String("component", vc.Source.SourcePath),
+				logger_domain.String("recovered", fmt.Sprint(recovered)),
+				logger_domain.String("stack", string(debug.Stack())))
+			jobResult = &annotationJobResult{
+				result:      nil,
+				diagnostics: []*ast_domain.Diagnostic{fatalAnnotationDiagnostic(fmt.Errorf("annotation panicked: %v", recovered), vc.Source.SourcePath)},
+				sourcePath:  vc.Source.SourcePath,
+			}
+		}
+	}()
+	return s.processAnnotationJob(ctx, vc, config)
+}
+
+// annotationPoolFailureResult reports that the annotation run stopped before every
+// component was annotated.
+//
+// Takes err (error) which is the cancellation cause that stopped the run.
+//
+// Returns *annotationJobResult which carries a nil result and one error diagnostic.
+func annotationPoolFailureResult(err error) *annotationJobResult {
+	return &annotationJobResult{
+		result:      nil,
+		diagnostics: []*ast_domain.Diagnostic{fatalAnnotationDiagnostic(fmt.Errorf("annotation stopped before every component was annotated: %w", err), "")},
+		sourcePath:  "",
+	}
+}
+
+// fatalAnnotationDiagnostic builds the error diagnostic reported for a component whose
+// annotation failed.
+//
+// Takes err (error) which is the failure.
+// Takes sourcePath (string) which identifies the component, or is empty for a run-wide
+// failure.
+//
+// Returns *ast_domain.Diagnostic which is placed at the start of the component.
+func fatalAnnotationDiagnostic(err error, sourcePath string) *ast_domain.Diagnostic {
+	return ast_domain.NewDiagnosticWithCode(
+		ast_domain.Error,
+		fmt.Sprintf("Fatal error during annotation: %v", err),
+		"",
+		annotator_dto.CodeFatalAnnotationError,
+		ast_domain.Location{Line: 1, Column: 1},
+		sourcePath,
+	)
 }
 
 // buildActionsFromManifest converts an ActionManifest into a map of ActionInfoProvider
@@ -276,38 +301,6 @@ func buildActionsFromManifest(manifest *annotator_dto.ActionManifest) map[string
 		actions[action.Name] = action
 	}
 	return actions
-}
-
-// calculateWorkerCount finds the number of workers to use based on the CPU count and job
-// count.
-//
-// Takes jobCount (int) which is the number of jobs to process.
-//
-// Returns int which is the worker count, always at least 1.
-func calculateWorkerCount(jobCount int) int {
-	return cmp.Or(min(runtime.NumCPU(), jobCount), 1)
-}
-
-// feedAnnotationJobs sends annotation jobs to a channel for processing.
-//
-// Takes jobs (chan<- *annotationJob) which receives the prepared annotation jobs.
-// Takes prepareJob (func(...)) which creates an annotation job from a virtual component.
-// Takes components (map[string]*annotator_dto.VirtualComponent) which holds the virtual
-// components to process.
-func feedAnnotationJobs(
-	ctx context.Context,
-	jobs chan<- *annotationJob,
-	prepareJob func(context.Context, *annotator_dto.VirtualComponent) *annotationJob,
-	components map[string]*annotator_dto.VirtualComponent,
-) {
-	defer close(jobs)
-	for _, vc := range components {
-		select {
-		case jobs <- prepareJob(ctx, vc):
-		case <-ctx.Done():
-			return
-		}
-	}
 }
 
 // aggregateAnnotationResults collects results from the results channel and stores them in
@@ -332,9 +325,9 @@ func aggregateAnnotationResults(
 			continue
 		}
 
-		mainComponent, err := getMainComponent(jobResult.result)
+		mainComponent, err := mainComponentOf(jobResult)
 		if err != nil {
-			severeErrors = append(severeErrors, err)
+			severeErrors = append(severeErrors, fmt.Errorf("annotating component %q: %w", jobResult.sourcePath, err))
 			continue
 		}
 		finalResult.ComponentResults[mainComponent.HashedName] = jobResult.result
@@ -343,25 +336,30 @@ func aggregateAnnotationResults(
 	return severeErrors
 }
 
-// runAssetAggregation gathers assets from all components into a single manifest.
+// mainComponentOf finds a result's virtual component by template source path, falling
+// back to the job's path after tree release.
 //
-// Takes finalResult (*annotator_dto.ProjectAnnotationResult) which holds component
-// results and receives the final asset manifest.
-func runAssetAggregation(
-	ctx context.Context,
-	finalResult *annotator_dto.ProjectAnnotationResult,
-) {
-	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("--- [STAGE 9/9] Starting: Project-Wide Asset Aggregation ---")
-
-	allResultsSlice := make([]*annotator_dto.AnnotationResult, 0, len(finalResult.ComponentResults))
-	for _, result := range finalResult.ComponentResults {
-		allResultsSlice = append(allResultsSlice, result)
+// Takes jobResult (*annotationJobResult) which holds a non-nil result.
+//
+// Returns *annotator_dto.VirtualComponent which is the component.
+// Returns error when the result cannot be matched to a component.
+func mainComponentOf(jobResult *annotationJobResult) (*annotator_dto.VirtualComponent, error) {
+	if !jobResult.result.TreeReleased {
+		return getMainComponent(jobResult.result)
 	}
-
-	finalResult.FinalAssetManifest = AggregateProjectAssets(allResultsSlice)
-	l.Internal("--- [STAGE 9/9] Finished: Asset Aggregation ---",
-		logger_domain.Int("unique_assets_found", len(finalResult.FinalAssetManifest)))
+	virtualModule := jobResult.result.VirtualModule
+	if virtualModule == nil || virtualModule.Graph == nil {
+		return nil, errors.New("internal error: released result has no virtual module")
+	}
+	hashedName, ok := virtualModule.Graph.PathToHashedName[jobResult.sourcePath]
+	if !ok {
+		return nil, fmt.Errorf("internal error: inconsistency, could not find hash for source path '%s'", jobResult.sourcePath)
+	}
+	component, ok := virtualModule.ComponentsByHash[hashedName]
+	if !ok {
+		return nil, fmt.Errorf("internal error: inconsistency, could not find virtual component for hash '%s'", hashedName)
+	}
+	return component, nil
 }
 
 // handlePhase2Completion returns annotation results and reports build errors according to
@@ -387,14 +385,14 @@ func handlePhase2Completion(
 
 	if ast_domain.HasErrors(finalResult.AllDiagnostics) {
 		if options.faultTolerant {
-			l.Warn("Compilation has errors, but returning partial results for LSP",
+			l.Warn(ctx, "Compilation has errors, but returning partial results for LSP",
 				logger_domain.Int("error_count", len(finalResult.AllDiagnostics)))
 			return finalResult, logStore, nil
 		}
-		l.Error("Compilation failed with errors during per-component annotation.")
+		l.Error(ctx, "Compilation failed with errors during per-component annotation.")
 		return finalResult, logStore, NewSemanticError(finalResult.AllDiagnostics)
 	}
 
-	l.Internal("All project components annotated successfully.")
+	l.Internal(ctx, "All project components annotated successfully.")
 	return finalResult, logStore, nil
 }

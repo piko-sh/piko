@@ -19,8 +19,6 @@
 package llm_domain
 
 import (
-	"context"
-	"fmt"
 	"testing"
 	"time"
 
@@ -227,48 +225,4 @@ func TestBatchBuilder_FullChain(t *testing.T) {
 	assert.Len(t, request.Requests, 2)
 	assert.Equal(t, 24*time.Hour, request.CompletionWindow)
 	assert.Equal(t, "batch-001", request.Metadata["batch_id"])
-}
-
-func TestNewBatchPoller(t *testing.T) {
-	service, ok := NewService("").(*service)
-	if !ok {
-		t.Fatal("expected *service")
-	}
-
-	t.Run("creates with provided interval", func(t *testing.T) {
-		poller := NewBatchPoller(service, "batch-123", "openai", 10*time.Second)
-
-		require.NotNil(t, poller)
-		assert.Equal(t, service, poller.service)
-		assert.Equal(t, "batch-123", poller.batchID)
-		assert.Equal(t, "openai", poller.providerName)
-		assert.Equal(t, 10*time.Second, poller.interval)
-	})
-
-	t.Run("uses default interval when zero", func(t *testing.T) {
-		poller := NewBatchPoller(service, "batch-456", "anthropic", 0)
-
-		assert.Equal(t, DefaultPollingInterval, poller.interval)
-	})
-}
-
-func TestBatchPoller_PollChannel(t *testing.T) {
-	service, ok := NewService("").(*service)
-	if !ok {
-		t.Fatal("expected *service")
-	}
-	poller := NewBatchPoller(service, "batch-123", "openai", 100*time.Millisecond)
-
-	ctx, cancel := context.WithCancelCause(context.Background())
-	responseChannel := poller.PollChannel(ctx)
-	require.NotNil(t, responseChannel)
-
-	cancel(fmt.Errorf("test: simulating cancelled context"))
-
-	for range responseChannel {
-	}
-}
-
-func TestDefaultPollingInterval(t *testing.T) {
-	assert.Equal(t, 30*time.Second, DefaultPollingInterval)
 }

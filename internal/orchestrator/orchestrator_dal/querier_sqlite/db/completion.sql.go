@@ -4,7 +4,7 @@ package db
 
 import "context"
 
-const countunsettledforbuild = `SELECT COUNT(*) FROM tasks
+const countUnsettledForBuild = `SELECT COUNT(*) FROM tasks
 WHERE build_tag = ?1 AND background = 0
 AND status IN ('SCHEDULED', 'PENDING', 'PROCESSING', 'RETRYING');`
 
@@ -14,14 +14,14 @@ type CountUnsettledForBuildRow struct {
 
 func (queries *Queries) CountUnsettledForBuild(ctx context.Context, buildTag string) (CountUnsettledForBuildRow, error) {
 	var row CountUnsettledForBuildRow
-	err := queries.reader.QueryRowContext(ctx, countunsettledforbuild, buildTag).Scan(&row.Count)
+	err := queries.reader.QueryRowContext(ctx, countUnsettledForBuild, buildTag).Scan(&row.Count)
 	if err != nil {
 		return CountUnsettledForBuildRow{}, err
 	}
 	return row, nil
 }
 
-const listfailedforbuild = `SELECT
+const listFailedForBuild = `SELECT
     id, workflow_id, executor, priority,
     payload, config,
     result, status, execute_at, attempt, last_error, created_at, updated_at, deduplication_key,
@@ -58,7 +58,7 @@ type ListFailedForBuildRow struct {
 }
 
 func (queries *Queries) ListFailedForBuild(ctx context.Context, buildTag string) ([]ListFailedForBuildRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, listfailedforbuild, buildTag)
+	rows, err := queries.reader.QueryContext(ctx, listFailedForBuild, buildTag)
 	if err != nil {
 		return nil, err
 	}

@@ -25,6 +25,21 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func TestLookupStyle(t *testing.T) {
+	style, known := lookupStyle("Dracula")
+	assert.True(t, known)
+	assert.Equal(t, "dracula", style.Name)
+
+	style, known = lookupStyle("no-such-style")
+	assert.False(t, known, "an unknown style must be reported so the warning fires")
+	assert.NotNil(t, style)
+}
+
+func TestZeroConfigUsesInlineStyles(t *testing.T) {
+	assert.False(t, Config{}.WithClasses, "the zero value renders inline styles")
+	assert.True(t, DefaultConfig().WithClasses)
+}
+
 func TestDefaultConfig(t *testing.T) {
 	config := DefaultConfig()
 

@@ -38,6 +38,11 @@ func TestLSPStress_Integration(t *testing.T) {
 	t.Run("07_post_stress_smoke", testScenarioPostStressSmoke)
 	t.Run("08_rapid_edits_high_volume", testScenarioRapidEditsHighVolume)
 	t.Run("09_concurrent_multifile_storm", testScenarioMultiFileStorm)
+	t.Run("10_two_module_isolation", testScenarioTwoModuleIsolation)
+	t.Run("11_unsaved_go_buffer", testScenarioUnsavedGoBuffer)
+	t.Run("12_saved_go_change_republishes_open_pages", testScenarioSavedGoChange)
+	t.Run("13_typing_with_completions_settles_promptly", testScenarioTypingWithCompletionsSettlesPromptly)
+	t.Run("14_fixture_pages_analyse_cleanly", testScenarioFixturePagesAnalyseCleanly)
 }
 
 func TestGoplsBridge_Integration(t *testing.T) {

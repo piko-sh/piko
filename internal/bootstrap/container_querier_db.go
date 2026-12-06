@@ -25,6 +25,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"path"
 	"slices"
 	"sync/atomic"
 	"time"
@@ -79,6 +80,22 @@ const (
 	// maxConcurrentHealthPings bounds how many database liveness pings run at once so a
 	// deployment with many connections does not open an unbounded burst of probe queries.
 	maxConcurrentHealthPings = 8
+
+	// defaultMigrationDirectory is the migration directory used when a registration leaves
+	// MigrationDirectory empty, matching the layout the db_schema_* packages embed.
+	defaultMigrationDirectory = "migrations"
+
+	// defaultQueryDirectory is the query directory code generation uses when a registration
+	// leaves QueryDirectory empty.
+	defaultQueryDirectory = "queries"
+
+	// registryMigrationHistoryTable is the migration history table Piko's registry
+	// migrations record into, kept apart from the application's piko_migrations table.
+	registryMigrationHistoryTable = "piko_registry_migrations"
+
+	// orchestratorMigrationHistoryTable is the migration history table Piko's orchestrator
+	// migrations record into, kept apart from the application's piko_migrations table.
+	orchestratorMigrationHistoryTable = "piko_orchestrator_migrations"
 )
 
 var (
@@ -224,9 +241,12 @@ type DatabaseRegistration struct {
 	// created.
 	SeedFS fs.FS
 
-	// QueryFS is the filesystem containing SQL query files for code generation, typically an
-	// embed.FS. When set alongside MigrationFS and EngineConfig, the "generate sql" command
-	// produces typed Go query methods.
+	// QueryFS is the filesystem that code generation reads, typically os.DirFS("db").
+	//
+	// It holds the migrations under MigrationDirectory, which build the schema catalogue,
+	// and the query files under QueryDirectory. When QueryFS is set alongside EngineConfig,
+	// the "generate sql" command produces typed Go query methods. Generation never reads
+	// MigrationFS.
 	QueryFS fs.FS
 
 	// DB is an optional pre-opened database connection. When set, DSN and DriverName are
@@ -256,12 +276,17 @@ type DatabaseRegistration struct {
 	// set.
 	DSN string
 
-	// MigrationDirectory is the directory within MigrationFS containing the migration files.
-	// Defaults to "." if empty.
+	// MigrationDirectory is the directory holding the migration files, and defaults to
+	// "migrations".
+	//
+	// At runtime it is resolved within MigrationFS, and during code generation within
+	// QueryFS. When it is empty at runtime and MigrationFS has no "migrations" directory,
+	// the root of MigrationFS is used, so an FS rooted at the migrations directory itself
+	// also works.
 	MigrationDirectory string
 
 	// QueryDirectory is the directory within QueryFS containing the query SQL files.
-	// Defaults to "." if empty.
+	// Defaults to "queries" if empty.
 	QueryDirectory string
 
 	// GeneratedPackageName is the Go package name for generated code. Defaults to
@@ -1055,14 +1080,14 @@ func (c *Container) createDatabaseService() {
 	ctx, l := logger_domain.From(ctx, log)
 
 	if len(c.dbRegistrations) == 0 {
-		l.Internal("No databases registered, skipping database service creation")
+		l.Internal(ctx, "No databases registered, skipping database service creation")
 		c.querierDBService = &databaseService{
 			instances: make(map[string]*databaseInstance),
 		}
 		return
 	}
 
-	l.Internal("Creating database service...",
+	l.Internal(ctx, "Creating database service...",
 		logger_domain.Int("count", len(c.dbRegistrations)))
 
 	instances := make(map[string]*databaseInstance, len(c.dbRegistrations))
@@ -1083,7 +1108,7 @@ func (c *Container) createDatabaseService() {
 	}
 
 	c.querierDBService = &databaseService{instances: instances}
-	l.Internal("Database service created successfully",
+	l.Internal(ctx, "Database service created successfully",
 		logger_domain.Int("connections", len(instances)))
 }
 
@@ -1184,7 +1209,7 @@ func verifyPreOpenedConnection(ctx context.Context, name string, database *sql.D
 	}
 
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("Using pre-opened database connection",
+	l.Internal(ctx, "Using pre-opened database connection",
 		logger_domain.String(logFieldDatabaseName, name))
 
 	return database, nil
@@ -1218,7 +1243,7 @@ func openNewConnection(ctx context.Context, name string, reg *DatabaseRegistrati
 	}
 
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("Database connection opened",
+	l.Internal(ctx, "Database connection opened",
 		logger_domain.String(logFieldDatabaseName, name),
 		logger_domain.String("driver", driverName))
 
@@ -1352,12 +1377,19 @@ func (*Container) createMigrationServiceForInstance(
 		return nil, fmt.Errorf("creating migration service for %q: %w", name, sqldb_domain.ErrNoSQLToolchain)
 	}
 
-	_, l := logger_domain.From(ctx, log)
+	ctx, l := logger_domain.From(ctx, log)
 
-	directory := cmp.Or(reg.MigrationDirectory, ".")
+	directory := resolveMigrationDirectory(reg.MigrationFS, reg.MigrationDirectory)
+	if !hasSQLFiles(reg.MigrationFS, directory) {
+		l.Warn(ctx, "No migration files found, so no migrations will be applied for this database. "+
+			"Check that MigrationDirectory names the directory within MigrationFS that holds the .sql files",
+			logger_domain.String(logFieldDatabaseName, name),
+			logger_domain.String("directory", directory))
+	}
+
 	migrator, err := reg.EngineConfig.Engine.Toolchain().NewMigrationService(
 		database,
-		resolveMigrationDialect(reg),
+		migrationDialectFor(name, reg),
 		reg.MigrationFS,
 		directory,
 		sqldb_domain.BuildMigrationServiceConfig(reg.MigrationOptions...),
@@ -1366,7 +1398,11 @@ func (*Container) createMigrationServiceForInstance(
 		return nil, fmt.Errorf("creating migration service for %q: %w", name, err)
 	}
 
-	l.Internal("Migration service created",
+	if err := adoptSharedMigrationHistory(ctx, database, name, reg, directory, migrator); err != nil {
+		return nil, fmt.Errorf("adopting shared migration history for %q: %w", name, err)
+	}
+
+	l.Internal(ctx, "Migration service created",
 		logger_domain.String(logFieldDatabaseName, name),
 		logger_domain.String("directory", directory))
 
@@ -1403,11 +1439,65 @@ func (*Container) createSeedServiceForInstance(
 		return nil, fmt.Errorf("creating seed service for %q: %w", name, err)
 	}
 
-	l.Internal("Seed service created",
+	l.Internal(ctx, "Seed service created",
 		logger_domain.String(logFieldDatabaseName, name),
 		logger_domain.String("directory", directory))
 
 	return seeder, nil
+}
+
+// resolveMigrationDirectory returns the directory within fsys to read migrations from.
+//
+// An explicit directory is returned unchanged. Otherwise "migrations" is used when fsys
+// has such a directory, and the root of fsys when it does not.
+//
+// Takes fsys (fs.FS) which is the migration filesystem.
+// Takes configured (string) which is the registration's MigrationDirectory.
+//
+// Returns string which is the directory to read migrations from.
+func resolveMigrationDirectory(fsys fs.FS, configured string) string {
+	if configured != "" {
+		return configured
+	}
+	if info, err := fs.Stat(fsys, defaultMigrationDirectory); err == nil && info.IsDir() {
+		return defaultMigrationDirectory
+	}
+	return "."
+}
+
+// hasSQLFiles reports whether directory within fsys holds at least one .sql file.
+//
+// Takes fsys (fs.FS) which is the filesystem to inspect.
+// Takes directory (string) which is the directory within fsys.
+//
+// Returns bool which is true when a .sql file is present.
+func hasSQLFiles(fsys fs.FS, directory string) bool {
+	matches, err := fs.Glob(fsys, path.Join(directory, "*.sql"))
+	return err == nil && len(matches) > 0
+}
+
+// migrationDialectFor returns the dialect a database's migration service uses.
+//
+// Piko's own registry and orchestrator migration sets each record into their own history
+// table, so they never collide with each other or with the application's migrations when
+// they share one database. An explicit HistoryTable on the dialect always wins.
+//
+// Takes name (string) which is the registered database name.
+// Takes reg (*DatabaseRegistration) which provides the dialect candidates.
+//
+// Returns sqldb_dto.DialectConfig which selects the backend and history table.
+func migrationDialectFor(name string, reg *DatabaseRegistration) sqldb_dto.DialectConfig {
+	dialect := resolveMigrationDialect(reg)
+	if dialect.HistoryTable != "" {
+		return dialect
+	}
+	switch name {
+	case DatabaseNameRegistry:
+		dialect.HistoryTable = registryMigrationHistoryTable
+	case DatabaseNameOrchestrator:
+		dialect.HistoryTable = orchestratorMigrationHistoryTable
+	}
+	return dialect
 }
 
 // resolveMigrationDialect selects the engine's dialect when available, otherwise the
@@ -1480,7 +1570,7 @@ func (*Container) openReplicas(
 			balancerPool = append(balancerPool, replicaDB)
 		}
 
-		l.Internal("Replica connection opened",
+		l.Internal(ctx, "Replica connection opened",
 			logger_domain.String(logFieldDatabaseName, name),
 			logger_domain.Int("replica", replicaIndex),
 			logger_domain.Int("weight", weight))
@@ -1501,7 +1591,7 @@ func closeAllInstances(ctx context.Context, instances map[string]*databaseInstan
 			continue
 		}
 		if closeError := instance.db.Close(); closeError != nil {
-			l.Error("Failed to close database during rollback",
+			l.Error(ctx, "Failed to close database during rollback",
 				logger_domain.String(logFieldDatabaseName, name),
 				logger_domain.Error(closeError))
 		}

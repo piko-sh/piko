@@ -57,9 +57,9 @@ import (
 // Returns error when the default CSRF service cannot be created.
 func (c *Container) GetCSRFService() (security_domain.CSRFTokenService, error) {
 	c.csrfOnce.Do(func() {
-		_, l := logger_domain.From(c.GetAppContext(), log)
+		ctx, l := logger_domain.From(c.GetAppContext(), log)
 		if c.csrfServiceOverride != nil {
-			l.Internal("Using provided CSRFService override.")
+			l.Internal(ctx, "Using provided CSRFService override.")
 			c.csrfService = c.csrfServiceOverride
 			return
 		}
@@ -76,18 +76,18 @@ func (c *Container) GetCSRFService() (security_domain.CSRFTokenService, error) {
 // Returns security_domain.CSRFTokenService which is the default CSRF service.
 // Returns error when the service cannot be created.
 func (c *Container) createDefaultCSRFService() (security_domain.CSRFTokenService, error) {
-	_, l := logger_domain.From(c.GetAppContext(), log)
-	l.Internal("Creating default CSRFService with cookie source...")
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
+	l.Internal(ctx, "Creating default CSRFService with cookie source...")
 	secret := c.csrfSecretKeyProvider()
 	if len(secret) == 0 {
-		l.Warn("CSRF secret is empty; falling back to the generated CSRF secret")
-		secret = resolveCSRFSecret("")
+		l.Warn(ctx, "CSRF secret is empty; falling back to the generated CSRF secret")
+		secret = resolveCSRFSecret(ctx, "")
 	}
 	serverConfig := c.serverConfig
 
 	cookieSource := c.csrfCookieSourceOverride
 	if cookieSource == nil {
-		isHTTPS := deref(serverConfig.Network.ForceHTTPS, false)
+		isHTTPS := servesHTTPSOnly(&serverConfig)
 
 		secureCookieWriter := security_adapters.NewSecureCookieWriter(NewCookieSecurityValues(&serverConfig.Security.Cookies), isHTTPS)
 
@@ -126,8 +126,8 @@ func (c *Container) SetCSRFCookieSource(source security_domain.CSRFCookieSourceA
 // operations.
 func (c *Container) GetCSRFCookieSource() security_domain.CSRFCookieSourceAdapter {
 	if _, err := c.GetCSRFService(); err != nil {
-		_, l := logger_domain.From(c.GetAppContext(), log)
-		l.Internal("CSRF service not available for cookie source", logger_domain.Error(err))
+		ctx, l := logger_domain.From(c.GetAppContext(), log)
+		l.Internal(ctx, "CSRF service not available for cookie source", logger_domain.Error(err))
 	}
 	return c.csrfCookieSource
 }
@@ -137,9 +137,9 @@ func (c *Container) GetCSRFCookieSource() security_domain.CSRFCookieSourceAdapte
 //
 // Takes builder (*security_domain.CSPBuilder) which is the configured CSP builder.
 func (c *Container) SetCSPConfig(builder *security_domain.CSPBuilder) {
-	_, l := logger_domain.From(c.GetAppContext(), log)
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
 	c.cspBuilder = builder
-	l.Internal("CSP builder configured",
+	l.Internal(ctx, "CSP builder configured",
 		logger_domain.Bool("report_only", builder.IsReportOnly()),
 		logger_domain.Bool("uses_request_tokens", builder.UsesRequestTokens()))
 }
@@ -149,13 +149,13 @@ func (c *Container) SetCSPConfig(builder *security_domain.CSPBuilder) {
 //
 // Takes policy (string) which is the raw CSP header value.
 func (c *Container) SetCSPPolicyString(policy string) {
-	_, l := logger_domain.From(c.GetAppContext(), log)
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
 	c.cspPolicyString = policy
 	c.cspPolicyStringSet = true
 	if policy == "" {
-		l.Internal("CSP disabled via empty policy string")
+		l.Internal(ctx, "CSP disabled via empty policy string")
 	} else {
-		l.Internal("CSP configured via raw policy string")
+		l.Internal(ctx, "CSP configured via raw policy string")
 	}
 }
 
@@ -166,9 +166,9 @@ func (c *Container) SetCSPPolicyString(policy string) {
 // Only same-origin requests can load resources - "same-site": Same-site requests can load
 // resources - "cross-origin": Any origin can load resources (required for headless CMS)
 func (c *Container) SetCrossOriginResourcePolicy(policy string) {
-	_, l := logger_domain.From(c.GetAppContext(), log)
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
 	c.crossOriginResourcePolicy = policy
-	l.Internal("Cross-Origin-Resource-Policy configured",
+	l.Internal(ctx, "Cross-Origin-Resource-Policy configured",
 		logger_domain.String("policy", policy))
 }
 
@@ -225,9 +225,9 @@ func (c *Container) GetCSPPolicy() string {
 // Takes endpoints ([]config.ReportingEndpoint) which lists the named endpoints to include
 // in the header.
 func (c *Container) SetReportingEndpoints(endpoints []config.ReportingEndpoint) {
-	_, l := logger_domain.From(c.GetAppContext(), log)
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
 	c.reportingEndpoints = endpoints
-	l.Internal("Reporting endpoints configured",
+	l.Internal(ctx, "Reporting endpoints configured",
 		logger_domain.Int("endpoint_count", len(endpoints)))
 }
 
@@ -251,9 +251,9 @@ func (c *Container) GetReportingConfig() config.ReportingConfig {
 // Returns pml_domain.Transformer which is the configured transformer instance.
 func (c *Container) GetPMLTransformer() pml_domain.Transformer {
 	c.pmlTransformerOnce.Do(func() {
-		_, l := logger_domain.From(c.GetAppContext(), log)
+		ctx, l := logger_domain.From(c.GetAppContext(), log)
 		if c.pmlTransformerOverride != nil {
-			l.Internal("Using provided PML Transformer override.")
+			l.Internal(ctx, "Using provided PML Transformer override.")
 			c.pmlTransformer = c.pmlTransformerOverride
 			return
 		}
@@ -265,12 +265,12 @@ func (c *Container) GetPMLTransformer() pml_domain.Transformer {
 // createDefaultPMLTransformer sets up the default PML transformer with built-in
 // components and collectors.
 func (c *Container) createDefaultPMLTransformer() {
-	_, l := logger_domain.From(c.GetAppContext(), log)
-	l.Internal("Creating default PML Transformer...")
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
+	l.Internal(ctx, "Creating default PML Transformer...")
 
 	pmlRegistry, err := pml_components.RegisterBuiltIns(c.GetAppContext())
 	if err != nil {
-		l.Error("Failed to register PML built-in components", logger_domain.Error(err))
+		l.Error(ctx, "Failed to register PML built-in components", logger_domain.Error(err))
 		c.pmlTransformer = nil
 		return
 	}
@@ -294,14 +294,40 @@ func (c *Container) SetPMLTransformer(transformer pml_domain.Transformer) {
 	c.pmlTransformer = transformer
 }
 
+// SetPMLBreakpoint sets the screen width at which PML email layouts switch to their
+// responsive (stacked) form.
+//
+// Takes breakpoint (string) which is a CSS length such as "600px". A value that is not an
+// unsigned number followed by px, em, rem or pt fails ValidateProviderConfiguration.
+func (c *Container) SetPMLBreakpoint(breakpoint string) {
+	c.pmlBreakpoint = breakpoint
+}
+
+// emailRenderOptions returns the renderer options for email rendering.
+//
+// Returns []render_domain.RenderOrchestratorOption which holds the site theme the email
+// premailer resolves var() against and the PML responsive breakpoint.
+func (c *Container) emailRenderOptions() []render_domain.RenderOrchestratorOption {
+	var options []render_domain.RenderOrchestratorOption
+	if websiteConfig := c.GetWebsiteConfig(); websiteConfig != nil {
+		if theme := render_domain.SiteThemeVariables(websiteConfig.Theme); theme != nil {
+			options = append(options, render_domain.WithEmailTheme(theme))
+		}
+	}
+	if c.pmlBreakpoint != "" {
+		options = append(options, render_domain.WithEmailBreakpoint(c.pmlBreakpoint))
+	}
+	return options
+}
+
 // GetRenderer returns the component rendering service, creating it if needed.
 //
 // Returns render_domain.RenderService which provides component rendering.
 func (c *Container) GetRenderer() render_domain.RenderService {
 	c.rendererOnce.Do(func() {
-		_, l := logger_domain.From(c.GetAppContext(), log)
+		ctx, l := logger_domain.From(c.GetAppContext(), log)
 		if c.rendererOverride != nil {
-			l.Internal("Using provided Renderer override.")
+			l.Internal(ctx, "Using provided Renderer override.")
 			c.renderer = c.rendererOverride
 			return
 		}
@@ -312,22 +338,23 @@ func (c *Container) GetRenderer() render_domain.RenderService {
 
 // createDefaultRenderer sets up the default renderer component.
 func (c *Container) createDefaultRenderer() {
-	_, l := logger_domain.From(c.GetAppContext(), log)
-	l.Internal("Creating default Renderer (RenderOrchestrator)...")
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
+	l.Internal(ctx, "Creating default Renderer (RenderOrchestrator)...")
 
 	renderOpts := c.pageRenderOptions()
+	renderOpts = append(renderOpts, c.emailRenderOptions()...)
 
 	if captchaService, captchaErr := c.GetCaptchaService(); captchaErr == nil {
 		renderOpts = append(renderOpts, render_domain.WithCaptchaService(captchaService))
 	} else {
-		_, l := logger_domain.From(c.GetAppContext(), log)
-		l.Internal("Captcha service not available for renderer", logger_domain.Error(captchaErr))
+		ctx, l := logger_domain.From(c.GetAppContext(), log)
+		l.Internal(ctx, "Captcha service not available for renderer", logger_domain.Error(captchaErr))
 	}
 
 	csrfService, csrfErr := c.GetCSRFService()
 	if csrfErr != nil {
-		_, l := logger_domain.From(c.GetAppContext(), log)
-		l.Internal("CSRF service not available for renderer", logger_domain.Error(csrfErr))
+		ctx, l := logger_domain.From(c.GetAppContext(), log)
+		l.Internal(ctx, "CSRF service not available for renderer", logger_domain.Error(csrfErr))
 	}
 
 	c.renderer = render_domain.NewRenderOrchestrator(
@@ -345,7 +372,7 @@ func (c *Container) createDefaultRenderer() {
 // core runtime build, View Transitions and CSS reset settings.
 func (c *Container) pageRenderOptions() []render_domain.RenderOrchestratorOption {
 	options := []render_domain.RenderOrchestratorOption{
-		render_domain.WithStripHTMLComments(c.experimentalCommentStripping),
+		render_domain.WithStripHTMLComments(c.emissionSettings().StripHTMLComments),
 		render_domain.WithCoreRuntimeBuild(c.coreRuntimeBuild),
 	}
 
@@ -365,9 +392,9 @@ func (c *Container) pageRenderOptions() []render_domain.RenderOrchestratorOption
 // Returns error when the service cannot be created.
 func (c *Container) GetI18nService() (i18n_domain.Service, error) {
 	c.i18nOnce.Do(func() {
-		_, l := logger_domain.From(c.GetAppContext(), log)
+		ctx, l := logger_domain.From(c.GetAppContext(), log)
 		if c.i18nServiceOverride != nil {
-			l.Internal("Using provided I18nService override.")
+			l.Internal(ctx, "Using provided I18nService override.")
 			c.i18nService = c.i18nServiceOverride
 			return
 		}
@@ -379,8 +406,8 @@ func (c *Container) GetI18nService() (i18n_domain.Service, error) {
 // createDefaultI18nService sets up the default translation service. It creates a
 // read-only sandbox for translation file operations and loads the translations.
 func (c *Container) createDefaultI18nService() {
-	_, l := logger_domain.From(c.GetAppContext(), log)
-	l.Internal("Creating default I18nService...")
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
+	l.Internal(ctx, "Creating default I18nService...")
 	serverConfig := c.serverConfig
 
 	i18nSandbox, err := c.createSandbox("i18n-source", deref(serverConfig.Paths.BaseDir, "."), safedisk.ModeReadOnly)
@@ -401,9 +428,9 @@ func (c *Container) createDefaultI18nService() {
 // Returns error when creating the default service fails.
 func (c *Container) GetImageService() (image_domain.Service, error) {
 	c.imageOnce.Do(func() {
-		_, l := logger_domain.From(c.GetAppContext(), log)
+		ctx, l := logger_domain.From(c.GetAppContext(), log)
 		if c.imageServiceOverride != nil {
-			l.Internal("Using provided ImageService override.")
+			l.Internal(ctx, "Using provided ImageService override.")
 			c.imageService = c.imageServiceOverride
 			return
 		}
@@ -427,14 +454,14 @@ func (c *Container) SetImageService(service image_domain.Service) {
 // createDefaultImageService sets up the default image service with the registered
 // transformers.
 func (c *Container) createDefaultImageService() {
-	_, l := logger_domain.From(c.GetAppContext(), log)
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
 	if len(c.imageTransformers) == 0 {
-		l.Internal("No image transformers configured; image service disabled")
+		l.Internal(ctx, "No image transformers configured; image service disabled")
 		c.imageService = nil
 		return
 	}
 
-	l.Internal("Creating default ImageService with registered transformers...",
+	l.Internal(ctx, "Creating default ImageService with registered transformers...",
 		logger_domain.Int("transformer_count", len(c.imageTransformers)),
 		logger_domain.String("default_transformer", c.defaultImageTransformer))
 
@@ -460,9 +487,9 @@ func (c *Container) createDefaultImageService() {
 // Returns error when the default service creation fails.
 func (c *Container) GetVideoService() (video_domain.Service, error) {
 	c.videoOnce.Do(func() {
-		_, l := logger_domain.From(c.GetAppContext(), log)
+		ctx, l := logger_domain.From(c.GetAppContext(), log)
 		if c.videoServiceOverride != nil {
-			l.Internal("Using provided VideoService override.")
+			l.Internal(ctx, "Using provided VideoService override.")
 			c.videoService = c.videoServiceOverride
 			return
 		}
@@ -535,8 +562,8 @@ func (c *Container) SetImageConfig(imageConfig *image_domain.ImageConfig) {
 
 	c.imageServiceConfigOverride = &imageConfig.ServiceConfig
 
-	_, l := logger_domain.From(c.GetAppContext(), log)
-	l.Internal("Image config applied via builder",
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
+	l.Internal(ctx, "Image config applied via builder",
 		logger_domain.Int("provider_count", len(imageConfig.Providers)),
 		logger_domain.Int("variant_count", len(imageConfig.PredefinedVariants)),
 		logger_domain.String("default_provider", imageConfig.DefaultProvider))
@@ -571,6 +598,42 @@ func (c *Container) AddVideoTranscoder(name string, transcoder video_domain.Tran
 	registerCloseableForShutdown(c.GetAppContext(), "VideoTranscoder-"+name, transcoder)
 }
 
+// SetVideoServiceConfig sets the limits (resolution, bitrate, file size, timeout) the
+// default video service enforces. Zero fields fall back to their defaults.
+//
+// Takes serviceConfig (video_domain.ServiceConfig) which holds the limits.
+func (c *Container) SetVideoServiceConfig(serviceConfig video_domain.ServiceConfig) {
+	c.videoServiceConfigOverride = &serviceConfig
+}
+
+// videoServiceConfigProvider is implemented by video transcoders that carry their own
+// service limits, such as the astiav provider's Config.VideoServiceConfig.
+type videoServiceConfigProvider interface {
+	// VideoServiceConfig returns the transcoder's service limits.
+	//
+	// Returns video_domain.ServiceConfig which holds the configured limits, or the zero
+	// value when none are set.
+	VideoServiceConfig() video_domain.ServiceConfig
+}
+
+// resolveVideoServiceConfig picks the limits for the default video service.
+//
+// SetVideoServiceConfig wins. Otherwise a default transcoder that carries its own limits
+// supplies them, and otherwise the defaults apply.
+//
+// Returns video_domain.ServiceConfig which is the resolved configuration.
+func (c *Container) resolveVideoServiceConfig() video_domain.ServiceConfig {
+	if c.videoServiceConfigOverride != nil {
+		return *c.videoServiceConfigOverride
+	}
+	if provider, ok := c.videoTranscoders[c.defaultVideoTranscoder].(videoServiceConfigProvider); ok {
+		if serviceConfig := provider.VideoServiceConfig(); serviceConfig != (video_domain.ServiceConfig{}) {
+			return serviceConfig
+		}
+	}
+	return video_domain.DefaultServiceConfig()
+}
+
 // SetDefaultVideoTranscoder sets the name of the transcoder to use as default.
 //
 // Takes name (string) which is the transcoder name to use as the default.
@@ -583,18 +646,18 @@ func (c *Container) SetDefaultVideoTranscoder(name string) {
 // Sets videoService to nil if no transcoders are configured. Otherwise creates the
 // service with all registered transcoders and adds a "default" alias.
 func (c *Container) createDefaultVideoService() {
-	_, l := logger_domain.From(c.GetAppContext(), log)
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
 	if len(c.videoTranscoders) == 0 {
-		l.Internal("No video transcoders configured; video service disabled")
+		l.Internal(ctx, "No video transcoders configured; video service disabled")
 		c.videoService = nil
 		return
 	}
 
-	l.Internal("Creating default VideoService with registered transcoders...",
+	l.Internal(ctx, "Creating default VideoService with registered transcoders...",
 		logger_domain.Int("transcoder_count", len(c.videoTranscoders)),
 		logger_domain.String("default_transcoder", c.defaultVideoTranscoder))
 
-	videoConfig := video_domain.DefaultServiceConfig()
+	videoConfig := c.resolveVideoServiceConfig()
 
 	transcoders := make(map[string]video_domain.TranscoderPort, len(c.videoTranscoders)+1)
 	maps.Copy(transcoders, c.videoTranscoders)
@@ -613,9 +676,9 @@ func (c *Container) createDefaultVideoService() {
 // Returns error when the default SEO service could not be created.
 func (c *Container) GetSEOService() (seo_domain.SEOService, error) {
 	c.seoOnce.Do(func() {
-		_, l := logger_domain.From(c.GetAppContext(), log)
+		ctx, l := logger_domain.From(c.GetAppContext(), log)
 		if c.seoServiceOverride != nil {
-			l.Internal("Using provided SEOService override.")
+			l.Internal(ctx, "Using provided SEOService override.")
 			c.seoService = c.seoServiceOverride
 			return
 		}
@@ -628,11 +691,11 @@ func (c *Container) GetSEOService() (seo_domain.SEOService, error) {
 // c.seoService to nil if no SEO config was provided, or sets c.seoErr if setup fails
 // unexpectedly.
 func (c *Container) createDefaultSEOService() {
-	_, l := logger_domain.From(c.GetAppContext(), log)
-	l.Internal("Creating default SEOService...")
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
+	l.Internal(ctx, "Creating default SEOService...")
 
 	if c.seoConfigOverride == nil {
-		l.Notice("SEO: no configuration supplied, so no sitemap.xml or robots.txt is generated and /robots.txt returns 404, which crawlers read as permission to crawl everything")
+		l.Notice(ctx, "SEO: no configuration supplied, so no sitemap.xml or robots.txt is generated and /robots.txt returns 404, which crawlers read as permission to crawl everything")
 		c.seoService = nil
 		return
 	}
@@ -640,13 +703,13 @@ func (c *Container) createDefaultSEOService() {
 	seoConfig := *c.seoConfigOverride
 
 	if !seoConfig.Enabled {
-		l.Notice("SEO: disabled in configuration, so no sitemap.xml or robots.txt is generated and /robots.txt will return 404")
+		l.Notice(ctx, "SEO: disabled in configuration, so no sitemap.xml or robots.txt is generated and /robots.txt will return 404")
 		c.seoService = nil
 		return
 	}
 
 	if seoConfig.Sitemap.Hostname == "" {
-		l.Warn("SEO: enabled but Sitemap.Hostname is empty, so no sitemap.xml or robots.txt is generated. Set the sitemap hostname to the canonical production origin")
+		l.Warn(ctx, "SEO: enabled but Sitemap.Hostname is empty, so no sitemap.xml or robots.txt is generated. Set the sitemap hostname to the canonical production origin")
 		c.seoService = nil
 		return
 	}
@@ -679,7 +742,7 @@ func (c *Container) createDefaultSEOService() {
 
 	c.seoService = seoService
 
-	l.Internal("SEO service created successfully")
+	l.Internal(ctx, "SEO service created successfully")
 }
 
 // buildSEOOptions assembles the SEO service options from the container's configured
@@ -699,8 +762,8 @@ func (c *Container) buildSEOOptions() []seo_domain.SEOServiceOption {
 	}
 	if locales := c.GetWebsiteConfig().I18n.Locales; len(locales) > 0 {
 		if err := i18n_domain.ValidateLocaleCodes(locales); err != nil {
-			_, l := logger_domain.From(c.GetAppContext(), log)
-			l.Warn("SEO: invalid i18n locale code; localised URLs may be malformed", logger_domain.Error(err))
+			ctx, l := logger_domain.From(c.GetAppContext(), log)
+			l.Warn(ctx, "SEO: invalid i18n locale code; localised URLs may be malformed", logger_domain.Error(err))
 		}
 		seoOpts = append(seoOpts, seo_domain.WithI18nLocales(locales))
 	}
@@ -722,8 +785,8 @@ func (c *Container) warnSEOHostnameNotAbsolute(seoConfig config.SEOConfig) {
 		return
 	}
 
-	_, l := logger_domain.From(c.GetAppContext(), log)
-	l.Warn("SEO: sitemap hostname is not an absolute URL; sitemap <loc> entries and the robots.txt Sitemap directive will be invalid",
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
+	l.Warn(ctx, "SEO: sitemap hostname is not an absolute URL; sitemap <loc> entries and the robots.txt Sitemap directive will be invalid",
 		logger_domain.String("hostname", hostname),
 		logger_domain.String("expected", "an absolute origin such as https://example.com"))
 }
@@ -743,8 +806,8 @@ func (c *Container) warnSEOHostnameMismatch(seoConfig config.SEOConfig) {
 	}
 	sitemapHost := strings.TrimRight(seoConfig.Sitemap.Hostname, "/")
 	if sitemapHost != "" && sitemapHost != canonicalBase {
-		_, l := logger_domain.From(c.GetAppContext(), log)
-		l.Warn("SEO: sitemap hostname and canonical base URL differ; sitemap <loc> and page canonical/hreflang will disagree",
+		ctx, l := logger_domain.From(c.GetAppContext(), log)
+		l.Warn(ctx, "SEO: sitemap hostname and canonical base URL differ; sitemap <loc> and page canonical/hreflang will disagree",
 			logger_domain.String("sitemapHostname", sitemapHost),
 			logger_domain.String("canonicalBaseURL", canonicalBase))
 	}
@@ -772,18 +835,18 @@ func (c *Container) SetSEOConfig(seoConfig config.SEOConfig) {
 
 	defaulted, err := applySEOConfigDefaults(ctx, seoConfig)
 	if err != nil {
-		l.Warn("SEO: could not apply configuration defaults; using the supplied values verbatim",
+		l.Warn(ctx, "SEO: could not apply configuration defaults; using the supplied values verbatim",
 			logger_domain.Error(err))
 	}
 
 	if !seoConfig.Enabled {
-		l.Notice("SEO: enabling SEO artefact generation because an SEO configuration was supplied; omit the SEO option to disable it",
+		l.Notice(ctx, "SEO: enabling SEO artefact generation because an SEO configuration was supplied; omit the SEO option to disable it",
 			logger_domain.String("hostname", defaulted.Sitemap.Hostname))
 	}
 	defaulted.Enabled = true
 
 	c.seoConfigOverride = &defaulted
-	l.Internal("SEO config set via programmatic API",
+	l.Internal(ctx, "SEO config set via programmatic API",
 		logger_domain.String("hostname", defaulted.Sitemap.Hostname))
 }
 
@@ -801,9 +864,9 @@ func (c *Container) SetSitemapURLProvider(provider seo_domain.SitemapURLProvider
 // Takes assetsConfig (config.AssetsConfig) which specifies the asset profiles and
 // responsive image settings.
 func (c *Container) SetAssetsConfig(assetsConfig config.AssetsConfig) {
-	_, l := logger_domain.From(c.GetAppContext(), log)
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
 	c.assetsConfigOverride = &assetsConfig
-	l.Internal("Assets config set via programmatic API",
+	l.Internal(ctx, "Assets config set via programmatic API",
 		logger_domain.Int("image_profiles", len(assetsConfig.Image.Profiles)),
 		logger_domain.Int("video_profiles", len(assetsConfig.Video.Profiles)))
 }
@@ -837,13 +900,13 @@ func (c *Container) SetSEOService(service seo_domain.SEOService) {
 // Returns StructValidator which is the configured validator, or nil.
 func (c *Container) GetValidator() StructValidator {
 	c.validatorOnce.Do(func() {
-		_, l := logger_domain.From(c.GetAppContext(), log)
+		ctx, l := logger_domain.From(c.GetAppContext(), log)
 		if c.validatorOverride != nil {
-			l.Internal("Using provided Validator override.")
+			l.Internal(ctx, "Using provided Validator override.")
 			c.validator = c.validatorOverride
 			return
 		}
-		l.Internal("No validator configured; validation will be skipped.")
+		l.Internal(ctx, "No validator configured; validation will be skipped.")
 	})
 	return c.validator
 }
@@ -855,16 +918,16 @@ func (c *Container) installStructValidator() {
 		return
 	}
 
-	_, l := logger_domain.From(c.GetAppContext(), log)
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
 
 	validator := c.GetValidator()
 	binder.GetBinder().SetStructValidator(validator)
 
 	if validator == nil {
-		l.Warn("No struct validator configured; validate tags on action inputs are not enforced")
+		l.Warn(ctx, "No struct validator configured; validate tags on action inputs are not enforced")
 		return
 	}
-	l.Internal("Struct validator installed into the shared binder.")
+	l.Internal(ctx, "Struct validator installed into the shared binder.")
 }
 
 // SetValidator sets a custom validator implementation. This completely replaces any
@@ -894,12 +957,12 @@ func (c *Container) GetHealthProbeService() (healthprobe_domain.Service, error) 
 // createDefaultHealthProbeService creates and assigns the default health probe service to
 // the container.
 func (c *Container) createDefaultHealthProbeService() {
-	_, l := logger_domain.From(c.GetAppContext(), log)
-	l.Internal("Creating default HealthProbeService...")
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
+	l.Internal(ctx, "Creating default HealthProbeService...")
 	service, err := createHealthProbeService(c)
 	if err != nil {
 		c.healthProbeErr = err
-		l.Error("Failed to create healthprobe service", logger_domain.Error(err))
+		l.Error(ctx, "Failed to create healthprobe service", logger_domain.Error(err))
 		return
 	}
 	c.healthProbeService = service
@@ -911,10 +974,10 @@ func (c *Container) createDefaultHealthProbeService() {
 //
 // Takes probe (healthprobe_domain.Probe) which is the health probe to register.
 func (c *Container) AddCustomHealthProbe(probe healthprobe_domain.Probe) {
-	_, l := logger_domain.From(c.GetAppContext(), log)
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
 
 	if c.healthProbeService != nil {
-		l.Error("Health probe added after the health probe service was built, so it will never "+
+		l.Error(ctx, "Health probe added after the health probe service was built, so it will never "+
 			"run; register it earlier in the build",
 			logger_domain.String("probe_name", probe.Name()))
 
@@ -922,7 +985,7 @@ func (c *Container) AddCustomHealthProbe(probe healthprobe_domain.Probe) {
 	}
 
 	c.customHealthProbes = append(c.customHealthProbes, probe)
-	l.Internal("Custom health probe registered", logger_domain.String("probe_name", probe.Name()))
+	l.Internal(ctx, "Custom health probe registered", logger_domain.String("probe_name", probe.Name()))
 }
 
 // SetMarkdownParser sets the markdown parser implementation used by the collection
@@ -972,8 +1035,8 @@ func (c *Container) AddFrontendModule(module daemon_frontend.FrontendModule, mod
 		Module: module,
 		Config: moduleConfig,
 	})
-	_, l := logger_domain.From(c.GetAppContext(), log)
-	l.Internal("Frontend module enabled", logger_domain.String("module", module.String()))
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
+	l.Internal(ctx, "Frontend module enabled", logger_domain.String("module", module.String()))
 }
 
 // AddExternalComponents appends additional external component definitions to the
@@ -998,8 +1061,8 @@ func (c *Container) AddCustomFrontendModule(name string, content []byte, moduleC
 		c.customFrontendModules = make(map[string]*daemon_frontend.CustomFrontendModule)
 	}
 	c.customFrontendModules[name] = daemon_frontend.NewCustomFrontendModule(name, content, moduleConfig)
-	_, l := logger_domain.From(c.GetAppContext(), log)
-	l.Internal("Custom frontend module registered",
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
+	l.Internal(ctx, "Custom frontend module registered",
 		logger_domain.String("name", name),
 		logger_domain.Int("size", len(content)))
 }

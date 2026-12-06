@@ -251,7 +251,7 @@ func recordSecurityViolation(ctx context.Context, violationType securityViolatio
 		),
 	)
 
-	l.Warn("Security violation detected",
+	l.Warn(ctx, "Security violation detected",
 		logger_domain.String("violation_type", string(violationType)),
 		logger_domain.String("details", fmt.Sprintf("%+v", details)),
 	)

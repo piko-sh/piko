@@ -88,13 +88,13 @@ func (s *seedFailureLog) take() []lifecycle_domain.SeedFailure {
 func (bs *buildService) recordSeedFailure(ctx context.Context, stage, path string, err error) {
 	_, l := logger_domain.From(ctx, log)
 	if stage != seedStageUpsert && errors.Is(err, fs.ErrNotExist) {
-		l.Trace("Skipping a source path that does not exist",
+		l.Trace(ctx, "Skipping a source path that does not exist",
 			logger_domain.String(fieldPath, path),
 			logger_domain.String("stage", stage))
 		return
 	}
 
-	l.Error("Failed to seed a source path into the registry",
+	l.Error(ctx, "Failed to seed a source path into the registry",
 		logger_domain.String(fieldPath, path),
 		logger_domain.String("stage", stage),
 		logger_domain.Error(err))

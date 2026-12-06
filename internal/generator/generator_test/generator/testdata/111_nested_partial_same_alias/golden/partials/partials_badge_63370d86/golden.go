@@ -80,7 +80,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	if tempVar4 != nil {
 		tempVar5 := arena.GetDirectWriter()
 		tempVar5.SetName("class")
-		tempVar5.AppendPooledBytes(tempVar4)
+		tempVar5.AppendEscapePooledBytes(tempVar4)
 		tempVar1.AttributeWriters = append(tempVar1.AttributeWriters, tempVar5)
 	}
 	tempVar1.Children = append(tempVar1.Children, staticNode_1)
@@ -93,24 +93,15 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 }
 
 var (
-	staticAttrs_1        []pikoruntime.HTMLAttribute // SOURCE: partials/badge.pk, LINE: 36
-	staticNode_1         *pikoruntime.TemplateNode   // SOURCE: partials/badge.pk, LINE: 37
-	staticNode_1_child_0 *pikoruntime.TemplateNode   // SOURCE: partials/badge.pk, LINE: 37
+	staticAttrs_1 []pikoruntime.HTMLAttribute // SOURCE: partials/badge.pk, LINE: 36
+	staticNode_1  *pikoruntime.TemplateNode   // SOURCE: partials/badge.pk, LINE: 37
 )
 
 func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_badge_63370d86"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "badge"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
-	staticNode_1.TagName = "span"
-	staticNode_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_badge_63370d86"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0"})
-	staticNode_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_0.TextContent = "Badge"
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_0)
+	staticNode_1.PrerenderedHTML = []byte("<span partial=\"partials_badge_63370d86\" p-key=\"r.0:0\">Badge</span>")
 }
 func init() {
 	pikoruntime.RegisterASTFunc("testcase_111_nested_partial_same_alias/dist/partials/partials_badge_63370d86", BuildAST)

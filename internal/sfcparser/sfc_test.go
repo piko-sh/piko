@@ -1334,3 +1334,102 @@ div { color: red; }
 		})
 	}
 }
+
+func TestParseSFCStructuralDiagnostics(t *testing.T) {
+	testCases := []struct {
+		name            string
+		input           string
+		wantMessages    []string
+		wantLocations   []sfcparser.Location
+		wantTemplate    string
+		wantScriptCount int
+	}{
+		{
+			name:            "unclosed leading comment swallows every block",
+			input:           "<!--\n  licence\n\n<script type=\"application/x-go\">\npackage main\n</script>\n<template><div></div></template>\n",
+			wantMessages:    []string{"comment is never closed"},
+			wantLocations:   []sfcparser.Location{{Line: 1, Column: 1}},
+			wantScriptCount: 0,
+		},
+		{
+			name:            "unclosed comment inside the template is reported once",
+			input:           "<template>\n  <div></div>\n  <!-- note\n</template>\n",
+			wantMessages:    []string{"comment is never closed"},
+			wantLocations:   []sfcparser.Location{{Line: 3, Column: 3}},
+			wantTemplate:    "<div></div>\n  <!-- note\n</template>",
+			wantScriptCount: 0,
+		},
+		{
+			name:            "unclosed script block",
+			input:           "<template><div></div></template>\n<script type=\"application/x-go\">\npackage main\n",
+			wantMessages:    []string{"<script> block is never closed with </script>"},
+			wantLocations:   []sfcparser.Location{{Line: 2, Column: 1}},
+			wantTemplate:    "<div></div>",
+			wantScriptCount: 1,
+		},
+		{
+			name:            "unclosed style block",
+			input:           "<template><div></div></template>\n<style>\ndiv { color: red; }\n",
+			wantMessages:    []string{"<style> block is never closed with </style>"},
+			wantLocations:   []sfcparser.Location{{Line: 2, Column: 1}},
+			wantTemplate:    "<div></div>",
+			wantScriptCount: 0,
+		},
+		{
+			name:            "unclosed template block",
+			input:           "<script type=\"application/x-go\">\npackage main\n</script>\n<template>\n  <div></div>\n",
+			wantMessages:    []string{"<template> block is never closed with </template>"},
+			wantLocations:   []sfcparser.Location{{Line: 4, Column: 1}},
+			wantTemplate:    "<div></div>",
+			wantScriptCount: 1,
+		},
+		{
+			name:            "unclosed duplicate template block",
+			input:           "<template><div></div></template>\n<template>\n  <p></p>\n",
+			wantMessages:    []string{"<template> block is never closed with </template>"},
+			wantLocations:   []sfcparser.Location{{Line: 2, Column: 1}},
+			wantTemplate:    "<div></div>",
+			wantScriptCount: 0,
+		},
+		{
+			name:            "unclosed script start tag",
+			input:           "<template><div></div></template>\n<script type=\"application/x-go\"",
+			wantMessages:    []string{"<script> start tag is never closed with >"},
+			wantLocations:   []sfcparser.Location{{Line: 2, Column: 1}},
+			wantTemplate:    "<div></div>",
+			wantScriptCount: 0,
+		},
+		{
+			name:            "closed comments and blocks report nothing",
+			input:           "<!-- licence -->\n<!---->\n<!-- bang --!>\n<template><!-- inner --><div></div></template>\n<script type=\"application/x-go\">\npackage main\n</script>\n",
+			wantMessages:    nil,
+			wantLocations:   nil,
+			wantTemplate:    "<!-- inner --><div></div>",
+			wantScriptCount: 1,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			result, err := sfcparser.Parse([]byte(tc.input))
+			require.NoError(t, err)
+			require.NotNil(t, result)
+
+			require.Len(t, result.Diagnostics, len(tc.wantMessages))
+			for i, wantMessage := range tc.wantMessages {
+				assert.Contains(t, result.Diagnostics[i].Message, wantMessage)
+				assert.Equal(t, tc.wantLocations[i], result.Diagnostics[i].Location)
+			}
+			assert.Equal(t, tc.wantTemplate, strings.TrimSpace(result.Template))
+			assert.Len(t, result.Scripts, tc.wantScriptCount)
+		})
+	}
+}
+
+func TestParseSFC_MatchesBlockTagsIgnoringASCIICaseOnly(t *testing.T) {
+	result, err := sfcparser.Parse([]byte("<SCRIPT>first</script>\n<ſcript>second</ſcript>"))
+
+	require.NoError(t, err)
+	require.Len(t, result.Scripts, 1)
+	assert.Equal(t, "first", result.Scripts[0].Content)
+}

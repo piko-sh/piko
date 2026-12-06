@@ -103,7 +103,7 @@ func (s *service) PutObjects(ctx context.Context, providerName string, params *s
 // Returns error when the batch operation fails or any object fails to upload.
 func (s *service) executeNativeBatchPut(ctx context.Context, provider StorageProviderPort, providerName string, params *storage_dto.PutManyParams) error {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Trace("Using native batch upload", logger_domain.String("provider", providerName), logger_domain.Int("object_count", len(params.Objects)))
+	l.Trace(ctx, "Using native batch upload", logger_domain.String("provider", providerName), logger_domain.Int("object_count", len(params.Objects)))
 
 	result, err := goroutine.SafeCall1(ctx, "storage.PutMany", func() (*storage_dto.BatchResult, error) { return provider.PutMany(ctx, params) })
 	if err != nil {
@@ -131,7 +131,7 @@ func (s *service) executeNativeBatchPut(ctx context.Context, provider StoragePro
 // Returns error when one or more objects fail to upload.
 func (s *service) executeSequentialPut(ctx context.Context, providerName string, params *storage_dto.PutManyParams) error {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Trace("Provider doesn't support batch operations, using sequential upload",
+	l.Trace(ctx, "Provider doesn't support batch operations, using sequential upload",
 		logger_domain.String("provider", providerName), logger_domain.Int("object_count", len(params.Objects)))
 
 	multiErr := newMultiError()
@@ -152,19 +152,19 @@ func (s *service) executeSequentialPut(ctx context.Context, providerName string,
 
 		if err := s.PutObject(ctx, providerName, putParam); err != nil {
 			multiErr.Add(params.Repository, storageObject.Key, err)
-			l.ReportError(nil, err, "Failed to upload object in bulk operation", logger_domain.String("key", storageObject.Key), logger_domain.Int(logFieldIndex, i))
+			l.ReportError(ctx, nil, err, "Failed to upload object in bulk operation", logger_domain.String("key", storageObject.Key), logger_domain.Int(logFieldIndex, i))
 		}
 	}
 
 	if multiErr.HasErrors() {
-		l.Warn("Bulk upload completed with partial success",
+		l.Warn(ctx, "Bulk upload completed with partial success",
 			logger_domain.Int(logFieldTotal, len(params.Objects)),
 			logger_domain.Int(logFieldSuccessful, len(params.Objects)-len(multiErr.Errors)),
 			logger_domain.Int(logFieldFailed, len(multiErr.Errors)))
 		return multiErr
 	}
 
-	l.Trace("Bulk upload completed successfully", logger_domain.Int(logFieldTotal, len(params.Objects)))
+	l.Trace(ctx, "Bulk upload completed successfully", logger_domain.Int(logFieldTotal, len(params.Objects)))
 	return nil
 }
 
@@ -221,7 +221,7 @@ func (s *service) RemoveObjects(ctx context.Context, providerName string, params
 // Returns error when the provider fails or any individual deletions fail.
 func (*service) executeNativeBatchRemove(ctx context.Context, provider StorageProviderPort, providerName string, params storage_dto.RemoveManyParams) error {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Trace("Using native batch delete", logger_domain.String("provider", providerName), logger_domain.Int("key_count", len(params.Keys)))
+	l.Trace(ctx, "Using native batch delete", logger_domain.String("provider", providerName), logger_domain.Int("key_count", len(params.Keys)))
 
 	result, err := goroutine.SafeCall1(ctx, "storage.RemoveMany", func() (*storage_dto.BatchResult, error) { return provider.RemoveMany(ctx, params) })
 	if err != nil {
@@ -246,7 +246,7 @@ func (*service) executeNativeBatchRemove(ctx context.Context, provider StoragePr
 // Returns error when one or more removals fail, wrapped in a MultiError.
 func (*service) executeSequentialRemove(ctx context.Context, provider StorageProviderPort, params storage_dto.RemoveManyParams) error {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Trace("Provider doesn't support batch operations, using sequential delete", logger_domain.Int("key_count", len(params.Keys)))
+	l.Trace(ctx, "Provider doesn't support batch operations, using sequential delete", logger_domain.Int("key_count", len(params.Keys)))
 
 	multiErr := newMultiError()
 	for _, key := range params.Keys {
@@ -261,7 +261,7 @@ func (*service) executeSequentialRemove(ctx context.Context, provider StoragePro
 		}
 		if err := goroutine.SafeCall(ctx, "storage.Remove", func() error { return provider.Remove(ctx, removeParam) }); err != nil {
 			multiErr.Add(params.Repository, key, err)
-			l.ReportError(nil, err, "Failed to remove object in bulk operation", logger_domain.String("key", key))
+			l.ReportError(ctx, nil, err, "Failed to remove object in bulk operation", logger_domain.String("key", key))
 		}
 	}
 
@@ -281,17 +281,17 @@ func (*service) executeSequentialRemove(ctx context.Context, provider StoragePro
 func logBatchResult(ctx context.Context, operation string, result *storage_dto.BatchResult) {
 	_, l := logger_domain.From(ctx, log)
 	if result.IsPartialSuccess() {
-		l.Warn("Batch "+operation+" completed with partial success",
+		l.Warn(ctx, "Batch "+operation+" completed with partial success",
 			logger_domain.Int(logFieldTotal, result.TotalRequested),
 			logger_domain.Int(logFieldSuccessful, result.TotalSuccessful),
 			logger_domain.Int(logFieldFailed, result.TotalFailed),
 			logger_domain.Duration("duration", result.ProcessingTime))
 	} else if result.HasErrors() {
-		l.Error("Batch "+operation+" failed",
+		l.Error(ctx, "Batch "+operation+" failed",
 			logger_domain.Int(logFieldTotal, result.TotalRequested),
 			logger_domain.Int(logFieldFailed, result.TotalFailed))
 	} else {
-		l.Trace("Batch "+operation+" completed successfully",
+		l.Trace(ctx, "Batch "+operation+" completed successfully",
 			logger_domain.Int(logFieldTotal, result.TotalRequested),
 			logger_domain.Duration("duration", result.ProcessingTime))
 	}

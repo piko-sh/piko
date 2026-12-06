@@ -19,10 +19,8 @@
 package quickpackages
 
 import (
-	"bufio"
 	"bytes"
 	"context"
-	stdjson "encoding/json"
 	"errors"
 	"fmt"
 	"go/ast"
@@ -30,11 +28,12 @@ import (
 	"go/token"
 	"go/types"
 	"io"
+	"io/fs"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"runtime"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -44,6 +43,8 @@ import (
 	"golang.org/x/tools/go/packages"
 	"piko.sh/json"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/wdk/clock"
+	"piko.sh/piko/wdk/goroutine"
 	"piko.sh/safeconv"
 	"piko.sh/safedisk"
 )
@@ -51,10 +52,6 @@ import (
 const (
 	// overlayFileMode is the permission mode for temporary overlay files.
 	overlayFileMode = 0o600
-
-	// exportReaderBufSize is the buffer size for the buffered reader wrapping export data
-	// files.
-	exportReaderBufSize = 65536
 
 	// initialExportBufferBytes is the starting capacity of a pooled export data buffer.
 	initialExportBufferBytes = 256 * 1024
@@ -64,98 +61,58 @@ const (
 
 	// logKeyError is the structured logging key for error messages.
 	logKeyError = "error"
+
+	// goListStderrLimitBytes bounds the go list diagnostics kept for an error message.
+	goListStderrLimitBytes = 64 * 1024
+
+	// goCommandStopGrace is the time a go command has to stop after an interrupt before it
+	// is killed.
+	goCommandStopGrace = 5 * time.Second
 )
 
 var (
-	// goDiagnosticLine matches one Go compiler diagnostic line such as "./broken.go:3:13:
-	// cannot use ...", optionally prefixed by a Windows drive letter.
-	goDiagnosticLine = regexp.MustCompile(`^(?:[A-Za-z]:)?[^\s:]+\.go:\d+(?::\d+)?: `)
+	// errGoListTimedOut is the cause given to a go list run stopped by its timeout.
+	errGoListTimedOut = errors.New("go list timed out")
+
+	// errGoListOutputTooLarge reports a go list run whose output exceeded the limit.
+	errGoListOutputTooLarge = errors.New("go list output exceeds the limit")
 )
 
 // parseFileFunc is the signature for ParseFile callbacks used during loading.
 type parseFileFunc = func(*token.FileSet, string, []byte) (*ast.File, error)
 
-// Load loads and type-checks Go packages for compatibility with existing code. It
-// optimises for the common case where only root packages need full TypesInfo and Syntax,
-// while dependency packages only need their types.Package for type resolution.
-//
-// Takes cfg (*packages.Config) which provides loading configuration including directory,
-// environment, build flags, overlay, and ParseFile callback.
-// Takes patterns ([]string) which specifies the packages to load.
-//
-// Returns []*Package which contains the loaded root packages with their full dependency
-// graph.
-// Returns error when go list fails or packages contain errors.
-func Load(cfg *packages.Config, patterns ...string) ([]*packages.Package, error) {
-	if cfg == nil {
-		cfg = &packages.Config{}
-	}
-	ctx, l := logger_domain.From(cfg.Context, log)
-
-	fset := cfg.Fset
-	if fset == nil {
-		fset = token.NewFileSet()
-	}
-
-	parseInitial := selectParseInitial(cfg.ParseFile)
-
-	t0 := time.Now()
-
-	overlayFile, cleanup, err := writeOverlayJSON(cfg.Overlay)
-	if err != nil {
-		return nil, fmt.Errorf("quickpackages: writing overlay: %w", err)
-	}
-	defer cleanup()
-
-	listed, err := runGoList(ctx, cfg, overlayFile, patterns)
-	if err != nil {
-		return nil, fmt.Errorf("quickpackages: go list: %w", err)
-	}
-
-	driverDur := time.Since(t0)
-	t1 := time.Now()
-
-	pkgMap, roots, err := buildPackageGraph(listed, fset, parseInitial, parseDep)
-	if err != nil {
-		return nil, fmt.Errorf("quickpackages: building graph: %w", err)
-	}
-
-	sizes := types.SizesFor("gc", goarch(cfg.Env))
-
-	if err := parseAndTypeCheck(ctx, pkgMap, fset, sizes, cfg.Overlay); err != nil {
-		return nil, fmt.Errorf("quickpackages: type-checking: %w", err)
-	}
-
-	refineDur := time.Since(t1)
-	logLoadStats(l, driverDur, refineDur, pkgMap)
-
-	return roots, nil
-}
-
 // logLoadStats logs summary statistics after a successful load.
 //
-// Takes l (logger_domain.Logger) which is the logger instance.
-// Takes driverDur (time.Duration) which is the time spent in go list.
-// Takes refineDur (time.Duration) which is the time spent parsing and type-checking.
-// Takes pkgMap (map[string]*loaderPkg) which contains all loaded packages.
-func logLoadStats(l logger_domain.Logger, driverDur, refineDur time.Duration, pkgMap map[string]*loaderPkg) {
+// Takes driverDuration (time.Duration) which is the time spent in go list.
+// Takes refineDuration (time.Duration) which is the time spent parsing and type-checking.
+// Takes packagesByPath (map[string]*loaderPkg) which contains all loaded packages.
+func logLoadStats(ctx context.Context, driverDuration, refineDuration time.Duration, packagesByPath map[string]*loaderPkg) {
+	_, l := logger_domain.From(ctx, log)
 	exportCount := 0
 	sourceCount := 0
-	for _, lp := range pkgMap {
-		if !lp.initial && lp.Syntax == nil && lp.Types != nil {
+	skippedCount := 0
+	for _, loader := range packagesByPath {
+		if loader.Types == nil {
+			continue
+		}
+		switch {
+		case loader.Syntax == nil && !loader.Types.Complete():
+			skippedCount++
+		case !loader.initial && loader.Syntax == nil:
 			exportCount++
-		} else if lp.Types != nil {
+		default:
 			sourceCount++
 		}
 	}
 
-	l.Internal("load complete",
-		logger_domain.Duration("driver", driverDur),
-		logger_domain.Duration("refine", refineDur),
-		logger_domain.Duration("total", driverDur+refineDur),
-		logger_domain.Int("packages", len(pkgMap)),
+	l.Internal(ctx, "load complete",
+		logger_domain.Duration("driver", driverDuration),
+		logger_domain.Duration("refine", refineDuration),
+		logger_domain.Duration("total", driverDuration+refineDuration),
+		logger_domain.Int("packages", len(packagesByPath)),
 		logger_domain.Int("export", exportCount),
 		logger_domain.Int("source", sourceCount),
+		logger_domain.Int("skipped", skippedCount),
 	)
 }
 
@@ -170,26 +127,24 @@ func selectParseInitial(callerParseFile parseFileFunc) parseFileFunc {
 	if callerParseFile != nil {
 		return callerParseFile
 	}
-	return func(fset *token.FileSet, filename string, src []byte) (*ast.File, error) {
-		return parser.ParseFile(fset, filename, src, parser.AllErrors|parser.ParseComments|parser.SkipObjectResolution)
+	return func(fileSet *token.FileSet, filename string, src []byte) (*ast.File, error) {
+		return parser.ParseFile(fileSet, filename, src, parser.AllErrors|parser.ParseComments|parser.SkipObjectResolution)
 	}
 }
 
-// parseDep parses a dependency package source file using the leanest possible
-// configuration.
+// parseDep parses a dependency file without comments or identifier resolution.
 //
-// It uses no comments, no object resolution, and strips all function bodies except init()
-// and generics. This is safe because the type checker runs with IgnoreFuncBodies=true for
-// dep packages.
+// On success, only init functions and functions declaring type parameters retain their
+// bodies.
 //
-// Takes fset (*token.FileSet) which is the shared file set.
+// Takes fileSet (*token.FileSet) which is the shared file set.
 // Takes filename (string) which is the path to the source file.
 // Takes src ([]byte) which is the file contents.
 //
-// Returns *File which is the parsed file with bodies stripped.
+// Returns *ast.File which may be partial when parsing fails.
 // Returns error when parsing fails.
-func parseDep(fset *token.FileSet, filename string, src []byte) (*ast.File, error) {
-	file, err := parser.ParseFile(fset, filename, src, parser.AllErrors|parser.SkipObjectResolution)
+func parseDep(fileSet *token.FileSet, filename string, src []byte) (*ast.File, error) {
+	file, err := parser.ParseFile(fileSet, filename, src, parser.AllErrors|parser.SkipObjectResolution)
 	if err != nil {
 		return file, err
 	}
@@ -206,18 +161,7 @@ func parseDep(fset *token.FileSet, filename string, src []byte) (*ast.File, erro
 	return file, nil
 }
 
-// Visit visits all packages in the import graph in depth-first post-order. It provides
-// the same interface as packages.Visit for compatibility.
-//
-// Takes pkgs ([]*packages.Package) which are the root packages to start from.
-// Takes pre (func(*packages.Package) bool) which is called before visiting imports. If
-// pre returns false, imports are not visited.
-// Takes post (func(*packages.Package)) which is called after visiting imports.
-func Visit(pkgs []*packages.Package, pre func(*packages.Package) bool, post func(*packages.Package)) {
-	packages.Visit(pkgs, pre, post)
-}
-
-// goListPkg is the JSON structure returned by go list -json -deps -export.
+// goListPkg is the JSON structure returned by go list -json -deps.
 type goListPkg struct {
 	// Module is the module containing the package.
 	Module *packages.Module
@@ -237,20 +181,29 @@ type goListPkg struct {
 	// Name is the package name declared in the source.
 	Name string
 
-	// Export is the path to compiled export data in the build cache.
-	Export string
-
 	// GoFiles is the list of Go source file names.
 	GoFiles []string
 
+	// CgoFiles is the list of Go source file names that import "C".
+	CgoFiles []string
+
+	// IgnoredGoFiles is the list of Go source file names excluded by build constraints.
+	IgnoredGoFiles []string
+
 	// CompiledGoFiles is the list of compiled Go source file names.
 	CompiledGoFiles []string
+
+	// EmbedFiles lists the files the package embeds, relative to its directory.
+	EmbedFiles []string
 
 	// Imports is the list of import paths used by the package.
 	Imports []string
 
 	// DepOnly is true if the package is only a dependency, not a root.
 	DepOnly bool
+
+	// Standard is true for a package of the Go standard library.
+	Standard bool
 }
 
 // goListError is the error structure from go list JSON.
@@ -260,6 +213,9 @@ type goListError struct {
 
 	// Err is the error message text.
 	Err string
+
+	// ImportStack lists the packages that led to the failing one, its importer last.
+	ImportStack []string
 }
 
 // loaderPkg extends packages.Package with loading state.
@@ -272,14 +228,29 @@ type loaderPkg struct {
 	// importMap maps source import paths to resolved import paths.
 	importMap map[string]string
 
-	// exportFile is the path to compiled export data, or empty if unavailable.
+	// exportFile is the path to the package's export data, or empty if unavailable.
 	exportFile string
+
+	// exportKey is the digest of everything the package's export data depends on, or empty
+	// when the package cannot be cached.
+	exportKey string
+
+	// directory is the package directory go list reported.
+	directory string
 
 	// preds is the list of packages that import this one.
 	preds []*loaderPkg
 
-	// goFiles is the list of absolute paths to Go source files.
+	// dependencies is the list of distinct packages this one imports.
+	dependencies []*loaderPkg
+
+	// goFiles is the list of absolute paths to the Go files a source check parses. For a
+	// dependency these are the compiled files, which include the output of cgo.
 	goFiles []string
+
+	// directoryFiles lists, sorted, the base names of every non-test Go file go list saw in
+	// the package directory, whether built, cgo or excluded by build constraints.
+	directoryFiles []string
 
 	// importPaths is the list of raw import paths from go list.
 	importPaths []string
@@ -290,8 +261,22 @@ type loaderPkg struct {
 	// processing guards against double-enqueue.
 	processing atomic.Int32
 
+	// materialise loads a package the load skipped, once, when a package checked from source
+	// after all needs it.
+	materialise sync.Once
+
 	// initial is true if this is a root package, not DepOnly.
 	initial bool
+
+	// standard is true for a package of the Go standard library.
+	standard bool
+
+	// cgo is true for a package with cgo files.
+	cgo bool
+
+	// needed is true when the load decodes or checks the package. The flag is read-only
+	// after loading starts.
+	needed bool
 }
 
 // overlayJSON is the JSON structure expected by go list -overlay.
@@ -317,19 +302,19 @@ func writeOverlayJSON(overlay map[string][]byte) (string, func(), error) {
 		return "", noop, nil
 	}
 
-	tmpDir, err := os.MkdirTemp("", "quickpackages-overlay-*")
+	temporaryDirectory, err := os.MkdirTemp("", "quickpackages-overlay-*")
 	if err != nil {
 		return "", noop, fmt.Errorf("creating temp dir: %w", err)
 	}
 
-	sandbox, sandboxErr := safedisk.NewSandbox(tmpDir, safedisk.ModeReadWrite)
+	sandbox, sandboxErr := safedisk.NewSandbox(temporaryDirectory, safedisk.ModeReadWrite)
 	if sandboxErr != nil {
-		_ = os.RemoveAll(tmpDir)
+		_ = os.RemoveAll(temporaryDirectory)
 		return "", noop, fmt.Errorf("creating overlay sandbox: %w", sandboxErr)
 	}
 	cleanupFn := func() {
 		_ = sandbox.Close()
-		_ = os.RemoveAll(tmpDir)
+		_ = os.RemoveAll(temporaryDirectory)
 	}
 
 	overlayPath, err := writeOverlayToDisk(sandbox, overlayFiles, overlay)
@@ -395,177 +380,198 @@ func writeOverlayToDisk(sandbox safedisk.Sandbox, newFiles map[string]string, ov
 	return filepath.Join(sandbox.Root(), "overlay.json"), nil
 }
 
-// runGoList executes go list -json -deps and returns the parsed packages.
+// runGoList lists matching packages and their dependencies with their compiled files.
 //
-// Takes cfg (*packages.Config) for directory, env, and build flags.
+// Takes config (*packages.Config) which sets the working directory, environment and build
+// flags.
 // Takes overlayFile (string) which is the path to the overlay JSON file, or empty if no
 // overlay.
 // Takes patterns ([]string) which are the package patterns to list.
+// Takes limits (loadLimits) which bounds the run's duration and output.
 //
 // Returns []goListPkg which contains all listed packages including dependencies.
-// Returns error when the command fails.
-func runGoList(ctx context.Context, cfg *packages.Config, overlayFile string, patterns []string) ([]goListPkg, error) {
-	args := []string{"list", "-json=ImportPath,Name,Dir,GoFiles,Imports,ImportMap,DepOnly,Module,Error,Export", "-deps", "-export", "-e"}
+// Returns error when the command fails, is cancelled or produces invalid JSON. A timeout
+// wraps errGoListTimedOut and oversized output from a successful run wraps
+// errGoListOutputTooLarge.
+func runGoList(ctx context.Context, config *packages.Config, overlayFile string, patterns []string, limits loadLimits) ([]goListPkg, error) {
+	args := []string{"list", "-json=ImportPath,Name,Dir,GoFiles,CgoFiles,CompiledGoFiles,IgnoredGoFiles,EmbedFiles,Imports,ImportMap,DepOnly,Module,Error,Standard", "-deps", "-compiled", "-e"}
 	if overlayFile != "" {
 		args = append(args, "-overlay="+overlayFile)
 	}
-	args = append(args, cfg.BuildFlags...)
+	args = append(args, config.BuildFlags...)
 	args = append(args, patterns...)
 
-	cmd := exec.CommandContext(ctx, "go", args...)
-	cmd.Dir = cfg.Dir
-	cmd.Env = cfg.Env
-
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-
-	if err := cmd.Run(); err != nil {
-		return nil, fmt.Errorf("go list: %w\nstderr: %s", err, stderr.String())
+	stdout, err := runGoCommand(ctx, config, args, limits)
+	if err != nil {
+		return nil, err
 	}
 
 	var result []goListPkg
-	dec := stdjson.NewDecoder(&stdout)
-	for dec.More() {
+	decoder := json.NewDecoder(stdout)
+	for {
 		var pkg goListPkg
-		if err := dec.Decode(&pkg); err != nil {
+		err := decoder.Decode(&pkg)
+		if errors.Is(err, io.EOF) {
+			return result, nil
+		}
+		if err != nil {
 			return nil, fmt.Errorf("decoding go list output: %w", err)
 		}
 		result = append(result, pkg)
 	}
-
-	return result, nil
 }
 
-// buildPackageGraph creates packages.Package structs from go list output and wires up the
-// import graph.
+// runGoCommand runs the go command in the configuration's directory and environment and
+// returns what it wrote to standard output.
 //
-// Takes listed ([]goListPkg) which is the go list JSON output.
-// Takes fset (*token.FileSet) which is the shared file set.
-// Takes parseInitial (parseFileFunc) which parses source files in the initially requested
-// packages.
-// Takes parseDepFn (parseFileFunc) which parses source files in dependency packages.
+// Takes config (*packages.Config) which sets the working directory and environment.
+// Takes args ([]string) which are the go command's arguments.
+// Takes limits (loadLimits) which bounds the run's duration and output.
 //
-// Returns a map of all loader packages keyed by import path, the root packages slice, and
-// any error.
-func buildPackageGraph(
-	listed []goListPkg,
-	fset *token.FileSet,
-	parseInitial, parseDepFn parseFileFunc,
-) (map[string]*loaderPkg, []*packages.Package, error) {
-	pkgMap, roots := createPackages(listed, fset, parseInitial, parseDepFn)
-	wireImports(pkgMap)
-	return pkgMap, roots, nil
+// Returns *bytes.Buffer which holds the standard output.
+// Returns error when the command fails, is cancelled or its output is too large. A
+// timeout wraps errGoListTimedOut and oversized output wraps errGoListOutputTooLarge.
+func runGoCommand(ctx context.Context, config *packages.Config, args []string, limits loadLimits) (*bytes.Buffer, error) {
+	commandCtx, cancel := context.WithTimeoutCause(ctx, limits.goListTimeout,
+		fmt.Errorf("%w after %s", errGoListTimedOut, limits.goListTimeout))
+	defer cancel()
+
+	cmd := exec.CommandContext(commandCtx, goCommand, args...) //nolint:gosec // go subcommands and flags this package builds
+	cmd.Dir = config.Dir
+	cmd.Env = config.Env
+	cmd.Cancel = func() error { return interruptOrKill(cmd) }
+	cmd.WaitDelay = goCommandStopGrace
+
+	stdout := newCappedBuffer(limits.maxGoListOutputBytes)
+	stderr := newCappedBuffer(goListStderrLimitBytes)
+	cmd.Stdout = stdout
+	cmd.Stderr = stderr
+
+	if err := cmd.Run(); err != nil {
+		if commandCtx.Err() != nil {
+			return nil, fmt.Errorf("go %s stopped: %w", args[0], context.Cause(commandCtx))
+		}
+		return nil, fmt.Errorf("go %s: %w\nstderr: %s", args[0], err, stderr.text())
+	}
+	if stdout.truncated {
+		return nil, fmt.Errorf("%w: more than %d bytes", errGoListOutputTooLarge, limits.maxGoListOutputBytes)
+	}
+	return &stdout.buffer, nil
 }
 
-// createPackages allocates all packages.Package and loaderPkg structs from go list
-// output. It uses contiguous slab allocation for cache locality.
+// createPackages creates root and dependency packages from a go list result.
 //
 // Takes listed ([]goListPkg) which is the go list JSON output.
-// Takes fset (*token.FileSet) which is the shared file set.
+// Takes fileSet (*token.FileSet) which is the shared file set.
 // Takes parseInitial (parseFileFunc) which is the parse callback for root packages.
 // Takes parseDepFn (parseFileFunc) which is the parse callback for dependency packages.
 //
 // Returns map[string]*loaderPkg which contains all packages keyed by import path.
-// Returns []*Package which contains only the root packages.
+// Returns []*packages.Package which contains only the root packages.
 func createPackages(
 	listed []goListPkg,
-	fset *token.FileSet,
+	fileSet *token.FileSet,
 	parseInitial, parseDepFn parseFileFunc,
 ) (map[string]*loaderPkg, []*packages.Package) {
-	pkgMap := make(map[string]*loaderPkg, len(listed))
+	packagesByPath := make(map[string]*loaderPkg, len(listed))
 	var roots []*packages.Package
 
-	pkgSlab := make([]packages.Package, len(listed))
-	lPkgSlab := make([]loaderPkg, len(listed))
+	packageSlab := make([]packages.Package, len(listed))
+	loaderSlab := make([]loaderPkg, len(listed))
 
 	for i := range listed {
-		lp := &listed[i]
-		goFiles := make([]string, len(lp.GoFiles))
-		for j, f := range lp.GoFiles {
-			goFiles[j] = filepath.Join(lp.Dir, f)
-		}
+		listing := &listed[i]
+		goFiles := absoluteFiles(listing.Dir, listing.GoFiles)
 
-		pkg := &pkgSlab[i]
-		pkg.ID = lp.ImportPath
-		pkg.PkgPath = lp.ImportPath
-		pkg.Name = lp.Name
-		pkg.Fset = fset
+		pkg := &packageSlab[i]
+		pkg.ID = listing.ImportPath
+		pkg.PkgPath = listing.ImportPath
+		pkg.Name = listing.Name
+		pkg.Fset = fileSet
 		pkg.GoFiles = goFiles
-		pkg.Module = lp.Module
+		if listing.DepOnly && len(listing.CompiledGoFiles) > 0 {
+			pkg.CompiledGoFiles = absoluteFiles(listing.Dir, listing.CompiledGoFiles)
+		}
+		pkg.Module = listing.Module
 		pkg.Imports = make(map[string]*packages.Package)
 
-		if lp.Error != nil {
+		if listing.Error != nil {
 			pkg.Errors = append(pkg.Errors, packages.Error{
-				Pos:  lp.Error.Pos,
-				Msg:  lp.Error.Err,
-				Kind: goListErrorKind(lp),
+				Pos:  listing.Error.Pos,
+				Msg:  listing.Error.Err,
+				Kind: packages.ListError,
 			})
 		}
 
-		lPkg := &lPkgSlab[i]
-		lPkg.Package = pkg
-		lPkg.goFiles = goFiles
-		lPkg.importPaths = lp.Imports
-		lPkg.importMap = lp.ImportMap
-		lPkg.exportFile = lp.Export
-		lPkg.initial = !lp.DepOnly
-		if lPkg.initial {
-			lPkg.parseFile = parseInitial
-		} else {
-			lPkg.parseFile = parseDepFn
+		loader := &loaderSlab[i]
+		loader.Package = pkg
+		loader.goFiles = goFiles
+		if pkg.CompiledGoFiles != nil {
+			loader.goFiles = pkg.CompiledGoFiles
 		}
-		pkgMap[lp.ImportPath] = lPkg
+		loader.standard = listing.Standard
+		loader.cgo = len(listing.CgoFiles) > 0
+		loader.directory = listing.Dir
+		loader.directoryFiles = listedDirectoryFiles(listing)
+		loader.importPaths = listing.Imports
+		loader.importMap = listing.ImportMap
+		loader.initial = !listing.DepOnly
+		if loader.initial {
+			loader.parseFile = parseInitial
+		} else {
+			loader.parseFile = parseDepFn
+		}
+		packagesByPath[listing.ImportPath] = loader
 
-		if lPkg.initial {
+		if loader.initial {
 			roots = append(roots, pkg)
 		}
 	}
 
-	return pkgMap, roots
+	return packagesByPath, roots
 }
 
 // wireImports resolves import paths and counts dependencies for each package.
 //
-// Takes pkgMap (map[string]*loaderPkg) which contains all packages keyed by import path.
-func wireImports(pkgMap map[string]*loaderPkg) {
-	for _, lp := range pkgMap {
+// Takes packagesByPath (map[string]*loaderPkg) which contains all packages keyed by
+// import path.
+func wireImports(packagesByPath map[string]*loaderPkg) {
+	for _, loader := range packagesByPath {
 		depCount := 0
-		for _, impPath := range lp.importPaths {
-			resolved := resolveImportPath(lp.importMap, impPath)
-			dep, ok := pkgMap[resolved]
+		for _, importPath := range loader.importPaths {
+			resolved := resolveImportPath(loader.importMap, importPath)
+			dep, ok := packagesByPath[resolved]
 			if !ok {
 				continue
 			}
-			lp.Imports[impPath] = dep.Package
-			dep.preds = append(dep.preds, lp)
+			loader.Imports[importPath] = dep.Package
+			dep.preds = append(dep.preds, loader)
+			loader.dependencies = append(loader.dependencies, dep)
 			depCount++
 		}
 
-		for srcPath, resolvedPath := range lp.importMap {
-			if dep, ok := lp.Imports[resolvedPath]; ok {
-				lp.Imports[srcPath] = dep
+		for sourcePath, resolvedPath := range loader.importMap {
+			if dep, ok := loader.Imports[resolvedPath]; ok {
+				loader.Imports[sourcePath] = dep
 			}
 		}
-		lp.unfinishedDependencies.Store(safeconv.IntToInt32(depCount))
+		loader.unfinishedDependencies.Store(safeconv.IntToInt32(depCount))
 	}
 }
 
-// resolveImportPath resolves an import path through the ImportMap, handling vendored
-// stdlib packages where source says "golang.org/x/..." but the actual package is
-// "vendor/golang.org/x/...".
+// resolveImportPath looks up the import path used by go list for a source import.
 //
 // Takes importMap (map[string]string) which maps source paths to resolved paths.
-// Takes impPath (string) which is the import path to resolve.
+// Takes importPath (string) which is the import path to resolve.
 //
-// Returns string which is the resolved import path.
-func resolveImportPath(importMap map[string]string, impPath string) string {
+// Returns string which is the mapped path or the original path if no mapping exists.
+func resolveImportPath(importMap map[string]string, importPath string) string {
 	if importMap != nil {
-		if mapped, ok := importMap[impPath]; ok {
+		if mapped, ok := importMap[importPath]; ok {
 			return mapped
 		}
 	}
-	return impPath
+	return importPath
 }
 
 // typeCheckState holds shared state for the parallel type-checking pass.
@@ -584,188 +590,355 @@ type typeCheckState struct {
 	// openFile opens a file by path. Defaults to os.Open; injectable for testing.
 	openFile func(string) (io.ReadCloser, error)
 
+	// statFile stats a file before it is read, so a session can later skip re-reading it
+	// while its stat is unchanged, or nil to skip the stat.
+	statFile func(string) (os.FileInfo, error)
+
+	// clock supplies the time a stat is taken at.
+	clock clock.Clock
+
+	// sources records the identity of every source file parsed.
+	sources *sourceRecorder
+
 	// overlay maps file paths to in-memory content.
 	overlay map[string][]byte
 
 	// exportImports is shared across gcexportdata.Read calls.
 	exportImports map[string]*types.Package
 
-	// fset is the shared file set for all packages.
-	fset *token.FileSet
+	// fileSet is the shared file set for all packages.
+	fileSet *token.FileSet
 
-	// cpuLimit bounds the number of concurrent type-check workers.
-	cpuLimit chan struct{}
+	// acquireSlot takes one type-check slot, bounding concurrent type-check workers.
+	acquireSlot SlotAcquirer
 
-	// wg tracks in-flight goroutines.
-	wg sync.WaitGroup
+	// cache holds the export data written for dependencies, or nil when dependencies without
+	// export data are checked from source every time.
+	cache *exportCache
 
-	// exportMu protects concurrent access to exportImports.
-	exportMu sync.Mutex
+	// definitionsOnly records only TypesInfo.Defs for root packages.
+	definitionsOnly bool
+
+	// panicked is set when loading or checking a package panicked.
+	panicked atomic.Bool
+
+	// vanished is set when a listed source file no longer exists, which a load listed while
+	// the file was being replaced or removed then sees.
+	vanished atomic.Bool
+
+	// exportDecodes counts packages decoded from export data.
+	exportDecodes atomic.Int64
+
+	// typeChecked counts packages type-checked from source.
+	typeChecked atomic.Int64
+
+	// skipped counts packages the load neither decoded nor checked.
+	skipped atomic.Int64
+
+	// exportsWritten counts packages whose export data the pass wrote to the cache.
+	exportsWritten atomic.Int64
+
+	// workers bounds the goroutines loading packages concurrently.
+	workers int
+
+	// exportMu gives decoders exclusive access to packages while they insert or complete
+	// entries in exportImports. Encoders and registrations can run concurrently.
+	exportMu sync.RWMutex
+
+	// registerMu serialises registrations, which write exportImports while holding exportMu
+	// only for reading.
+	registerMu sync.Mutex
 }
 
-// parseAndTypeCheck parses source files and type-checks all packages in dependency order
-// using parallel workers.
+// run schedules packages in dependency order and waits for the workers to finish.
 //
-// Takes pkgMap (map[string]*loaderPkg) which contains all packages.
-// Takes fset (*token.FileSet) which is the shared file set.
-// Takes sizes (types.Sizes) which provides type size information.
-// Takes overlay (map[string][]byte) which provides in-memory file contents.
-//
-// Returns error when type-checking fails fatally.
-func parseAndTypeCheck(
-	ctx context.Context,
-	pkgMap map[string]*loaderPkg,
-	fset *token.FileSet,
-	sizes types.Sizes,
-	overlay map[string][]byte,
-) error {
-	exportImports := make(map[string]*types.Package, len(pkgMap))
-	for pkgPath, lp := range pkgMap {
-		exportImports[pkgPath] = types.NewPackage(pkgPath, lp.Name)
+// Takes packagesByPath (map[string]*loaderPkg) which contains all packages.
+func (st *typeCheckState) run(ctx context.Context, packagesByPath map[string]*loaderPkg) {
+	st.exportImports = make(map[string]*types.Package, len(packagesByPath))
+	for pkgPath, loader := range packagesByPath {
+		st.exportImports[pkgPath] = types.NewPackage(pkgPath, loader.Name)
 	}
 
-	st := &typeCheckState{
+	ready := make(chan *loaderPkg, len(packagesByPath))
+	var outstanding sync.WaitGroup
+	for _, loader := range packagesByPath {
+		if loader.unfinishedDependencies.Load() == 0 {
+			outstanding.Add(1)
+			ready <- loader
+		}
+	}
+
+	var workers sync.WaitGroup
+	for range min(max(1, st.workers), max(1, len(packagesByPath))) {
+		workers.Go(func() {
+			for loader := range ready {
+				st.process(ctx, loader, ready, &outstanding)
+			}
+		})
+	}
+	outstanding.Wait()
+	close(ready)
+	workers.Wait()
+}
+
+// newTypeCheckState creates the shared state of one type-checking pass.
+//
+// Takes fileSet (*token.FileSet) which is the shared file set.
+// Takes sizes (types.Sizes) which provides type size information.
+// Takes overlay (map[string][]byte) which provides in-memory file contents.
+// Takes acquireSlot (SlotAcquirer) which bounds concurrent type-checks.
+// Takes definitionsOnly (bool) which records only TypesInfo.Defs for root packages.
+//
+// Returns *typeCheckState which reads files from disk unless the overlay holds them.
+func newTypeCheckState(
+	fileSet *token.FileSet,
+	sizes types.Sizes,
+	overlay map[string][]byte,
+	acquireSlot SlotAcquirer,
+	definitionsOnly bool,
+) *typeCheckState {
+	return &typeCheckState{
 		readFile: os.ReadFile,
 		openFile: func(name string) (io.ReadCloser, error) {
 			return os.Open(name) //nolint:gosec // trusted go list output
 		},
-		fset:          fset,
-		sizes:         sizes,
-		overlay:       overlay,
-		exportImports: exportImports,
-		cpuLimit:      make(chan struct{}, runtime.GOMAXPROCS(0)),
-		exportBufPool: sync.Pool{},
-		wg:            sync.WaitGroup{},
-		exportMu:      sync.Mutex{},
+		statFile:        nil,
+		clock:           clock.RealClock(),
+		sources:         newSourceRecorder(),
+		fileSet:         fileSet,
+		sizes:           sizes,
+		overlay:         overlay,
+		exportImports:   nil,
+		acquireSlot:     acquireSlot,
+		definitionsOnly: definitionsOnly,
+		exportBufPool:   sync.Pool{},
+		exportDecodes:   atomic.Int64{},
+		typeChecked:     atomic.Int64{},
+		skipped:         atomic.Int64{},
+		panicked:        atomic.Bool{},
+		vanished:        atomic.Bool{},
+		workers:         defaultLoadWorkers,
+		cache:           nil,
+		exportsWritten:  atomic.Int64{},
+		exportMu:        sync.RWMutex{},
+		registerMu:      sync.Mutex{},
 	}
-
-	for _, lp := range pkgMap {
-		if lp.unfinishedDependencies.Load() == 0 {
-			st.enqueue(ctx, lp)
-		}
-	}
-
-	st.wg.Wait()
-	return nil
 }
 
-// enqueue starts processing a package once all its dependencies are ready.
+// stats returns the counters of the pass.
 //
-// Takes lp (*loaderPkg) which is the package to process.
-func (st *typeCheckState) enqueue(ctx context.Context, lp *loaderPkg) {
-	st.wg.Go(func() {
-		if ctx.Err() != nil {
-			return
-		}
+// Returns LoadStats which counts export decodes and source type-checks and carries the
+// hashes of the sources parsed. The go list count is the caller's.
+func (st *typeCheckState) stats() LoadStats {
+	return LoadStats{
+		SourceHashes:        sourceHashes(st.sources.snapshot()),
+		GoListInvocations:   0,
+		ListingsRestored:    0,
+		ExportDecodes:       int(st.exportDecodes.Load()),
+		PackagesTypeChecked: int(st.typeChecked.Load()),
+		PackagesListed:      0,
+		PackagesCached:      0,
+		PackagesSkipped:     int(st.skipped.Load()),
+	}
+}
 
-		if lp.processing.Add(1) != 1 {
-			return
-		}
-		st.loadSinglePackage(ctx, lp)
+// process loads a ready package and queues importers whose dependencies have finished.
+//
+// A package that is already being processed or whose context was cancelled before
+// processing is skipped.
+//
+// Takes loader (*loaderPkg) which is the ready package.
+// Takes ready (chan<- *loaderPkg) which receives the importers that become ready. It has
+// room for every package, so a send never blocks.
+// Takes outstanding (*sync.WaitGroup) which counts the queued packages not yet processed.
+func (st *typeCheckState) process(ctx context.Context, loader *loaderPkg, ready chan<- *loaderPkg, outstanding *sync.WaitGroup) {
+	defer outstanding.Done()
+	if ctx.Err() != nil || loader.processing.Add(1) != 1 {
+		return
+	}
+	st.guard(ctx, loader, func() { st.loadSinglePackage(ctx, loader) })
 
-		for _, pred := range lp.preds {
-			if pred.unfinishedDependencies.Add(-1) == 0 {
-				st.enqueue(ctx, pred)
-			}
+	for _, importer := range loader.preds {
+		if importer.unfinishedDependencies.Add(-1) == 0 {
+			outstanding.Add(1)
+			ready <- importer
 		}
+	}
+}
+
+// guard records a panic during package loading or checking as a package error and logs
+// the stack.
+//
+// Takes loader (*loaderPkg) which is the package the work is for.
+// Takes work (func()) which loads or checks it.
+func (st *typeCheckState) guard(ctx context.Context, loader *loaderPkg, work func()) {
+	err := goroutine.SafeCall(ctx, "quickpackages.check", func() error {
+		work()
+		return nil
 	})
+	if err == nil {
+		return
+	}
+	st.panicked.Store(true)
+	loader.Errors = append(loader.Errors, packages.Error{
+		Pos:  "",
+		Msg:  fmt.Sprintf("loading %s: %v", loader.PkgPath, err),
+		Kind: packages.UnknownError,
+	})
+	if loader.Types == nil {
+		loader.Types = types.NewPackage(loader.PkgPath, loader.Name)
+	}
 }
 
-// loadSinglePackage loads export data when available, otherwise parsing and type-checking
-// source.
+// loadSinglePackage loads the package only if the current scope requires it.
 //
-// Takes lp (*loaderPkg) which is the package to load.
-func (st *typeCheckState) loadSinglePackage(ctx context.Context, lp *loaderPkg) {
+// Takes loader (*loaderPkg) which is the package to load.
+func (st *typeCheckState) loadSinglePackage(ctx context.Context, loader *loaderPkg) {
+	if !loader.needed {
+		return
+	}
+	st.loadPackage(ctx, loader)
+}
+
+// loadPackage checks root packages from source and tries export data for dependencies.
+//
+// When export data is unavailable or unreadable, skipped imports are loaded before the
+// source check.
+//
+// Takes loader (*loaderPkg) which is the package to load.
+func (st *typeCheckState) loadPackage(ctx context.Context, loader *loaderPkg) {
 	if ctx.Err() != nil {
 		return
 	}
 
-	if lp.PkgPath == "unsafe" {
-		lp.Types = types.Unsafe
-		st.registerExportPkg(lp.PkgPath, types.Unsafe)
+	if loader.PkgPath == unsafePath {
+		loader.Types = types.Unsafe
+		st.registerExportPkg(loader.PkgPath, types.Unsafe)
 		return
 	}
 
-	if !lp.initial && lp.exportFile != "" {
-		if st.loadFromExportData(ctx, lp) {
+	if !loader.initial && loader.exportFile != "" {
+		if st.loadFromExportData(ctx, loader) {
 			return
 		}
 	}
 
-	lp.Syntax = st.parsePackageFiles(ctx, lp)
-	lp.Types = types.NewPackage(lp.PkgPath, lp.Name)
-	st.typeCheckPackage(ctx, lp)
-	st.registerExportPkg(lp.PkgPath, lp.Types)
+	st.materialiseImports(ctx, loader)
+	loader.Syntax = st.parsePackageFiles(ctx, loader)
+	loader.Types = types.NewPackage(loader.PkgPath, loader.Name)
+	st.typeCheckPackage(ctx, loader)
+	st.registerExportPkg(loader.PkgPath, loader.Types)
+	if !loader.initial {
+		st.storeExportData(ctx, loader)
+	}
 }
 
-// loadFromExportData reads pre-compiled type information from the build cache, avoiding
-// source parsing and type-checking entirely.
+// storeExportData writes the export data of a dependency checked from source to the
+// cache, so later loads decode it, and drops the syntax the check no longer needs.
 //
-// Takes lp (*loaderPkg) which is the package to load export data for.
+// A package with errors is not stored, so every load checks it again and reports them.
+//
+// Takes loader (*loaderPkg) which is the checked dependency.
+//
+// Concurrency: Encodes under a read lock on the shared package map, so it runs alongside
+// registrations and other encodes but not decodes.
+func (st *typeCheckState) storeExportData(ctx context.Context, loader *loaderPkg) {
+	if st.cache == nil || loader.exportKey == "" || len(loader.Errors) > 0 || ctx.Err() != nil {
+		return
+	}
+	_, l := logger_domain.From(ctx, log)
+	var data bytes.Buffer
+	st.exportMu.RLock()
+	err := gcexportdata.Write(&data, st.fileSet, loader.Types)
+	st.exportMu.RUnlock()
+	if err != nil {
+		l.Warn(ctx, "failed to encode export data",
+			logger_domain.String(logKeyPackage, loader.PkgPath),
+			logger_domain.String(logKeyError, err.Error()),
+		)
+		return
+	}
+	entry, err := st.cache.store(loader.exportKey, data.Bytes())
+	if err != nil {
+		l.Warn(ctx, "failed to store export data",
+			logger_domain.String(logKeyPackage, loader.PkgPath),
+			logger_domain.String(logKeyError, err.Error()),
+		)
+		return
+	}
+	loader.exportFile = entry
+	loader.ExportFile = entry
+	loader.Syntax = nil
+	st.exportsWritten.Add(1)
+}
+
+// loadFromExportData reads type information for a dependency from its cached export file.
+//
+// Takes loader (*loaderPkg) which is the package to load export data for.
 //
 // Returns bool which is true if export data was loaded successfully.
 //
-// Concurrency: safe for concurrent use; serialises access to the shared exportImports map
-// via exportMu.
-func (st *typeCheckState) loadFromExportData(ctx context.Context, lp *loaderPkg) bool {
+// Concurrency: Concurrent decodes serialise access to the shared package map.
+func (st *typeCheckState) loadFromExportData(ctx context.Context, loader *loaderPkg) bool {
 	if ctx.Err() != nil {
 		return false
 	}
 
 	_, l := logger_domain.From(ctx, log)
 
-	f, err := st.openFile(lp.exportFile)
+	file, err := st.openFile(loader.exportFile)
 	if err != nil {
-		l.Warn("failed to open export file",
-			logger_domain.String(logKeyPackage, lp.PkgPath),
+		l.Warn(ctx, "failed to open export file",
+			logger_domain.String(logKeyPackage, loader.PkgPath),
 			logger_domain.String(logKeyError, err.Error()),
 		)
 		return false
 	}
 
-	r, err := exportDataReader(bufio.NewReaderSize(f, exportReaderBufSize))
-	if err != nil {
-		_ = f.Close()
-		l.Warn("failed to create export reader",
-			logger_domain.String(logKeyPackage, lp.PkgPath),
-			logger_domain.String(logKeyError, err.Error()),
-		)
-		return false
-	}
-
-	buf, ok := st.exportBufPool.Get().(*bytes.Buffer)
-	if !ok || buf == nil {
-		buf = bytes.NewBuffer(make([]byte, 0, initialExportBufferBytes))
+	exportBuffer, ok := st.exportBufPool.Get().(*bytes.Buffer)
+	if !ok || exportBuffer == nil {
+		exportBuffer = bytes.NewBuffer(make([]byte, 0, initialExportBufferBytes))
 	} else {
-		buf.Reset()
+		exportBuffer.Reset()
 	}
-	_, err = buf.ReadFrom(r)
-	_ = f.Close()
+	_, err = exportBuffer.ReadFrom(file)
+	_ = file.Close()
 	if err != nil {
-		st.exportBufPool.Put(buf)
-		l.Warn("failed to read export data bytes",
-			logger_domain.String(logKeyPackage, lp.PkgPath),
+		st.exportBufPool.Put(exportBuffer)
+		l.Warn(ctx, "failed to read export data bytes",
+			logger_domain.String(logKeyPackage, loader.PkgPath),
+			logger_domain.String(logKeyError, err.Error()),
+		)
+		return false
+	}
+
+	data, err := exportCachePayload(exportBuffer.Bytes())
+	if err != nil {
+		st.exportBufPool.Put(exportBuffer)
+		l.Warn(ctx, "failed to read export data",
+			logger_domain.String(logKeyPackage, loader.PkgPath),
 			logger_domain.String(logKeyError, err.Error()),
 		)
 		return false
 	}
 
 	st.exportMu.Lock()
-	pkg, err := gcexportdata.Read(bytes.NewReader(buf.Bytes()), st.fset, st.exportImports, lp.PkgPath)
+	pkg, err := gcexportdata.Read(exactExportReader(data), st.fileSet, st.exportImports, loader.PkgPath)
 	st.exportMu.Unlock()
 
-	st.exportBufPool.Put(buf)
+	st.exportBufPool.Put(exportBuffer)
 
 	if err != nil {
-		l.Warn("failed to read export data",
-			logger_domain.String(logKeyPackage, lp.PkgPath),
+		l.Warn(ctx, "failed to read export data",
+			logger_domain.String(logKeyPackage, loader.PkgPath),
 			logger_domain.String(logKeyError, err.Error()),
 		)
 		return false
 	}
 
-	lp.Types = pkg
-	lp.TypesSizes = st.sizes
+	loader.Types = pkg
+	loader.TypesSizes = st.sizes
+	st.exportDecodes.Add(1)
 	return true
 }
 
@@ -775,41 +948,44 @@ func (st *typeCheckState) loadFromExportData(ctx context.Context, lp *loaderPkg)
 // Takes pkgPath (string) which is the import path of the package.
 // Takes pkg (*types.Package) which is the loaded type information.
 //
-// Concurrency: safe for concurrent use; serialises access to the shared exportImports map
-// via exportMu.
+// Concurrency: safe for concurrent use; excludes decodes through exportMu and other
+// registrations through registerMu, so it never waits for an encode.
 func (st *typeCheckState) registerExportPkg(pkgPath string, pkg *types.Package) {
-	st.exportMu.Lock()
+	st.exportMu.RLock()
+	st.registerMu.Lock()
 	st.exportImports[pkgPath] = pkg
-	st.exportMu.Unlock()
+	st.registerMu.Unlock()
+	st.exportMu.RUnlock()
 }
 
-// parsePackageFiles reads and parses all Go source files for a package.
+// parsePackageFiles parses source files in order and records read and parse errors on the
+// package.
 //
-// Takes lp (*loaderPkg) which is the package whose files to parse.
+// Takes loader (*loaderPkg) which is the package whose files to parse.
 //
-// Returns []*File which contains the successfully parsed files.
-func (st *typeCheckState) parsePackageFiles(ctx context.Context, lp *loaderPkg) []*ast.File {
-	syntax := make([]*ast.File, 0, len(lp.goFiles))
-	for _, filename := range lp.goFiles {
+// Returns []*ast.File which includes partial syntax trees returned by the parser.
+// Cancellation returns the files parsed so far.
+func (st *typeCheckState) parsePackageFiles(ctx context.Context, loader *loaderPkg) []*ast.File {
+	syntax := make([]*ast.File, 0, len(loader.goFiles))
+	for _, filename := range loader.goFiles {
 		if ctx.Err() != nil {
 			return syntax
 		}
-		src, ok := st.overlay[filename]
-		if !ok {
-			var err error
-			src, err = st.readFile(filename)
-			if err != nil {
-				lp.Errors = append(lp.Errors, packages.Error{
-					Msg:  fmt.Sprintf("reading %s: %v", filename, err),
-					Kind: packages.ParseError,
-				})
-				continue
+		src, err := st.readSource(filename)
+		if err != nil {
+			if errors.Is(err, fs.ErrNotExist) {
+				st.vanished.Store(true)
 			}
+			loader.Errors = append(loader.Errors, packages.Error{
+				Msg:  fmt.Sprintf("reading %s: %v", filename, err),
+				Kind: packages.ParseError,
+			})
+			continue
 		}
 
-		file, err := lp.parseFile(st.fset, filename, src)
+		file, err := loader.parseFile(st.fileSet, filename, src)
 		if err != nil {
-			lp.Errors = append(lp.Errors, packages.Error{
+			loader.Errors = append(loader.Errors, packages.Error{
 				Msg:  fmt.Sprintf("parsing %s: %v", filename, err),
 				Kind: packages.ParseError,
 			})
@@ -822,19 +998,49 @@ func (st *typeCheckState) parsePackageFiles(ctx context.Context, lp *loaderPkg) 
 	return syntax
 }
 
+// readSource returns a source file's content, from the overlay or disk, and records the
+// identity of exactly the bytes returned.
+//
+// When the state stats files, the stat is taken before the read, so a write after it
+// always changes what a later stat reports.
+//
+// Takes filename (string) which is the file path.
+//
+// Returns []byte which is the content.
+// Returns error when the file cannot be read.
+func (st *typeCheckState) readSource(filename string) ([]byte, error) {
+	if src, ok := st.overlay[filename]; ok {
+		st.sources.record(filename, contentIdentity(src))
+		return src, nil
+	}
+	var info os.FileInfo
+	statTime := st.clock.Now()
+	if st.statFile != nil {
+		if stat, err := st.statFile(filename); err == nil {
+			info = stat
+		}
+	}
+	src, err := st.readFile(filename)
+	if err != nil {
+		return nil, err
+	}
+	st.sources.record(filename, diskIdentity(src, info, statTime))
+	return src, nil
+}
+
 // typeCheckPackage runs the Go type checker on a single package.
 //
-// Takes lp (*loaderPkg) which is the package to type-check.
-func (st *typeCheckState) typeCheckPackage(ctx context.Context, lp *loaderPkg) {
+// Takes loader (*loaderPkg) which is the package to type-check.
+func (st *typeCheckState) typeCheckPackage(ctx context.Context, loader *loaderPkg) {
 	if ctx.Err() != nil {
 		return
 	}
 
-	importer := importerFunc(func(path string) (*types.Package, error) {
-		if path == "unsafe" {
+	st.checkWith(ctx, loader, importerFunc(func(path string) (*types.Package, error) {
+		if path == unsafePath {
 			return types.Unsafe, nil
 		}
-		dep := lp.Imports[path]
+		dep := loader.Imports[path]
 		if dep == nil {
 			return nil, fmt.Errorf("quickpackages: no package for import %q", path)
 		}
@@ -842,50 +1048,93 @@ func (st *typeCheckState) typeCheckPackage(ctx context.Context, lp *loaderPkg) {
 			return dep.Types, nil
 		}
 		return nil, fmt.Errorf("quickpackages: package %q not yet type-checked", path)
-	})
+	}))
+}
 
-	info := newTypesInfo(lp.initial)
+// checkWith runs the Go type checker on a parsed package, resolving its imports through
+// importer.
+//
+// Takes loader (*loaderPkg) which is the package to type-check. Its Types must be set.
+// Takes importer (types.Importer) which resolves the package's imports.
+func (st *typeCheckState) checkWith(ctx context.Context, loader *loaderPkg, importer types.Importer) {
+	info := newTypesInfo(loader.initial, st.definitionsOnly)
 
-	tc := &types.Config{
+	typesConfig := &types.Config{
 		Importer:                 importer,
-		IgnoreFuncBodies:         !lp.initial,
-		DisableUnusedImportCheck: !lp.initial,
+		IgnoreFuncBodies:         !loader.initial,
+		DisableUnusedImportCheck: !loader.initial,
 		Error: func(err error) {
-			pe := packages.Error{
+			packageError := packages.Error{
 				Kind: packages.TypeError,
 			}
-			if te, ok := errors.AsType[types.Error](err); ok {
-				pe.Pos = st.fset.Position(te.Pos).String()
-				pe.Msg = te.Msg
+			if typeError, ok := errors.AsType[types.Error](err); ok {
+				packageError.Pos = st.fileSet.Position(typeError.Pos).String()
+				packageError.Msg = typeError.Msg
 			} else {
-				pe.Msg = err.Error()
+				packageError.Msg = err.Error()
 			}
-			lp.Errors = append(lp.Errors, pe)
+			loader.Errors = append(loader.Errors, packageError)
 		},
 		Sizes: st.sizes,
 	}
-	if lp.Module != nil && lp.Module.GoVersion != "" {
-		tc.GoVersion = "go" + lp.Module.GoVersion
+	if loader.Module != nil && loader.Module.GoVersion != "" {
+		typesConfig.GoVersion = "go" + loader.Module.GoVersion
 	}
 
-	st.cpuLimit <- struct{}{}
-	_ = types.NewChecker(tc, st.fset, lp.Types, info).Files(lp.Syntax)
-	<-st.cpuLimit
+	if !st.runChecker(ctx, loader, typesConfig, info) {
+		return
+	}
+	st.typeChecked.Add(1)
 
-	lp.TypesInfo = info
-	lp.TypesSizes = st.sizes
+	loader.TypesInfo = info
+	loader.TypesSizes = st.sizes
 }
 
-// newTypesInfo returns a fully initialised types.Info for root packages, or nil for
-// dependency packages.
+// runChecker acquires a type-check slot and releases it even if the checker panics.
+//
+// Takes loader (*loaderPkg) which is the package to check.
+// Takes typesConfig (*types.Config) which configures the checker.
+// Takes info (*types.Info) which receives the recorded facts.
+//
+// Returns bool which reports whether the checker ran, including checks that found type
+// errors.
+func (st *typeCheckState) runChecker(ctx context.Context, loader *loaderPkg, typesConfig *types.Config, info *types.Info) bool {
+	release, err := st.acquireSlot(ctx)
+	if err != nil {
+		loader.Errors = append(loader.Errors, packages.Error{
+			Msg:  fmt.Sprintf("waiting for a type-check slot: %v", err),
+			Kind: packages.UnknownError,
+		})
+		return false
+	}
+	defer release()
+	_ = types.NewChecker(typesConfig, st.fileSet, loader.Types, info).Files(loader.Syntax)
+	return true
+}
+
+// newTypesInfo returns the types.Info a root package records into, or nil for a
+// dependency.
 //
 // Takes initial (bool) which indicates whether this is a root package.
+// Takes definitionsOnly (bool) which records only Defs.
 //
 // Returns *types.Info which collects root-package type information, or is nil for a
 // dependency.
-func newTypesInfo(initial bool) *types.Info {
+func newTypesInfo(initial, definitionsOnly bool) *types.Info {
 	if !initial {
 		return nil
+	}
+	if definitionsOnly {
+		return &types.Info{
+			Types:        nil,
+			Defs:         make(map[*ast.Ident]types.Object),
+			Uses:         nil,
+			Implicits:    nil,
+			Instances:    nil,
+			Scopes:       nil,
+			Selections:   nil,
+			FileVersions: nil,
+		}
 	}
 	return &types.Info{
 		Types:        make(map[ast.Expr]types.TypeAndValue),
@@ -899,14 +1148,46 @@ func newTypesInfo(initial bool) *types.Info {
 	}
 }
 
-// goarch extracts the GOARCH value from the environment, defaulting to the runtime
-// architecture.
+// absoluteFiles joins file names go list reported to the package directory, keeping names
+// that are already absolute, such as the output of cgo.
+//
+// Takes directory (string) which is the package directory.
+// Takes names ([]string) which are the file names.
+//
+// Returns []string which holds the absolute paths.
+func absoluteFiles(directory string, names []string) []string {
+	paths := make([]string, len(names))
+	for index, name := range names {
+		if filepath.IsAbs(name) {
+			paths[index] = name
+			continue
+		}
+		paths[index] = filepath.Join(directory, name)
+	}
+	return paths
+}
+
+// interruptOrKill asks the go command to stop, which also stops the tools it started, and
+// kills it where interrupts are not supported.
+//
+// Takes command (*exec.Cmd) which is the running go command.
+//
+// Returns error when the process cannot be signalled.
+func interruptOrKill(command *exec.Cmd) error {
+	if err := command.Process.Signal(os.Interrupt); err != nil {
+		return command.Process.Kill()
+	}
+	return nil
+}
+
+// goarch extracts the GOARCH value from the environment, the last one winning as it does
+// for the go command, defaulting to the runtime architecture.
 //
 // Takes env ([]string) which is the environment variable list.
 //
 // Returns string which is the target architecture.
 func goarch(env []string) string {
-	for _, e := range env {
+	for _, e := range slices.Backward(env) {
 		if v, ok := strings.CutPrefix(e, "GOARCH="); ok {
 			return v
 		}
@@ -924,60 +1205,3 @@ type importerFunc func(path string) (*types.Package, error)
 // Returns *Package which contains the imported package types.
 // Returns error when the import path cannot be resolved.
 func (f importerFunc) Import(path string) (*types.Package, error) { return f(path) }
-
-// goListErrorKind classifies an error reported by go list.
-//
-// Because packages are listed with -export, go list compiles every package, and a package
-// that fails to compile reports the compiler output ("# <import path>" followed by the
-// diagnostics) in its Error field. When that output consists only of Go compiler
-// diagnostics it is a type or syntax error in the package's own source rather than a
-// failure to list it, so it is classed as a TypeError; this lets callers that tolerate
-// type errors keep going, exactly as they do for the matching errors the source type
-// check reports. Toolchain failures share the same header (a missing C compiler,
-// pkg-config, a missing C header), so they and every other go list error remain a
-// ListError.
-//
-// Takes listed (*goListPkg) which is the go list entry carrying the error.
-//
-// Returns packages.ErrorKind which is TypeError for a Go compile failure and ListError
-// otherwise.
-func goListErrorKind(listed *goListPkg) packages.ErrorKind {
-	if listed.Error.Pos != "" {
-		return packages.ListError
-	}
-	body, found := strings.CutPrefix(listed.Error.Err, "# "+listed.ImportPath+"\n")
-	if !found || !isGoCompilerOutput(body) {
-		return packages.ListError
-	}
-	return packages.TypeError
-}
-
-// isGoCompilerOutput reports whether compiler output consists solely of diagnostic lines,
-// each being either a "file.go:line:col: message" diagnostic or a tab-indented
-// continuation of one. Output from cgo, pkg-config or a C compiler is rejected.
-//
-// Takes output (string) which is the compiler output after the "# <import path>" header.
-//
-// Returns bool which is true when the output is non-empty and made only of Go
-// diagnostics.
-func isGoCompilerOutput(output string) bool {
-	sawDiagnostic := false
-	for line := range strings.Lines(output) {
-		line = strings.TrimRight(line, "\r\n")
-		switch {
-		case line == "":
-			continue
-		case line[0] == '\t' || line[0] == ' ':
-			if !sawDiagnostic {
-				return false
-			}
-		case strings.HasPrefix(line, "cgo:") || strings.HasPrefix(line, "# "):
-			return false
-		case !goDiagnosticLine.MatchString(line) || strings.Contains(line, ": fatal error: "):
-			return false
-		default:
-			sawDiagnostic = true
-		}
-	}
-	return sawDiagnostic
-}

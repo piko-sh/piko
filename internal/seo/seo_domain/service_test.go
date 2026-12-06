@@ -19,8 +19,10 @@
 package seo_domain
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"testing"
 
@@ -28,6 +30,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko/internal/config"
+	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/registry/registry_dto"
 	"piko.sh/piko/internal/seo/seo_dto"
 )
@@ -629,4 +632,37 @@ func TestSEOService_GenerateArtefacts_RouteSourceEmitsLocalisedURL(t *testing.T)
 
 	assert.Contains(t, string(storage.storedSitemap),
 		"https://example.com/fr/services-paris/kubernetes")
+}
+
+func TestSEOService_GenerateArtefacts_LogsTheIndexingPostureOnceThroughTheContextLogger(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name        string
+		wantMessage string
+		robots      config.RobotsConfig
+		options     []SEOServiceOption
+	}{
+		{name: "a production build allows crawlers", robots: config.RobotsConfig{}, options: []SEOServiceOption{WithProductionMode(true)}, wantMessage: "robots.txt allows all crawlers"},
+		{name: "a development build blocks crawlers", robots: config.RobotsConfig{}, options: []SEOServiceOption{WithProductionMode(false)}, wantMessage: "development build - robots.txt will block all crawlers"},
+		{name: "neverIndex blocks crawlers", robots: config.RobotsConfig{NeverIndex: true}, options: nil, wantMessage: "robots.neverIndex is set"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var buffer bytes.Buffer
+			ctx := logger_domain.WithLogger(t.Context(), logger_domain.New(slog.New(slog.NewJSONHandler(&buffer, &slog.HandlerOptions{Level: slog.LevelDebug})), "test"))
+			seoConfig := config.SEOConfig{Enabled: true, Sitemap: config.SitemapConfig{Hostname: "https://example.com"}, Robots: tc.robots}
+			service, err := NewSEOService(seoConfig, "en", &mockStoragePort{}, &mockDynamicURLSource{}, tc.options...)
+			require.NoError(t, err)
+			assert.Empty(t, buffer.String(), "creating the service logs nothing")
+
+			require.NoError(t, service.GenerateArtefacts(ctx, &seo_dto.ProjectView{}))
+			require.NoError(t, service.GenerateArtefacts(ctx, &seo_dto.ProjectView{}))
+
+			assert.Equal(t, 1, strings.Count(buffer.String(), tc.wantMessage))
+		})
+	}
 }

@@ -67,8 +67,53 @@ func TestGetSpamDetectService_BuildsBuiltInDetectorsFromConfig(t *testing.T) {
 	service, err := c.GetSpamDetectService()
 
 	require.NoError(t, err)
-	assert.True(t, service.IsEnabled(context.Background()))
+	assert.True(t, service.IsEnabled(t.Context()))
 	assert.NotEmpty(t, service.GetDetectors(context.Background()))
+}
+
+func TestGetSpamDetectService_BuildsBuiltInDetectorsFromOption(t *testing.T) {
+	runGlobalShutdownOnCleanup(t)
+
+	c := newResolvedContainer(t, t.TempDir(), WithSpamDetection(SpamDetectionOptions{
+		Enabled:           true,
+		ScoreThreshold:    0.8,
+		BlocklistPatterns: []string{"casino"},
+	}))
+
+	assert.True(t, deref(c.serverConfig.Security.SpamDetectEnabled, false))
+	assert.InDelta(t, 0.8, deref(c.serverConfig.Security.SpamDetectScoreThreshold, 0), 1e-9)
+	assert.Equal(t, []string{"casino"}, c.serverConfig.Security.SpamDetectBlocklistPatterns)
+	assert.InDelta(t, 0.8, c.spamDetectServiceConfig().ScoreThreshold, 1e-9)
+
+	service, err := c.GetSpamDetectService()
+
+	require.NoError(t, err)
+	assert.True(t, service.IsEnabled(t.Context()))
+}
+
+func TestWithSpamDetection_ZeroThresholdKeepsTheDefault(t *testing.T) {
+	runGlobalShutdownOnCleanup(t)
+
+	c := newResolvedContainer(t, t.TempDir(), WithSpamDetection(SpamDetectionOptions{Enabled: true}))
+
+	assert.InDelta(t, spamdetect_dto.DefaultServiceConfig().ScoreThreshold, c.spamDetectServiceConfig().ScoreThreshold, 1e-9)
+	assert.Empty(t, c.serverConfig.Security.SpamDetectBlocklistPatterns)
+}
+
+func TestWithSpamDetection_OutOfRangeThresholdFailsValidation(t *testing.T) {
+	t.Parallel()
+
+	for _, threshold := range []float64{-0.1, 1.5} {
+		c := NewContainer(WithSpamDetection(SpamDetectionOptions{
+			Enabled:        true,
+			ScoreThreshold: threshold,
+		}))
+
+		err := c.ValidateProviderConfiguration()
+
+		require.Error(t, err, "threshold %v must be rejected", threshold)
+		assert.Contains(t, err.Error(), "spam detection score threshold")
+	}
 }
 
 func TestGetSpamDetectService_RejectsAnInvalidBlocklistPattern(t *testing.T) {

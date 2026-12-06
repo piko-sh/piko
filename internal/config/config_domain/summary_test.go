@@ -19,7 +19,6 @@
 package config_domain
 
 import (
-	"context"
 	"reflect"
 	"strings"
 	"testing"
@@ -44,7 +43,6 @@ func TestSummarise_Comprehensive(t *testing.T) {
 			ctx: &LoadContext{
 				FieldSources: make(map[string]string),
 				Target:       nil,
-				Context:      context.Background(),
 			},
 			wantErr: true,
 		},
@@ -53,7 +51,6 @@ func TestSummarise_Comprehensive(t *testing.T) {
 			ctx: &LoadContext{
 				FieldSources: make(map[string]string),
 				Target:       &struct{ Name string }{Name: "test"},
-				Context:      context.Background(),
 			},
 			wantEmpty: true,
 		},
@@ -64,8 +61,7 @@ func TestSummarise_Comprehensive(t *testing.T) {
 					"Name": sourceDefault,
 					"Port": sourceDefault,
 				},
-				Target:  &struct{ Name string }{Name: "test"},
-				Context: context.Background(),
+				Target: &struct{ Name string }{Name: "test"},
 			},
 			wantEmpty: true,
 		},
@@ -78,7 +74,6 @@ func TestSummarise_Comprehensive(t *testing.T) {
 				Target: &struct {
 					Port int
 				}{Port: 8080},
-				Context: context.Background(),
 			},
 			wantContains: []string{"Port", "8080", sourceEnv},
 		},
@@ -95,7 +90,6 @@ func TestSummarise_Comprehensive(t *testing.T) {
 					Name string
 					Port int
 				}{Host: "localhost", Port: 8080, Name: "myapp"},
-				Context: context.Background(),
 			},
 			wantContains: []string{
 				"Host", "localhost",
@@ -120,7 +114,6 @@ func TestSummarise_Comprehensive(t *testing.T) {
 						Port int
 					}{Port: 3000},
 				},
-				Context: context.Background(),
 			},
 			wantContains: []string{"Server.Port", "3000", sourceFlag},
 		},
@@ -133,7 +126,6 @@ func TestSummarise_Comprehensive(t *testing.T) {
 				Target: &struct {
 					Password string `summary:"hide"`
 				}{Password: "secret123"},
-				Context: context.Background(),
 			},
 			wantContains:   []string{"Password", "[REDACTED]"},
 			wantNotContain: []string{"secret123"},
@@ -149,7 +141,6 @@ func TestSummarise_Comprehensive(t *testing.T) {
 					Username string
 					Password string `summary:"hide"`
 				}{Username: "admin", Password: "secret123"},
-				Context: context.Background(),
 			},
 			wantContains:   []string{"Username", "admin", "Password", "[REDACTED]"},
 			wantNotContain: []string{"secret123"},
@@ -195,8 +186,7 @@ func TestSummarise_InvalidFieldPath(t *testing.T) {
 		FieldSources: map[string]string{
 			"NonExistent": sourceEnv,
 		},
-		Target:  &struct{ Name string }{Name: "test"},
-		Context: context.Background(),
+		Target: &struct{ Name string }{Name: "test"},
 	}
 
 	_, err := Summarise(ctx)
@@ -217,8 +207,7 @@ func TestSummarise_NilPointerInPath(t *testing.T) {
 		FieldSources: map[string]string{
 			"Inner.Value": sourceEnv,
 		},
-		Target:  &Config{},
-		Context: context.Background(),
+		Target: &Config{},
 	}
 
 	_, err := Summarise(ctx)

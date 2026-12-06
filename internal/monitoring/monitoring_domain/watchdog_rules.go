@@ -82,7 +82,7 @@ func (w *Watchdog) evaluateHeap(ctx context.Context, now time.Time, stats *Syste
 		return
 	}
 
-	l.Warn("Heap allocation exceeded high-water mark, capturing profile",
+	l.Warn(ctx, "Heap allocation exceeded high-water mark, capturing profile",
 		logger_domain.Uint64("heap_alloc", heapAlloc),
 		logger_domain.Uint64("high_water", currentHighWater),
 	)
@@ -111,7 +111,7 @@ func (w *Watchdog) evaluateHeap(ctx context.Context, now time.Time, stats *Syste
 // reset, in bytes.
 func (w *Watchdog) recordHeapHighWaterReset(ctx context.Context, heapAlloc uint64) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("Reset heap high-water mark to initial threshold",
+	l.Internal(ctx, "Reset heap high-water mark to initial threshold",
 		logger_domain.Uint64("current_heap_alloc", heapAlloc),
 	)
 	watchdogHeapHighWaterResetCount.Add(ctx, 1)
@@ -160,7 +160,7 @@ func (w *Watchdog) evaluateGoroutines(ctx context.Context, now time.Time, stats 
 	}
 
 	if goroutineCount >= w.config.GoroutineSafetyCeiling {
-		l.Error("Goroutine count exceeds safety ceiling, skipping capture",
+		l.Error(ctx, "Goroutine count exceeds safety ceiling, skipping capture",
 			logger_domain.Int("goroutine_count", goroutineCount),
 			logger_domain.Int("safety_ceiling", w.config.GoroutineSafetyCeiling),
 		)
@@ -180,7 +180,7 @@ func (w *Watchdog) evaluateGoroutines(ctx context.Context, now time.Time, stats 
 		return
 	}
 
-	l.Warn("Goroutine count exceeded threshold, capturing profile",
+	l.Warn(ctx, "Goroutine count exceeded threshold, capturing profile",
 		logger_domain.Int("goroutine_count", goroutineCount),
 		logger_domain.Int("threshold", w.config.GoroutineThreshold),
 	)
@@ -214,7 +214,7 @@ func (w *Watchdog) evaluateGCPressure(ctx context.Context, now time.Time, stats 
 		return
 	}
 
-	l.Warn("GC CPU fraction exceeded threshold",
+	l.Warn(ctx, "GC CPU fraction exceeded threshold",
 		logger_domain.Float64("gc_cpu_fraction", gcCPUFraction),
 		logger_domain.Float64("threshold", w.config.GCPressureThreshold),
 	)
@@ -268,7 +268,7 @@ func (w *Watchdog) evaluateRSS(ctx context.Context, now time.Time, stats *System
 		return
 	}
 
-	l.Warn("RSS approaching cgroup memory limit, capturing heap profile",
+	l.Warn(ctx, "RSS approaching cgroup memory limit, capturing heap profile",
 		logger_domain.Uint64("rss_bytes", rss),
 		logger_domain.Uint64("cgroup_limit_bytes", cgroupLimit),
 		logger_domain.Uint64("threshold_bytes", threshold),
@@ -338,7 +338,7 @@ func (w *Watchdog) captureAndReportGoroutineLeaks(ctx context.Context, controlle
 		return
 	}
 
-	l.Warn("Goroutine leak detected via the Go goroutine leak profile",
+	l.Warn(ctx, "Goroutine leak detected via the Go goroutine leak profile",
 		logger_domain.Int("leaked_goroutine_count", leakCount),
 	)
 
@@ -540,7 +540,7 @@ func (w *Watchdog) evaluateFDPressure(ctx context.Context, now time.Time, stats 
 		return
 	}
 
-	l.Error("Open file descriptor count is approaching the soft RLIMIT_NOFILE",
+	l.Error(ctx, "Open file descriptor count is approaching the soft RLIMIT_NOFILE",
 		logger_domain.Int("fd_count", int(fdCount)),
 		logger_domain.Int64("fd_limit_soft", fdLimit),
 		logger_domain.Int64("threshold", threshold),
@@ -586,7 +586,7 @@ func (w *Watchdog) evaluateSchedulerLatency(ctx context.Context, now time.Time, 
 
 	consecutive := w.recordSchedulerLatencyEvent(now)
 
-	l.Warn("Scheduler p99 latency exceeded threshold",
+	l.Warn(ctx, "Scheduler p99 latency exceeded threshold",
 		logger_domain.Int64("latency_p99_ns", latency.Nanoseconds()),
 		logger_domain.Int64("threshold_ns", threshold.Nanoseconds()),
 		logger_domain.Int("consecutive_15m", consecutive),

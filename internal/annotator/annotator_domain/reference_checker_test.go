@@ -481,6 +481,7 @@ func buildReferenceTestModule(t *testing.T, components []referenceTestComponent)
 			expanded.RootNodes = append(expanded.RootNodes, partial.RootNodes...)
 		}
 		results[component.name] = &annotator_dto.AnnotationResult{AnnotatedAST: expanded}
+		recordTreeFacts(results[component.name], virtualModule.ComponentsByHash[component.name])
 	}
 	return virtualModule, results
 }
@@ -510,8 +511,22 @@ func requireDiagnostics(t *testing.T, diagnostics []*ast_domain.Diagnostic, want
 			assert.Equal(t, expected.path, actual.SourcePath)
 		}
 		if expected.line != 0 {
-			assert.Equal(t, expected.line, actual.Location.Line, "line")
-			assert.Equal(t, expected.column, actual.Location.Column, "column")
+			assert.Equal(t, expected.line, int(actual.Location.Line), "line")
+			assert.Equal(t, expected.column, int(actual.Location.Column), "column")
 		}
 	}
+}
+
+func TestCheckUnresolvedReferences_APageWithoutAnAnnotationResultIsStillChecked(t *testing.T) {
+	t.Parallel()
+
+	components := []referenceTestComponent{
+		{name: "home", isPage: true, template: `<main></main>`, script: "pk.refs.missing.focus();"},
+	}
+	virtualModule, results := buildReferenceTestModule(t, components)
+	delete(results, "home")
+
+	diagnostics := checkUnresolvedReferences(t.Context(), virtualModule, virtualModule.ComponentsByHash, results, "")
+
+	require.Len(t, diagnostics, 1, "a page whose annotation failed has no result; its script is checked without panicking")
 }

@@ -19,16 +19,18 @@
 package lsp_domain
 
 import (
-	"context"
 	goast "go/ast"
 	"strings"
 	"testing"
 
 	protocol "github.com/politepixels/golang-language-server"
-	"piko.sh/piko/internal/annotator/annotator_domain"
+	"github.com/stretchr/testify/require"
+	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
+	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/resolver/resolver_domain"
+	"piko.sh/piko/internal/testutil/allocbudget"
 )
 
 func TestFormatSymbolDeclaration(t *testing.T) {
@@ -1198,7 +1200,7 @@ func TestFormatFieldHover(t *testing.T) {
 				WithURI("file:///test.pk").
 				Build()
 
-			result := document.formatFieldHover(context.Background(), tc.ann, tc.displayName, tc.typeString)
+			result := document.formatFieldHover(t.Context(), tc.ann, tc.displayName, tc.typeString)
 
 			for _, s := range tc.wantContains {
 				if !strings.Contains(result, s) {
@@ -1259,7 +1261,7 @@ func TestFormatNonFieldHover(t *testing.T) {
 				WithURI("file:///test.pk").
 				Build()
 
-			result := document.formatNonFieldHover(context.Background(), tc.expression, tc.ann, tc.symbolKind, tc.displayName, tc.typeString, nil)
+			result := document.formatNonFieldHover(t.Context(), tc.expression, tc.ann, tc.symbolKind, tc.displayName, tc.typeString, nil)
 
 			for _, s := range tc.wantContains {
 				if !strings.Contains(result, s) {
@@ -1391,7 +1393,7 @@ func TestFormatHoverContentsEnhanced(t *testing.T) {
 			Build()
 
 		expression := &ast_domain.Identifier{Name: "foo"}
-		result := document.formatHoverContentsEnhanced(context.Background(), expression, protocol.Position{}, nil)
+		result := document.formatHoverContentsEnhanced(t.Context(), expression, protocol.Position{}, nil)
 		if result != "" {
 			t.Errorf("expected empty string for nil annotation, got %q", result)
 		}
@@ -1404,7 +1406,7 @@ func TestFormatHoverContentsEnhanced(t *testing.T) {
 
 		expression := &ast_domain.Identifier{Name: "foo"}
 		expression.GoAnnotations = &ast_domain.GoGeneratorAnnotation{}
-		result := document.formatHoverContentsEnhanced(context.Background(), expression, protocol.Position{}, nil)
+		result := document.formatHoverContentsEnhanced(t.Context(), expression, protocol.Position{}, nil)
 		if result != "" {
 			t.Errorf("expected empty string for nil resolved type, got %q", result)
 		}
@@ -1421,7 +1423,7 @@ func TestFormatHoverContentsEnhanced(t *testing.T) {
 			},
 		}
 
-		result := document.formatHoverContentsEnhanced(context.Background(), tl, protocol.Position{}, nil)
+		result := document.formatHoverContentsEnhanced(t.Context(), tl, protocol.Position{}, nil)
 		if !strings.Contains(result, "(value)") {
 			t.Errorf("expected (value) in result, got %q", result)
 		}
@@ -1444,7 +1446,7 @@ func TestFormatHoverContentsEnhanced(t *testing.T) {
 			},
 		}
 
-		result := document.formatHoverContentsEnhanced(context.Background(), expression, protocol.Position{}, nil)
+		result := document.formatHoverContentsEnhanced(t.Context(), expression, protocol.Position{}, nil)
 		if !strings.Contains(result, "synthetic") {
 			t.Errorf("expected synthetic in result, got %q", result)
 		}
@@ -1464,13 +1466,13 @@ func TestGetTypePreview_NilGuards(t *testing.T) {
 			},
 		}
 
-		result := document.getTypePreview(context.Background(), ann, 10)
+		result := document.getTypePreview(t.Context(), ann, 10)
 		if result != "" {
 			t.Errorf("expected empty for nil TypeInspector, got %q", result)
 		}
 	})
 
-	t.Run("nil AnalysisMap returns empty", func(t *testing.T) {
+	t.Run("a document without scopes returns empty", func(t *testing.T) {
 		document := newTestDocumentBuilder().
 			WithURI("file:///test.pk").
 			WithTypeInspector(&mockTypeInspector{}).
@@ -1483,9 +1485,9 @@ func TestGetTypePreview_NilGuards(t *testing.T) {
 			},
 		}
 
-		result := document.getTypePreview(context.Background(), ann, 10)
+		result := document.getTypePreview(t.Context(), ann, 10)
 		if result != "" {
-			t.Errorf("expected empty for nil AnalysisMap, got %q", result)
+			t.Errorf("expected empty without scopes, got %q", result)
 		}
 	})
 
@@ -1493,7 +1495,7 @@ func TestGetTypePreview_NilGuards(t *testing.T) {
 		document := newTestDocumentBuilder().
 			WithURI("file:///test.pk").
 			WithTypeInspector(&mockTypeInspector{}).
-			WithAnalysisMap(make(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext)).
+			WithScope(&annotator_dto.EditorScope{}).
 			Build()
 
 		ann := &ast_domain.GoGeneratorAnnotation{
@@ -1502,7 +1504,7 @@ func TestGetTypePreview_NilGuards(t *testing.T) {
 			},
 		}
 
-		result := document.getTypePreview(context.Background(), ann, 10)
+		result := document.getTypePreview(t.Context(), ann, 10)
 		if result != "" {
 			t.Errorf("expected empty for nil OriginalSourcePath, got %q", result)
 		}
@@ -1512,7 +1514,7 @@ func TestGetTypePreview_NilGuards(t *testing.T) {
 		document := newTestDocumentBuilder().
 			WithURI("file:///test.pk").
 			WithTypeInspector(&mockTypeInspector{}).
-			WithAnalysisMap(make(map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext)).
+			WithScope(&annotator_dto.EditorScope{}).
 			Build()
 
 		ann := &ast_domain.GoGeneratorAnnotation{
@@ -1520,7 +1522,7 @@ func TestGetTypePreview_NilGuards(t *testing.T) {
 			ResolvedType:       &ast_domain.ResolvedTypeInfo{},
 		}
 
-		result := document.getTypePreview(context.Background(), ann, 10)
+		result := document.getTypePreview(t.Context(), ann, 10)
 		if result != "" {
 			t.Errorf("expected empty for empty CanonicalPackagePath, got %q", result)
 		}
@@ -1540,7 +1542,7 @@ func TestGetTypePreviewForAnySymbol_NilGuards(t *testing.T) {
 			},
 		}
 
-		result := document.getTypePreviewForAnySymbol(context.Background(), ann, 10)
+		result := document.getTypePreviewForAnySymbol(t.Context(), ann, 10)
 		if result != "" {
 			t.Errorf("expected empty for nil TypeInspector, got %q", result)
 		}
@@ -1554,7 +1556,7 @@ func TestGetTypePreviewForAnySymbol_NilGuards(t *testing.T) {
 
 		ann := &ast_domain.GoGeneratorAnnotation{}
 
-		result := document.getTypePreviewForAnySymbol(context.Background(), ann, 10)
+		result := document.getTypePreviewForAnySymbol(t.Context(), ann, 10)
 		if result != "" {
 			t.Errorf("expected empty for nil ResolvedType, got %q", result)
 		}
@@ -1572,7 +1574,7 @@ func TestGetTypePreviewForAnySymbol_NilGuards(t *testing.T) {
 			},
 		}
 
-		result := document.getTypePreviewForAnySymbol(context.Background(), ann, 10)
+		result := document.getTypePreviewForAnySymbol(t.Context(), ann, 10)
 		if result != "" {
 			t.Errorf("expected empty for nil TypeExpr, got %q", result)
 		}
@@ -1591,7 +1593,7 @@ func TestGetTypePreviewForAnySymbol_NilGuards(t *testing.T) {
 			},
 		}
 
-		result := document.getTypePreviewForAnySymbol(context.Background(), ann, 10)
+		result := document.getTypePreviewForAnySymbol(t.Context(), ann, 10)
 		if result != "" {
 			t.Errorf("expected empty for empty CanonicalPackagePath, got %q", result)
 		}
@@ -1612,6 +1614,7 @@ func TestGetFunctionSignatureForHover_NilGuards(t *testing.T) {
 		}
 
 		result := document.getFunctionSignatureForHover(
+			t.Context(),
 			&ast_domain.Identifier{Name: "handleClick"},
 			"handleClick",
 			ann,
@@ -1674,7 +1677,7 @@ func TestGetMethodSignatureFromInspector_NilGuards(t *testing.T) {
 			},
 		}
 
-		result := document.getMethodSignatureFromInspector(memberExpr, "Method", ann)
+		result := document.getMethodSignatureFromInspector(t.Context(), memberExpr, "Method", ann)
 		if result != "" {
 			t.Errorf("expected empty for nil TypeInspector, got %q", result)
 		}
@@ -1697,7 +1700,7 @@ func TestGetMethodSignatureFromInspector_NilGuards(t *testing.T) {
 			},
 		}
 
-		result := document.getMethodSignatureFromInspector(memberExpr, "Method", ann)
+		result := document.getMethodSignatureFromInspector(t.Context(), memberExpr, "Method", ann)
 		if result != "" {
 			t.Errorf("expected empty for nil base annotation, got %q", result)
 		}
@@ -1776,4 +1779,42 @@ func TestFormatInspectorFieldLine_Padding(t *testing.T) {
 			t.Errorf("result should start with the full field name: %q", result)
 		}
 	})
+}
+
+func TestGetTypePreviewForAnySymbol_AllocationBudget(t *testing.T) {
+	namedType := &inspector_dto.Type{
+		Name:   "User",
+		Fields: []*inspector_dto.Field{{Name: "ID", TypeString: "int"}, {Name: "Name", TypeString: "string"}},
+	}
+	userType := &goast.StarExpr{X: &goast.SelectorExpr{X: goast.NewIdent("models"), Sel: goast.NewIdent("User")}}
+
+	testCases := []struct {
+		name     string
+		resolved *inspector_dto.Type
+		budget   allocbudget.Budget
+	}{
+		{name: "a resolved type builds its preview", resolved: namedType, budget: allocbudget.Budget{Allocs: 6.5, Bytes: 400}},
+		{name: "an unresolved type has no preview", resolved: nil, budget: allocbudget.Budget{Allocs: 1.5, Bytes: 160}},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			document := newTestDocumentBuilder().
+				WithURI("file:///test/component.pk").
+				WithTypeInspector(&resolveNamedTypeMock{resolveExprResult: testCase.resolved}).
+				Build()
+			ann := &ast_domain.GoGeneratorAnnotation{
+				ResolvedType: &ast_domain.ResolvedTypeInfo{
+					TypeExpression:       userType,
+					PackageAlias:         "models",
+					CanonicalPackagePath: "example.com/models",
+				},
+			}
+			ctx, _ := logger_domain.From(t.Context(), log)
+			require.Equal(t, testCase.resolved != nil, document.getTypePreviewForAnySymbol(ctx, ann, 10) != "")
+
+			allocbudget.Assert(t, testCase.budget, func() {
+				_ = document.getTypePreviewForAnySymbol(ctx, ann, 10)
+			})
+		})
+	}
 }

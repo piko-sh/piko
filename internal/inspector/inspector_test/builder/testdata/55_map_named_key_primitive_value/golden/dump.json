@@ -13,6 +13,8 @@
           "defined_in_file_path": "55_map_named_key_primitive_value/src/main.go",
           "type_string": "main.Response",
           "underlying_type_string": "struct{UserScores map[models.UserKey]int}",
+          "canonical_type_string": "testcase_55_map_named_key_primitive_value.Response",
+          "canonical_underlying_type_string": "struct{UserScores map[testcase_55_map_named_key_primitive_value/models.UserKey]int}",
           "fields": [
             {
               "definition_file_path": "55_map_named_key_primitive_value/src/main.go",
@@ -22,11 +24,13 @@
               "declaring_type_name": "Response",
               "name": "UserScores",
               "type_string": "map[models.UserKey]int",
+              "canonical_type_string": "map[testcase_55_map_named_key_primitive_value/models.UserKey]int",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "key",
                   "type_string": "models.UserKey",
+                  "canonical_type_string": "testcase_55_map_named_key_primitive_value/models.UserKey",
                   "role": "key",
                   "underlying_type_string": "struct{ID int}",
                   "pkg_path": "testcase_55_map_named_key_primitive_value/models",
@@ -37,6 +41,7 @@
                 {
                   "type": "value",
                   "type_string": "int",
+                  "canonical_type_string": "int",
                   "role": "value",
                   "underlying_type_string": "int",
                   "pkg_path": "",
@@ -77,6 +82,8 @@
           "defined_in_file_path": "55_map_named_key_primitive_value/src/models/key.go",
           "type_string": "models.UserKey",
           "underlying_type_string": "struct{ID int}",
+          "canonical_type_string": "testcase_55_map_named_key_primitive_value/models.UserKey",
+          "canonical_underlying_type_string": "struct{ID int}",
           "fields": [
             {
               "definition_file_path": "55_map_named_key_primitive_value/src/models/key.go",
@@ -86,6 +93,7 @@
               "declaring_type_name": "UserKey",
               "name": "ID",
               "type_string": "int",
+              "canonical_type_string": "int",
               "raw_tag": "",
               "definition_line": 22,
               "definition_column": 2,

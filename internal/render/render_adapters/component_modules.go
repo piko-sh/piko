@@ -56,7 +56,7 @@ func extractRequiredModules(ctx context.Context, componentJS string) []string {
 
 	if len(componentJS) > maxComponentJSBytes {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Component JavaScript is too large to scan for module preloads",
+		l.Warn(ctx, "Component JavaScript is too large to scan for module preloads",
 			logger_domain.Int("bytes", len(componentJS)),
 			logger_domain.Int("limit", maxComponentJSBytes))
 

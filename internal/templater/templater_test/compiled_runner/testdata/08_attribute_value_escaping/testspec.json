@@ -1,0 +1,7 @@
+{
+  "description": "Tests that class and style attribute values are HTML-escaped identically on the static, merged, dynamic, lowered object and template literal paths.",
+  "requestURL": "/main",
+  "expectedStatus": 200,
+  "shouldError": false,
+  "isFragment": false
+}

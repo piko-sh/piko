@@ -70,7 +70,7 @@ func TestAuthMiddleware_StoresAuthContext(t *testing.T) {
 	defer daemon_dto.ReleasePikoRequestCtx(pctx)
 	ctx := daemon_dto.WithPikoRequestCtx(context.Background(), pctx)
 
-	request := httptest.NewRequest(http.MethodGet, "/dashboard", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/dashboard", nil)
 	request = request.WithContext(ctx)
 	recorder := httptest.NewRecorder()
 
@@ -96,7 +96,7 @@ func TestAuthMiddleware_NilAuth_PassesThrough(t *testing.T) {
 	defer daemon_dto.ReleasePikoRequestCtx(pctx)
 	ctx := daemon_dto.WithPikoRequestCtx(context.Background(), pctx)
 
-	request := httptest.NewRequest(http.MethodGet, "/login", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/login", nil)
 	request = request.WithContext(ctx)
 	recorder := httptest.NewRecorder()
 
@@ -121,7 +121,7 @@ func TestAuthMiddleware_Error_TreatsAsUnauthenticated(t *testing.T) {
 	defer daemon_dto.ReleasePikoRequestCtx(pctx)
 	ctx := daemon_dto.WithPikoRequestCtx(context.Background(), pctx)
 
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	request = request.WithContext(ctx)
 	recorder := httptest.NewRecorder()
 
@@ -142,7 +142,7 @@ func TestAuthMiddleware_NoPikoRequestCtx_PassesThrough(t *testing.T) {
 		called = true
 	}))
 
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	recorder := httptest.NewRecorder()
 
 	handler.ServeHTTP(recorder, request)

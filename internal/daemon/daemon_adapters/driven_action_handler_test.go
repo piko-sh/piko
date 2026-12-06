@@ -191,7 +191,7 @@ func TestActionHandler_Mount(t *testing.T) {
 		r := chi.NewRouter()
 		handler.Mount(r, "/_piko/actions")
 
-		request := httptest.NewRequest(http.MethodPost, "/_piko/actions/test.action", strings.NewReader("{}"))
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_piko/actions/test.action", strings.NewReader("{}"))
 		request.Header.Set("Content-Type", "application/json")
 		recorder := httptest.NewRecorder()
 
@@ -206,7 +206,7 @@ func TestActionHandler_Mount(t *testing.T) {
 		r := chi.NewRouter()
 		handler.Mount(r, "/_piko/actions")
 
-		request := httptest.NewRequest(http.MethodPost, "/_piko/actions/_batch", strings.NewReader(`{"actions":[]}`))
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_piko/actions/_batch", strings.NewReader(`{"actions":[]}`))
 		request.Header.Set("Content-Type", "application/json")
 		recorder := httptest.NewRecorder()
 
@@ -254,7 +254,7 @@ func TestActionHandler_ShouldUseSSE(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			entry := ActionHandlerEntry{HasSSE: tc.hasSSE}
-			request := httptest.NewRequest(http.MethodGet, "/", nil)
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 			request.Header.Set("Accept", tc.accept)
 
 			result := handler.shouldUseSSE(request, entry)
@@ -267,7 +267,7 @@ func TestActionHandler_ParseRequestBody(t *testing.T) {
 	handler := NewActionHandler(nil, 1024*1024, nil, security_dto.RateLimitValues{}, false, nil, nil)
 
 	t.Run("returns empty map for GET request", func(t *testing.T) {
-		request := httptest.NewRequest(http.MethodGet, "/", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 
 		arguments, err := handler.parseRequestBody(request)
 
@@ -276,7 +276,7 @@ func TestActionHandler_ParseRequestBody(t *testing.T) {
 	})
 
 	t.Run("returns empty map for zero content length", func(t *testing.T) {
-		request := httptest.NewRequest(http.MethodPost, "/", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 		request.ContentLength = 0
 
 		arguments, err := handler.parseRequestBody(request)
@@ -287,7 +287,7 @@ func TestActionHandler_ParseRequestBody(t *testing.T) {
 
 	t.Run("parses JSON body", func(t *testing.T) {
 		body := `{"name": "test", "count": 42}`
-		request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", strings.NewReader(body))
 		request.Header.Set("Content-Type", "application/json")
 
 		arguments, err := handler.parseRequestBody(request)
@@ -299,7 +299,7 @@ func TestActionHandler_ParseRequestBody(t *testing.T) {
 
 	t.Run("returns error for invalid JSON", func(t *testing.T) {
 		body := `{invalid json}`
-		request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", strings.NewReader(body))
 		request.Header.Set("Content-Type", "application/json")
 
 		_, err := handler.parseRequestBody(request)
@@ -320,7 +320,7 @@ func TestActionHandler_ParseRequestBody(t *testing.T) {
 			builder.WriteByte('}')
 		}
 		body := builder.String()
-		request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(body))
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", strings.NewReader(body))
 		request.Header.Set("Content-Type", "application/json")
 		request.ContentLength = int64(len(body))
 
@@ -382,7 +382,7 @@ func TestActionHandler_ParseMultipartBody(t *testing.T) {
 		_ = writer.WriteField("email", "test@example.com")
 		_ = writer.Close()
 
-		request := httptest.NewRequest(http.MethodPost, "/", body)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", body)
 		request.Header.Set("Content-Type", writer.FormDataContentType())
 
 		arguments, err := handler.parseMultipartBody(request)
@@ -400,7 +400,7 @@ func TestActionHandler_ParseMultipartBody(t *testing.T) {
 		_ = writer.WriteField("tags", "tag3")
 		_ = writer.Close()
 
-		request := httptest.NewRequest(http.MethodPost, "/", body)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", body)
 		request.Header.Set("Content-Type", writer.FormDataContentType())
 
 		arguments, err := handler.parseMultipartBody(request)
@@ -418,7 +418,7 @@ func TestActionHandler_ParseMultipartBody(t *testing.T) {
 		_, _ = fileWriter.Write([]byte("file content"))
 		_ = writer.Close()
 
-		request := httptest.NewRequest(http.MethodPost, "/", body)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", body)
 		request.Header.Set("Content-Type", writer.FormDataContentType())
 
 		arguments, err := handler.parseMultipartBody(request)
@@ -433,7 +433,7 @@ func TestActionHandler_ParseRawBody(t *testing.T) {
 
 	t.Run("reads entire body as raw bytes", func(t *testing.T) {
 		content := "raw binary content here"
-		request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader(content))
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", strings.NewReader(content))
 		request.Header.Set("Content-Type", "application/octet-stream")
 
 		arguments := make(map[string]any)
@@ -597,7 +597,7 @@ func TestActionHandler_MountGETAliasIsOptIn(t *testing.T) {
 	t.Run("a streaming action gets no GET route by default", func(t *testing.T) {
 		router := mountStreamAction(t, false)
 
-		request := httptest.NewRequest(http.MethodGet, "/_piko/actions/stream.Events", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/_piko/actions/stream.Events", nil)
 		recorder := httptest.NewRecorder()
 		router.ServeHTTP(recorder, request)
 
@@ -608,7 +608,7 @@ func TestActionHandler_MountGETAliasIsOptIn(t *testing.T) {
 	t.Run("opting in registers the GET route", func(t *testing.T) {
 		router := mountStreamAction(t, true)
 
-		request := httptest.NewRequest(http.MethodGet, "/_piko/actions/stream.Events", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/_piko/actions/stream.Events", nil)
 		recorder := httptest.NewRecorder()
 		router.ServeHTTP(recorder, request)
 
@@ -618,7 +618,7 @@ func TestActionHandler_MountGETAliasIsOptIn(t *testing.T) {
 	t.Run("the declared method still answers either way", func(t *testing.T) {
 		router := mountStreamAction(t, false)
 
-		request := httptest.NewRequest(http.MethodPost, "/_piko/actions/stream.Events", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_piko/actions/stream.Events", nil)
 		recorder := httptest.NewRecorder()
 		router.ServeHTTP(recorder, request)
 
@@ -703,7 +703,7 @@ func TestIsSSEGetAliasRequest(t *testing.T) {
 
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
-			request := httptest.NewRequest(testCase.method, "/_piko/actions/stream.Events", nil)
+			request := httptest.NewRequestWithContext(t.Context(), testCase.method, "/_piko/actions/stream.Events", nil)
 			if testCase.accept != "" {
 				request.Header.Set("Accept", testCase.accept)
 			}
@@ -745,7 +745,7 @@ func TestSSEGetAliasDoesNotExemptAPlainGetFromCSRF(t *testing.T) {
 	router := chi.NewRouter()
 	handler.Mount(router, "/_piko/actions")
 
-	request := httptest.NewRequest(http.MethodGet, "/_piko/actions/stream.Events", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/_piko/actions/stream.Events", nil)
 	request.Header.Set("Accept", "*/*")
 	request.Header.Set("Sec-Fetch-Site", "cross-site")
 	request.Header.Set("X-CSRF-Action-Token", "forged")
@@ -765,7 +765,7 @@ func TestActionHandler_HandleBatch(t *testing.T) {
 		handler.Mount(r, "/_piko/actions")
 
 		body := `{"actions":[]}`
-		request := httptest.NewRequest(http.MethodPost, "/_piko/actions/_batch", strings.NewReader(body))
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_piko/actions/_batch", strings.NewReader(body))
 		request.Header.Set("Content-Type", "application/json")
 		recorder := httptest.NewRecorder()
 
@@ -791,7 +791,7 @@ func TestActionHandler_HandleBatch(t *testing.T) {
 		handler.Mount(r, "/_piko/actions")
 
 		body := `{"actions":[{"name":"test.add","args":{"a":1,"b":2}}]}`
-		request := httptest.NewRequest(http.MethodPost, "/_piko/actions/_batch", strings.NewReader(body))
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_piko/actions/_batch", strings.NewReader(body))
 		request.Header.Set("Content-Type", "application/json")
 		recorder := httptest.NewRecorder()
 
@@ -807,7 +807,7 @@ func TestActionHandler_HandleBatch(t *testing.T) {
 		handler.Mount(r, "/_piko/actions")
 
 		body := `{"actions":[{"name":"unknown.action"}]}`
-		request := httptest.NewRequest(http.MethodPost, "/_piko/actions/_batch", strings.NewReader(body))
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_piko/actions/_batch", strings.NewReader(body))
 		request.Header.Set("Content-Type", "application/json")
 		recorder := httptest.NewRecorder()
 
@@ -824,7 +824,7 @@ func TestActionHandler_HandleBatch(t *testing.T) {
 		handler.Mount(r, "/_piko/actions")
 
 		body := `{invalid}`
-		request := httptest.NewRequest(http.MethodPost, "/_piko/actions/_batch", strings.NewReader(body))
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_piko/actions/_batch", strings.NewReader(body))
 		request.Header.Set("Content-Type", "application/json")
 		recorder := httptest.NewRecorder()
 
@@ -839,7 +839,7 @@ func TestActionHandler_HandleBatch(t *testing.T) {
 		handler.Mount(r, "/_piko/actions")
 
 		body := `{"actions":[],"unexpected":true}`
-		request := httptest.NewRequest(http.MethodPost, "/_piko/actions/_batch", strings.NewReader(body))
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_piko/actions/_batch", strings.NewReader(body))
 		request.Header.Set("Content-Type", "application/json")
 		recorder := httptest.NewRecorder()
 
@@ -866,7 +866,7 @@ func TestActionHandler_HandleBatch(t *testing.T) {
 		builder.WriteString(`}]}`)
 
 		body := builder.String()
-		request := httptest.NewRequest(http.MethodPost, "/_piko/actions/_batch", strings.NewReader(body))
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_piko/actions/_batch", strings.NewReader(body))
 		request.Header.Set("Content-Type", "application/json")
 		recorder := httptest.NewRecorder()
 
@@ -881,7 +881,7 @@ func TestActionHandler_HandleActionError(t *testing.T) {
 
 	t.Run("writes ValidationError with field errors", func(t *testing.T) {
 		recorder := httptest.NewRecorder()
-		request := httptest.NewRequest(http.MethodPost, "/action", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/action", nil)
 		err := &daemon_dto.ValidationError{
 			Fields: map[string]string{
 				"email": "must be a valid email",
@@ -899,7 +899,7 @@ func TestActionHandler_HandleActionError(t *testing.T) {
 
 	t.Run("writes generic error for non-ActionError", func(t *testing.T) {
 		recorder := httptest.NewRecorder()
-		request := httptest.NewRequest(http.MethodPost, "/action", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/action", nil)
 		err := errors.New("unexpected error")
 
 		handler.handleActionError(recorder, request, &struct{}{}, err)
@@ -912,7 +912,7 @@ func TestActionHandler_HandleActionError(t *testing.T) {
 
 	t.Run("includes helpers in error response when present", func(t *testing.T) {
 		recorder := httptest.NewRecorder()
-		request := httptest.NewRequest(http.MethodPost, "/action", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/action", nil)
 		action := &mockActionWithResponse{
 			response: daemon_dto.NewResponseWriter(),
 		}
@@ -941,7 +941,7 @@ func TestActionHandler_CreateHandler(t *testing.T) {
 
 		httpHandler := handler.createHandler(entry)
 
-		request := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("{}"))
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", strings.NewReader("{}"))
 		request.Header.Set("Content-Type", "application/json")
 		recorder := httptest.NewRecorder()
 
@@ -981,7 +981,7 @@ func TestActionHandler_ValidateCSRF(t *testing.T) {
 			"_csrf_ephemeral_token": "some-token",
 			"name":                  "test",
 		}
-		request := httptest.NewRequest(http.MethodPost, "/", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 		request.Header.Set("X-CSRF-Action-Token", "action-token")
 
 		err := handler.validateCSRF(request, arguments)
@@ -996,7 +996,7 @@ func TestActionHandler_ValidateCSRF(t *testing.T) {
 		csrf := &configurableCSRFService{validateResult: true}
 		handler := NewActionHandler(csrf, 1024, nil, security_dto.RateLimitValues{}, false, nil, nil)
 		arguments := map[string]any{"name": "test"}
-		request := httptest.NewRequest(http.MethodPost, "/", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 
 		err := handler.validateCSRF(request, arguments)
 
@@ -1010,7 +1010,7 @@ func TestActionHandler_ValidateCSRF(t *testing.T) {
 			"_csrf_ephemeral_token": "ephemeral-123",
 			"data":                  "value",
 		}
-		request := httptest.NewRequest(http.MethodPost, "/", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 		request.Header.Set("X-CSRF-Action-Token", "action-token-456")
 
 		err := handler.validateCSRF(request, arguments)
@@ -1026,7 +1026,7 @@ func TestActionHandler_ValidateCSRF(t *testing.T) {
 		}
 		handler := NewActionHandler(csrf, 1024, nil, security_dto.RateLimitValues{}, false, nil, nil)
 		arguments := map[string]any{"_csrf_ephemeral_token": "ephemeral"}
-		request := httptest.NewRequest(http.MethodPost, "/", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 		request.Header.Set("X-CSRF-Action-Token", "action-token")
 
 		err := handler.validateCSRF(request, arguments)
@@ -1044,7 +1044,7 @@ func TestActionHandler_ValidateCSRF(t *testing.T) {
 		}
 		handler := NewActionHandler(csrf, 1024, nil, security_dto.RateLimitValues{}, false, nil, nil)
 		arguments := map[string]any{"_csrf_ephemeral_token": "ephemeral"}
-		request := httptest.NewRequest(http.MethodPost, "/", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 		request.Header.Set("X-CSRF-Action-Token", "action-token")
 
 		err := handler.validateCSRF(request, arguments)
@@ -1059,7 +1059,7 @@ func TestActionHandler_ValidateCSRF(t *testing.T) {
 		csrf := &configurableCSRFService{validateResult: true}
 		handler := NewActionHandler(csrf, 1024, nil, security_dto.RateLimitValues{}, false, nil, nil)
 		arguments := map[string]any{}
-		request := httptest.NewRequest(http.MethodGet, "/?_csrf_ephemeral_token=from-query", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/?_csrf_ephemeral_token=from-query", nil)
 		request.Header.Set("X-CSRF-Action-Token", "action-token")
 
 		err := handler.validateCSRF(request, arguments)
@@ -1077,7 +1077,7 @@ func TestActionHandler_ValidateCSRF(t *testing.T) {
 			"_csrf_ephemeral_token": "ephemeral",
 			"name":                  "test",
 		}
-		request := httptest.NewRequest(http.MethodPost, "/", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 		request.Header.Set("X-CSRF-Action-Token", "action-token")
 
 		_ = handler.validateCSRF(request, arguments)
@@ -1093,7 +1093,7 @@ func TestActionHandler_ValidateCSRF(t *testing.T) {
 		}
 		handler := NewActionHandler(csrf, 1024, nil, security_dto.RateLimitValues{}, false, nil, nil)
 		arguments := map[string]any{}
-		request := httptest.NewRequest(http.MethodPost, "/", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 		request.Header.Set("X-CSRF-Action-Token", "action-token")
 
 		err := handler.validateCSRF(request, arguments)
@@ -1107,7 +1107,7 @@ func TestActionHandler_SecFetchSiteEnforcement(t *testing.T) {
 		csrf := &configurableCSRFService{validateResult: true}
 		handler := NewActionHandler(csrf, 1024, nil, security_dto.RateLimitValues{}, true, nil, nil)
 		arguments := map[string]any{}
-		request := httptest.NewRequest(http.MethodPost, "/", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 		request.Header.Set("Sec-Fetch-Site", "same-origin")
 
 		err := handler.validateCSRF(request, arguments)
@@ -1122,7 +1122,7 @@ func TestActionHandler_SecFetchSiteEnforcement(t *testing.T) {
 		csrf := &configurableCSRFService{validateResult: true}
 		handler := NewActionHandler(csrf, 1024, nil, security_dto.RateLimitValues{}, true, nil, nil)
 		arguments := map[string]any{}
-		request := httptest.NewRequest(http.MethodPost, "/", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 
 		err := handler.validateCSRF(request, arguments)
 
@@ -1133,7 +1133,7 @@ func TestActionHandler_SecFetchSiteEnforcement(t *testing.T) {
 		csrf := &configurableCSRFService{validateResult: true}
 		handler := NewActionHandler(csrf, 1024, nil, security_dto.RateLimitValues{}, true, nil, nil)
 		arguments := map[string]any{"_csrf_ephemeral_token": "ephemeral-123"}
-		request := httptest.NewRequest(http.MethodPost, "/", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 		request.Header.Set("Sec-Fetch-Site", "same-origin")
 		request.Header.Set("X-CSRF-Action-Token", "action-token-456")
 
@@ -1146,7 +1146,7 @@ func TestActionHandler_SecFetchSiteEnforcement(t *testing.T) {
 		csrf := &configurableCSRFService{validateResult: true}
 		handler := NewActionHandler(csrf, 1024, nil, security_dto.RateLimitValues{}, false, nil, nil)
 		arguments := map[string]any{}
-		request := httptest.NewRequest(http.MethodPost, "/", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 		request.Header.Set("Sec-Fetch-Site", "cross-site")
 
 		err := handler.validateCSRF(request, arguments)
@@ -1210,7 +1210,7 @@ func TestActionHandler_HandleHTTP_CSRF(t *testing.T) {
 		handler.Mount(r, "/_piko/actions")
 
 		body := `{"name":"test","_csrf_ephemeral_token":"eph-123"}`
-		request := httptest.NewRequest(http.MethodPost, "/_piko/actions/test.action", strings.NewReader(body))
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_piko/actions/test.action", strings.NewReader(body))
 		request.Header.Set("Content-Type", "application/json")
 		request.Header.Set("X-CSRF-Action-Token", "act-456")
 		recorder := httptest.NewRecorder()
@@ -1241,7 +1241,7 @@ func TestActionHandler_HandleHTTP_CSRF(t *testing.T) {
 		handler.Mount(r, "/_piko/actions")
 
 		body := `{"_csrf_ephemeral_token":"bad-token"}`
-		request := httptest.NewRequest(http.MethodPost, "/_piko/actions/test.action", strings.NewReader(body))
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_piko/actions/test.action", strings.NewReader(body))
 		request.Header.Set("Content-Type", "application/json")
 		request.Header.Set("X-CSRF-Action-Token", "bad-action")
 		recorder := httptest.NewRecorder()
@@ -1271,7 +1271,7 @@ func TestActionHandler_HandleHTTP_CSRF(t *testing.T) {
 		handler.Mount(r, "/_piko/actions")
 
 		body := `{"name":"test","_csrf_ephemeral_token":"eph-token"}`
-		request := httptest.NewRequest(http.MethodPost, "/_piko/actions/test.action", strings.NewReader(body))
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_piko/actions/test.action", strings.NewReader(body))
 		request.Header.Set("Content-Type", "application/json")
 		request.Header.Set("X-CSRF-Action-Token", "act-token")
 		recorder := httptest.NewRecorder()
@@ -1298,7 +1298,7 @@ func TestActionHandler_HandleHTTP_CSRF(t *testing.T) {
 		handler.Mount(r, "/_piko/actions")
 
 		body := `{"data":"value"}`
-		request := httptest.NewRequest(http.MethodPost, "/_piko/actions/test.action", strings.NewReader(body))
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_piko/actions/test.action", strings.NewReader(body))
 		request.Header.Set("Content-Type", "application/json")
 		recorder := httptest.NewRecorder()
 
@@ -1325,7 +1325,7 @@ func TestActionHandler_HandleBatch_CSRF(t *testing.T) {
 		handler.Mount(r, "/_piko/actions")
 
 		body := `{"actions":[{"name":"test.action","args":{"a":1}}],"_csrf_ephemeral_token":"eph-123"}`
-		request := httptest.NewRequest(http.MethodPost, "/_piko/actions/_batch", strings.NewReader(body))
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_piko/actions/_batch", strings.NewReader(body))
 		request.Header.Set("Content-Type", "application/json")
 		request.Header.Set("X-CSRF-Action-Token", "act-456")
 		recorder := httptest.NewRecorder()
@@ -1347,7 +1347,7 @@ func TestActionHandler_HandleBatch_CSRF(t *testing.T) {
 		handler.Mount(r, "/_piko/actions")
 
 		body := `{"actions":[{"name":"test.action"}],"_csrf_ephemeral_token":"bad"}`
-		request := httptest.NewRequest(http.MethodPost, "/_piko/actions/_batch", strings.NewReader(body))
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_piko/actions/_batch", strings.NewReader(body))
 		request.Header.Set("Content-Type", "application/json")
 		request.Header.Set("X-CSRF-Action-Token", "bad-action")
 		recorder := httptest.NewRecorder()
@@ -1363,7 +1363,7 @@ func TestBuildCacheKey_BasicKey(t *testing.T) {
 	t.Parallel()
 
 	handler := NewActionHandler(nil, 1024, nil, security_dto.RateLimitValues{}, false, nil, nil)
-	request := httptest.NewRequest(http.MethodPost, "/action", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/action", nil)
 	arguments := map[string]any{"name": "test"}
 	cc := &daemon_domain.CacheConfig{TTL: time.Minute}
 
@@ -1377,7 +1377,7 @@ func TestBuildCacheKey_EmptyArgs(t *testing.T) {
 	t.Parallel()
 
 	handler := NewActionHandler(nil, 1024, nil, security_dto.RateLimitValues{}, false, nil, nil)
-	request := httptest.NewRequest(http.MethodPost, "/action", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/action", nil)
 	arguments := map[string]any{}
 	cc := &daemon_domain.CacheConfig{TTL: time.Minute}
 
@@ -1390,7 +1390,7 @@ func TestBuildCacheKey_WithVaryHeaders(t *testing.T) {
 	t.Parallel()
 
 	handler := NewActionHandler(nil, 1024, nil, security_dto.RateLimitValues{}, false, nil, nil)
-	request := httptest.NewRequest(http.MethodPost, "/action", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/action", nil)
 	request.Header.Set("Accept-Language", "en-US")
 	request.Header.Set("Accept", "application/json")
 
@@ -1410,7 +1410,7 @@ func TestBuildCacheKey_VaryHeader_EmptyValue(t *testing.T) {
 	t.Parallel()
 
 	handler := NewActionHandler(nil, 1024, nil, security_dto.RateLimitValues{}, false, nil, nil)
-	request := httptest.NewRequest(http.MethodPost, "/action", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/action", nil)
 
 	arguments := map[string]any{}
 	cc := &daemon_domain.CacheConfig{
@@ -1427,7 +1427,7 @@ func TestBuildCacheKey_DifferentActions_DifferentKeys(t *testing.T) {
 	t.Parallel()
 
 	handler := NewActionHandler(nil, 1024, nil, security_dto.RateLimitValues{}, false, nil, nil)
-	request := httptest.NewRequest(http.MethodPost, "/action", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/action", nil)
 	arguments := map[string]any{"id": 1}
 	cc := &daemon_domain.CacheConfig{TTL: time.Minute}
 
@@ -1441,7 +1441,7 @@ func TestBuildCacheKey_DifferentArgs_DifferentKeys(t *testing.T) {
 	t.Parallel()
 
 	handler := NewActionHandler(nil, 1024, nil, security_dto.RateLimitValues{}, false, nil, nil)
-	request := httptest.NewRequest(http.MethodPost, "/action", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/action", nil)
 	cc := &daemon_domain.CacheConfig{TTL: time.Minute}
 
 	key1 := handler.buildCacheKey(request, nil, map[string]any{"id": 1}, ActionHandlerEntry{Name: "user.get"}, cc)
@@ -1487,7 +1487,7 @@ func TestCheckRateLimit_NilMiddleware_ReturnsTrue(t *testing.T) {
 
 	handler := NewActionHandler(nil, 1024, nil, security_dto.RateLimitValues{}, false, nil, nil)
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodPost, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 
 	result := handler.checkRateLimit(context.Background(), recorder, request, struct{}{}, ActionHandlerEntry{Name: "test"})
 
@@ -1503,7 +1503,7 @@ func TestCheckRateLimit_ActionNotRateLimitable_ReturnsTrue(t *testing.T) {
 		},
 	}, security_dto.RateLimitValues{Enabled: true}, false, nil, nil)
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodPost, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 
 	result := handler.checkRateLimit(context.Background(), recorder, request, struct{}{}, ActionHandlerEntry{Name: "test"})
 
@@ -1519,7 +1519,7 @@ func TestCheckRateLimit_NilRateLimit_ReturnsTrue(t *testing.T) {
 		},
 	}, security_dto.RateLimitValues{Enabled: true}, false, nil, nil)
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodPost, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 
 	action := &mockRateLimitableAction{}
 
@@ -1554,7 +1554,7 @@ func TestInjectMetadata_SetsRequestMetadata(t *testing.T) {
 
 	handler := NewActionHandler(nil, 1024, nil, security_dto.RateLimitValues{}, false, nil, nil)
 	action := &mockMetadataInjector{}
-	request := httptest.NewRequest(http.MethodPost, "/test/path?q=1", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/test/path?q=1", nil)
 	request.Header.Set("X-Custom", "value")
 
 	handler.injectMetadata(request, action)
@@ -1571,7 +1571,7 @@ func TestInjectMetadata_SetsResponseWriter(t *testing.T) {
 
 	handler := NewActionHandler(nil, 1024, nil, security_dto.RateLimitValues{}, false, nil, nil)
 	action := &mockMetadataInjector{}
-	request := httptest.NewRequest(http.MethodPost, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 
 	handler.injectMetadata(request, action)
 
@@ -1583,7 +1583,7 @@ func TestInjectMetadata_NonInjectable_NoOp(t *testing.T) {
 
 	handler := NewActionHandler(nil, 1024, nil, security_dto.RateLimitValues{}, false, nil, nil)
 	action := struct{}{}
-	request := httptest.NewRequest(http.MethodPost, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 
 	assert.NotPanics(t, func() {
 		handler.injectMetadata(request, action)
@@ -1668,7 +1668,7 @@ func TestExecuteBatchActions_AllSuccess(t *testing.T) {
 		},
 	})
 
-	request := httptest.NewRequest(http.MethodPost, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 	actions := []daemon_dto.BatchActionItem{
 		{Name: "test.action", Args: map[string]any{}},
 	}
@@ -1685,7 +1685,7 @@ func TestExecuteBatchActions_UnknownAction_NotFound(t *testing.T) {
 	t.Parallel()
 
 	handler := NewActionHandler(nil, 1024, nil, security_dto.RateLimitValues{}, false, nil, nil)
-	request := httptest.NewRequest(http.MethodPost, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 	actions := []daemon_dto.BatchActionItem{
 		{Name: "nonexistent.action"},
 	}
@@ -1717,7 +1717,7 @@ func TestExecuteBatchActions_MixedResults(t *testing.T) {
 		},
 	})
 
-	request := httptest.NewRequest(http.MethodPost, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 	actions := []daemon_dto.BatchActionItem{
 		{Name: "success.action"},
 		{Name: "fail.action"},
@@ -1735,7 +1735,7 @@ func TestExecuteSingleAction_NotFound(t *testing.T) {
 	t.Parallel()
 
 	handler := NewActionHandler(nil, 1024, nil, security_dto.RateLimitValues{}, false, nil, nil)
-	request := httptest.NewRequest(http.MethodPost, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 
 	result, _ := handler.executeSingleAction(context.Background(), request, daemon_dto.BatchActionItem{Name: "missing"})
 
@@ -1755,7 +1755,7 @@ func TestExecuteSingleAction_Success(t *testing.T) {
 		Invoke: func(_ context.Context, _ any, _ map[string]any) (any, error) { return "result", nil },
 	})
 
-	request := httptest.NewRequest(http.MethodPost, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 	result, _ := handler.executeSingleAction(context.Background(), request, daemon_dto.BatchActionItem{
 		Name: "test.action",
 		Args: map[string]any{"key": "value"},
@@ -1781,7 +1781,7 @@ func TestExecuteSingleAction_NilArgs_DefaultsToEmptyMap(t *testing.T) {
 		},
 	})
 
-	request := httptest.NewRequest(http.MethodPost, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 	handler.executeSingleAction(context.Background(), request, daemon_dto.BatchActionItem{
 		Name: "test.action",
 		Args: nil,
@@ -1804,7 +1804,7 @@ func TestExecuteSingleAction_InvokeError_ReturnsErrorResult(t *testing.T) {
 		},
 	})
 
-	request := httptest.NewRequest(http.MethodPost, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 	result, _ := handler.executeSingleAction(context.Background(), request, daemon_dto.BatchActionItem{
 		Name: "test.action",
 	})
@@ -1817,7 +1817,7 @@ func TestTrackBatchMetrics_DoesNotPanic(t *testing.T) {
 	t.Parallel()
 
 	handler := NewActionHandler(nil, 1024, nil, security_dto.RateLimitValues{}, false, nil, nil)
-	request := httptest.NewRequest(http.MethodPost, "/_piko/actions/_batch", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_piko/actions/_batch", nil)
 
 	assert.NotPanics(t, func() {
 		handler.trackBatchMetrics(context.Background(), request)
@@ -1832,7 +1832,7 @@ func TestHandleBatch_EmptyActions_ReturnsSuccess(t *testing.T) {
 	handler.Mount(r, "/_piko/actions")
 
 	body := `{"actions":[]}`
-	request := httptest.NewRequest(http.MethodPost, "/_piko/actions/_batch", strings.NewReader(body))
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_piko/actions/_batch", strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
 	recorder := httptest.NewRecorder()
 
@@ -1850,7 +1850,7 @@ func TestHandleBatch_InvalidJSON_ReturnsBadRequest(t *testing.T) {
 	handler.Mount(r, "/_piko/actions")
 
 	body := `{invalid json`
-	request := httptest.NewRequest(http.MethodPost, "/_piko/actions/_batch", strings.NewReader(body))
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_piko/actions/_batch", strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
 	recorder := httptest.NewRecorder()
 
@@ -1876,7 +1876,7 @@ func TestHandleBatch_WithActions_ReturnsResults(t *testing.T) {
 	handler.Mount(r, "/_piko/actions")
 
 	body := `{"actions":[{"name":"test.action","args":{}}]}`
-	request := httptest.NewRequest(http.MethodPost, "/_piko/actions/_batch", strings.NewReader(body))
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_piko/actions/_batch", strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
 	recorder := httptest.NewRecorder()
 
@@ -1904,7 +1904,7 @@ func TestHandleHTTP_SimpleAction_ReturnsJSON(t *testing.T) {
 	handler.Mount(r, "/_piko/actions")
 
 	body := `{"key":"value"}`
-	request := httptest.NewRequest(http.MethodPost, "/_piko/actions/test.action", strings.NewReader(body))
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_piko/actions/test.action", strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
 	recorder := httptest.NewRecorder()
 
@@ -1930,7 +1930,7 @@ func TestHandleHTTP_InvokeError_ReturnsError(t *testing.T) {
 	r := chi.NewRouter()
 	handler.Mount(r, "/_piko/actions")
 
-	request := httptest.NewRequest(http.MethodPost, "/_piko/actions/failing.action", strings.NewReader("{}"))
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_piko/actions/failing.action", strings.NewReader("{}"))
 	request.Header.Set("Content-Type", "application/json")
 	recorder := httptest.NewRecorder()
 
@@ -2045,13 +2045,13 @@ func TestHandleCachedAction_StoresAndRetrievesFromCache(t *testing.T) {
 	handler.Mount(r, "/_piko/actions")
 
 	w1 := httptest.NewRecorder()
-	r.ServeHTTP(w1, httptest.NewRequest(http.MethodPost, "/_piko/actions/cached.action", nil))
+	r.ServeHTTP(w1, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_piko/actions/cached.action", nil))
 	assert.Equal(t, http.StatusOK, w1.Code)
 	assert.Equal(t, "MISS", w1.Header().Get("X-Action-Cache"))
 	assert.Equal(t, 1, invocations)
 
 	w2 := httptest.NewRecorder()
-	r.ServeHTTP(w2, httptest.NewRequest(http.MethodPost, "/_piko/actions/cached.action", nil))
+	r.ServeHTTP(w2, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_piko/actions/cached.action", nil))
 	assert.Equal(t, http.StatusOK, w2.Code)
 	assert.Equal(t, "HIT", w2.Header().Get("X-Action-Cache"))
 	assert.Equal(t, 1, invocations, "action should not be invoked on cache hit")
@@ -2078,12 +2078,12 @@ func TestHandleCachedAction_NilCache_SkipsCaching(t *testing.T) {
 	handler.Mount(r, "/_piko/actions")
 
 	w1 := httptest.NewRecorder()
-	r.ServeHTTP(w1, httptest.NewRequest(http.MethodPost, "/_piko/actions/cached.action", nil))
+	r.ServeHTTP(w1, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_piko/actions/cached.action", nil))
 	assert.Equal(t, http.StatusOK, w1.Code)
 	assert.Empty(t, w1.Header().Get("X-Action-Cache"))
 
 	w2 := httptest.NewRecorder()
-	r.ServeHTTP(w2, httptest.NewRequest(http.MethodPost, "/_piko/actions/cached.action", nil))
+	r.ServeHTTP(w2, httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_piko/actions/cached.action", nil))
 	assert.Equal(t, http.StatusOK, w2.Code)
 	assert.Equal(t, 2, invocations, "action should be invoked every time without cache")
 }
@@ -2097,6 +2097,7 @@ func (*cacheableAction) CacheConfig() *daemon_domain.CacheConfig {
 type mockCaptchaService struct {
 	verifyErr    error
 	lastRemoteIP string
+	lastToken    string
 	enabled      bool
 }
 
@@ -2104,7 +2105,8 @@ func (m *mockCaptchaService) Verify(_ context.Context, _, _, _ string) error {
 	return m.verifyErr
 }
 
-func (m *mockCaptchaService) VerifyWithScore(_ context.Context, _, remoteIP, _ string, _ float64) (*captcha_dto.VerifyResponse, error) {
+func (m *mockCaptchaService) VerifyWithScore(_ context.Context, token, remoteIP, _ string, _ float64) (*captcha_dto.VerifyResponse, error) {
+	m.lastToken = token
 	m.lastRemoteIP = remoteIP
 	return nil, m.verifyErr
 }
@@ -2171,7 +2173,7 @@ func TestValidateCaptcha_NoInterface(t *testing.T) {
 		"_captcha_token": "some-token",
 		"name":           "test",
 	}
-	request := httptest.NewRequest(http.MethodPost, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 
 	err := handler.validateCaptcha(t.Context(), request, struct{}{}, arguments, "test.action")
 
@@ -2187,7 +2189,7 @@ func TestValidateCaptcha_NilConfig(t *testing.T) {
 	arguments := map[string]any{
 		"_captcha_token": "some-token",
 	}
-	request := httptest.NewRequest(http.MethodPost, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 
 	err := handler.validateCaptcha(t.Context(), request, mockNilCaptchaConfigAction{}, arguments, "test.action")
 
@@ -2202,7 +2204,7 @@ func TestValidateCaptcha_ServiceUnavailable(t *testing.T) {
 	arguments := map[string]any{
 		"_captcha_token": "some-token",
 	}
-	request := httptest.NewRequest(http.MethodPost, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 
 	err := handler.validateCaptcha(t.Context(), request, mockCaptchaAction{}, arguments, "test.action")
 
@@ -2218,7 +2220,7 @@ func TestValidateCaptcha_ServiceDisabled(t *testing.T) {
 	arguments := map[string]any{
 		"_captcha_token": "some-token",
 	}
-	request := httptest.NewRequest(http.MethodPost, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 
 	err := handler.validateCaptcha(t.Context(), request, mockCaptchaAction{}, arguments, "test.action")
 
@@ -2235,7 +2237,7 @@ func TestValidateCaptcha_ValidToken(t *testing.T) {
 		"_captcha_token": "valid-token",
 		"name":           "test",
 	}
-	request := httptest.NewRequest(http.MethodPost, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 
 	err := handler.validateCaptcha(t.Context(), request, mockCaptchaAction{}, arguments, "test.action")
 
@@ -2244,12 +2246,99 @@ func TestValidateCaptcha_ValidToken(t *testing.T) {
 	assert.Contains(t, arguments, "name")
 }
 
+func TestValidateCaptcha_ReadsCustomTokenField(t *testing.T) {
+	t.Parallel()
+
+	captchaSvc := &mockCaptchaService{enabled: true, verifyErr: nil}
+	handler := NewActionHandler(nil, 1024, nil, security_dto.RateLimitValues{}, false, nil, captchaSvc)
+	arguments := map[string]any{
+		"_captcha_field": "botCheck",
+		"botCheck":       "custom-token",
+		"name":           "test",
+	}
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
+
+	err := handler.validateCaptcha(t.Context(), request, mockCaptchaAction{}, arguments, "test.action")
+
+	require.NoError(t, err)
+	assert.Equal(t, "custom-token", captchaSvc.lastToken)
+	assert.NotContains(t, arguments, "_captcha_field")
+	assert.NotContains(t, arguments, "botCheck")
+	assert.Contains(t, arguments, "name")
+}
+
+func TestValidateCaptcha_CustomTokenFieldMissing(t *testing.T) {
+	t.Parallel()
+
+	captchaSvc := &mockCaptchaService{enabled: true, verifyErr: nil}
+	handler := NewActionHandler(nil, 1024, nil, security_dto.RateLimitValues{}, false, nil, captchaSvc)
+	arguments := map[string]any{
+		"_captcha_field": "botCheck",
+		"_captcha_token": "default-token",
+	}
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
+
+	err := handler.validateCaptcha(t.Context(), request, mockCaptchaAction{}, arguments, "test.action")
+
+	assert.ErrorIs(t, err, captcha_dto.ErrTokenMissing)
+	assert.NotContains(t, arguments, "_captcha_token")
+}
+
+func TestValidateCaptcha_NonStringFieldMarkerIsRejected(t *testing.T) {
+	t.Parallel()
+
+	captchaSvc := &mockCaptchaService{enabled: true, verifyErr: nil}
+	handler := NewActionHandler(nil, 1024, nil, security_dto.RateLimitValues{}, false, nil, captchaSvc)
+	arguments := map[string]any{
+		"_captcha_field": []any{"botCheck", "other"},
+		"_captcha_token": "default-token",
+	}
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
+
+	err := handler.validateCaptcha(t.Context(), request, mockCaptchaAction{}, arguments, "test.action")
+
+	require.ErrorIs(t, err, errInvalidCaptchaMarker)
+	assert.Empty(t, captchaSvc.lastToken, "a malformed marker must not reach verification")
+	assert.NotContains(t, arguments, "_captcha_field")
+	assert.NotContains(t, arguments, "_captcha_token")
+}
+
+func TestValidateCaptcha_UnprotectedActionDropsNonStringFieldMarker(t *testing.T) {
+	t.Parallel()
+
+	handler := NewActionHandler(nil, 1024, nil, security_dto.RateLimitValues{}, false, nil, nil)
+	arguments := map[string]any{"_captcha_field": 42, "name": "test"}
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
+
+	err := handler.validateCaptcha(t.Context(), request, struct{}{}, arguments, "test.action")
+
+	require.NoError(t, err)
+	assert.Equal(t, map[string]any{"name": "test"}, arguments)
+}
+
+func TestValidateCaptcha_UnprotectedActionDropsFieldMarker(t *testing.T) {
+	t.Parallel()
+
+	handler := NewActionHandler(nil, 1024, nil, security_dto.RateLimitValues{}, false, nil, nil)
+	arguments := map[string]any{
+		"_captcha_field": "captchaToken",
+		"captchaToken":   "token",
+	}
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
+
+	err := handler.validateCaptcha(t.Context(), request, struct{}{}, arguments, "test.action")
+
+	require.NoError(t, err)
+	assert.NotContains(t, arguments, "_captcha_field")
+	assert.Equal(t, "token", arguments["captchaToken"], "an action that verifies the token itself still receives it")
+}
+
 func TestValidateCaptcha_PassesThePeerWithoutItsPort(t *testing.T) {
 	t.Parallel()
 
 	captchaSvc := &mockCaptchaService{enabled: true, verifyErr: nil}
 	handler := NewActionHandler(nil, 1024, nil, security_dto.RateLimitValues{}, false, nil, captchaSvc)
-	request := httptest.NewRequest(http.MethodPost, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 	request.RemoteAddr = "203.0.113.5:4321"
 
 	err := handler.validateCaptcha(t.Context(), request, mockCaptchaAction{}, map[string]any{"_captcha_token": "token"}, "test.action")
@@ -2267,7 +2356,7 @@ func TestValidateCaptcha_InvalidToken(t *testing.T) {
 	arguments := map[string]any{
 		"_captcha_token": "bad-token",
 	}
-	request := httptest.NewRequest(http.MethodPost, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 
 	err := handler.validateCaptcha(t.Context(), request, mockCaptchaAction{}, arguments, "test.action")
 
@@ -2304,7 +2393,7 @@ func TestExecuteSingleAction_CaptchaRateLimited_Returns429(t *testing.T) {
 		},
 	})
 
-	request := httptest.NewRequest(http.MethodPost, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 	result, _ := handler.executeSingleAction(t.Context(), request, daemon_dto.BatchActionItem{
 		Name: "captcha.action",
 		Args: map[string]any{"_captcha_token": "rate-limited-token"},
@@ -2330,7 +2419,7 @@ func TestExecuteSingleAction_CaptchaFailure_Returns403(t *testing.T) {
 		},
 	})
 
-	request := httptest.NewRequest(http.MethodPost, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/", nil)
 	result, _ := handler.executeSingleAction(t.Context(), request, daemon_dto.BatchActionItem{
 		Name: "captcha.action",
 		Args: map[string]any{"_captcha_token": "bad-token"},
@@ -2360,7 +2449,7 @@ func TestHandleBatch_CaptchaRateLimited_Returns429InResults(t *testing.T) {
 	handler.Mount(r, "/_piko/actions")
 
 	body := `{"actions":[{"name":"captcha.action","args":{"_captcha_token":"rate-limited"}}]}`
-	request := httptest.NewRequest(http.MethodPost, "/_piko/actions/_batch", strings.NewReader(body))
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_piko/actions/_batch", strings.NewReader(body))
 	request.Header.Set("Content-Type", "application/json")
 	recorder := httptest.NewRecorder()
 
@@ -2380,7 +2469,7 @@ func serveProbeAction(t *testing.T, handler *ActionHandler) *httptest.ResponseRe
 	router := chi.NewRouter()
 	handler.Mount(router, "/_piko/actions")
 
-	request := httptest.NewRequest(http.MethodPost, "/_piko/actions/probe.action", strings.NewReader(`{}`))
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_piko/actions/probe.action", strings.NewReader(`{}`))
 	request.Header.Set("Content-Type", "application/json")
 	recorder := httptest.NewRecorder()
 	router.ServeHTTP(recorder, request)
@@ -2427,7 +2516,7 @@ func TestBuildCacheKey_UsesTheActionsKeyFunc(t *testing.T) {
 	t.Parallel()
 
 	handler := NewActionHandler(nil, 1024, nil, security_dto.RateLimitValues{}, false, nil, nil)
-	request := httptest.NewRequest(http.MethodPost, "/action", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/action", nil)
 	request.Header.Set("X-Tenant", "acme")
 
 	cc := &daemon_domain.CacheConfig{
@@ -2455,9 +2544,9 @@ func TestBuildCacheKey_KeyFuncSeparatesTenants(t *testing.T) {
 	entry := ActionHandlerEntry{Name: "user.get"}
 	arguments := map[string]any{"id": 1}
 
-	first := httptest.NewRequest(http.MethodPost, "/action", nil)
+	first := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/action", nil)
 	first.Header.Set("X-Tenant", "acme")
-	second := httptest.NewRequest(http.MethodPost, "/action", nil)
+	second := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/action", nil)
 	second.Header.Set("X-Tenant", "globex")
 
 	keyFirst := handler.buildCacheKey(first, newKeyedAction(t, first), arguments, entry, cc)
@@ -2471,7 +2560,7 @@ func TestBuildCacheKey_FallsBackWhenTheKeyFuncGivesNothing(t *testing.T) {
 	t.Parallel()
 
 	handler := NewActionHandler(nil, 1024, nil, security_dto.RateLimitValues{}, false, nil, nil)
-	request := httptest.NewRequest(http.MethodPost, "/action", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/action", nil)
 	cc := &daemon_domain.CacheConfig{
 		TTL:     time.Minute,
 		KeyFunc: func(_ *daemon_dto.RequestMetadata, _ map[string]any) string { return "  " },
@@ -2486,7 +2575,7 @@ func TestBuildCacheKey_FallsBackWhenTheKeyFuncPanics(t *testing.T) {
 	t.Parallel()
 
 	handler := NewActionHandler(nil, 1024, nil, security_dto.RateLimitValues{}, false, nil, nil)
-	request := httptest.NewRequest(http.MethodPost, "/action", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/action", nil)
 	cc := &daemon_domain.CacheConfig{
 		TTL: time.Minute,
 		KeyFunc: func(_ *daemon_dto.RequestMetadata, _ map[string]any) string {
@@ -2506,7 +2595,7 @@ func TestBuildCacheKey_FallsBackWithoutRequestMetadata(t *testing.T) {
 	t.Parallel()
 
 	handler := NewActionHandler(nil, 1024, nil, security_dto.RateLimitValues{}, false, nil, nil)
-	request := httptest.NewRequest(http.MethodPost, "/action", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/action", nil)
 	cc := &daemon_domain.CacheConfig{
 		TTL:     time.Minute,
 		KeyFunc: func(_ *daemon_dto.RequestMetadata, _ map[string]any) string { return "tenant" },
@@ -2615,7 +2704,7 @@ func TestHandleHTTP_ReportsOnlyServerFaults(t *testing.T) {
 			t.Parallel()
 
 			handler := NewActionHandler(nil, 1024*1024, nil, security_dto.RateLimitValues{}, false, nil, nil)
-			request := httptest.NewRequest(http.MethodPost, "/_piko/actions/order.create", strings.NewReader("{}"))
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_piko/actions/order.create", strings.NewReader("{}"))
 			request.Header.Set("Content-Type", "application/json")
 			recorder := httptest.NewRecorder()
 			span := &statusRecordingSpan{}
@@ -2644,7 +2733,7 @@ func TestHandleCachedAction_ReportsOnlyServerFaults(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			request := httptest.NewRequest(http.MethodPost, "/_piko/actions/order.create", nil)
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_piko/actions/order.create", nil)
 			recorder := httptest.NewRecorder()
 			span := &statusRecordingSpan{}
 
@@ -2673,7 +2762,7 @@ func TestExecuteSSEStream_ReportsOnlyServerFaults(t *testing.T) {
 			t.Parallel()
 
 			handler := NewActionHandler(nil, 1024, nil, security_dto.RateLimitValues{}, false, nil, nil)
-			request := httptest.NewRequest(http.MethodPost, "/_piko/actions/order.create", nil)
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/_piko/actions/order.create", nil)
 			recorder := httptest.NewRecorder()
 			span := &statusRecordingSpan{}
 			action := &failingStreamAction{err: testCase.err}
@@ -2869,7 +2958,7 @@ func TestIsRequestFault(t *testing.T) {
 
 			handler := NewActionHandler(nil, 1024, nil, security_dto.RateLimitValues{}, false, nil, nil)
 			recorder := httptest.NewRecorder()
-			request := httptest.NewRequest(http.MethodPost, "/action", nil)
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/action", nil)
 			handler.handleActionError(recorder, request, &struct{}{}, testCase.err)
 
 			assert.Equal(t, testCase.wantStatus, recorder.Code,

@@ -141,8 +141,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																Column: 47,
 															},
 															DeclarationLocation: ast_domain.Location{
-																Line:   37,
-																Column: 23,
+																Line:   36,
+																Column: 5,
 															},
 														},
 														BaseCodeGenVarName:  new("partials_parent_f5d0595cData_parent_9f11ff87"),
@@ -170,8 +170,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 															Column: 47,
 														},
 														DeclarationLocation: ast_domain.Location{
-															Line:   37,
-															Column: 23,
+															Line:   36,
+															Column: 5,
 														},
 													},
 													BaseCodeGenVarName:  new("partials_parent_f5d0595cData_parent_9f11ff87"),
@@ -412,7 +412,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 												},
 												DeclarationLocation: ast_domain.Location{
 													Line:   35,
-													Column: 2,
+													Column: 5,
 												},
 											},
 											PropDataSource: &ast_domain.PropDataSource{
@@ -460,7 +460,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 											},
 											DeclarationLocation: ast_domain.Location{
 												Line:   35,
-												Column: 2,
+												Column: 5,
 											},
 										},
 										PropDataSource: &ast_domain.PropDataSource{
@@ -510,7 +510,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 										},
 										DeclarationLocation: ast_domain.Location{
 											Line:   35,
-											Column: 2,
+											Column: 5,
 										},
 									},
 									PropDataSource: &ast_domain.PropDataSource{
@@ -591,8 +591,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 														Column: 47,
 													},
 													DeclarationLocation: ast_domain.Location{
-														Line:   37,
-														Column: 23,
+														Line:   36,
+														Column: 5,
 													},
 												},
 												BaseCodeGenVarName:  new("partials_parent_f5d0595cData_parent_9f11ff87"),
@@ -620,8 +620,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 													Column: 47,
 												},
 												DeclarationLocation: ast_domain.Location{
-													Line:   37,
-													Column: 23,
+													Line:   36,
+													Column: 5,
 												},
 											},
 											BaseCodeGenVarName:  new("partials_parent_f5d0595cData_parent_9f11ff87"),
@@ -822,8 +822,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 															Column: 38,
 														},
 														DeclarationLocation: ast_domain.Location{
-															Line:   37,
-															Column: 23,
+															Line:   39,
+															Column: 5,
 														},
 													},
 													BaseCodeGenVarName:  new("partials_child_d247007eData_child_parent_9f11ff87_forwarded_prop_state_data_valueforchild_c8a6ed28"),
@@ -851,8 +851,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 														Column: 38,
 													},
 													DeclarationLocation: ast_domain.Location{
-														Line:   37,
-														Column: 23,
+														Line:   39,
+														Column: 5,
 													},
 												},
 												BaseCodeGenVarName:  new("partials_child_d247007eData_child_parent_9f11ff87_forwarded_prop_state_data_valueforchild_c8a6ed28"),

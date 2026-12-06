@@ -44,7 +44,7 @@ func TestMockRendererPort_ZeroValueIsUsable(t *testing.T) {
 
 	ctx := context.Background()
 
-	links, probeData, err := m.CollectMetadata(ctx, httptest.NewRequest(http.MethodGet, "/", nil), &templater_dto.InternalMetadata{}, &config.WebsiteConfig{})
+	links, probeData, err := m.CollectMetadata(ctx, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil), &templater_dto.InternalMetadata{}, &config.WebsiteConfig{})
 	assert.Nil(t, links)
 	assert.Nil(t, probeData)
 	assert.NoError(t, err)
@@ -55,15 +55,14 @@ func TestMockRendererPort_ZeroValueIsUsable(t *testing.T) {
 	err = m.RenderPartial(ctx, templater_domain.RenderPageParams{})
 	assert.NoError(t, err)
 
-	err = m.RenderEmail(ctx, templater_domain.RenderEmailParams{})
+	requests, err := m.RenderEmail(ctx, templater_domain.RenderEmailParams{})
+	assert.NotNil(t, requests)
+	assert.Empty(t, requests)
 	assert.NoError(t, err)
 
 	text, err := m.RenderASTToPlainText(ctx, nil)
 	assert.Empty(t, text)
 	assert.NoError(t, err)
-
-	requests := m.GetLastEmailAssetRequests()
-	assert.Nil(t, requests)
 }
 
 func TestMockRendererPort_ConcurrentAccess(t *testing.T) {
@@ -79,21 +78,18 @@ func TestMockRendererPort_ConcurrentAccess(t *testing.T) {
 		RenderPartialFunc: func(_ context.Context, _ templater_domain.RenderPageParams) error {
 			return nil
 		},
-		RenderEmailFunc: func(_ context.Context, _ templater_domain.RenderEmailParams) error {
-			return nil
+		RenderEmailFunc: func(_ context.Context, _ templater_domain.RenderEmailParams) ([]*email_dto.EmailAssetRequest, error) {
+			return nil, nil
 		},
 		RenderASTToPlainTextFunc: func(_ context.Context, _ *ast_domain.TemplateAST) (string, error) {
 			return "", nil
-		},
-		GetLastEmailAssetRequestsFunc: func() []*email_dto.EmailAssetRequest {
-			return nil
 		},
 	}
 
 	const goroutines = 50
 
 	ctx := context.Background()
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 
 	var wg sync.WaitGroup
 
@@ -102,9 +98,8 @@ func TestMockRendererPort_ConcurrentAccess(t *testing.T) {
 			_, _, _ = m.CollectMetadata(ctx, request, &templater_dto.InternalMetadata{}, &config.WebsiteConfig{})
 			_ = m.RenderPage(ctx, templater_domain.RenderPageParams{})
 			_ = m.RenderPartial(ctx, templater_domain.RenderPageParams{})
-			_ = m.RenderEmail(ctx, templater_domain.RenderEmailParams{})
+			_, _ = m.RenderEmail(ctx, templater_domain.RenderEmailParams{})
 			_, _ = m.RenderASTToPlainText(ctx, nil)
-			m.GetLastEmailAssetRequests()
 		})
 	}
 
@@ -115,7 +110,6 @@ func TestMockRendererPort_ConcurrentAccess(t *testing.T) {
 	assert.Equal(t, int64(goroutines), m.RenderPartialCallCount.Load())
 	assert.Equal(t, int64(goroutines), m.RenderEmailCallCount.Load())
 	assert.Equal(t, int64(goroutines), m.RenderASTToPlainTextCallCount.Load())
-	assert.Equal(t, int64(goroutines), m.GetLastEmailAssetRequestsCallCount.Load())
 }
 
 func TestMockRendererPort_CollectMetadata(t *testing.T) {
@@ -125,7 +119,7 @@ func TestMockRendererPort_CollectMetadata(t *testing.T) {
 		t.Parallel()
 		m := &templater_domain.MockRendererPort{}
 		ctx := context.Background()
-		links, pd, err := m.CollectMetadata(ctx, httptest.NewRequest(http.MethodGet, "/", nil), &templater_dto.InternalMetadata{}, &config.WebsiteConfig{})
+		links, pd, err := m.CollectMetadata(ctx, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil), &templater_dto.InternalMetadata{}, &config.WebsiteConfig{})
 		assert.Nil(t, links)
 		assert.Nil(t, pd)
 		assert.NoError(t, err)
@@ -143,7 +137,7 @@ func TestMockRendererPort_CollectMetadata(t *testing.T) {
 			},
 		}
 		ctx := context.Background()
-		links, _, err := m.CollectMetadata(ctx, httptest.NewRequest(http.MethodGet, "/", nil), &templater_dto.InternalMetadata{}, &config.WebsiteConfig{})
+		links, _, err := m.CollectMetadata(ctx, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil), &templater_dto.InternalMetadata{}, &config.WebsiteConfig{})
 		assert.Equal(t, expected, links)
 		assert.NoError(t, err)
 		assert.Equal(t, int64(1), m.CollectMetadataCallCount.Load())
@@ -158,7 +152,7 @@ func TestMockRendererPort_CollectMetadata(t *testing.T) {
 			},
 		}
 		ctx := context.Background()
-		links, _, err := m.CollectMetadata(ctx, httptest.NewRequest(http.MethodGet, "/", nil), &templater_dto.InternalMetadata{}, &config.WebsiteConfig{})
+		links, _, err := m.CollectMetadata(ctx, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil), &templater_dto.InternalMetadata{}, &config.WebsiteConfig{})
 		assert.Nil(t, links)
 		assert.ErrorIs(t, err, expectedErr)
 		assert.Equal(t, int64(1), m.CollectMetadataCallCount.Load())
@@ -260,11 +254,13 @@ func TestMockRendererPort_RenderPartial(t *testing.T) {
 func TestMockRendererPort_RenderEmail(t *testing.T) {
 	t.Parallel()
 
-	t.Run("nil RenderEmailFunc returns zero values", func(t *testing.T) {
+	t.Run("nil RenderEmailFunc returns an empty, non-nil request list", func(t *testing.T) {
 		t.Parallel()
 		m := &templater_domain.MockRendererPort{}
 		ctx := context.Background()
-		err := m.RenderEmail(ctx, templater_domain.RenderEmailParams{})
+		requests, err := m.RenderEmail(ctx, templater_domain.RenderEmailParams{})
+		assert.NotNil(t, requests)
+		assert.Empty(t, requests)
 		assert.NoError(t, err)
 		assert.Equal(t, int64(1), m.RenderEmailCallCount.Load())
 	})
@@ -273,16 +269,18 @@ func TestMockRendererPort_RenderEmail(t *testing.T) {
 		t.Parallel()
 		var capturedParams templater_domain.RenderEmailParams
 		m := &templater_domain.MockRendererPort{
-			RenderEmailFunc: func(ctx context.Context, params templater_domain.RenderEmailParams) error {
+			RenderEmailFunc: func(ctx context.Context, params templater_domain.RenderEmailParams) ([]*email_dto.EmailAssetRequest, error) {
 				require.NotNil(t, ctx)
 				capturedParams = params
-				return nil
+				return []*email_dto.EmailAssetRequest{{SourcePath: "assets/images/logo.png"}}, nil
 			},
 		}
 		ctx := context.Background()
 		params := templater_domain.RenderEmailParams{PageID: "welcome-email", Styling: "table{}"}
-		err := m.RenderEmail(ctx, params)
+		requests, err := m.RenderEmail(ctx, params)
 		assert.NoError(t, err)
+		require.Len(t, requests, 1)
+		assert.Equal(t, "assets/images/logo.png", requests[0].SourcePath)
 		assert.Equal(t, "welcome-email", capturedParams.PageID)
 		assert.Equal(t, "table{}", capturedParams.Styling)
 		assert.Equal(t, int64(1), m.RenderEmailCallCount.Load())
@@ -292,12 +290,12 @@ func TestMockRendererPort_RenderEmail(t *testing.T) {
 		t.Parallel()
 		expectedErr := errors.New("render email failed")
 		m := &templater_domain.MockRendererPort{
-			RenderEmailFunc: func(_ context.Context, _ templater_domain.RenderEmailParams) error {
-				return expectedErr
+			RenderEmailFunc: func(_ context.Context, _ templater_domain.RenderEmailParams) ([]*email_dto.EmailAssetRequest, error) {
+				return nil, expectedErr
 			},
 		}
 		ctx := context.Background()
-		err := m.RenderEmail(ctx, templater_domain.RenderEmailParams{})
+		_, err := m.RenderEmail(ctx, templater_domain.RenderEmailParams{})
 		assert.ErrorIs(t, err, expectedErr)
 		assert.Equal(t, int64(1), m.RenderEmailCallCount.Load())
 	})
@@ -346,33 +344,5 @@ func TestMockRendererPort_RenderASTToPlainText(t *testing.T) {
 		assert.Empty(t, text)
 		assert.ErrorIs(t, err, expectedErr)
 		assert.Equal(t, int64(1), m.RenderASTToPlainTextCallCount.Load())
-	})
-}
-
-func TestMockRendererPort_GetLastEmailAssetRequests(t *testing.T) {
-	t.Parallel()
-
-	t.Run("nil GetLastEmailAssetRequestsFunc returns zero value", func(t *testing.T) {
-		t.Parallel()
-		m := &templater_domain.MockRendererPort{}
-		got := m.GetLastEmailAssetRequests()
-		assert.Nil(t, got)
-		assert.Equal(t, int64(1), m.GetLastEmailAssetRequestsCallCount.Load())
-	})
-
-	t.Run("delegates to GetLastEmailAssetRequestsFunc", func(t *testing.T) {
-		t.Parallel()
-		expected := []*email_dto.EmailAssetRequest{
-			{SourcePath: "assets/images/logo.png"},
-		}
-		m := &templater_domain.MockRendererPort{
-			GetLastEmailAssetRequestsFunc: func() []*email_dto.EmailAssetRequest {
-				return expected
-			},
-		}
-		got := m.GetLastEmailAssetRequests()
-		require.Len(t, got, 1)
-		assert.Equal(t, "assets/images/logo.png", got[0].SourcePath)
-		assert.Equal(t, int64(1), m.GetLastEmailAssetRequestsCallCount.Load())
 	})
 }

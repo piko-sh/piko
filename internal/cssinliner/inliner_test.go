@@ -21,6 +21,7 @@ package cssinliner
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"strings"
 	"testing"
 
@@ -55,6 +56,14 @@ func (r *testFSReader) ReadFile(_ context.Context, path string) ([]byte, error) 
 		return nil, fmt.Errorf("file not found: %s", path)
 	}
 	return []byte(content), nil
+}
+
+func (r *testFSReader) StatFile(_ context.Context, filePath string) (fs.FileInfo, error) {
+	content, ok := r.files[filePath]
+	if !ok {
+		return nil, fs.ErrNotExist
+	}
+	return NewMemoryFileInfo(filePath, []byte(content)), nil
 }
 
 func newPassthroughResolver() *resolver_domain.MockResolver {
@@ -92,7 +101,7 @@ func TestCSSInliner_BasicImport(t *testing.T) {
 		css := `@import "/test/base.css";`
 		inliner := newTestInliner(processor, fsReader)
 		defer PutInliner(inliner)
-		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0})
+		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1})
 
 		require.NotNil(t, tree)
 		assert.Empty(t, diagnostics)
@@ -110,7 +119,7 @@ func TestCSSInliner_BasicImport(t *testing.T) {
 		`
 		inliner := newTestInliner(processor, fsReader)
 		defer PutInliner(inliner)
-		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0})
+		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1})
 
 		require.NotNil(t, tree)
 		assert.Empty(t, diagnostics)
@@ -127,7 +136,7 @@ func TestCSSInliner_BasicImport(t *testing.T) {
 		`
 		inliner := newTestInliner(processor, fsReader)
 		defer PutInliner(inliner)
-		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0})
+		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1})
 
 		require.NotNil(t, tree)
 		assert.Empty(t, diagnostics)
@@ -150,7 +159,7 @@ func TestCSSInliner_ImportChain(t *testing.T) {
 		css := `@import "/test/a.css";`
 		inliner := newTestInliner(processor, fsReader)
 		defer PutInliner(inliner)
-		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0})
+		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1})
 
 		require.NotNil(t, tree)
 		assert.Empty(t, diagnostics)
@@ -167,7 +176,7 @@ func TestCSSInliner_ImportChain(t *testing.T) {
 		css := `@import "/test/a.css";`
 		inliner := newTestInliner(processor, fsReader)
 		defer PutInliner(inliner)
-		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0})
+		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1})
 
 		require.NotNil(t, tree)
 		assert.Empty(t, diagnostics)
@@ -189,7 +198,7 @@ func TestCSSInliner_CircularDependencies(t *testing.T) {
 		css := `@import "/test/a.css";`
 		inliner := newTestInliner(processor, fsReader)
 		defer PutInliner(inliner)
-		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0})
+		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1})
 
 		assert.Nil(t, tree)
 		require.NotEmpty(t, diagnostics)
@@ -205,7 +214,7 @@ func TestCSSInliner_CircularDependencies(t *testing.T) {
 		css := `@import "/test/a.css";`
 		inliner := newTestInliner(processor, fsReader)
 		defer PutInliner(inliner)
-		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0})
+		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1})
 
 		assert.Nil(t, tree)
 		require.NotEmpty(t, diagnostics)
@@ -219,7 +228,7 @@ func TestCSSInliner_CircularDependencies(t *testing.T) {
 		css := `@import "/test/a.css";`
 		inliner := newTestInliner(processor, fsReader)
 		defer PutInliner(inliner)
-		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0})
+		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1})
 
 		assert.Nil(t, tree)
 		require.NotEmpty(t, diagnostics)
@@ -242,7 +251,7 @@ func TestCSSInliner_Caching(t *testing.T) {
 		css := `@import "/test/b.css"; @import "/test/c.css";`
 		inliner := newTestInliner(processor, fsReader)
 		defer PutInliner(inliner)
-		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0})
+		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1})
 
 		require.NotNil(t, tree)
 		assert.Empty(t, diagnostics)
@@ -258,10 +267,10 @@ func TestCSSInliner_Caching(t *testing.T) {
 		css1 := `@import "/test/shared.css";`
 		inliner := newTestInliner(processor, fsReader)
 		defer PutInliner(inliner)
-		tree1, _ := inliner.InlineAndParse(ctx, css1, "main1.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0})
+		tree1, _ := inliner.InlineAndParse(ctx, css1, "main1.css", ast_domain.Location{Line: 1, Column: 1})
 
 		css2 := `@import "/test/shared.css";`
-		tree2, _ := inliner.InlineAndParse(ctx, css2, "main2.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0})
+		tree2, _ := inliner.InlineAndParse(ctx, css2, "main2.css", ast_domain.Location{Line: 1, Column: 1})
 
 		require.NotNil(t, tree1)
 		require.NotNil(t, tree2)
@@ -280,7 +289,7 @@ func TestCSSInliner_ErrorHandling(t *testing.T) {
 		css := `@import "/nonexistent.css"; .local { color: red; }`
 		inliner := newTestInliner(processor, fsReader)
 		defer PutInliner(inliner)
-		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0})
+		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1})
 
 		require.NotNil(t, tree)
 		require.NotEmpty(t, diagnostics)
@@ -301,7 +310,7 @@ func TestCSSInliner_ErrorHandling(t *testing.T) {
 		css := `@import "./some.css"; .local { color: red; }`
 		inliner := newTestInliner(failingProcessor, fsReader)
 		defer PutInliner(inliner)
-		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0})
+		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1})
 
 		require.NotNil(t, tree)
 		require.NotEmpty(t, diagnostics)
@@ -320,7 +329,7 @@ func TestCSSInliner_ErrorHandling(t *testing.T) {
 		`
 		inliner := newTestInliner(processor, fsReader)
 		defer PutInliner(inliner)
-		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0})
+		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1})
 
 		require.NotNil(t, tree)
 
@@ -367,7 +376,7 @@ func TestCSSInliner_ExternalImport(t *testing.T) {
 		processor := newTestProcessor(newPassthroughResolver())
 
 		css := fmt.Sprintf("@import url(%q);\nbody { color: red; }", fontURL)
-		out, diagnostics, err := processor.Process(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0}, fsReader)
+		out, diagnostics, err := processor.Process(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1}, fsReader)
 
 		require.NoError(t, err)
 		assert.Empty(t, diagnostics)
@@ -382,8 +391,8 @@ func TestCSSInliner_ExternalImport(t *testing.T) {
 		urlForm := fmt.Sprintf("@import url(%q);", fontURL)
 		strForm := fmt.Sprintf("@import %q;", fontURL)
 
-		outURL, diagURL, errURL := processor.Process(ctx, urlForm, "a.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0}, fsReader)
-		outStr, diagStr, errStr := processor.Process(ctx, strForm, "b.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0}, fsReader)
+		outURL, diagURL, errURL := processor.Process(ctx, urlForm, "a.css", ast_domain.Location{Line: 1, Column: 1}, fsReader)
+		outStr, diagStr, errStr := processor.Process(ctx, strForm, "b.css", ast_domain.Location{Line: 1, Column: 1}, fsReader)
 
 		require.NoError(t, errURL)
 		require.NoError(t, errStr)
@@ -397,7 +406,7 @@ func TestCSSInliner_ExternalImport(t *testing.T) {
 		processor := newTestProcessor(newPassthroughResolver())
 
 		css := "@import \"//cdn.example.com/a.css\";\n@import \"data:text/css,body{color:red}\";\n.x { color: blue; }"
-		out, diagnostics, err := processor.Process(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0}, fsReader)
+		out, diagnostics, err := processor.Process(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1}, fsReader)
 
 		require.NoError(t, err)
 		assert.Empty(t, diagnostics)
@@ -411,7 +420,7 @@ func TestCSSInliner_ExternalImport(t *testing.T) {
 		processor := newTestProcessor(newPassthroughResolver())
 
 		css := fmt.Sprintf("@import \"/test/base.css\";\n@import url(%q);\n.local { color: red; }", fontURL)
-		out, diagnostics, err := processor.Process(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0}, fsReader)
+		out, diagnostics, err := processor.Process(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1}, fsReader)
 
 		require.NoError(t, err)
 		assert.Empty(t, diagnostics)
@@ -429,7 +438,7 @@ func TestCSSInliner_ExternalImport(t *testing.T) {
 		processor := newTestProcessor(newPassthroughResolver())
 
 		css := `@import "/test//base.css";`
-		out, diagnostics, err := processor.Process(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0}, fsReader)
+		out, diagnostics, err := processor.Process(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1}, fsReader)
 
 		require.NoError(t, err)
 		assert.Empty(t, diagnostics)
@@ -443,7 +452,7 @@ func TestCSSInliner_ExternalImport(t *testing.T) {
 		processor := newTestProcessor(newPassthroughResolver())
 
 		css := `@import "/test/local.css";` + "\n" + `.entry { background: url("/img/x.png"); }`
-		out, diagnostics, err := processor.Process(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0}, fsReader)
+		out, diagnostics, err := processor.Process(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1}, fsReader)
 
 		require.NoError(t, err)
 		assert.Empty(t, diagnostics)
@@ -458,7 +467,7 @@ func TestCSSInliner_ExternalImport(t *testing.T) {
 		processor := newTestProcessor(newPassthroughResolver())
 
 		css := `@import "/test/local.css";` + "\n" + `.entry { background: url("/img/x.png"); }`
-		out, diagnostics, err := processor.Process(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0}, fsReader)
+		out, diagnostics, err := processor.Process(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1}, fsReader)
 
 		require.NoError(t, err)
 		assert.Empty(t, diagnostics)
@@ -475,7 +484,7 @@ func TestCSSInliner_ExternalImport(t *testing.T) {
 			`@import "/test/base.css";` + "\n" +
 			fmt.Sprintf("@import url(%q);", fontURL) + "\n" +
 			`.x { color: red; }`
-		out, diagnostics, err := processor.Process(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0}, fsReader)
+		out, diagnostics, err := processor.Process(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1}, fsReader)
 
 		require.NoError(t, err)
 		assert.Empty(t, diagnostics)
@@ -494,7 +503,7 @@ func TestCSSInliner_ExternalImport(t *testing.T) {
 
 		const probeURL = "https://cdn.example.com/probe.png"
 		css := fmt.Sprintf("@import url(%q) supports(background: url(%q));\n.x { color: red; }", fontURL, probeURL)
-		out, diagnostics, err := processor.Process(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0}, fsReader)
+		out, diagnostics, err := processor.Process(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1}, fsReader)
 
 		require.NoError(t, err)
 		assert.Empty(t, diagnostics)
@@ -516,7 +525,7 @@ func TestCSSInliner_SymbolReIndexing(t *testing.T) {
 		css := `@import "/test/a.css"; @import "/test/b.css";`
 		inliner := newTestInliner(processor, fsReader)
 		defer PutInliner(inliner)
-		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0})
+		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1})
 
 		require.NotNil(t, tree)
 		assert.Empty(t, diagnostics)
@@ -532,7 +541,7 @@ func TestCSSInliner_SymbolReIndexing(t *testing.T) {
 		css := `@import "/test/top.css";`
 		inliner := newTestInliner(processor, fsReader)
 		defer PutInliner(inliner)
-		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0})
+		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1})
 
 		require.NotNil(t, tree)
 		assert.Empty(t, diagnostics)
@@ -560,7 +569,7 @@ func TestCSSInliner_ASTMerging(t *testing.T) {
 		`
 		inliner := newTestInliner(processor, fsReader)
 		defer PutInliner(inliner)
-		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0})
+		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1})
 
 		require.NotNil(t, tree)
 		assert.Empty(t, diagnostics)
@@ -574,7 +583,7 @@ func TestCSSInliner_ASTMerging(t *testing.T) {
 		css := `@import "/test/imported.css"; .local { color: orange; }`
 		inliner := newTestInliner(processor, fsReader)
 		defer PutInliner(inliner)
-		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0})
+		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1})
 
 		require.NotNil(t, tree)
 		assert.Empty(t, diagnostics)
@@ -597,7 +606,7 @@ func TestCSSInliner_EdgeCases(t *testing.T) {
 		css := `@import "/test/empty.css"; .local { color: red; }`
 		inliner := newTestInliner(processor, fsReader)
 		defer PutInliner(inliner)
-		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0})
+		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1})
 
 		require.NotNil(t, tree)
 		assert.Empty(t, diagnostics)
@@ -611,7 +620,7 @@ func TestCSSInliner_EdgeCases(t *testing.T) {
 		css := `@import "/test/comments.css"; .local { color: red; }`
 		inliner := newTestInliner(processor, fsReader)
 		defer PutInliner(inliner)
-		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0})
+		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1})
 
 		require.NotNil(t, tree)
 		assert.Empty(t, diagnostics)
@@ -621,7 +630,7 @@ func TestCSSInliner_EdgeCases(t *testing.T) {
 		css := `.local { color: red; }`
 		inliner := newTestInliner(processor, fsReader)
 		defer PutInliner(inliner)
-		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0})
+		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1})
 
 		require.NotNil(t, tree)
 		assert.Empty(t, diagnostics)
@@ -632,7 +641,7 @@ func TestCSSInliner_EdgeCases(t *testing.T) {
 		css := `   \n\t   `
 		inliner := newTestInliner(processor, fsReader)
 		defer PutInliner(inliner)
-		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0})
+		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1})
 
 		require.NotNil(t, tree)
 
@@ -1198,7 +1207,7 @@ func TestCSSInliner_ConditionalImports(t *testing.T) {
 		css := `@import "/test/layered.css" layer(base);`
 		inliner := newTestInliner(processor, fsReader)
 		defer PutInliner(inliner)
-		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0})
+		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1})
 
 		require.NotNil(t, tree)
 		assert.Empty(t, diagnostics)
@@ -1211,7 +1220,7 @@ func TestCSSInliner_ConditionalImports(t *testing.T) {
 		css := `@import "/test/responsive.css" screen and (min-width: 768px);`
 		inliner := newTestInliner(processor, fsReader)
 		defer PutInliner(inliner)
-		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0})
+		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1})
 
 		require.NotNil(t, tree)
 		assert.Empty(t, diagnostics)
@@ -1224,7 +1233,7 @@ func TestCSSInliner_ConditionalImports(t *testing.T) {
 		css := `@import "/test/modern.css" supports(display: grid);`
 		inliner := newTestInliner(processor, fsReader)
 		defer PutInliner(inliner)
-		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0})
+		tree, diagnostics := inliner.InlineAndParse(ctx, css, "main.css", ast_domain.Location{Line: 1, Column: 1})
 
 		require.NotNil(t, tree)
 		assert.Empty(t, diagnostics)

@@ -88,9 +88,9 @@ func TestRenderContextCSPToken(t *testing.T) {
 
 	testCases := []struct {
 		name        string
-		withCarrier bool
 		token       string
 		want        string
+		withCarrier bool
 	}{
 		{name: "reads the token of the request", withCarrier: true, token: "abc", want: "abc"},
 		{name: "is empty when the request carries no request context", withCarrier: false, want: ""},

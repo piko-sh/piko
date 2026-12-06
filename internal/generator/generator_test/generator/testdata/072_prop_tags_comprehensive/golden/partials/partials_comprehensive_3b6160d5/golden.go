@@ -95,11 +95,11 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar1.AttributeWriters = tempVar2Slice
 	_, tempVar3Slice := arena.GetChildSlice(5)
 	tempVar1.Children = tempVar3Slice
-	tempVar4 := pikoruntime.ClassesFromStringBytesArena(arena, "comprehensive-card theme-"+pageData.Theme)
+	tempVar4 := pikoruntime.BuildClassBytes2Arena(arena, "comprehensive-card theme-", pageData.Theme)
 	if tempVar4 != nil {
 		tempVar5 := arena.GetDirectWriter()
 		tempVar5.SetName("class")
-		tempVar5.AppendPooledBytes(tempVar4)
+		tempVar5.AppendEscapePooledBytes(tempVar4)
 		tempVar1.AttributeWriters = append(tempVar1.AttributeWriters, tempVar5)
 	}
 	// line partials/comprehensive.pk:23
@@ -130,7 +130,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar10.TagName = "span"
 	tempVar10.Attributes = staticAttrs_4
 	tempVar11 := arena.GetDirectWriter()
-	tempVar11.AppendString(strconv.FormatInt(int64(pageData.Priority), 10))
+	tempVar11.AppendInt(int64(pageData.Priority))
 	tempVar10.TextContentWriter = tempVar11
 	tempVar1.Children = append(tempVar1.Children, tempVar10)
 	// line partials/comprehensive.pk:27

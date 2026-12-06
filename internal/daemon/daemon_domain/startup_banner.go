@@ -521,14 +521,14 @@ func printFallbackLogs(ctx context.Context, info StartupBannerInfo) {
 		serverURL += " (or next available)"
 	}
 
-	l.Notice("Piko server starting",
+	l.Notice(ctx, "Piko server starting",
 		logger_domain.String("version", info.Version),
 		logger_domain.String("mode", formatMode(info.Mode)),
 		logger_domain.String("url", serverURL),
 	)
 
 	if info.HealthProbeURL != "" {
-		l.Notice("Health probe enabled",
+		l.Notice(ctx, "Health probe enabled",
 			logger_domain.String("url", info.HealthProbeURL),
 			logger_domain.String("live_path", info.LivePath),
 			logger_domain.String("ready_path", info.ReadyPath),
@@ -536,13 +536,13 @@ func printFallbackLogs(ctx context.Context, info StartupBannerInfo) {
 	}
 
 	if info.MonitoringURL != "" {
-		l.Notice("Monitoring gRPC service enabled",
+		l.Notice(ctx, "Monitoring gRPC service enabled",
 			logger_domain.String("address", "grpc://"+info.MonitoringURL),
 		)
 	}
 
 	if info.ProfilingURL != "" {
-		l.Notice("Profiling pprof server enabled",
+		l.Notice(ctx, "Profiling pprof server enabled",
 			logger_domain.String("url", info.ProfilingURL),
 		)
 	}

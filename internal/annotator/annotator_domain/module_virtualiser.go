@@ -18,10 +18,6 @@
 
 package annotator_domain
 
-// Creates virtual Go modules from component templates by generating synthetic Go source
-// files for type inspection. Transforms template scripts into valid Go code with proper
-// package structures, enabling the Go type checker to analyse component types.
-
 import (
 	"context"
 	"fmt"
@@ -32,6 +28,7 @@ import (
 	"path"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
@@ -91,11 +88,29 @@ var (
 
 // ModuleVirtualiser converts a Piko project structure into a virtual Go module.
 type ModuleVirtualiser struct {
+	// memo remembers component rewrites across builds, or nil to disable memoisation.
+	memo *virtualisationMemo
+
 	// resolver finds and loads Go modules from import paths.
 	resolver resolver_domain.ResolverPort
 
 	// pathsConfig holds the path settings for the module virtualiser.
 	pathsConfig AnnotatorPathsConfig
+}
+
+// moduleVirtualiserOption configures a ModuleVirtualiser.
+type moduleVirtualiserOption func(*ModuleVirtualiser)
+
+// withVirtualisationMemo shares a rewrite memo with the virtualiser, so components whose
+// inputs are unchanged since an earlier build are not rewritten again.
+//
+// Takes memo (*virtualisationMemo) which outlives the virtualiser.
+//
+// Returns moduleVirtualiserOption which sets the memo.
+func withVirtualisationMemo(memo *virtualisationMemo) moduleVirtualiserOption {
+	return func(mv *ModuleVirtualiser) {
+		mv.memo = memo
+	}
 }
 
 // virtualisationContext holds the state for a single Virtualise operation.
@@ -115,21 +130,34 @@ type virtualisationContext struct {
 	// pathsConfig holds path settings used to find file paths.
 	pathsConfig AnnotatorPathsConfig
 
+	// memo holds rewrites from earlier builds, or nil to disable memoisation.
+	memo *virtualisationMemo
+
+	// printed holds each component's virtual file source by hashed name, filled while
+	// rewriting so the overlay reuses it.
+	printed map[string][]byte
+
 	// entryPoints holds the entry points to check for virtualisation.
 	entryPoints []annotator_dto.EntryPoint
 }
 
 // NewModuleVirtualiser creates a new ModuleVirtualiser with the given settings.
 //
-// Takes resolver (ResolverPort) which provides module resolution.
+// Takes resolver (resolver_domain.ResolverPort) which provides module resolution.
 // Takes pathsConfig (AnnotatorPathsConfig) which specifies the path settings.
+// Takes opts (...moduleVirtualiserOption) which configure optional behaviour.
 //
 // Returns *ModuleVirtualiser which is ready for use.
-func NewModuleVirtualiser(resolver resolver_domain.ResolverPort, pathsConfig AnnotatorPathsConfig) *ModuleVirtualiser {
-	return &ModuleVirtualiser{
+func NewModuleVirtualiser(resolver resolver_domain.ResolverPort, pathsConfig AnnotatorPathsConfig, opts ...moduleVirtualiserOption) *ModuleVirtualiser {
+	mv := &ModuleVirtualiser{
 		resolver:    resolver,
 		pathsConfig: pathsConfig,
+		memo:        nil,
 	}
+	for _, opt := range opts {
+		opt(mv)
+	}
+	return mv
 }
 
 // Virtualise is the main entry point for this stage. It transforms a ComponentGraph into
@@ -155,8 +183,8 @@ func (mv *ModuleVirtualiser) Virtualise(
 	ctx, span, l := l.Span(ctx, "ModuleVirtualiser.Virtualise")
 	defer span.End()
 
-	l.Internal("--- [VIRTUALISER START] ---")
-	l.Internal("Received component graph.", logger_domain.Int("components", len(graph.Components)), logger_domain.Int("go_files", len(originalGoFiles)))
+	l.Internal(ctx, "--- [VIRTUALISER START] ---")
+	l.Internal(ctx, "Received component graph.", logger_domain.Int("components", len(graph.Components)), logger_domain.Int("go_files", len(originalGoFiles)))
 
 	vCtx := &virtualisationContext{
 		graph:           graph,
@@ -164,6 +192,8 @@ func (mv *ModuleVirtualiser) Virtualise(
 		resolver:        mv.resolver,
 		pathsConfig:     mv.pathsConfig,
 		entryPoints:     entryPoints,
+		memo:            mv.memo,
+		printed:         make(map[string][]byte, len(graph.Components)),
 		virtualModule: &annotator_dto.VirtualModule{
 			SourceOverlay:      make(map[string][]byte, len(originalGoFiles)+len(graph.Components)),
 			ComponentsByGoPath: make(map[string]*annotator_dto.VirtualComponent, len(graph.Components)),
@@ -171,6 +201,9 @@ func (mv *ModuleVirtualiser) Virtualise(
 			Graph:              graph,
 			ActionManifest:     nil,
 			Diagnostics:        nil,
+			GoSourceDigest:     "",
+			GoSourceHashes:     nil,
+			DeclarationMoves:   nil,
 		},
 	}
 
@@ -185,7 +218,7 @@ func (mv *ModuleVirtualiser) Virtualise(
 		return nil, fmt.Errorf("assembling source overlay: %w", err)
 	}
 
-	l.Internal("--- [VIRTUALISER END] ---", logger_domain.Int("overlay_files", len(vCtx.virtualModule.SourceOverlay)))
+	l.Internal(ctx, "--- [VIRTUALISER END] ---", logger_domain.Int("overlay_files", len(vCtx.virtualModule.SourceOverlay)))
 	return vCtx.virtualModule, nil
 }
 
@@ -196,56 +229,58 @@ func (mv *ModuleVirtualiser) Virtualise(
 // Returns error when injection fails.
 func (vc *virtualisationContext) injectDefaultBoilerplateFuncs(ctx context.Context) error {
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("[VIRTUALISER-STEP 1/4] Injecting default boilerplate functions...")
+	l.Internal(ctx, "[VIRTUALISER-STEP 1/4] Injecting default boilerplate functions...")
 
-	for _, parsedComp := range vc.graph.Components {
-		if parsedComp.Script == nil {
-			const defaultPackageName = "piko_default"
-			parsedComp.Script = &annotator_dto.ParsedScript{
-				PropsTypeExpression:        nil,
-				RenderReturnTypeExpression: nil,
-				AST:                        &goast.File{Name: goast.NewIdent(defaultPackageName)},
-				Fset:                       token.NewFileSet(),
-				ProvisionalGoPackagePath:   "",
-				GoPackageName:              defaultPackageName,
-				MiddlewaresFuncName:        "",
-				CachePolicyFuncName:        "",
-				SupportedLocalesFuncName:   "",
-				ScriptStartLocation:        ast_domain.Location{},
-				HasMiddleware:              false,
-				HasCachePolicy:             false,
-				HasSupportedLocales:        false,
-				AuthPolicyFuncName:         "",
-				PreviewFuncName:            "",
-				HasAuthPolicy:              false,
-				HasPreview:                 false,
-			}
-		}
-
-		scriptAST := parsedComp.Script.AST
-
-		dtoAlias := ensureImportAndGetAlias(scriptAST, pikoFacadePath, pikoFacadeAlias)
-
-		if !hasFuncDecl(scriptAST, renderFuncName) {
-			defaultRender := buildDefaultRenderDecl(dtoAlias, parsedComp.Script.PropsTypeExpression)
-			scriptAST.Decls = append(scriptAST.Decls, defaultRender)
-			l.Trace("Injected default Render function.", logger_domain.String("component", parsedComp.SourcePath))
-		}
-
-		if !hasFuncDecl(scriptAST, cachePolicyFuncName) {
-			defaultCachePolicy := buildDefaultCachePolicyDecl(dtoAlias)
-			scriptAST.Decls = append(scriptAST.Decls, defaultCachePolicy)
-			l.Trace("Injected default CachePolicy function.", logger_domain.String("component", parsedComp.SourcePath))
-		}
+	for hashedName, parsedComp := range vc.graph.Components {
+		vc.graph.Components[hashedName] = withDefaultBoilerplate(parsedComp)
 	}
 	return nil
+}
+
+// injectDefaultsInto gives a component a script when it has none and adds the default
+// Render and CachePolicy functions its script lacks.
+//
+// Takes parsedComp (*annotator_dto.ParsedComponent) which is updated in place, so it must
+// be a per-build copy (see withDefaultBoilerplate), never a cached component.
+func injectDefaultsInto(parsedComp *annotator_dto.ParsedComponent) {
+	if parsedComp.Script == nil {
+		const defaultPackageName = "piko_default"
+		parsedComp.Script = &annotator_dto.ParsedScript{
+			PropsTypeExpression:        nil,
+			RenderReturnTypeExpression: nil,
+			AST:                        &goast.File{Name: goast.NewIdent(defaultPackageName)},
+			Fset:                       token.NewFileSet(),
+			ProvisionalGoPackagePath:   "",
+			GoPackageName:              defaultPackageName,
+			MiddlewaresFuncName:        "",
+			CachePolicyFuncName:        "",
+			SupportedLocalesFuncName:   "",
+			ScriptStartLocation:        ast_domain.Location{},
+			HasMiddleware:              false,
+			HasCachePolicy:             false,
+			HasSupportedLocales:        false,
+			AuthPolicyFuncName:         "",
+			PreviewFuncName:            "",
+			HasAuthPolicy:              false,
+			HasPreview:                 false,
+		}
+	}
+
+	scriptAST := parsedComp.Script.AST
+	dtoAlias := ensureImportAndGetAlias(scriptAST, pikoFacadePath, pikoFacadeAlias)
+	if !hasFuncDecl(scriptAST, renderFuncName) {
+		scriptAST.Decls = append(scriptAST.Decls, buildDefaultRenderDecl(dtoAlias, parsedComp.Script.PropsTypeExpression))
+	}
+	if !hasFuncDecl(scriptAST, cachePolicyFuncName) {
+		scriptAST.Decls = append(scriptAST.Decls, buildDefaultCachePolicyDecl(dtoAlias))
+	}
 }
 
 // createVirtualComponents builds virtual components from the parsed graph and converts
 // their paths to a standard format.
 func (vc *virtualisationContext) createVirtualComponents(ctx context.Context) {
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("[VIRTUALISER-STEP 2/4] Creating virtual components and canonicalising paths...")
+	l.Internal(ctx, "[VIRTUALISER-STEP 2/4] Creating virtual components and canonicalising paths...")
 	metadata := vc.collectEntryPointMetadata(ctx)
 
 	moduleName := vc.resolver.GetModuleName()
@@ -419,6 +454,7 @@ func (vc *virtualisationContext) buildVirtualComponent(
 		IsCatchAllError:        meta.isCatchAllError[parsedComp.SourcePath],
 		VirtualInstances:       meta.virtualInstances[parsedComp.SourcePath],
 		PikoAliasToHash:        nil,
+		DeclarationSourceMap:   nil,
 	}
 }
 
@@ -500,7 +536,7 @@ func (vc *virtualisationContext) calculateRelativePartialPath(ctx context.Contex
 	}
 
 	_, warnL := logger_domain.From(ctx, log)
-	warnL.Warn("Partial component is outside of the configured PartialsSourceDir. Its URL path may be unexpected.",
+	warnL.Warn(ctx, "Partial component is outside of the configured PartialsSourceDir. Its URL path may be unexpected.",
 		logger_domain.String("partial_path", sourcePath),
 		logger_domain.String("partials_dir", partialsSourceBase),
 	)
@@ -546,7 +582,7 @@ func (vc *virtualisationContext) createVirtualInstance(ctx context.Context, ep a
 	slug := extractItemSlug(vps)
 	if slug == "" {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Virtual page source has no slug; downstream encode will reject as ErrEmptySlug",
+		l.Warn(ctx, "Virtual page source has no slug; downstream encode will reject as ErrEmptySlug",
 			logger_domain.String("template_path", vps.TemplatePath))
 	}
 	manifestKey := vc.calculateVirtualManifestKey(vps, baseDir, slug)
@@ -611,26 +647,32 @@ func (*virtualisationContext) calculateVirtualManifestKey(vps *annotator_dto.Vir
 // rewriteAllScriptASTs processes all component script ASTs and rewrites them for
 // virtualisation.
 //
+// Components are visited in hashed-name order, so diagnostics come out in a stable order.
+// A component whose rewrite inputs are unchanged since an earlier build reuses that
+// build's rewrite and printed source from the memo.
+//
 // Returns error when AST rewriting fails or a duplicate package path is found.
 func (vc *virtualisationContext) rewriteAllScriptASTs(ctx context.Context) error {
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("[VIRTUALISER-STEP 3/4] Rewriting component Go ASTs...")
-	for hashedName, virtualComp := range vc.virtualModule.ComponentsByHash {
+	l.Internal(ctx, "[VIRTUALISER-STEP 3/4] Rewriting component Go ASTs...")
+	for _, hashedName := range slices.Sorted(maps.Keys(vc.virtualModule.ComponentsByHash)) {
+		virtualComp := vc.virtualModule.ComponentsByHash[hashedName]
 		if virtualComp.Source.Script == nil || virtualComp.Source.Script.AST == nil {
 			continue
 		}
-		rewriter := newASTRewriter(vc, virtualComp)
-		rewrittenAST, shadowedAliases, err := rewriter.rewrite(ctx)
+		rewrite, err := vc.rewriteComponent(ctx, virtualComp)
 		if err != nil {
 			return fmt.Errorf("failed to rewrite AST for '%s': %w", virtualComp.Source.SourcePath, err)
 		}
-		for _, alias := range shadowedAliases {
+		for _, alias := range rewrite.shadowedAliases {
 			message := fmt.Sprintf("Local variable '%s' shadows Piko import alias; avoid shadowing import aliases to prevent unexpected behaviour", alias)
 			diagnostic := ast_domain.NewDiagnosticWithCode(ast_domain.Warning, message, "", annotator_dto.CodeVariableShadowing, ast_domain.Location{}, virtualComp.Source.SourcePath)
 			vc.virtualModule.Diagnostics = append(vc.virtualModule.Diagnostics, diagnostic)
 		}
-		virtualComp.RewrittenScriptAST = rewrittenAST
-		virtualComp.PikoAliasToHash = rewriter.pikoAliasToHash
+		virtualComp.RewrittenScriptAST = rewrite.rewritten
+		virtualComp.PikoAliasToHash = rewrite.aliasMap()
+		virtualComp.DeclarationSourceMap = rewrite.sourceMap
+		vc.printed[hashedName] = rewrite.printed
 		if _, exists := vc.virtualModule.ComponentsByGoPath[virtualComp.CanonicalGoPackagePath]; exists {
 			return fmt.Errorf("internal error: duplicate canonical Go package path detected (%s): %s", hashedName, virtualComp.CanonicalGoPackagePath)
 		}
@@ -639,23 +681,60 @@ func (vc *virtualisationContext) rewriteAllScriptASTs(ctx context.Context) error
 	return nil
 }
 
-// assembleSourceOverlay copies original Go files and rewritten virtual component ASTs
-// into the source overlay.
+// rewriteComponent returns a component's rewrite, from the memo when its inputs are
+// unchanged.
+//
+// Takes virtualComp (*annotator_dto.VirtualComponent) which is the component.
+//
+// Returns *virtualisedComponent which is the read-only rewrite.
+// Returns error when rewriting or printing fails.
+func (vc *virtualisationContext) rewriteComponent(ctx context.Context, virtualComp *annotator_dto.VirtualComponent) (*virtualisedComponent, error) {
+	key := vc.virtualisationKey(ctx, virtualComp)
+	if cached, ok := vc.memo.lookup(key); ok {
+		return cached, nil
+	}
+	rewriter := newASTRewriter(vc, virtualComp)
+	rewrittenAST, shadowedAliases, err := rewriter.rewrite(ctx)
+	if err != nil {
+		return nil, err
+	}
+	var buffer strings.Builder
+	if err := printer.Fprint(&buffer, token.NewFileSet(), rewrittenAST); err != nil {
+		return nil, fmt.Errorf("failed to print virtual Go file for '%s': %w", virtualComp.Source.SourcePath, err)
+	}
+	printed := []byte(buffer.String())
+	rewrite := &virtualisedComponent{
+		rewritten:       rewrittenAST,
+		pikoAliasToHash: rewriter.pikoAliasToHash,
+		printed:         printed,
+		sourceMap:       declarationSourceMap(virtualComp.Source.Script, printed),
+		shadowedAliases: shadowedAliases,
+	}
+	vc.memo.store(ctx, key, rewrite)
+	return rewrite, nil
+}
+
+// assembleSourceOverlay copies original Go files and the virtual components' printed
+// sources into the source overlay.
 //
 // Returns error when printing a virtual Go file fails.
 func (vc *virtualisationContext) assembleSourceOverlay(ctx context.Context) error {
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("[VIRTUALISER-STEP 4/4] Assembling source overlay...")
+	l.Internal(ctx, "[VIRTUALISER-STEP 4/4] Assembling source overlay...")
 	maps.Copy(vc.virtualModule.SourceOverlay, vc.originalGoFiles)
-	for _, virtualComp := range vc.virtualModule.ComponentsByHash {
+	for hashedName, virtualComp := range vc.virtualModule.ComponentsByHash {
 		if virtualComp.RewrittenScriptAST == nil {
 			continue
 		}
-		var buffer strings.Builder
-		if err := printer.Fprint(&buffer, token.NewFileSet(), virtualComp.RewrittenScriptAST); err != nil {
-			return fmt.Errorf("failed to print virtual Go file for '%s': %w", virtualComp.Source.SourcePath, err)
+		printed, ok := vc.printed[hashedName]
+		if !ok {
+			var buffer strings.Builder
+			if err := printer.Fprint(&buffer, token.NewFileSet(), virtualComp.RewrittenScriptAST); err != nil {
+				return fmt.Errorf("failed to print virtual Go file for '%s': %w", virtualComp.Source.SourcePath, err)
+			}
+			printed = []byte(buffer.String())
 		}
-		vc.virtualModule.SourceOverlay[virtualComp.VirtualGoFilePath] = []byte(buffer.String())
+		vc.virtualModule.SourceOverlay[virtualComp.VirtualGoFilePath] = printed
 	}
 	return nil
 }
@@ -805,7 +884,7 @@ func hasFuncDecl(scriptAST *goast.File, name string) bool {
 // Returns string which is the alias to use for the import.
 func ensureImportAndGetAlias(scriptAST *goast.File, importPath, defaultAlias string) string {
 	for _, imp := range scriptAST.Imports {
-		if strings.Trim(imp.Path.Value, `"`) == importPath {
+		if importSpecPath(imp) == importPath {
 			if imp.Name != nil {
 				return imp.Name.Name
 			}

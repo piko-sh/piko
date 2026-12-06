@@ -203,7 +203,7 @@ func (*templaterService) renderGeneric(
 	cookieAccumulator := templater_dto.NewCookieAccumulator()
 	runRequest := req.Request.WithContext(templater_dto.WithCookieAccumulator(req.Request.Context(), cookieAccumulator))
 
-	l.Trace("Running manifest runner",
+	l.Trace(ctx, "Running manifest runner",
 		logger_domain.String("phase", label),
 		logger_domain.String(logFieldOriginalPath, req.Page.OriginalPath))
 	ast, internalMeta, styling, err := run(ctx, req.Page, runRequest)
@@ -213,7 +213,7 @@ func (*templaterService) renderGeneric(
 	}
 
 	if err != nil {
-		l.Error("Manifest runner failed",
+		l.Error(ctx, "Manifest runner failed",
 			logger_domain.String("phase", label),
 			logger_domain.Error(err),
 			logger_domain.String(logFieldOriginalPath, req.Page.OriginalPath))
@@ -221,7 +221,7 @@ func (*templaterService) renderGeneric(
 	}
 
 	if hasRedirect(&internalMeta) {
-		l.Trace("Redirect detected in metadata, returning RedirectRequired",
+		l.Trace(ctx, "Redirect detected in metadata, returning RedirectRequired",
 			logger_domain.String("serverRedirect", internalMeta.ServerRedirect),
 			logger_domain.String("clientRedirect", internalMeta.ClientRedirect))
 		return &templater_dto.RedirectRequired{Metadata: internalMeta}
@@ -230,7 +230,7 @@ func (*templaterService) renderGeneric(
 	applyAutoLocaleHead(&internalMeta, req.AutoLocaleHead)
 	applyRobotsHeader(req.Response, &internalMeta)
 
-	l.Trace("Rendering through renderer",
+	l.Trace(ctx, "Rendering through renderer",
 		logger_domain.String("phase", label),
 		logger_domain.String(logFieldOriginalPath, req.Page.OriginalPath))
 	return render(ctx, RenderPageParams{
@@ -271,7 +271,7 @@ func (t *templaterService) probeGeneric(
 	}
 	entry, err := runner.GetPageEntry(ctx, page.OriginalPath)
 	if err != nil {
-		l.Error(label+" not found in manifest",
+		l.Error(ctx, label+" not found in manifest",
 			logger_domain.Error(err),
 			logger_domain.String(logFieldOriginalPath, page.OriginalPath))
 		if errors.Is(err, os.ErrNotExist) {
@@ -284,7 +284,7 @@ func (t *templaterService) probeGeneric(
 
 	linkHeaders, probeData, err := t.renderer.CollectMetadata(ctx, request, staticMeta, websiteConfig)
 	if err != nil {
-		l.Warn("Failed to collect static link headers for "+label,
+		l.Warn(ctx, "Failed to collect static link headers for "+label,
 			logger_domain.Error(err))
 	}
 

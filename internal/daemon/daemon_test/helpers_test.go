@@ -20,6 +20,7 @@ package daemon_test
 
 import (
 	"bytes"
+	"context"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -113,7 +114,7 @@ func (h *TestHarness) DoRequest(request *http.Request) *httptest.ResponseRecorde
 
 func (h *TestHarness) DoGet(path string) *httptest.ResponseRecorder {
 	h.T.Helper()
-	request := httptest.NewRequest(http.MethodGet, path, nil)
+	request := httptest.NewRequestWithContext(h.T.Context(), http.MethodGet, path, nil)
 	return h.DoRequest(request)
 }
 
@@ -121,7 +122,7 @@ func (h *TestHarness) DoPost(path string, body any) *httptest.ResponseRecorder {
 	h.T.Helper()
 	jsonBody, err := json.Marshal(body)
 	require.NoError(h.T, err)
-	request := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(jsonBody))
+	request := httptest.NewRequestWithContext(h.T.Context(), http.MethodPost, path, bytes.NewReader(jsonBody))
 	request.Header.Set("Content-Type", "application/json")
 	return h.DoRequest(request)
 }
@@ -232,7 +233,7 @@ func (rb *RequestBuilder) Build() *http.Request {
 		targetURL = rb.path + "?" + params.Encode()
 	}
 
-	request := httptest.NewRequest(rb.method, targetURL, rb.body)
+	request := httptest.NewRequestWithContext(context.Background(), rb.method, targetURL, rb.body)
 
 	for k, v := range rb.headers {
 		request.Header.Set(k, v)

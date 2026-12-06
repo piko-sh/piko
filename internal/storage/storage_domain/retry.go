@@ -414,7 +414,7 @@ func (r *retryableOperation) executeWithRetry(
 		result, err := operation()
 		if err == nil {
 			if attempt > 1 {
-				l.Trace("Storage operation succeeded after retry",
+				l.Trace(ctx, "Storage operation succeeded after retry",
 					logger_domain.String(logFieldOperation, opName),
 					logger_domain.String(logFieldKey, key),
 					logger_domain.Int(logFieldAttempt, attempt))
@@ -425,13 +425,13 @@ func (r *retryableOperation) executeWithRetry(
 		lastErr = err
 
 		if !IsRetryableError(err) {
-			l.Trace("Storage operation failed with non-retryable error",
+			l.Trace(ctx, "Storage operation failed with non-retryable error",
 				logger_domain.String(logFieldOperation, opName), logger_domain.String(logFieldKey, key), logger_domain.Error(err))
 			return nil, fmt.Errorf("non-retryable storage error during %s on key %q: %w", opName, key, err)
 		}
 
 		if !r.config.ShouldRetry(attempt) {
-			l.Warn("Storage operation failed after max retries",
+			l.Warn(ctx, "Storage operation failed after max retries",
 				logger_domain.String(logFieldOperation, opName), logger_domain.String(logFieldKey, key),
 				logger_domain.Int(logFieldAttempts, attempt), logger_domain.Error(lastErr))
 			return nil, fmt.Errorf("operation %s on key %s failed after %d attempts: %w", opName, key, attempt, lastErr)
@@ -440,7 +440,7 @@ func (r *retryableOperation) executeWithRetry(
 		now := r.clock.Now()
 		nextRetryTime := r.config.CalculateNextRetry(attempt, now)
 		waitDuration := nextRetryTime.Sub(now)
-		l.Trace("Storage operation failed, scheduling retry",
+		l.Trace(ctx, "Storage operation failed, scheduling retry",
 			logger_domain.String(logFieldOperation, opName), logger_domain.String(logFieldKey, key),
 			logger_domain.Int(logFieldAttempt, attempt), logger_domain.Duration(logFieldWait, waitDuration), logger_domain.Error(err))
 

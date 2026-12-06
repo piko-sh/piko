@@ -117,7 +117,7 @@ func (b *CompletionBuilder) resolveRAGContext(ctx context.Context) {
 		query = b.lastUserMessageContent()
 	}
 	if query == "" {
-		l.Debug("RAG skipped: no query text available")
+		l.Debug(ctx, "RAG skipped: no query text available")
 		return
 	}
 	b.originalQuery = query
@@ -152,7 +152,7 @@ func (b *CompletionBuilder) resolveRAGQueries(ctx context.Context, query string)
 	_, l := logger_domain.From(ctx, log)
 	rewritten, err := b.ragConfig.rewriter(ctx, query)
 	if err != nil {
-		l.Debug("RAG query rewriter failed, using original query",
+		l.Debug(ctx, "RAG query rewriter failed, using original query",
 			logger_domain.Error(err),
 		)
 		return queries
@@ -175,11 +175,11 @@ func (b *CompletionBuilder) embedRAGQueries(ctx context.Context, queries []strin
 	_, l := logger_domain.From(ctx, log)
 
 	if b.service.embeddingService == nil {
-		l.Debug("RAG skipped: no embedding service configured")
+		l.Debug(ctx, "RAG skipped: no embedding service configured")
 		return nil, false
 	}
 	if b.service.vectorStore == nil {
-		l.Debug("RAG skipped: no vector store configured")
+		l.Debug(ctx, "RAG skipped: no vector store configured")
 		return nil, false
 	}
 
@@ -194,11 +194,11 @@ func (b *CompletionBuilder) embedRAGQueries(ctx context.Context, queries []strin
 	}
 	embResp, err := b.service.embeddingService.Embed(ctx, b.ragConfig.embeddingProvider, embReq)
 	if err != nil {
-		l.Debug("RAG skipped: embedding failed", logger_domain.Error(err))
+		l.Debug(ctx, "RAG skipped: embedding failed", logger_domain.Error(err))
 		return nil, false
 	}
 	if len(embResp.Embeddings) == 0 {
-		l.Debug("RAG skipped: empty embedding returned")
+		l.Debug(ctx, "RAG skipped: empty embedding returned")
 		return nil, false
 	}
 	return embResp, true
@@ -213,7 +213,7 @@ func (b *CompletionBuilder) resolveSingleQueryRAG(ctx context.Context, query str
 	_, l := logger_domain.From(ctx, log)
 
 	if len(embResp.Embeddings[0].Vector) == 0 {
-		l.Debug("RAG skipped: empty embedding vector")
+		l.Debug(ctx, "RAG skipped: empty embedding vector")
 		return
 	}
 
@@ -233,11 +233,11 @@ func (b *CompletionBuilder) resolveSingleQueryRAG(ctx context.Context, query str
 
 	searchResp, err := b.service.vectorStore.Search(ctx, searchReq)
 	if err != nil {
-		l.Debug("RAG skipped: vector search failed", logger_domain.Error(err))
+		l.Debug(ctx, "RAG skipped: vector search failed", logger_domain.Error(err))
 		return
 	}
 	if !searchResp.HasResults() {
-		l.Debug("RAG skipped: no results found")
+		l.Debug(ctx, "RAG skipped: no results found")
 		return
 	}
 	b.vectorContext = searchResp.Results
@@ -254,7 +254,7 @@ func (b *CompletionBuilder) resolveMultiQueryRAG(ctx context.Context, queries []
 	resultSets := make([][]llm_dto.VectorSearchResult, 0, len(embResp.Embeddings))
 	for i, emb := range embResp.Embeddings {
 		if len(emb.Vector) == 0 {
-			l.Debug("RAG: empty embedding for expanded query, skipping",
+			l.Debug(ctx, "RAG: empty embedding for expanded query, skipping",
 				logger_domain.Int("query_index", i),
 			)
 			continue
@@ -274,7 +274,7 @@ func (b *CompletionBuilder) resolveMultiQueryRAG(ctx context.Context, queries []
 		}
 		searchResp, err := b.service.vectorStore.Search(ctx, searchReq)
 		if err != nil {
-			l.Debug("RAG: vector search failed for expanded query",
+			l.Debug(ctx, "RAG: vector search failed for expanded query",
 				logger_domain.Int("query_index", i),
 				logger_domain.Error(err),
 			)
@@ -286,7 +286,7 @@ func (b *CompletionBuilder) resolveMultiQueryRAG(ctx context.Context, queries []
 	}
 
 	if len(resultSets) == 0 {
-		l.Debug("RAG skipped: no results from any expanded query")
+		l.Debug(ctx, "RAG skipped: no results from any expanded query")
 		return
 	}
 

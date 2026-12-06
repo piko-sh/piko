@@ -69,10 +69,10 @@ func (o *compilerOrchestrator) CompileSingle(ctx context.Context, sourceID strin
 
 	OrchestratorCompilationCount.Add(ctx, 1)
 
-	l.Trace("Reading SFC from input reader")
+	l.Trace(ctx, "Reading SFC from input reader")
 
 	var rawData []byte
-	err := l.RunInSpan(ctx, "ReadSFC", func(ctx context.Context, _ logger_domain.Logger) error {
+	err := l.RunInSpan(ctx, "ReadSFC", func(ctx context.Context) error {
 		var err error
 		rawData, err = o.inputReader.ReadSFC(ctx, sourceID)
 		if err != nil {
@@ -85,7 +85,7 @@ func (o *compilerOrchestrator) CompileSingle(ctx context.Context, sourceID strin
 		return nil, fmt.Errorf("failed to read SFC: %w", err)
 	}
 
-	l.Trace("Successfully read SFC, proceeding to compile",
+	l.Trace(ctx, "Successfully read SFC, proceeding to compile",
 		logger_domain.Int("dataSize", len(rawData)))
 
 	return o.CompileSFCBytes(ctx, sourceID, rawData)
@@ -113,16 +113,16 @@ func (o *compilerOrchestrator) CompileSFCBytes(ctx context.Context, sourceID str
 		OrchestratorCompilationDuration.Record(ctx, float64(duration.Milliseconds()))
 	}()
 
-	l.Trace("Compiling SFC bytes")
+	l.Trace(ctx, "Compiling SFC bytes")
 
 	artefact, err := o.sfcCompiler.CompileSFC(ctx, sourceID, rawSFC)
 	if err != nil {
-		l.Trace("Failed to compile SFC", logger_domain.Error(err))
+		l.Trace(ctx, "Failed to compile SFC", logger_domain.Error(err))
 		OrchestratorCompilationErrorCount.Add(ctx, 1)
 		return nil, fmt.Errorf("compile error: %w", err)
 	}
 
-	l.Trace("Setting source identifier", logger_domain.String("sourceID", sourceID))
+	l.Trace(ctx, "Setting source identifier", logger_domain.String("sourceID", sourceID))
 	artefact.SourceIdentifier = sourceID
 
 	artefact, err = o.applyTransformationSteps(ctx, span, artefact)
@@ -130,7 +130,7 @@ func (o *compilerOrchestrator) CompileSFCBytes(ctx context.Context, sourceID str
 		return nil, fmt.Errorf("applying transformation steps: %w", err)
 	}
 
-	l.Trace("Successfully compiled and transformed SFC")
+	l.Trace(ctx, "Successfully compiled and transformed SFC")
 	return artefact, nil
 }
 
@@ -143,14 +143,14 @@ func (o *compilerOrchestrator) CompileSFCBytes(ctx context.Context, sourceID str
 // Returns error when any transformation step fails.
 func (o *compilerOrchestrator) applyTransformationSteps(ctx context.Context, span trace.Span, artefact *compiler_dto.CompiledArtefact) (*compiler_dto.CompiledArtefact, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Trace("Applying transformation steps", logger_domain.Int("stepCount", len(o.transformSteps)))
+	l.Trace(ctx, "Applying transformation steps", logger_domain.Int("stepCount", len(o.transformSteps)))
 
 	for i, step := range o.transformSteps {
 		stepIndex := i
 		OrchestratorTransformationCount.Add(ctx, 1)
 
 		transformStartTime := time.Now()
-		err := l.RunInSpan(ctx, fmt.Sprintf("TransformStep%d", stepIndex), func(ctx context.Context, _ logger_domain.Logger) error {
+		err := l.RunInSpan(ctx, fmt.Sprintf("TransformStep%d", stepIndex), func(ctx context.Context) error {
 			var err error
 			artefact, err = step.Transform(ctx, artefact)
 			if err != nil {
@@ -162,7 +162,7 @@ func (o *compilerOrchestrator) applyTransformationSteps(ctx context.Context, spa
 		OrchestratorTransformationDuration.Record(ctx, float64(transformDuration.Milliseconds()))
 
 		if err != nil {
-			l.ReportError(span, err, "Transformation step failed",
+			l.ReportError(ctx, span, err, "Transformation step failed",
 				logger_domain.Int("stepIndex", stepIndex))
 			OrchestratorTransformationErrorCount.Add(ctx, 1)
 			return nil, fmt.Errorf("transformation error: %w", err)

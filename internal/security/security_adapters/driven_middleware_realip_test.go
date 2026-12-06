@@ -19,6 +19,7 @@
 package security_adapters
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -33,9 +34,7 @@ import (
 )
 
 func testRequestWithPikoCtx() *http.Request {
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
-	ctx := daemon_dto.WithPikoRequestCtx(r.Context(), &daemon_dto.PikoRequestCtx{})
-	return r.WithContext(ctx)
+	return httptest.NewRequestWithContext(daemon_dto.WithPikoRequestCtx(context.Background(), &daemon_dto.PikoRequestCtx{}), http.MethodGet, "/", nil)
 }
 
 func TestRealIPMiddleware_Handler_SetsClientIPInContext(t *testing.T) {

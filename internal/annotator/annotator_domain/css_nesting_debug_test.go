@@ -16,7 +16,6 @@
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
 
-// Test to verify the exact CSS from nd-estates-website
 package annotator_domain
 
 import (
@@ -78,7 +77,7 @@ func TestCSSProcessor_NDEstatesFormElements(t *testing.T) {
     }
 }`
 
-	output, diagnostics, err := processor.Process(ctx, inputCSS, "test.css", ast_domain.Location{Line: 1, Column: 1, Offset: 0}, fsReader)
+	output, diagnostics, err := processor.Process(ctx, inputCSS, "test.css", ast_domain.Location{Line: 1, Column: 1}, fsReader)
 	require.NoError(t, err)
 	assert.Empty(t, diagnostics)
 

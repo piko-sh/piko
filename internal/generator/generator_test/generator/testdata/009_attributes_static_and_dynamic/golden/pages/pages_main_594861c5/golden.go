@@ -74,13 +74,14 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar1 := arena.GetNode()
 	tempVar1.NodeType = pikoruntime.NodeElement
 	tempVar1.TagName = "div"
-	_, tempVar2Slice := arena.GetAttrSlice(4)
+	_, tempVar2Slice := arena.GetAttrSlice(3)
 	tempVar1.Attributes = tempVar2Slice
 	_, tempVar3Slice := arena.GetAttrWriterSlice(4)
 	tempVar1.AttributeWriters = tempVar3Slice
 	_, tempVar4Slice := arena.GetChildSlice(1)
 	tempVar1.Children = tempVar4Slice
 	tempVar1.Attributes = append(tempVar1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
+	tempVar1.Attributes = append(tempVar1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"})
 	tempVar5 := arena.GetDirectWriter()
 	tempVar5.SetName("id")
 	tempVar5.AppendString("item-")
@@ -93,21 +94,20 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	if pageData.IsDisabled {
 		tempVar1.Attributes = append(tempVar1.Attributes, pikoruntime.HTMLAttribute{Name: "disabled", Value: ""})
 	}
-	tempVar7 := pikoruntime.MergeClassesBytesArena(arena, "card", map[string]bool{"card--active": pageData.IsActive, "card--error": pageData.Status == "error"})
+	tempVar7 := pikoruntime.BuildClassBytes4Arena(arena, "card", pikoruntime.ClassIf(pageData.IsActive, " card--active"), pikoruntime.ClassIf(pageData.Status == "error", " card--error"), "")
 	if tempVar7 != nil {
 		tempVar8 := arena.GetDirectWriter()
 		tempVar8.SetName("class")
-		tempVar8.AppendPooledBytes(tempVar7)
+		tempVar8.AppendEscapePooledBytes(tempVar7)
 		tempVar1.AttributeWriters = append(tempVar1.AttributeWriters, tempVar8)
 	}
-	tempVar9 := pikoruntime.StylesFromStringMapBytesArena(arena, map[string]string{"background-color": pageData.BgColor, "font-size": "16px"})
+	tempVar9 := pikoruntime.StyleDeclarations2Arena(arena, "background-color", pageData.BgColor, "font-size", "16px")
 	if tempVar9 != nil {
 		tempVar10 := arena.GetDirectWriter()
 		tempVar10.SetName("style")
 		tempVar10.AppendEscapePooledBytes(tempVar9)
 		tempVar1.AttributeWriters = append(tempVar1.AttributeWriters, tempVar10)
 	}
-	tempVar1.Attributes = append(tempVar1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"})
 	// line pages/main.pk:23
 	tempVar11 := arena.GetNode()
 	tempVar11.NodeType = pikoruntime.NodeElement
@@ -122,13 +122,14 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar13 := arena.GetNode()
 	tempVar13.NodeType = pikoruntime.NodeElement
 	tempVar13.TagName = "div"
-	_, tempVar14Slice := arena.GetAttrSlice(4)
+	_, tempVar14Slice := arena.GetAttrSlice(3)
 	tempVar13.Attributes = tempVar14Slice
 	_, tempVar15Slice := arena.GetAttrWriterSlice(4)
 	tempVar13.AttributeWriters = tempVar15Slice
 	_, tempVar16Slice := arena.GetChildSlice(1)
 	tempVar13.Children = tempVar16Slice
 	tempVar13.Attributes = append(tempVar13.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
+	tempVar13.Attributes = append(tempVar13.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.1"})
 	tempVar17 := arena.GetDirectWriter()
 	tempVar17.SetName("id")
 	tempVar17.AppendString("item-")
@@ -141,21 +142,20 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	if pageData.IsDisabled {
 		tempVar13.Attributes = append(tempVar13.Attributes, pikoruntime.HTMLAttribute{Name: "disabled", Value: ""})
 	}
-	tempVar19 := pikoruntime.MergeClassesBytesArena(arena, "card", map[string]bool{"card--active": pageData.IsActive, "card--error": pageData.Status == "error"})
+	tempVar19 := pikoruntime.BuildClassBytes4Arena(arena, "card", pikoruntime.ClassIf(pageData.IsActive, " card--active"), pikoruntime.ClassIf(pageData.Status == "error", " card--error"), "")
 	if tempVar19 != nil {
 		tempVar20 := arena.GetDirectWriter()
 		tempVar20.SetName("class")
-		tempVar20.AppendPooledBytes(tempVar19)
+		tempVar20.AppendEscapePooledBytes(tempVar19)
 		tempVar13.AttributeWriters = append(tempVar13.AttributeWriters, tempVar20)
 	}
-	tempVar21 := pikoruntime.StylesFromStringMapBytesArena(arena, map[string]string{"background-color": pageData.BgColor, "font-size": "16px"})
+	tempVar21 := pikoruntime.StyleDeclarations2Arena(arena, "background-color", pageData.BgColor, "font-size", "16px")
 	if tempVar21 != nil {
 		tempVar22 := arena.GetDirectWriter()
 		tempVar22.SetName("style")
 		tempVar22.AppendEscapePooledBytes(tempVar21)
 		tempVar13.AttributeWriters = append(tempVar13.AttributeWriters, tempVar22)
 	}
-	tempVar13.Attributes = append(tempVar13.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.1"})
 	// line pages/main.pk:39
 	tempVar23 := arena.GetNode()
 	tempVar23.NodeType = pikoruntime.NodeElement

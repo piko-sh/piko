@@ -54,7 +54,7 @@ func (em *emitter) computeRelativePath(absPath string) string {
 //
 // Returns string which is the path to write into the directive.
 func (em *emitter) lineDirectivePath(absPath string) string {
-	if em.config.EnableDwarfLineDirectives {
+	if em.config.Policy.DwarfLineDirectives {
 		return filepath.ToSlash(absPath)
 	}
 
@@ -63,7 +63,7 @@ func (em *emitter) lineDirectivePath(absPath string) string {
 
 // sourceMappingStmt creates a line directive statement for the given template node.
 //
-// When EnableDwarfLineDirectives is true, it emits "//line file:line" which the Go
+// When the policy sets DwarfLineDirectives, it emits "//line file:line" which the Go
 // compiler embeds into DWARF debug info, enabling debuggers like Delve to map breakpoints
 // and stack traces back to .pk files. When false (default), it emits "// line file:line"
 // (with a space) which is a plain comment visible to humans but ignored by the compiler.
@@ -77,15 +77,10 @@ func (em *emitter) sourceMappingStmt(node *ast_domain.TemplateNode) goast.Stmt {
 		return &goast.EmptyStmt{Implicit: true}
 	}
 
-	absPath := *node.GoAnnotations.OriginalSourcePath
-	directivePath := em.lineDirectivePath(absPath)
-
-	lineDirective := em.formatLineDirective(directivePath, node.Location.Line, 0)
-
 	return &goast.ExprStmt{
 		X: &goast.BasicLit{
 			Kind:  token.COMMENT,
-			Value: lineDirective,
+			Value: em.formatLineDirective(em.lineDirectivePath(*node.GoAnnotations.OriginalSourcePath), int(node.Location.Line), 0),
 		},
 	}
 }
@@ -94,7 +89,7 @@ func (em *emitter) sourceMappingStmt(node *ast_domain.TemplateNode) goast.Stmt {
 // directive (p-for, p-if, p-else-if).
 //
 // The column allows debuggers to distinguish between multiple directives on the same
-// element line. Respects the EnableDwarfLineDirectives config; see formatLineDirective.
+// element line. Respects the policy's DwarfLineDirectives. See formatLineDirective.
 //
 // Takes node (*ast_domain.TemplateNode) which provides the source file path.
 // Takes dir (*ast_domain.Directive) which provides the directive's name location with
@@ -112,22 +107,17 @@ func (em *emitter) directiveMappingStmt(node *ast_domain.TemplateNode, dir *ast_
 		return &goast.EmptyStmt{Implicit: true}
 	}
 
-	absPath := *node.GoAnnotations.OriginalSourcePath
-	directivePath := em.lineDirectivePath(absPath)
-
-	lineDirective := em.formatLineDirective(directivePath, loc.Line, loc.Column)
-
 	return &goast.ExprStmt{
 		X: &goast.BasicLit{
 			Kind:  token.COMMENT,
-			Value: lineDirective,
+			Value: em.formatLineDirective(em.lineDirectivePath(*node.GoAnnotations.OriginalSourcePath), int(loc.Line), int(loc.Column)),
 		},
 	}
 }
 
 // formatLineDirective builds the line directive string.
 //
-// When EnableDwarfLineDirectives is true, it emits "//line file:line[:col]" (valid
+// When the policy sets DwarfLineDirectives, it emits "//line file:line[:col]" (valid
 // DWARF). When false, it emits "// line file:line[:col]" (plain comment). Column is
 // included only when col > 0.
 //
@@ -138,7 +128,7 @@ func (em *emitter) directiveMappingStmt(node *ast_domain.TemplateNode, dir *ast_
 // Returns string which is the formatted line directive.
 func (em *emitter) formatLineDirective(relPath string, line int, col int) string {
 	prefix := "// line"
-	if em.config.EnableDwarfLineDirectives {
+	if em.config.Policy.DwarfLineDirectives {
 		prefix = "//line"
 	}
 

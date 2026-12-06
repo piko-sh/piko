@@ -28,6 +28,7 @@ import (
 	"piko.sh/piko/internal/coordinator/coordinator_dto"
 	"piko.sh/piko/internal/inspector/inspector_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
+	"piko.sh/piko/internal/resolver/resolver_domain"
 )
 
 // LSPServerPort defines how the language server runs. It implements
@@ -56,10 +57,11 @@ type WorkspacePort interface {
 	// UpdateDocument updates the content of a document and marks it as dirty.
 	//
 	// Takes uri (protocol.DocumentURI) which identifies the document to update.
-	// Takes content ([]byte) which provides the new document content.
+	// Takes content ([]byte) which the workspace retains without copying.
 	// Takes version (int32) which is the editor's document version, or 0 if unknown.
 	//
-	// Returns the new monotonic content generation for this URI.
+	// Returns uint64 which is the new generation, greater than every generation previously
+	// issued in this workspace.
 	UpdateDocument(uri protocol.DocumentURI, content []byte, version int32) uint64
 
 	// RemoveDocument removes a document from the workspace and clears its diagnostics.
@@ -75,14 +77,14 @@ type WorkspacePort interface {
 	// Returns error when analysis fails or is cancelled.
 	RunAnalysisForURI(ctx context.Context, uri protocol.DocumentURI) (*document, error)
 
-	// GetDocumentForCompletion returns a document suitable for completion requests. Unlike
-	// RunAnalysisForURI, waits for any in-flight analysis to complete instead of cancelling
-	// it.
+	// GetDocumentForCompletion waits for the requested document generation, joining any
+	// analysis already running.
 	//
 	// Takes uri (protocol.DocumentURI) which identifies the document.
 	//
 	// Returns *document which contains the document ready for completion.
-	// Returns error when analysis fails or is cancelled.
+	// Returns error when a newer edit superseded the generation, or analysis fails or is
+	// cancelled.
 	GetDocumentForCompletion(ctx context.Context, uri protocol.DocumentURI) (*document, error)
 
 	// FindAllReferences searches for all references to a symbol across all open documents in
@@ -110,6 +112,25 @@ type TypeInspectorPort interface {
 	// Returns string which is the package path of the resolved type.
 	ResolveExprToNamedType(expression goast.Expr, importerPackagePath, importerFilePath string) (*inspector_dto.Type, string)
 
+	// LookupNamed returns the named type declared in a package, by canonical identity.
+	//
+	// Takes packagePath (string) which is the declaring package's full import path.
+	// Takes typeName (string) which is the type's name within that package.
+	//
+	// Returns *inspector_dto.Type which is the declared type, or nil when unknown.
+	LookupNamed(packagePath, typeName string) *inspector_dto.Type
+
+	// ResolveCanonicalNamedType resolves a type expression to its named type from the
+	// canonical type string recorded with it, without consulting any import alias.
+	//
+	// Takes expression (goast.Expr) which is the alias-qualified type expression.
+	// Takes canonical (string) which is the canonical type string recorded with it.
+	//
+	// Returns *inspector_dto.Type which is the named type, or nil for a predeclared type.
+	// Returns string which is the package qualifier written in the expression.
+	// Returns bool which is false when the canonical string cannot vouch for the expression.
+	ResolveCanonicalNamedType(expression goast.Expr, canonical string) (*inspector_dto.Type, string, bool)
+
 	// ResolveToUnderlyingAST resolves a type expression to its underlying AST node.
 	//
 	// Takes typeExpr (goast.Expr) which is the type expression to resolve.
@@ -117,7 +138,7 @@ type TypeInspectorPort interface {
 	// expression.
 	//
 	// Returns goast.Expr which is the resolved underlying type expression.
-	ResolveToUnderlyingAST(typeExpr goast.Expr, currentFilePath string) goast.Expr
+	ResolveToUnderlyingAST(ctx context.Context, typeExpr goast.Expr, currentFilePath string) goast.Expr
 
 	// FindFieldInfo retrieves field metadata for a named field on a type.
 	//
@@ -130,6 +151,18 @@ type TypeInspectorPort interface {
 	// found.
 	FindFieldInfo(ctx context.Context, baseType goast.Expr, fieldName, importerPackagePath, importerFilePath string) *inspector_dto.FieldInfo
 
+	// FindFieldInfoCanonical finds a field using the base type's canonical package when
+	// available.
+	//
+	// Takes baseType (goast.Expr) which is the type to search within.
+	// Takes canonical (string) which is the canonical type string of baseType, or empty.
+	// Takes fieldName (string) which is the field name.
+	// Takes importerPackagePath (string) which is the importer's package path.
+	// Takes importerFilePath (string) which is the importer's file path.
+	//
+	// Returns *inspector_dto.FieldInfo which is the field, or nil when not found.
+	FindFieldInfoCanonical(ctx context.Context, baseType goast.Expr, canonical, fieldName, importerPackagePath, importerFilePath string) *inspector_dto.FieldInfo
+
 	// FindMethodInfo retrieves method information for a given type and method name.
 	//
 	// Takes baseType (goast.Expr) which is the type expression to search.
@@ -138,7 +171,19 @@ type TypeInspectorPort interface {
 	// Takes importerFilePath (string) which is the file path of the caller.
 	//
 	// Returns *inspector_dto.Method which contains the method details, or nil if not found.
-	FindMethodInfo(baseType goast.Expr, methodName, importerPackagePath, importerFilePath string) *inspector_dto.Method
+	FindMethodInfo(ctx context.Context, baseType goast.Expr, methodName, importerPackagePath, importerFilePath string) *inspector_dto.Method
+
+	// FindMethodInfoCanonical finds a method's definition on a type, reading the type's
+	// declaring package from the canonical string recorded with it.
+	//
+	// Takes typeExpr (goast.Expr) which is the receiver type expression.
+	// Takes canonical (string) which is the canonical type string of typeExpr, or empty.
+	// Takes methodName (string) which is the method name.
+	// Takes packagePath (string) which is the importer's package path.
+	// Takes filePath (string) which is the importer's file path.
+	//
+	// Returns *inspector_dto.Method which is the method, or nil if not found.
+	FindMethodInfoCanonical(ctx context.Context, typeExpr goast.Expr, canonical, methodName, packagePath, filePath string) *inspector_dto.Method
 
 	// FindFuncInfo retrieves function information for a given function name.
 	//
@@ -171,7 +216,7 @@ type TypeInspectorPort interface {
 	//
 	// Returns *inspector_dto.FunctionSignature which contains the method details, or nil if
 	// the method is not found.
-	FindMethodSignature(baseType goast.Expr, methodName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature
+	FindMethodSignature(ctx context.Context, baseType goast.Expr, methodName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature
 
 	// GetImplementationIndex returns the implementation index.
 	//
@@ -192,14 +237,49 @@ type TypeInspectorPort interface {
 	GetAllPackages() map[string]*inspector_dto.Package
 }
 
-// ProjectBuilder retrieves or builds a module's analysis.
+// ProjectBuilder retrieves or builds a module's editor analysis.
 type ProjectBuilder interface {
-	// GetOrBuildProject returns the analysis for the request's current sources.
+	// BuildEditorAnalysis builds all components for a full request or returns a delta for a
+	// targeted request.
 	//
-	// Takes request (coordinator_dto.PreparedRequest) which describes the analysis.
+	// Takes request (coordinator_dto.PreparedRequest) which is an editor request.
 	//
-	// Returns *annotator_dto.ProjectAnnotationResult which contains the module's annotation
-	// output.
-	// Returns error when analysis fails or is cancelled.
-	GetOrBuildProject(ctx context.Context, request coordinator_dto.PreparedRequest) (*annotator_dto.ProjectAnnotationResult, error)
+	// Returns *annotator_dto.EditorAnalysis which is the module's analysis, or nil when none
+	// was produced.
+	// Returns error when analysis fails or is cancelled. A partial analysis may accompany
+	// the error.
+	BuildEditorAnalysis(ctx context.Context, request coordinator_dto.PreparedRequest) (*annotator_dto.EditorAnalysis, error)
+}
+
+// ComponentFactsPort provides the parsed component facts used to recognise edits confined
+// to Go function bodies.
+type ComponentFactsPort interface {
+	// ComponentFacts returns the facts of one .pk content.
+	//
+	// Takes resolver (resolver_domain.ResolverPort) which identifies the module the content
+	// is built in, or nil when unknown.
+	// Takes path (string) which is the .pk file path.
+	// Takes content ([]byte) which is the file content.
+	//
+	// Returns annotator_dto.ComponentFacts which are the content's facts.
+	// Returns error when the content's blocks or imports cannot be parsed.
+	ComponentFacts(ctx context.Context, resolver resolver_domain.ResolverPort, path string, content []byte) (annotator_dto.ComponentFacts, error)
+}
+
+// TypeFactsInspectorPort answers type queries against the facts from a specific analysis.
+type TypeFactsInspectorPort interface {
+	// InspectorFor returns the type inspector over a result's type facts.
+	//
+	// Takes facts (annotator_dto.TypeFacts) which is the result's handle, or nil.
+	//
+	// Returns TypeInspectorPort which queries those facts.
+	// Returns bool which is false when the handle is nil or of an unknown kind.
+	InspectorFor(facts annotator_dto.TypeFacts) (TypeInspectorPort, bool)
+
+	// WorkspaceSymbols returns the Go symbols declared in a result's type facts.
+	//
+	// Takes facts (annotator_dto.TypeFacts) which is the result's handle, or nil.
+	//
+	// Returns []inspector_dto.WorkspaceSymbol which is empty for a nil or unknown handle.
+	WorkspaceSymbols(facts annotator_dto.TypeFacts) []inspector_dto.WorkspaceSymbol
 }

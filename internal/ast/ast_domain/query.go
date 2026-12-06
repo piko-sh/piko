@@ -18,11 +18,6 @@
 
 package ast_domain
 
-// Implements CSS selector querying for AST nodes with support for combinators,
-// pseudo-classes, and attribute matching. Provides QueryAll and related functions with
-// cached selector parsing and precomputed tree relationships for efficient repeated
-// queries.
-
 import (
 	"slices"
 	"strconv"
@@ -561,11 +556,11 @@ func matches(node *TemplateNode, simple *SimpleSelector, qc *QueryContext) bool 
 // recognised alias.
 func effectiveTagName(tag string) string {
 	switch tag {
-	case "piko:svg":
+	case TagPikoSVG:
 		return "svg"
-	case "piko:img":
+	case TagPikoImg:
 		return "img"
-	case "piko:picture":
+	case TagPikoPicture:
 		return "picture"
 	default:
 		return tag

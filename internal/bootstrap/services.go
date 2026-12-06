@@ -28,7 +28,6 @@ import (
 	"github.com/ThreeDotsLabs/watermill/message"
 	"piko.sh/piko/internal/cache/cache_domain"
 	"piko.sh/piko/internal/captcha/captcha_domain"
-	"piko.sh/piko/internal/collection/collection_domain"
 	"piko.sh/piko/internal/crypto/crypto_domain"
 	"piko.sh/piko/internal/email/email_domain"
 	"piko.sh/piko/internal/events/events_domain"
@@ -160,18 +159,6 @@ func GetLLMService() (llm_domain.Service, error) {
 		return nil, fmt.Errorf("get LLM service: %w", err)
 	}
 	return container.GetLLMService()
-}
-
-// GetSearchService returns the global search service instance.
-//
-// Returns collection_domain.SearchServicePort which is the configured search service.
-// Returns error when the framework is not initialised or the service cannot be created.
-func GetSearchService() (collection_domain.SearchServicePort, error) {
-	container, err := getContainer()
-	if err != nil {
-		return nil, fmt.Errorf("get search service: %w", err)
-	}
-	return container.GetSearchService()
 }
 
 // GetImageService returns the global image service instance.
@@ -377,13 +364,10 @@ func GetSeedService(name string) (sqldb_domain.SeedService, error) {
 	return container.GetQuerierSeedService(name)
 }
 
-// initialiseGlobalServices stores the container reference for global service access and
-// publishes the configured validator to the shared binder.
+// initialiseGlobalServices installs the first global container and publishes its
+// validator and runtime services.
 //
-// Every entry point routes through here, so installing the validator at this point is
-// what makes `validate:"..."` tags on action inputs behave the same under a served
-// application, a headless process and the test harness. Only the first container becomes
-// the global one, and only that container installs.
+// Later containers leave the global services intact.
 //
 // Takes container (*Container) which is the fully set up service container to store for
 // global access.
@@ -392,6 +376,7 @@ func initialiseGlobalServices(container *Container) {
 		globalContainer.Store(container)
 	})
 	container.installStructValidator()
+	container.publishRuntimeServices()
 }
 
 // getContainer returns the global container.

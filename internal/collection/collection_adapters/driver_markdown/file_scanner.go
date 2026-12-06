@@ -79,7 +79,7 @@ type discoveredFile struct {
 // files with .md extension. Returns an empty slice if the directory is empty.
 func (s *fileScanner) scanDirectory(ctx context.Context, rootPath string) ([]*discoveredFile, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Trace("Scanning directory for markdown files",
+	l.Trace(ctx, "Scanning directory for markdown files",
 		logger_domain.String(logKeyPath, rootPath))
 
 	if err := s.validateDirectory(rootPath); err != nil {
@@ -96,7 +96,7 @@ func (s *fileScanner) scanDirectory(ctx context.Context, rootPath string) ([]*di
 		return nil, fmt.Errorf("error scanning directory: %w", err)
 	}
 
-	l.Trace("Directory scan complete",
+	l.Trace(ctx, "Directory scan complete",
 		logger_domain.String(logKeyPath, rootPath),
 		logger_domain.Int("file_count", len(files)))
 
@@ -143,7 +143,7 @@ func (s *fileScanner) processWalkEntry(
 	}
 
 	if walkErr != nil {
-		l.Warn("Error accessing path during scan",
+		l.Warn(ctx, "Error accessing path during scan",
 			logger_domain.String(logKeyPath, path),
 			logger_domain.Error(walkErr))
 		return nil
@@ -163,7 +163,7 @@ func (s *fileScanner) processWalkEntry(
 	}
 
 	*files = append(*files, file)
-	l.Trace("Discovered markdown file",
+	l.Trace(ctx, "Discovered markdown file",
 		logger_domain.String("relative_path", file.relativePath),
 		logger_domain.Int64("size_bytes", file.size))
 
@@ -178,7 +178,7 @@ func (s *fileScanner) processWalkEntry(
 func (*fileScanner) handleDirectory(ctx context.Context, name string) error {
 	_, l := logger_domain.From(ctx, log)
 	if shouldSkipDirectory(name) {
-		l.Trace("Skipping directory",
+		l.Trace(ctx, "Skipping directory",
 			logger_domain.String("name", name))
 		return fs.SkipDir
 	}
@@ -197,7 +197,7 @@ func (s *fileScanner) buildDiscoveredFile(ctx context.Context, rootPath, path st
 	_, l := logger_domain.From(ctx, log)
 	info, err := d.Info()
 	if err != nil {
-		l.Warn("Cannot get file info",
+		l.Warn(ctx, "Cannot get file info",
 			logger_domain.String(logKeyPath, path),
 			logger_domain.Error(err))
 		return nil, fmt.Errorf("getting file info for %q: %w", path, err)
@@ -207,7 +207,7 @@ func (s *fileScanner) buildDiscoveredFile(ctx context.Context, rootPath, path st
 	if rootPath != "." {
 		relPath, err = filepath.Rel(rootPath, path)
 		if err != nil {
-			l.Warn("Cannot calculate relative path",
+			l.Warn(ctx, "Cannot calculate relative path",
 				logger_domain.String(logKeyPath, path),
 				logger_domain.Error(err))
 			return nil, fmt.Errorf("calculating relative path for %q: %w", path, err)

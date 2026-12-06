@@ -27,7 +27,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/inspector/inspector_dto"
 )
 
 func TestNewContextManager(t *testing.T) {
@@ -240,11 +240,9 @@ func TestCreateForLoopContext(t *testing.T) {
 
 		cm := newContextManager(nil, nil)
 		parentCtx := createContextManagerTestContext()
-		node := &ast_domain.TemplateNode{
-			DirFor: &ast_domain.Directive{
-				Expression: &ast_domain.Identifier{Name: "notForInExpr"},
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+			Expression: &ast_domain.Identifier{Name: "notForInExpr"},
+		})
 
 		result, err := cm.CreateForLoopContext(context.Background(), node, parentCtx)
 
@@ -257,13 +255,11 @@ func TestCreateForLoopContext(t *testing.T) {
 
 		cm := newContextManager(nil, nil)
 		parentCtx := createContextManagerTestContext()
-		node := &ast_domain.TemplateNode{
-			DirFor: &ast_domain.Directive{
-				Expression: &ast_domain.ForInExpression{
-					Collection: &ast_domain.Identifier{Name: "items"},
-				},
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+			Expression: &ast_domain.ForInExpression{
+				Collection: &ast_domain.Identifier{Name: "items"},
 			},
-		}
+		})
 
 		result, err := cm.CreateForLoopContext(context.Background(), node, parentCtx)
 
@@ -282,11 +278,9 @@ func TestCreateForLoopContext(t *testing.T) {
 				GoAnnotations: &ast_domain.GoGeneratorAnnotation{},
 			},
 		}
-		node := &ast_domain.TemplateNode{
-			DirFor: &ast_domain.Directive{
-				Expression: forExpr,
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+			Expression: forExpr,
+		})
 
 		result, err := cm.CreateForLoopContext(context.Background(), node, parentCtx)
 
@@ -305,7 +299,7 @@ func TestDeterminePartialSelfContext(t *testing.T) {
 		parentCtx := createContextManagerTestContext()
 		node := &ast_domain.TemplateNode{}
 
-		result := cm.DeterminePartialSelfContext(node, parentCtx)
+		result := cm.DeterminePartialSelfContext(context.Background(), node, parentCtx)
 
 		assert.Same(t, parentCtx, result)
 	})
@@ -319,7 +313,7 @@ func TestDeterminePartialSelfContext(t *testing.T) {
 			GoAnnotations: &ast_domain.GoGeneratorAnnotation{},
 		}
 
-		result := cm.DeterminePartialSelfContext(node, parentCtx)
+		result := cm.DeterminePartialSelfContext(context.Background(), node, parentCtx)
 
 		assert.Same(t, parentCtx, result)
 	})
@@ -340,7 +334,7 @@ func TestDeterminePartialSelfContext(t *testing.T) {
 			},
 		}
 
-		result := cm.DeterminePartialSelfContext(node, parentCtx)
+		result := cm.DeterminePartialSelfContext(context.Background(), node, parentCtx)
 
 		assert.Same(t, parentCtx, result)
 	})
@@ -357,7 +351,7 @@ func TestDetermineNodeContext(t *testing.T) {
 		parentCtx := createContextManagerTestContext()
 		node := &ast_domain.TemplateNode{}
 
-		resultCtx, resultPInfo := cm.DetermineNodeContext(node, parentCtx, nil, 0)
+		resultCtx, resultPInfo := cm.DetermineNodeContext(context.Background(), node, parentCtx, nil, 0)
 
 		assert.Same(t, parentCtx, resultCtx)
 		assert.Nil(t, resultPInfo)
@@ -374,7 +368,7 @@ func TestDetermineNodeContext(t *testing.T) {
 		}
 		node := &ast_domain.TemplateNode{}
 
-		resultCtx, resultPInfo := cm.DetermineNodeContext(node, parentCtx, existingPInfo, 0)
+		resultCtx, resultPInfo := cm.DetermineNodeContext(context.Background(), node, parentCtx, existingPInfo, 0)
 
 		assert.Same(t, parentCtx, resultCtx)
 		assert.Same(t, existingPInfo, resultPInfo)
@@ -395,7 +389,7 @@ func TestDetermineNodeContext(t *testing.T) {
 			},
 		}
 
-		resultCtx, resultPInfo := cm.DetermineNodeContext(node, parentCtx, nil, 0)
+		resultCtx, resultPInfo := cm.DetermineNodeContext(context.Background(), node, parentCtx, nil, 0)
 
 		assert.Same(t, parentCtx, resultCtx)
 		assert.Same(t, nodePInfo, resultPInfo)
@@ -412,7 +406,7 @@ func TestTryContextSwitch(t *testing.T) {
 		parentCtx := createContextManagerTestContext()
 		node := &ast_domain.TemplateNode{}
 
-		result := cm.tryContextSwitch(node, parentCtx, nil, 0)
+		result := cm.tryContextSwitch(context.Background(), node, parentCtx, nil, 0)
 
 		assert.Nil(t, result)
 	})
@@ -431,7 +425,7 @@ func TestTryContextSwitch(t *testing.T) {
 			},
 		}
 
-		result := cm.tryContextSwitch(node, parentCtx, nil, 0)
+		result := cm.tryContextSwitch(context.Background(), node, parentCtx, nil, 0)
 
 		assert.Nil(t, result)
 	})
@@ -552,12 +546,10 @@ func TestCreateForLoopVisitorContext(t *testing.T) {
 
 		cm := newContextManager(nil, nil)
 		parentCtx := createContextManagerTestContext()
-		node := &ast_domain.TemplateNode{
-			DirFor: &ast_domain.Directive{
-				RawExpression: "invalid",
-				Expression:    &ast_domain.Identifier{Name: "notForInExpr"},
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+			RawExpression: "invalid",
+			Expression:    &ast_domain.Identifier{Name: "notForInExpr"},
+		})
 
 		result, err := cm.CreateForLoopVisitorContext(context.Background(), node, parentCtx, 0)
 
@@ -570,14 +562,12 @@ func TestCreateForLoopVisitorContext(t *testing.T) {
 
 		cm := newContextManager(nil, nil)
 		parentCtx := createContextManagerTestContext()
-		node := &ast_domain.TemplateNode{
-			DirFor: &ast_domain.Directive{
-				RawExpression: "item in items",
-				Expression: &ast_domain.ForInExpression{
-					Collection: &ast_domain.Identifier{Name: "items"},
-				},
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+			RawExpression: "item in items",
+			Expression: &ast_domain.ForInExpression{
+				Collection: &ast_domain.Identifier{Name: "items"},
 			},
-		}
+		})
 
 		result, err := cm.CreateForLoopVisitorContext(context.Background(), node, parentCtx, 0)
 
@@ -663,7 +653,7 @@ func TestDefineIndexVariable(t *testing.T) {
 			},
 		}
 
-		cm.defineIndexVariable(forExpr, parentCtx, loopCtx, collectionAnn, "/test.pk")
+		cm.defineIndexVariable(t.Context(), forExpr, parentCtx, loopCtx, collectionAnn, "/test.pk")
 
 		assert.Empty(t, loopCtx.Symbols.AllSymbolNames())
 	})
@@ -686,7 +676,7 @@ func TestDefineIndexVariable(t *testing.T) {
 			},
 		}
 
-		cm.defineIndexVariable(forExpr, parentCtx, loopCtx, collectionAnn, "/test.pk")
+		cm.defineIndexVariable(t.Context(), forExpr, parentCtx, loopCtx, collectionAnn, "/test.pk")
 
 		symbolNames := loopCtx.Symbols.AllSymbolNames()
 		assert.Contains(t, symbolNames, "index")
@@ -699,6 +689,7 @@ func TestDefineIndexVariable(t *testing.T) {
 
 		require.NotNil(t, indexVar.GoAnnotations.Symbol)
 		assert.Equal(t, "index", indexVar.GoAnnotations.Symbol.Name)
+		assert.Equal(t, int(inspector_dto.StringablePrimitive), indexVar.GoAnnotations.Stringability)
 	})
 
 	t.Run("defines map index variable with key type", func(t *testing.T) {
@@ -722,13 +713,41 @@ func TestDefineIndexVariable(t *testing.T) {
 			},
 		}
 
-		cm.defineIndexVariable(forExpr, parentCtx, loopCtx, collectionAnn, "/test.pk")
+		cm.defineIndexVariable(t.Context(), forExpr, parentCtx, loopCtx, collectionAnn, "/test.pk")
 
 		require.NotNil(t, indexVar.GoAnnotations)
 		require.NotNil(t, indexVar.GoAnnotations.ResolvedType)
 		identifier, ok := indexVar.GoAnnotations.ResolvedType.TypeExpression.(*goast.Ident)
 		require.True(t, ok)
 		assert.Equal(t, "string", identifier.Name)
+		assert.Equal(t, int(inspector_dto.StringablePrimitive), indexVar.GoAnnotations.Stringability)
+	})
+
+	t.Run("map index variable of a named key type keeps no stringability", func(t *testing.T) {
+		t.Parallel()
+
+		h := newTypeResolverTestHarness()
+		cm := newContextManager(h.Resolver, newTestHarnessVirtualModule())
+		parentCtx := h.Context
+		loopCtx := parentCtx.ForChildScope()
+		indexVar := &ast_domain.Identifier{Name: "key"}
+		forExpr := &ast_domain.ForInExpression{
+			IndexVariable: indexVar,
+			Collection:    &ast_domain.Identifier{Name: "myMap"},
+		}
+		collectionAnn := &ast_domain.GoGeneratorAnnotation{
+			ResolvedType: &ast_domain.ResolvedTypeInfo{
+				TypeExpression: &goast.MapType{
+					Key:   &goast.SelectorExpr{X: goast.NewIdent("models"), Sel: goast.NewIdent("Slug")},
+					Value: goast.NewIdent("int"),
+				},
+			},
+		}
+
+		cm.defineIndexVariable(t.Context(), forExpr, parentCtx, loopCtx, collectionAnn, "/test.pk")
+
+		require.NotNil(t, indexVar.GoAnnotations)
+		assert.Equal(t, int(inspector_dto.StringableNone), indexVar.GoAnnotations.Stringability)
 	})
 }
 
@@ -754,12 +773,10 @@ func TestCreateForLoopVisitorContext_WithAnnotatedCollection(t *testing.T) {
 			},
 		})
 
-		node := &ast_domain.TemplateNode{
-			DirFor: &ast_domain.Directive{
-				RawExpression: "item, index in items",
-				Expression:    forExpr,
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+			RawExpression: "item, index in items",
+			Expression:    forExpr,
+		})
 
 		result, err := cm.CreateForLoopVisitorContext(context.Background(), node, parentCtx, 0)
 
@@ -791,12 +808,10 @@ func TestCreateForLoopVisitorContext_WithAnnotatedCollection(t *testing.T) {
 			},
 		})
 
-		node := &ast_domain.TemplateNode{
-			DirFor: &ast_domain.Directive{
-				RawExpression: "val in data",
-				Expression:    forExpr,
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+			RawExpression: "val in data",
+			Expression:    forExpr,
+		})
 
 		result, err := cm.CreateForLoopVisitorContext(context.Background(), node, parentCtx, 0)
 
@@ -815,7 +830,6 @@ func createContextManagerTestContext() *AnalysisContext {
 		CurrentGoPackageName:     "main",
 		CurrentGoSourcePath:      "/test/main.go",
 		SFCSourcePath:            "/test/main.pk",
-		Logger:                   logger_domain.GetLogger("test"),
 	}
 }
 
@@ -889,11 +903,9 @@ func TestCreateForLoopContext_ForExprNotForInExpr(t *testing.T) {
 		"/test/main.pk",
 	)
 
-	node := &ast_domain.TemplateNode{
-		DirFor: &ast_domain.Directive{
-			Expression: &ast_domain.Identifier{Name: "something"},
-		},
-	}
+	node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+		Expression: &ast_domain.Identifier{Name: "something"},
+	})
 
 	resultCtx, err := cm.CreateForLoopContext(context.Background(), node, parentCtx)
 
@@ -921,11 +933,9 @@ func TestCreateForLoopContext_NilAnnotation(t *testing.T) {
 		Collection:   &ast_domain.Identifier{Name: "items"},
 	}
 
-	node := &ast_domain.TemplateNode{
-		DirFor: &ast_domain.Directive{
-			Expression: forExpr,
-		},
-	}
+	node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+		Expression: forExpr,
+	})
 
 	resultCtx, err := cm.CreateForLoopContext(context.Background(), node, parentCtx)
 
@@ -959,11 +969,9 @@ func TestCreateForLoopContext_WithAnnotatedCollection(t *testing.T) {
 		},
 	})
 
-	node := &ast_domain.TemplateNode{
-		DirFor: &ast_domain.Directive{
-			Expression: forExpr,
-		},
-	}
+	node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+		Expression: forExpr,
+	})
 
 	resultCtx, err := cm.CreateForLoopContext(context.Background(), node, parentCtx)
 
@@ -997,7 +1005,7 @@ func TestDeterminePartialSelfContext_NoPartialInfo(t *testing.T) {
 
 	node := &ast_domain.TemplateNode{}
 
-	resultCtx := cm.DeterminePartialSelfContext(node, parentCtx)
+	resultCtx := cm.DeterminePartialSelfContext(context.Background(), node, parentCtx)
 	assert.Same(t, parentCtx, resultCtx, "should return parent context when no partial info")
 }
 
@@ -1024,7 +1032,7 @@ func TestDeterminePartialSelfContext_PartialNotInModule(t *testing.T) {
 		},
 	}
 
-	resultCtx := cm.DeterminePartialSelfContext(node, parentCtx)
+	resultCtx := cm.DeterminePartialSelfContext(context.Background(), node, parentCtx)
 	assert.Same(t, parentCtx, resultCtx, "should return parent context when partial not found in module")
 }
 
@@ -1051,7 +1059,7 @@ func TestDeterminePartialSelfContext_PartialFound(t *testing.T) {
 		},
 	}
 
-	resultCtx := cm.DeterminePartialSelfContext(node, parentCtx)
+	resultCtx := cm.DeterminePartialSelfContext(context.Background(), node, parentCtx)
 	assert.NotSame(t, parentCtx, resultCtx, "should return a new partial context")
 	assert.Equal(t, "test/partial", resultCtx.CurrentGoFullPackagePath)
 	assert.Equal(t, "partial", resultCtx.CurrentGoPackageName)
@@ -1074,7 +1082,7 @@ func TestDetermineNodeContext_NoPartialInfo(t *testing.T) {
 
 	node := &ast_domain.TemplateNode{}
 
-	resultCtx, resultPInfo := cm.DetermineNodeContext(node, parentCtx, nil, 0)
+	resultCtx, resultPInfo := cm.DetermineNodeContext(context.Background(), node, parentCtx, nil, 0)
 
 	assert.Same(t, parentCtx, resultCtx)
 	assert.Nil(t, resultPInfo)
@@ -1106,7 +1114,7 @@ func TestDetermineNodeContext_WithPartialInfo(t *testing.T) {
 		},
 	}
 
-	_, resultPInfo := cm.DetermineNodeContext(node, parentCtx, nil, 0)
+	_, resultPInfo := cm.DetermineNodeContext(context.Background(), node, parentCtx, nil, 0)
 
 	require.NotNil(t, resultPInfo)
 	assert.Equal(t, "partial_123", resultPInfo.PartialPackageName)

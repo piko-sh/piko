@@ -19,29 +19,21 @@
 package wasm_adapters
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"io/fs"
 	"maps"
-	"os"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
-	"time"
 
 	"piko.sh/piko/internal/annotator/annotator_domain"
+	"piko.sh/piko/internal/cssinliner"
 	"piko.sh/piko/internal/generator/generator_domain"
 )
 
 const (
-	// dirPermission is the permission mode for directories (rwxr-xr-x).
-	dirPermission fs.FileMode = 0755
-
-	// filePermission is the file permission mode (owner read-write, others read).
-	filePermission fs.FileMode = 0644
-
 	// pathSep is the forward slash used to separate parts of normalised paths.
 	pathSep = "/"
 )
@@ -64,7 +56,7 @@ var (
 
 	_ generator_domain.FSReaderPort = (*InMemoryFSReader)(nil)
 
-	_ generator_domain.FSWriterPort = (*InMemoryFSWriter)(nil)
+	_ generator_domain.GeneratedFileListerPort = (*InMemoryFSWriter)(nil)
 )
 
 // NewInMemoryFSReader creates a new in-memory file reader from a map of file paths to
@@ -102,30 +94,27 @@ func NewInMemoryFSReaderFromBytes(files map[string][]byte) *InMemoryFSReader {
 // Takes filePath (string) which is the path to the file to read.
 //
 // Returns []byte which contains the file contents.
-// Returns error when the file is not found.
-//
-// Safe for concurrent use.
+// Returns error which wraps fs.ErrNotExist when the file is not found.
 func (r *InMemoryFSReader) ReadFile(_ context.Context, filePath string) ([]byte, error) {
-	r.mu.RLock()
-	defer r.mu.RUnlock()
-
-	normalised := filepath.ToSlash(filepath.Clean(filePath))
-
-	if content, ok := r.files[normalised]; ok {
-		return content, nil
+	content, ok := r.lookup(filePath)
+	if !ok {
+		return nil, fmt.Errorf("file not found in in-memory FS: %s: %w", filePath, fs.ErrNotExist)
 	}
+	return content, nil
+}
 
-	withoutLeading := strings.TrimPrefix(normalised, "/")
-	if content, ok := r.files[withoutLeading]; ok {
-		return content, nil
+// StatFile describes a file in the in-memory file system.
+//
+// Takes filePath (string) which is the path to the file to describe.
+//
+// Returns fs.FileInfo which reports the file's name and size.
+// Returns error which wraps fs.ErrNotExist when the file is not found.
+func (r *InMemoryFSReader) StatFile(_ context.Context, filePath string) (fs.FileInfo, error) {
+	content, ok := r.lookup(filePath)
+	if !ok {
+		return nil, fmt.Errorf("file not found in in-memory FS: %s: %w", filePath, fs.ErrNotExist)
 	}
-
-	withLeading := "/" + withoutLeading
-	if content, ok := r.files[withLeading]; ok {
-		return content, nil
-	}
-
-	return nil, fmt.Errorf("file not found in in-memory FS: %s", filePath)
+	return cssinliner.NewMemoryFileInfo(filePath, content), nil
 }
 
 // AddFile adds or updates a file in the in-memory file system.
@@ -154,6 +143,33 @@ func (r *InMemoryFSReader) GetFiles() map[string][]byte {
 	result := make(map[string][]byte, len(r.files))
 	maps.Copy(result, r.files)
 	return result
+}
+
+// lookup finds a file's contents, accepting the path with or without a leading slash.
+//
+// Takes filePath (string) which is the path to find.
+//
+// Returns []byte which is the file's contents.
+// Returns bool which is false when no file matches.
+//
+// Concurrency: Safe for concurrent use.
+func (r *InMemoryFSReader) lookup(filePath string) ([]byte, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	normalised := filepath.ToSlash(filepath.Clean(filePath))
+
+	if content, ok := r.files[normalised]; ok {
+		return content, true
+	}
+
+	withoutLeading := strings.TrimPrefix(normalised, "/")
+	if content, ok := r.files[withoutLeading]; ok {
+		return content, true
+	}
+
+	content, ok := r.files["/"+withoutLeading]
+	return content, ok
 }
 
 // InMemoryFSWriter implements FSWriterPort using an in-memory file map. It captures
@@ -195,85 +211,27 @@ func (w *InMemoryFSWriter) WriteFile(_ context.Context, filePath string, data []
 	return nil
 }
 
-// ReadDir reads the directory at the given path and returns a list of directory entries
-// sorted by filename.
+// ListFiles lists the written files under a directory.
 //
-// This implementation synthesises directory entries from the in-memory files that have
-// paths starting with the given directory.
+// Takes path (string) which names the directory to list.
 //
-// Takes dirname (string) which specifies the directory path to read.
+// Returns []string which holds the slash-separated file paths in sorted order.
+// Returns error which is always nil.
 //
-// Returns []os.DirEntry which contains the directory entries.
-// Returns error when the directory cannot be read.
-//
-// Safe for concurrent use; uses a read lock to protect access to the underlying file map.
-func (w *InMemoryFSWriter) ReadDir(dirname string) ([]os.DirEntry, error) {
+// Concurrency: Safe for concurrent use.
+func (w *InMemoryFSWriter) ListFiles(path string) ([]string, error) {
 	w.mu.RLock()
 	defer w.mu.RUnlock()
 
-	normalised := filepath.ToSlash(filepath.Clean(dirname))
-	if !strings.HasSuffix(normalised, pathSep) {
-		normalised += pathSep
-	}
-
-	seen := make(map[string]bool)
-	entries := make([]os.DirEntry, 0, len(w.written))
-
-	for path := range w.written {
-		if !strings.HasPrefix(path, normalised) {
-			continue
-		}
-
-		rel := strings.TrimPrefix(path, normalised)
-		if rel == "" {
-			continue
-		}
-
-		parts := strings.SplitN(rel, pathSep, 2)
-		name := parts[0]
-
-		if seen[name] {
-			continue
-		}
-		seen[name] = true
-
-		isDir := len(parts) > 1
-		entries = append(entries, &inMemoryDirEntry{
-			name:  name,
-			isDir: isDir,
-		})
-	}
-
-	slices.SortFunc(entries, func(a, b os.DirEntry) int {
-		return cmp.Compare(a.Name(), b.Name())
-	})
-
-	return entries, nil
-}
-
-// RemoveAll removes path and any children from the in-memory file system.
-//
-// Takes path (string) which specifies the path to remove.
-//
-// Returns error which is always nil for in-memory removal.
-//
-// Safe for concurrent use.
-func (w *InMemoryFSWriter) RemoveAll(path string) error {
-	w.mu.Lock()
-	defer w.mu.Unlock()
-
-	normalised := filepath.ToSlash(filepath.Clean(path))
-
-	delete(w.written, normalised)
-
-	prefix := normalised + pathSep
-	for p := range w.written {
-		if strings.HasPrefix(p, prefix) {
-			delete(w.written, p)
+	prefix := strings.TrimSuffix(filepath.ToSlash(filepath.Clean(path)), pathSep) + pathSep
+	var files []string
+	for written := range w.written {
+		if strings.HasPrefix(written, prefix) {
+			files = append(files, written)
 		}
 	}
-
-	return nil
+	slices.Sort(files)
+	return files, nil
 }
 
 // GetWrittenFiles returns a copy of all files written to the in-memory file system.
@@ -315,106 +273,4 @@ func (w *InMemoryFSWriter) Clear() {
 	defer w.mu.Unlock()
 
 	w.written = make(map[string][]byte)
-}
-
-// inMemoryDirEntry implements os.DirEntry for directory entries stored in memory.
-type inMemoryDirEntry struct {
-	// name is the base name of the file or directory entry.
-	name string
-
-	// isDir indicates whether the entry represents a directory.
-	isDir bool
-}
-
-// Name returns the name of the file or subdirectory.
-//
-// Returns string which is the base name of the directory entry.
-func (e *inMemoryDirEntry) Name() string {
-	return e.name
-}
-
-// IsDir reports whether the entry describes a directory.
-//
-// Returns bool which is true if the entry is a directory.
-func (e *inMemoryDirEntry) IsDir() bool {
-	return e.isDir
-}
-
-// Type returns the type bits for the entry.
-//
-// Returns fs.FileMode which is ModeDir for directories or zero for files.
-func (e *inMemoryDirEntry) Type() fs.FileMode {
-	if e.isDir {
-		return fs.ModeDir
-	}
-	return 0
-}
-
-// Info returns the FileInfo for the file or subdirectory.
-//
-// Returns fs.FileInfo which describes the file or directory.
-// Returns error when the file information cannot be retrieved.
-func (e *inMemoryDirEntry) Info() (fs.FileInfo, error) {
-	return &inMemoryFileInfo{
-		name:  e.name,
-		isDir: e.isDir,
-		size:  0,
-	}, nil
-}
-
-// inMemoryFileInfo implements fs.FileInfo for in-memory files.
-type inMemoryFileInfo struct {
-	// name is the base name of the file.
-	name string
-
-	// isDir bool // isDir indicates whether this entry is a directory.
-	isDir bool
-
-	// size is the file size in bytes.
-	size int64
-}
-
-// Name returns the base name of the file.
-//
-// Returns string which is the file's base name.
-func (fi *inMemoryFileInfo) Name() string {
-	return fi.name
-}
-
-// Size returns the length in bytes.
-//
-// Returns int64 which is the file size.
-func (fi *inMemoryFileInfo) Size() int64 {
-	return fi.size
-}
-
-// Mode returns the file mode bits.
-//
-// Returns fs.FileMode which is the permission and mode bits for the file.
-func (fi *inMemoryFileInfo) Mode() fs.FileMode {
-	if fi.isDir {
-		return fs.ModeDir | dirPermission
-	}
-	return filePermission
-}
-
-// ModTime returns the modification time.
-//
-// Returns time.Time which is the zero time value.
-func (*inMemoryFileInfo) ModTime() time.Time {
-	return time.Time{}
-}
-
-// IsDir returns whether this is a directory.
-//
-// Returns bool which is true if this file info represents a directory.
-func (fi *inMemoryFileInfo) IsDir() bool {
-	return fi.isDir
-}
-
-// Sys returns the underlying data source.
-//
-// Returns any which is always nil for in-memory files.
-func (*inMemoryFileInfo) Sys() any {
-	return nil
 }

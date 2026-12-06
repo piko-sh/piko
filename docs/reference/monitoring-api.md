@@ -10,17 +10,19 @@ nav:
 
 # Monitoring API
 
-The monitoring API enables a gRPC transport on the running Piko process. The transport exposes telemetry, watchdog state, profiling control, and inspector services to local consumers, primarily `piko tui` and the `piko get`, `piko watch`, `piko describe`, and `piko watchdog` CLI families. For the design rationale see [about monitoring](../explanation/about-monitoring.md). For task recipes see [how to enable the monitoring endpoint](../how-to/observability/enable-monitoring.md). For the watchdog that plugs into this transport see [watchdog API reference](watchdog-api.md). Source: [`options.go`](https://github.com/piko-sh/piko/blob/master/options.go).
+The monitoring API enables a gRPC transport on the running Piko process. The transport exposes telemetry, watchdog state, profiling control and inspector services to local consumers, mainly `piko tui` and the `piko get`, `piko watch`, `piko describe` and `piko watchdog` command families. For the design rationale, see [about monitoring](../explanation/about-monitoring.md), and for task recipes, see [how to enable the monitoring endpoint](../how-to/observability/enable-monitoring.md). The watchdog that plugs into this transport has its own [watchdog API reference](watchdog-api.md). The options on this page are defined in [`options.go`](https://github.com/piko-sh/piko/blob/master/options.go).
 
 ## Bootstrap entry point
+
+One option turns monitoring on, and every other monitoring option is passed to it:
 
 ```go
 func WithMonitoring(opts ...MonitoringOption) Option
 ```
 
-Registers the monitoring service on the container. Without `WithMonitoring`, no gRPC transport runs, no inspector services are reachable, and `piko tui` cannot connect.
+`WithMonitoring` registers the monitoring service on the container. Without it, no gRPC transport runs, no inspector services are reachable and `piko tui` cannot connect.
 
-> **Note:** `piko tui`, `piko get`, `piko watch`, and `piko watchdog` all need this option. Without `WithMonitoring(...)` in the bootstrap, those CLIs report a service-not-registered error and the gRPC port stays silent.
+> **Note:** `piko tui`, `piko get`, `piko watch` and `piko watchdog` all need this option. Without `WithMonitoring(...)` in the bootstrap, those commands report a service-not-registered error and the gRPC port stays silent.
 
 | Function | Purpose |
 |---|---|
@@ -37,11 +39,13 @@ Registers the monitoring service on the container. Without `WithMonitoring`, no 
 
 ## Transport
 
+The transport option decides how the monitoring service listens:
+
 ```go
 func WithMonitoringTransport(factory monitoring_domain.TransportFactory) MonitoringOption
 ```
 
-Wires a transport implementation into the monitoring service. The shipped factory is `monitoring_grpc.Transport()`. Without a transport, the service starts no listener and exposes no RPCs.
+`WithMonitoringTransport` connects a transport implementation to the monitoring service, and the shipped factory is `monitoring_grpc.Transport()`. Without a transport, the service starts no listener and exposes no RPCs, so a typical bootstrap passes the gRPC transport as follows:
 
 ```go
 import (
@@ -56,11 +60,13 @@ piko.WithMonitoring(
 
 ## OpenTelemetry factories
 
+The OpenTelemetry factories supply the data that the monitoring views show:
+
 ```go
 func WithMonitoringOtelFactories(factories monitoring_domain.ServiceFactories) MonitoringOption
 ```
 
-Replaces the default no-op factories. Without real factories the gRPC transport starts but the metrics, traces, and span backlog views remain empty.
+`WithMonitoringOtelFactories` replaces the default factories, which do nothing. Without real factories the gRPC transport starts, but the metrics, traces and span backlog views stay empty. The OpenTelemetry SDK module provides real factories:
 
 ```go
 import (
@@ -73,62 +79,64 @@ piko.WithMonitoring(
 )
 ```
 
-The same factories drive both the OTLP push pipeline and the gRPC transport's read views, so a single configuration covers both surfaces.
+The same factories drive both the OTLP push pipeline and the gRPC transport's read views, so one configuration covers both.
 
 ## Address and port
 
 | Function | Default | Purpose |
 |---|---|---|
-| `WithMonitoringAddress(addr)` | `":9091"` | The listen port. Pass a port-only form (`":9092"`) or a host+port form. |
-| `WithMonitoringBindAddress(addr)` | `"127.0.0.1"` | The interface to bind. Localhost by default; set to `"0.0.0.0"` to expose on all interfaces. |
-| `WithMonitoringAutoNextPort(enabled)` | `false` | When `true`, falls forward up to 100 ports if the configured one is in use. The actual port lands in the startup log. |
+| `WithMonitoringAddress(addr)` | `":9091"` | The listen port, in a port-only form such as `":9092"` or a host and port form. |
+| `WithMonitoringBindAddress(addr)` | `"127.0.0.1"` | The interface to bind, which is localhost by default. Setting `"0.0.0.0"` exposes the port on all interfaces. |
+| `WithMonitoringAutoNextPort(enabled)` | `false` | When `true`, tries up to 100 further ports if the configured one is in use. The startup log records the port that was used. |
 
 ## TLS
 
-`WithMonitoringTLS(opts...)` enables TLS. Without it, the transport runs in cleartext, which is acceptable on `127.0.0.1` and inappropriate on any other interface.
+`WithMonitoringTLS(opts...)` enables TLS, and the options in the following table configure it. Without TLS the transport runs in cleartext, so it should bind only to `127.0.0.1`.
 
 | Function | Purpose |
 |---|---|
 | `WithMonitoringTLS(opts...)` | Toggles TLS on. |
 | `WithMonitoringTLSCertFile(path)` | Sets the certificate file. |
 | `WithMonitoringTLSKeyFile(path)` | Sets the private key file. |
-| `WithMonitoringTLSClientCA(path)` | Sets the client-CA file. Enables mTLS. |
-| `WithMonitoringTLSClientAuth(authType)` | Sets the client-cert verification mode (`"require_and_verify"`, `"request"`, etc.). |
+| `WithMonitoringTLSClientCA(path)` | Sets the client CA file, which enables mutual TLS (mTLS). |
+| `WithMonitoringTLSClientAuth(authType)` | Sets the client certificate verification mode, such as `"require_and_verify"` or `"request"`. |
 | `WithMonitoringTLSMinVersion(version)` | Sets the minimum TLS version (`"1.2"` or `"1.3"`). |
 | `WithMonitoringTLSHotReload(enabled)` | When `true`, the server re-reads cert and key files on change without a restart. |
 
 ## Profiling control
 
+Remote profiling is a separate monitoring option:
+
 ```go
 func WithMonitoringProfiling() MonitoringOption
 ```
 
-Registers the gRPC profiling control service. With it enabled, the CLI commands work:
+`WithMonitoringProfiling` registers the gRPC profiling control service, which the following CLI commands use:
 
 ```bash
-piko profiling enable 30m       # turn block + mutex profiling on for a window
-piko profiling capture heap     # write a heap profile to the profile directory
+piko profiling enable 30m       # start pprof and block/mutex profiling for 30 minutes
+piko profiling capture heap     # save a heap profile in the current directory (or --dir <dir>)
 piko profiling capture cpu 30s  # CPU profile for a fixed duration
 piko profiling status           # report whether profiling is active
 piko profiling disable          # turn profiling off early
 ```
 
-Captured profiles land in the same directory the watchdog uses, so `piko watchdog list` shows both watchdog-fired and operator-fired captures.
+`piko profiling enable` also starts the pprof HTTP server on localhost, on port 6060 unless `--port` says otherwise, and stops it when the window ends. `piko profiling capture` streams the profile to the CLI and saves it locally, in the directory given by `--dir` (`-d`), which defaults to the current directory. Only watchdog captures appear in `piko watchdog list`.
 
 ## Diagnostic directory and crash capture
 
-These options sit alongside `WithMonitoring` instead of inside it. They configure the on-disk surface that the monitoring tools, the watchdog, and the Go runtime write to.
+The following options are passed alongside `WithMonitoring` rather than inside it. They configure the files and directories that the monitoring tools, the watchdog and the Go runtime write to.
 
 | Function | Purpose |
 |---|---|
-| `WithDiagnosticDirectory(directory)` | Single root for all runtime diagnostic artefacts. The crash mirror writes to `<dir>/crash.log`, the watchdog writes profiles to `<dir>/profiles/`, and startup history lives under the same root. |
-| `WithCrashOutput(path)` | Mirrors fatal-error output (panics, stack overflows, concurrent map writes, out-of-memory aborts) to the given file. Append mode. The runtime keeps the file open for the process lifetime. Empty path leaves the feature disabled. |
-| `WithCrashTraceback(level)` | Sets `GOTRACEBACK`. Levels: `"none"`, `"single"` (Go default), `"all"`, `"system"`, `"crash"` (raises SIGABRT after the traceback so the kernel or systemd-coredump can capture a coredump), `"wer"` (Windows error reporting). |
-| `WithAutoMemoryLimit(provider)` | Sets `GOMEMLIMIT` from a cgroup-aware provider. Use with `system_memlimit_automemlimit.Provider()` from the `wdk/` package. Prevents kernel out-of-memory kills in containers by making the GC aware of the memory ceiling. |
+| `WithDiagnosticDirectory(directory)` | One root directory for all runtime diagnostic artefacts. The crash mirror writes to `<dir>/crash.log`, the watchdog writes profiles to `<dir>/profiles/`, and startup history lives under the same root. |
+| `WithCrashOutput(path)` | Copies fatal-error output, such as panics, stack overflows, concurrent map writes and out-of-memory aborts, to the given file. The runtime appends to the file and keeps it open for the lifetime of the process. An empty path leaves the feature off. |
+| `WithCrashTraceback(level)` | Sets `GOTRACEBACK` to one of `"none"`, `"single"` (the Go default), `"all"`, `"system"`, `"crash"` or `"wer"`. `"crash"` raises SIGABRT after the traceback, so the kernel or systemd-coredump can capture a core dump, and `"wer"` uses Windows Error Reporting. |
+| `WithAutoMemoryLimit(provider)` | Sets `GOMEMLIMIT` from a cgroup-aware provider, such as `system_memlimit_automemlimit.Provider()` from `wdk/system/system_memlimit_automemlimit`, so the garbage collector works within the container's memory limit. |
 
 ## gRPC services exposed
 
-When enabled, the transport registers these services on the listen port:
+When monitoring is on, the transport registers the following services on the listen port:
 
 | Service | Used by |
 |---|---|
@@ -138,11 +146,11 @@ When enabled, the transport registers these services on the listen port:
 | `ProfilingService` | `piko profiling *`. Registers only when the application calls `WithMonitoringProfiling()`. |
 | `OrchestratorInspectorService` | `piko get tasks`, `piko get workflows`. Registers only when the application enables the orchestrator. |
 | `RegistryInspectorService` | `piko get artefacts`, `piko get variants`. Registers only when the application enables the registry. |
-| `DispatcherInspectorService` | Inspect background dispatchers (email, notification, analytics) when enabled. |
-| `RateLimiterInspectorService` | Inspect rate-limiter state when the application wires the rate limiter. |
-| `ProviderInfoService` | Reports configured provider implementations (email, captcha, storage, notification, etc.). |
+| `DispatcherInspectorService` | Inspects the background dispatchers for email, notifications and analytics, when they are enabled. |
+| `RateLimiterInspectorService` | Inspects rate-limiter state, when the application configures the rate limiter. |
+| `ProviderInfoService` | Reports the configured provider implementations, such as email, captcha, storage and notification providers. |
 
-The proto definitions live in [`internal/monitoring/monitoring_api/monitoring.proto`](https://github.com/piko-sh/piko/blob/master/internal/monitoring/monitoring_api/monitoring.proto). Inspector services that depend on optional subsystems register only when the application wires those subsystems.
+Inspector services that depend on optional subsystems register only when the application configures those subsystems. Tool authors can read the service definitions in [`monitoring.proto`](https://github.com/piko-sh/piko/blob/master/internal/monitoring/monitoring_api/monitoring.proto).
 
 ## Default endpoint summary
 
@@ -152,14 +160,14 @@ The proto definitions live in [`internal/monitoring/monitoring_api/monitoring.pr
 | Bind address | `127.0.0.1` |
 | TLS | off |
 | Auto-next-port | off |
-| Profile directory (when watchdog enabled and no `WithDiagnosticDirectory`) | `os.TempDir()/piko-watchdog` |
+| Watchdog profile directory, when the watchdog is on and `WithDiagnosticDirectory` is not set | `os.TempDir()/piko-watchdog` |
 
 ## See also
 
 - [About monitoring](../explanation/about-monitoring.md) for the design rationale.
 - [About the watchdog](../explanation/about-the-watchdog.md) for the supervisor that plugs into this transport.
-- [Watchdog API reference](watchdog-api.md) for thresholds, capture types, and the `piko watchdog` CLI.
-- [How to enable the monitoring endpoint](../how-to/observability/enable-monitoring.md) for the wiring recipe.
+- [Watchdog API reference](watchdog-api.md) for thresholds, capture types and the `piko watchdog` CLI.
+- [How to enable the monitoring endpoint for piko tui](../how-to/observability/enable-monitoring.md) for the wiring recipe.
 - [How to inspect a running app with piko tui](../how-to/observability/inspect-with-tui.md) for the consumer side.
 - [Bootstrap options reference](bootstrap-options.md) for the broader option surface.
-- [CLI reference](cli.md) for `piko get`, `piko watch`, `piko describe`, `piko tui`, and the profiling subcommands.
+- [CLI reference](cli.md) for `piko get`, `piko watch`, `piko describe`, `piko tui` and the profiling subcommands.

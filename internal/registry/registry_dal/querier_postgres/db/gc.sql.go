@@ -4,7 +4,7 @@ package db
 
 import "context"
 
-const addgchint = `INSERT INTO registry_gc_hint (backend_id, storage_key, created_at)
+const addGCHint = `INSERT INTO registry_gc_hint (backend_id, storage_key, created_at)
 VALUES ($1, $2, $3);`
 
 type AddGCHintParams struct {
@@ -14,22 +14,22 @@ type AddGCHintParams struct {
 }
 
 func (queries *Queries) AddGCHint(ctx context.Context, params AddGCHintParams) error {
-	_, err := queries.writer.ExecContext(ctx, addgchint, params.BackendID, params.StorageKey, params.CreatedAt)
+	_, err := queries.writer.ExecContext(ctx, addGCHint, params.BackendID, params.StorageKey, params.CreatedAt)
 	return err
 }
 
-const deletegchints = `DELETE FROM registry_gc_hint WHERE id = ANY($1);`
+const deleteGCHints = `DELETE FROM registry_gc_hint WHERE id = ANY($1);`
 
 type DeleteGCHintsParams struct {
 	IDs []int64
 }
 
 func (queries *Queries) DeleteGCHints(ctx context.Context, params DeleteGCHintsParams) error {
-	_, err := queries.writer.ExecContext(ctx, deletegchints, pikoArrayLiteral(params.IDs))
+	_, err := queries.writer.ExecContext(ctx, deleteGCHints, pikoArrayLiteral(params.IDs))
 	return err
 }
 
-const popgchints = `SELECT id, backend_id, storage_key
+const popGCHints = `SELECT id, backend_id, storage_key
 FROM registry_gc_hint
 ORDER BY id ASC
 LIMIT $1;`
@@ -41,13 +41,16 @@ type PopGCHintsRow struct {
 }
 
 func (queries *Queries) PopGCHints(ctx context.Context, limit int) ([]PopGCHintsRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, popgchints, limit)
+	rows, err := queries.reader.QueryContext(ctx, popGCHints, limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var results []PopGCHintsRow
 	if rows.Next() {
+		if limit > 0 {
+			results = make([]PopGCHintsRow, 0, min(limit, 256))
+		}
 		var row PopGCHintsRow
 		scanArgs := []any{&row.ID, &row.BackendID, &row.StorageKey}
 		for more := true; more; more = rows.Next() {

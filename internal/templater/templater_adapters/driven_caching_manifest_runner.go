@@ -196,7 +196,7 @@ func (c *CachingManifestRunner) runWithCache(
 
 	reqData, err := templater_domain.ParseRequestData(request, "")
 	if err != nil {
-		l.Error("Failed to parse request data for cache policy",
+		l.Error(ctx, "Failed to parse request data for cache policy",
 			logger_domain.Error(err),
 			logger_domain.String("path", pageDef.OriginalPath))
 		return nil, templater_dto.InternalMetadata{}, "", fmt.Errorf("parsing request data for cache policy on %q: %w", pageDef.OriginalPath, err)
@@ -207,7 +207,7 @@ func (c *CachingManifestRunner) runWithCache(
 	ttl := time.Duration(policy.MaxAgeSeconds) * time.Second
 
 	if !policy.Enabled || policy.NoStore {
-		l.Trace("Caching disabled for this page, bypassing",
+		l.Trace(ctx, "Caching disabled for this page, bypassing",
 			logger_domain.String("path", pageDef.OriginalPath))
 		return missFunction(ctx, pageDef, request)
 	}
@@ -217,13 +217,13 @@ func (c *CachingManifestRunner) runWithCache(
 	cachedEntry, err := c.cache.Get(ctx, cacheKey)
 
 	if err == nil {
-		l.Trace("AST cache hit",
+		l.Trace(ctx, "AST cache hit",
 			logger_domain.String("path", pageDef.OriginalPath),
 			logger_domain.String(logFieldCacheKey, cacheKey))
 
 		var metadata templater_dto.InternalMetadata
 		if err := json.UnmarshalString(cachedEntry.Metadata, &metadata); err != nil {
-			l.Error("Corrupt metadata in cache; invalidating entry and regenerating",
+			l.Error(ctx, "Corrupt metadata in cache; invalidating entry and regenerating",
 				logger_domain.Error(err),
 				logger_domain.String(logFieldCacheKey, cacheKey))
 			_ = c.cache.Delete(ctx, cacheKey)
@@ -262,7 +262,7 @@ func (c *CachingManifestRunner) processCacheMiss(
 	ctx, l := logger_domain.From(ctx, log)
 
 	if !errors.Is(err, ast_domain.ErrCacheMiss) {
-		l.Error("Error retrieving from cache; falling back to generating fresh content",
+		l.Error(ctx, "Error retrieving from cache; falling back to generating fresh content",
 			logger_domain.Error(err),
 			logger_domain.String(logFieldCacheKey, cacheKey))
 		return missFunction(ctx, pageDef, request)
@@ -299,13 +299,13 @@ func (c *CachingManifestRunner) handleCacheMiss(
 ) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, string, error) {
 	ctx, l := logger_domain.From(ctx, log)
 
-	l.Trace("AST cache miss",
+	l.Trace(ctx, "AST cache miss",
 		logger_domain.String(logFieldPath, pageDef.OriginalPath),
 		logger_domain.String(logFieldCacheKey, cacheKey))
 
 	freshAST, metadata, styling, err := missFunction(ctx, pageDef, request)
 	if err != nil {
-		l.Error("Failed to generate fresh AST on cache miss",
+		l.Error(ctx, "Failed to generate fresh AST on cache miss",
 			logger_domain.Error(err),
 			logger_domain.String(logFieldCacheKey, cacheKey))
 		return nil, templater_dto.InternalMetadata{}, "", fmt.Errorf("generating fresh AST on cache miss for %q: %w", pageDef.OriginalPath, err)
@@ -313,7 +313,7 @@ func (c *CachingManifestRunner) handleCacheMiss(
 
 	metadataBytes, err := json.Marshal(metadata)
 	if err != nil {
-		l.Error("Failed to encode metadata for caching; serving uncached response",
+		l.Error(ctx, "Failed to encode metadata for caching; serving uncached response",
 			logger_domain.Error(err),
 			logger_domain.String(logFieldCacheKey, cacheKey))
 		return freshAST, metadata, styling, nil
@@ -329,7 +329,7 @@ func (c *CachingManifestRunner) handleCacheMiss(
 			c.backgroundCacheWrite(backgroundCtx, cacheKey, ttl, clonedForCache, metadataBytes)
 		}()
 	default:
-		l.Trace("backgroundCacheWrite shedding due to saturated semaphore",
+		l.Trace(ctx, "backgroundCacheWrite shedding due to saturated semaphore",
 			logger_domain.String(logFieldCacheKey, cacheKey))
 	}
 
@@ -356,7 +356,7 @@ func (c *CachingManifestRunner) backgroundCacheWrite(
 
 	ctx, l := logger_domain.From(ctx, log)
 
-	l.Trace("Starting background cache write",
+	l.Trace(ctx, "Starting background cache write",
 		logger_domain.String(logFieldCacheKey, cacheKey))
 
 	entryToCache := &ast_domain.CachedASTEntry{
@@ -365,12 +365,12 @@ func (c *CachingManifestRunner) backgroundCacheWrite(
 	}
 
 	if err := c.cache.SetWithTTL(ctx, cacheKey, entryToCache, ttl); err != nil {
-		l.Error("Failed to write to AST cache in background",
+		l.Error(ctx, "Failed to write to AST cache in background",
 			logger_domain.Error(err),
 			logger_domain.String(logFieldCacheKey, cacheKey))
 		return
 	}
-	l.Trace("Background cache write successful",
+	l.Trace(ctx, "Background cache write successful",
 		logger_domain.String(logFieldCacheKey, cacheKey))
 }
 

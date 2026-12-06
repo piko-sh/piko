@@ -19,14 +19,19 @@
 package render_domain
 
 import (
+	"errors"
+	"fmt"
 	"net/http"
 	"sync"
 
+	qt "github.com/valyala/quicktemplate"
+	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/daemon/daemon_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/mem"
 	"piko.sh/piko/internal/render/render_dto"
+	"piko.sh/piko/internal/security/security_dto"
 )
 
 const (
@@ -41,6 +46,11 @@ const (
 	// renderContextDiagSliceCap caps the pool-retained length of the renderContext
 	// diagnostic and link-header slices.
 	renderContextDiagSliceCap = 256
+)
+
+var (
+	// errPrerenderedHTMLInEmail reports an email tree containing prerendered bytes.
+	errPrerenderedHTMLInEmail = errors.New("an email template node carries prerendered HTML")
 )
 
 // populateLocaleFromRequest extracts the locale from the request context.
@@ -71,6 +81,23 @@ func (rctx *renderContext) populateI18nFromConfig(siteConfig *config.WebsiteConf
 		rctx.i18nStrategy = ""
 		rctx.defaultLocale = ""
 	}
+}
+
+// writePrerenderedHTML writes prerendered bytes for a page.
+//
+// Email rendering requires the original nodes for CSS inlining and PML transformation.
+//
+// Takes node (*ast_domain.TemplateNode) which carries the prerendered bytes.
+// Takes qw (*qt.Writer) which receives the bytes.
+// Takes rctx (*renderContext) which holds the render's mode.
+//
+// Returns error which wraps errPrerenderedHTMLInEmail when the render is an email render.
+func writePrerenderedHTML(node *ast_domain.TemplateNode, qw *qt.Writer, rctx *renderContext) error {
+	if rctx.isEmailMode {
+		return fmt.Errorf("rendering a <%s> node of %s: %w", node.TagName, rctx.pageID, errPrerenderedHTMLInEmail)
+	}
+	qw.N().Z(node.PrerenderedHTML)
+	return nil
 }
 
 // clearCaches resets all cached data so the context can be reused.
@@ -106,6 +133,7 @@ func (rctx *renderContext) resetDiagnosticsAndCSRF() {
 	rctx.diagnostics.Warnings = rctx.diagnostics.Warnings[:0]
 	rctx.diagnostics.Errors = rctx.diagnostics.Errors[:0]
 	rctx.csrfPair = nil
+	rctx.csrfPairStorage = security_dto.CSRFPair{}
 	rctx.csrfOnce = sync.Once{}
 	rctx.csrfError = nil
 }
@@ -117,7 +145,6 @@ func (*RenderOrchestrator) putRenderContext(rctx *renderContext) {
 	rctx.originalCtx = nil
 	rctx.httpRequest = nil
 	rctx.httpResponse = nil
-	rctx.skipPrerenderedHTML = false
 
 	rctx.currentLocale = ""
 	rctx.i18nStrategy = ""
@@ -130,6 +157,7 @@ func (*RenderOrchestrator) putRenderContext(rctx *renderContext) {
 	}
 	rctx.componentMetadata = nil
 	rctx.csrfPair = nil
+	rctx.csrfPairStorage = security_dto.CSRFPair{}
 	rctx.csrfError = nil
 
 	for k := range rctx.registeredDynamicAssets {
@@ -173,8 +201,8 @@ func (rctx *renderContext) getBuffer() *[]byte {
 	if buffer, ok := byteBufferPool.Get().(*[]byte); ok {
 		return buffer
 	}
-	_, l := logger_domain.From(rctx.originalCtx, log)
-	l.Error("byteBufferPool returned unexpected type, allocating new instance")
+	ctx, l := logger_domain.From(rctx.originalCtx, log)
+	l.Error(ctx, "byteBufferPool returned unexpected type, allocating new instance")
 	return new(make([]byte, 0, byteBufferInitialCapacity))
 }
 

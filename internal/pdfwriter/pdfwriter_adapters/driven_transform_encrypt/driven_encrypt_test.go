@@ -239,21 +239,21 @@ func TestEncryptTransformer_UserPasswordValidation(t *testing.T) {
 		require.NoError(t, os.WriteFile(unencryptedPath, pdf, 0o644))
 		require.NoError(t, os.WriteFile(ourPath, result, 0o644))
 
-		refCmd := exec.Command("qpdf", "--encrypt", userPass, ownerPass, "256", "--", unencryptedPath, qpdfPath)
+		refCmd := exec.CommandContext(t.Context(), "qpdf", "--encrypt", userPass, ownerPass, "256", "--", unencryptedPath, qpdfPath)
 		refOut, refErr := refCmd.CombinedOutput()
 		require.NoError(t, refErr, "qpdf encrypt should succeed: %s", string(refOut))
 
-		checkRef := exec.Command("qpdf", "--password="+userPass, "--check", qpdfPath)
+		checkRef := exec.CommandContext(t.Context(), "qpdf", "--password="+userPass, "--check", qpdfPath)
 		checkRefOut, _ := checkRef.CombinedOutput()
 		t.Logf("qpdf ref check: %s", string(checkRefOut))
 		require.NotContains(t, string(checkRefOut), "invalid password", "qpdf reference should accept password")
 
-		checkOurs := exec.Command("qpdf", "--password="+userPass, "--check", ourPath)
+		checkOurs := exec.CommandContext(t.Context(), "qpdf", "--password="+userPass, "--check", ourPath)
 		checkOursOut, _ := checkOurs.CombinedOutput()
 		t.Logf("our check: %s", string(checkOursOut))
 
 		for name, path := range map[string]string{"qpdf_ref": qpdfPath, "ours": ourPath} {
-			dumpCmd := exec.Command("qpdf", "--show-encryption", "--password="+userPass, path)
+			dumpCmd := exec.CommandContext(t.Context(), "qpdf", "--show-encryption", "--password="+userPass, path)
 			dumpOut, _ := dumpCmd.CombinedOutput()
 			t.Logf("%s encryption:\n%s", name, string(dumpOut))
 		}
@@ -295,7 +295,7 @@ func TestEncryptTransformer_QpdfRoundtrip(t *testing.T) {
 	decryptedPath := filepath.Join(tmpDir, "decrypted.pdf")
 	require.NoError(t, os.WriteFile(encryptedPath, result, 0o644))
 
-	cmd := exec.Command("qpdf", "--password="+userPass, "--decrypt", encryptedPath, decryptedPath)
+	cmd := exec.CommandContext(t.Context(), "qpdf", "--password="+userPass, "--decrypt", encryptedPath, decryptedPath)
 	output, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("qpdf decrypt with user password failed: %v\noutput: %s", err, string(output))

@@ -289,7 +289,7 @@ func (d *StorageDispatcher) Start(ctx context.Context) error {
 	d.wg.Go(func() { d.runPutProcessingLoop(ctx) })
 	d.wg.Go(func() { d.runRemoveProcessingLoop(ctx) })
 
-	l.Internal("Storage dispatcher started",
+	l.Internal(ctx, "Storage dispatcher started",
 		logger_domain.String(logFieldProvider, d.providerName),
 		logger_domain.Int(logFieldBatchSize, d.batchSize),
 		logger_domain.Duration(logFieldFlushInterval, d.flushInterval))
@@ -317,14 +317,14 @@ func (d *StorageDispatcher) Stop(ctx context.Context) error {
 	}
 	d.mu.Unlock()
 
-	l.Internal("Stopping storage dispatcher", logger_domain.String(logFieldProvider, d.providerName))
+	l.Internal(ctx, "Stopping storage dispatcher", logger_domain.String(logFieldProvider, d.providerName))
 	d.wg.Wait()
 
 	d.mu.Lock()
 	d.isRunning = false
 	d.mu.Unlock()
 
-	l.Internal("Storage dispatcher stopped", logger_domain.String(logFieldProvider, d.providerName))
+	l.Internal(ctx, "Storage dispatcher stopped", logger_domain.String(logFieldProvider, d.providerName))
 	return nil
 }
 
@@ -626,11 +626,11 @@ func tryRequeue[T any](
 	case queue <- operation:
 		return true
 	case <-shutdownChan:
-		l.Warn("Dispatcher shutting down, cannot re-queue failed operation. ", logger_domain.String(logFieldKey, key))
+		l.Warn(ctx, "Dispatcher shutting down, cannot re-queue failed operation. ", logger_domain.String(logFieldKey, key))
 		logFailure()
 		return false
 	case <-ctx.Done():
-		l.Warn("Context cancelled, cannot re-queue failed operation. ", logger_domain.String(logFieldKey, key))
+		l.Warn(ctx, "Context cancelled, cannot re-queue failed operation. ", logger_domain.String(logFieldKey, key))
 		logFailure()
 		return false
 	}
@@ -665,7 +665,7 @@ func (d *StorageDispatcher) tryRequeueRemove(ctx context.Context, operation *que
 // Takes err (error) which is the error that caused the failure.
 func (d *StorageDispatcher) logPutFailure(ctx context.Context, operation *queuedPut, err error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Error("Put operation failed permanently after all retries",
+	l.Error(ctx, "Put operation failed permanently after all retries",
 		logger_domain.String(logFieldProvider, d.providerName),
 		logger_domain.String(logFieldRepository, operation.params.Repository),
 		logger_domain.String(logFieldKey, operation.params.Key),
@@ -681,7 +681,7 @@ func (d *StorageDispatcher) logPutFailure(ctx context.Context, operation *queued
 // Takes err (error) which is the error that caused the failure.
 func (d *StorageDispatcher) logRemoveFailure(ctx context.Context, operation *queuedRemove, err error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Error("Remove operation failed permanently after all retries",
+	l.Error(ctx, "Remove operation failed permanently after all retries",
 		logger_domain.String(logFieldProvider, d.providerName),
 		logger_domain.String(logFieldRepository, operation.params.Repository),
 		logger_domain.String(logFieldKey, operation.params.Key),
@@ -695,7 +695,7 @@ func (d *StorageDispatcher) logRemoveFailure(ctx context.Context, operation *que
 // Returns error when the storage dispatcher fails to stop.
 func (d *StorageDispatcher) shutdownCleanup(ctx context.Context) error {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("Executing storage dispatcher shutdown cleanup", logger_domain.String(logFieldProvider, d.providerName))
+	l.Internal(ctx, "Executing storage dispatcher shutdown cleanup", logger_domain.String(logFieldProvider, d.providerName))
 
 	shutdownCtx, cancel := context.WithTimeoutCause(context.Background(), shutdownCleanupTimeout,
 		errors.New("storage dispatcher shutdown exceeded 30s timeout"))
@@ -721,7 +721,7 @@ func (d *StorageDispatcher) handleOperationFailure(
 	ctx, l := logger_domain.From(ctx, log)
 	if operation.getAttempts() < d.maxRetries && IsRetryableError(err) {
 		operation.incrementAttempts()
-		l.Warn("Dispatcher "+operationName+" operation failed, will retry",
+		l.Warn(ctx, "Dispatcher "+operationName+" operation failed, will retry",
 			logger_domain.String(logFieldProvider, d.providerName),
 			logger_domain.String(logFieldKey, operation.getKey()),
 			logger_domain.Int(logFieldAttempt, operation.getAttempts()),
@@ -735,7 +735,7 @@ func (d *StorageDispatcher) handleOperationFailure(
 	}
 
 	d.totalFailed.Add(1)
-	l.Error("Dispatcher "+operationName+" operation failed permanently after all retries",
+	l.Error(ctx, "Dispatcher "+operationName+" operation failed permanently after all retries",
 		logger_domain.String(logFieldProvider, d.providerName),
 		logger_domain.String(logFieldKey, operation.getKey()),
 		logger_domain.Int(logFieldAttempt, operation.getAttempts()),

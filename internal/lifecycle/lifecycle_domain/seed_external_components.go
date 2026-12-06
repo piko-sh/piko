@@ -83,24 +83,24 @@ func (s *AssetSeeder) resolveExternalComponentDirs(ctx context.Context) map[stri
 
 		moduleBase, subpath, err := s.dependencies.Resolver.FindModuleBoundary(ctx, modulePath)
 		if err != nil {
-			l.Warn("Failed to find module boundary for external component",
+			l.Warn(ctx, "Failed to find module boundary for external component",
 				logger_domain.String("module_path", modulePath), logger_domain.Error(err))
 			continue
 		}
 		if subpath != "" && !filepath.IsLocal(subpath) {
-			l.Warn("Ignoring an external component path that leaves its module",
+			l.Warn(ctx, "Ignoring an external component path that leaves its module",
 				logger_domain.String("module_path", modulePath), logger_domain.String("subpath", subpath))
 			continue
 		}
 		moduleDir, err := s.dependencies.Resolver.GetModuleDir(ctx, moduleBase)
 		if err != nil {
-			l.Warn("Failed to resolve module directory for external component",
+			l.Warn(ctx, "Failed to resolve module directory for external component",
 				logger_domain.String("module_base", moduleBase), logger_domain.Error(err))
 			continue
 		}
 		absDir := s.dependencies.FileSystem.Join(moduleDir, subpath)
 		result[absDir] = modulePath
-		l.Internal("Resolved external component directory",
+		l.Internal(ctx, "Resolved external component directory",
 			logger_domain.String("module_path", modulePath), logger_domain.String("resolved_dir", absDir))
 	}
 	return result
@@ -135,7 +135,7 @@ func (s *AssetSeeder) externalSeedFile(ctx context.Context, absDir, prefix, absP
 	relPath, err := s.dependencies.FileSystem.Rel(absDir, absPath)
 	if err != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Could not determine the relative path of an external file to seed",
+		l.Warn(ctx, "Could not determine the relative path of an external file to seed",
 			logger_domain.String(fieldPath, absPath), logger_domain.Error(err))
 		return SeedFile{}, false
 	}

@@ -147,14 +147,14 @@ func templateRefNames(tree *ast_domain.TemplateAST) (map[string]struct{}, bool) 
 	names := make(map[string]struct{})
 	isDynamic := false
 	tree.Walk(func(node *ast_domain.TemplateNode) bool {
-		if node.DirRef != nil && node.DirRef.RawExpression != "" {
-			names[node.DirRef.RawExpression] = struct{}{}
+		if node.GetDirective(ast_domain.DirectiveRef) != nil && node.GetDirective(ast_domain.DirectiveRef).RawExpression != "" {
+			names[node.GetDirective(ast_domain.DirectiveRef).RawExpression] = struct{}{}
 		}
-		if _, bound := node.Binds[refAttributeName]; bound {
+		if _, bound := node.Binds()[refAttributeName]; bound {
 			isDynamic = true
 		}
-		for index := range node.DynamicAttributes {
-			if strings.EqualFold(node.DynamicAttributes[index].Name, refAttributeName) {
+		for index := range node.DynamicAttributes() {
+			if strings.EqualFold(node.DynamicAttributes()[index].Name, refAttributeName) {
 				isDynamic = true
 			}
 		}

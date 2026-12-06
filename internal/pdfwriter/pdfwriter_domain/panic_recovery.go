@@ -47,7 +47,7 @@ func StorePanicAsError(ctx context.Context, operation string, recovered any, err
 		return
 	}
 	_, l := logger_domain.From(ctx, log)
-	l.Warn("Recovered from a panic in the PDF pipeline",
+	l.Warn(ctx, "Recovered from a panic in the PDF pipeline",
 		logger_domain.String("operation", operation),
 		logger_domain.String("recovered", fmt.Sprintf("%v", recovered)),
 		logger_domain.String("stack", string(debug.Stack())),

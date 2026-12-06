@@ -24,48 +24,59 @@ import (
 	"piko.sh/piko/internal/inspector/inspector_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
-	"piko.sh/safedisk"
 )
 
-// typeUniverseFingerprinter computes the inspector's type universe fingerprint for the
-// coordinator's Tier-1 key.
+// typeUniverseFingerprinter computes module keys using the shared fingerprint and loader
+// configuration.
 type typeUniverseFingerprinter struct {
-	// factory opens the sandbox for reading go.mod and go.sum, defaulting to the project
-	// base directory.
-	factory safedisk.Factory
+	// fingerprinter is the process's single universe key owner.
+	fingerprinter *inspector_domain.UniverseFingerprinter
 
-	// options configures the fingerprint's limits.
-	options []inspector_domain.FingerprintOption
-
-	// config is the inspector configuration the fingerprint covers.
-	config inspector_dto.Config
+	// config produces the loader configuration for a module.
+	config func(baseDir, moduleName string) inspector_dto.Config
 }
 
-// TypeUniverseFingerprint returns the current fingerprint.
+// UniverseKey returns the type universe key of a module.
 //
-// Returns string which is the digest.
+// Takes baseDir (string) which is the module root.
+// Takes moduleName (string) which is the module path.
+//
+// Returns inspector_dto.UniverseKey which identifies the type universe.
 // Returns error when the inputs cannot be read.
-func (f typeUniverseFingerprinter) TypeUniverseFingerprint(ctx context.Context) (string, error) {
-	return inspector_domain.TypeUniverseFingerprint(ctx, f.config, f.factory, f.options...)
+func (f typeUniverseFingerprinter) UniverseKey(ctx context.Context, baseDir string, moduleName string) (inspector_dto.UniverseKey, error) {
+	return f.fingerprinter.UniverseKey(ctx, f.config(baseDir, moduleName))
 }
 
-// newTypeUniverseFingerprinter constructs a fingerprinter from the type inspector's
-// loading settings.
+// newTypeUniverseFingerprinter returns the coordinator's port over the shared
+// fingerprinter.
 //
-// Returns typeUniverseFingerprinter which computes the fingerprint.
+// Returns typeUniverseFingerprinter which computes universe keys.
 func (c *Container) newTypeUniverseFingerprinter() typeUniverseFingerprinter {
-	factory, err := c.GetSandboxFactory()
-	if err != nil {
-		_, l := logger_domain.From(c.GetAppContext(), log)
-		l.Warn("Sandbox factory unavailable; the type universe fingerprint reads module files through a sandbox rooted at the project",
-			logger_domain.Error(err))
-		factory = nil
-	}
-	return typeUniverseFingerprinter{factory: factory, config: c.typeInspectorConfig(""), options: c.typeUniverseFingerprintOptions()}
+	return typeUniverseFingerprinter{fingerprinter: c.getUniverseFingerprinter(), config: c.typeInspectorConfig}
 }
 
-// typeUniverseFingerprintOptions returns the fingerprint options both the coordinator's
-// key and the type builder's key use, so they agree on the walk limit.
+// getUniverseFingerprinter returns the fingerprint cache shared by the coordinator and
+// type builder.
+//
+// Returns *inspector_domain.UniverseFingerprinter which is created on first use.
+func (c *Container) getUniverseFingerprinter() *inspector_domain.UniverseFingerprinter {
+	c.universeFingerprinterOnce.Do(func() {
+		factory, err := c.GetSandboxFactory()
+		if err != nil {
+			ctx, l := logger_domain.From(c.GetAppContext(), log)
+			l.Warn(ctx, "Sandbox factory unavailable; the type universe fingerprint reads module files through a sandbox rooted at each module",
+				logger_domain.Error(err))
+			factory = nil
+		}
+		options := append(c.typeUniverseFingerprintOptions(),
+			inspector_domain.WithReplaceTargetVersions(containerReplaceTargetVersions{container: c}))
+		c.universeFingerprinter = inspector_domain.NewUniverseFingerprinter(factory, options...)
+	})
+	return c.universeFingerprinter
+}
+
+// typeUniverseFingerprintOptions returns the fingerprint options of the shared
+// fingerprinter.
 //
 // Returns []inspector_domain.FingerprintOption which is empty with the defaults.
 func (c *Container) typeUniverseFingerprintOptions() []inspector_domain.FingerprintOption {

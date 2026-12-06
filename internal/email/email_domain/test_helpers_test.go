@@ -36,7 +36,7 @@ import (
 
 type emailDLQ = deadletter_domain.MockDeadLetterPort[*email_dto.DeadLetterEntry]
 
-func newTestLogger() logger_domain.Logger {
+func newTestLogger() *logger_domain.Logger {
 	base := slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelError}))
 	return logger_domain.New(base, "email-domain-test")
 }

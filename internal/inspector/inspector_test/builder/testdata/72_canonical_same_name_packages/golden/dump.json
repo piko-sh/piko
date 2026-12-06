@@ -1,0 +1,227 @@
+{
+  "packages": {
+    "testcase_72_canonical_same_name_packages": {
+      "file_imports": {
+        "72_canonical_same_name_packages/src/main.go": {
+          "impostor": "testcase_72_canonical_same_name_packages/impostor",
+          "store": "testcase_72_canonical_same_name_packages/store"
+        }
+      },
+      "named_types": {},
+      "funcs": {},
+      "variables": {
+        "Contract": {
+          "name": "Contract",
+          "type_string": "store.Store",
+          "canonical_type_string": "testcase_72_canonical_same_name_packages/store.Store",
+          "underlying_type_string": "interface{Get(key models.Key) bool}",
+          "defined_in_file_path": "72_canonical_same_name_packages/src/main.go",
+          "definition_line": 28,
+          "definition_column": 5
+        },
+        "Default": {
+          "name": "Default",
+          "type_string": "impostor.Impostor",
+          "canonical_type_string": "testcase_72_canonical_same_name_packages/impostor.Impostor",
+          "underlying_type_string": "struct{Key models.Key}",
+          "defined_in_file_path": "72_canonical_same_name_packages/src/main.go",
+          "definition_line": 26,
+          "definition_column": 5
+        }
+      },
+      "path": "testcase_72_canonical_same_name_packages",
+      "name": "main"
+    },
+    "testcase_72_canonical_same_name_packages/impostor": {
+      "file_imports": {
+        "72_canonical_same_name_packages/src/impostor/impostor.go": {
+          "models": "testcase_72_canonical_same_name_packages/vendorb/models"
+        }
+      },
+      "named_types": {
+        "Impostor": {
+          "name": "Impostor",
+          "package_path": "testcase_72_canonical_same_name_packages/impostor",
+          "defined_in_file_path": "72_canonical_same_name_packages/src/impostor/impostor.go",
+          "type_string": "impostor.Impostor",
+          "underlying_type_string": "struct{Key models.Key}",
+          "canonical_type_string": "testcase_72_canonical_same_name_packages/impostor.Impostor",
+          "canonical_underlying_type_string": "struct{Key testcase_72_canonical_same_name_packages/vendorb/models.Key}",
+          "fields": [
+            {
+              "definition_file_path": "72_canonical_same_name_packages/src/impostor/impostor.go",
+              "declaring_pkg_path": "testcase_72_canonical_same_name_packages/impostor",
+              "pkg_path": "testcase_72_canonical_same_name_packages/vendorb/models",
+              "underlying_type_string": "string",
+              "declaring_type_name": "Impostor",
+              "name": "Key",
+              "type_string": "models.Key",
+              "canonical_type_string": "testcase_72_canonical_same_name_packages/vendorb/models.Key",
+              "raw_tag": "",
+              "definition_line": 24,
+              "definition_column": 2,
+              "is_underlying_primitive": true,
+              "is_internal_type": false,
+              "is_embedded": false,
+              "is_underlying_internal_type": true
+            }
+          ],
+          "methods": [
+            {
+              "name": "Get",
+              "type_string": "bool",
+              "underlying_type_string": "bool",
+              "declaring_pkg_path": "testcase_72_canonical_same_name_packages/impostor",
+              "declaring_type_name": "Impostor",
+              "definition_file_path": "72_canonical_same_name_packages/src/impostor/impostor.go",
+              "signature": {
+                "params": [
+                  "models.Key"
+                ],
+                "param_names": [
+                  "key"
+                ],
+                "results": [
+                  "bool"
+                ],
+                "canonical_params": [
+                  "testcase_72_canonical_same_name_packages/vendorb/models.Key"
+                ],
+                "canonical_results": [
+                  "bool"
+                ]
+              },
+              "definition_line": 27,
+              "definition_column": 17,
+              "is_pointer_receiver": false
+            }
+          ],
+          "type_params": [],
+          "stringability": 0,
+          "is_alias": false,
+          "definition_line": 23,
+          "definition_column": 6
+        }
+      },
+      "funcs": {},
+      "path": "testcase_72_canonical_same_name_packages/impostor",
+      "name": "impostor"
+    },
+    "testcase_72_canonical_same_name_packages/store": {
+      "file_imports": {
+        "72_canonical_same_name_packages/src/store/store.go": {
+          "models": "testcase_72_canonical_same_name_packages/vendora/models"
+        }
+      },
+      "named_types": {
+        "Store": {
+          "name": "Store",
+          "package_path": "testcase_72_canonical_same_name_packages/store",
+          "defined_in_file_path": "72_canonical_same_name_packages/src/store/store.go",
+          "type_string": "store.Store",
+          "underlying_type_string": "interface{Get(key models.Key) bool}",
+          "canonical_type_string": "testcase_72_canonical_same_name_packages/store.Store",
+          "canonical_underlying_type_string": "interface{Get(key testcase_72_canonical_same_name_packages/vendora/models.Key) bool}",
+          "fields": null,
+          "methods": [
+            {
+              "name": "Get",
+              "type_string": "bool",
+              "underlying_type_string": "bool",
+              "declaring_pkg_path": "testcase_72_canonical_same_name_packages/store",
+              "declaring_type_name": "Store",
+              "definition_file_path": "72_canonical_same_name_packages/src/store/store.go",
+              "signature": {
+                "params": [
+                  "models.Key"
+                ],
+                "param_names": [
+                  "key"
+                ],
+                "results": [
+                  "bool"
+                ],
+                "canonical_params": [
+                  "testcase_72_canonical_same_name_packages/vendora/models.Key"
+                ],
+                "canonical_results": [
+                  "bool"
+                ]
+              },
+              "definition_line": 24,
+              "definition_column": 2,
+              "is_pointer_receiver": false
+            }
+          ],
+          "type_params": [],
+          "stringability": 0,
+          "is_alias": false,
+          "definition_line": 23,
+          "definition_column": 6
+        }
+      },
+      "funcs": {},
+      "path": "testcase_72_canonical_same_name_packages/store",
+      "name": "store"
+    },
+    "testcase_72_canonical_same_name_packages/vendora/models": {
+      "file_imports": {
+        "72_canonical_same_name_packages/src/vendora/models/models.go": {}
+      },
+      "named_types": {
+        "Key": {
+          "name": "Key",
+          "package_path": "testcase_72_canonical_same_name_packages/vendora/models",
+          "defined_in_file_path": "72_canonical_same_name_packages/src/vendora/models/models.go",
+          "type_string": "models.Key",
+          "underlying_type_string": "string",
+          "canonical_type_string": "testcase_72_canonical_same_name_packages/vendora/models.Key",
+          "canonical_underlying_type_string": "string",
+          "fields": null,
+          "methods": [],
+          "type_params": [],
+          "stringability": 0,
+          "is_alias": false,
+          "definition_line": 21,
+          "definition_column": 6
+        }
+      },
+      "funcs": {},
+      "path": "testcase_72_canonical_same_name_packages/vendora/models",
+      "name": "models"
+    },
+    "testcase_72_canonical_same_name_packages/vendorb/models": {
+      "file_imports": {
+        "72_canonical_same_name_packages/src/vendorb/models/models.go": {}
+      },
+      "named_types": {
+        "Key": {
+          "name": "Key",
+          "package_path": "testcase_72_canonical_same_name_packages/vendorb/models",
+          "defined_in_file_path": "72_canonical_same_name_packages/src/vendorb/models/models.go",
+          "type_string": "models.Key",
+          "underlying_type_string": "string",
+          "canonical_type_string": "testcase_72_canonical_same_name_packages/vendorb/models.Key",
+          "canonical_underlying_type_string": "string",
+          "fields": null,
+          "methods": [],
+          "type_params": [],
+          "stringability": 0,
+          "is_alias": false,
+          "definition_line": 21,
+          "definition_column": 6
+        }
+      },
+      "funcs": {},
+      "path": "testcase_72_canonical_same_name_packages/vendorb/models",
+      "name": "models"
+    }
+  },
+  "file_to_package": {
+    "72_canonical_same_name_packages/src/impostor/impostor.go": "testcase_72_canonical_same_name_packages/impostor",
+    "72_canonical_same_name_packages/src/main.go": "testcase_72_canonical_same_name_packages",
+    "72_canonical_same_name_packages/src/store/store.go": "testcase_72_canonical_same_name_packages/store",
+    "72_canonical_same_name_packages/src/vendora/models/models.go": "testcase_72_canonical_same_name_packages/vendora/models",
+    "72_canonical_same_name_packages/src/vendorb/models/models.go": "testcase_72_canonical_same_name_packages/vendorb/models"
+  }
+}

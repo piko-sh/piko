@@ -224,7 +224,7 @@ func TestWithAutoNextPort(t *testing.T) {
 func TestServer_AutoNextPort_SkipsOccupiedPort(t *testing.T) {
 	t.Parallel()
 
-	blocker, err := net.Listen("tcp", "127.0.0.1:0")
+	blocker, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	defer func() { _ = blocker.Close() }()
 
@@ -257,7 +257,7 @@ func TestServer_AutoNextPort_SkipsOccupiedPort(t *testing.T) {
 func TestServer_AutoNextPort_Disabled_FailsOnOccupiedPort(t *testing.T) {
 	t.Parallel()
 
-	blocker, err := net.Listen("tcp", "127.0.0.1:0")
+	blocker, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	defer func() { _ = blocker.Close() }()
 
@@ -299,11 +299,11 @@ func TestServer_Address_ReturnsActualAfterStart(t *testing.T) {
 func TestIsPortInUseError_True(t *testing.T) {
 	t.Parallel()
 
-	blocker, err := net.Listen("tcp", "127.0.0.1:0")
+	blocker, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	defer func() { _ = blocker.Close() }()
 
-	_, err = net.Listen("tcp", blocker.Addr().String())
+	_, err = new(net.ListenConfig).Listen(t.Context(), "tcp", blocker.Addr().String())
 	require.Error(t, err)
 	assert.True(t, netutil.IsPortInUseError(err))
 }

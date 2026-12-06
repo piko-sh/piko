@@ -107,7 +107,7 @@ func mountAssetHandler(
 
 func getServedBody(t *testing.T, handler http.Handler, url string) (int, string) {
 	t.Helper()
-	request := httptest.NewRequest(http.MethodGet, url, nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)
 	response := recorder.Result()

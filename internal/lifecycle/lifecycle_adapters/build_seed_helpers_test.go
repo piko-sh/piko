@@ -32,7 +32,7 @@ import (
 type walkOnlySink struct {
 	*buildSeedSink
 	seeded []lifecycle_domain.SeedFile
-	mu sync.Mutex
+	mu     sync.Mutex
 }
 
 func (s *walkOnlySink) SeedFile(_ context.Context, file lifecycle_domain.SeedFile) {
@@ -54,7 +54,7 @@ func (s *walkOnlySink) events() []lifecycle_dto.FileEvent {
 
 func walkSources(ctx context.Context, bs *buildService) (*walkOnlySink, error) {
 	sink := &walkOnlySink{buildSeedSink: &buildSeedSink{bs: bs}}
-	plan := bs.seedPlan()
+	plan := bs.seedPlan(ctx)
 	plan.Theme, plan.Captcha, plan.ExternalSources = false, false, false
 	seeder := lifecycle_domain.NewAssetSeeder(lifecycle_domain.AssetSeederDependencies{Resolver: bs.resolver})
 	return sink, seeder.SeedForBuild(ctx, plan, sink)

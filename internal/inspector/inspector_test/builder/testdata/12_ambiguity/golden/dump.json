@@ -11,6 +11,8 @@
           "defined_in_file_path": "12_ambiguity/src/main.go",
           "type_string": "main.DB",
           "underlying_type_string": "struct{}",
+          "canonical_type_string": "testcase_12_ambiguity.DB",
+          "canonical_underlying_type_string": "struct{}",
           "fields": [],
           "methods": [
             {
@@ -41,6 +43,8 @@
           "defined_in_file_path": "12_ambiguity/src/main.go",
           "type_string": "main.Logger",
           "underlying_type_string": "struct{}",
+          "canonical_type_string": "testcase_12_ambiguity.Logger",
+          "canonical_underlying_type_string": "struct{}",
           "fields": [],
           "methods": [
             {
@@ -71,6 +75,8 @@
           "defined_in_file_path": "12_ambiguity/src/main.go",
           "type_string": "main.Service",
           "underlying_type_string": "struct{main.Logger; main.DB}",
+          "canonical_type_string": "testcase_12_ambiguity.Service",
+          "canonical_underlying_type_string": "struct{testcase_12_ambiguity.Logger; testcase_12_ambiguity.DB}",
           "fields": [
             {
               "definition_file_path": "12_ambiguity/src/main.go",
@@ -80,6 +86,7 @@
               "declaring_type_name": "Service",
               "name": "Logger",
               "type_string": "main.Logger",
+              "canonical_type_string": "testcase_12_ambiguity.Logger",
               "raw_tag": "",
               "definition_line": 30,
               "definition_column": 2,
@@ -95,6 +102,7 @@
               "declaring_type_name": "Service",
               "name": "DB",
               "type_string": "main.DB",
+              "canonical_type_string": "testcase_12_ambiguity.DB",
               "raw_tag": "",
               "definition_line": 31,
               "definition_column": 2,

@@ -36,6 +36,7 @@ import (
 	"piko.sh/piko/internal/goimportname"
 	"piko.sh/piko/internal/i18n/i18n_domain"
 	"piko.sh/piko/internal/sfcparser"
+	"piko.sh/safeconv"
 )
 
 const (
@@ -90,17 +91,10 @@ func (e *scriptBlockParseError) Error() string {
 	return "cannot parse <script> snippet: " + e.reason
 }
 
-// knownScript is a component's already analysed Go script, reused when the script is
-// known not to have changed.
-type knownScript struct {
-	// script is the analysed script.
-	script *annotator_dto.ParsedScript
-
-	// pikoImports are the script's .pk imports.
-	pikoImports []annotator_dto.PikoImport
-}
-
 // ParsePK parses an SFC file and extracts its template, script, and i18n blocks.
+//
+// Invalid source blocks or translations prevent a result. When the component is
+// available, template errors take precedence over script errors.
 //
 // Takes data ([]byte) which contains the raw SFC file content.
 // Takes sourcePath (string) which identifies the file path for error messages.
@@ -111,62 +105,31 @@ type knownScript struct {
 // Returns error when the script or i18n blocks cannot be parsed. Template errors are
 // returned with a partial component to support LSP features.
 func ParsePK(ctx context.Context, data []byte, sourcePath string) (*annotator_dto.ParsedComponent, Sources, error) {
-	return parsePK(ctx, data, sourcePath, nil)
-}
-
-// parsePK parses a component with optional reuse of its Go script analysis.
-//
-// Reuse requires an unchanged script. Invalid source blocks or translations prevent a
-// result. When the component is available, template errors take precedence over script
-// errors.
-//
-// Takes data ([]byte) which contains the raw SFC file content.
-// Takes sourcePath (string) which identifies the file path for error messages.
-// Takes reuse (*knownScript) which supplies the analysis of the unchanged script, or is
-// nil to analyse the script.
-//
-// Returns *annotator_dto.ParsedComponent which can contain a partial component on a
-// template or script error.
-// Returns Sources which holds the separated source blocks.
-// Returns error when a source block, translation, template or Go script cannot be parsed.
-func parsePK(ctx context.Context, data []byte, sourcePath string, reuse *knownScript) (*annotator_dto.ParsedComponent, Sources, error) {
 	sfcResult, srcs, err := parseAndSeparateSFC(data)
 	if err != nil {
 		return nil, srcs, err
 	}
 
-	templateStartLocation := ast_domain.Location{Line: sfcResult.TemplateContentLocation.Line, Column: sfcResult.TemplateContentLocation.Column, Offset: 0}
+	templateStartLocation := ast_domain.Location{Line: safeconv.IntToInt32(sfcResult.TemplateContentLocation.Line), Column: safeconv.IntToInt32(sfcResult.TemplateContentLocation.Column)}
 
 	parsedTemplate, templateErr := parseTemplateBlock(ctx, srcs.TemplateSource, sourcePath, templateStartLocation)
 
 	scriptBlockDiagnostics := validateScriptBlocks(sfcResult, sourcePath)
-	if len(scriptBlockDiagnostics) > 0 {
-		if parsedTemplate != nil {
-			parsedTemplate.Diagnostics = append(parsedTemplate.Diagnostics, scriptBlockDiagnostics...)
-		}
+	if parsedTemplate != nil {
+		parsedTemplate.Diagnostics = append(parsedTemplate.Diagnostics, scriptBlockDiagnostics...)
 	}
 
 	var scriptStartLocation ast_domain.Location
 	if goScript, ok := sfcResult.GoScript(); ok {
 		scriptStartLocation = ast_domain.Location{
-			Line:   goScript.ContentLocation.Line,
-			Column: goScript.ContentLocation.Column,
-			Offset: 0,
+			Line:   safeconv.IntToInt32(goScript.ContentLocation.Line),
+			Column: safeconv.IntToInt32(goScript.ContentLocation.Column),
 		}
 	}
 
-	var (
-		parsedScript *annotator_dto.ParsedScript
-		pikoImports  []annotator_dto.PikoImport
-		scriptErr    error
-	)
-	if reuse != nil {
-		parsedScript, pikoImports = reuse.script, reuse.pikoImports
-	} else {
-		parsedScript, pikoImports, scriptErr = analyseGoScript(srcs.ScriptSource, scriptStartLocation)
-	}
+	parsedScript, pikoImports, scriptErr := analyseGoScript(srcs.ScriptSource, scriptStartLocation)
 
-	localTranslations, i18nErr := parseI18nBlocksInto(parsedTemplate, sfcResult, sourcePath)
+	localTranslations, i18nErr := parseI18nBlocksInto(ctx, parsedTemplate, sfcResult, sourcePath)
 	if i18nErr != nil {
 		return nil, srcs, i18nErr
 	}
@@ -176,6 +139,16 @@ func parsePK(ctx context.Context, data []byte, sourcePath string, reuse *knownSc
 	}
 
 	component := buildParsedComponent(parsedTemplate, parsedScript, localTranslations, sourcePath, sfcResult, pikoImports)
+
+	for _, diagnostic := range newStructuralDiagnostics(sfcResult, sourcePath) {
+		templateErr = attachComponentDiagnostic(component, templateErr, diagnostic, srcs.TemplateSource)
+	}
+
+	if parsedTemplate == nil && scriptErr == nil {
+		for _, diagnostic := range scriptBlockDiagnostics {
+			templateErr = attachComponentDiagnostic(component, templateErr, diagnostic, srcs.TemplateSource)
+		}
+	}
 
 	collectionDiagnostic := applyCollectionDirective(component, sfcResult, parsedScript, sourcePath)
 	if collectionDiagnostic != nil && scriptErr == nil {
@@ -251,6 +224,28 @@ func parseAndSeparateSFC(data []byte) (*sfcparser.ParseResult, Sources, error) {
 	return sfcResult, srcs, nil
 }
 
+// newStructuralDiagnostics converts the structural problems the SFC parser recovered
+// from, such as an unclosed comment or block, into error diagnostics.
+//
+// Takes sfcResult (*sfcparser.ParseResult) which holds the parser's structural findings.
+// Takes sourcePath (string) which is the file path for diagnostic reporting.
+//
+// Returns []*ast_domain.Diagnostic which holds one error per structural problem.
+func newStructuralDiagnostics(sfcResult *sfcparser.ParseResult, sourcePath string) []*ast_domain.Diagnostic {
+	diagnostics := make([]*ast_domain.Diagnostic, 0, len(sfcResult.Diagnostics))
+	for _, structural := range sfcResult.Diagnostics {
+		diagnostics = append(diagnostics, ast_domain.NewDiagnosticWithCode(
+			ast_domain.Error,
+			structural.Message,
+			"",
+			annotator_dto.CodeUnclosedBlock,
+			ast_domain.Location{Line: safeconv.IntToInt32(structural.Location.Line), Column: safeconv.IntToInt32(structural.Location.Column)},
+			sourcePath,
+		))
+	}
+	return diagnostics
+}
+
 // validateScriptBlocks checks all script blocks for missing or unrecognised lang/type
 // attributes and returns diagnostics for any problems found.
 //
@@ -268,9 +263,8 @@ func validateScriptBlocks(sfcResult *sfcparser.ParseResult, sourcePath string) [
 		}
 
 		location := ast_domain.Location{
-			Line:   script.Location.Line,
-			Column: script.Location.Column,
-			Offset: 0,
+			Line:   safeconv.IntToInt32(script.Location.Line),
+			Column: safeconv.IntToInt32(script.Location.Column),
 		}
 
 		var message string
@@ -327,14 +321,14 @@ func buildParsedComponent(
 	if clientScriptBlock, ok := sfcResult.ClientScript(); ok {
 		clientScript = clientScriptBlock.Content
 		clientScriptLocation = ast_domain.Location{
-			Line:   clientScriptBlock.ContentLocation.Line,
-			Column: clientScriptBlock.ContentLocation.Column,
-			Offset: 0,
+			Line:   safeconv.IntToInt32(clientScriptBlock.ContentLocation.Line),
+			Column: safeconv.IntToInt32(clientScriptBlock.ContentLocation.Column),
 		}
 	}
 
 	component := &annotator_dto.ParsedComponent{
 		Template:               parsedTemplate,
+		ReleasedTemplate:       nil,
 		Script:                 parsedScript,
 		LocalTranslations:      localTranslations,
 		SourcePath:             sourcePath,
@@ -472,7 +466,7 @@ func newCollectionSourceNotFoundDiagnostic(alias string, templateLocation sfcpar
 			"import the content module under that name", alias),
 		fmt.Sprintf("p-collection-source=%q", alias),
 		annotator_dto.CodeCollectionSourceNotFound,
-		ast_domain.Location{Line: templateLocation.Line, Column: templateLocation.Column, Offset: 0},
+		ast_domain.Location{Line: safeconv.IntToInt32(templateLocation.Line), Column: safeconv.IntToInt32(templateLocation.Column)},
 		sourcePath,
 	)
 }
@@ -636,7 +630,7 @@ func categoriseImportDecl(genDecl *goast.GenDecl, fset *token.FileSet, pikoImpor
 // Takes pikoImports (*[]annotator_dto.PikoImport) which collects Piko imports.
 // Takes goImports (*[]*goast.ImportSpec) which collects standard Go imports.
 func categoriseImportSpec(impSpec *goast.ImportSpec, fset *token.FileSet, pikoImports *[]annotator_dto.PikoImport, goImports *[]*goast.ImportSpec) {
-	pathVal := strings.Trim(impSpec.Path.Value, `"`)
+	pathVal := importSpecPath(impSpec)
 
 	if isPikoImport(pathVal) {
 		pikoImport := createPikoImport(impSpec, fset, pathVal)
@@ -644,6 +638,21 @@ func categoriseImportSpec(impSpec *goast.ImportSpec, fset *token.FileSet, pikoIm
 	} else {
 		*goImports = append(*goImports, impSpec)
 	}
+}
+
+// importSpecPath returns an import's path without its quotes, whether it is written as an
+// interpreted or a raw string literal.
+//
+// Takes spec (*goast.ImportSpec) which is the import to read.
+//
+// Returns string which is the unquoted path, or the literal with its delimiters trimmed
+// when it is not a valid string literal.
+func importSpecPath(spec *goast.ImportSpec) string {
+	path, err := strconv.Unquote(spec.Path.Value)
+	if err != nil {
+		return strings.Trim(spec.Path.Value, "`\"")
+	}
+	return path
 }
 
 // isPikoImport checks whether an import path is a Piko template import.
@@ -670,9 +679,8 @@ func createPikoImport(impSpec *goast.ImportSpec, fset *token.FileSet, pathVal st
 
 	position := fset.Position(impSpec.Path.Pos())
 	location := ast_domain.Location{
-		Line:   position.Line,
-		Column: position.Column,
-		Offset: position.Offset,
+		Line:   safeconv.IntToInt32(position.Line),
+		Column: safeconv.IntToInt32(position.Column),
 	}
 
 	return annotator_dto.PikoImport{
@@ -838,13 +846,13 @@ func parseI18nBlocks(sfcResult *sfcparser.ParseResult, sourcePath string) (i18n_
 // Returns i18n_domain.Translations which contains the flattened translations grouped by
 // locale.
 // Returns error when an i18n JSON block cannot be parsed.
-func parseI18nBlocksInto(template *ast_domain.TemplateAST, sfcResult *sfcparser.ParseResult, sourcePath string) (i18n_domain.Translations, error) {
+func parseI18nBlocksInto(ctx context.Context, template *ast_domain.TemplateAST, sfcResult *sfcparser.ParseResult, sourcePath string) (i18n_domain.Translations, error) {
 	translations, err := parseI18nBlocks(sfcResult, sourcePath)
 	if err != nil {
 		return nil, err
 	}
 	if template != nil {
-		template.Diagnostics = append(template.Diagnostics, newI18nTemplateDiagnostics(translations, sfcResult, sourcePath)...)
+		template.Diagnostics = append(template.Diagnostics, newI18nTemplateDiagnostics(ctx, translations, sfcResult, sourcePath)...)
 	}
 	return translations, nil
 }
@@ -859,16 +867,16 @@ func parseI18nBlocksInto(template *ast_domain.TemplateAST, sfcResult *sfcparser.
 //
 // Returns []*ast_domain.Diagnostic which holds one warning per template that cannot be
 // parsed, or nil when every template parses.
-func newI18nTemplateDiagnostics(translations i18n_domain.Translations, sfcResult *sfcparser.ParseResult, sourcePath string) []*ast_domain.Diagnostic {
+func newI18nTemplateDiagnostics(ctx context.Context, translations i18n_domain.Translations, sfcResult *sfcparser.ParseResult, sourcePath string) []*ast_domain.Diagnostic {
 	if len(translations) == 0 || len(sfcResult.I18nBlocks) == 0 {
 		return nil
 	}
-	problems := i18n_domain.NewStore("").AddAllTranslations(translations)
+	problems := i18n_domain.NewStore("").AddAllTranslations(ctx, translations)
 	if len(problems) == 0 {
 		return nil
 	}
 	blockLocation := sfcResult.I18nBlocks[0].Location
-	location := ast_domain.Location{Line: blockLocation.Line, Column: blockLocation.Column, Offset: 0}
+	location := ast_domain.Location{Line: safeconv.IntToInt32(blockLocation.Line), Column: safeconv.IntToInt32(blockLocation.Column)}
 	diagnostics := make([]*ast_domain.Diagnostic, 0, len(problems))
 	for _, problem := range problems {
 		diagnostics = append(diagnostics, ast_domain.NewDiagnostic(

@@ -200,6 +200,9 @@ func Fuzzers() map[string]GoFuzzer {
 		"raw-expression":       {Package: "piko.sh/piko/internal/ast/ast_domain", Function: "FuzzParseExpression"},
 		"maths":                {Package: "piko.sh/piko/wdk/maths", Function: "FuzzBigIntArithmetic"},
 		"encoding":             {Package: "piko.sh/piko/wdk/encoding", Function: "FuzzEncodeBytesBase58RoundTrip"},
+		"generator-emission":   {Package: "piko.sh/piko/internal/generator/generator_test/generator", Function: "FuzzGeneratorEmission"},
+		"action-payload":       {Package: "piko.sh/piko/internal/generator/generator_helpers", Function: "FuzzActionPayloadRoundTripsThroughClientDecode"},
+		"static-prerender":     {Package: "piko.sh/piko/internal/generator/generator_adapters/driven_code_emitter_go_literal", Function: "FuzzStaticPrerenderMatchesHoistedEmission"},
 	}
 }
 

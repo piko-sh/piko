@@ -114,7 +114,7 @@ func fetch(server *piko.SSRServer, urlPath string) (int, []byte, error) {
 	if handler == nil {
 		return 0, nil, errors.New("GetHandler returned nil - daemon not built")
 	}
-	request := httptest.NewRequest(http.MethodGet, urlPath, nil)
+	request := httptest.NewRequestWithContext(context.Background(), http.MethodGet, urlPath, nil)
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)
 	response := recorder.Result()

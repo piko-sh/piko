@@ -384,7 +384,7 @@ func (d *NotificationDispatcher) Start(ctx context.Context) error {
 		return d.Stop(shutdownCtx)
 	})
 
-	l.Internal("Notification dispatcher started",
+	l.Internal(ctx, "Notification dispatcher started",
 		logger_domain.Int("batch_size", d.batchSize),
 		logger_domain.Duration("flush_interval", d.flushInterval),
 		logger_domain.Int("max_retries", d.retryConfig.MaxRetries))
@@ -415,7 +415,7 @@ func (d *NotificationDispatcher) Stop(ctx context.Context) error {
 
 	d.wg.Wait()
 
-	l.Internal("Notification dispatcher stopped")
+	l.Internal(ctx, "Notification dispatcher stopped")
 
 	return nil
 }
@@ -573,7 +573,7 @@ func (d *NotificationDispatcher) getOrCreateCircuitBreaker(ctx context.Context, 
 		},
 		OnStateChange: func(_ string, from gobreaker.State, to gobreaker.State) {
 			_, cbL := logger_domain.From(ctx, log)
-			cbL.Internal("Circuit breaker state changed",
+			cbL.Internal(ctx, "Circuit breaker state changed",
 				logger_domain.String("provider", providerName),
 				logger_domain.String("from", from.String()),
 				logger_domain.String("to", to.String()))
@@ -748,7 +748,7 @@ func (d *NotificationDispatcher) sendToSingleProvider(ctx context.Context, provi
 
 	if sendErr != nil {
 		notificationSendErrorCount.Add(ctx, 1)
-		l.Warn("Failed to send notification",
+		l.Warn(ctx, "Failed to send notification",
 			logger_domain.String("provider", providerName),
 			logger_domain.String("title", params.Content.Title),
 			logger_domain.Error(sendErr))
@@ -792,7 +792,7 @@ func (d *NotificationDispatcher) scheduleRetry(ctx context.Context, qn *queuedNo
 	d.retryMutex.Lock()
 	if d.retryHeap.Len() >= d.maxRetryHeapSize {
 		d.retryMutex.Unlock()
-		l.Warn("Retry heap full, sending to DLQ",
+		l.Warn(ctx, "Retry heap full, sending to DLQ",
 			logger_domain.Int("heap_size", d.retryHeap.Len()))
 		d.sendToDeadLetter(ctx, qn)
 		return
@@ -818,7 +818,7 @@ func (d *NotificationDispatcher) sendToDeadLetter(ctx context.Context, qn *queue
 	deadLetterCount.Add(ctx, 1)
 
 	if d.deadLetterQueue == nil {
-		l.Warn("No dead letter queue configured, notification lost",
+		l.Warn(ctx, "No dead letter queue configured, notification lost",
 			logger_domain.String("title", qn.params.Content.Title),
 			logger_domain.Int("attempts", qn.attempt))
 		return
@@ -834,7 +834,7 @@ func (d *NotificationDispatcher) sendToDeadLetter(ctx context.Context, qn *queue
 	}
 
 	if err := d.deadLetterQueue.Add(ctx, entry); err != nil {
-		l.ReportError(nil, err, "Failed to add notification to dead letter queue")
+		l.ReportError(ctx, nil, err, "Failed to add notification to dead letter queue")
 	}
 }
 

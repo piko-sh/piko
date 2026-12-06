@@ -26,7 +26,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/logger/logger_domain"
 )
 
 func createCoercionTestContext() *AnalysisContext {
@@ -37,7 +36,6 @@ func createCoercionTestContext() *AnalysisContext {
 		CurrentGoPackageName:     "test",
 		CurrentGoSourcePath:      "/test/file.go",
 		SFCSourcePath:            "/test/file.phtml",
-		Logger:                   logger_domain.GetLogger("test"),
 	}
 }
 

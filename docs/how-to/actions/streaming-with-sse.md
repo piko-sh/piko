@@ -10,7 +10,7 @@ nav:
 
 # How to stream action responses with SSE
 
-Long-running actions can stream progress to the client via Server-Sent Events (SSE) instead of forcing the browser to wait for one large response. This guide shows how to build a streaming action. See the [server-actions reference](../../reference/server-actions.md) for the full API and [Scenario 010: progress tracker](../../../examples/scenarios/010_progress_tracker/) for the runnable example.
+Long-running actions can stream progress to the client with Server-Sent Events (SSE), so the browser does not have to wait for one large response.
 
 <p align="center">
   <img src="../../diagrams/sse-stream-sequence.svg"
@@ -65,11 +65,11 @@ func (a *ProcessAction) StreamProgress(stream *piko.SSEStream) error {
 }
 ```
 
-The runtime selects `StreamProgress` when the client requests `Accept: text/event-stream`. Otherwise `Call` runs as a normal action.
+Piko runs `StreamProgress` when the client sends `Accept: text/event-stream`, and otherwise runs `Call` as a normal action.
 
 ## Consume the stream from the browser
 
-Call the action with `.withOnProgress(callback).call()`. The callback receives each streamed event:
+Call the action with `.withOnProgress(callback).call()`, and the callback receives each streamed event:
 
 ```html
 <template>
@@ -92,34 +92,39 @@ async function handleClick(): Promise<void> {
 </script>
 ```
 
-Pick a payload shape and use it on both sides. The example above uses `{ done, total, label }` consistently: the server emits those fields and the client casts to the same type.
+Pick a payload shape and use it on both sides. The example above uses `{ done, total, label }` on both sides, because the server emits those fields and the client casts to the same type.
 
-The callback receives `(data, eventType)`: `data` is the payload for a single event, and `eventType` is the event name passed to `stream.Send`. The final value from `.call()` is the typed response the action returned (usually via `stream.SendComplete`).
+The callback receives two arguments. `data` is the payload of one event, and `eventType` is the event name passed to `stream.Send`. The final value from `.call()` is the typed response the action returned, usually through `stream.SendComplete`.
 
 ## Reach a stream with `EventSource`
 
-`.withOnProgress(...).call()` sends a POST with `Accept: text/event-stream`, so it carries the CSRF token pair like any other action call and needs nothing extra.
+The action client and the browser's own `EventSource` API reach a stream in different ways. `.withOnProgress(...).call()` sends a POST with `Accept: text/event-stream`, so it carries the CSRF token pair like any other action call and needs nothing extra.
 
-The browser `EventSource` API is different: it can only issue GET and can set no headers, so it can never carry that token pair. An action therefore gets a GET route only if it asks for one, by implementing `piko.SSEGetAliasable`:
+The browser `EventSource` API is different, because it can only issue GET requests and cannot set headers, so it can never carry that token pair. An action therefore gets a GET route only if it asks for one, by implementing `piko.SSEGetAliasable`:
 
 ```go
 func (a *NotifyAction) SSEGetAlias() {}
 ```
 
-This also applies to `piko.sse.subscribe()`, which is built on `EventSource`. Without the declaration the connection fails.
+The same applies to `piko.sse.subscribe()`, which is built on `EventSource`, so without the declaration the connection fails.
 
 ## Resume after a dropped connection
 
-SSE clients can resume from the last received event ID. Send an event ID on each message:
+When a connection drops, the action client reconnects and sends the ID of the last event it received in the `Last-Event-ID` header. To let the stream carry on from that point, read the last ID the client received, skip the steps it already has, and send an ID with each new event:
 
 ```go
-func (a ProcessAction) StreamProgress(stream *piko.SSEStream) error {
-    for i, step := range steps {
+func (a *ProcessAction) StreamProgress(stream *piko.SSEStream) error {
+    start := 0
+    if id, err := strconv.Atoi(stream.LastEventID()); err == nil && id > 0 && id <= len(steps) {
+        start = id
+    }
+
+    for i := start; i < len(steps); i++ {
         event := map[string]any{
-            "step": step.Name,
+            "step": steps[i].Name,
             "done": i + 1,
         }
-        if err := stream.SendWithID(fmt.Sprintf("%d", i+1), "progress", event); err != nil {
+        if err := stream.SendWithID(strconv.Itoa(i+1), "progress", event); err != nil {
             return err
         }
     }
@@ -127,11 +132,11 @@ func (a ProcessAction) StreamProgress(stream *piko.SSEStream) error {
 }
 ```
 
-`SendWithID(id, event, data)` takes the event ID first, then the event name, then the payload. Inside a stream callback the canonical accessor for the resumed ID is `stream.LastEventID()`. From outside the stream, the `Headers` field on `RequestMetadata` exposes request headers: `a.Request().Headers.Get("Last-Event-ID")`.
+`SendWithID(id, event, data)` takes the event ID first, then the event name, then the payload. `stream.LastEventID()` returns an empty string on the first connection, so the loop starts at the first step. Outside the stream callback, you can read the same header with `a.Request().Headers.Get("Last-Event-ID")`.
 
 ## Close on client disconnect
 
-`a.Ctx().Done()` fires when the client closes the stream. Check it between iterations:
+`a.Ctx().Done()` fires when the client closes the stream, so check it between iterations and stop work nobody will receive:
 
 ```go
 for i := 0; i < len(steps); i++ {
@@ -144,9 +149,9 @@ for i := 0; i < len(steps); i++ {
 }
 ```
 
-## Handling errors mid-stream
+## Report errors mid-stream
 
-The runtime does not auto-emit an event when `StreamProgress` returns an error. It logs the failure and records it on the trace span, then closes the stream. To surface a typed error to the client, call `stream.SendError` yourself before returning:
+Piko does not send an event by itself when `StreamProgress` returns an error. It logs the failure, records it on the trace span and closes the stream. To tell the client what went wrong, call `stream.SendError` yourself before returning:
 
 ```go
 if err := runStep(step); err != nil {
@@ -157,14 +162,12 @@ if err := runStep(step); err != nil {
 }
 ```
 
-`SendError` emits an `error` event whose payload contains the error message. The frontend can attach an `addEventListener('error', ...)` on the stream wrapper to react to it. Without an explicit `SendError`, the browser sees EOF.
+`SendError` emits an `error` event whose payload holds the message. On the client, that event rejects the promise `.call()` returns with an `ActionError` carrying the message, so wrap `await ... .call()` in `try`/`catch`. Without `SendError`, the stream ends with no `complete` event and no message, so the client cannot tell the user what went wrong.
 
 ## See also
 
 - [Server actions reference](../../reference/server-actions.md) for the full API including `SSECapable` and `SSEStream`.
 - [About the action protocol](../../explanation/about-the-action-protocol.md) for how the client receives streamed responses.
-- [How to forms](forms.md) for non-streaming actions.
+- [How to handle form submissions with actions](forms.md) for non-streaming actions.
 - [Scenario 010: progress tracker](../../../examples/scenarios/010_progress_tracker/) for a runnable walkthrough.
 - [Scenario 008: event-bus chat](../../../examples/scenarios/008_event_bus_chat/) for a chat-style stream over the event bus.
-
-Integration test: [`tests/integration/e2e_browser/`](https://github.com/piko-sh/piko/tree/master/tests/integration/e2e_browser) exercises SSE actions end-to-end.

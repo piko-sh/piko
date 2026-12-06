@@ -67,7 +67,7 @@ func newCarrierRequest(t *testing.T, acceptEncoding string) (*http.Request, *dae
 
 	pctx := daemon_dto.AcquirePikoRequestCtx()
 	pctx.ClientIP = "10.0.0.1"
-	request := httptest.NewRequest(http.MethodGet, "/blog/post", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/blog/post", nil)
 	request.Header.Set("Accept-Encoding", acceptEncoding)
 
 	return request.WithContext(daemon_dto.WithPikoRequestCtx(request.Context(), pctx)), pctx

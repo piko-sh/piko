@@ -10,11 +10,11 @@ nav:
 
 # How to react to slotted children
 
-A PKC component receives projected content through `<slot>` elements. To react when slotted content changes (added, removed, reordered) and to drive the slotted elements from the parent, use the slot APIs on `pkc`. See [client components reference](../../reference/client-components.md#slots) for the API surface.
+A PKC component receives content from its caller through `<slot>` elements. To react when that content is added, removed or reordered, and to drive the slotted elements from the parent, use the slot methods on `pkc`.
 
 ## Watch the default slot
 
-`pkc.attachSlotListener(slot_name, callback)` registers a callback that fires once immediately with the current slotted elements, and again on every `slotchange`. Pass `''` for the default slot:
+`pkc.attachSlotListener(slot_name, callback)` registers a callback that runs once straight away with the current slotted elements, and again on every `slotchange`. Pass `''` for the default slot:
 
 ```pkc
 <template name="pp-tab-strip">
@@ -38,11 +38,11 @@ A PKC component receives projected content through `<slot>` elements. To react w
 </script>
 ```
 
-Each entry in `elements` is the actual element node assigned to the slot, in document order. The list is live and reflects the current state of the slot, not the state at the time of registration.
+Each call receives a new array of the elements assigned to the slot at that moment, in document order, including elements passed through from a nested slot. The array does not update itself, so keep a reference only until the next call.
 
 ## Watch a named slot
 
-Pass the slot's `name` attribute:
+To watch a named slot, pass the value of the slot's `name` attribute:
 
 ```pkc
 <template name="pp-page-shell">
@@ -51,6 +51,10 @@ Pass the slot's `name` attribute:
 </template>
 
 <script lang="ts">
+    const state = {
+        density: 'comfortable' as string,
+    };
+
     pkc.onConnected(() => {
         pkc.attachSlotListener('header', (elements) => {
             for (const item of elements) {
@@ -63,7 +67,7 @@ Pass the slot's `name` attribute:
 
 ## Drive slotted PKCs by writing their attributes
 
-Slotted children are real DOM elements. If a slotted element is itself a PKC, setting an attribute on it writes through to its reactive state via the standard binding (see [share state between components](share-state-between-components.md)):
+Slotted children are real DOM elements, so if a slotted element is itself a PKC, setting an attribute on it updates its reactive state through the usual attribute binding (see [how to share state between client components](share-state-between-components.md)):
 
 ```typescript
 pkc.attachSlotListener('', (elements) => {
@@ -74,7 +78,7 @@ pkc.attachSlotListener('', (elements) => {
 });
 ```
 
-The slotted PKC re-renders when its attribute changes. The parent does not need a JavaScript reference, an event subscription, or a shared store.
+The slotted PKC re-renders when its attribute changes, so the parent needs no JavaScript reference, event subscription or shared store.
 
 ## React to a single slot change
 
@@ -94,7 +98,7 @@ pkc.attachSlotListener('', (elements) => {
 });
 ```
 
-The callback fires on every change including reorders, so retaining the previous list is the recommended pattern.
+The callback runs on every change, including reorders, so keeping the previous list is the simplest way to tell what actually changed.
 
 ## Read slotted content on demand
 
@@ -107,7 +111,7 @@ function focusFirst() {
 }
 ```
 
-`pkc.hasSlotContent(slot_name?)` returns a boolean for the empty/non-empty check:
+To check whether a slot has any content, call `pkc.hasSlotContent(slot_name?)`, which returns a boolean:
 
 ```typescript
 function showFallback() {
@@ -115,14 +119,14 @@ function showFallback() {
 }
 ```
 
-Both methods return `[]`/`false` before the shadow root attaches. Call them from `pkc.onConnected` or later.
+Both methods return `[]` or `false` before the shadow root exists, so call them from `pkc.onConnected` or later.
 
 ## When the slot is itself reactive content
 
-If your template renders the `<slot>` conditionally (`p-if`), the runtime can add or remove the slot element itself between renders. The listener attaches to the current slot element on registration. If the slot disappears and reappears across renders, re-attach the listener inside `pkc.onConnected` and let `attachSlotListener` re-bind. The runtime queues attaches made before the shadow root exists and replays them on attach (`flushPendingListeners`).
+A listener stays bound to the slot element it found when it attached, so if `p-if` removes the `<slot>` and a later render creates a new one, the listener does not follow it. Avoid rendering the `<slot>` itself with `p-if`, and hide the wrapper with `p-show` or CSS instead. You can call `attachSlotListener` before the first render, and Piko attaches the listener once the slot exists.
 
 ## See also
 
-- [Client components reference](../../reference/client-components.md#slots) for the slot API surface.
-- [How to share state between components](share-state-between-components.md) for the attribute-write pattern this guide builds on.
+- [Client components reference](../../reference/client-components.md#slots) for the full slot API.
+- [How to share state between client components](share-state-between-components.md) for the attribute-write pattern this guide builds on.
 - [About reactivity](../../explanation/about-reactivity.md#what-this-enables-pkc-to-pkc-communication) for the design rationale.

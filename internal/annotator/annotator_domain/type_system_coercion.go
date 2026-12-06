@@ -18,9 +18,6 @@
 
 package annotator_domain
 
-// Provides validation and return type resolution for coercion built-in functions. These
-// functions convert values between types (string, int, float, bool, decimal, bigint).
-
 import (
 	"context"
 	"fmt"
@@ -29,6 +26,7 @@ import (
 	"piko.sh/goastutil"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/typefacts"
 )
 
 var (
@@ -469,9 +467,10 @@ func (tr *TypeResolver) coercionUnderlyingTypeName(ctx context.Context, analysis
 	}
 
 	importerPackagePath, importerFilePath := tr.determineInspectorContext(ctx, analysisContext, resolved)
-	namedType, _ := tr.inspector.ResolveExprToNamedTypeWithMemoization(
+	namedType, _ := tr.resolveNamedTypeInfo(
 		ctx,
 		resolved.TypeExpression,
+		resolved.CanonicalTypeString,
 		importerPackagePath,
 		importerFilePath,
 	)
@@ -554,6 +553,7 @@ func getDecimalReturnType(_ context.Context, _ *TypeResolver, _ *AnalysisContext
 		TypeExpression:          &goast.SelectorExpr{X: goast.NewIdent(packageAliasMaths), Sel: goast.NewIdent("Decimal")},
 		PackageAlias:            packageAliasMaths,
 		CanonicalPackagePath:    "piko.sh/piko/pkg/maths",
+		CanonicalTypeString:     typefacts.MathsPackagePath + ".Decimal",
 		IsSynthetic:             false,
 		IsExportedPackageSymbol: false,
 		InitialPackagePath:      "",
@@ -570,6 +570,7 @@ func getBigIntReturnType(_ context.Context, _ *TypeResolver, _ *AnalysisContext,
 		TypeExpression:          &goast.SelectorExpr{X: goast.NewIdent(packageAliasMaths), Sel: goast.NewIdent("BigInt")},
 		PackageAlias:            packageAliasMaths,
 		CanonicalPackagePath:    "piko.sh/piko/pkg/maths",
+		CanonicalTypeString:     typefacts.MathsPackagePath + ".BigInt",
 		IsSynthetic:             false,
 		IsExportedPackageSymbol: false,
 		InitialPackagePath:      "",

@@ -87,21 +87,21 @@ func TestExecuteSlowPathBuild_TargetedIntrospectsTheUnion(t *testing.T) {
 		AllEntryPoints: targetedTestAll,
 		Kind:           coordinator_dto.RequestTargeted,
 	}
-	_, err := service.executeSlowPathBuild(t.Context(), noopSpan(), request, nil, "input-hash", tier1CacheResult{}, 0)
+	_, err := service.executeSlowPathBuild(t.Context(), request, nil, "input-hash", tier1CacheResult{}, 0, nil)
 	require.NoError(t, err)
 
 	entryPoints, optionCount := annotator.lastPhase1Call()
 	assert.Equal(t, targetedTestAll, entryPoints,
 		"Phase 1 must run over the whole project so the cached introspection is complete")
-	assert.Equal(t, 1, optionCount, "annotation must be scoped to the requested entry points")
+	assert.Equal(t, 2, optionCount, "annotation must be scoped to the requested entry points and release templates")
 
 	untargeted := &coordinator_dto.BuildRequest{EntryPoints: targetedTestSubset}
-	_, err = service.executeSlowPathBuild(t.Context(), noopSpan(), untargeted, nil, "input-hash-2", tier1CacheResult{}, 0)
+	_, err = service.executeSlowPathBuild(t.Context(), untargeted, nil, "input-hash-2", tier1CacheResult{}, 0, nil)
 	require.NoError(t, err)
 
 	entryPoints, optionCount = annotator.lastPhase1Call()
 	assert.Equal(t, targetedTestSubset, entryPoints)
-	assert.Zero(t, optionCount)
+	assert.Equal(t, 1, optionCount, "every build releases templates")
 }
 
 func TestMarkReady_TargetedBuildKeepsTheLastFullResult(t *testing.T) {
@@ -167,4 +167,35 @@ func TestEditorTargetedAnalysisLeavesTheLastSuccessfulResult(t *testing.T) {
 	last, found := service.GetLastSuccessfulBuild()
 	require.True(t, found)
 	assert.Same(t, full, last, "a scoped editor analysis must not replace the last full result")
+}
+
+func TestFullEditorAnalysisIsNotKeptAsTheLastResult(t *testing.T) {
+	t.Parallel()
+
+	service := newTargetedTestService(&mockAnnotator{})
+	full := &annotator_dto.ProjectAnnotationResult{AnnotatedComponentCount: 3}
+	service.updateStatus(t.Context(), stateReady, full, nil, "full-build")
+	notifications, unsubscribe := service.Subscribe("editor-test")
+	defer unsubscribe()
+
+	editor := &annotator_dto.ProjectAnnotationResult{AnnotatedComponentCount: 3}
+	service.markReadyFor(t.Context(), editor, coordinator_dto.NewEditorAnalysis(targetedTestAll, nil, "editor").BuildRequest())
+
+	last, found := service.GetLastSuccessfulBuild()
+	require.True(t, found)
+	assert.Same(t, full, last, "a full editor analysis must not replace the last full result")
+	assert.Same(t, full, service.GetStatus().Result)
+	assert.Equal(t, stateReady, service.GetStatus().State)
+	notification := <-notifications
+	assert.Same(t, editor, notification.Result, "subscribers still hear of the editor analysis")
+	assert.False(t, notification.Targeted)
+}
+
+func TestKeepsResultOnlyDropsFullEditorAnalyses(t *testing.T) {
+	t.Parallel()
+
+	assert.False(t, keepsResult(coordinator_dto.NewEditorAnalysis(targetedTestAll, nil, "editor").BuildRequest()))
+	assert.True(t, keepsResult(coordinator_dto.NewEditorTargetedAnalysis(targetedTestSubset, targetedTestAll, nil, "editor").BuildRequest()))
+	assert.True(t, keepsResult(coordinator_dto.NewTargetedBuild(targetedTestSubset, targetedTestAll, "").BuildRequest()))
+	assert.True(t, keepsResult(&coordinator_dto.BuildRequest{}))
 }

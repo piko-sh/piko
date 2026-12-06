@@ -53,12 +53,12 @@ func makeDocumentHandler[P any](
 
 		var p P
 		if err := remarshalParams(params, &p); err != nil {
-			l.Error(name+": failed to parse params", logger_domain.Error(err))
+			l.Error(ctx, name+": failed to parse params", logger_domain.Error(err))
 			return emptyResult, nil
 		}
 
 		key, value := logField(p)
-		l.Debug(name, logger_domain.String(key, value))
+		l.Debug(ctx, name, logger_domain.String(key, value))
 
 		if server.workspace == nil {
 			return emptyResult, nil
@@ -66,7 +66,7 @@ func makeDocumentHandler[P any](
 
 		document, exists := server.workspace.GetDocument(docURI(p))
 		if !exists {
-			l.Debug(name + ": Document not found")
+			l.Debug(ctx, name+": Document not found")
 			return emptyResult, nil
 		}
 

@@ -200,7 +200,7 @@ import docs "github.com/myorg/docs"
 		require.Len(t, diagErr.Diagnostics, 1)
 		assert.Equal(t, annotator_dto.CodeCollectionSourceNotFound, diagErr.Diagnostics[0].Code)
 		assert.Equal(t, ast_domain.Error, diagErr.Diagnostics[0].Severity)
-		assert.Equal(t, 1, diagErr.Diagnostics[0].Location.Line)
+		assert.Equal(t, int32(1), diagErr.Diagnostics[0].Location.Line)
 		require.NotNil(t, parsedComponent.Template)
 		assert.Contains(t, parsedComponent.Template.Diagnostics, diagErr.Diagnostics[0])
 	})
@@ -348,7 +348,7 @@ func TestAnalyseGoScript(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.description, func(t *testing.T) {
-			result, pikoImports, err := analyseGoScript(tc.script, ast_domain.Location{Line: 1, Column: 1, Offset: 0})
+			result, pikoImports, err := analyseGoScript(tc.script, ast_domain.Location{Line: 1, Column: 1})
 
 			if tc.expectError {
 				require.Error(t, err)
@@ -682,7 +682,7 @@ func TestApplyCollectionDirective(t *testing.T) {
 			assert.Equal(t, ast_domain.Error, diagnostic.Severity)
 			assert.Equal(t, annotator_dto.CodeCollectionSourceNotFound, diagnostic.Code)
 			assert.Equal(t, "/test.pk", diagnostic.SourcePath)
-			assert.Equal(t, 3, diagnostic.Location.Line)
+			assert.Equal(t, int32(3), diagnostic.Location.Line)
 			assert.Contains(t, diagnostic.Message, tc.attributes["p-collection-source"])
 		})
 	}
@@ -953,7 +953,7 @@ func TestParsePK_ReportsUnparseableTranslationTemplates(t *testing.T) {
 			for _, diagnostic := range parsedComponent.Template.Diagnostics {
 				assert.Equal(t, ast_domain.Warning, diagnostic.Severity)
 				assert.Equal(t, "/project/src/main.pk", diagnostic.SourcePath)
-				assert.Equal(t, 2, diagnostic.Location.Line)
+				assert.Equal(t, int32(2), diagnostic.Location.Line)
 				messages = append(messages, diagnostic.Message)
 			}
 			assert.Equal(t, tc.wantMessages, messages)
@@ -964,7 +964,7 @@ func TestParsePK_ReportsUnparseableTranslationTemplates(t *testing.T) {
 func TestNewI18nTemplateDiagnostics_WithoutI18nBlocks(t *testing.T) {
 	t.Parallel()
 
-	diagnostics := newI18nTemplateDiagnostics(nil, &sfcparser.ParseResult{}, "main.pk")
+	diagnostics := newI18nTemplateDiagnostics(t.Context(), nil, &sfcparser.ParseResult{}, "main.pk")
 
 	assert.Nil(t, diagnostics)
 }
@@ -974,4 +974,90 @@ func TestParsePKDecodesExecutableStaticAttributes(t *testing.T) {
 	component, _, err := ParsePK(t.Context(), source, "entities.pk")
 	require.NoError(t, err)
 	require.Equal(t, "'single' &lt;", component.Template.RootNodes[0].Attributes[0].Value)
+}
+
+func TestImportSpecPath(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name    string
+		literal string
+		want    string
+	}{
+		{name: "interpreted string", literal: `"example.com/pkg"`, want: "example.com/pkg"},
+		{name: "raw string", literal: "`partials/card.pk`", want: "partials/card.pk"},
+		{name: "malformed literal", literal: `"unterminated`, want: "unterminated"},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			spec := &goast.ImportSpec{Path: &goast.BasicLit{Kind: token.STRING, Value: testCase.literal}}
+			assert.Equal(t, testCase.want, importSpecPath(spec))
+		})
+	}
+}
+
+func TestParsePKReportsUnclosedBlocks(t *testing.T) {
+	testCases := []struct {
+		name        string
+		source      string
+		wantMessage string
+		wantLine    int
+	}{
+		{
+			name:        "unclosed licence comment",
+			source:      "<!--\n  licence\n\n<script type=\"application/x-go\">\npackage main\n</script>\n<template><div></div></template>\n",
+			wantMessage: "comment is never closed",
+			wantLine:    1,
+		},
+		{
+			name:        "unclosed template block",
+			source:      "<script type=\"application/x-go\">\npackage main\n</script>\n<template>\n  <div></div>\n",
+			wantMessage: "<template> block is never closed",
+			wantLine:    4,
+		},
+		{
+			name:        "unclosed script block",
+			source:      "<template><div></div></template>\n<script type=\"application/x-go\">\npackage main\n",
+			wantMessage: "<script> block is never closed",
+			wantLine:    2,
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			component, _, err := ParsePK(t.Context(), []byte(testCase.source), "test.pk")
+
+			diagnosticError, ok := errors.AsType[*ParseDiagnosticError](err)
+			require.True(t, ok, "expected a ParseDiagnosticError, got %v", err)
+			require.NotNil(t, component)
+
+			var found *ast_domain.Diagnostic
+			for _, diagnostic := range diagnosticError.Diagnostics {
+				if diagnostic.Code == annotator_dto.CodeUnclosedBlock {
+					found = diagnostic
+				}
+			}
+			require.NotNil(t, found, "expected an unclosed block diagnostic in %v", diagnosticError.Diagnostics)
+			assert.Equal(t, ast_domain.Error, found.Severity)
+			assert.Contains(t, found.Message, testCase.wantMessage)
+			assert.Equal(t, testCase.wantLine, int(found.Location.Line))
+			assert.Equal(t, "test.pk", found.SourcePath)
+		})
+	}
+}
+
+func TestParsePKReportsScriptBlockWarningsWithoutATemplate(t *testing.T) {
+	source := "<script type=\"application/x-go\">\npackage main\n</script>\n<script>\nconsole.log(1)\n</script>\n"
+
+	component, _, err := ParsePK(t.Context(), []byte(source), "test.pk")
+
+	require.NotNil(t, component)
+	require.Nil(t, component.Template)
+	diagnosticError, ok := errors.AsType[*ParseDiagnosticError](err)
+	require.True(t, ok, "expected a ParseDiagnosticError, got %v", err)
+	require.Len(t, diagnosticError.Diagnostics, 1)
+	assert.Equal(t, ast_domain.Warning, diagnosticError.Diagnostics[0].Severity)
+	assert.Contains(t, diagnosticError.Diagnostics[0].Message, "missing a lang or type attribute")
 }

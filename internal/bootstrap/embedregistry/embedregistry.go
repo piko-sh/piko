@@ -44,6 +44,10 @@ var (
 
 	// registered holds the embedded runtime payload, or nil when nothing registered.
 	registered *payload
+
+	// moduleName holds the Go module path of the project the embedded build was generated
+	// from, or "" when the generated code predates module name registration.
+	moduleName string
 )
 
 // Register stores the embedded runtime payload for pickup at boot. Generated code
@@ -60,14 +64,14 @@ var (
 func Register(ctx context.Context, fsys fs.FS, manifest []byte) {
 	_, l := logger_domain.From(ctx, log)
 	if fsys == nil || len(manifest) == 0 {
-		l.Error("Ignoring embedded runtime registration with a missing filesystem or manifest; the pair must register together")
+		l.Error(ctx, "Ignoring embedded runtime registration with a missing filesystem or manifest; the pair must register together")
 		return
 	}
 
 	registryMu.Lock()
 	defer registryMu.Unlock()
 	if registered != nil {
-		l.Warn("Replacing a previously registered embedded runtime payload; two embed packages in one binary is almost certainly a mistake")
+		l.Warn(ctx, "Replacing a previously registered embedded runtime payload; two embed packages in one binary is almost certainly a mistake")
 	}
 	registered = &payload{fsys: fsys, manifest: manifest}
 }
@@ -89,6 +93,37 @@ func Payload() (fsys fs.FS, manifest []byte, ok bool) {
 	return registered.fsys, slices.Clone(registered.manifest), true
 }
 
+// RegisterModuleName stores the Go module path of the project the embedded build was
+// generated from. Generated code (dist/embed_gen.go) calls it during package
+// initialisation, so a production binary resolves "@/" aliases against its own module
+// rather than whatever go.mod sits above the working directory at runtime.
+//
+// An empty name is ignored, so a build generated without a module name keeps falling back
+// to runtime detection.
+//
+// Takes name (string) which is the project's Go module path.
+//
+// Concurrency: acquires registryMu while storing the name.
+func RegisterModuleName(name string) {
+	if name == "" {
+		return
+	}
+	registryMu.Lock()
+	defer registryMu.Unlock()
+	moduleName = name
+}
+
+// ModuleName returns the Go module path registered by the embedded build.
+//
+// Returns string which is the module path, or "" when none was registered.
+//
+// Concurrency: acquires registryMu (read lock) while reading the name.
+func ModuleName() string {
+	registryMu.RLock()
+	defer registryMu.RUnlock()
+	return moduleName
+}
+
 // Reset clears the registry. It exists for tests, which share the process-global state.
 //
 // Concurrency: acquires registryMu while clearing the registry.
@@ -96,4 +131,5 @@ func Reset() {
 	registryMu.Lock()
 	defer registryMu.Unlock()
 	registered = nil
+	moduleName = ""
 }

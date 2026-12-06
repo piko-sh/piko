@@ -25,21 +25,14 @@ import (
 	"piko.sh/piko/internal/logger/logger_domain"
 )
 
-// tryFastPathCompletion attempts to provide completions using the existing document's
-// cached analysis data, without waiting for a new analysis cycle. This enables immediate
-// feedback for member access completions (e.g., "state.", "props.", "item.") while the
-// full analysis runs in the background.
-//
-// The key insight is that when a document becomes dirty, its previous AnalysisMap and
-// TypeInspector remain valid for type resolution. We can reuse this existing data instead
-// of waiting for a rebuild.
+// tryFastPathCompletion uses the last analysed document to complete member access while
+// an edit awaits analysis.
 //
 // Takes params (*protocol.CompletionParams) which specifies the completion request
 // parameters.
 //
-// Returns *protocol.CompletionList which contains the completions if the fast-path
-// succeeded, or nil if the fast-path is not available and the caller should fall back to
-// the normal path.
+// Returns *protocol.CompletionList which contains suggestions, or nil when the request
+// needs a fresh analysis.
 func (s *Server) tryFastPathCompletion(ctx context.Context, params *protocol.CompletionParams) *protocol.CompletionList {
 	_, l := logger_domain.From(ctx, log)
 
@@ -48,7 +41,7 @@ func (s *Server) tryFastPathCompletion(ctx context.Context, params *protocol.Com
 
 	content, ok := s.workspace.docCache.Get(uri)
 	if !ok {
-		l.Trace("Fast-path completion: no content in cache",
+		l.Trace(ctx, "Fast-path completion: no content in cache",
 			logger_domain.String(keyURI, uri.Filename()))
 		return nil
 	}
@@ -56,7 +49,7 @@ func (s *Server) tryFastPathCompletion(ctx context.Context, params *protocol.Com
 	triggerCtx := analyseCompletionContextFromContent(content, position)
 
 	if triggerCtx.TriggerKind == triggerDirective {
-		l.Debug("Fast-path completion: directive completions",
+		l.Debug(ctx, "Fast-path completion: directive completions",
 			logger_domain.String(keyURI, uri.Filename()),
 			logger_domain.String("prefix", triggerCtx.Prefix))
 		return getStaticDirectiveCompletions(triggerCtx.Prefix)
@@ -81,13 +74,13 @@ func (s *Server) getDocumentForFastPath(ctx context.Context, uri protocol.Docume
 
 	document, exists := s.workspace.GetDocument(uri)
 	if !exists {
-		l.Trace("Fast-path completion: no document found",
+		l.Trace(ctx, "Fast-path completion: no document found",
 			logger_domain.String(keyURI, uri.Filename()))
 		return nil
 	}
 
 	if !document.hasCompletionPrerequisites() {
-		l.Trace("Fast-path completion: document lacks analysis data",
+		l.Trace(ctx, "Fast-path completion: document lacks analysis data",
 			logger_domain.String(keyURI, uri.Filename()))
 		return nil
 	}
@@ -141,19 +134,19 @@ func (*Server) handleMemberAccessFastPath(
 ) *protocol.CompletionList {
 	_, l := logger_domain.From(ctx, log)
 
-	l.Debug("Fast-path completion: attempting member access",
+	l.Debug(ctx, "Fast-path completion: attempting member access",
 		logger_domain.String(keyURI, uri.Filename()),
 		logger_domain.String("baseExpr", triggerCtx.BaseExpression),
 		logger_domain.String("prefix", triggerCtx.Prefix))
 
 	result, err := document.getMemberCompletions(ctx, position, triggerCtx.BaseExpression, triggerCtx.Prefix)
 	if err != nil || result == nil || len(result.Items) == 0 {
-		l.Debug("Fast-path completion: member resolution failed",
+		l.Debug(ctx, "Fast-path completion: member resolution failed",
 			logger_domain.String("baseExpr", triggerCtx.BaseExpression))
 		return nil
 	}
 
-	l.Debug("Fast-path completion: success",
+	l.Debug(ctx, "Fast-path completion: success",
 		logger_domain.String("baseExpr", triggerCtx.BaseExpression),
 		logger_domain.Int("item_count", len(result.Items)))
 
@@ -180,17 +173,17 @@ func (*Server) handleDirectiveValueFastPath(
 ) *protocol.CompletionList {
 	_, l := logger_domain.From(ctx, log)
 
-	l.Debug("Fast-path completion: directive value",
+	l.Debug(ctx, "Fast-path completion: directive value",
 		logger_domain.String(keyURI, uri.Filename()),
 		logger_domain.String("prefix", triggerCtx.Prefix))
 
 	result, err := document.getScopeCompletionsWithPrefix(position, triggerCtx.Prefix)
 	if err != nil || result == nil || len(result.Items) == 0 {
-		l.Debug("Fast-path completion: no scope symbols found")
+		l.Debug(ctx, "Fast-path completion: no scope symbols found")
 		return nil
 	}
 
-	l.Debug("Fast-path completion: directive value success",
+	l.Debug(ctx, "Fast-path completion: directive value success",
 		logger_domain.Int("item_count", len(result.Items)))
 
 	result.IsIncomplete = true

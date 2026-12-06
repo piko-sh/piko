@@ -24,26 +24,24 @@ import (
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/generator/generator_domain"
-	"piko.sh/piko/internal/generator/generator_dto"
 )
 
-// collectDependencies creates a dependency collector and returns all dependencies for a
-// component.
+// collectDependencies finds a component and its transitive dependencies.
 //
 // Takes targetRelativePath (string) which specifies the component to collect dependencies
 // for.
 //
-// Returns []*generator_dto.GeneratedArtefact which contains the component and all its
+// Returns []*generator_domain.EmittedComponent which contains the component and all its
 // transitive dependencies.
 // Returns error when dependency collection fails.
 func (o *InterpretedBuildOrchestrator) collectDependencies(
 	targetRelativePath string,
-) ([]*generator_dto.GeneratedArtefact, error) {
+) ([]*generator_domain.EmittedComponent, error) {
 	collector := &dependencyCollector{
 		orchestrator: o,
 		resolver:     newImportResolver(o.projectRoot, o.moduleName, maps.Values(o.artefactByPackagePath)),
 		visited:      make(map[string]bool),
-		result:       make([]*generator_dto.GeneratedArtefact, 0),
+		result:       make([]*generator_domain.EmittedComponent, 0),
 	}
 	return collector.collect(targetRelativePath)
 }
@@ -60,17 +58,17 @@ type dependencyCollector struct {
 	visited map[string]bool
 
 	// result holds the collected generated artefacts.
-	result []*generator_dto.GeneratedArtefact
+	result []*generator_domain.EmittedComponent
 }
 
 // collect recursively collects a component and its dependencies.
 //
 // Takes relativePath (string) which specifies the relative path to the component.
 //
-// Returns []*generator_dto.GeneratedArtefact which contains the collected component and
+// Returns []*generator_domain.EmittedComponent which contains the collected component and
 // all its dependencies.
 // Returns error when recursive collection fails.
-func (collector *dependencyCollector) collect(relativePath string) ([]*generator_dto.GeneratedArtefact, error) {
+func (collector *dependencyCollector) collect(relativePath string) ([]*generator_domain.EmittedComponent, error) {
 	if err := collector.collectRecursive(relativePath); err != nil {
 		return nil, fmt.Errorf("collecting dependencies for %q: %w", relativePath, err)
 	}
@@ -105,12 +103,12 @@ func (collector *dependencyCollector) collectRecursive(relativePath string) erro
 //
 // Takes relativePath (string) which specifies the path relative to the project root.
 //
-// Returns *generator_dto.GeneratedArtefact which is the matching artefact.
+// Returns *generator_domain.EmittedComponent which is the matching artefact.
 // Returns *annotator_dto.VirtualComponent which is the main component of the artefact.
 // Returns error when no artefact matches the given relative path.
 func (collector *dependencyCollector) findArtefactByRelativePath(
 	relativePath string,
-) (*generator_dto.GeneratedArtefact, *annotator_dto.VirtualComponent, error) {
+) (*generator_domain.EmittedComponent, *annotator_dto.VirtualComponent, error) {
 	packagePath, found := collector.resolver.packageByRelativePath[relativePath]
 	if !found {
 		return nil, nil, fmt.Errorf("could not find artefact for component: %s", relativePath)

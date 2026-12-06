@@ -37,6 +37,15 @@ type ProjectAnnotationResult struct {
 	// find all components, their package paths, and output file locations.
 	VirtualModule *VirtualModule
 
+	// Types is the handle on the type facts the result was produced from. It is never
+	// serialised and is nil when no type build ran.
+	Types TypeFacts `json:"-"`
+
+	// EntryKeys maps each component's hashed name to its per-entry annotation key, which
+	// identifies every input of the component's annotation. The coordinator sets it, and a
+	// component without a key is absent.
+	EntryKeys map[string]string
+
 	// AllDiagnostics holds all errors and warnings found across the entire project during
 	// all compilation stages.
 	AllDiagnostics []*ast_domain.Diagnostic

@@ -118,7 +118,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar10.TagName = "span"
 	tempVar10.Attributes = staticAttrs_4
 	tempVar11 := arena.GetDirectWriter()
-	tempVar11.AppendString(strconv.FormatInt(int64(props_child_from_grandparent_state_props_fromgrandparent_from_parent_state_state_data_valueforchild_0265a9bd.FromParentState), 10))
+	tempVar11.AppendInt(int64(props_child_from_grandparent_state_props_fromgrandparent_from_parent_state_state_data_valueforchild_0265a9bd.FromParentState))
 	tempVar10.TextContentWriter = tempVar11
 	tempVar8.Children = append(tempVar8.Children, tempVar10)
 	tempVar3.Children = append(tempVar3.Children, tempVar8)
@@ -166,12 +166,12 @@ func init() {
 	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_child_d247007e"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0:0"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeText
-	staticNode_1.TextContent = "Received from parent state: "
+	staticNode_1.PrerenderedHTML = []byte("Received from parent state: ")
 	staticAttrs_4 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_child_d247007e"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0:0:1"}}
 	staticAttrs_5 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_child_d247007e"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0:1"}}
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeText
-	staticNode_2.TextContent = "Forwarded from grandparent state: "
+	staticNode_2.PrerenderedHTML = []byte("Forwarded from grandparent state: ")
 	staticAttrs_6 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_child_d247007e"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0:1:1"}}
 }
 func init() {

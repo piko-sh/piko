@@ -137,7 +137,7 @@ func (p *managedProcess) Stop(ctx context.Context) error {
 
 	ctx, l := logger.From(ctx, log)
 	if err := p.interrupt(p.command); err != nil {
-		l.Internal("Interrupting managed Ollama server failed, killing it",
+		l.Internal(ctx, "Interrupting managed Ollama server failed, killing it",
 			logger.Error(err),
 		)
 		return p.forceStop()
@@ -151,7 +151,7 @@ func (p *managedProcess) Stop(ctx context.Context) error {
 	case <-p.done:
 		return nil
 	case <-graceContext.Done():
-		l.Warn("Managed Ollama server did not stop gracefully, killing it",
+		l.Warn(ctx, "Managed Ollama server did not stop gracefully, killing it",
 			logger.String("reason", context.Cause(graceContext).Error()),
 		)
 		return p.forceStop()
@@ -209,10 +209,10 @@ func (p *managedProcess) supervise(ctx context.Context, output *outputRelay) {
 		attributes = append(attributes, logger.Error(waitErr))
 	}
 	if p.healthy.Load() && !p.stopping.Load() {
-		l.Warn("Managed Ollama server exited unexpectedly", attributes...)
+		l.Warn(ctx, "Managed Ollama server exited unexpectedly", attributes...)
 		return
 	}
-	l.Internal("Managed Ollama server exited", attributes...)
+	l.Internal(ctx, "Managed Ollama server exited", attributes...)
 }
 
 // startOllama spawns `ollama serve` and waits for it to become healthy.
@@ -235,10 +235,10 @@ func startOllama(ctx context.Context, config *Config) (*managedProcess, error) {
 		return nil, err
 	}
 
-	command := newManagedOllamaCommand(binaryPath, config.Host, os.Environ())
+	supervisionContext := context.WithoutCancel(ctx)
+	command := newManagedOllamaCommand(supervisionContext, binaryPath, config.Host, os.Environ())
 	configureManagedOllamaCommand(command)
 
-	supervisionContext := context.WithoutCancel(ctx)
 	output := newOutputRelay(supervisionContext)
 	command.Stderr = output
 	command.WaitDelay = outputWaitDelay
@@ -261,7 +261,7 @@ func startOllama(ctx context.Context, config *Config) (*managedProcess, error) {
 	}
 	process.healthy.Store(true)
 
-	l.Notice("Started managed Ollama server",
+	l.Notice(ctx, "Started managed Ollama server",
 		logger.String("binary", binaryPath),
 		logger.String("host", config.Host),
 		logger.Int("pid", command.Process.Pid),
@@ -317,8 +317,8 @@ func resolveOllamaBinary(binaryPath string) (string, error) {
 // Takes currentEnv ([]string) which is the parent process environment to filter.
 //
 // Returns *exec.Cmd which is the configured command ready to start.
-func newManagedOllamaCommand(binaryPath, host string, currentEnv []string) *exec.Cmd {
-	command := exec.Command(binaryPath, "serve")
+func newManagedOllamaCommand(ctx context.Context, binaryPath, host string, currentEnv []string) *exec.Cmd {
+	command := exec.CommandContext(ctx, binaryPath, "serve")
 	command.Env = buildManagedOllamaEnv(currentEnv, host)
 
 	command.Stdin = nil

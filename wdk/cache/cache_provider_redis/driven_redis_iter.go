@@ -68,7 +68,7 @@ func (a *RedisAdapter[K, V]) yieldScannedEntry(ctx context.Context, keyString st
 
 	key, err := a.decodeKey(keyString)
 	if err != nil {
-		l.Trace("Failed to decode key during iteration",
+		l.Trace(ctx, "Failed to decode key during iteration",
 			logger.String(logKeyField, keyString),
 			logger.Error(err))
 		return true
@@ -76,7 +76,7 @@ func (a *RedisAdapter[K, V]) yieldScannedEntry(ctx context.Context, keyString st
 
 	value, ok, getErr := a.GetIfPresent(ctx, key)
 	if getErr != nil {
-		l.Trace("Failed to get value during iteration",
+		l.Trace(ctx, "Failed to get value during iteration",
 			logger.String(logKeyField, keyString),
 			logger.Error(getErr))
 		return true

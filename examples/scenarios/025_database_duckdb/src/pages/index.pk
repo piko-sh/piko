@@ -103,6 +103,7 @@ package main
 import (
     "piko.sh/piko"
     pikoDb "piko.sh/piko/wdk/db"
+    "piko.sh/piko/wdk/maths"
 
     "testmodule/db/generated"
 )
@@ -147,19 +148,16 @@ type Response struct {
     Monthly     []MonthRow   `json:"monthly"`
 }
 
-func decimalStr(d interface{ String() (string, error) }) string {
-    if d == nil {
+func decimalStr(d generated.Null[maths.Decimal]) string {
+    if !d.Valid {
         return "0.00"
     }
-    s, _ := d.String()
+    s, _ := d.V.String()
     return s
 }
 
-func derefInt32(p *int32) int32 {
-    if p == nil {
-        return 0
-    }
-    return *p
+func derefInt32(n generated.Null[int32]) int32 {
+    return n.V
 }
 
 func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, error) {

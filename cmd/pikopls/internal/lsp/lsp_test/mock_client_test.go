@@ -54,7 +54,7 @@ func NewMockClient(t testing.TB, stream jsonrpc2.Stream) *MockClient {
 	}
 
 	client.conn = jsonrpc2.NewConn(stream)
-	client.conn.Go(context.Background(), client.handler())
+	client.conn.Go(t.Context(), client.handler())
 
 	return client
 }

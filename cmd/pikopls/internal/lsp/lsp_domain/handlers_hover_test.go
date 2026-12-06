@@ -19,20 +19,15 @@
 package lsp_domain
 
 import (
-	"context"
 	"testing"
 
 	protocol "github.com/politepixels/golang-language-server"
 )
 
 func TestHover_AnalysisFails_ReturnsNil(t *testing.T) {
-	ws := &workspace{
-		documents:    make(map[protocol.DocumentURI]*document),
-		docCache:     NewDocumentCache(),
-		cancelFuncs:  make(map[protocol.DocumentURI]context.CancelCauseFunc),
-		analysisDone: make(map[protocol.DocumentURI]chan struct{}),
-		client:       &mockClient{},
-	}
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.client = &mockClient{}
+	})
 
 	server := &Server{
 		workspace: ws,
@@ -46,7 +41,7 @@ func TestHover_AnalysisFails_ReturnsNil(t *testing.T) {
 		Position: protocol.Position{},
 	}
 
-	result, err := server.Hover(context.Background(), params)
+	result, err := server.Hover(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -63,18 +58,16 @@ func TestHover_ValidDocument_ReturnsHover(t *testing.T) {
 	docCache := NewDocumentCache()
 	docCache.Set(uri, content)
 
-	ws := &workspace{
-		documents: map[protocol.DocumentURI]*document{
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.documents = map[protocol.DocumentURI]*document{
 			uri: {
 				URI:     uri,
 				Content: content,
 				dirty:   false,
 			},
-		},
-		docCache:     docCache,
-		cancelFuncs:  make(map[protocol.DocumentURI]context.CancelCauseFunc),
-		analysisDone: make(map[protocol.DocumentURI]chan struct{}),
-	}
+		}
+		testWorkspace.docCache = docCache
+	})
 
 	server := &Server{
 		workspace: ws,
@@ -86,7 +79,7 @@ func TestHover_ValidDocument_ReturnsHover(t *testing.T) {
 		Position:     protocol.Position{Line: 0, Character: 12},
 	}
 
-	result, err := server.Hover(context.Background(), params)
+	result, err := server.Hover(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)

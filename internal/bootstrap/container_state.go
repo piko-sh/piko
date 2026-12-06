@@ -22,7 +22,10 @@ import (
 	"context"
 	"io/fs"
 	"sync"
+	"sync/atomic"
 	"time"
+
+	"piko.sh/piko/internal/sourceset/sourceset_domain"
 
 	"piko.sh/piko/internal/analytics/analytics_domain"
 	"piko.sh/piko/internal/annotator/annotator_domain"
@@ -41,6 +44,7 @@ import (
 	"piko.sh/piko/internal/email/email_domain"
 	"piko.sh/piko/internal/email/email_dto"
 	"piko.sh/piko/internal/events/events_domain"
+	"piko.sh/piko/internal/generator/generator_adapters"
 	"piko.sh/piko/internal/generator/generator_domain"
 	"piko.sh/piko/internal/healthprobe/healthprobe_domain"
 	"piko.sh/piko/internal/highlight/highlight_domain"
@@ -70,12 +74,20 @@ import (
 	"piko.sh/piko/internal/storage/storage_domain"
 	"piko.sh/piko/internal/templater/templater_domain"
 	"piko.sh/piko/internal/video/video_domain"
+	"piko.sh/piko/internal/workbudget"
 	"piko.sh/safedisk"
 )
 
 // containerOnceGuards holds the sync.Once guards that make each lazily created service a
 // singleton.
 type containerOnceGuards struct {
+	// sourceIndexReady publishes the source index to readers that may run before it exists.
+	sourceIndexReady atomic.Pointer[sourceset_domain.SourceIndex]
+
+	// replaceDirectoryWatcher publishes the watcher for local module replacements, or nil
+	// before installation.
+	replaceDirectoryWatcher atomic.Pointer[replaceDirectoryWatcherBox]
+
 	// capabilityOnce guards single initialisation of the capability service.
 	capabilityOnce sync.Once
 
@@ -103,6 +115,16 @@ type containerOnceGuards struct {
 	// generatorOnce guards single initialisation of the generator service.
 	generatorOnce sync.Once
 
+	// productionScriptSinkOnce guards single initialisation of the production client script
+	// sink.
+	productionScriptSinkOnce sync.Once
+
+	// generationCommitterOnce initialises one committer per generator service.
+	generationCommitterOnce sync.Once
+
+	// generationSequenceOnce initialises the counter shared across generator service resets.
+	generationSequenceOnce sync.Once
+
 	// registryOnce guards single initialisation of the registry service.
 	registryOnce sync.Once
 
@@ -126,6 +148,15 @@ type containerOnceGuards struct {
 
 	// typeInspectorBuilderOnce guards single initialisation of the type inspector.
 	typeInspectorBuilderOnce sync.Once
+
+	// universeFingerprinterOnce guards single initialisation of the universe fingerprinter.
+	universeFingerprinterOnce sync.Once
+
+	// workBudgetOnce guards single initialisation of the process work budget.
+	workBudgetOnce sync.Once
+
+	// sourceIndexOnce guards single initialisation of the source index.
+	sourceIndexOnce sync.Once
 
 	// eventsProviderOnce guards the lazy initialisation of the events provider.
 	eventsProviderOnce sync.Once
@@ -339,8 +370,16 @@ type containerCoreServices struct {
 	// annotatorService holds the annotator service instance, created when first needed.
 	annotatorService annotator_domain.AnnotatorPort
 
+	// annotatorComponentFacts holds the built-in annotator's cached facts, or nil for an
+	// override.
+	annotatorComponentFacts coordinator_domain.ComponentFactsPort
+
 	// coordinatorService holds the current coordinator under interpretedMu.
 	coordinatorService coordinator_domain.CoordinatorService
+
+	// coordinatorComponentFacts holds the default coordinator's facts under interpretedMu,
+	// or nil for an override.
+	coordinatorComponentFacts coordinator_domain.ComponentFactsPort
 
 	// coordinatorBuildCache is the coordinator's Tier-2 cache, kept across coordinators.
 	coordinatorBuildCache coordinator_domain.BuildResultCachePort
@@ -363,6 +402,17 @@ type containerCoreServices struct {
 
 	// typeInspectorBuilder holds the type inspector used to analyse Go types.
 	typeInspectorBuilder *inspector_domain.TypeBuilder
+
+	// universeFingerprinter owns the type universe key for the coordinator and the type
+	// inspector.
+	universeFingerprinter *inspector_domain.UniverseFingerprinter
+
+	// workBudget is the process-wide budget shared by every pipeline worker pool.
+	workBudget *workbudget.Budget
+
+	// sourceIndex tracks files across builds, or is nil when each build checks the
+	// filesystem.
+	sourceIndex *sourceset_domain.SourceIndex
 
 	// artefactBridge links artefact processing to the orchestrator workflow.
 	artefactBridge *orchestrator_adapters.ArtefactWorkflowBridge
@@ -389,6 +439,9 @@ type containerCoreServices struct {
 
 	// resettableClosers lists the current daemon's resources under interpretedMu.
 	resettableClosers []resettableCloser
+
+	// typeOrigin names the type builder operation the container's annotation uses.
+	typeOrigin typeBuildOrigin
 }
 
 // containerFeatureServices holds the lazily created application feature services, such as
@@ -511,6 +564,9 @@ type containerOverrides struct {
 	// pmlTransformerOverride holds a custom PML transformer; nil uses the default.
 	pmlTransformerOverride pml_domain.Transformer
 
+	// pmlBreakpoint overrides the default 480px responsive breakpoint for email when set.
+	pmlBreakpoint string
+
 	// rendererOverride is a custom renderer; nil uses the default.
 	rendererOverride render_domain.RenderService
 
@@ -543,6 +599,25 @@ type containerOverrides struct {
 	// generatorServiceOverride is a custom generator service; nil uses the default.
 	generatorServiceOverride generator_domain.GeneratorService
 
+	// productionScriptSink compiles the production generator's client scripts and stores
+	// each committed generation's scripts in the registry.
+	productionScriptSink *generator_adapters.PKJSEmitter
+
+	// productionScriptSinkErr holds any error from creating productionScriptSink.
+	productionScriptSinkErr error
+
+	// generationCommitter applies every generation the generator service stages.
+	generationCommitter *generator_domain.GenerationCommitter
+
+	// generationSequence numbers project generations across generator resets and processes.
+	generationSequence *generator_domain.GenerationSequence
+
+	// generationSequenceErr holds any error from creating generationSequence.
+	generationSequenceErr error
+
+	// generationCommitterErr holds any error from creating generationCommitter.
+	generationCommitterErr error
+
 	// emailServiceOverride holds a custom email service for testing; nil uses the default.
 	emailServiceOverride email_domain.Service
 
@@ -554,6 +629,10 @@ type containerOverrides struct {
 
 	// videoServiceOverride holds a custom video service; nil uses the default.
 	videoServiceOverride video_domain.Service
+
+	// videoServiceConfigOverride holds the limits set through SetVideoServiceConfig. When
+	// nil, the video service uses the default transcoder's settings if available.
+	videoServiceConfigOverride *video_domain.ServiceConfig
 
 	// storageServiceOverride holds a user-provided storage service; nil uses the default.
 	storageServiceOverride storage_domain.Service
@@ -612,6 +691,10 @@ type containerProviders struct {
 	// notificationProviders maps provider names to their notification handlers.
 	notificationProviders map[string]notification_domain.NotificationProviderPort
 
+	// notificationProviderOrder lists notification provider names in the order they were
+	// first registered, so the implicit default provider is deterministic.
+	notificationProviderOrder []string
+
 	// cacheProviders maps provider names to cache provider instances.
 	cacheProviders map[string]cache_domain.Provider
 
@@ -639,6 +722,10 @@ type containerProviders struct {
 
 	// cryptoProviders maps provider names to their encryption handlers.
 	cryptoProviders map[string]crypto_domain.EncryptionProvider
+
+	// cryptoProviderOrder lists crypto provider names in the order they were first
+	// registered, so the implicit default provider is deterministic.
+	cryptoProviderOrder []string
 
 	// llmEmbeddingProviders maps names to standalone embedding-only providers registered via
 	// AddEmbeddingProvider.
@@ -772,6 +859,10 @@ type containerSettings struct {
 	// reset is included in the generated theme CSS.
 	cssResetCSS string
 
+	// websiteConfigFingerprint identifies the startup configuration for comparison with the
+	// manifest.
+	websiteConfigFingerprint string
+
 	// storagePresignBaseURL is the base URL for presigned storage URLs. This is needed for
 	// headless CMS setups where the frontend runs on a different host from the storage
 	// service.
@@ -790,10 +881,15 @@ type containerSettings struct {
 	// are distinguishable.
 	releaseIDOverride string
 
-	// moduleNameOverride supplies the Go module name when no go.mod is readable at runtime
-	// (single-binary / distroless deploys), so the favicon "@/" alias still resolves. Used
-	// only as a fallback when the resolver finds no go.mod.
+	// moduleNameOverride is the Go module name set explicitly with WithModuleName. It wins
+	// over the embedded build's module name and the resolver for runtime "@/" alias
+	// resolution.
 	moduleNameOverride string
+
+	// embeddedModuleName is the Go module name the embedded build was generated from. It is
+	// used for runtime "@/" alias resolution while serving from the embedded runtime, so the
+	// result never depends on a go.mod above the working directory.
+	embeddedModuleName string
 
 	// crossOriginResourcePolicy overrides the default CORP header value. Empty means use the
 	// config default ("same-origin").
@@ -816,8 +912,8 @@ type containerSettings struct {
 	// API cannot handle.
 	cspPolicyString string
 
-	// websiteConfig holds the user-facing website metadata supplied via WithWebsiteConfig.
-	// Empty when no override is set.
+	// websiteConfig holds the configured website metadata, or an empty configuration when
+	// none was supplied.
 	websiteConfig config.WebsiteConfig
 
 	// registryReleaseSeed is the build seed published as a release layer after the blob
@@ -860,6 +956,9 @@ type containerSettings struct {
 	// hybrid-collections cache.
 	hybridCacheMaxBytesOverride uint64
 
+	// websiteConfigMaxBytes limits config.json size in bytes when positive.
+	websiteConfigMaxBytes int64
+
 	// llmCacheMaxBytesOverride is the operator-supplied byte cap on the in-memory LLM
 	// response cache. Zero keeps the default.
 	llmCacheMaxBytesOverride uint64
@@ -897,6 +996,15 @@ type containerFeatureFlags struct {
 
 	// experimentalPrerendering enables static HTML prerendering at generation time.
 	experimentalPrerendering bool
+
+	// staticHoistingDisabled disables hoisting of static subtrees.
+	staticHoistingDisabled bool
+
+	// classObjectFoldingDisabled disables compile-time folding of p-class objects.
+	classObjectFoldingDisabled bool
+
+	// styleObjectFoldingDisabled disables compile-time folding of p-style objects.
+	styleObjectFoldingDisabled bool
 
 	// devWidgetEnabled controls whether the dev tools overlay widget is rendered on pages in
 	// dev mode.
@@ -940,9 +1048,7 @@ type containerFeatureFlags struct {
 	// verifyGeneratedCode re-parses each generated file to confirm it is valid Go.
 	verifyGeneratedCode bool
 
-	// useStandardLoader causes the type inspector to use the standard
-	// golang.org/x/tools/go/packages.Load instead of the faster quickpackages.Load. This is
-	// slower but always stable as a fallback.
+	// useStandardLoader selects golang.org/x/tools/go/packages for type inspection.
 	useStandardLoader bool
 
 	// experimentalCommentStripping removes HTML comments from generated output.
@@ -1008,9 +1114,21 @@ type containerLifecycle struct {
 	// WithReadinessInfoKeyFilter). Nil when the built-in default filter applies.
 	readinessInfoKeyFilter func(string) bool
 
+	// typeExportCacheDirectory is the directory the package loader keeps dependency export
+	// data in, with empty retaining the loader's default under the user cache directory.
+	typeExportCacheDirectory string
+
 	// typeInspectorMaxCachedBuilds bounds how many builds the type inspector keeps in
 	// memory. Zero uses the inspector's default.
 	typeInspectorMaxCachedBuilds int
+
+	// typeInspectorMaxResidentModules bounds how many modules keep a resident type session
+	// and external type store. Zero uses the inspector's default.
+	typeInspectorMaxResidentModules int
+
+	// workBudgetCapacityOverride sets the work budget's capacity, with zero retaining
+	// GOMAXPROCS.
+	workBudgetCapacityOverride int
 
 	// scriptFactsMemoLimitOverride sets the script cache limit, with zero retaining the
 	// coordinator default.
@@ -1023,6 +1141,18 @@ type containerLifecycle struct {
 	// typeUniverseMaxReplaceTargetEntriesOverride sets the local replacement walk limit,
 	// with zero retaining the default.
 	typeUniverseMaxReplaceTargetEntriesOverride int
+
+	// annotationCacheLimits bounds persisted annotations, using the store defaults for zero
+	// fields.
+	annotationCacheLimits AnnotationCacheLimits
+
+	// annotatorMemoLimits bounds what the annotator remembers between builds, using the
+	// annotator defaults for zero fields.
+	annotatorMemoLimits AnnotatorMemoLimits
+
+	// entryResultCacheBytesOverride sets the coordinator's annotation result cache bound,
+	// with zero retaining the origin's default.
+	entryResultCacheBytesOverride int64
 }
 
 // newContainerLifecycle creates the lifecycle state with the default registry metadata

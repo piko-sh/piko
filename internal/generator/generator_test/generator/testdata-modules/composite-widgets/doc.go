@@ -16,4 +16,5 @@
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
 
+// Package composite_widgets is a fixture library module for the generator tests.
 package composite_widgets

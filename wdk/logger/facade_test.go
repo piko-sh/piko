@@ -31,7 +31,7 @@ func TestLoggerFacadeAPI(t *testing.T) {
 
 		"Attr": Attr{},
 
-		"Logger": (*Logger)(nil),
+		"Logger": Logger{},
 
 		"GetLogger":       GetLogger,
 		"GetShutdownFunc": GetShutdownFunc,

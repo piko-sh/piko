@@ -293,6 +293,31 @@ func TestTransformerChain_Transform(t *testing.T) {
 	assert.Equal(t, "B-A-hello", string(data), "transformers should be applied in ascending priority order")
 }
 
+func TestTransformerChain_EqualPrioritiesKeepListedOrder(t *testing.T) {
+	registry := storage_domain.NewTransformerRegistry()
+	names := []string{"p1", "p2", "p3", "p4", "p5", "p6", "p7", "p8", "p9", "p10", "p11", "p12", "p13", "p14"}
+	for _, name := range names {
+		require.NoError(t, registry.Register(prefixTransformer(name, 100, name+"-")))
+	}
+
+	chain, err := storage_domain.NewTransformerChain(registry, &storage_dto.TransformConfig{
+		EnabledTransformers: names,
+		TransformerOptions:  make(map[string]any),
+	})
+	require.NoError(t, err)
+
+	result, err := chain.Transform(context.Background(), bytes.NewReader([]byte("x")))
+	require.NoError(t, err)
+	data, err := io.ReadAll(result)
+	require.NoError(t, err)
+
+	want := "x"
+	for _, name := range names {
+		want = name + "-" + want
+	}
+	assert.Equal(t, want, string(data), "ties must run in the order the transformers are listed")
+}
+
 func TestTransformerChain_Reverse(t *testing.T) {
 
 	registry := storage_domain.NewTransformerRegistry()
@@ -929,6 +954,88 @@ func TestTransformerWrapper_RoundTrip_MultipleTransformers(t *testing.T) {
 	data, readErr := io.ReadAll(reader)
 	require.NoError(t, readErr)
 	assert.Equal(t, "multi", string(data), "round-trip with multiple transformers should restore original data")
+}
+
+func TestTransformerWrapper_Get_ReplaysRecordedOrderAfterPriorityChange(t *testing.T) {
+	mockProvider := provider_mock.NewMockStorageProvider()
+
+	writeRegistry := storage_domain.NewTransformerRegistry()
+	require.NoError(t, writeRegistry.Register(prefixTransformer("prefixA", 100, "A-")))
+	require.NoError(t, writeRegistry.Register(prefixTransformer("prefixB", 200, "B-")))
+	writer := storage_domain.NewTransformerWrapper(mockProvider, writeRegistry, nil, "test-provider")
+
+	ctx := t.Context()
+	require.NoError(t, writer.Put(ctx, &storage_dto.PutParams{
+		Repository:  "repo",
+		Key:         "reordered.txt",
+		Reader:      bytes.NewReader([]byte("payload")),
+		Size:        int64(len("payload")),
+		ContentType: "text/plain",
+		TransformConfig: &storage_dto.TransformConfig{
+			EnabledTransformers: []string{"prefixB", "prefixA"},
+			TransformerOptions:  make(map[string]any),
+		},
+	}))
+
+	stored, found := mockProvider.GetObjectData("repo", "reordered.txt")
+	require.True(t, found)
+	require.Equal(t, "B-A-payload", string(stored), "writes apply transformers in priority order")
+
+	readRegistry := storage_domain.NewTransformerRegistry()
+	require.NoError(t, readRegistry.Register(prefixTransformer("prefixA", 300, "A-")))
+	require.NoError(t, readRegistry.Register(prefixTransformer("prefixB", 100, "B-")))
+	reader := storage_domain.NewTransformerWrapper(mockProvider, readRegistry, nil, "test-provider")
+
+	result, err := reader.Get(ctx, storage_dto.GetParams{Repository: "repo", Key: "reordered.txt"})
+	require.NoError(t, err)
+	defer func() { _ = result.Close() }()
+
+	data, err := io.ReadAll(result)
+	require.NoError(t, err)
+	assert.Equal(t, "payload", string(data), "reads must reverse the recorded order, not the current priorities")
+}
+
+func TestTransformerWrapper_Get_RecordedUnknownTransformer(t *testing.T) {
+	wrapper, mockProvider, _ := newTestWrapperSetup(t, uppercaseTransformer("upper", 100))
+
+	ctx := t.Context()
+	require.NoError(t, mockProvider.Put(ctx, &storage_dto.PutParams{
+		Repository: "repo",
+		Key:        "file.txt",
+		Reader:     bytes.NewReader([]byte("DATA")),
+		Size:       4,
+		Metadata:   map[string]string{"x-piko-transformers": `["upper","missing"]`},
+	}))
+
+	_, err := wrapper.Get(ctx, storage_dto.GetParams{Repository: "repo", Key: "file.txt"})
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "missing")
+}
+
+func TestTransformerWrapper_Get_TooManyRecordedTransformersFallsBack(t *testing.T) {
+	wrapper, mockProvider, _ := newTestWrapperSetup(t, uppercaseTransformer("upper", 100))
+
+	names := make([]string, 65)
+	for i := range names {
+		names[i] = `"upper"`
+	}
+
+	ctx := t.Context()
+	require.NoError(t, mockProvider.Put(ctx, &storage_dto.PutParams{
+		Repository: "repo",
+		Key:        "file.txt",
+		Reader:     bytes.NewReader([]byte("DATA")),
+		Size:       4,
+		Metadata:   map[string]string{"x-piko-transformers": "[" + strings.Join(names, ",") + "]"},
+	}))
+
+	result, err := wrapper.Get(ctx, storage_dto.GetParams{Repository: "repo", Key: "file.txt"})
+	require.NoError(t, err)
+	defer func() { _ = result.Close() }()
+
+	data, err := io.ReadAll(result)
+	require.NoError(t, err)
+	assert.Equal(t, "DATA", string(data), "an oversized recorded chain is ignored in favour of the configured one")
 }
 
 func TestTransformerWrapper_Passthrough_RemoveMany(t *testing.T) {

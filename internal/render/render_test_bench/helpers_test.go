@@ -270,7 +270,7 @@ func NewTestOrchestratorWithRegistry(registry *BenchmarkRegistry) *render_domain
 }
 
 func NewTestRequest() *http.Request {
-	return httptest.NewRequest("GET", "/benchmark", nil)
+	return httptest.NewRequestWithContext(context.Background(), "GET", "/benchmark", nil)
 }
 
 func NewTestResponseWriter() http.ResponseWriter {

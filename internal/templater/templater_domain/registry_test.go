@@ -27,7 +27,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/daemon/daemon_dto"
-	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 	"piko.sh/piko/internal/templater/templater_domain"
 	"piko.sh/piko/internal/templater/templater_dto"
 )
@@ -38,7 +38,7 @@ func TestIsolatedRegistry_RegisterAndGetASTFunc(t *testing.T) {
 	registry := templater_domain.NewIsolatedRegistry()
 	packagePath := "test/component"
 
-	testFunc := func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic) {
+	testFunc := func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 		return &ast_domain.TemplateAST{}, templater_dto.InternalMetadata{}, nil
 	}
 
@@ -128,7 +128,7 @@ func TestIsolatedRegistry_Unregister(t *testing.T) {
 	registry := templater_domain.NewIsolatedRegistry()
 	packagePath := "test/component"
 
-	testFunc := func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic) {
+	testFunc := func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 		return &ast_domain.TemplateAST{}, templater_dto.InternalMetadata{}, nil
 	}
 
@@ -146,7 +146,7 @@ func TestIsolatedRegistry_Clear(t *testing.T) {
 
 	registry := templater_domain.NewIsolatedRegistry()
 
-	testFunc := func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic) {
+	testFunc := func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 		return &ast_domain.TemplateAST{}, templater_dto.InternalMetadata{}, nil
 	}
 
@@ -173,7 +173,7 @@ func TestIsolatedRegistry_List(t *testing.T) {
 
 	registry := templater_domain.NewIsolatedRegistry()
 
-	testFunc := func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic) {
+	testFunc := func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 		return &ast_domain.TemplateAST{}, templater_dto.InternalMetadata{}, nil
 	}
 
@@ -193,7 +193,7 @@ func TestIsolatedRegistry_List_Deduplication(t *testing.T) {
 	registry := templater_domain.NewIsolatedRegistry()
 	packagePath := "test/component"
 
-	testASTFunc := func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic) {
+	testASTFunc := func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 		return &ast_domain.TemplateAST{}, templater_dto.InternalMetadata{}, nil
 	}
 
@@ -292,7 +292,7 @@ func TestIsolatedRegistry_ConcurrentWrites(t *testing.T) {
 
 	registry := templater_domain.NewIsolatedRegistry()
 
-	testFunc := func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic) {
+	testFunc := func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 		return &ast_domain.TemplateAST{}, templater_dto.InternalMetadata{}, nil
 	}
 
@@ -318,7 +318,7 @@ func TestIsolatedRegistry_ConcurrentReads(t *testing.T) {
 
 	registry := templater_domain.NewIsolatedRegistry()
 
-	testFunc := func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic) {
+	testFunc := func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 		return &ast_domain.TemplateAST{}, templater_dto.InternalMetadata{}, nil
 	}
 
@@ -348,7 +348,7 @@ func TestIsolatedRegistry_ConcurrentReadWrite(t *testing.T) {
 
 	registry := templater_domain.NewIsolatedRegistry()
 
-	testFunc := func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic) {
+	testFunc := func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 		return &ast_domain.TemplateAST{}, templater_dto.InternalMetadata{}, nil
 	}
 
@@ -381,7 +381,7 @@ func TestIsolatedRegistry_MultipleInstances_NoInterference(t *testing.T) {
 	registry1 := templater_domain.NewIsolatedRegistry()
 	registry2 := templater_domain.NewIsolatedRegistry()
 
-	testFunc := func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic) {
+	testFunc := func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 		return &ast_domain.TemplateAST{}, templater_dto.InternalMetadata{}, nil
 	}
 
@@ -415,7 +415,7 @@ func TestIsolatedRegistry_ParallelTests_NoInterference(t *testing.T) {
 
 			registry := templater_domain.NewIsolatedRegistry()
 
-			testFunc := func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic) {
+			testFunc := func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 				return &ast_domain.TemplateAST{}, templater_dto.InternalMetadata{}, nil
 			}
 
@@ -448,7 +448,7 @@ func TestIsolatedRegistry_RealUsageScenario(t *testing.T) {
 	registry := templater_domain.NewIsolatedRegistry()
 	packagePath := "github.com/myapp/pages/home"
 
-	buildAST := func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic) {
+	buildAST := func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 		return &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
 				{
@@ -457,7 +457,7 @@ func TestIsolatedRegistry_RealUsageScenario(t *testing.T) {
 				},
 			},
 		}, templater_dto.InternalMetadata{
-			AssetRefs:  []templater_dto.AssetRef{},
+			AssetRefs:  []pagecontract_dto.AssetRef{},
 			CustomTags: []string{},
 		}, nil
 	}

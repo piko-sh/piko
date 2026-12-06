@@ -51,7 +51,7 @@ func (s *collectionService) generateHybridAnnotation(
 	options *collection_dto.FetchOptions,
 ) (*ast_domain.GoGeneratorAnnotation, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("Generating hybrid collection annotation",
+	l.Internal(ctx, "Generating hybrid collection annotation",
 		logger_domain.String(logKeyProvider, provider.Name()),
 		logger_domain.String(logKeyCollection, collectionName))
 
@@ -62,7 +62,7 @@ func (s *collectionService) generateHybridAnnotation(
 	}
 
 	if err := s.registerHybridSnapshot(ctx, provider, collectionName, processedItems, etag); err != nil {
-		l.Warn("Failed to register hybrid snapshot, falling back to static mode",
+		l.Warn(ctx, "Failed to register hybrid snapshot, falling back to static mode",
 			logger_domain.String(logKeyProvider, provider.Name()),
 			logger_domain.String(logKeyCollection, collectionName),
 			logger_domain.Error(err))
@@ -110,20 +110,20 @@ func (s *collectionService) prepareHybridContent(
 	}
 
 	processedItems := s.applyQueryOptions(items, options)
-	l.Trace("Applied query options for hybrid collection",
+	l.Trace(ctx, "Applied query options for hybrid collection",
 		logger_domain.Int("original_count", len(items)),
 		logger_domain.Int("filtered_count", len(processedItems)))
 
 	etag, err := provider.ComputeETag(ctx, collectionName, source)
 	if err != nil {
-		l.Warn("Failed to compute ETag, falling back to static mode",
+		l.Warn(ctx, "Failed to compute ETag, falling back to static mode",
 			logger_domain.String(logKeyProvider, provider.Name()),
 			logger_domain.String(logKeyCollection, collectionName),
 			logger_domain.Error(err))
 		return nil, "", fmt.Errorf("computing ETag for hybrid collection %q: %w", collectionName, err)
 	}
 
-	l.Trace("Computed ETag for hybrid collection",
+	l.Trace(ctx, "Computed ETag for hybrid collection",
 		logger_domain.String(logKeyCollection, collectionName),
 		logger_domain.String("etag", etag))
 
@@ -204,7 +204,7 @@ func (s *collectionService) registerHybridSnapshot(
 		config,
 	)
 
-	l.Trace("Registered hybrid snapshot",
+	l.Trace(ctx, "Registered hybrid snapshot",
 		logger_domain.String(logKeyProvider, provider.Name()),
 		logger_domain.String(logKeyCollection, collectionName),
 		logger_domain.String("etag", etag),
@@ -316,17 +316,17 @@ func (*collectionService) logHybridAnnotationDiagnostics(
 	_, l := logger_domain.From(ctx, log)
 
 	if dynamicInfo == nil {
-		l.Warn("logHybridAnnotationDiagnostics called with nil dynamicInfo")
+		l.Warn(ctx, "logHybridAnnotationDiagnostics called with nil dynamicInfo")
 		return
 	}
 
-	l.Internal("Hybrid collection annotation created successfully",
+	l.Internal(ctx, "Hybrid collection annotation created successfully",
 		logger_domain.String(logKeyProvider, dynamicInfo.ProviderName),
 		logger_domain.String(logKeyCollection, dynamicInfo.CollectionName),
 		logger_domain.Int(logKeyItemCount, len(processedItems)),
 		logger_domain.String("etag", dynamicInfo.SnapshotETag))
 
-	l.Trace("Hybrid collection annotation diagnostics",
+	l.Trace(ctx, "Hybrid collection annotation diagnostics",
 		logger_domain.Bool("is_collection_call", annotation.IsCollectionCall),
 		logger_domain.Bool("is_hybrid_collection", annotation.IsHybridCollection),
 		logger_domain.Bool("has_static_literal", annotation.StaticCollectionLiteral != nil),
@@ -335,13 +335,13 @@ func (*collectionService) logHybridAnnotationDiagnostics(
 		logger_domain.Bool("is_structurally_static", annotation.IsStructurallyStatic),
 		logger_domain.String("resolved_type", fmt.Sprintf("%T", annotation.ResolvedType)))
 
-	l.Trace("Hybrid mode fields",
+	l.Trace(ctx, "Hybrid mode fields",
 		logger_domain.Bool("hybrid_mode", dynamicInfo.HybridMode),
 		logger_domain.String("snapshot_etag", dynamicInfo.SnapshotETag),
 		logger_domain.Bool("has_hybrid_config", dynamicInfo.HybridConfig != nil))
 
 	if dynamicInfo.HybridConfig != nil {
-		l.Trace("Hybrid config details",
+		l.Trace(ctx, "Hybrid config details",
 			logger_domain.Duration("revalidation_ttl", dynamicInfo.HybridConfig.RevalidationTTL),
 			logger_domain.Bool("stale_if_error", dynamicInfo.HybridConfig.StaleIfError),
 			logger_domain.String("etag_source", dynamicInfo.HybridConfig.ETagSource))
@@ -352,6 +352,6 @@ func (*collectionService) logHybridAnnotationDiagnostics(
 		if len(astString) > maxASTPreviewLength {
 			astString = astString[:maxASTPreviewLength] + "..."
 		}
-		l.Trace("Hybrid collection AST preview", logger_domain.String("ast", astString))
+		l.Trace(ctx, "Hybrid collection AST preview", logger_domain.String("ast", astString))
 	}
 }

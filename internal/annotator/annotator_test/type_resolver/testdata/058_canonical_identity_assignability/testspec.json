@@ -1,0 +1,28 @@
+[
+  {
+    "description": "A type imported under another alias in a different package is the same type: the argument is accepted.",
+    "expression": "models.Greet(state.Wrapper.Aliased)",
+    "expectedType": "string",
+    "expectedDiagnostics": 0,
+    "diagnostics": []
+  },
+  {
+    "description": "A type with the same package name and type name from a different package is a different type: the argument is rejected.",
+    "expression": "models.Greet(state.Wrapper.SameName)",
+    "expectedType": "string",
+    "expectedDiagnostics": 1,
+    "diagnostics": [
+      {
+        "severity": "error",
+        "messageContains": "Cannot use type 'models.User' as argument 1"
+      }
+    ]
+  },
+  {
+    "description": "The same type under the same alias is accepted.",
+    "expression": "models.Greet(state.User)",
+    "expectedType": "string",
+    "expectedDiagnostics": 0,
+    "diagnostics": []
+  }
+]

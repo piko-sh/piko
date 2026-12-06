@@ -10,7 +10,7 @@ nav:
 
 # PK file format
 
-A PK file is a single-file component format that combines HTML template, Go server logic, CSS, and internationalisation in one file. This page describes every section and attribute.
+A PK file is a single-file component format that combines an HTML template, Go server logic, CSS and internationalisation in one file. This page describes every section and attribute.
 
 <p align="center">
   <img src="../diagrams/pk-file-anatomy.svg"
@@ -20,15 +20,13 @@ A PK file is a single-file component format that combines HTML template, Go serv
 
 ## File structure
 
-A PK file consists of up to five sections, all optional except the template:
+A PK file has up to five sections, all optional except the template:
 
-- `<template>`: HTML markup with Piko directives (required for the file to render).
+- `<template>`: HTML markup with Piko directives, which the file needs in order to render.
 - `<script type="application/x-go">`: server-side Go code.
-- `<script lang="ts">`: frontend TypeScript or JavaScript for page-local glue (no reactive state; see [about PK files](../explanation/about-pk-files.md#what-the-client-script-block-is-for)).
-- `<style>`: component-scoped CSS.
+- `<script lang="ts">`: frontend TypeScript or JavaScript for page-local glue, without reactive state (see [about PK files](../explanation/about-pk-files.md#what-the-client-script-block-is-for)).
+- `<style>`: component-scoped CSS, unless the block carries the `global` attribute.
 - `<i18n lang="json">`: translations, keyed by locale.
-
-Minimal example:
 
 ```piko
 <template>
@@ -61,7 +59,7 @@ h1 { color: blue; }
 </i18n>
 ```
 
-The sections can appear in any order. You can have multiple `<style>` blocks and multiple `<i18n>` blocks per file.
+The sections can appear in any order, and a file can hold several `<style>` blocks and several `<i18n>` blocks.
 
 ## Template section
 
@@ -69,7 +67,7 @@ The `<template>` section contains your HTML markup with Piko directives and inte
 
 ### Interpolation
 
-Double curly braces interpolate values from the `state` object, which holds the data returned from `Render`.
+Double curly braces interpolate values from the `state` object, which holds the data returned from `Render`:
 
 ```html
 <h1>{{ state.Title }}</h1>
@@ -77,15 +75,15 @@ Double curly braces interpolate values from the `state` object, which holds the 
 <span>Count: {{ state.Count }}</span>
 ```
 
-For all available directives (`p-if`, `p-for`, `p-on`, `p-class`, etc.), see [directives](directives.md).
+The [directives reference](directives.md) lists every available directive, such as `p-if`, `p-for`, `p-on` and `p-class`.
 
 ## Script section
 
-The `<script type="application/x-go">` section contains the page's Go server logic. The parser also accepts `type="application/go"`, `lang="go"`, and `lang="golang"` as equivalent. `internal/sfcparser/dto.go` defines the MIME types (`MimeGo`, `MimeGoShort`).
+The `<script type="application/x-go">` section contains the page's Go server logic. The parser also accepts `type="application/go"`, `lang="go"` and `lang="golang"` as equivalent.
 
 ### Package declaration
 
-The package name is either `main` or matches the component's directory name.
+The package name is either `main` or the name of the component's directory:
 
 ```go
 <script type="application/x-go">
@@ -97,7 +95,7 @@ package card
 
 ### Response struct
 
-A struct named `Response` declares the shape of data the template receives via `state`.
+A struct named `Response` declares the shape of the data that the template receives through `state`:
 
 ```go
 type Response struct {
@@ -108,7 +106,7 @@ type Response struct {
 }
 ```
 
-Components that return no data declare `piko.NoResponse` as the response type.
+Components that return no data declare `piko.NoResponse` as the response type:
 
 ```go
 func Render(r *piko.RequestData, props piko.NoProps) (piko.NoResponse, piko.Metadata, error) {
@@ -118,7 +116,7 @@ func Render(r *piko.RequestData, props piko.NoProps) (piko.NoResponse, piko.Meta
 
 ### Render function
 
-`Render` is the entry point. It receives request data and props and returns the response value, metadata, and an optional error.
+`Render` is the entry point. It receives request data and props, and it returns the response value, the metadata and an optional error:
 
 ```go
 func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, error) {
@@ -139,22 +137,20 @@ func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, e
 
 ### RequestData methods
 
-`*piko.RequestData` exposes the following accessors.
-
-Request metadata:
+`*piko.RequestData` exposes the following accessors, grouped by purpose. The first group describes the request itself:
 
 | Method | Description |
 |--------|-------------|
 | `Context()` | Returns the request context |
-| `Method()` | HTTP method (GET, POST, etc.) |
+| `Method()` | HTTP method, such as GET or POST |
 | `Host()` | Request host |
-| `URL()` | Parsed request URL (defensive copy) |
+| `URL()` | A copy of the parsed request URL |
 | `ClientIP()` | Real client IP resolved by the trusted proxy chain |
-| `RequestID()` | Unique request identifier from the RealIP middleware |
+| `RequestID()` | Unique identifier for the request |
 | `Auth()` | Authentication context, or nil if unauthenticated |
 | `CSPTokenAttr()` | Per-request CSP nonce attribute for inline scripts and styles |
 
-Path, query, and form parameters:
+The following accessors read path, query and form parameters:
 
 | Method | Description |
 |--------|-------------|
@@ -163,22 +159,22 @@ Path, query, and form parameters:
 | `QueryParamValues(key)` | All query parameter values |
 | `FormValue(key)` | First form field value |
 | `FormValues(key)` | All form field values |
-| `PathParams()` | defensive copy of all path parameters |
-| `QueryParams()` | defensive copy of all query parameters |
-| `FormData()` | defensive copy of all form data |
-| `RangePathParams(cb)` | Iterates path parameters, callback returns false to stop |
-| `RangeQueryParams(cb)` | Iterates query parameters, callback returns false to stop |
-| `RangeFormData(cb)` | Iterates form fields, callback returns false to stop |
+| `PathParams()` | A copy of all path parameters |
+| `QueryParams()` | A copy of all query parameters |
+| `FormData()` | A copy of all form data |
+| `RangePathParams(cb)` | Iterates over path parameters until the callback returns false |
+| `RangeQueryParams(cb)` | Iterates over query parameters until the callback returns false |
+| `RangeFormData(cb)` | Iterates over form fields until the callback returns false |
 
-Cookies:
+The following accessors read and set cookies:
 
 | Method | Description |
 |--------|-------------|
 | `Cookie(name)` | Returns the named cookie or `http.ErrNoCookie` |
-| `Cookies()` | defensive copy of all request cookies |
+| `Cookies()` | A copy of all request cookies |
 | `SetCookie(cookie)` | Adds a cookie to the HTTP response |
 
-Locale and collections:
+The following accessors cover the locale and collection data:
 
 | Method | Description |
 |--------|-------------|
@@ -188,23 +184,23 @@ Locale and collections:
 | `WithCollectionData(data)` | Returns a copy with the collection data set |
 | `WithDefaultLocale(locale)` | Returns a copy with the default locale set |
 
-Internationalisation:
+The following accessors look up translations and format values:
 
 | Method | Description |
 |--------|-------------|
 | `T(key, fallback...)` | Global translation lookup |
-| `LT(key, fallback...)` | Local (component-scoped) translation lookup |
+| `LT(key, fallback...)` | Local translation lookup, scoped to the component |
 | `LF(value)` | Returns a `FormatBuilder` for locale-aware formatting |
 
-For all metadata fields (SEO, Open Graph, redirects, status codes), see [metadata](metadata-fields.md).
+The [metadata fields reference](metadata-fields.md) describes every metadata field, including SEO, Open Graph, redirect and status fields.
 
 ### Optional functions
 
-The generator recognises three optional top-level functions by exact name: `Middlewares`, `CachePolicy`, and `SupportedLocales`. A function with a different name compiles, and the generator ignores it.
+The generator recognises five optional top-level functions by exact name. They are `Middlewares`, `CachePolicy`, `SupportedLocales`, `AuthPolicy` and `Preview`, and each must return exactly one value. A function with any other name compiles, and the generator ignores it. The following example shows each function, where `requireAuth` stands for any `func(http.Handler) http.Handler` middleware in your application:
 
 ```go
-func Middlewares() []string {
-    return []string{"auth", "csrf"}
+func Middlewares() []func(http.Handler) http.Handler {
+    return []func(http.Handler) http.Handler{requireAuth}
 }
 
 func CachePolicy() piko.CachePolicy {
@@ -217,13 +213,25 @@ func CachePolicy() piko.CachePolicy {
 func SupportedLocales() []string {
     return []string{"en", "fr", "de"}
 }
+
+func AuthPolicy() piko.AuthPolicy {
+    return piko.AuthPolicy{Required: true}
+}
+
+func Preview() []piko.PreviewScenario {
+    return []piko.PreviewScenario{
+        {Name: "default", Props: piko.NoProps{}},
+    }
+}
 ```
 
-For props (struct tags, validation, defaults, coercion, query binding), see the [passing props to partials how-to](../how-to/partials/passing-props.md).
+`Middlewares` wraps the page in HTTP middleware, `CachePolicy` sets the page's cache settings, `SupportedLocales` limits the locales the page serves, `AuthPolicy` sets its authentication requirements, and `Preview` supplies sample props for previewing the component in dev mode.
+
+Props, with their struct tags, validation, defaults, coercion and query binding, are covered in the [passing props to partials how-to](../how-to/partials/passing-props.md).
 
 ## Style section
 
-The `<style>` section contains the component's CSS.
+The `<style>` section contains the component's CSS, as in the following example:
 
 ```html
 <style>
@@ -240,7 +248,7 @@ h1 {
 </style>
 ```
 
-A file may contain multiple `<style>` blocks. The compiler concatenates them.
+A file may contain several `<style>` blocks, and the compiler processes each one in turn, so a scoped block and a `global` block can sit side by side:
 
 ```html
 <style>
@@ -251,21 +259,23 @@ div { background: white; }
 </style>
 ```
 
-The `scoped` attribute scopes styles to the component instance.
+Styles are scoped to the component by default. The `global` attribute opts a whole block out of scoping:
 
 ```html
-<style scoped>
-h1 { color: navy; }
+<style global>
+body { margin: 0; }
 </style>
 ```
 
-For the `<i18n>` block and translation functions (`T()`, `LT()`), see [i18n](i18n-api.md).
+The [scoped CSS how-to](../how-to/templates/scoped-css.md) covers `:global()` and `:deep()` for escaping the scope one selector at a time.
 
-For importing and using partials (import paths, `is` attribute), see [how to layout partials](../how-to/partials/layout.md).
+The [i18n reference](i18n-api.md) describes the `<i18n>` block and the translation functions `T()` and `LT()`.
+
+Importing and using partials, with import paths and the `is` attribute, is covered in [how to use a layout partial](../how-to/partials/layout.md).
 
 ## Client-side scripts
 
-Additional `<script>` blocks declare client-side JavaScript.
+Additional `<script>` blocks declare client-side JavaScript:
 
 ```html
 <script type="application/javascript">
@@ -291,12 +301,13 @@ A `<script lang="ts">` block in a PK file has three runtime roots available with
 | Root | Source | Purpose |
 |---|---|---|
 | `pk` | per-page context, injected by the compiler | refs (`pk.refs`, `pk.createRefs`) and lifecycle hooks (`pk.onConnected`, `pk.onDisconnected`, `pk.onBeforeRender`, `pk.onAfterRender`, `pk.onUpdated`, `pk.onCleanup`) |
-| `piko` | global ambient namespace | runtime helpers: `piko.bus`, `piko.partial`, `piko.partials`, `piko.nav`, `piko.form`, `piko.ui`, `piko.event`, `piko.actions`, `piko.helpers`, `piko.assets`, `piko.loader`, `piko.modal`, `piko.network`, `piko.sse`, `piko.timing`, `piko.util`, `piko.trace`, `piko.autoRefreshObserver`, `piko.context`, `piko.hooks`, `piko.analytics` |
+| `piko` | global ambient namespace | runtime helpers, namely `piko.ready`, `piko.bus`, `piko.partial`, `piko.partials`, `piko.nav`, `piko.form`, `piko.ui`, `piko.event`, `piko.actions`, `piko.helpers`, `piko.assets`, `piko.loader`, `piko.modal`, `piko.network`, `piko.sse`, `piko.timing`, `piko.util`, `piko.trace`, `piko.autoRefreshObserver`, `piko.context`, `piko.hooks`, `piko.analytics` |
 | `action` | generated `actions.gen.ts` | typed server actions, called as `action.<package>.<Name>(input).call()` |
 
-`refs` is not exposed on the global `piko` namespace. Use `pk.refs` (the per-page context) or `pk.createRefs(scope)` to populate or read element references.
+The global `piko` namespace does not expose `refs`. Element references are read and populated through `pk.refs` on the per-page context, or through `pk.createRefs(scope)`.
 
 ## See also
 
-- [Directives](directives.md) - every directive available in a PK template.
-- [How to layout partials](../how-to/partials/layout.md) - build reusable partials.
+- [Directives](directives.md) for every directive available in a PK template.
+- [Built-in elements](built-in-elements.md) for the `piko:` elements, such as `<piko:partial>` and `<piko:img>`.
+- [How to use a layout partial](../how-to/partials/layout.md) for building reusable partials.

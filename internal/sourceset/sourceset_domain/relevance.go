@@ -28,8 +28,9 @@ import (
 
 // IsRelevant reports whether a change to a project file matters to the watcher.
 //
-// Relevant files include non-test Go sources, assets, template entry points, component
-// .pkc files and locale JSON files. Editor temporary files are ignored.
+// Relevant files include the type universe files, non-test Go sources, assets, template
+// entry points, component .pkc files and locale JSON files. Editor temporary files are
+// ignored.
 //
 // Takes relPath (string) which identifies the project-relative file using either path
 // separator.
@@ -39,6 +40,9 @@ func (c *Classifier) IsRelevant(relPath string) bool {
 	relPath, ok := normaliseRelPath(relPath)
 	if !ok || IsTemporaryFile(relPath) {
 		return false
+	}
+	if IsTypeUniverseFile(relPath) {
+		return true
 	}
 	ext := strings.ToLower(path.Ext(relPath))
 	if ext == ".go" && !pathutil.HasSuffixFold(relPath, "_test.go") {
@@ -60,6 +64,9 @@ func (c *Classifier) IsCoreSource(relPath string) bool {
 	relPath, ok := normaliseRelPath(relPath)
 	if !ok {
 		return false
+	}
+	if IsTypeUniverseFile(relPath) {
+		return true
 	}
 	ext := strings.ToLower(path.Ext(relPath))
 	if ext == ".go" {
@@ -83,6 +90,25 @@ func (c *Classifier) isSourceOfKind(relPath, ext string) bool {
 		return underDir(relPath, c.componentsDir)
 	case ".json":
 		return underDir(relPath, c.i18nDir)
+	}
+	return false
+}
+
+// IsTypeUniverseFile recognises go.mod, go.sum and vendor/modules.txt at the module root.
+// Workspace files do not apply because the loader uses GOWORK=off.
+//
+// Takes relPath (string) which identifies the project-relative file using either path
+// separator.
+//
+// Returns bool which is true for those files.
+func IsTypeUniverseFile(relPath string) bool {
+	relPath, ok := normaliseRelPath(relPath)
+	if !ok {
+		return false
+	}
+	switch relPath {
+	case "go.mod", "go.sum", "vendor/modules.txt":
+		return true
 	}
 	return false
 }

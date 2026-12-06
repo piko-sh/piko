@@ -240,13 +240,13 @@ func (a *OtterAdapter[K, V]) clearAllIndexes() {
 // Returns cache_dto.SearchResult[K, V] which contains matched entries with metadata.
 // Returns error when no schema is configured (ErrSearchNotSupported), or when a vector
 // search is given a query vector the index cannot compare (ErrInvalidQueryVector).
-func (a *OtterAdapter[K, V]) Search(_ context.Context, query string, opts *cache_dto.SearchOptions) (cache_dto.SearchResult[K, V], error) {
+func (a *OtterAdapter[K, V]) Search(ctx context.Context, query string, opts *cache_dto.SearchOptions) (cache_dto.SearchResult[K, V], error) {
 	if a.schema == nil {
 		return cache_dto.SearchResult[K, V]{}, cache_domain.ErrSearchNotSupported
 	}
 
 	if len(opts.Vector) > 0 && a.vectorIndexes != nil {
-		return a.vectorSearch(query, opts)
+		return a.vectorSearch(ctx, query, opts)
 	}
 
 	var candidateKeys []K
@@ -306,13 +306,13 @@ func (a *OtterAdapter[K, V]) Search(_ context.Context, query string, opts *cache
 // Returns cache_dto.SearchResult[K, V] which contains matched entries.
 // Returns error when no schema is configured (ErrSearchNotSupported), or when a vector
 // query is given a query vector the index cannot compare (ErrInvalidQueryVector).
-func (a *OtterAdapter[K, V]) Query(_ context.Context, opts *cache_dto.QueryOptions) (cache_dto.SearchResult[K, V], error) {
+func (a *OtterAdapter[K, V]) Query(ctx context.Context, opts *cache_dto.QueryOptions) (cache_dto.SearchResult[K, V], error) {
 	if a.schema == nil {
 		return cache_dto.SearchResult[K, V]{}, cache_domain.ErrSearchNotSupported
 	}
 
 	if len(opts.Vector) > 0 && a.vectorIndexes != nil {
-		return a.vectorQuery(opts)
+		return a.vectorQuery(ctx, opts)
 	}
 
 	candidateKeys := a.getAllKeys()
@@ -729,7 +729,7 @@ func (a *OtterAdapter[K, V]) buildSearchResultWithScores(keys []K, scores map[K]
 // Returns cache_dto.SearchResult[K, V] which holds hits in descending score order.
 // Returns error which wraps cache_domain.ErrInvalidQueryVector when the query vector
 // cannot be compared with the indexed vectors.
-func (a *OtterAdapter[K, V]) vectorSearch(query string, opts *cache_dto.SearchOptions) (cache_dto.SearchResult[K, V], error) {
+func (a *OtterAdapter[K, V]) vectorSearch(ctx context.Context, query string, opts *cache_dto.SearchOptions) (cache_dto.SearchResult[K, V], error) {
 	vectorField := a.resolveVectorField(opts.VectorField)
 	index, ok := a.vectorIndexes[vectorField]
 	if !ok {
@@ -744,7 +744,7 @@ func (a *OtterAdapter[K, V]) vectorSearch(query string, opts *cache_dto.SearchOp
 
 	topK, pageSize := opts.VectorWindow(defaultSearchLimit)
 
-	hits, err := index.Search(opts.Vector, topK, opts.MinScore)
+	hits, err := index.Search(ctx, opts.Vector, topK, opts.MinScore)
 	if err != nil {
 		return cache_dto.SearchResult[K, V]{}, fmt.Errorf("searching vector field %q: %w", vectorField, err)
 	}
@@ -767,7 +767,7 @@ func (a *OtterAdapter[K, V]) vectorSearch(query string, opts *cache_dto.SearchOp
 // Returns cache_dto.SearchResult[K, V] which holds hits in descending score order.
 // Returns error which wraps cache_domain.ErrInvalidQueryVector when the query vector
 // cannot be compared with the indexed vectors.
-func (a *OtterAdapter[K, V]) vectorQuery(opts *cache_dto.QueryOptions) (cache_dto.SearchResult[K, V], error) {
+func (a *OtterAdapter[K, V]) vectorQuery(ctx context.Context, opts *cache_dto.QueryOptions) (cache_dto.SearchResult[K, V], error) {
 	vectorField := a.resolveVectorField(opts.VectorField)
 	index, ok := a.vectorIndexes[vectorField]
 	if !ok {
@@ -782,7 +782,7 @@ func (a *OtterAdapter[K, V]) vectorQuery(opts *cache_dto.QueryOptions) (cache_dt
 
 	topK, pageSize := opts.VectorWindow(defaultSearchLimit)
 
-	hits, err := index.Search(opts.Vector, topK, opts.MinScore)
+	hits, err := index.Search(ctx, opts.Vector, topK, opts.MinScore)
 	if err != nil {
 		return cache_dto.SearchResult[K, V]{}, fmt.Errorf("querying vector field %q: %w", vectorField, err)
 	}

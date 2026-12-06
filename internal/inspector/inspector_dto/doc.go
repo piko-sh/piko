@@ -16,10 +16,8 @@
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
 
-// Package inspector_dto defines the types used to represent Go type information extracted
-// during static analysis.
+// Package inspector_dto describes Go declarations, type facts and source locations.
 //
-// These types are designed for serialisation and caching so that type metadata can be
-// stored and retrieved efficiently. The package also includes optimised JSON
-// serialisation via Sonic with precompiled encoders.
+// A type's written name uses import aliases from its defining file. Its canonical name
+// uses full import paths and remains valid across files.
 package inspector_dto

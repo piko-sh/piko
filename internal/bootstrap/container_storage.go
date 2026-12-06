@@ -28,6 +28,7 @@ import (
 	"path/filepath"
 
 	"piko.sh/piko/internal/config"
+	"piko.sh/piko/internal/crypto/crypto_domain"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/shutdown"
 	"piko.sh/piko/internal/storage/storage_adapters/provider_disk"
@@ -39,8 +40,11 @@ import (
 )
 
 const (
-	// cryptoTransformerPriority is the priority level for the crypto transformer.
-	cryptoTransformerPriority = 100
+	// cryptoTransformerPriority is the priority level for the crypto transformer. It is
+	// higher than the compression transformers' default of 100, so on writes data is
+	// compressed before it is encrypted (ciphertext does not compress) and on reads it is
+	// decrypted before it is decompressed.
+	cryptoTransformerPriority = 250
 )
 
 // AddStorageProvider registers a named storage provider for file operations.
@@ -115,9 +119,9 @@ func (c *Container) SetStorageService(service storage_domain.Service) {
 // Returns error when the default storage service cannot be created.
 func (c *Container) GetStorageService() (storage_domain.Service, error) {
 	c.storageOnce.Do(func() {
-		_, l := logger_domain.From(c.GetAppContext(), log)
+		ctx, l := logger_domain.From(c.GetAppContext(), log)
 		if c.storageServiceOverride != nil {
-			l.Internal("Using provided StorageService override.")
+			l.Internal(ctx, "Using provided StorageService override.")
 			c.storageService = c.storageServiceOverride
 			return
 		}
@@ -132,7 +136,7 @@ func (c *Container) GetStorageService() (storage_domain.Service, error) {
 func (c *Container) createDefaultStorageService() {
 	ctx := c.GetAppContext()
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("Creating default StorageService...")
+	l.Internal(ctx, "Creating default StorageService...")
 
 	baseName, baseProvider, err := c.selectStorageBaseProvider()
 	if err != nil {
@@ -173,13 +177,13 @@ func (c *Container) createDefaultStorageService() {
 //
 // Returns []storage_domain.ServiceOption which contains the resolved options.
 func (c *Container) buildStorageServiceOpts() []storage_domain.ServiceOption {
-	_, l := logger_domain.From(c.GetAppContext(), log)
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
 	var opts []storage_domain.ServiceOption
 
 	if c.embeddedPikoFS == nil {
 		tempSandbox, err := c.createSandbox("storage-temp", filepath.Join(deref(c.serverConfig.Paths.BaseDir, "."), ".piko", "tmp"), safedisk.ModeReadWrite)
 		if err != nil {
-			l.Warn("Failed to create storage temp sandbox, using fallback",
+			l.Warn(ctx, "Failed to create storage temp sandbox, using fallback",
 				logger_domain.Error(err))
 		} else {
 			opts = append(opts, storage_domain.WithTempSandbox(tempSandbox))
@@ -270,17 +274,62 @@ func (c *Container) selectExplicitStorageProvider() (string, storage_domain.Stor
 	return "", nil, errors.New("no storage providers registered")
 }
 
+// selectInternalStorageProvider picks the user-registered storage provider that Piko's
+// own internals, such as registry blob storage, may write to.
+//
+// Only the configured default provider (SetStorageDefaultProvider) or a provider
+// literally named "default" qualifies. Unlike selectExplicitStorageProvider there is no
+// fallback to the sole registered provider, because a provider registered under another
+// name (for example "s3" for user uploads) is application storage with no mapping for
+// Piko's internal repositories. The "system" provider is checked by the caller first.
+//
+// Returns string which is the selected provider name, or empty when none qualifies.
+// Returns storage_domain.StorageProviderPort which is the selected provider, or nil when
+// none qualifies.
+// Returns error when the configured default is not registered.
+func (c *Container) selectInternalStorageProvider() (string, storage_domain.StorageProviderPort, error) {
+	if c.storageDefaultProvider != "" {
+		provider := c.storageProviders[c.storageDefaultProvider]
+		if provider == nil {
+			return "", nil, fmt.Errorf("storage default provider %q not registered", c.storageDefaultProvider)
+		}
+		return c.storageDefaultProvider, provider, nil
+	}
+	if provider, ok := c.storageProviders[storage_dto.StorageProviderDefault]; ok {
+		return storage_dto.StorageProviderDefault, provider, nil
+	}
+	return "", nil, nil
+}
+
+// hasInternalStorageProvider reports whether a user-registered provider will back Piko's
+// internal blob storage, being the "system" provider, the configured default or one named
+// "default".
+//
+// Returns bool which is true when such a provider is registered.
+func (c *Container) hasInternalStorageProvider() bool {
+	if _, ok := c.storageProviders[storage_dto.StorageProviderSystem]; ok {
+		return true
+	}
+	_, provider, err := c.selectInternalStorageProvider()
+	return err == nil && provider != nil
+}
+
 // selectEmbeddedStorageProvider creates a read-only provider from the embedded .piko
 // filesystem, used for single-binary deployments.
+//
+// The storage subtree holds only files the application stored through the default disk
+// provider before the build, and go:embed drops empty directories, so most builds have no
+// subtree at all. That is a normal state in which every read reports the object as
+// missing, so it is logged at internal level rather than as a warning.
 //
 // Returns string which is the default provider name.
 // Returns storage_domain.StorageProviderPort which reads from the embedded filesystem.
 // Returns error when the embedded sub-filesystem or provider cannot be created.
 func (c *Container) selectEmbeddedStorageProvider() (string, storage_domain.StorageProviderPort, error) {
-	_, l := logger_domain.From(c.GetAppContext(), log)
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
 
 	if _, statErr := fs.Stat(c.embeddedPikoFS, "storage"); statErr != nil {
-		l.Warn("Embedded .piko has no 'storage' subtree; storage reads will fail until assets are present",
+		l.Internal(ctx, "Embedded .piko has no 'storage' subtree, so the embedded storage provider starts empty",
 			logger_domain.Error(statErr))
 	}
 	storageSubFS, subErr := fs.Sub(c.embeddedPikoFS, "storage")
@@ -291,7 +340,7 @@ func (c *Container) selectEmbeddedStorageProvider() (string, storage_domain.Stor
 	if err != nil {
 		return "", nil, fmt.Errorf("failed to create embedded fs storage provider: %w", err)
 	}
-	l.Internal("Using embedded fs.FS storage provider (embedded mode)")
+	l.Internal(ctx, "Using embedded fs.FS storage provider (embedded mode)")
 	return storage_dto.StorageProviderDefault, provider, nil
 }
 
@@ -316,8 +365,8 @@ func (c *Container) selectDiskStorageProvider() (string, storage_domain.StorageP
 	if err != nil {
 		return "", nil, fmt.Errorf("failed to initialise default disk storage provider: %w", err)
 	}
-	_, l := logger_domain.From(c.GetAppContext(), log)
-	l.Internal("Using default disk storage provider (no custom providers registered)",
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
+	l.Internal(ctx, "Using default disk storage provider (no custom providers registered)",
 		logger_domain.String("storage_dir", storageDir))
 	return storage_dto.StorageProviderDefault, provider, nil
 }
@@ -379,19 +428,33 @@ func (c *Container) registerStorageProviders(s storage_domain.Service, baseName 
 }
 
 // registerStorageCryptoTransformer registers the crypto transformer with the given
-// storage service.
+// storage service. Nothing is registered when encryption is disabled, so a storage
+// configuration that enables "crypto-service" fails with a missing-transformer error
+// instead of accepting uploads that then fail on every write.
 //
 // Takes s (storage_domain.Service) which is the storage service to register the
 // transformer with.
 func (c *Container) registerStorageCryptoTransformer(s storage_domain.Service) {
-	_, l := logger_domain.From(c.GetAppContext(), log)
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
 	cryptoService, err := c.GetCryptoService()
-	if err == nil && cryptoService != nil {
-		cryptoTransformer := transformer_crypto.New(cryptoService, "crypto-service", cryptoTransformerPriority)
-		if err := s.RegisterTransformer(c.GetAppContext(), cryptoTransformer); err != nil {
-			l.Warn("Failed to register crypto service transformer for storage", logger_domain.Error(err))
-		} else {
-			l.Internal("Crypto service transformer registered for storage")
-		}
+	if err != nil {
+		l.Internal(ctx, "Crypto service unavailable; storage crypto transformer not registered",
+			logger_domain.Error(err))
+		return
 	}
+	if cryptoService == nil {
+		l.Internal(ctx, "No crypto service; storage crypto transformer not registered")
+		return
+	}
+	if _, disabled := cryptoService.(*crypto_domain.DisabledCryptoService); disabled {
+		l.Internal(ctx, "Crypto service disabled; storage crypto transformer not registered")
+		return
+	}
+
+	cryptoTransformer := transformer_crypto.New(cryptoService, "crypto-service", cryptoTransformerPriority)
+	if err := s.RegisterTransformer(c.GetAppContext(), cryptoTransformer); err != nil {
+		l.Warn(ctx, "Failed to register crypto service transformer for storage", logger_domain.Error(err))
+		return
+	}
+	l.Internal(ctx, "Crypto service transformer registered for storage")
 }

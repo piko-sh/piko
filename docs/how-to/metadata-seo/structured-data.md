@@ -10,7 +10,7 @@ nav:
 
 # How to add structured data (Schema.org)
 
-Structured data describes a page's content to search engines in a machine-readable format. Piko has a typed first-class field for this: `Metadata.StructuredData []string`. Each entry renders as a separate `<script type="application/ld+json">` block in the document head. The renderer silently drops invalid JSON entries with a warning log, so malformed payloads cannot break the rendered page. See the [metadata reference](../../reference/metadata-fields.md) for the surrounding metadata fields.
+Structured data describes a page's content to search engines in a machine-readable format. Piko has a typed field for it, `Metadata.StructuredData []string`, and renders each entry as a separate `<script type="application/ld+json">` block in the document head. The renderer drops any entry that is not valid JSON and logs a warning, so a malformed payload cannot break the page.
 
 ## Use the typed metadata field
 
@@ -19,6 +19,7 @@ Marshal each Schema.org payload to JSON, then assign the strings to `Metadata.St
 ```go
 import (
     "encoding/json"
+
     "piko.sh/piko"
 )
 
@@ -51,14 +52,14 @@ func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, e
 }
 ```
 
-Piko emits each entry in `StructuredData` as its own `<script type="application/ld+json">` block, in order. Multiple entries are common - for example an `Article` payload alongside a `BreadcrumbList`.
+Piko emits each entry in `StructuredData` as its own `<script type="application/ld+json">` block, in order. Pages often carry several entries, for example an `Article` payload alongside a `BreadcrumbList`.
 
 ## Product schema
 
-For e-commerce pages:
+For an e-commerce page, describe the product, its offer and its rating. Here `product` is the record the page loaded:
 
 ```go
-product, _ := json.Marshal(map[string]any{
+productJSON, _ := json.Marshal(map[string]any{
     "@context":    "https://schema.org",
     "@type":       "Product",
     "name":        product.Name,
@@ -78,13 +79,13 @@ product, _ := json.Marshal(map[string]any{
 })
 
 return Response{}, piko.Metadata{
-    StructuredData: []string{string(product)},
+    StructuredData: []string{string(productJSON)},
 }, nil
 ```
 
 ## Breadcrumb schema
 
-For navigation trails:
+For a navigation trail, list each step with its position:
 
 ```go
 breadcrumb, _ := json.Marshal(map[string]any{
@@ -98,7 +99,7 @@ breadcrumb, _ := json.Marshal(map[string]any{
 })
 ```
 
-Combine with the article payload by appending both strings:
+Combine it with the article payload by putting both strings in the slice:
 
 ```go
 piko.Metadata{
@@ -108,25 +109,41 @@ piko.Metadata{
 
 ## Organisation schema
 
-Add once in a layout partial so every page emits it:
+Piko reads `StructuredData` only from the page's own `Render` result, so a partial cannot add the payload for you. To emit the same Organisation payload on every page, build it in a shared helper package:
 
 ```go
-organisation, _ := json.Marshal(map[string]any{
-    "@context": "https://schema.org",
-    "@type":    "Organization",
-    "name":     "MyApp Limited",
-    "url":      "https://example.com",
-    "logo":     "https://example.com/logo.png",
-    "sameAs": []string{
-        "https://twitter.com/MyApp",
-        "https://github.com/MyApp",
-    },
-})
+package schema
+
+import "encoding/json"
+
+// Organisation returns the site-wide Organisation payload as JSON-LD.
+func Organisation() string {
+    payload, _ := json.Marshal(map[string]any{
+        "@context": "https://schema.org",
+        "@type":    "Organization",
+        "name":     "MyApp Limited",
+        "url":      "https://example.com",
+        "logo":     "https://example.com/logo.png",
+        "sameAs": []string{
+            "https://twitter.com/MyApp",
+            "https://github.com/MyApp",
+        },
+    })
+    return string(payload)
+}
+```
+
+Then add it to `StructuredData` in each page's `Render`:
+
+```go
+piko.Metadata{
+    StructuredData: []string{schema.Organisation(), string(article)},
+}
 ```
 
 ## Fallback: rendering inside a template
 
-Sometimes a page genuinely needs to author the JSON-LD block in the template, weaving in dynamic state alongside other markup. In that case, `p-html` can inject the payload as raw HTML without escaping it:
+When a page needs to write the JSON-LD block in the template, for example to weave in dynamic state alongside other markup, use `p-html` to inject the payload as raw HTML without escaping:
 
 ```piko
 <template>
@@ -134,19 +151,17 @@ Sometimes a page genuinely needs to author the JSON-LD block in the template, we
 </template>
 ```
 
-`Metadata.StructuredData` is the preferred path. The template approach skips Piko's JSON validation and ordering guarantees, so reach for it only when the metadata field cannot express the requirement.
+Prefer `Metadata.StructuredData` where you can, because the template approach skips Piko's JSON validation and ordering guarantees. Use it only when the metadata field cannot express what you need.
 
 ## Validate before shipping
 
-Test JSON-LD with:
+Search engines ignore missing or malformed properties even when the page renders correctly, so test your JSON-LD with one of these tools before you ship:
 
 - Google's [Rich Results Test](https://search.google.com/test/rich-results).
 - [Schema.org validator](https://validator.schema.org).
 
-Missing or malformed properties do not surface in search results even when the page renders correctly.
-
 ## See also
 
 - [Metadata fields reference](../../reference/metadata-fields.md).
-- [How to title and OG tags](title-and-og.md).
+- [How to set page titles and Open Graph tags](title-and-og.md).
 - [Schema.org documentation](https://schema.org/docs/schemas.html) for every available type.

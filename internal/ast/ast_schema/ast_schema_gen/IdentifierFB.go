@@ -62,14 +62,45 @@ func (rcv *IdentifierFB) RelativeLocation(obj *LocationFB) *LocationFB {
 	return nil
 }
 
+func (rcv *IdentifierFB) SourceLength() int32 {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(8))
+	if o != 0 {
+		return rcv._tab.GetInt32(o + rcv._tab.Pos)
+	}
+	return 0
+}
+
+func (rcv *IdentifierFB) MutateSourceLength(n int32) bool {
+	return rcv._tab.MutateInt32Slot(8, n)
+}
+
+func (rcv *IdentifierFB) GoAnnotations(obj *GoGeneratorAnnotationFB) *GoGeneratorAnnotationFB {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(10))
+	if o != 0 {
+		x := rcv._tab.Indirect(o + rcv._tab.Pos)
+		if obj == nil {
+			obj = new(GoGeneratorAnnotationFB)
+		}
+		obj.Init(rcv._tab.Bytes, x)
+		return obj
+	}
+	return nil
+}
+
 func IdentifierFBStart(builder *flatbuffers.Builder) {
-	builder.StartObject(2)
+	builder.StartObject(4)
 }
 func IdentifierFBAddName(builder *flatbuffers.Builder, name flatbuffers.UOffsetT) {
 	builder.PrependUOffsetTSlot(0, flatbuffers.UOffsetT(name), 0)
 }
 func IdentifierFBAddRelativeLocation(builder *flatbuffers.Builder, relativeLocation flatbuffers.UOffsetT) {
 	builder.PrependUOffsetTSlot(1, flatbuffers.UOffsetT(relativeLocation), 0)
+}
+func IdentifierFBAddSourceLength(builder *flatbuffers.Builder, sourceLength int32) {
+	builder.PrependInt32Slot(2, sourceLength, 0)
+}
+func IdentifierFBAddGoAnnotations(builder *flatbuffers.Builder, goAnnotations flatbuffers.UOffsetT) {
+	builder.PrependUOffsetTSlot(3, flatbuffers.UOffsetT(goAnnotations), 0)
 }
 func IdentifierFBEnd(builder *flatbuffers.Builder) flatbuffers.UOffsetT {
 	return builder.EndObject()

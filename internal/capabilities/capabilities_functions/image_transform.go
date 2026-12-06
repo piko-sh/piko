@@ -105,7 +105,7 @@ func ImageTransform(imageService image_domain.Service) capabilities_domain.Capab
 
 		validatedSpec, err := image_domain.ValidateTransformationSpec(spec, nil)
 		if err != nil {
-			l.ReportError(span, err, "Invalid transformation spec provided")
+			l.ReportError(ctx, span, err, "Invalid transformation spec provided")
 			return nil, fmt.Errorf("invalid transformation spec: %w", err)
 		}
 
@@ -351,7 +351,7 @@ func executePlaceholderTransform(
 	spec *image_dto.TransformationSpec,
 ) (io.Reader, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Trace("Generating image placeholder (LQIP)",
+	l.Trace(ctx, "Generating image placeholder (LQIP)",
 		logger_domain.String("provider", spec.Provider),
 		logger_domain.Int("width", spec.Placeholder.Width),
 		logger_domain.Int("quality", spec.Placeholder.Quality),
@@ -359,7 +359,7 @@ func executePlaceholderTransform(
 
 	dataURL, err := imageService.GeneratePlaceholder(ctx, inputData, *spec)
 	if err != nil {
-		l.ReportError(span, err, "Image service failed to generate placeholder")
+		l.ReportError(ctx, span, err, "Image service failed to generate placeholder")
 		return nil, fmt.Errorf("failed to generate placeholder: %w", err)
 	}
 
@@ -383,7 +383,7 @@ func executeImageTransform(
 	spec *image_dto.TransformationSpec,
 ) (io.Reader, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Trace("Executing image transformation via streaming service",
+	l.Trace(ctx, "Executing image transformation via streaming service",
 		logger_domain.String("spec", spec.String()),
 		logger_domain.String("provider", spec.Provider),
 		logger_domain.String("fit", string(spec.Fit)),
@@ -391,7 +391,7 @@ func executeImageTransform(
 
 	result, err := imageService.TransformStream(ctx, inputData, *spec)
 	if err != nil {
-		l.ReportError(span, err, "Image service failed to initiate transform stream")
+		l.ReportError(ctx, span, err, "Image service failed to initiate transform stream")
 		return nil, fmt.Errorf("failed to initiate image transform stream: %w", err)
 	}
 	return result.Body, nil

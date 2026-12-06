@@ -28,7 +28,6 @@ import (
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/inspector/inspector_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
-	"piko.sh/piko/internal/logger/logger_domain"
 )
 
 func TestGetPropertyName(t *testing.T) {
@@ -446,9 +445,8 @@ func TestUnmapVirtualLocationToOriginal(t *testing.T) {
 		}
 		ctx := &AnalysisContext{
 			CurrentGoFullPackagePath: "example.com/test",
-			Logger:                   logger_domain.GetLogger("test"),
 		}
-		virtualLocation := ast_domain.Location{Line: 10, Column: 5, Offset: 100}
+		virtualLocation := ast_domain.Location{Line: 10, Column: 5}
 
 		result := tr.unmapVirtualLocationToOriginal(ctx, "", virtualLocation)
 
@@ -476,9 +474,8 @@ func TestUnmapVirtualLocationToOriginal(t *testing.T) {
 		}
 		ctx := &AnalysisContext{
 			CurrentGoFullPackagePath: "example.com/test",
-			Logger:                   logger_domain.GetLogger("test"),
 		}
-		virtualLocation := ast_domain.Location{Line: 10, Column: 5, Offset: 100}
+		virtualLocation := ast_domain.Location{Line: 10, Column: 5}
 
 		result := tr.unmapVirtualLocationToOriginal(ctx, "", virtualLocation)
 
@@ -506,9 +503,8 @@ func TestUnmapVirtualLocationToOriginal(t *testing.T) {
 		}
 		ctx := &AnalysisContext{
 			CurrentGoFullPackagePath: "example.com/test",
-			Logger:                   logger_domain.GetLogger("test"),
 		}
-		virtualLocation := ast_domain.Location{Line: 10, Column: 5, Offset: 100}
+		virtualLocation := ast_domain.Location{Line: 10, Column: 5}
 
 		result := tr.unmapVirtualLocationToOriginal(ctx, "", virtualLocation)
 
@@ -526,7 +522,6 @@ func TestUnmapVirtualLocationToOriginal(t *testing.T) {
 								ScriptStartLocation: ast_domain.Location{
 									Line:   5,
 									Column: 0,
-									Offset: 50,
 								},
 							},
 						},
@@ -544,14 +539,12 @@ func TestUnmapVirtualLocationToOriginal(t *testing.T) {
 		}
 		ctx := &AnalysisContext{
 			CurrentGoFullPackagePath: "example.com/test",
-			Logger:                   logger_domain.GetLogger("test"),
 		}
-		virtualLocation := ast_domain.Location{Line: 10, Column: 7, Offset: 100}
+		virtualLocation := ast_domain.Location{Line: 10, Column: 7}
 
 		result := tr.unmapVirtualLocationToOriginal(ctx, "", virtualLocation)
 
-		assert.Equal(t, 14, result.Line)
-		assert.Equal(t, 7, result.Column)
-		assert.Equal(t, 0, result.Offset)
+		assert.Equal(t, int32(14), result.Line)
+		assert.Equal(t, int32(7), result.Column)
 	})
 }

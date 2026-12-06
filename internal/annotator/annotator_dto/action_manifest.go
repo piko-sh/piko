@@ -34,8 +34,28 @@ type ActionManifest struct {
 	// ByName provides fast lookup by dot-notation name (e.g., "email.contact").
 	ByName map[string]*ActionDefinition
 
+	// HTTPMethodOverrides maps each struct in the actions directory that declares a Method()
+	// receiver, keyed by its package path and name joined by a dot, to that receiver. Type
+	// resolution reads it to apply a Method() an action struct gains from an embedded
+	// struct.
+	HTTPMethodOverrides map[string]HTTPMethodOverride
+
 	// Diagnostics contains any errors or warnings from action discovery.
 	Diagnostics []*ast_domain.Diagnostic
+}
+
+// HTTPMethodOverride records a Method() receiver declared on a struct in the actions
+// directory.
+type HTTPMethodOverride struct {
+	// Method is the HTTP method the receiver returns, or empty when the return value is not
+	// a constant the generator can read.
+	Method string
+
+	// FilePath is the file the receiver is declared in, relative to the module root.
+	FilePath string
+
+	// Line is the 1-based line of the receiver declaration.
+	Line int
 }
 
 // NewActionManifest creates an empty ActionManifest.
@@ -43,9 +63,10 @@ type ActionManifest struct {
 // Returns *ActionManifest which is ready for use with no actions defined.
 func NewActionManifest() *ActionManifest {
 	return &ActionManifest{
-		Actions:     make([]ActionDefinition, 0),
-		ByName:      make(map[string]*ActionDefinition),
-		Diagnostics: nil,
+		Actions:             make([]ActionDefinition, 0),
+		ByName:              make(map[string]*ActionDefinition),
+		HTTPMethodOverrides: nil,
+		Diagnostics:         nil,
 	}
 }
 
@@ -97,8 +118,8 @@ type ActionDefinition struct {
 	// PackageName is the Go package name, which is the last component of the package path.
 	PackageName string
 
-	// Configuration HTTPMethod is the HTTP method (default: "POST"). Set via
-	// MethodOverridable interface.
+	// HTTPMethod names the HTTP method returned by the action's Method method, or POST by
+	// default.
 	HTTPMethod string
 
 	// Documentation Description is the godoc comment for the action struct.
@@ -195,8 +216,22 @@ type ActionTypeInfo struct {
 	// Description is the godoc comment for the type.
 	Description string
 
-	// Fields contains the struct fields (for struct types). Empty for primitive types.
+	// Fields contains the struct fields of a struct type, written in terms of TypeParams for
+	// a generic type. Empty for primitive types.
 	Fields []ActionFieldInfo
+
+	// TypeParams names the type parameters of a generic type, in declaration order. Set only
+	// on the generic type that Generic points to.
+	TypeParams []string
+
+	// Generic is the generic type a generic instantiation instantiates, or nil for any other
+	// type. The instantiation keeps Name as written and no PackagePath, so Go code is still
+	// generated from the written type.
+	Generic *ActionTypeInfo
+
+	// TypeArguments holds the type arguments of a generic instantiation, one per type
+	// parameter of Generic.
+	TypeArguments []ActionTypeInfo
 
 	// IsPointer indicates if this is a pointer type.
 	IsPointer bool

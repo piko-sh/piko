@@ -51,22 +51,21 @@ func TestEmitChain_SimpleIf(t *testing.T) {
 	ifEmitter := newIfEmitter(mockEmitter, expressionEmitter, mockAstBuilder)
 
 	condVarName := "isActive"
-	node := &ast_domain.TemplateNode{
+	node := (&ast_domain.TemplateNode{
 		NodeType: ast_domain.NodeElement,
 		TagName:  "div",
 		Key:      &ast_domain.StringLiteral{Value: "if-1"},
-		DirIf: &ast_domain.Directive{
-			Expression: &ast_domain.Identifier{
-				Name: "isActive",
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					BaseCodeGenVarName: &condVarName,
-					ResolvedType: &ast_domain.ResolvedTypeInfo{
-						TypeExpression: cachedIdent("bool"),
-					},
+	}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
+		Expression: &ast_domain.Identifier{
+			Name: "isActive",
+			GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+				BaseCodeGenVarName: &condVarName,
+				ResolvedType: &ast_domain.ResolvedTypeInfo{
+					TypeExpression: cachedIdent("bool"),
 				},
 			},
 		},
-	}
+	})
 
 	parentSlice := cachedIdent("nodes")
 	statements, nodesConsumed, diagnostics := ifEmitter.emitChain(context.Background(), node, []*ast_domain.TemplateNode{node}, 0, parentSlice, "", "")
@@ -109,31 +108,29 @@ func TestEmitChain_IfElse(t *testing.T) {
 	chainKey := &ast_domain.StringLiteral{Value: "chain-1"}
 	condVarName := "hasData"
 
-	ifNode := &ast_domain.TemplateNode{
+	ifNode := (&ast_domain.TemplateNode{
 		NodeType: ast_domain.NodeElement,
 		TagName:  "div",
 		Key:      chainKey,
-		DirIf: &ast_domain.Directive{
-			Expression: &ast_domain.Identifier{
-				Name: "hasData",
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					BaseCodeGenVarName: &condVarName,
-					ResolvedType: &ast_domain.ResolvedTypeInfo{
-						TypeExpression: cachedIdent("bool"),
-					},
+	}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
+		Expression: &ast_domain.Identifier{
+			Name: "hasData",
+			GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+				BaseCodeGenVarName: &condVarName,
+				ResolvedType: &ast_domain.ResolvedTypeInfo{
+					TypeExpression: cachedIdent("bool"),
 				},
 			},
 		},
-	}
+	})
 
-	elseNode := &ast_domain.TemplateNode{
+	elseNode := (&ast_domain.TemplateNode{
 		NodeType: ast_domain.NodeElement,
 		TagName:  "div",
 		Key:      &ast_domain.StringLiteral{Value: "else-1"},
-		DirElse: &ast_domain.Directive{
-			ChainKey: chainKey,
-		},
-	}
+	}).SetDirective(ast_domain.DirectiveElse, &ast_domain.Directive{
+		ChainKey: chainKey,
+	})
 
 	siblings := []*ast_domain.TemplateNode{ifNode, elseNode}
 	parentSlice := cachedIdent("nodes")
@@ -181,49 +178,46 @@ func TestEmitChain_IfElseIfElse(t *testing.T) {
 	cond1 := "condition1"
 	cond2 := "condition2"
 
-	ifNode := &ast_domain.TemplateNode{
+	ifNode := (&ast_domain.TemplateNode{
 		NodeType: ast_domain.NodeElement,
 		TagName:  "div",
 		Key:      chainKey,
-		DirIf: &ast_domain.Directive{
-			Expression: &ast_domain.Identifier{
-				Name: "condition1",
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					BaseCodeGenVarName: &cond1,
-					ResolvedType: &ast_domain.ResolvedTypeInfo{
-						TypeExpression: cachedIdent("bool"),
-					},
+	}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
+		Expression: &ast_domain.Identifier{
+			Name: "condition1",
+			GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+				BaseCodeGenVarName: &cond1,
+				ResolvedType: &ast_domain.ResolvedTypeInfo{
+					TypeExpression: cachedIdent("bool"),
 				},
 			},
 		},
-	}
+	})
 
-	elseIfNode := &ast_domain.TemplateNode{
+	elseIfNode := (&ast_domain.TemplateNode{
 		NodeType: ast_domain.NodeElement,
 		TagName:  "div",
 		Key:      &ast_domain.StringLiteral{Value: "elseif-1"},
-		DirElseIf: &ast_domain.Directive{
-			ChainKey: chainKey,
-			Expression: &ast_domain.Identifier{
-				Name: "condition2",
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					BaseCodeGenVarName: &cond2,
-					ResolvedType: &ast_domain.ResolvedTypeInfo{
-						TypeExpression: cachedIdent("bool"),
-					},
+	}).SetDirective(ast_domain.DirectiveElseIf, &ast_domain.Directive{
+		ChainKey: chainKey,
+		Expression: &ast_domain.Identifier{
+			Name: "condition2",
+			GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+				BaseCodeGenVarName: &cond2,
+				ResolvedType: &ast_domain.ResolvedTypeInfo{
+					TypeExpression: cachedIdent("bool"),
 				},
 			},
 		},
-	}
+	})
 
-	elseNode := &ast_domain.TemplateNode{
+	elseNode := (&ast_domain.TemplateNode{
 		NodeType: ast_domain.NodeElement,
 		TagName:  "div",
 		Key:      &ast_domain.StringLiteral{Value: "else-2"},
-		DirElse: &ast_domain.Directive{
-			ChainKey: chainKey,
-		},
-	}
+	}).SetDirective(ast_domain.DirectiveElse, &ast_domain.Directive{
+		ChainKey: chainKey,
+	})
 
 	siblings := []*ast_domain.TemplateNode{ifNode, elseIfNode, elseNode}
 	parentSlice := cachedIdent("nodes")
@@ -283,56 +277,53 @@ func TestEmitChain_MultipleElseIf(t *testing.T) {
 	cond3 := "cond3"
 
 	nodes := []*ast_domain.TemplateNode{
-		{
+		(&ast_domain.TemplateNode{
 			NodeType: ast_domain.NodeElement,
 			TagName:  "div",
 			Key:      chainKey,
-			DirIf: &ast_domain.Directive{
-				Expression: &ast_domain.Identifier{
-					Name: "cond1",
-					GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-						BaseCodeGenVarName: &cond1,
-						ResolvedType: &ast_domain.ResolvedTypeInfo{
-							TypeExpression: cachedIdent("bool"),
-						},
+		}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
+			Expression: &ast_domain.Identifier{
+				Name: "cond1",
+				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+					BaseCodeGenVarName: &cond1,
+					ResolvedType: &ast_domain.ResolvedTypeInfo{
+						TypeExpression: cachedIdent("bool"),
 					},
 				},
 			},
-		},
-		{
+		}),
+		(&ast_domain.TemplateNode{
 			NodeType: ast_domain.NodeElement,
 			TagName:  "div",
 			Key:      &ast_domain.StringLiteral{Value: "elseif-1"},
-			DirElseIf: &ast_domain.Directive{
-				ChainKey: chainKey,
-				Expression: &ast_domain.Identifier{
-					Name: "cond2",
-					GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-						BaseCodeGenVarName: &cond2,
-						ResolvedType: &ast_domain.ResolvedTypeInfo{
-							TypeExpression: cachedIdent("bool"),
-						},
+		}).SetDirective(ast_domain.DirectiveElseIf, &ast_domain.Directive{
+			ChainKey: chainKey,
+			Expression: &ast_domain.Identifier{
+				Name: "cond2",
+				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+					BaseCodeGenVarName: &cond2,
+					ResolvedType: &ast_domain.ResolvedTypeInfo{
+						TypeExpression: cachedIdent("bool"),
 					},
 				},
 			},
-		},
-		{
+		}),
+		(&ast_domain.TemplateNode{
 			NodeType: ast_domain.NodeElement,
 			TagName:  "div",
 			Key:      &ast_domain.StringLiteral{Value: "elseif-2"},
-			DirElseIf: &ast_domain.Directive{
-				ChainKey: chainKey,
-				Expression: &ast_domain.Identifier{
-					Name: "cond3",
-					GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-						BaseCodeGenVarName: &cond3,
-						ResolvedType: &ast_domain.ResolvedTypeInfo{
-							TypeExpression: cachedIdent("bool"),
-						},
+		}).SetDirective(ast_domain.DirectiveElseIf, &ast_domain.Directive{
+			ChainKey: chainKey,
+			Expression: &ast_domain.Identifier{
+				Name: "cond3",
+				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+					BaseCodeGenVarName: &cond3,
+					ResolvedType: &ast_domain.ResolvedTypeInfo{
+						TypeExpression: cachedIdent("bool"),
 					},
 				},
 			},
-		},
+		}),
 	}
 
 	parentSlice := cachedIdent("nodes")
@@ -364,22 +355,21 @@ func TestEmitChain_WithWhitespace(t *testing.T) {
 	chainKey := &ast_domain.StringLiteral{Value: "chain-ws"}
 	condVar := "condition"
 
-	ifNode := &ast_domain.TemplateNode{
+	ifNode := (&ast_domain.TemplateNode{
 		NodeType: ast_domain.NodeElement,
 		TagName:  "div",
 		Key:      chainKey,
-		DirIf: &ast_domain.Directive{
-			Expression: &ast_domain.Identifier{
-				Name: "condition",
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					BaseCodeGenVarName: &condVar,
-					ResolvedType: &ast_domain.ResolvedTypeInfo{
-						TypeExpression: cachedIdent("bool"),
-					},
+	}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
+		Expression: &ast_domain.Identifier{
+			Name: "condition",
+			GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+				BaseCodeGenVarName: &condVar,
+				ResolvedType: &ast_domain.ResolvedTypeInfo{
+					TypeExpression: cachedIdent("bool"),
 				},
 			},
 		},
-	}
+	})
 
 	whitespaceNode := &ast_domain.TemplateNode{
 		NodeType:    ast_domain.NodeText,
@@ -390,14 +380,13 @@ func TestEmitChain_WithWhitespace(t *testing.T) {
 		NodeType: ast_domain.NodeComment,
 	}
 
-	elseNode := &ast_domain.TemplateNode{
+	elseNode := (&ast_domain.TemplateNode{
 		NodeType: ast_domain.NodeElement,
 		TagName:  "div",
 		Key:      &ast_domain.StringLiteral{Value: "else-ws"},
-		DirElse: &ast_domain.Directive{
-			ChainKey: chainKey,
-		},
-	}
+	}).SetDirective(ast_domain.DirectiveElse, &ast_domain.Directive{
+		ChainKey: chainKey,
+	})
 
 	siblings := []*ast_domain.TemplateNode{ifNode, whitespaceNode, commentNode, elseNode}
 	parentSlice := cachedIdent("nodes")
@@ -440,31 +429,29 @@ func TestEmitChain_BrokenChainKey(t *testing.T) {
 	chainKey2 := &ast_domain.StringLiteral{Value: "chain-2"}
 	condVar := "condition"
 
-	ifNode := &ast_domain.TemplateNode{
+	ifNode := (&ast_domain.TemplateNode{
 		NodeType: ast_domain.NodeElement,
 		TagName:  "div",
 		Key:      chainKey1,
-		DirIf: &ast_domain.Directive{
-			Expression: &ast_domain.Identifier{
-				Name: "condition",
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					BaseCodeGenVarName: &condVar,
-					ResolvedType: &ast_domain.ResolvedTypeInfo{
-						TypeExpression: cachedIdent("bool"),
-					},
+	}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
+		Expression: &ast_domain.Identifier{
+			Name: "condition",
+			GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+				BaseCodeGenVarName: &condVar,
+				ResolvedType: &ast_domain.ResolvedTypeInfo{
+					TypeExpression: cachedIdent("bool"),
 				},
 			},
 		},
-	}
+	})
 
-	elseNode := &ast_domain.TemplateNode{
+	elseNode := (&ast_domain.TemplateNode{
 		NodeType: ast_domain.NodeElement,
 		TagName:  "div",
 		Key:      &ast_domain.StringLiteral{Value: "else-broken"},
-		DirElse: &ast_domain.Directive{
-			ChainKey: chainKey2,
-		},
-	}
+	}).SetDirective(ast_domain.DirectiveElse, &ast_domain.Directive{
+		ChainKey: chainKey2,
+	})
 
 	siblings := []*ast_domain.TemplateNode{ifNode, elseNode}
 	parentSlice := cachedIdent("nodes")
@@ -530,22 +517,21 @@ func TestEmitChain_TruthinessWrapping(t *testing.T) {
 			ifEmitter := newIfEmitter(mockEmitter, expressionEmitter, mockAstBuilder)
 
 			condVar := "condition"
-			node := &ast_domain.TemplateNode{
+			node := (&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeElement,
 				TagName:  "div",
 				Key:      &ast_domain.StringLiteral{Value: "if-truthiness"},
-				DirIf: &ast_domain.Directive{
-					Expression: &ast_domain.Identifier{
-						Name: "condition",
-						GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-							BaseCodeGenVarName: &condVar,
-							ResolvedType: &ast_domain.ResolvedTypeInfo{
-								TypeExpression: cachedIdent(tc.conditionType),
-							},
+			}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
+				Expression: &ast_domain.Identifier{
+					Name: "condition",
+					GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+						BaseCodeGenVarName: &condVar,
+						ResolvedType: &ast_domain.ResolvedTypeInfo{
+							TypeExpression: cachedIdent(tc.conditionType),
 						},
 					},
 				},
-			}
+			})
 
 			parentSlice := cachedIdent("nodes")
 			statements, _, _ := ifEmitter.emitChain(context.Background(), node, []*ast_domain.TemplateNode{node}, 0, parentSlice, "", "")
@@ -581,7 +567,6 @@ func TestBuildIfBlock_NilDirective(t *testing.T) {
 	node := &ast_domain.TemplateNode{
 		NodeType: ast_domain.NodeElement,
 		TagName:  "div",
-		DirIf:    nil,
 	}
 
 	parentSlice := cachedIdent("nodes")
@@ -591,193 +576,6 @@ func TestBuildIfBlock_NilDirective(t *testing.T) {
 	assert.Empty(t, prereqs)
 	assert.Equal(t, 0, nodesInChain)
 	assert.Empty(t, diagnostics)
-}
-
-func TestNodeContainsForLoops(t *testing.T) {
-	t.Parallel()
-
-	mockEmitter := &emitter{config: EmitterConfig{}, ctx: NewEmitterContext()}
-	mockAstBuilder := &mockAstBuilder{}
-	ifEmitter := newIfEmitter(mockEmitter, nil, mockAstBuilder)
-
-	testCases := []struct {
-		node           *ast_domain.TemplateNode
-		name           string
-		expectForLoops bool
-	}{
-		{
-			name:           "nil node",
-			node:           nil,
-			expectForLoops: false,
-		},
-		{
-			name: "node without p-for",
-			node: &ast_domain.TemplateNode{
-				NodeType: ast_domain.NodeElement,
-				TagName:  "div",
-			},
-			expectForLoops: false,
-		},
-		{
-			name: "node with p-for",
-			node: &ast_domain.TemplateNode{
-				NodeType: ast_domain.NodeElement,
-				TagName:  "div",
-				DirFor:   &ast_domain.Directive{},
-			},
-			expectForLoops: true,
-		},
-		{
-			name: "child has p-for",
-			node: &ast_domain.TemplateNode{
-				NodeType: ast_domain.NodeElement,
-				TagName:  "div",
-				Children: []*ast_domain.TemplateNode{
-					{
-						NodeType: ast_domain.NodeElement,
-						TagName:  "span",
-						DirFor:   &ast_domain.Directive{},
-					},
-				},
-			},
-			expectForLoops: true,
-		},
-		{
-			name: "deeply nested p-for",
-			node: &ast_domain.TemplateNode{
-				NodeType: ast_domain.NodeElement,
-				TagName:  "div",
-				Children: []*ast_domain.TemplateNode{
-					{
-						NodeType: ast_domain.NodeElement,
-						TagName:  "ul",
-						Children: []*ast_domain.TemplateNode{
-							{
-								NodeType: ast_domain.NodeElement,
-								TagName:  "li",
-								DirFor:   &ast_domain.Directive{},
-							},
-						},
-					},
-				},
-			},
-			expectForLoops: true,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			result := ifEmitter.nodeContainsForLoops(tc.node)
-			assert.Equal(t, tc.expectForLoops, result, tc.name)
-		})
-	}
-}
-
-func TestNodeContainsDynamicContent(t *testing.T) {
-	t.Parallel()
-
-	mockEmitter := &emitter{config: EmitterConfig{}, ctx: NewEmitterContext()}
-	mockAstBuilder := &mockAstBuilder{}
-	ie := newIfEmitter(mockEmitter, nil, mockAstBuilder)
-
-	testCases := []struct {
-		node     *ast_domain.TemplateNode
-		name     string
-		expected bool
-	}{
-		{
-			name:     "nil node returns false",
-			node:     nil,
-			expected: false,
-		},
-		{
-			name: "node with RichText",
-			node: &ast_domain.TemplateNode{
-				NodeType: ast_domain.NodeElement,
-				RichText: []ast_domain.TextPart{
-					{IsLiteral: false, Expression: &ast_domain.Identifier{Name: "x"}},
-				},
-			},
-			expected: true,
-		},
-		{
-			name: "node with DirText",
-			node: &ast_domain.TemplateNode{
-				NodeType: ast_domain.NodeElement,
-				DirText:  &ast_domain.Directive{},
-			},
-			expected: true,
-		},
-		{
-			name: "node with DirHTML",
-			node: &ast_domain.TemplateNode{
-				NodeType: ast_domain.NodeElement,
-				DirHTML:  &ast_domain.Directive{},
-			},
-			expected: true,
-		},
-		{
-			name: "node with DynamicAttributes",
-			node: &ast_domain.TemplateNode{
-				NodeType: ast_domain.NodeElement,
-				DynamicAttributes: []ast_domain.DynamicAttribute{
-					{Name: "src"},
-				},
-			},
-			expected: true,
-		},
-		{
-			name: "node with no dynamic content",
-			node: &ast_domain.TemplateNode{
-				NodeType: ast_domain.NodeElement,
-				TagName:  "div",
-			},
-			expected: false,
-		},
-		{
-			name: "child has dynamic content",
-			node: &ast_domain.TemplateNode{
-				NodeType: ast_domain.NodeElement,
-				Children: []*ast_domain.TemplateNode{
-					{
-						NodeType: ast_domain.NodeElement,
-						DirText:  &ast_domain.Directive{},
-					},
-				},
-			},
-			expected: true,
-		},
-		{
-			name: "deeply nested dynamic content",
-			node: &ast_domain.TemplateNode{
-				NodeType: ast_domain.NodeElement,
-				Children: []*ast_domain.TemplateNode{
-					{
-						NodeType: ast_domain.NodeElement,
-						Children: []*ast_domain.TemplateNode{
-							{
-								NodeType: ast_domain.NodeElement,
-								DynamicAttributes: []ast_domain.DynamicAttribute{
-									{Name: "href"},
-								},
-							},
-						},
-					},
-				},
-			},
-			expected: true,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-			result := ie.nodeContainsDynamicContent(tc.node)
-			assert.Equal(t, tc.expected, result)
-		})
-	}
 }
 
 func TestEmitNotEqualNil(t *testing.T) {
@@ -963,24 +761,22 @@ func TestIsWhitespaceOrComment(t *testing.T) {
 		},
 		{
 			name: "rich text with only whitespace",
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeText,
-				RichText: []ast_domain.TextPart{
-					{IsLiteral: true, Literal: "   "},
-					{IsLiteral: true, Literal: "\n\t"},
-				},
-			},
+			}).SetRichText([]ast_domain.TextPart{
+				{IsLiteral: true, Literal: "   "},
+				{IsLiteral: true, Literal: "\n\t"},
+			}),
 			expected: true,
 		},
 		{
 			name: "rich text with content",
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeText,
-				RichText: []ast_domain.TextPart{
-					{IsLiteral: true, Literal: "  "},
-					{IsLiteral: true, Literal: "Hello"},
-				},
-			},
+			}).SetRichText([]ast_domain.TextPart{
+				{IsLiteral: true, Literal: "  "},
+				{IsLiteral: true, Literal: "Hello"},
+			}),
 			expected: false,
 		},
 	}
@@ -1178,7 +974,7 @@ func TestGenerateConditionalPartialCalls_NilAnnotationResult(t *testing.T) {
 	expressionEmitter := newExpressionEmitter(mockEmitter, binaryEmitter, stringConv)
 	ifEmitter := newIfEmitter(mockEmitter, expressionEmitter, &mockAstBuilder{})
 
-	node := &ast_domain.TemplateNode{NodeType: ast_domain.NodeElement, DirIf: &ast_domain.Directive{}}
+	node := (&ast_domain.TemplateNode{NodeType: ast_domain.NodeElement}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{})
 
 	stmts, diagnostics := ifEmitter.generateConditionalPartialCalls(node)
 
@@ -1190,11 +986,10 @@ func TestGenerateConditionalPartialCalls_HoistedKeyNotReRendered(t *testing.T) {
 	t.Parallel()
 
 	guardedNode := partialNode("shared")
-	condNode := &ast_domain.TemplateNode{
+	condNode := (&ast_domain.TemplateNode{
 		NodeType: ast_domain.NodeElement,
-		DirIf:    &ast_domain.Directive{},
 		Children: []*ast_domain.TemplateNode{guardedNode},
-	}
+	}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{})
 	rootOccurrence := partialNode("shared")
 
 	mockEmitter := &emitter{

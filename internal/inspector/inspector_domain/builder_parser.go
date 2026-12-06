@@ -18,11 +18,7 @@
 
 package inspector_domain
 
-// This file provides a high-performance, concurrent parser for transforming a map of
-// source code into a map of Abstract Syntax Trees (ASTs).
-
 import (
-	"context"
 	"fmt"
 	goast "go/ast"
 	"go/parser"
@@ -51,7 +47,7 @@ func parseSourceContents(sourceContents map[string][]byte, maxWorkers int) (map[
 
 	allScriptBlocks := make(map[string]*goast.File)
 	mu := &sync.Mutex{}
-	g, _ := errgroup.WithContext(context.Background())
+	var g errgroup.Group
 
 	jobs := make(chan string, len(sourceContents))
 	for path := range sourceContents {

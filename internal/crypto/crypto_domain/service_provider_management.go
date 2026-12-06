@@ -57,7 +57,7 @@ func (s *cryptoService) RegisterProvider(ctx context.Context, name string, provi
 	}
 
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("Registered crypto provider",
+	l.Internal(ctx, "Registered crypto provider",
 		logger_domain.String("provider_name", name),
 		logger_domain.String("provider_type", string(provider.Type())))
 

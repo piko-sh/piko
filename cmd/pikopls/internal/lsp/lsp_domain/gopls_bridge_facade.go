@@ -143,16 +143,16 @@ func callGopls[T any](ctx context.Context, child goplsChildSignal, call func(con
 	select {
 	case result := <-resultChan:
 		if result.err != nil {
-			l.Trace("gopls bridge: forwarded request failed", logger_domain.Error(result.err))
+			l.Trace(ctx, "gopls bridge: forwarded request failed", logger_domain.Error(result.err))
 			return zero, false
 		}
 		return result.value, true
 	case <-child.Done():
 
-		l.Trace("gopls bridge: forwarded request abandoned, gopls child died")
+		l.Trace(ctx, "gopls bridge: forwarded request abandoned, gopls child died")
 		return zero, false
 	case <-callCtx.Done():
-		l.Trace("gopls bridge: forwarded request deadline reached or cancelled",
+		l.Trace(ctx, "gopls bridge: forwarded request deadline reached or cancelled",
 			logger_domain.Error(context.Cause(callCtx)))
 		return zero, false
 	}
@@ -165,11 +165,11 @@ func callGopls[T any](ctx context.Context, child goplsChildSignal, call func(con
 //
 // Concurrency: reads goplsBridgeEnabled under s.mu, then queries the manager outside the
 // lock.
-func (s *Server) goplsBridgeActive() bool {
+func (s *Server) goplsBridgeActive(ctx context.Context) bool {
 	s.mu.Lock()
 	enabled := s.goplsBridgeEnabled
 	s.mu.Unlock()
-	return enabled && s.goplsManager != nil && s.goplsManager.Enabled()
+	return enabled && s.goplsManager != nil && s.goplsManager.Enabled(ctx)
 }
 
 // applyGoplsInitOptions lets a client opt in or out of the Go-block bridge per connection
@@ -218,7 +218,7 @@ func (d *document) goScriptAtPosition(position protocol.Position) (*sfcparser.Sc
 // Returns the prepared request state, and a bool that is false when the bridge cannot
 // serve this position and the caller should fall back to piko.
 func (s *Server) prepareGoplsRequest(ctx context.Context, document *document, position protocol.Position) (*goplsRequest, bool) {
-	if !s.goplsBridgeActive() {
+	if !s.goplsBridgeActive(ctx) {
 		return nil, false
 	}
 	script, ok := document.goScriptAtPosition(position)
@@ -277,7 +277,7 @@ func (s *Server) prepareGoplsOverlay(ctx context.Context, document *document, sc
 
 	virtualModule := documentVirtualModule(document)
 	if virtualModule == nil {
-		l.Trace("gopls bridge: no virtual module available")
+		l.Trace(ctx, "gopls bridge: no virtual module available")
 		return nil, false
 	}
 
@@ -291,7 +291,7 @@ func (s *Server) prepareGoplsOverlay(ctx context.Context, document *document, sc
 
 	primary, ok := lookupPrimaryComponent(virtualModule, document.URI.Filename())
 	if !ok {
-		l.Trace("gopls bridge: primary component not found", logger_domain.String("path", document.URI.Filename()))
+		l.Trace(ctx, "gopls bridge: primary component not found", logger_domain.String("path", document.URI.Filename()))
 		return nil, false
 	}
 
@@ -322,7 +322,7 @@ func (s *Server) prepareGoplsOverlay(ctx context.Context, document *document, sc
 	s.workspace.registerGoplsOverlay(virtualURI, document.URI, virtualDoc.Mapper, blockLineCount)
 
 	if syncErr := child.SyncOverlay(ctx, owner, virtualURI, virtualDoc.Content); syncErr != nil {
-		l.Trace("gopls bridge: overlay sync failed", logger_domain.Error(syncErr))
+		l.Trace(ctx, "gopls bridge: overlay sync failed", logger_domain.Error(syncErr))
 		return nil, false
 	}
 	if wait {
@@ -415,7 +415,7 @@ func (s *Server) takeGoplsSatelliteURIs() []protocol.DocumentURI {
 // Concurrency: briefly acquires s.mu to read the module root and connection id; safe to
 // run on a background goroutine, as CloseOverlay performs the gopls I/O.
 func (s *Server) closeGoplsOverlaysForDocument(ctx context.Context, uri protocol.DocumentURI) {
-	if !s.goplsBridgeActive() {
+	if !s.goplsBridgeActive(ctx) {
 		return
 	}
 
@@ -447,8 +447,8 @@ func (s *Server) closeGoplsOverlaysForDocument(ctx context.Context, uri protocol
 // none of the URIs had overlays.
 //
 // Takes uris ([]protocol.DocumentURI) which are the documents whose overlays close.
-func (s *Server) closeGoplsOverlaysForURIs(uris []protocol.DocumentURI) {
-	if !s.goplsBridgeActive() || len(uris) == 0 {
+func (s *Server) closeGoplsOverlaysForURIs(ctx context.Context, uris []protocol.DocumentURI) {
+	if !s.goplsBridgeActive(ctx) || len(uris) == 0 {
 		return
 	}
 	s.goBackground(func(ctx context.Context) {
@@ -502,7 +502,7 @@ func (s *Server) releaseGoplsOverlays(ctx context.Context) {
 //
 // Takes document (*document) which holds the .pk content to mirror into gopls.
 func (s *Server) syncGoplsOverlayForDocument(ctx context.Context, document *document) {
-	if !s.goplsBridgeActive() {
+	if !s.goplsBridgeActive(ctx) {
 		return
 	}
 	sfc := document.getSFCResult()
@@ -539,14 +539,14 @@ func (s *Server) goplsHover(ctx context.Context, document *document, position pr
 		})
 	})
 	if !ok {
-		l.Trace("gopls bridge: hover unavailable")
+		l.Trace(ctx, "gopls bridge: hover unavailable")
 		return nil, false
 	}
 	if hover == nil || hover.Contents.Value == "" {
-		l.Trace("gopls bridge: hover empty")
+		l.Trace(ctx, "gopls bridge: hover empty")
 		return nil, false
 	}
-	l.Trace("gopls bridge: hover hit", logger_domain.Int("contentLength", len(hover.Contents.Value)))
+	l.Trace(ctx, "gopls bridge: hover hit", logger_domain.Int("contentLength", len(hover.Contents.Value)))
 
 	if hover.Range != nil {
 		mapped := request.mapper.RangeToReal(*hover.Range)
@@ -631,11 +631,11 @@ func (s *Server) goplsLocations(ctx context.Context, document *document, positio
 		return call(callCtx, request.child.Server(), request.virtualPositionParams())
 	})
 	if !ok {
-		l.Trace("gopls bridge: location request unavailable")
+		l.Trace(ctx, "gopls bridge: location request unavailable")
 		return nil, false
 	}
 	if len(locations) == 0 {
-		l.Trace("gopls bridge: no locations")
+		l.Trace(ctx, "gopls bridge: no locations")
 		return nil, false
 	}
 	mapped := request.mapLocations(locations)
@@ -717,14 +717,14 @@ func (s *Server) goplsCompletion(ctx context.Context, document *document, positi
 		})
 	})
 	if !ok {
-		l.Trace("gopls bridge: completion unavailable")
+		l.Trace(ctx, "gopls bridge: completion unavailable")
 		return nil, false
 	}
 	if list == nil || len(list.Items) == 0 {
-		l.Trace("gopls bridge: completion empty")
+		l.Trace(ctx, "gopls bridge: completion empty")
 		return nil, false
 	}
-	l.Trace("gopls bridge: completion hit", logger_domain.Int("items", len(list.Items)))
+	l.Trace(ctx, "gopls bridge: completion hit", logger_domain.Int("items", len(list.Items)))
 	for i := range list.Items {
 		request.mapCompletionItem(&list.Items[i])
 	}
@@ -893,7 +893,7 @@ func (s *Server) mergeTemplateRenameEdits(ctx context.Context, document *documen
 	locations, err := s.workspace.FindAllReferences(context.WithoutCancel(ctx), document.URI, position)
 	if err != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Rename: template references unavailable, applying the Go rename only", logger_domain.Error(err))
+		l.Warn(ctx, "Rename: template references unavailable, applying the Go rename only", logger_domain.Error(err))
 		return goplsEdit
 	}
 	if len(locations) == 0 {
@@ -1124,21 +1124,17 @@ func nthLine(content []byte, line int) string {
 	return ""
 }
 
-// documentVirtualModule returns the virtual module for a document from whichever analysis
-// result carries it, since the per-document and full-project results populate it at
-// different times.
+// documentVirtualModule finds the document annotation's virtual module, falling back to
+// the module snapshot.
 //
-// Takes document (*document) whose analysis results are inspected.
+// Takes document (*document) which holds the annotation and module snapshot.
 //
-// Returns the virtual module, or nil when no result carries one.
+// Returns *annotator_dto.VirtualModule which is nil when neither has a virtual module.
 func documentVirtualModule(document *document) *annotator_dto.VirtualModule {
-	if document.AnnotationResult != nil && document.AnnotationResult.VirtualModule != nil {
-		return document.AnnotationResult.VirtualModule
+	if document.annotation() != nil && document.annotation().VirtualModule != nil {
+		return document.annotation().VirtualModule
 	}
-	if document.ProjectResult != nil && document.ProjectResult.VirtualModule != nil {
-		return document.ProjectResult.VirtualModule
-	}
-	return nil
+	return document.virtualModule()
 }
 
 // lookupPrimaryComponent finds the virtual component for an absolute .pk path.
@@ -1188,7 +1184,7 @@ func syncSatelliteOverlays(ctx context.Context, child *gopls_bridge.Child, owner
 	paths, truncated := satelliteVirtualPaths(virtualModule, primaryVirtualPath)
 	if truncated {
 		_, l := logger_domain.From(ctx, log)
-		l.Trace("gopls bridge: satellite overlay cap reached; cross-component resolution degraded for the excess",
+		l.Trace(ctx, "gopls bridge: satellite overlay cap reached; cross-component resolution degraded for the excess",
 			logger_domain.Int("cap", maxSatelliteOverlays))
 	}
 	for _, virtualPath := range paths {

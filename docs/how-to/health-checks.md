@@ -4,17 +4,17 @@ description: Implement HealthProbe for an application-specific check and registe
 nav:
   sidebar:
     section: "how-to"
-    subsection: "operations"
-    order: 40
+    subsection: "lifecycle"
+    order: 30
 ---
 
 # How to add a custom health probe
 
-A custom health probe monitors an application-specific dependency (a Redis cache, an external API, a feature flag service) and contributes its state to Piko's `/live` and `/ready` endpoints. This guide shows how to write and register one. See the [health API reference](../reference/health-api.md) for the surface.
+A custom health probe monitors a dependency that belongs to your application, such as a Redis cache, an external API or a feature flag service, and adds its state to Piko's `/live` and `/ready` endpoints. This guide shows how to write and register one, and the [health API reference](../reference/health-api.md) lists every type it uses.
 
 ## Implement the interface
 
-A probe implements `piko.HealthProbe`:
+A probe is any type that implements `piko.HealthProbe`, which needs a `Name` method and a `Check` method. This example pings a Redis client:
 
 ```go
 package probes
@@ -61,9 +61,9 @@ func (p *RedisProbe) Check(ctx context.Context, checkType piko.HealthCheckType) 
 }
 ```
 
-The `checkType` argument distinguishes liveness checks from readiness checks. A liveness check is fast and answers "is the process alive?". A readiness check is thorough and answers "can this component serve traffic right now?". Return quickly for liveness because a ping is usually sufficient. For readiness, an end-to-end operation such as write-then-read, schema check, or auth-token refresh works well.
-
 ## Distinguish liveness from readiness
+
+The `checkType` argument tells you whether Piko is asking for a liveness or a readiness check. A liveness check asks whether the process is alive, while a readiness check asks whether the component can serve traffic right now. Keep the liveness check fast, such as a ping, and use a fuller operation for readiness, such as a write followed by a read:
 
 ```go
 func (p *RedisProbe) Check(ctx context.Context, checkType piko.HealthCheckType) piko.HealthStatus {
@@ -74,11 +74,11 @@ func (p *RedisProbe) Check(ctx context.Context, checkType piko.HealthCheckType) 
 }
 ```
 
-Liveness should never fail for transient issues. If it returns `Unhealthy`, the orchestrator restarts the process. Readiness can fail more eagerly. A `Degraded` or `Unhealthy` result tells the orchestrator to stop routing traffic until the probe recovers.
+Liveness should never fail because of a short-lived problem, because an `Unhealthy` liveness result makes the orchestrator restart the process. Readiness can fail more readily, because an `Unhealthy` result makes the endpoint return 503, which tells the orchestrator to stop routing traffic until the probe recovers. A `Degraded` result still returns 200, so use it for problems that should not take the instance out of rotation.
 
 ## Register the probe
 
-Pass it at bootstrap:
+Pass the probe to `piko.WithCustomHealthProbe` when you create the server:
 
 ```go
 redisClient := redis.NewClient(&redis.Options{Addr: os.Getenv("REDIS_ADDR")})
@@ -88,13 +88,15 @@ ssr := piko.New(
 )
 ```
 
-The probe contributes to both `/live` and `/ready` automatically.
+Piko then includes the probe in both `/live` and `/ready` without any further set-up.
 
-## Combine with lifecycle
+## Combine a probe with a lifecycle component
 
-A component that needs both managed startup/shutdown and health probing can implement both interfaces. See the [lifecycle how-to](lifecycle.md) for the combined pattern.
+A component that needs managed start-up and shutdown as well as health probing can implement both interfaces, and the [lifecycle how-to](lifecycle.md) shows the combined pattern.
 
 ## Choose a state value
+
+The state you return decides the HTTP status code of the endpoint, as the following table shows:
 
 | State | Meaning | Behaviour |
 |---|---|---|
@@ -102,15 +104,15 @@ A component that needs both managed startup/shutdown and health probing can impl
 | `HealthStateDegraded` | Component is working with reduced performance or limited features. | Endpoint returns 200 but surfaces the state in the response body. |
 | `HealthStateUnhealthy` | Component is not working. | Endpoint returns 503. |
 
-A single `Unhealthy` probe marks the overall endpoint as unhealthy. `Degraded` probes do not. The endpoint stays 200.
+A single `Unhealthy` probe makes the whole endpoint unhealthy, but `Degraded` probes do not, so the endpoint still returns 200.
 
-## Timeouts and context
+## Respect the check deadline
 
-The `ctx` argument carries a deadline (default 5 seconds, set via `piko.WithHealthCheckTimeout(...)`). Honour it. Piko cancels any probe that blocks past the deadline, and the health endpoint reports it as unhealthy with a timeout message.
+The `ctx` argument carries a deadline, which defaults to 5 seconds and which you can change with `piko.WithHealthCheckTimeout(...)`. Pass `ctx` on to every call your probe makes so that it honours the deadline, because Piko cancels any probe that runs past it and reports that probe as unhealthy with a timeout message.
 
 ## Expose the endpoint
 
-The health server defaults to `127.0.0.1:9090`. To expose it to an orchestrator, set the bind address in `func main`:
+The health server listens on `127.0.0.1:9090` by default, so only the same machine can reach it. To expose it to an orchestrator, set the bind address where you create the server:
 
 ```go
 ssr := piko.New(
@@ -119,10 +121,10 @@ ssr := piko.New(
 )
 ```
 
-The endpoint reveals internal service state. Do not expose it on a public network without the reverse-proxy controls appropriate for your environment.
+The endpoint reveals internal service state, so do not expose it on a public network without the reverse-proxy controls your environment needs.
 
 ## See also
 
 - [Health API reference](../reference/health-api.md).
-- [How to lifecycle](lifecycle.md) for `LifecycleHealthProbe`.
+- [How to register a lifecycle component](lifecycle.md) for `LifecycleHealthProbe`.
 - [Bootstrap options reference](../reference/bootstrap-options.md) for `WithHealthTLS`.

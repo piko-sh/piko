@@ -19,6 +19,9 @@
 package annotator_domain
 
 const (
+	// blankIdentifierName is the Go blank identifier a loop may use for its index.
+	blankIdentifierName = "_"
+
 	// logKeyDepth is the logging key for visitor nesting depth.
 	logKeyDepth = "depth"
 
@@ -148,6 +151,9 @@ const (
 
 	// packageAliasMaths is the import alias for the maths package.
 	packageAliasMaths = "maths"
+
+	// mathsPackageAlias is the package alias maths literal types are qualified by.
+	mathsPackageAlias = "maths"
 
 	// typeNameMathsDecimal is the qualified type name for maths.Decimal.
 	typeNameMathsDecimal = "maths.Decimal"

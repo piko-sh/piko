@@ -315,9 +315,9 @@ func TestImage_Transform_PreservesPikoDirectives(t *testing.T) {
 		WithAttribute(AttrSrc, "image.jpg").
 		Build()
 
-	node.DirIf = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 		Expression: &ast_domain.Identifier{Name: "showImage"},
-	}
+	})
 
 	ctx := NewTestContext().
 		WithContainerWidth(600).
@@ -327,10 +327,10 @@ func TestImage_Transform_PreservesPikoDirectives(t *testing.T) {
 
 	require.Nil(t, errs)
 
-	assert.NotNil(t, result.DirIf)
-	assert.Equal(t, "showImage", result.DirIf.Expression.(*ast_domain.Identifier).Name)
+	assert.NotNil(t, result.GetDirective(ast_domain.DirectiveIf))
+	assert.Equal(t, "showImage", result.GetDirective(ast_domain.DirectiveIf).Expression.(*ast_domain.Identifier).Name)
 
-	assert.Nil(t, node.DirIf)
+	assert.Nil(t, node.GetDirective(ast_domain.DirectiveIf))
 }
 
 func TestImage_Transform_WithContainerBackgroundColor(t *testing.T) {

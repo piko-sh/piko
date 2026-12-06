@@ -19,9 +19,11 @@
 package analytics_collector_plausible
 
 import (
+	"bytes"
 	"context"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -35,6 +37,7 @@ import (
 
 	"piko.sh/json"
 	"piko.sh/piko/internal/analytics/analytics_dto"
+	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/wdk/analytics"
 	"piko.sh/piko/wdk/clock"
 	"piko.sh/piko/wdk/maths"
@@ -629,4 +632,74 @@ type roundTripFunc func(*http.Request) (*http.Response, error)
 
 func (f roundTripFunc) RoundTrip(request *http.Request) (*http.Response, error) {
 	return f(request)
+}
+
+func TestNewCollector_RejectsOptionsThatAreNotPositive(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		wantErr error
+		name    string
+		options []Option
+	}{
+		{name: "positive values are accepted", options: []Option{WithBatchSize(5), WithFlushInterval(time.Second), WithTimeout(time.Second)}, wantErr: nil},
+		{name: "a zero batch size is rejected", options: []Option{WithBatchSize(0)}, wantErr: analytics.ErrNonPositiveBatchSize},
+		{name: "a negative flush interval is rejected", options: []Option{WithFlushInterval(-time.Second)}, wantErr: analytics.ErrNonPositiveFlushInterval},
+		{name: "a zero timeout is rejected", options: []Option{WithTimeout(0)}, wantErr: analytics.ErrNonPositiveTimeout},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			collector, err := NewCollector("example.com", tc.options...)
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+				assert.Nil(t, collector)
+				return
+			}
+			require.NoError(t, err)
+			require.NoError(t, collector.Close(t.Context()))
+		})
+	}
+}
+
+func TestResolveRevenue_LogsUnreadableRevenueThroughTheContextLogger(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		want        *revenuePayload
+		name        string
+		wantMessage string
+		revenue     maths.Money
+	}{
+		{
+			name:        "a valid amount becomes the revenue payload",
+			revenue:     maths.NewMoneyFromString("29.99", "GBP"),
+			want:        &revenuePayload{Currency: "GBP", Amount: "29.99"},
+			wantMessage: "",
+		},
+		{
+			name:        "an unreadable amount is logged and dropped",
+			revenue:     maths.NewMoneyFromString("not a number", "GBP"),
+			want:        nil,
+			wantMessage: "Analytics Plausible revenue currency code extraction failed",
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var buffer bytes.Buffer
+			ctx := logger_domain.WithLogger(t.Context(), logger_domain.New(slog.New(slog.NewJSONHandler(&buffer, &slog.HandlerOptions{Level: slog.LevelDebug})), "test"))
+
+			assert.Equal(t, tc.want, resolveRevenue(ctx, &tc.revenue))
+			if tc.wantMessage == "" {
+				assert.Empty(t, buffer.String())
+				return
+			}
+			assert.Contains(t, buffer.String(), tc.wantMessage)
+		})
+	}
 }

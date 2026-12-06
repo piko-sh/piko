@@ -24,18 +24,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/templater/templater_dto"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 )
 
 func TestEncodeActionPayloadBytes_SimpleFunction(t *testing.T) {
 	t.Parallel()
 
-	payload := templater_dto.ActionPayload{
+	payload := pagecontract_dto.ActionPayload{
 		Function: "handleClick",
 		Args:     nil,
 	}
@@ -47,7 +49,7 @@ func TestEncodeActionPayloadBytes_SimpleFunction(t *testing.T) {
 	jsonBytes, err := base64.RawURLEncoding.DecodeString(string(*bufferPointer))
 	require.NoError(t, err)
 
-	var parsed templater_dto.ActionPayload
+	var parsed pagecontract_dto.ActionPayload
 	require.NoError(t, json.Unmarshal(jsonBytes, &parsed))
 
 	assert.Equal(t, "handleClick", parsed.Function)
@@ -57,9 +59,9 @@ func TestEncodeActionPayloadBytes_SimpleFunction(t *testing.T) {
 func TestEncodeActionPayloadBytes_WithArgs(t *testing.T) {
 	t.Parallel()
 
-	payload := templater_dto.ActionPayload{
+	payload := pagecontract_dto.ActionPayload{
 		Function: "handleSubmit",
-		Args: []templater_dto.ActionArgument{
+		Args: []pagecontract_dto.ActionArgument{
 			{Type: "s", Value: "test-value"},
 			{Type: "s", Value: 42},
 			{Type: "s", Value: true},
@@ -73,7 +75,7 @@ func TestEncodeActionPayloadBytes_WithArgs(t *testing.T) {
 	jsonBytes, err := base64.RawURLEncoding.DecodeString(string(*bufferPointer))
 	require.NoError(t, err)
 
-	var parsed templater_dto.ActionPayload
+	var parsed pagecontract_dto.ActionPayload
 	require.NoError(t, json.Unmarshal(jsonBytes, &parsed))
 
 	assert.Equal(t, "handleSubmit", parsed.Function)
@@ -85,9 +87,9 @@ func TestEncodeActionPayloadBytes_WithArgs(t *testing.T) {
 func TestEncodeActionPayloadBytes_EmptyArgs(t *testing.T) {
 	t.Parallel()
 
-	payload := templater_dto.ActionPayload{
+	payload := pagecontract_dto.ActionPayload{
 		Function: "noArgs",
-		Args:     []templater_dto.ActionArgument{},
+		Args:     []pagecontract_dto.ActionArgument{},
 	}
 
 	bufferPointer := EncodeActionPayloadBytes(payload)
@@ -97,7 +99,7 @@ func TestEncodeActionPayloadBytes_EmptyArgs(t *testing.T) {
 	jsonBytes, err := base64.RawURLEncoding.DecodeString(string(*bufferPointer))
 	require.NoError(t, err)
 
-	var parsed templater_dto.ActionPayload
+	var parsed pagecontract_dto.ActionPayload
 	require.NoError(t, json.Unmarshal(jsonBytes, &parsed))
 
 	assert.Equal(t, "noArgs", parsed.Function)
@@ -108,9 +110,9 @@ func TestEncodeActionPayloadBytes_EmptyArgs(t *testing.T) {
 func TestEncodeActionPayloadBytes_SpecialChars(t *testing.T) {
 	t.Parallel()
 
-	payload := templater_dto.ActionPayload{
+	payload := pagecontract_dto.ActionPayload{
 		Function: "handle\"Test",
-		Args: []templater_dto.ActionArgument{
+		Args: []pagecontract_dto.ActionArgument{
 			{Type: "s", Value: "line1\nline2\ttab\"quote\\backslash"},
 		},
 	}
@@ -122,7 +124,7 @@ func TestEncodeActionPayloadBytes_SpecialChars(t *testing.T) {
 	jsonBytes, err := base64.RawURLEncoding.DecodeString(string(*bufferPointer))
 	require.NoError(t, err)
 
-	var parsed templater_dto.ActionPayload
+	var parsed pagecontract_dto.ActionPayload
 	require.NoError(t, json.Unmarshal(jsonBytes, &parsed))
 
 	assert.Equal(t, "handle\"Test", parsed.Function)
@@ -133,9 +135,9 @@ func TestEncodeActionPayloadBytes_SpecialChars(t *testing.T) {
 func TestEncodeActionPayloadBytes_ControlChars(t *testing.T) {
 	t.Parallel()
 
-	payload := templater_dto.ActionPayload{
+	payload := pagecontract_dto.ActionPayload{
 		Function: "handleData",
-		Args: []templater_dto.ActionArgument{
+		Args: []pagecontract_dto.ActionArgument{
 			{Type: "s", Value: "control\x00\x01\x1f"},
 		},
 	}
@@ -147,7 +149,7 @@ func TestEncodeActionPayloadBytes_ControlChars(t *testing.T) {
 	jsonBytes, err := base64.RawURLEncoding.DecodeString(string(*bufferPointer))
 	require.NoError(t, err)
 
-	var parsed templater_dto.ActionPayload
+	var parsed pagecontract_dto.ActionPayload
 	require.NoError(t, json.Unmarshal(jsonBytes, &parsed))
 
 	assert.Equal(t, "handleData", parsed.Function)
@@ -158,9 +160,9 @@ func TestEncodeActionPayloadBytes_ControlChars(t *testing.T) {
 func TestEncodeActionPayloadBytes_NumericTypes(t *testing.T) {
 	t.Parallel()
 
-	payload := templater_dto.ActionPayload{
+	payload := pagecontract_dto.ActionPayload{
 		Function: "handleNumbers",
-		Args: []templater_dto.ActionArgument{
+		Args: []pagecontract_dto.ActionArgument{
 			{Type: "s", Value: int(42)},
 			{Type: "s", Value: int64(9223372036854775807)},
 			{Type: "s", Value: float64(3.14159265358979)},
@@ -184,9 +186,9 @@ func TestEncodeActionPayloadBytes_NumericTypes(t *testing.T) {
 func TestEncodeActionPayloadBytes_NilValue(t *testing.T) {
 	t.Parallel()
 
-	payload := templater_dto.ActionPayload{
+	payload := pagecontract_dto.ActionPayload{
 		Function: "handleEvent",
-		Args: []templater_dto.ActionArgument{
+		Args: []pagecontract_dto.ActionArgument{
 			{Type: "e", Value: nil},
 		},
 	}
@@ -198,7 +200,7 @@ func TestEncodeActionPayloadBytes_NilValue(t *testing.T) {
 	jsonBytes, err := base64.RawURLEncoding.DecodeString(string(*bufferPointer))
 	require.NoError(t, err)
 
-	var parsed templater_dto.ActionPayload
+	var parsed pagecontract_dto.ActionPayload
 	require.NoError(t, json.Unmarshal(jsonBytes, &parsed))
 
 	assert.Equal(t, "handleEvent", parsed.Function)
@@ -220,9 +222,9 @@ func warmupPool() {
 func TestEncodeActionPayloadBytes_ZeroAlloc(t *testing.T) {
 	t.Parallel()
 
-	payload := templater_dto.ActionPayload{
+	payload := pagecontract_dto.ActionPayload{
 		Function: "handleClick",
-		Args: []templater_dto.ActionArgument{
+		Args: []pagecontract_dto.ActionArgument{
 			{Type: "s", Value: "value"},
 		},
 	}
@@ -239,9 +241,9 @@ func TestEncodeActionPayloadBytes_ZeroAlloc(t *testing.T) {
 func TestEncodeActionPayloadBytes_ConcurrentSafety(t *testing.T) {
 	t.Parallel()
 
-	payload := templater_dto.ActionPayload{
+	payload := pagecontract_dto.ActionPayload{
 		Function: "delete_item",
-		Args: []templater_dto.ActionArgument{
+		Args: []pagecontract_dto.ActionArgument{
 			{Type: "s", Value: "item_id_123"},
 		},
 	}
@@ -296,27 +298,27 @@ func TestEncodeActionPayloadBytes_FixedArityEquivalence(t *testing.T) {
 	testCases := []struct {
 		name      string
 		function  string
-		arguments []templater_dto.ActionArgument
+		arguments []pagecontract_dto.ActionArgument
 	}{
 		{
 			name:      "zero arguments",
 			function:  "handleClick",
-			arguments: []templater_dto.ActionArgument{},
+			arguments: []pagecontract_dto.ActionArgument{},
 		},
 		{
 			name:      "one argument event",
 			function:  "handleSubmit",
-			arguments: []templater_dto.ActionArgument{{Type: "e"}},
+			arguments: []pagecontract_dto.ActionArgument{{Type: "e"}},
 		},
 		{
 			name:      "one argument string",
 			function:  "handleDelete",
-			arguments: []templater_dto.ActionArgument{{Type: "s", Value: "item_123"}},
+			arguments: []pagecontract_dto.ActionArgument{{Type: "s", Value: "item_123"}},
 		},
 		{
 			name:     "two arguments",
 			function: "handleUpdate",
-			arguments: []templater_dto.ActionArgument{
+			arguments: []pagecontract_dto.ActionArgument{
 				{Type: "e"},
 				{Type: "s", Value: "test"},
 			},
@@ -324,7 +326,7 @@ func TestEncodeActionPayloadBytes_FixedArityEquivalence(t *testing.T) {
 		{
 			name:     "three arguments",
 			function: "handleCreate",
-			arguments: []templater_dto.ActionArgument{
+			arguments: []pagecontract_dto.ActionArgument{
 				{Type: "e"},
 				{Type: "s", Value: "name"},
 				{Type: "s", Value: "value"},
@@ -333,7 +335,7 @@ func TestEncodeActionPayloadBytes_FixedArityEquivalence(t *testing.T) {
 		{
 			name:     "four arguments",
 			function: "handleBatch",
-			arguments: []templater_dto.ActionArgument{
+			arguments: []pagecontract_dto.ActionArgument{
 				{Type: "e"},
 				{Type: "s", Value: "a"},
 				{Type: "s", Value: "b"},
@@ -346,7 +348,7 @@ func TestEncodeActionPayloadBytes_FixedArityEquivalence(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			expectedBuf := EncodeActionPayloadBytes(templater_dto.ActionPayload{
+			expectedBuf := EncodeActionPayloadBytes(pagecontract_dto.ActionPayload{
 				Function: tc.function,
 				Args:     tc.arguments,
 			})
@@ -379,4 +381,199 @@ func TestEncodeActionPayloadBytes_FixedArityEquivalence(t *testing.T) {
 			}
 		})
 	}
+}
+
+const (
+	clientBase64BlockSize = 4
+)
+
+type clientDecodedArgument struct {
+	Value any    `json:"v"`
+	Type  string `json:"t"`
+}
+
+type clientDecodedPayload struct {
+	Function  string                  `json:"f"`
+	Arguments []clientDecodedArgument `json:"a"`
+}
+
+func clientURLSafeBase64ToStandard(encoded string) string {
+	standard := strings.ReplaceAll(strings.ReplaceAll(encoded, "-", "+"), "_", "/")
+	padding := (clientBase64BlockSize - len(standard)%clientBase64BlockSize) % clientBase64BlockSize
+	return standard + strings.Repeat("=", padding)
+}
+
+func clientAtob(standard string) (string, error) {
+	decoded, err := base64.StdEncoding.DecodeString(standard)
+	if err != nil {
+		return "", err
+	}
+	var binaryString strings.Builder
+	binaryString.Grow(len(decoded) * 2)
+	for _, octet := range decoded {
+		binaryString.WriteRune(rune(octet))
+	}
+	return binaryString.String(), nil
+}
+
+func clientDecodeActionPayload(t testing.TB, encoded string) clientDecodedPayload {
+	t.Helper()
+	binaryString, err := clientAtob(clientURLSafeBase64ToStandard(encoded))
+	require.NoError(t, err)
+	var payload clientDecodedPayload
+	require.NoError(t, json.Unmarshal([]byte(binaryString), &payload))
+	return payload
+}
+
+func expectedClientString(value string) string {
+	return string([]rune(value))
+}
+
+var (
+	unicodeRoundTripCases = []struct {
+		name  string
+		value string
+	}{
+		{name: "accented latin", value: "café crème naïve résumé"},
+		{name: "cjk", value: "東京タワー 你好 한국어"},
+		{name: "emoji outside the basic multilingual plane", value: "🚀 launch 👩‍💻 🇬🇧"},
+		{name: "mixed with json metacharacters", value: "\"quoted\" \\ é\n\t東 🚀"},
+		{name: "line and paragraph separators", value: "a\u2028b\u2029c"},
+		{name: "replacement character itself", value: "\uFFFD"},
+		{name: "highest code point", value: "\U0010FFFF"},
+		{name: "invalid utf-8 bytes", value: "ok\xff\xfe end"},
+		{name: "truncated multi-byte sequence", value: "caf\xc3"},
+	}
+)
+
+func TestActionPayload_UnicodeRoundTripsThroughClientDecode(t *testing.T) {
+	t.Parallel()
+
+	for _, testCase := range unicodeRoundTripCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			want := expectedClientString(testCase.value)
+			payload := pagecontract_dto.ActionPayload{
+				Function: "save_" + testCase.value,
+				Args:     []pagecontract_dto.ActionArgument{{Type: "s", Value: testCase.value}},
+			}
+
+			encodings := map[string]string{
+				"static": EncodeStaticActionPayload(payload),
+			}
+
+			pooled := EncodeActionPayloadBytes(payload)
+			encodings["pooled"] = string(*pooled)
+			ast_domain.PutByteBuf(pooled)
+
+			fixedArity := EncodeActionPayloadBytes1(payload.Function, payload.Args[0])
+			encodings["fixed arity"] = string(*fixedArity)
+			ast_domain.PutByteBuf(fixedArity)
+
+			arena := ast_domain.GetArena()
+			encodings["arena"] = string(*EncodeActionPayloadBytes1Arena(arena, payload.Function, payload.Args[0]))
+			ast_domain.PutArena(arena)
+
+			for path, encoded := range encodings {
+				decoded := clientDecodeActionPayload(t, encoded)
+				assert.Equal(t, "save_"+want, decoded.Function, "function name via %s path", path)
+				require.Len(t, decoded.Arguments, 1, "arguments via %s path", path)
+				assert.Equal(t, want, decoded.Arguments[0].Value, "argument via %s path", path)
+			}
+		})
+	}
+}
+
+func TestActionPayload_EncodedJSONIsASCII(t *testing.T) {
+	t.Parallel()
+
+	for _, testCase := range unicodeRoundTripCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			var buffer []byte
+			encodeString(&buffer, testCase.value)
+			for index, octet := range buffer {
+				require.Less(t, octet, byte(utf8.RuneSelf), "byte %d of %q is not ASCII", index, buffer)
+			}
+		})
+	}
+}
+
+func TestActionPayload_NestedValuesRoundTripThroughClientDecode(t *testing.T) {
+	t.Parallel()
+
+	payload := pagecontract_dto.ActionPayload{
+		Function: "nested",
+		Args: []pagecontract_dto.ActionArgument{{
+			Type: "v",
+			Value: map[string]any{
+				"clé":   []any{"東京", "🚀"},
+				"plain": "naïve",
+			},
+		}},
+	}
+
+	decoded := clientDecodeActionPayload(t, EncodeStaticActionPayload(payload))
+
+	require.Len(t, decoded.Arguments, 1)
+	assert.Equal(t, map[string]any{
+		"clé":   []any{"東京", "🚀"},
+		"plain": "naïve",
+	}, decoded.Arguments[0].Value)
+}
+
+func TestActionPayload_MatchesFrontendDecoderFixture(t *testing.T) {
+	t.Parallel()
+
+	payload := pagecontract_dto.ActionPayload{
+		Function: "save_note",
+		Args: []pagecontract_dto.ActionArgument{
+			{Type: "s", Value: "café crème"},
+			{Type: "s", Value: "東京タワー"},
+			{Type: "s", Value: "🚀 launch 👩‍💻"},
+		},
+	}
+
+	assert.Equal(t,
+		"eyJmIjoic2F2ZV9ub3RlIiwiYSI6W3sidCI6InMiLCJ2IjoiY2FmXHUwMGU5IGNyXHUwMGU4bWUifSx7InQiOiJzIiwidiI6Ilx1Njc3MVx1NGVhY1x1MzBiZlx1MzBlZlx1MzBmYyJ9LHsidCI6InMiLCJ2IjoiXHVkODNkXHVkZTgwIGxhdW5jaCBcdWQ4M2RcdWRjNjlcdTIwMGRcdWQ4M2RcdWRjYmIifV19",
+		EncodeStaticActionPayload(payload),
+		"frontend/core/src/services/DOMBinder.spec.ts decodes this exact payload")
+}
+
+func TestActionPayload_SupplementaryRunesUseSurrogatePairs(t *testing.T) {
+	t.Parallel()
+
+	var buffer []byte
+	escapeJSONString(&buffer, "🚀é")
+
+	assert.Equal(t, `\ud83d\ude80\u00e9`, string(buffer))
+}
+
+func FuzzActionPayloadRoundTripsThroughClientDecode(f *testing.F) {
+	for _, testCase := range unicodeRoundTripCases {
+		f.Add(testCase.value)
+	}
+	f.Add("")
+	f.Add("\x00\x1f\x7f")
+
+	f.Fuzz(func(t *testing.T, value string) {
+		payload := pagecontract_dto.ActionPayload{
+			Function: value,
+			Args:     []pagecontract_dto.ActionArgument{{Type: "s", Value: value}},
+		}
+		want := expectedClientString(value)
+
+		staticDecoded := clientDecodeActionPayload(t, EncodeStaticActionPayload(payload))
+		require.Equal(t, want, staticDecoded.Function)
+		require.Len(t, staticDecoded.Arguments, 1)
+		require.Equal(t, want, staticDecoded.Arguments[0].Value)
+
+		pooled := EncodeActionPayloadBytes1(payload.Function, payload.Args[0])
+		pooledEncoded := string(*pooled)
+		ast_domain.PutByteBuf(pooled)
+		pooledDecoded := clientDecodeActionPayload(t, pooledEncoded)
+		require.Equal(t, staticDecoded, pooledDecoded)
+	})
 }

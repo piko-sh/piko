@@ -87,7 +87,7 @@ func (sm *SecretManager) Stats() SecretStats {
 // the lock.
 func (sm *SecretManager) Shutdown(ctx context.Context) error {
 	sm.mu.Lock()
-	secretLog.Internal("Shutting down secret manager",
+	secretLog.Internal(ctx, "Shutting down secret manager",
 		logger_domain.Int("total_secrets", len(sm.secrets)))
 
 	secretsToClose := make([]secretCloser, 0, len(sm.secrets))
@@ -101,18 +101,18 @@ func (sm *SecretManager) Shutdown(ctx context.Context) error {
 	for _, secret := range secretsToClose {
 		select {
 		case <-ctx.Done():
-			secretLog.Warn("Secret manager shutdown interrupted, force-closing remaining secrets")
+			secretLog.Warn(ctx, "Secret manager shutdown interrupted, force-closing remaining secrets")
 		default:
 		}
 
 		if err := secret.Close(); err != nil {
-			secretLog.Warn("Failed to close secret during shutdown",
+			secretLog.Warn(ctx, "Failed to close secret during shutdown",
 				logger_domain.Error(err))
 			lastErr = err
 		}
 	}
 
-	secretLog.Internal("Secret manager shutdown complete")
+	secretLog.Internal(ctx, "Secret manager shutdown complete")
 	return lastErr
 }
 

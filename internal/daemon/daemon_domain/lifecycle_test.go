@@ -673,7 +673,7 @@ func mustBuildDaemonService(t *testing.T, dependencies *DaemonServiceDependencie
 func TestExtractTraceContext_ExtractsHeadersToCarrier(t *testing.T) {
 	t.Parallel()
 
-	request, _ := http.NewRequest(http.MethodGet, "/test", nil)
+	request, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 	request.Header.Set("traceparent", "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01")
 	request.Header.Set("tracestate", "congo=t61rcWkgMzE")
 
@@ -685,7 +685,7 @@ func TestExtractTraceContext_ExtractsHeadersToCarrier(t *testing.T) {
 func TestExtractTraceContext_HandlesEmptyHeaders(t *testing.T) {
 	t.Parallel()
 
-	request, _ := http.NewRequest(http.MethodGet, "/test", nil)
+	request, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 
 	ctx := extractTraceContext(request)
 
@@ -695,7 +695,7 @@ func TestExtractTraceContext_HandlesEmptyHeaders(t *testing.T) {
 func TestExtractTraceContext_HandlesMultiValueHeaders(t *testing.T) {
 	t.Parallel()
 
-	request, _ := http.NewRequest(http.MethodGet, "/test", nil)
+	request, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 	request.Header.Add("X-Custom-Header", "value1")
 	request.Header.Add("X-Custom-Header", "value2")
 
@@ -719,7 +719,7 @@ func TestCreateTracingHandler_WrapsRouter(t *testing.T) {
 
 	handler := service.createTracingHandler()
 
-	request, _ := http.NewRequest(http.MethodGet, "/test", nil)
+	request, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 	rr := &mockResponseWriter{headers: make(http.Header)}
 
 	handler.ServeHTTP(rr, request)
@@ -741,7 +741,7 @@ func TestCreateTracingHandler_PassesContextToRouter(t *testing.T) {
 
 	handler := service.createTracingHandler()
 
-	request, _ := http.NewRequest(http.MethodGet, "/test", nil)
+	request, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 	request.Header.Set("traceparent", "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01")
 	rr := &mockResponseWriter{headers: make(http.Header)}
 
@@ -1186,7 +1186,7 @@ func TestStartMainServer_PassesUnwrappedHandlerRegardlessOfTLS(t *testing.T) {
 				"the adapter configures HTTP/2 on the server, so the domain must hand over its own handler unwrapped")
 
 			recorder := httptest.NewRecorder()
-			receivedHandler.ServeHTTP(recorder, httptest.NewRequest(http.MethodGet, "/", nil))
+			receivedHandler.ServeHTTP(recorder, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil))
 
 			assert.Equal(t, http.StatusOK, recorder.Code)
 			assert.True(t, routerReached, "the handed-over handler must reach the final router")

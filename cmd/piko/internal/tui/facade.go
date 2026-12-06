@@ -20,6 +20,7 @@ package tui
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -42,18 +43,24 @@ type TUI struct {
 
 	// service delegates TUI operations to the domain service.
 	service *tui_domain.Service
+
+	// providerErr records any error configuring the monitoring endpoint.
+	providerErr error
 }
 
 var (
 	// log is the package-level logger for the tui package.
 	log = logger.GetLogger("tui")
+
+	// errNoMonitoringEndpoint reports a missing monitoring endpoint.
+	errNoMonitoringEndpoint = errors.New("no monitoring endpoint configured, TUI will have no data providers")
 )
 
-// Run starts the TUI and blocks until the user exits or an error occurs. The context can
-// be used for cancellation.
+// Run logs the monitoring provider status and runs the TUI until it exits.
 //
-// Returns error when the TUI encounters a fatal error.
+// Returns error when the session is cancelled or the TUI fails.
 func (t *TUI) Run(ctx context.Context) error {
+	t.reportProviders(ctx)
 	return t.service.Run(ctx)
 }
 
@@ -62,6 +69,16 @@ func (t *TUI) Run(ctx context.Context) error {
 // Returns error when cleanup fails.
 func (t *TUI) Close() error {
 	return t.service.Close()
+}
+
+// reportProviders logs the monitoring endpoint or the error configuring it.
+func (t *TUI) reportProviders(ctx context.Context) {
+	ctx, l := logger.From(ctx, log)
+	if t.providerErr != nil {
+		l.Warn(ctx, "TUI is running without monitoring data providers", logger.Error(t.providerErr))
+		return
+	}
+	l.Debug(ctx, "Using gRPC monitoring providers", logger.String("endpoint", t.config.MonitoringEndpoint))
 }
 
 // loadConfigOptions holds optional settings for LoadConfig.
@@ -73,12 +90,12 @@ type loadConfigOptions struct {
 // LoadConfigOption configures LoadConfig behaviour.
 type LoadConfigOption func(*loadConfigOptions)
 
-// New creates a new TUI instance with the given options.
+// New creates a TUI and records any monitoring endpoint error for Run to report.
 //
 // Takes opts (...Option) which configure the TUI.
 //
 // Returns *TUI which is the configured TUI instance.
-// Returns error when configuration is invalid or providers fail to initialise.
+// Returns error when the TUI service cannot be created.
 func New(opts ...Option) (*TUI, error) {
 	tuiConfig := tui_dto.DefaultConfig()
 	providers := &tui_domain.Providers{}
@@ -87,7 +104,7 @@ func New(opts ...Option) (*TUI, error) {
 		opt(tuiConfig, providers)
 	}
 
-	initialiseProviders(tuiConfig, providers)
+	providerErr := initialiseProviders(tuiConfig, providers)
 
 	service, err := tui_domain.NewService(tuiConfig, providers)
 	if err != nil {
@@ -95,9 +112,10 @@ func New(opts ...Option) (*TUI, error) {
 	}
 
 	return &TUI{
-		config:    tuiConfig,
-		providers: providers,
-		service:   service,
+		config:      tuiConfig,
+		providers:   providers,
+		service:     service,
+		providerErr: providerErr,
 	}, nil
 }
 
@@ -151,25 +169,22 @@ func LoadConfig(configPath string, opts ...LoadConfigOption) (Config, error) {
 	return tuiConfig, nil
 }
 
-// initialiseProviders creates providers based on endpoint configuration.
+// initialiseProviders adds gRPC providers for the configured monitoring endpoint.
 //
 // Takes tuiConfig (*tui_dto.Config) which specifies the TUI configuration settings.
 // Takes providers (*tui_domain.Providers) which receives the initialised data providers.
-func initialiseProviders(tuiConfig *tui_dto.Config, providers *tui_domain.Providers) {
-	_, l := logger.From(context.Background(), log)
-
+//
+// Returns error which is errNoMonitoringEndpoint for an empty endpoint or wraps the
+// provider creation error.
+func initialiseProviders(tuiConfig *tui_dto.Config, providers *tui_domain.Providers) error {
 	if tuiConfig.MonitoringEndpoint == "" {
-		l.Warn("No monitoring endpoint configured, TUI will have no data providers")
-		return
+		return errNoMonitoringEndpoint
 	}
 
 	grpcProviders, err := provider_grpc.NewProviders(tuiConfig.MonitoringEndpoint,
 		provider_grpc.WithRefreshInterval(tuiConfig.RefreshInterval))
 	if err != nil {
-		l.Warn("Failed to connect to gRPC monitoring endpoint",
-			logger.String("endpoint", tuiConfig.MonitoringEndpoint),
-			logger.Error(err))
-		return
+		return fmt.Errorf("connecting to gRPC monitoring endpoint %q: %w", tuiConfig.MonitoringEndpoint, err)
 	}
 
 	providers.Resources = append(providers.Resources, grpcProviders.Resources...)
@@ -183,7 +198,7 @@ func initialiseProviders(tuiConfig *tui_dto.Config, providers *tui_domain.Provid
 	providers.DLQ = append(providers.DLQ, grpcProviders.DLQ...)
 	providers.RateLimiter = append(providers.RateLimiter, grpcProviders.RateLimiter...)
 	providers.Profiling = append(providers.Profiling, grpcProviders.Profiling...)
-	l.Debug("Using gRPC monitoring providers", logger.String("endpoint", tuiConfig.MonitoringEndpoint))
+	return nil
 }
 
 // discoverConfigFiles returns the existing tui.yaml paths to feed to the config_domain

@@ -19,61 +19,41 @@
 package driven_code_emitter_go_literal
 
 import (
-	"fmt"
 	goast "go/ast"
-	"strings"
 
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 )
 
-// emitClassAttribute builds code for the class attribute using DirectWriter with *Bytes
-// helpers for zero-allocation rendering.
+// emitClassAttribute builds the class writer of a node with a dynamic class expression.
 //
-// Static-only classes still use Attributes slice for simplicity. Dynamic classes use
-// AttributeWriters via DirectWriter.
+// It merges the static class the stage left raw in its merge form, using DirectWriter
+// with *Bytes helpers for zero-allocation rendering. A class the stage folded into
+// optimisation.ClassParts lowers to its parts. Any other expression keeps its lowering. A
+// static class without a dynamic expression is a static attribute the stage materialised
+// and is not emitted here.
 //
 // Takes nodeVar (*goast.Ident) which is the node variable for AttributeWriters.
-// Takes attributeSlice (goast.Expr) which is the slice for static-only classes.
 // Takes node (*ast_domain.TemplateNode) which holds the class attribute data.
 //
-// Returns []goast.Stmt which holds the built statements, or nil if no class attribute
-// exists.
+// Returns []goast.Stmt which holds the built statements, or nil if the node has no
+// dynamic class expression.
 // Returns []*ast_domain.Diagnostic which holds any diagnostics from parsing dynamic
 // expressions.
-func (ae *attributeEmitter) emitClassAttribute(nodeVar *goast.Ident, attributeSlice goast.Expr, node *ast_domain.TemplateNode) ([]goast.Stmt, []*ast_domain.Diagnostic) {
-	staticClass := extractStaticClass(node)
-	dynamicExpr := extractDynamicClassExpression(node)
-
-	if staticClass == "" && dynamicExpr == nil {
+func (ae *attributeEmitter) emitClassAttribute(nodeVar *goast.Ident, node *ast_domain.TemplateNode) ([]goast.Stmt, []*ast_domain.Diagnostic) {
+	staticClass, dynamicExpr := optimisation.WrittenClass(node)
+	if dynamicExpr == nil {
 		return nil, nil
 	}
 
-	if dynamicExpr == nil {
-		return ae.emitStaticOnlyClass(attributeSlice, staticClass), nil
+	if folded, ok := (*dynamicExpr).(*optimisation.ClassParts); ok {
+		return ae.emitClassPartsWriter(nodeVar, folded)
 	}
-
 	if staticClass == "" {
 		return ae.emitDynamicOnlyClassWriter(nodeVar, *dynamicExpr)
 	}
 
 	return ae.emitMergedClassWriter(nodeVar, staticClass, *dynamicExpr)
-}
-
-// emitStaticOnlyClass builds a static class attribute.
-//
-// Takes attributeSlice (goast.Expr) which is the slice to add the attribute to.
-// Takes staticClass (string) which is the class value.
-//
-// Returns []goast.Stmt which contains the append statement for the attribute.
-func (*attributeEmitter) emitStaticOnlyClass(attributeSlice goast.Expr, staticClass string) []goast.Stmt {
-	attributeLiteral := &goast.CompositeLit{
-		Type: cachedIdent(fmt.Sprintf(HTMLAttributeTypeFmt, runtimePackageName)),
-		Elts: []goast.Expr{
-			&goast.KeyValueExpr{Key: cachedIdent(FieldNameName), Value: strLit(attributeNameClass)},
-			&goast.KeyValueExpr{Key: cachedIdent(FieldNameValue), Value: strLit(staticClass)},
-		},
-	}
-	return []goast.Stmt{appendToSlice(attributeSlice, attributeLiteral)}
 }
 
 // emitDynamicOnlyClassWriter creates a class attribute using DirectWriter for rendering
@@ -88,14 +68,21 @@ func (ae *attributeEmitter) emitDynamicOnlyClassWriter(nodeVar *goast.Ident, dyn
 	if tl, ok := dynamicExpr.(*ast_domain.TemplateLiteral); ok {
 		parts, prereqs, diagnostics := ae.expressionEmitter.emitTemplateLiteralParts(tl)
 		if len(parts) > 0 {
-			helperName := selectBuildClassBytesHelper(len(parts))
-			return ae.buildClassWriterStmts(nodeVar, prereqs, helperName, parts...), diagnostics
+			parts = padClassParts(parts)
+			return ae.buildClassWriterStmts(nodeVar, prereqs, selectBuildClassBytesHelper(len(parts)), parts...), diagnostics
 		}
 		return nil, diagnostics
 	}
 
 	goExpr, prereqs, diagnostics := ae.expressionEmitter.emit(dynamicExpr)
-	ann := getAnnotationFromExpression(dynamicExpr)
+	ann := optimisation.AnnotationFromExpression(dynamicExpr)
+
+	if ann != nil && isExpressionStringType(ann.ResolvedType) {
+		if parts := appendConcatenationOperands(nil, goExpr); len(parts) > 1 {
+			parts = padClassParts(parts)
+			return ae.buildClassWriterStmts(nodeVar, prereqs, selectBuildClassBytesHelper(len(parts)), parts...), diagnostics
+		}
+	}
 
 	helperName := getSpecialisedHelperName(ann, mergeClassesBytesArenaHelper, map[string]string{
 		"string":                 "ClassesFromStringBytesArena",
@@ -122,27 +109,20 @@ func (ae *attributeEmitter) emitMergedClassWriter(nodeVar *goast.Ident, staticCl
 		allParts := make([]goast.Expr, 0, len(parts)+2)
 		allParts = append(allParts, strLit(staticClass), strLit(" "))
 		allParts = append(allParts, parts...)
-		helperName := selectBuildClassBytesHelper(len(allParts))
-		return ae.buildClassWriterStmts(nodeVar, prereqs, helperName, allParts...), diagnostics
+		allParts = padClassParts(allParts)
+		return ae.buildClassWriterStmts(nodeVar, prereqs, selectBuildClassBytesHelper(len(allParts)), allParts...), diagnostics
 	}
 
 	goExpr, prereqs, diagnostics := ae.expressionEmitter.emit(dynamicExpr)
+	if ann := optimisation.AnnotationFromExpression(dynamicExpr); ann != nil && isExpressionStringType(ann.ResolvedType) {
+		return ae.emitStringClassWriter(nodeVar, staticClass, goExpr, prereqs), diagnostics
+	}
 
 	return ae.buildClassWriterStmts(nodeVar, prereqs, mergeClassesBytesArenaHelper, strLit(staticClass), goExpr), diagnostics
 }
 
-// buildClassWriterStmts builds DirectWriter code for a class attribute using
-// AppendPooledBytes to avoid memory allocation when using *BytesArena helpers. The arena
-// is passed as the first argument to eliminate sync.Pool churn.
-//
-// Generates: bufferPointerVar := pikoruntime.HelperNameArena(arena, arguments...)
-//
-//	if bufferPointerVar != nil {
-//	    dwVar := arena.GetDirectWriter()
-//	    dwVar.SetName("class")
-//	    dwVar.AppendPooledBytes(bufferPointerVar)
-//	    nodeVar.AttributeWriters = append(nodeVar.AttributeWriters, dwVar)
-//	}
+// buildClassWriterStmts emits an arena-backed writer that HTML-escapes the class value at
+// render time.
 //
 // Takes nodeVar (*goast.Ident) which is the node variable to attach writers to.
 // Takes prereqs ([]goast.Stmt) which are statements to run before the helper.
@@ -166,42 +146,10 @@ func (ae *attributeEmitter) buildClassWriterStmts(nodeVar *goast.Ident, prereqs 
 			Fun:  &goast.SelectorExpr{X: cachedIdent(runtimePackageName), Sel: cachedIdent(helperName)},
 			Args: arenaArgs,
 		}),
-		ae.buildDirectWriterBlock(nodeVar, attributeNameClass, bufferPointerIdent, "AppendPooledBytes"),
+		ae.buildDirectWriterBlock(nodeVar, optimisation.AttributeNameClass, bufferPointerIdent, "AppendEscapePooledBytes"),
 	)
 
 	return statements
-}
-
-// extractStaticClass retrieves the static class attribute value from a node.
-//
-// Takes node (*ast_domain.TemplateNode) which is the template node to extract the class
-// from.
-//
-// Returns string which is the class attribute value, or empty if not found.
-func extractStaticClass(node *ast_domain.TemplateNode) string {
-	staticClass, _ := node.GetAttribute(attributeNameClass)
-	return staticClass
-}
-
-// extractDynamicClassExpression returns the dynamic class expression from a template
-// node.
-//
-// Takes node (*ast_domain.TemplateNode) which is the template node to check.
-//
-// Returns *ast_domain.Expression which is the dynamic class expression, or nil if none is
-// found.
-func extractDynamicClassExpression(node *ast_domain.TemplateNode) *ast_domain.Expression {
-	if node.DirClass != nil && node.DirClass.Expression != nil {
-		return &node.DirClass.Expression
-	}
-
-	for i := range node.DynamicAttributes {
-		if strings.EqualFold(node.DynamicAttributes[i].Name, attributeNameClass) {
-			return &node.DynamicAttributes[i].Expression
-		}
-	}
-
-	return nil
 }
 
 // selectBuildClassBytesHelper returns the fixed-arity BuildClassBytesArena function name

@@ -21,8 +21,6 @@ package generator_dto
 import (
 	"errors"
 	"fmt"
-
-	"piko.sh/piko/internal/annotator/annotator_dto"
 )
 
 // ClientScriptKind says what a client script belongs to. The zero value is not a valid
@@ -121,55 +119,4 @@ func PartialScriptTarget(partialName string) ClientScriptTarget {
 // Returns ClientScriptTarget which targets a module.
 func ModuleScriptTarget() ClientScriptTarget {
 	return ClientScriptTarget{Kind: ClientScriptModule, PartialName: ""}
-}
-
-// ClientScriptTargetFor returns the target of a component's client script.
-//
-// A page, an error page, an email or a PDF owns its whole document, so its script is a
-// page script. A component that is none of these is a partial, and the annotator gives
-// every partial a partial name, wherever its source lives.
-//
-// Takes component (*annotator_dto.VirtualComponent) which is the component the script
-// belongs to.
-//
-// Returns ClientScriptTarget which targets the component.
-// Returns error which wraps ErrInvalidClientScriptTarget when the component is nil, has
-// more than one document kind, is a document with a partial name, or is a partial without
-// one.
-func ClientScriptTargetFor(component *annotator_dto.VirtualComponent) (ClientScriptTarget, error) {
-	if component == nil {
-		return ClientScriptTarget{}, fmt.Errorf("%w: no component", ErrInvalidClientScriptTarget)
-	}
-
-	documentKinds := countDocumentKinds(component)
-	if documentKinds > 1 {
-		return ClientScriptTarget{}, fmt.Errorf("%w: component %q has %d document kinds",
-			ErrInvalidClientScriptTarget, component.HashedName, documentKinds)
-	}
-
-	target := PartialScriptTarget(component.PartialName)
-	if documentKinds == 1 {
-		target = ClientScriptTarget{Kind: ClientScriptPage, PartialName: component.PartialName}
-	}
-
-	if err := target.Validate(); err != nil {
-		return ClientScriptTarget{}, fmt.Errorf("component %q: %w", component.HashedName, err)
-	}
-	return target, nil
-}
-
-// countDocumentKinds counts the kinds of whole document a component is marked as. An
-// error page counts as a page.
-//
-// Takes component (*annotator_dto.VirtualComponent) which is the component to check.
-//
-// Returns int which is the number of document kinds set.
-func countDocumentKinds(component *annotator_dto.VirtualComponent) int {
-	count := 0
-	for _, isKind := range []bool{component.IsPage || component.IsErrorPage, component.IsEmail, component.IsPdf} {
-		if isKind {
-			count++
-		}
-	}
-	return count
 }

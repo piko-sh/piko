@@ -16,30 +16,11 @@
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
 
-// Package apitest guards against unintentional API breakage using YAML golden files.
+// Package apitest compares Go APIs against golden files.
 //
-// It serialises exported types, functions, and interfaces into a human-readable YAML
-// format that can be compared against a golden file baseline.
+// [Check] records the types, functions and interfaces in a supplied surface as YAML.
+// [CheckPackageSurface] records exported declarations, fields and methods and accepts a
+// filter for selecting names. Run the tests with -update to refresh the snapshots.
 //
-// # Usage
-//
-// Define the public API surface in a test file and call Check:
-//
-//	func TestAPI(t *testing.T) {
-//	    surface := apitest.Surface{
-//	        "MyType":     MyType{},
-//	        "MyFunc":     MyFunc,
-//	        "MyInterface": (*MyInterface)(nil),
-//	    }
-//	    apitest.Check(t, surface, "testdata/api.golden.yaml")
-//	}
-//
-// Run with -update to create or update the golden file:
-//
-//	go test -update ./...
-//
-// # Thread safety
-//
-// Check is safe for concurrent use across different test functions, as each invocation
-// operates on independent golden files.
+// Concurrent checks must use separate golden files.
 package apitest

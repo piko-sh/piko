@@ -11,10 +11,13 @@
 <script type="application/x-go">
 package main
 
-import "piko.sh/piko"
+import (
+	"piko.sh/piko"
+	"testcase_lsp_stress/sitetypes"
+)
 
 type Props struct {
-	Items []NavItem `prop:"items"`
+	Items []sitetypes.NavItem `prop:"items"`
 }
 
 func Render(_ *piko.RequestData, props Props) (piko.NoResponse, piko.Metadata, error) {

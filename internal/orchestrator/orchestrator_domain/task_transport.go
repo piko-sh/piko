@@ -181,7 +181,7 @@ func (c *TaskProcessingCore) ReleaseClaimed(ctx context.Context, task *Task) {
 	}
 	if err := c.transitionTask(ctx, task, StatusProcessing); err != nil && !errors.Is(err, ErrObsoleteDelivery) {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Failed to release interrupted task",
+		l.Warn(ctx, "Failed to release interrupted task",
 			logger_domain.String(attributeKeyTaskID, task.ID),
 			logger_domain.Error(err))
 	}

@@ -1,0 +1,7 @@
+{
+  "description": "Renders lowered p-class objects (ClassIf) and p-style objects of two, four and five declarations (StyleDeclarations2Arena, StyleDeclarations4Arena, StyleDeclarationsVArena) through the interpreter, with class and style values that need HTML escaping.",
+  "requestURL": "/main",
+  "expectedStatus": 200,
+  "shouldError": false,
+  "isFragment": false
+}

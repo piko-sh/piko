@@ -16,49 +16,13 @@
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
 
-// Package ast_domain defines the core Abstract Syntax Tree types and operations for Piko
-// templates.
+// Package ast_domain parses Piko templates into syntax trees and evaluates template
+// expressions.
 //
-// It contains the data structures for representing parsed HTML templates (element nodes,
-// text content, directives, expressions), the parser, expression evaluator, tree
-// traversal utilities, CSS selector query engine, serialisation to Go source, and a
-// pooled arena allocator for high-throughput rendering. Cache port interfaces for adapter
-// packages are also defined here.
+// [ExpressionUsesName], [UsesNames] and [LoopBodyUsesNames] respect loop-variable
+// shadowing. Member names and linked-message key paths do not count as variable reads.
 //
-// # Usage
-//
-// Parse a template and traverse its nodes:
-//
-//	ast, err := ast_domain.ParseAndTransform(source, "page.pk")
-//	if err != nil {
-//	    return err
-//	}
-//
-//	// Walk all nodes depth-first
-//	ast.Walk(func(node *ast_domain.TemplateNode) bool {
-//	    if node.TagName == "div" {
-//	        // Process div elements
-//	    }
-//	    return true // continue walking
-//	})
-//
-//	// Or use CSS selectors
-//	results := ast.Query(".container > ul li")
-//
-// # Directive system
-//
-// Piko directives extend HTML with reactive behaviour:
-//
-//   - Control flow: p-if, p-else-if, p-else, p-for, p-show
-//   - Data binding: p-bind, p-model, p-text, p-html
-//   - Events: p-on, p-event
-//   - Styling: p-class, p-style
-//   - Identity: p-key, p-context, p-ref
-//
-// # Thread safety
-//
-// [TemplateAST] and [TemplateNode] instances are not safe for concurrent modification.
-// Use DeepClone to create independent copies for concurrent processing. The parallel walk
-// methods (ParallelWalk) are safe for read-only traversal. [RenderArena] instances must
-// not be shared between goroutines; acquire one per request from the global pool.
+// Parallel traversal requires a read-only tree. Clone a [TemplateAST] or [TemplateNode]
+// before modifying it independently of the original. Each [RenderArena] belongs to one
+// goroutine.
 package ast_domain

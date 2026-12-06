@@ -59,10 +59,10 @@ func setupMethodsInspector(t *testing.T, sourceFiles map[string]string) (*inspec
 	provider := inspector_adapters.NewInMemoryProvider(nil)
 	manager := inspector_domain.NewTypeBuilder(config, inspector_domain.WithProvider(provider))
 
-	err = manager.Build(ctx, sourceContents, map[string]string{})
+	prepared, err := manager.PrepareForBuild(ctx, inspector_dto.TypeBuildRequest{Config: config, Overlay: sourceContents})
 	require.NoError(t, err, "Inspector build should not fail")
 
-	inspector, ok := manager.GetQuerier()
+	inspector, ok := prepared.Querier(), prepared.Querier() != nil
 	require.True(t, ok, "Failed to get a valid querier from the manager")
 
 	return inspector, tempDir
@@ -567,7 +567,7 @@ type IntSlice = []int
 			inspector, tempDir := setupMethodsInspector(t, map[string]string{"main.go": basicTypesSource})
 			baseTypeAST := goastutil.TypeStringToAST("T")
 			importerFilePath := filepath.Join(tempDir, "main.go")
-			retType := inspector.FindMethodReturnType(baseTypeAST, "ValueMethod", "testmodule", importerFilePath)
+			retType := inspector.FindMethodReturnType(t.Context(), baseTypeAST, "ValueMethod", "testmodule", importerFilePath)
 			require.NotNil(t, retType)
 			assert.Equal(t, "int", goastutil.ASTToTypeString(retType))
 		})
@@ -577,7 +577,7 @@ type IntSlice = []int
 			inspector, tempDir := setupMethodsInspector(t, map[string]string{"main.go": genericTypesSource})
 			baseTypeAST := goastutil.TypeStringToAST("StringBox")
 			importerFilePath := filepath.Join(tempDir, "main.go")
-			retType := inspector.FindMethodReturnType(baseTypeAST, "Get", "testmodule", importerFilePath)
+			retType := inspector.FindMethodReturnType(t.Context(), baseTypeAST, "Get", "testmodule", importerFilePath)
 			require.NotNil(t, retType)
 			assert.Equal(t, "string", goastutil.ASTToTypeString(retType))
 		})
@@ -587,7 +587,7 @@ type IntSlice = []int
 			inspector, tempDir := setupMethodsInspector(t, map[string]string{"main.go": basicTypesSource})
 			baseTypeAST := goastutil.TypeStringToAST("T")
 			importerFilePath := filepath.Join(tempDir, "main.go")
-			retTypeNil := inspector.FindMethodReturnType(baseTypeAST, "DoesNotExist", "testmodule", importerFilePath)
+			retTypeNil := inspector.FindMethodReturnType(t.Context(), baseTypeAST, "DoesNotExist", "testmodule", importerFilePath)
 			assert.Nil(t, retTypeNil)
 		})
 	})
@@ -601,6 +601,7 @@ type IntSlice = []int
 			importerFilePath := filepath.Join(tempDir, tc.importerFileName)
 
 			actualSignature := inspector.FindMethodSignature(
+				t.Context(),
 				baseTypeAST,
 				tc.methodName,
 				tc.importerPackagePath,

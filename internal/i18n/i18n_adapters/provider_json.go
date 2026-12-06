@@ -86,7 +86,7 @@ func (p *jsonProvider) load(ctx context.Context, defaultLocale string) (*i18n_do
 		locale := strings.TrimSuffix(name, ".json")
 
 		filePath := filepath.Join(p.directory, name)
-		fileProblems, err := p.parseAndLoadJSONFile(store, locale, filePath)
+		fileProblems, err := p.parseAndLoadJSONFile(ctx, store, locale, filePath)
 		if err != nil {
 			return nil, fmt.Errorf("failed to load %s: %w", filePath, err)
 		}
@@ -105,7 +105,7 @@ func (p *jsonProvider) load(ctx context.Context, defaultLocale string) (*i18n_do
 //
 // Returns []i18n_domain.TemplateProblem which lists the templates that failed to parse.
 // Returns error when the file cannot be read or the JSON is invalid.
-func (p *jsonProvider) parseAndLoadJSONFile(store *i18n_domain.Store, locale, filePath string) ([]i18n_domain.TemplateProblem, error) {
+func (p *jsonProvider) parseAndLoadJSONFile(ctx context.Context, store *i18n_domain.Store, locale, filePath string) ([]i18n_domain.TemplateProblem, error) {
 	data, err := p.sandbox.ReadFile(filePath)
 	if err != nil {
 		return nil, fmt.Errorf("failed to read file: %w", err)
@@ -116,7 +116,7 @@ func (p *jsonProvider) parseAndLoadJSONFile(store *i18n_domain.Store, locale, fi
 		return nil, fmt.Errorf("failed to parse JSON: %w", err)
 	}
 
-	return store.AddTranslations(locale, translations), nil
+	return store.AddTranslations(ctx, locale, translations), nil
 }
 
 // jsonEmitter writes translations to JSON files for debugging purposes. All file

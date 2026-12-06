@@ -344,52 +344,44 @@ func TestMustGetStyle_ReturnsEmptyStringIfMissing(t *testing.T) {
 }
 
 func TestTransferPikoDirectives_TransfersSingleDirectives(t *testing.T) {
-	from := &ast_domain.TemplateNode{
-		DirIf:   &ast_domain.Directive{Expression: &ast_domain.Identifier{Name: "condition"}},
-		DirFor:  &ast_domain.Directive{Expression: &ast_domain.Identifier{Name: "items"}},
-		DirShow: &ast_domain.Directive{Expression: &ast_domain.Identifier{Name: "visible"}},
-	}
+	from := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{Expression: &ast_domain.Identifier{Name: "condition"}}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{Expression: &ast_domain.Identifier{Name: "items"}}).SetDirective(ast_domain.DirectiveShow, &ast_domain.Directive{Expression: &ast_domain.Identifier{Name: "visible"}})
 
 	to := &ast_domain.TemplateNode{}
 
 	transferPikoDirectives(from, to)
 
-	assert.NotNil(t, to.DirIf)
-	assert.NotNil(t, to.DirFor)
-	assert.NotNil(t, to.DirShow)
+	assert.NotNil(t, to.GetDirective(ast_domain.DirectiveIf))
+	assert.NotNil(t, to.GetDirective(ast_domain.DirectiveFor))
+	assert.NotNil(t, to.GetDirective(ast_domain.DirectiveShow))
 
-	assert.Nil(t, from.DirIf)
-	assert.Nil(t, from.DirFor)
-	assert.Nil(t, from.DirShow)
+	assert.Nil(t, from.GetDirective(ast_domain.DirectiveIf))
+	assert.Nil(t, from.GetDirective(ast_domain.DirectiveFor))
+	assert.Nil(t, from.GetDirective(ast_domain.DirectiveShow))
 }
 
 func TestTransferPikoDirectives_TransfersRepeatableDirectives(t *testing.T) {
-	from := &ast_domain.TemplateNode{
-		Binds: map[string]*ast_domain.Directive{
-			"value": {},
-			"text":  {},
-		},
-		OnEvents: map[string][]ast_domain.Directive{
-			"click": {{}},
-		},
-		DynamicAttributes: []ast_domain.DynamicAttribute{
-			{},
-			{},
-			{},
-		},
-	}
+	from := (&ast_domain.TemplateNode{}).SetBinds(map[string]*ast_domain.Directive{
+		"value": {},
+		"text":  {},
+	}).SetOnEvents(map[string][]ast_domain.Directive{
+		"click": {{}},
+	}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+		{},
+		{},
+		{},
+	})
 
 	to := &ast_domain.TemplateNode{}
 
 	transferPikoDirectives(from, to)
 
-	assert.Len(t, to.Binds, 2)
-	assert.Len(t, to.OnEvents, 1)
-	assert.Len(t, to.DynamicAttributes, 3)
+	assert.Len(t, to.Binds(), 2)
+	assert.Len(t, to.OnEvents(), 1)
+	assert.Len(t, to.DynamicAttributes(), 3)
 
-	assert.Nil(t, from.Binds)
-	assert.Nil(t, from.OnEvents)
-	assert.Nil(t, from.DynamicAttributes)
+	assert.Nil(t, from.Binds())
+	assert.Nil(t, from.OnEvents())
+	assert.Nil(t, from.DynamicAttributes())
 }
 
 func TestTransferPikoDirectives_HandlesNilNodes(t *testing.T) {

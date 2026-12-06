@@ -462,7 +462,7 @@ func (a *OtterAdapter[K, V]) SetDeferred(ctx context.Context, key K, value V, ta
 	if outcome.err != nil {
 		return noWait, fmt.Errorf("logging write: %w", outcome.err)
 	}
-	a.maybeCheckpoint()
+	a.maybeCheckpoint(ctx)
 	return outcome.wait, nil
 }
 
@@ -538,7 +538,7 @@ func (a *OtterAdapter[K, V]) resolveTTL(ttl time.Duration) resolvedTTL {
 func (a *OtterAdapter[K, V]) warnTTLUnsupported(ctx context.Context) {
 	a.ttlWarningOnce.Do(func() {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Cache ignores per-entry TTLs because it was built without expiry support",
+		l.Warn(ctx, "Cache ignores per-entry TTLs because it was built without expiry support",
 			logger_domain.String(logKeyNamespace, a.namespace),
 			logger_domain.String("remedy", "build the cache with PerEntryExpiration or another expiration option"))
 	})
@@ -713,7 +713,7 @@ func (a *OtterAdapter[K, V]) finishCompute(ctx context.Context, outcome computeO
 		return outcome.value, outcome.present,
 			fmt.Errorf("waiting for the logged write, which the cache holds but may not keep after a restart: %w", err)
 	}
-	a.maybeCheckpoint()
+	a.maybeCheckpoint(ctx)
 	return outcome.value, outcome.present, nil
 }
 
@@ -1171,7 +1171,7 @@ func (a *OtterAdapter[K, V]) bulkSet(ctx context.Context, batch *logBatch[K, V],
 	if err := wait(); err != nil {
 		return fmt.Errorf("waiting for the logged bulk write, which the cache holds but may not keep after a restart: %w", err)
 	}
-	a.maybeCheckpoint()
+	a.maybeCheckpoint(ctx)
 	return nil
 }
 
@@ -1229,7 +1229,7 @@ func (a *OtterAdapter[K, V]) InvalidateByTags(ctx context.Context, tags ...strin
 
 	tagInvalidationsTotal.Add(ctx, 1)
 	invalidatedKeysByTagTotal.Add(ctx, int64(removed))
-	l.Trace("Invalidated keys by tags",
+	l.Trace(ctx, "Invalidated keys by tags",
 		logger_domain.Int("tag_count", len(tags)),
 		logger_domain.Int("key_count", removed))
 
@@ -1292,7 +1292,7 @@ func (a *OtterAdapter[K, V]) InvalidateAll(ctx context.Context) error {
 		a.clearAllIndexes()
 		a.client.InvalidateAll()
 		a.checkpointMu.RUnlock()
-		a.maybeCheckpoint()
+		a.maybeCheckpoint(ctx)
 		return nil
 	}
 
@@ -1430,7 +1430,7 @@ func (a *OtterAdapter[K, V]) Stats() cache_dto.Stats {
 // cache then holds writes the log does not yet have, or while another checkpoint runs.
 // Acquires a write lock that blocks all writes during the checkpoint operation to ensure
 // snapshot consistency.
-func (a *OtterAdapter[K, V]) maybeCheckpoint() {
+func (a *OtterAdapter[K, V]) maybeCheckpoint(ctx context.Context) {
 	if !a.walEnabled || a.wal == nil || a.snapshot == nil {
 		return
 	}
@@ -1449,7 +1449,7 @@ func (a *OtterAdapter[K, V]) maybeCheckpoint() {
 		return
 	}
 
-	_ = a.performCheckpointLocked()
+	_ = a.performCheckpointLocked(ctx)
 }
 
 // checkpointDue reports whether the WAL has passed either compaction trigger.
@@ -1472,7 +1472,7 @@ func (a *OtterAdapter[K, V]) checkpointDue() bool {
 //
 // Concurrency: safe for concurrent use. Acquires checkpointMu so the snapshot captures
 // all WAL entries before truncation.
-func (a *OtterAdapter[K, V]) Checkpoint(_ context.Context) error {
+func (a *OtterAdapter[K, V]) Checkpoint(ctx context.Context) error {
 	if !a.walEnabled || a.wal == nil || a.snapshot == nil {
 		return nil
 	}
@@ -1480,34 +1480,32 @@ func (a *OtterAdapter[K, V]) Checkpoint(_ context.Context) error {
 	defer a.logBatchGate.Unlock()
 	a.checkpointMu.Lock()
 	defer a.checkpointMu.Unlock()
-	return a.performCheckpointLocked()
+	return a.performCheckpointLocked(ctx)
 }
 
-// performCheckpointLocked creates a snapshot of the current cache state and truncates the
-// WAL.
+// performCheckpointLocked saves a snapshot before truncating the WAL.
 //
-// Called when the WAL entry count exceeds the snapshot threshold, on close, and on an
-// explicit Checkpoint. Caller must hold checkpointMu write lock.
+// The caller must hold checkpointMu for writing. Cancellation does not interrupt
+// compaction.
 //
-// Returns error when the snapshot save or WAL truncate fails. The error is also logged so
-// best-effort callers (threshold checkpoint, close) can ignore it.
-func (a *OtterAdapter[K, V]) performCheckpointLocked() error {
-	ctx := context.Background()
-	ctx, l := logger_domain.From(ctx, log)
+// Returns error when saving the snapshot or truncating the WAL fails. Both failures are
+// logged.
+func (a *OtterAdapter[K, V]) performCheckpointLocked(ctx context.Context) error {
+	ctx, l := logger_domain.From(context.WithoutCancel(ctx), log)
 
 	entries := a.collectSnapshotEntries()
 
 	if err := a.snapshot.Save(ctx, entries); err != nil {
-		l.Warn("Failed to save snapshot during checkpoint", logger_domain.Error(err))
+		l.Warn(ctx, "Failed to save snapshot during checkpoint", logger_domain.Error(err))
 		return err
 	}
 
 	if err := a.wal.Truncate(ctx); err != nil {
-		l.Warn("Failed to truncate WAL after checkpoint", logger_domain.Error(err))
+		l.Warn(ctx, "Failed to truncate WAL after checkpoint", logger_domain.Error(err))
 		return err
 	}
 
-	l.Internal("Checkpoint completed",
+	l.Internal(ctx, "Checkpoint completed",
 		logger_domain.Int("entries_snapshot", len(entries)))
 	return nil
 }
@@ -1567,10 +1565,10 @@ func (a *OtterAdapter[K, V]) collectSnapshotEntries() []wal_domain.Entry[K, V] {
 //
 // Returns error which contains any joined errors from closing the WAL and snapshot store;
 // nil when the cache is purely in-memory.
-func (a *OtterAdapter[K, V]) Close(_ context.Context) error {
+func (a *OtterAdapter[K, V]) Close(ctx context.Context) error {
 	a.closeOnce.Do(func() {
 		if a.walEnabled {
-			a.closeErr = a.closePersistenceLocked()
+			a.closeErr = a.closePersistenceLocked(ctx)
 		}
 		a.client.StopAllGoroutines()
 	})
@@ -1585,18 +1583,18 @@ func (a *OtterAdapter[K, V]) Close(_ context.Context) error {
 //
 // Concurrency: acquires checkpointMu while flushing pending WAL entries before closing
 // the WAL and snapshot stores.
-func (a *OtterAdapter[K, V]) closePersistenceLocked() error {
+func (a *OtterAdapter[K, V]) closePersistenceLocked(ctx context.Context) error {
 	a.logBatchGate.Lock()
 	defer a.logBatchGate.Unlock()
 	a.checkpointMu.Lock()
 	if a.wal != nil && a.snapshot != nil && a.wal.EntryCount() > 0 {
-		_ = a.performCheckpointLocked()
+		_ = a.performCheckpointLocked(ctx)
 	}
 	a.checkpointMu.Unlock()
 
 	var walErr, snapshotErr error
 	if a.wal != nil {
-		if err := a.wal.Close(); err != nil {
+		if err := a.wal.Close(ctx); err != nil {
 			walErr = fmt.Errorf("closing WAL: %w", err)
 		}
 	}

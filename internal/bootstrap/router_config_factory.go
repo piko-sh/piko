@@ -38,7 +38,7 @@ func (c *Container) newRouterConfig(ctx context.Context, dev devRouterHandlers, 
 
 	if configured := c.serverConfig.Security.RateLimit.IPv6PrefixBits; configured != nil {
 		if err := security_dto.ValidateIPv6PrefixBits(*configured); err != nil {
-			l.Warn("Ignoring the configured IPv6 rate limit prefix and using the default",
+			l.Warn(ctx, "Ignoring the configured IPv6 rate limit prefix and using the default",
 				logger_domain.Error(err),
 				logger_domain.Int("default_bits", security_dto.DefaultIPv6RateLimitPrefixBits))
 		}
@@ -47,7 +47,7 @@ func (c *Container) newRouterConfig(ctx context.Context, dev devRouterHandlers, 
 	securityHeaders := c.serverConfig.Security.Headers
 	if corpOverride := c.GetCrossOriginResourcePolicy(); corpOverride != "" {
 		securityHeaders.CrossOriginResourcePolicy = &corpOverride
-		l.Internal("Applying CORP override from option",
+		l.Internal(ctx, "Applying CORP override from option",
 			logger_domain.String("policy", corpOverride))
 	}
 	shValues := NewSecurityHeadersValues(&securityHeaders)

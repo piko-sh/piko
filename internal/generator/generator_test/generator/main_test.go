@@ -35,7 +35,16 @@ func TestGeneratorService_Integration(t *testing.T) {
 	if testing.Short() {
 		t.Skip("skipping generator integration tests in short mode")
 	}
+	resetGoldenCaches()
 
+	for _, tc := range goldenTestCases(t) {
+		t.Run(tc.Name, func(t *testing.T) {
+			runTestCase(t, tc)
+		})
+	}
+}
+
+func resetGoldenCaches() {
 	goastutil.ResetDynamicCaches()
 	ast_domain.ClearExpressionCache()
 	ast_domain.ClearSelectorCache()
@@ -48,34 +57,26 @@ func TestGeneratorService_Integration(t *testing.T) {
 	collection_domain.ResetHybridRegistry()
 	generator_helpers.ClearModulePathCaches()
 	render_domain.ClearHTMLLinksCache()
+}
 
+func goldenTestCases(t *testing.T) []testCase {
+	t.Helper()
 	testdataRoot := "./testdata"
-
 	entries, err := os.ReadDir(testdataRoot)
 	if err != nil {
 		t.Fatalf("Critical test setup error: Failed to read testdata directory: %v", err)
 	}
 
+	cases := make([]testCase, 0, len(entries))
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
 		}
-
-		testCaseName := entry.Name()
-		tc := testCase{
-			Name: testCaseName,
-			Path: filepath.Join(testdataRoot, testCaseName),
+		casePath := filepath.Join(testdataRoot, entry.Name())
+		if _, statErr := os.Stat(filepath.Join(casePath, "src")); os.IsNotExist(statErr) {
+			continue
 		}
-
-		t.Run(tc.Name, func(t *testing.T) {
-			srcPath := filepath.Join(tc.Path, "src")
-
-			if _, err := os.Stat(srcPath); os.IsNotExist(err) {
-				t.Skipf("Skipping test case '%s': missing 'src' directory", tc.Name)
-				return
-			}
-
-			runTestCase(t, tc)
-		})
+		cases = append(cases, testCase{Name: entry.Name(), Path: casePath})
 	}
+	return cases
 }

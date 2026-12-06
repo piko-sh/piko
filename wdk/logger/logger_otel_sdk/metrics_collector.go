@@ -126,7 +126,7 @@ func (c *MetricsCollector) Start(ctx context.Context) {
 			select {
 			case <-ticker.C():
 				if err := c.collect(ctx); err != nil {
-					l.Warn("Failed to collect metrics", logger.Error(err))
+					l.Warn(ctx, "Failed to collect metrics", logger.Error(err))
 				}
 			case <-c.stopCh:
 				return
@@ -165,7 +165,7 @@ func (c *MetricsCollector) collect(ctx context.Context) error {
 
 	for _, scopeMetric := range rm.ScopeMetrics {
 		for _, m := range scopeMetric.Metrics {
-			c.recordMetric(m)
+			c.recordMetric(ctx, m)
 		}
 	}
 
@@ -178,20 +178,20 @@ func (c *MetricsCollector) collect(ctx context.Context) error {
 // Takes m (metricdata.Metrics) which is the metric to record.
 //
 // revive:disable:cyclomatic High case count is required for OTEL metric type dispatch
-func (c *MetricsCollector) recordMetric(m metricdata.Metrics) {
+func (c *MetricsCollector) recordMetric(ctx context.Context, m metricdata.Metrics) {
 	switch data := m.Data.(type) {
 	case metricdata.Sum[int64]:
-		c.recordSumInt64(m, data)
+		c.recordSumInt64(ctx, m, data)
 	case metricdata.Sum[float64]:
-		c.recordSumFloat64(m, data)
+		c.recordSumFloat64(ctx, m, data)
 	case metricdata.Gauge[int64]:
-		c.recordGaugeInt64(m, data)
+		c.recordGaugeInt64(ctx, m, data)
 	case metricdata.Gauge[float64]:
-		c.recordGaugeFloat64(m, data)
+		c.recordGaugeFloat64(ctx, m, data)
 	case metricdata.Histogram[int64]:
-		c.recordHistogramInt64(m, data)
+		c.recordHistogramInt64(ctx, m, data)
 	case metricdata.Histogram[float64]:
-		c.recordHistogramFloat64(m, data)
+		c.recordHistogramFloat64(ctx, m, data)
 	}
 }
 
@@ -201,10 +201,10 @@ func (c *MetricsCollector) recordMetric(m metricdata.Metrics) {
 //
 // Takes m (metricdata.Metrics) which provides the metric name, description, and unit.
 // Takes data (metricdata.Sum[int64]) which contains the integer data points to record.
-func (c *MetricsCollector) recordSumInt64(m metricdata.Metrics, data metricdata.Sum[int64]) {
+func (c *MetricsCollector) recordSumInt64(ctx context.Context, m metricdata.Metrics, data metricdata.Sum[int64]) {
 	for _, dp := range data.DataPoints {
 		attrs := attributeSetToMap(dp.Attributes)
-		c.store.RecordMetric(m.Name, m.Description, string(m.Unit), metricTypeCounter, float64(dp.Value), attrs)
+		c.store.RecordMetric(ctx, m.Name, m.Description, string(m.Unit), metricTypeCounter, float64(dp.Value), attrs)
 	}
 }
 
@@ -212,10 +212,10 @@ func (c *MetricsCollector) recordSumInt64(m metricdata.Metrics, data metricdata.
 //
 // Takes m (metricdata.Metrics) which provides the metric name, description, and unit.
 // Takes data (metricdata.Sum[float64]) which contains the data points to record.
-func (c *MetricsCollector) recordSumFloat64(m metricdata.Metrics, data metricdata.Sum[float64]) {
+func (c *MetricsCollector) recordSumFloat64(ctx context.Context, m metricdata.Metrics, data metricdata.Sum[float64]) {
 	for _, dp := range data.DataPoints {
 		attrs := attributeSetToMap(dp.Attributes)
-		c.store.RecordMetric(m.Name, m.Description, string(m.Unit), metricTypeCounter, dp.Value, attrs)
+		c.store.RecordMetric(ctx, m.Name, m.Description, string(m.Unit), metricTypeCounter, dp.Value, attrs)
 	}
 }
 
@@ -223,10 +223,10 @@ func (c *MetricsCollector) recordSumFloat64(m metricdata.Metrics, data metricdat
 //
 // Takes m (metricdata.Metrics) which provides the metric name, description, and unit.
 // Takes data (metricdata.Gauge[int64]) which contains the gauge data points to record.
-func (c *MetricsCollector) recordGaugeInt64(m metricdata.Metrics, data metricdata.Gauge[int64]) {
+func (c *MetricsCollector) recordGaugeInt64(ctx context.Context, m metricdata.Metrics, data metricdata.Gauge[int64]) {
 	for _, dp := range data.DataPoints {
 		attrs := attributeSetToMap(dp.Attributes)
-		c.store.RecordMetric(m.Name, m.Description, string(m.Unit), metricTypeGauge, float64(dp.Value), attrs)
+		c.store.RecordMetric(ctx, m.Name, m.Description, string(m.Unit), metricTypeGauge, float64(dp.Value), attrs)
 	}
 }
 
@@ -234,10 +234,10 @@ func (c *MetricsCollector) recordGaugeInt64(m metricdata.Metrics, data metricdat
 //
 // Takes m (metricdata.Metrics) which provides the metric name, description and unit.
 // Takes data (metricdata.Gauge[float64]) which contains the gauge data points to record.
-func (c *MetricsCollector) recordGaugeFloat64(m metricdata.Metrics, data metricdata.Gauge[float64]) {
+func (c *MetricsCollector) recordGaugeFloat64(ctx context.Context, m metricdata.Metrics, data metricdata.Gauge[float64]) {
 	for _, dp := range data.DataPoints {
 		attrs := attributeSetToMap(dp.Attributes)
-		c.store.RecordMetric(m.Name, m.Description, string(m.Unit), metricTypeGauge, dp.Value, attrs)
+		c.store.RecordMetric(ctx, m.Name, m.Description, string(m.Unit), metricTypeGauge, dp.Value, attrs)
 	}
 }
 
@@ -247,11 +247,11 @@ func (c *MetricsCollector) recordGaugeFloat64(m metricdata.Metrics, data metricd
 // Takes m (metricdata.Metrics) which provides the metric name, description, and unit.
 // Takes data (metricdata.Histogram[int64]) which contains the histogram data points to
 // record.
-func (c *MetricsCollector) recordHistogramInt64(m metricdata.Metrics, data metricdata.Histogram[int64]) {
+func (c *MetricsCollector) recordHistogramInt64(ctx context.Context, m metricdata.Metrics, data metricdata.Histogram[int64]) {
 	for _, dp := range data.DataPoints {
 		attrs := attributeSetToMap(dp.Attributes)
 		mean := histogramMeanInt64(dp)
-		c.store.RecordMetric(m.Name, m.Description, string(m.Unit), metricTypeHistogram, mean, attrs)
+		c.store.RecordMetric(ctx, m.Name, m.Description, string(m.Unit), metricTypeHistogram, mean, attrs)
 	}
 }
 
@@ -260,11 +260,11 @@ func (c *MetricsCollector) recordHistogramInt64(m metricdata.Metrics, data metri
 // Takes m (metricdata.Metrics) which provides the metric name, description, and unit.
 // Takes data (metricdata.Histogram[float64]) which contains the histogram data points to
 // record.
-func (c *MetricsCollector) recordHistogramFloat64(m metricdata.Metrics, data metricdata.Histogram[float64]) {
+func (c *MetricsCollector) recordHistogramFloat64(ctx context.Context, m metricdata.Metrics, data metricdata.Histogram[float64]) {
 	for _, dp := range data.DataPoints {
 		attrs := attributeSetToMap(dp.Attributes)
 		mean := histogramMeanFloat64(dp)
-		c.store.RecordMetric(m.Name, m.Description, string(m.Unit), metricTypeHistogram, mean, attrs)
+		c.store.RecordMetric(ctx, m.Name, m.Description, string(m.Unit), metricTypeHistogram, mean, attrs)
 	}
 }
 

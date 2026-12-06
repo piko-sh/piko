@@ -91,7 +91,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar3.TagName = "span"
 	tempVar3.Attributes = staticAttrs_2
 	tempVar4 := arena.GetDirectWriter()
-	tempVar4.AppendString(strconv.FormatInt(int64(pageData.Count), 10))
+	tempVar4.AppendInt(int64(pageData.Count))
 	tempVar3.TextContentWriter = tempVar4
 	tempVar1.Children = append(tempVar1.Children, tempVar3)
 	// line partials/coercion.pk:25
@@ -100,7 +100,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar5.TagName = "span"
 	tempVar5.Attributes = staticAttrs_3
 	tempVar6 := arena.GetDirectWriter()
-	tempVar6.AppendString(strconv.FormatFloat(pageData.Price, 'f', -1, 64))
+	tempVar6.AppendFloat(pageData.Price)
 	tempVar5.TextContentWriter = tempVar6
 	tempVar1.Children = append(tempVar1.Children, tempVar5)
 	rootAST.RootNodes = append(rootAST.RootNodes, tempVar1)

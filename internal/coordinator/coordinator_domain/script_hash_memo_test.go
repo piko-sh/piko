@@ -19,37 +19,40 @@
 package coordinator_domain
 
 import (
-	"strings"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
-func TestScriptFactsMemo_EvictsTheOldestEntryAtItsLimit(t *testing.T) {
+func TestScriptFactsMemo_EvictsTheLeastRecentlyUsedEntryAtItsLimit(t *testing.T) {
 	t.Parallel()
 
-	memo := scriptFactsMemo{limit: 2}
-	memo.put(scriptFactsKey{path: "first"}, scriptFacts{scriptHash: "1"})
-	memo.put(scriptFactsKey{path: "second"}, scriptFacts{scriptHash: "2"})
-	memo.put(scriptFactsKey{path: "third"}, scriptFacts{scriptHash: "3"})
+	memo := newScriptFactsMemo(2)
+	require.NoError(t, memo.Put(scriptFactsKey{path: "first"}, scriptFacts{scriptHash: "1"}))
+	require.NoError(t, memo.Put(scriptFactsKey{path: "second"}, scriptFacts{scriptHash: "2"}))
+	_, firstFound := memo.Get(scriptFactsKey{path: "first"})
+	require.True(t, firstFound)
+	require.NoError(t, memo.Put(scriptFactsKey{path: "third"}, scriptFacts{scriptHash: "3"}))
 
-	_, firstKept := memo.get(scriptFactsKey{path: "first"})
-	assert.False(t, firstKept, "the oldest entry is evicted once the limit is reached")
-	third, thirdKept := memo.get(scriptFactsKey{path: "third"})
+	_, secondKept := memo.Get(scriptFactsKey{path: "second"})
+	assert.False(t, secondKept, "the least recently used entry is evicted once the limit is reached")
+	third, thirdKept := memo.Get(scriptFactsKey{path: "third"})
 	require.True(t, thirdKept)
 	assert.Equal(t, "3", third.scriptHash)
-	assert.Len(t, memo.order, 2)
+	assert.Equal(t, 2, memo.Stats().Entries)
 }
 
-func TestScriptFactsMemo_ZeroLimitUsesTheDefault(t *testing.T) {
+func TestScriptFactsMemo_NonPositiveLimitUsesTheDefault(t *testing.T) {
 	t.Parallel()
 
-	memo := scriptFactsMemo{}
-	memo.put(scriptFactsKey{path: "only"}, scriptFacts{})
+	memo := newScriptFactsMemo(0)
+	for index := range defaultScriptFactsMemoLimit + 1 {
+		require.NoError(t, memo.Put(scriptFactsKey{path: strconv.Itoa(index)}, scriptFacts{}))
+	}
 
-	_, kept := memo.get(scriptFactsKey{path: "only"})
-	assert.True(t, kept)
+	assert.Equal(t, defaultScriptFactsMemoLimit, memo.Stats().Entries)
 }
 
 func TestWithScriptFactsMemoLimit(t *testing.T) {
@@ -58,25 +61,4 @@ func TestWithScriptFactsMemoLimit(t *testing.T) {
 	options := applyCoordinatorOptions(WithScriptFactsMemoLimit(7))
 
 	assert.Equal(t, 7, options.scriptFactsMemoLimit)
-}
-
-func TestPKImportsOf_ReadsBackquotedImports(t *testing.T) {
-	t.Parallel()
-
-	imports, err := pkImportsOf("package main\n\nimport (\n\tcard `partials/card.pk`\n\t\"strings\"\n\tbadge \"partials/badge.pk\"\n)\n")
-
-	require.NoError(t, err)
-	assert.Equal(t, []string{"partials/card.pk", "partials/badge.pk"}, imports)
-}
-
-func TestComputeScriptFacts_KeysAnUnparsableComponentByItsContent(t *testing.T) {
-	t.Parallel()
-
-	first, err := computeScriptFacts(t.Context(), "broken.pk", []byte("<template><p>{{ a + }}</p></template>"))
-	require.NoError(t, err)
-	second, err := computeScriptFacts(t.Context(), "broken.pk", []byte("<template><p>{{ a - }}</p></template>"))
-	require.NoError(t, err)
-
-	assert.True(t, strings.HasPrefix(first.phase1Digest, unparsablePhase1Prefix), "a parse failure is marked, not dropped")
-	assert.NotEqual(t, first.phase1Digest, second.phase1Digest, "two different broken files do not share a key")
 }

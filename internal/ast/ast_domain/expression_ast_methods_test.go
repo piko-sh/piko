@@ -787,7 +787,7 @@ func TestGetSourceLength(t *testing.T) {
 func TestGetRelativeLocation(t *testing.T) {
 	t.Parallel()
 
-	expectedLocation := Location{Line: 10, Column: 5, Offset: 100}
+	expectedLocation := Location{Line: 10, Column: 5}
 
 	testCases := []struct {
 		expression Expression
@@ -894,7 +894,6 @@ func TestGetRelativeLocation(t *testing.T) {
 			loc := tc.expression.GetRelativeLocation()
 			assert.Equal(t, expectedLocation.Line, loc.Line)
 			assert.Equal(t, expectedLocation.Column, loc.Column)
-			assert.Equal(t, expectedLocation.Offset, loc.Offset)
 		})
 	}
 }
@@ -956,14 +955,13 @@ func TestTemplateLiteralPartGetRelativeLocation(t *testing.T) {
 	part := TemplateLiteralPart{
 		IsLiteral:        true,
 		Literal:          "test",
-		RelativeLocation: Location{Line: 5, Column: 10, Offset: 50},
+		RelativeLocation: Location{Line: 5, Column: 10},
 	}
 
 	loc := part.GetRelativeLocation()
 
-	assert.Equal(t, 5, loc.Line)
-	assert.Equal(t, 10, loc.Column)
-	assert.Equal(t, 50, loc.Offset)
+	assert.Equal(t, int32(5), loc.Line)
+	assert.Equal(t, int32(10), loc.Column)
 }
 
 func TestTemplateLiteralClone(t *testing.T) {
@@ -1162,7 +1160,7 @@ func TestLinkedMessageExpr_Methods(t *testing.T) {
 		original := &LinkedMessageExpression{
 			Path:             &Identifier{Name: "key.path"},
 			GoAnnotations:    &GoGeneratorAnnotation{IsStatic: true},
-			RelativeLocation: Location{Line: 3, Column: 10, Offset: 50},
+			RelativeLocation: Location{Line: 3, Column: 10},
 			SourceLength:     15,
 		}
 
@@ -1194,7 +1192,7 @@ func TestLinkedMessageExpr_Methods(t *testing.T) {
 			Path: &Identifier{Name: "message"},
 		}
 
-		newLocation := Location{Line: 7, Column: 20, Offset: 150}
+		newLocation := Location{Line: 7, Column: 20}
 		lm.SetLocation(newLocation, 25)
 
 		assert.Equal(t, newLocation, lm.GetRelativeLocation())
@@ -1226,13 +1224,13 @@ func TestForInExpr_SetLocation(t *testing.T) {
 		Collection:   &Identifier{Name: "items"},
 	}
 
-	newLocation := Location{Line: 5, Column: 3, Offset: 42}
+	newLocation := Location{Line: 5, Column: 3}
 	expression.SetLocation(newLocation, 30)
 
 	assert.Equal(t, newLocation, expression.GetRelativeLocation())
 	assert.Equal(t, 30, expression.GetSourceLength())
 
-	updatedLocation := Location{Line: 10, Column: 15, Offset: 200}
+	updatedLocation := Location{Line: 10, Column: 15}
 	expression.SetLocation(updatedLocation, 50)
 
 	assert.Equal(t, updatedLocation, expression.GetRelativeLocation())
@@ -1249,13 +1247,13 @@ func TestTemplateLiteral_SetLocation(t *testing.T) {
 		},
 	}
 
-	newLocation := Location{Line: 2, Column: 8, Offset: 20}
+	newLocation := Location{Line: 2, Column: 8}
 	tl.SetLocation(newLocation, 18)
 
 	assert.Equal(t, newLocation, tl.GetRelativeLocation())
 	assert.Equal(t, 18, tl.GetSourceLength())
 
-	updatedLocation := Location{Line: 12, Column: 1, Offset: 300}
+	updatedLocation := Location{Line: 12, Column: 1}
 	tl.SetLocation(updatedLocation, 42)
 
 	assert.Equal(t, updatedLocation, tl.GetRelativeLocation())

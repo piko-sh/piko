@@ -28,6 +28,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko/internal/inspector/inspector_dto"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 	"piko.sh/piko/internal/wasm/wasm_dto"
 )
 
@@ -351,23 +352,23 @@ func TestMatchesRoute(t *testing.T) {
 func TestRankRouteCandidatesOrdersBySpecificity(t *testing.T) {
 	t.Parallel()
 
-	page := func(sourcePath string, patterns ...string) wasm_dto.ManifestPageEntry {
+	page := func(sourcePath string, patterns ...string) pagecontract_dto.ManifestPageEntry {
 		routePatterns := make(map[string]string, len(patterns))
 		for i, pattern := range patterns {
 			routePatterns[fmt.Sprintf("locale%d", i)] = pattern
 		}
-		return wasm_dto.ManifestPageEntry{RoutePatterns: routePatterns, SourcePath: sourcePath, PackagePath: "mod/" + sourcePath}
+		return pagecontract_dto.ManifestPageEntry{RoutePatterns: routePatterns, OriginalSourcePath: sourcePath, PackagePath: "mod/" + sourcePath}
 	}
 
 	testCases := []struct {
 		name       string
-		pages      map[string]wasm_dto.ManifestPageEntry
+		pages      map[string]pagecontract_dto.ManifestPageEntry
 		requestURL string
 		want       []string
 	}{
 		{
 			name: "static route before dynamic route",
-			pages: map[string]wasm_dto.ManifestPageEntry{
+			pages: map[string]pagecontract_dto.ManifestPageEntry{
 				"a": page("pages/{slug}.pk", "/blog/{slug}"),
 				"b": page("pages/about.pk", "/blog/about"),
 			},
@@ -376,7 +377,7 @@ func TestRankRouteCandidatesOrdersBySpecificity(t *testing.T) {
 		},
 		{
 			name: "dynamic route before catch-all route",
-			pages: map[string]wasm_dto.ManifestPageEntry{
+			pages: map[string]pagecontract_dto.ManifestPageEntry{
 				"a": page("pages/all.pk", "/docs/{path*}"),
 				"b": page("pages/one.pk", "/docs/{page}"),
 			},
@@ -385,7 +386,7 @@ func TestRankRouteCandidatesOrdersBySpecificity(t *testing.T) {
 		},
 		{
 			name: "longer catch-all before shorter catch-all",
-			pages: map[string]wasm_dto.ManifestPageEntry{
+			pages: map[string]pagecontract_dto.ManifestPageEntry{
 				"a": page("pages/root.pk", "/{path*}"),
 				"b": page("pages/docs.pk", "/docs/{path*}"),
 			},
@@ -394,7 +395,7 @@ func TestRankRouteCandidatesOrdersBySpecificity(t *testing.T) {
 		},
 		{
 			name: "equal specificity falls back to lexical order",
-			pages: map[string]wasm_dto.ManifestPageEntry{
+			pages: map[string]pagecontract_dto.ManifestPageEntry{
 				"a": page("pages/second.pk", "/{b}"),
 				"b": page("pages/first.pk", "/{a}"),
 			},
@@ -403,7 +404,7 @@ func TestRankRouteCandidatesOrdersBySpecificity(t *testing.T) {
 		},
 		{
 			name: "page listed once under its most specific pattern",
-			pages: map[string]wasm_dto.ManifestPageEntry{
+			pages: map[string]pagecontract_dto.ManifestPageEntry{
 				"a": page("pages/about.pk", "/{slug}", "/about"),
 				"b": page("pages/other.pk", "/{name}"),
 			},
@@ -412,7 +413,7 @@ func TestRankRouteCandidatesOrdersBySpecificity(t *testing.T) {
 		},
 		{
 			name: "no matching route",
-			pages: map[string]wasm_dto.ManifestPageEntry{
+			pages: map[string]pagecontract_dto.ManifestPageEntry{
 				"a": page("pages/about.pk", "/about"),
 			},
 			requestURL: "/contact",
@@ -425,7 +426,7 @@ func TestRankRouteCandidatesOrdersBySpecificity(t *testing.T) {
 			manifest := &wasm_dto.GeneratedManifest{Pages: testCase.pages}
 			var got []string
 			for _, candidate := range rankRouteCandidates(manifest, testCase.requestURL) {
-				got = append(got, candidate.page.SourcePath)
+				got = append(got, candidate.sourcePath)
 			}
 			assert.Equal(t, testCase.want, got)
 		})
@@ -440,9 +441,9 @@ func TestRankRouteCandidatesIgnoresMissingManifest(t *testing.T) {
 func TestFindPageStyleBlockUsesMostSpecificPage(t *testing.T) {
 	t.Parallel()
 	response := &wasm_dto.GenerateFromSourcesResponse{
-		Manifest: &wasm_dto.GeneratedManifest{Pages: map[string]wasm_dto.ManifestPageEntry{
-			"dynamic": {RoutePatterns: map[string]string{"en": "/{slug}"}, SourcePath: "pages/{slug}.pk", StyleBlock: "dynamic"},
-			"static":  {RoutePatterns: map[string]string{"en": "/about"}, SourcePath: "pages/about.pk", StyleBlock: "static"},
+		Manifest: &wasm_dto.GeneratedManifest{Pages: map[string]pagecontract_dto.ManifestPageEntry{
+			"dynamic": {RoutePatterns: map[string]string{"en": "/{slug}"}, OriginalSourcePath: "pages/{slug}.pk", StyleBlock: "dynamic"},
+			"static":  {RoutePatterns: map[string]string{"en": "/about"}, OriginalSourcePath: "pages/about.pk", StyleBlock: "static"},
 		}},
 	}
 	for range 20 {
@@ -518,8 +519,8 @@ func TestFindFirstPageArtefact(t *testing.T) {
 			{Type: wasm_dto.ArtefactTypePage, SourcePath: "index.pk"},
 		}
 		manifest := &wasm_dto.GeneratedManifest{
-			Pages: map[string]wasm_dto.ManifestPageEntry{
-				"index": {SourcePath: "index.pk", PackagePath: "mymodule/pages/index"},
+			Pages: map[string]pagecontract_dto.ManifestPageEntry{
+				"index": {OriginalSourcePath: "index.pk", PackagePath: "mymodule/pages/index"},
 			},
 		}
 		result, packagePath := findFirstPageArtefact(artefacts, manifest)
@@ -534,8 +535,8 @@ func TestLookupPackagePath(t *testing.T) {
 	t.Run("finds matching source path", func(t *testing.T) {
 		t.Parallel()
 		manifest := &wasm_dto.GeneratedManifest{
-			Pages: map[string]wasm_dto.ManifestPageEntry{
-				"index": {SourcePath: "index.pk", PackagePath: "pkg/pages/index"},
+			Pages: map[string]pagecontract_dto.ManifestPageEntry{
+				"index": {OriginalSourcePath: "index.pk", PackagePath: "pkg/pages/index"},
 			},
 		}
 		assert.Equal(t, "pkg/pages/index", lookupPackagePath(manifest, "index.pk"))
@@ -544,8 +545,8 @@ func TestLookupPackagePath(t *testing.T) {
 	t.Run("returns empty for no match", func(t *testing.T) {
 		t.Parallel()
 		manifest := &wasm_dto.GeneratedManifest{
-			Pages: map[string]wasm_dto.ManifestPageEntry{
-				"index": {SourcePath: "index.pk", PackagePath: "pkg/pages/index"},
+			Pages: map[string]pagecontract_dto.ManifestPageEntry{
+				"index": {OriginalSourcePath: "index.pk", PackagePath: "pkg/pages/index"},
 			},
 		}
 		assert.Empty(t, lookupPackagePath(manifest, "about.pk"))
@@ -573,11 +574,11 @@ func TestFindPageArtefactForURL(t *testing.T) {
 			{Type: wasm_dto.ArtefactTypePage, SourcePath: "about.pk", Content: "about-content"},
 		}
 		manifest := &wasm_dto.GeneratedManifest{
-			Pages: map[string]wasm_dto.ManifestPageEntry{
+			Pages: map[string]pagecontract_dto.ManifestPageEntry{
 				"about": {
-					SourcePath:    "about.pk",
-					PackagePath:   "mymod/pages/about",
-					RoutePatterns: map[string]string{"en": "/about"},
+					OriginalSourcePath: "about.pk",
+					PackagePath:        "mymod/pages/about",
+					RoutePatterns:      map[string]string{"en": "/about"},
 				},
 			},
 		}
@@ -595,10 +596,10 @@ func TestFindPageArtefactForURL(t *testing.T) {
 			{Type: wasm_dto.ArtefactTypePage, SourcePath: "index.pk", Content: "index-content"},
 		}
 		manifest := &wasm_dto.GeneratedManifest{
-			Pages: map[string]wasm_dto.ManifestPageEntry{
+			Pages: map[string]pagecontract_dto.ManifestPageEntry{
 				"about": {
-					SourcePath:    "about.pk",
-					RoutePatterns: map[string]string{"en": "/about"},
+					OriginalSourcePath: "about.pk",
+					RoutePatterns:      map[string]string{"en": "/about"},
 				},
 			},
 		}

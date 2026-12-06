@@ -108,7 +108,7 @@ func TestExtractTypeInfoFromString_AmbiguousAliasIsDeterministic(t *testing.T) {
 	packages := newAmbiguousModelPackages()
 
 	for range annotatorDeterminismRuns {
-		typeInfo := extractTypeInfoFromString("*models.User", packages)
+		typeInfo := extractTypeInfoFromString("*models.User", "", packages)
 
 		require.Equal(t, "User", typeInfo.Name)
 		require.Equal(t, "example.com/a/models", typeInfo.PackagePath, "an exact package name match on the smallest path must win on every run")
@@ -127,7 +127,7 @@ func TestExtractTypeInfoFromString_SuffixMatchUsedWhenNoNameMatches(t *testing.T
 		}
 	}
 
-	typeInfo := extractTypeInfoFromString("models.User", packages)
+	typeInfo := extractTypeInfoFromString("models.User", "", packages)
 
 	require.Equal(t, "example.com/0/models", typeInfo.PackagePath)
 	require.Equal(t, "legacymodels", typeInfo.PackageName)

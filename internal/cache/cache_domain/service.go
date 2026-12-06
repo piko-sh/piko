@@ -96,7 +96,7 @@ func (s *service) RegisterProvider(ctx context.Context, name string, provider an
 	}
 
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("Registered cache provider",
+	l.Internal(ctx, "Registered cache provider",
 		logger_domain.String(logKeyProviderName, name))
 	s.providers[name] = p
 
@@ -162,7 +162,7 @@ func (s *service) SetDefaultProvider(ctx context.Context, name string) error {
 
 	s.defaultProvider = name
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("Set default cache provider",
+	l.Internal(ctx, "Set default cache provider",
 		logger_domain.String(logKeyProviderName, name))
 	return nil
 }
@@ -194,11 +194,11 @@ func (s *service) Close(ctx context.Context) error {
 		if provider, ok := providerAny.(Provider); ok {
 			if err := provider.Close(); err != nil {
 				errs = append(errs, fmt.Errorf("error closing provider '%s': %w", name, err))
-				l.Error("Failed to close cache provider",
+				l.Error(ctx, "Failed to close cache provider",
 					logger_domain.String(logKeyProviderName, name),
 					logger_domain.Error(err))
 			} else {
-				l.Internal("Closed cache provider", logger_domain.String(logKeyProviderName, name))
+				l.Internal(ctx, "Closed cache provider", logger_domain.String(logKeyProviderName, name))
 			}
 		}
 	}

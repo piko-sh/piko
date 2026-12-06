@@ -12,18 +12,19 @@ package main
 import (
 	"piko.sh/piko"
 	_ "testcase_lsp_stress/partials/nav.pk"
+	"testcase_lsp_stress/sitetypes"
 )
 
 type HomeResponse struct {
-	Config  SiteConfig
+	Config  sitetypes.SiteConfig
 	Welcome string
 }
 
 func Render(_ *piko.RequestData, _ piko.NoProps) (HomeResponse, piko.Metadata, error) {
 	return HomeResponse{
-		Config: SiteConfig{
+		Config: sitetypes.SiteConfig{
 			Title: "Home",
-			Nav:   []NavItem{{Label: "Home", URL: "/", Active: true}},
+			Nav:   []sitetypes.NavItem{{Label: "Home", URL: "/", Active: true}},
 		},
 		Welcome: "Welcome to our site",
 	}, piko.Metadata{}, nil

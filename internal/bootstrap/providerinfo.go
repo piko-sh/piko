@@ -29,14 +29,14 @@ var (
 	// provider_domain.ResourceDescriptor. This table-driven approach follows the same
 	// pattern as healthprobe.go serviceProbes.
 	resourceDescriptorSources = []probeRegistration{
-		{name: "EmailService", getter: func(c *Container) (any, error) { return c.GetEmailService() }},
-		{name: "StorageService", getter: func(c *Container) (any, error) { return c.GetStorageService() }},
-		{name: "CacheService", getter: func(c *Container) (any, error) { return c.GetCacheService() }},
-		{name: "CollectionService", getter: func(c *Container) (any, error) { return c.GetCollectionService() }},
-		{name: "DatabaseService", getter: func(c *Container) (any, error) { return c.GetDatabaseService() }},
-		{name: "LLMService", getter: func(c *Container) (any, error) { return c.GetLLMService() }},
-		{name: "CaptchaService", getter: func(c *Container) (any, error) { return c.GetCaptchaService() }},
-		{name: "SpamDetectService", getter: func(c *Container) (any, error) { return c.GetSpamDetectService() }},
+		{name: "EmailService", getter: func(c *Container) (any, error) { return c.GetEmailService() }, required: false},
+		{name: "StorageService", getter: func(c *Container) (any, error) { return c.GetStorageService() }, required: false},
+		{name: "CacheService", getter: func(c *Container) (any, error) { return c.GetCacheService() }, required: false},
+		{name: "CollectionService", getter: func(c *Container) (any, error) { return c.GetCollectionService() }, required: false},
+		{name: "DatabaseService", getter: func(c *Container) (any, error) { return c.GetDatabaseService() }, required: false},
+		{name: "LLMService", getter: func(c *Container) (any, error) { return c.GetLLMService() }, required: false},
+		{name: "CaptchaService", getter: func(c *Container) (any, error) { return c.GetCaptchaService() }, required: false},
+		{name: "SpamDetectService", getter: func(c *Container) (any, error) { return c.GetSpamDetectService() }, required: false},
 	}
 )
 
@@ -48,32 +48,32 @@ var (
 // Returns monitoring_domain.ProviderInfoInspector which aggregates all discovered
 // resource descriptors, or nil if none are found.
 func createProviderInfoAggregator(c *Container) monitoring_domain.ProviderInfoInspector {
-	_, l := logger_domain.From(c.GetAppContext(), log)
-	l.Internal("Discovering resource descriptors...")
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
+	l.Internal(ctx, "Discovering resource descriptors...")
 
 	aggregator := monitoring_domain.NewProviderInfoAggregator()
 
 	for _, src := range resourceDescriptorSources {
 		service, err := src.getter(c)
 		if err != nil {
-			l.Internal("Skipping resource descriptor source (service unavailable)",
+			l.Internal(ctx, "Skipping resource descriptor source (service unavailable)",
 				logger_domain.String("service", src.name),
 				logger_domain.String("reason", err.Error()))
 			continue
 		}
 		if descriptor, ok := service.(provider_domain.ResourceDescriptor); ok {
 			aggregator.Register(descriptor)
-			l.Internal("Registered resource descriptor",
+			l.Internal(ctx, "Registered resource descriptor",
 				logger_domain.String("service", src.name),
 				logger_domain.String("resource_type", descriptor.ResourceType()))
 		}
 	}
 
 	if !aggregator.HasDescriptors() {
-		l.Internal("No resource descriptors found")
+		l.Internal(ctx, "No resource descriptors found")
 		return nil
 	}
 
-	l.Internal("Provider info aggregator initialised")
+	l.Internal(ctx, "Provider info aggregator initialised")
 	return aggregator
 }

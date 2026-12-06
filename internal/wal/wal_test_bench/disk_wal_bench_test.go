@@ -125,7 +125,7 @@ func openBenchWAL(b *testing.B, directory string, mode wal_domain.SyncMode, fast
 func newBenchWAL(b *testing.B, mode wal_domain.SyncMode, fast bool) *driven_disk.DiskWAL[string, testValue] {
 	b.Helper()
 	wal := openBenchWAL(b, benchDirectory(b), mode, fast)
-	b.Cleanup(func() { _ = wal.Close() })
+	b.Cleanup(func() { _ = wal.Close(context.Background()) })
 	return wal
 }
 
@@ -303,7 +303,7 @@ func BenchmarkWAL_RecoverEntries(b *testing.B) {
 			if err := wait(); err != nil {
 				b.Fatal(err)
 			}
-			if err := writer.Close(); err != nil {
+			if err := writer.Close(context.Background()); err != nil {
 				b.Fatal(err)
 			}
 
@@ -323,7 +323,7 @@ func BenchmarkWAL_RecoverEntries(b *testing.B) {
 				if recovered != count {
 					b.Fatalf("recovered %d entries, want %d", recovered, count)
 				}
-				_ = reader.Close()
+				_ = reader.Close(context.Background())
 				b.StartTimer()
 			}
 		})

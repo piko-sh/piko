@@ -14,6 +14,8 @@
           "defined_in_file_path": "20_stdlib_usage/src/main.go",
           "type_string": "main.Server",
           "underlying_type_string": "struct{LastRequest *http.Request; StartedAt time.Time}",
+          "canonical_type_string": "testcase_20_stdlib_usage.Server",
+          "canonical_underlying_type_string": "struct{LastRequest *net/http.Request; StartedAt time.Time}",
           "fields": [
             {
               "definition_file_path": "20_stdlib_usage/src/main.go",
@@ -23,11 +25,13 @@
               "declaring_type_name": "Server",
               "name": "LastRequest",
               "type_string": "*http.Request",
+              "canonical_type_string": "*net/http.Request",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "element",
                   "type_string": "http.Request",
+                  "canonical_type_string": "net/http.Request",
                   "role": "element",
                   "underlying_type_string": "struct{Method string; URL *url.URL; Proto string; ProtoMajor int; ProtoMinor int; Header http.Header; Body io.ReadCloser; GetBody func() (io.ReadCloser, error); ContentLength int64; TransferEncoding []string; Close bool; Host string; Form url.Values; PostForm url.Values; MultipartForm *multipart.Form; Trailer http.Header; RemoteAddr string; RequestURI string; TLS *tls.ConnectionState; Cancel \u003c-chan struct{}; Response *http.Response; Pattern string; ctx context.Context; pat *http.pattern; matches []string; otherValues map[string]string}",
                   "pkg_path": "net/http",
@@ -51,6 +55,7 @@
               "declaring_type_name": "Server",
               "name": "StartedAt",
               "type_string": "time.Time",
+              "canonical_type_string": "time.Time",
               "raw_tag": "",
               "definition_line": 26,
               "definition_column": 2,

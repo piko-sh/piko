@@ -185,7 +185,7 @@ func (s *service) SendBulk(ctx context.Context, emails []*email_dto.SendParams) 
 		if me, ok := errors.AsType[*MultiError](sendErrs); ok {
 			combinedErrors.Errors = append(combinedErrors.Errors, me.Errors...)
 		} else {
-			l.ReportError(nil, sendErrs, "A non-MultiError was returned from bulk sending")
+			l.ReportError(ctx, nil, sendErrs, "A non-MultiError was returned from bulk sending")
 		}
 	}
 
@@ -503,10 +503,10 @@ func NewServiceWithProvider(ctx context.Context, provider EmailProviderPort, opt
 		mu:            sync.RWMutex{},
 	}
 	if err := s.registry.RegisterProvider(ctx, config.initialProviderName, provider); err != nil {
-		log.ReportError(nil, err, "Failed to register default email provider")
+		log.ReportError(ctx, nil, err, "Failed to register default email provider")
 	}
 	if err := s.registry.SetDefaultProvider(ctx, config.initialProviderName); err != nil {
-		log.ReportError(nil, err, "Failed to set default email provider")
+		log.ReportError(ctx, nil, err, "Failed to set default email provider")
 	}
 	return s
 }
@@ -538,16 +538,16 @@ func NewServiceWithProviderAndDispatcher(
 		mu:            sync.RWMutex{},
 	}
 	if err := s.registry.RegisterProvider(ctx, config.initialProviderName, provider); err != nil {
-		log.ReportError(nil, err, "Failed to register default email provider")
+		log.ReportError(ctx, nil, err, "Failed to register default email provider")
 	}
 	if err := s.registry.SetDefaultProvider(ctx, config.initialProviderName); err != nil {
-		log.ReportError(nil, err, "Failed to set default email provider")
+		log.ReportError(ctx, nil, err, "Failed to set default email provider")
 	}
 
 	if dispatcher != nil {
 		dispatchCtx := context.WithoutCancel(ctx)
 		if err := dispatcher.Start(dispatchCtx); err != nil {
-			log.ReportError(nil, err, "Failed to start email dispatcher")
+			log.ReportError(dispatchCtx, nil, err, "Failed to start email dispatcher")
 		}
 	}
 
@@ -653,7 +653,7 @@ func handleBulkSend(ctx context.Context, provider EmailProviderPort, emails []*e
 
 	if goroutine.SafeCallValue(ctx, "email.SupportsBulkSending", func() bool { return provider.SupportsBulkSending() }) {
 		if err := goroutine.SafeCall(ctx, "email.SendBulk", func() error { return provider.SendBulk(ctx, emails) }); err != nil {
-			l.ReportError(nil, err, "Bulk sending failed, falling back to individual sends",
+			l.ReportError(ctx, nil, err, "Bulk sending failed, falling back to individual sends",
 				logger_domain.Int("email_count", len(emails)))
 			return sendIndividuallyWithMultiError(ctx, provider, emails)
 		}
@@ -677,7 +677,7 @@ func sendIndividuallyWithMultiError(ctx context.Context, provider EmailProviderP
 
 	for i, email := range emails {
 		if err := goroutine.SafeCall(ctx, "email.Send", func() error { return provider.Send(ctx, email) }); err != nil {
-			l.ReportError(nil, err, "Failed to send individual email in bulk operation",
+			l.ReportError(ctx, nil, err, "Failed to send individual email in bulk operation",
 				logger_domain.Int("email_index", i),
 				logger_domain.String("subject", email.Subject))
 

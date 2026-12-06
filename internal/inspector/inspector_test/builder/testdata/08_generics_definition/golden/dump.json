@@ -11,6 +11,8 @@
           "defined_in_file_path": "08_generics_definition/src/main.go",
           "type_string": "main.Box[T]",
           "underlying_type_string": "struct{Value T}",
+          "canonical_type_string": "testcase_08_generics_definition.Box[T]",
+          "canonical_underlying_type_string": "struct{Value T}",
           "fields": [
             {
               "declaring_pkg_path": "testcase_08_generics_definition",
@@ -19,6 +21,7 @@
               "declaring_type_name": "Box",
               "name": "Value",
               "type_string": "T",
+              "canonical_type_string": "T",
               "raw_tag": "",
               "is_internal_type": false,
               "is_embedded": false,
@@ -41,6 +44,8 @@
           "defined_in_file_path": "08_generics_definition/src/main.go",
           "type_string": "main.Pair[K, V]",
           "underlying_type_string": "struct{Key K; Value V}",
+          "canonical_type_string": "testcase_08_generics_definition.Pair[K, V]",
+          "canonical_underlying_type_string": "struct{Key K; Value V}",
           "fields": [
             {
               "declaring_pkg_path": "testcase_08_generics_definition",
@@ -49,6 +54,7 @@
               "declaring_type_name": "Pair",
               "name": "Key",
               "type_string": "K",
+              "canonical_type_string": "K",
               "raw_tag": "",
               "is_internal_type": false,
               "is_embedded": false,
@@ -62,6 +68,7 @@
               "declaring_type_name": "Pair",
               "name": "Value",
               "type_string": "V",
+              "canonical_type_string": "V",
               "raw_tag": "",
               "is_internal_type": false,
               "is_embedded": false,

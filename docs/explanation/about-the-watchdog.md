@@ -10,9 +10,9 @@ nav:
 
 # About the watchdog
 
-External alerting tools tell an operator that *something is wrong*. They do not, on their own, tell the operator *what was happening at the time things went wrong*. By the time the alert fires, the on-call engineer has at best a Grafana panel showing the last fifteen minutes of a metric. The state that would actually explain the failure has vanished. The heap snapshot, the goroutine stacks, and the block profile have all rolled over with the next request, the next GC cycle, and the next minute of normal operation.
+External alerting tools tell an operator that *something is wrong*, but on their own they cannot say *what was happening at the time things went wrong*. By the time the alert fires, the on-call engineer has at best a Grafana panel showing the last fifteen minutes of a metric, and the state that would actually explain the failure has gone. The heap snapshot, the goroutine stacks and the block profile have all moved on with the next request, the next garbage collection (GC) cycle and the next minute of normal operation.
 
-Piko's watchdog exists to close this gap. It runs inside the same process the operator wants to debug. It evaluates a small set of runtime thresholds on a tight loop. The moment a threshold trips, it captures the diagnostic profiles and fires a notification. The artefact and the alert ship together, from the same moment in time. This page explains why that design is the right one, what the watchdog watches, and how the budget rules keep it from becoming part of the problem.
+Piko's watchdog exists to close this gap. It runs inside the process the operator wants to debug and checks a small set of runtime thresholds on a tight loop, so the moment a threshold trips it captures the diagnostic profiles and sends a notification. The captured file and the alert therefore come from the same moment in time. This page explains why Piko chose that design, what the watchdog watches and how its budget rules stop it from becoming part of the problem.
 
 <p align="center">
   <img src="../diagrams/watchdog-loop.svg"
@@ -22,61 +22,60 @@ Piko's watchdog exists to close this gap. It runs inside the same process the op
 
 ## The right time to capture is the moment the symptom appears
 
-A naive observability strategy waits for an external system to detect a problem and then asks an operator to manually grab a profile. By that point the heap has churned and goroutines have come and gone. The captured artefact reflects whatever state the process is in *now*, not the state that triggered the alert. The remaining diagnostic value is small.
+A simple observability strategy waits for an external system to detect a problem and then asks an operator to capture a profile by hand. By that point the heap has changed and goroutines have come and gone, so the captured profile reflects the state the process is in *now* rather than the state that triggered the alert, and it has little diagnostic value left.
 
-A continuous-pprof strategy goes the other way. It captures profiles on a fixed schedule and stores them all, hoping the right one happens to fall close enough to the incident. Storage costs grow without bound, most captures are useless, and the relevant capture (if it exists) lands somewhere in a haystack the operator has to grep through after the fact.
+Continuous profiling with `pprof` goes the other way. It captures profiles on a fixed schedule and stores them all, in the hope that one happens to fall close enough to the incident. Storage costs grow without limit, most captures are useless, and the relevant capture, if it exists, sits among thousands of others that the operator has to search through afterwards.
 
-The watchdog strategy is to capture *because* the symptom appeared. The check loop runs at a 500 ms interval by default. When a threshold trips, the watchdog captures the relevant profile types within that same tick. The artefact lands on disk, a typed event lands in the in-memory ring, and the notifier (Slack, PagerDuty, email) receives the event with a pointer to the profile filename. The on-call engineer's first link in the alert is the artefact that was true at the breach.
+The watchdog captures *because* the symptom appeared. Its check loop runs every 500 ms by default, and when a threshold trips, the watchdog captures the relevant profile types within that same tick. The profile goes to disk, a typed event goes into an in-memory ring buffer of recent events, and the notifier (Slack, PagerDuty or email) receives the event with the profile's file name. The first link in the on-call engineer's alert is therefore a profile taken at the moment of the breach.
 
 ## What the thresholds watch
 
-The watchdog tracks five families of signal:
+The watchdog tracks five main families of signal, plus GC pressure and trend checks:
 
-- **Heap pressure.** A fraction of `GOMEMLIMIT` (default 0.85) or an absolute byte threshold when `GOMEMLIMIT` is not set. A breach means the GC is about to start working harder, or the process is approaching an out-of-memory kill in a containerised deployment.
-- **RSS pressure.** A fraction of the cgroup memory limit (default 0.85). RSS can diverge from heap when off-heap allocations dominate (cgo, mmap, large stacks). Watching both catches more failure modes.
-- **Goroutine count.** A flat threshold (default 10,000). Sustained growth almost always means a leak. A worker that never returns, a channel that never closes, a context that never cancels.
-- **File-descriptor pressure.** A fraction of `RLIMIT_NOFILE` (default 0.80). FD leaks are quiet until they are not, then everything fails at once.
-- **Scheduler latency.** A p99 threshold on the runtime scheduler (default 10 ms). Sustained high values signal contention, a runaway goroutine, or a system-level CPU starvation problem.
+- **Heap pressure.** A fraction of `GOMEMLIMIT` (default 0.85) or an absolute byte threshold when `GOMEMLIMIT` is not set. A breach means the garbage collector is about to start working harder, or the process is approaching an out-of-memory kill in a containerised deployment.
+- **RSS pressure.** A fraction of the cgroup memory limit (default 0.85). The resident set size (RSS), which is the memory the operating system has given the process, can drift away from the heap size when allocations outside the heap dominate (cgo, mmap, large stacks), so watching both catches more failure modes.
+- **Goroutine count.** A flat threshold (default 10,000). Sustained growth almost always means a leak, such as a worker that never returns, a channel that never closes or a context that is never cancelled.
+- **File-descriptor pressure.** A fraction of `RLIMIT_NOFILE` (default 0.80). File-descriptor (FD) leaks show no symptoms until the limit is reached, and then every new connection or file open fails at once.
+- **Scheduler latency.** A p99 threshold on the runtime scheduler (default 10 ms). Sustained high values signal contention, a runaway goroutine or a shortage of CPU across the whole system.
+- **GC pressure.** A fraction of CPU time spent in garbage collection (default 0.50). A breach means the collector is struggling to keep up with allocation.
 
-Each rule fires its own typed event so a downstream alert routing rule can treat heap pressure differently from FD pressure. Defaults are deliberately conservative. The `With*Threshold*` options let operators tighten or relax each one independently.
+The watchdog also emits warnings when heap growth is on course to breach the threshold soon, when it detects leaked goroutines and when the process is restarting in a crash loop. Each rule fires its own typed event, so an alert routing rule further down the line can treat heap pressure differently from FD pressure. The defaults are deliberately conservative, and the threshold options, such as `WithWatchdogHeapThresholdPercent` and `WithWatchdogGoroutineThreshold`, let operators tighten or relax each one independently.
 
 ## Budgets keep the watchdog from drowning the alert channel
 
-A watchdog that fires every tick is worse than no watchdog. Three budgets keep firing in check:
+A watchdog that fired on every tick would bury real alerts, so three budgets keep firing in check:
 
-- **Cooldown.** After a capture, the same metric type cannot capture again for a configurable cooldown (default two minutes). This prevents a flapping threshold from spamming the profile directory and the notifier.
-- **Profile rotation.** Each profile type holds at most a configurable number of files (default five). When the budget is full, the oldest file rotates out as the new one lands. The profile directory's footprint stays bounded.
-- **Warning budget.** Warning-only events (FD pressure, scheduler latency) get their own budget per capture window (default ten warnings) so they cannot crowd out actual profile captures.
+- **Cooldown.** After a capture, the same metric type cannot capture again until a configurable cooldown has passed (default two minutes), which stops a threshold that keeps crossing back and forth from flooding the profile directory and the notifier.
+- **Profile rotation.** Each profile type holds at most a configurable number of files (default five). When the budget is full, the oldest file is removed as the new one arrives, so the profile directory never grows beyond a fixed size.
+- **Warning budget.** Warning-only events (FD pressure, scheduler latency and GC pressure) get their own budget per capture window (default ten warnings), so they cannot crowd out actual profile captures.
 
-The point is to make the watchdog cheap *and* boring. Operators should learn to trust that the alert and the artefact are both rare and meaningful.
+The aim is to make the watchdog cheap *and* uneventful, so that operators learn to trust that each alert and its profile are both rare and meaningful.
 
 ## Continuous profiling fills in the routine background
 
-Most of the time, nothing is wrong. The threshold-fired captures stay silent. The same on-call engineer who shows up at 3 AM for a heap alert sometimes also wants a baseline. They want to know what the heap looked like *yesterday*, when the process was healthy, so they can compare the breach against it.
+Most of the time nothing is wrong and the threshold captures stay silent, but the on-call engineer who answers a heap alert at 3 a.m. often also wants a baseline from *yesterday*, when the process was healthy, to compare the breach against.
 
-`WithWatchdogContinuousProfiling` enables a separate routine loop. It captures a configurable set of profile types (default `heap`) on a fixed interval (default ten minutes) and rotates them through their own retention budget (default six). These captures do not notify by default. The operator does not want a Slack message every ten minutes. They sit on disk ready for `piko watchdog list` and `piko watchdog download`. The threshold-fired captures and the continuous captures share the same store and the same naming, so a `pprof` diff between them is straightforward:
+`WithWatchdogContinuousProfiling` enables a separate routine loop. It captures a configurable set of profile types (default `heap`) on a fixed interval (default ten minutes) and keeps them within their own retention budget (default six). These captures do not send notifications by default, because nobody wants a Slack message every ten minutes, so they wait on disk for `piko watchdog list` and `piko watchdog download`. The threshold captures and the continuous captures share the same store and the same naming, which makes a `pprof` comparison between them straightforward:
 
 ```bash
 go tool pprof -diff_base=./baseline-heap.pprof ./incident-heap.pprof
 ```
 
-When `WithWatchdogDeltaProfiling` is on, the watchdog stores a baseline alongside each threshold capture so the diff is available without needing a separate continuous capture to land near the incident.
+When `WithWatchdogDeltaProfiling` is on, the watchdog stores a baseline alongside each threshold capture, so the comparison is available without relying on a continuous capture that happened to land near the incident.
 
 ## Contention diagnostics are a separate, deliberate tool
 
-Block and mutex profiling are expensive enough that the runtime keeps them off by default. Turning them on globally costs every running goroutine. Turning them on for a short window during an actual contention event is exactly what fits.
+Block and mutex profiling are expensive enough that the Go runtime keeps them off by default, and turning them on permanently slows every running goroutine. Turning them on for a short window during a contention event gives the data without that ongoing cost.
 
-The contention diagnostic flips both on at configurable rates, runs for a configurable window (default 60 s), captures the resulting profiles, and turns them off again. An operator triggers it manually with `piko watchdog contention-diagnostic` (a one-shot, blocking call), or wires it to fire automatically on repeated scheduler-latency events with `WithWatchdogContentionDiagnosticAutoFire`. The diagnostic deliberately stays out of the regular tick loop because the cost of running block and mutex profiling continuously would itself become the contention.
+The contention diagnostic turns both on at configurable rates, runs for a configurable window (default 60 s), captures the resulting profiles and turns them off again. An operator triggers it by hand with `piko watchdog contention-diagnostic`, which runs once and waits until it finishes, or sets it to fire automatically on repeated scheduler-latency events with `WithWatchdogContentionDiagnosticAutoFire`. The diagnostic deliberately stays out of the regular tick loop, because running block and mutex profiling all the time would itself cause contention.
 
 ## The startup-history ring catches the symptoms that crash the process
 
-Some failures kill the process before any capture loop has a chance to run. The watchdog keeps a small startup-history ring on disk. Each process start writes a row, each clean stop closes that row, and a row that opens and never closes is a crash. `piko watchdog history` shows the operator the recent crash record, including process ID, timestamps, host, and version. A crash loop becomes immediately visible without external tooling. Together with the crash output configured by `WithCrashOutput` and `WithCrashTraceback`, the operator gets a process-level audit trail without standing up a separate logging service.
+The watchdog records each process start on disk and closes the entry on a clean stop. An entry without a stop time can identify a running process or one that exited unexpectedly. Use `piko watchdog history` to compare process IDs, timestamps, hosts and versions across restarts.
 
 ## Why this lives in Piko, not in the application
 
-Every Go service that runs in production needs heap pressure detection, goroutine leak detection, FD pressure detection, contention profiling, and crash logging. Hand-rolling them per project produces twenty subtly different implementations, all of which are still wrong on the first incident because nobody actually used them until that incident.
-
-Putting the watchdog in Piko means every Piko application gets the same well-tested supervisor wired by the same `WithMonitoringWatchdog` call. Operators learn one mental model that applies to every Piko service they run. New failure modes (a new threshold, a new capture type, a new event) ship in Piko and become available everywhere. The maintainers pay the cost of writing the watchdog once. Every deployment collects the benefit.
+Enable the same watchdog in each deployment with `WithMonitoringWatchdog`. Operators can then collect profiles and inspect startup history with the same commands across services.
 
 ## See also
 

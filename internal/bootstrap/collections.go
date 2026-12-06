@@ -62,8 +62,8 @@ const (
 // collection requests.
 // Returns error when sandbox creation fails or provider setup fails.
 func createCollectionService(c *Container) (collection_domain.CollectionService, error) {
-	_, l := logger_domain.From(c.GetAppContext(), log)
-	l.Internal("Creating collection service...")
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
+	l.Internal(ctx, "Creating collection service...")
 
 	serverConfig := c.serverConfig
 
@@ -101,12 +101,12 @@ func createCollectionService(c *Container) (collection_domain.CollectionService,
 		}
 
 		if highlighter != nil {
-			l.Internal("Registered markdown collection provider with syntax highlighting")
+			l.Internal(ctx, "Registered markdown collection provider with syntax highlighting")
 		} else {
-			l.Internal("Registered markdown collection provider")
+			l.Internal(ctx, "Registered markdown collection provider")
 		}
 	} else {
-		l.Internal("No markdown parser configured - skipping markdown collection provider")
+		l.Internal(ctx, "No markdown parser configured - skipping markdown collection provider")
 	}
 
 	resolver, resolverErr := c.GetResolver()
@@ -119,7 +119,7 @@ func createCollectionService(c *Container) (collection_domain.CollectionService,
 		collection_domain.WithResolver(resolver),
 	)
 
-	l.Internal("Collection service initialised")
+	l.Internal(ctx, "Collection service initialised")
 
 	return collectionService, nil
 }
@@ -130,11 +130,11 @@ func createCollectionService(c *Container) (collection_domain.CollectionService,
 //
 // Takes c (*Container) which provides access to the cache service.
 func initHybridCache(c *Container) {
-	_, l := logger_domain.From(c.GetAppContext(), log)
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
 
 	cacheService, err := c.GetCacheService()
 	if err != nil {
-		l.Warn("Cache service not available, hybrid cache will use startup otter instance",
+		l.Warn(ctx, "Cache service not available, hybrid cache will use startup otter instance",
 			logger_domain.Error(err))
 		return
 	}
@@ -147,7 +147,7 @@ func initHybridCache(c *Container) {
 		WriteExpiration(c.resolveHybridCacheWriteExpiration()).
 		Build(c.GetAppContext())
 	if err != nil {
-		l.Warn("Failed to create service-managed hybrid cache, continuing with startup instance",
+		l.Warn(ctx, "Failed to create service-managed hybrid cache, continuing with startup instance",
 			logger_domain.Error(err))
 		return
 	}
@@ -158,7 +158,7 @@ func initHybridCache(c *Container) {
 		return hybridCache.Close(ctx)
 	})
 
-	l.Internal("Hybrid collection cache migrated to cache service")
+	l.Internal(ctx, "Hybrid collection cache migrated to cache service")
 }
 
 // hybridCacheValueWeigher returns the byte cost of a hybrid cache entry as the sum of

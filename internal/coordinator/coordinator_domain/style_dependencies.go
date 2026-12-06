@@ -38,6 +38,14 @@ func (s *coordinatorService) markReadyFor(
 		return
 	}
 	s.styleDependencies.Record(s.getEffectiveResolver(request).GetBaseDir(), result, request.RequestKind().CoversProject())
+	if request.Lifetime.UsedOnce() {
+		s.markReadyWithoutResult(ctx, nil, request.CausationID)
+		return
+	}
+	if !keepsResult(request) {
+		s.markReadyWithoutResult(ctx, result, request.CausationID)
+		return
+	}
 	s.markReady(ctx, result, request.CausationID, request.IsTargeted())
 }
 

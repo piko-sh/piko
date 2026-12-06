@@ -42,7 +42,7 @@ func BenchmarkHotPathLog(b *testing.B) {
 			b.Run("op=trace", func(b *testing.B) {
 				b.ReportAllocs()
 				for b.Loop() {
-					logger.Trace("Task completed successfully",
+					logger.Trace(ctx, "Task completed successfully",
 						logger_domain.String("taskID", taskID),
 						logger_domain.Int("attempt", 1))
 				}

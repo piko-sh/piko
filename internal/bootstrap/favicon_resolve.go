@@ -66,17 +66,49 @@ func resolveFaviconSources(container *Container) {
 		return
 	}
 
-	_, l := logger_domain.From(container.GetAppContext(), log)
+	moduleName, ok := runtimeModuleName(container)
+	if !ok {
+		return
+	}
+	resolveFaviconSrcPaths(container.GetAppContext(), favicons, moduleName)
+}
+
+// runtimeModuleName returns the Go module name used for runtime "@/" alias resolution.
+//
+// An explicit WithModuleName wins. A container serving from the embedded runtime then
+// uses the module name its build recorded, so the result does not depend on any go.mod
+// above the working directory. Otherwise the resolver's detected module name is used.
+//
+// Takes container (*Container) which provides the overrides and the resolver.
+//
+// Returns string which is the module name, possibly empty.
+// Returns bool which is false when the resolver was needed but could not be initialised.
+func runtimeModuleName(container *Container) (string, bool) {
+	if name := cmp.Or(container.moduleNameOverride, embeddedModuleNameFor(container)); name != "" {
+		return name, true
+	}
 
 	resolver, err := container.GetResolver()
 	if err != nil {
-		l.Warn("Could not initialise resolver for favicon Src resolution; Src fields will not be resolved.",
+		ctx, l := logger_domain.From(container.GetAppContext(), log)
+		l.Warn(ctx, "Could not initialise resolver for favicon Src resolution; Src fields will not be resolved.",
 			logger_domain.Error(err))
-		return
+		return "", false
 	}
+	return resolver.GetModuleName(), true
+}
 
-	moduleName := cmp.Or(resolver.GetModuleName(), container.moduleNameOverride)
-	resolveFaviconSrcPaths(container.GetAppContext(), favicons, moduleName)
+// embeddedModuleNameFor returns the embedded build's module name when the container is
+// serving from the embedded runtime.
+//
+// Takes container (*Container) which holds the embedded state.
+//
+// Returns string which is the embedded module name, or "" outside embedded mode.
+func embeddedModuleNameFor(container *Container) string {
+	if !container.IsEmbeddedMode() {
+		return ""
+	}
+	return container.embeddedModuleName
 }
 
 // resolveFaviconSrcPaths resolves Src fields on favicon definitions into Href values
@@ -96,7 +128,7 @@ func resolveFaviconSrcPaths(ctx context.Context, favicons []config.FaviconDefini
 		}
 
 		if strings.HasPrefix(fav.Src, assetpath.ModuleAliasPrefix) && moduleName == "" {
-			l.Warn("Favicon Src uses @/ alias but module name is empty; path will not resolve correctly.",
+			l.Warn(ctx, "Favicon Src uses @/ alias but module name is empty; path will not resolve correctly.",
 				logger_domain.String("src", fav.Src))
 		}
 

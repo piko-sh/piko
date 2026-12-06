@@ -161,7 +161,7 @@ func (s *service) executeProbesConcurrently(ctx context.Context, probes []Probe,
 
 	if waitError := g.Wait(); waitError != nil {
 		_, warningLogger := logger_domain.From(ctx, nil)
-		warningLogger.Warn("health probe errgroup returned an error",
+		warningLogger.Warn(ctx, "health probe errgroup returned an error",
 			logger_domain.Error(waitError))
 	}
 	close(statuses)

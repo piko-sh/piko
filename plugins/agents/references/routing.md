@@ -11,7 +11,7 @@ pages/
 ├── index.pk          → /
 ├── about.pk          → /about
 ├── blog/
-│   ├── index.pk      → /blog
+│   ├── index.pk      → /blog/
 │   └── {slug}.pk     → /blog/{slug}
 └── docs/
     └── {slug}*.pk    → /docs/{slug}*
@@ -106,7 +106,7 @@ pages/blog/{slug}*.pk     → /blog/2024/jan/post (catch-all)
 
 ```text
 pages/index.pk         → /
-pages/blog/index.pk    → /blog
+pages/blog/index.pk    → /blog/
 ```
 
 ## Accessing parameters
@@ -200,7 +200,7 @@ Each markdown file in `content/blog/` gets its own route automatically.
 
 ```text
 pages/blog/
-├── index.pk              → /blog
+├── index.pk              → /blog/
 ├── {slug}.pk             → /blog/{slug}
 └── category/
     └── {category}.pk     → /blog/category/{category}
@@ -210,7 +210,7 @@ pages/blog/
 
 ```text
 pages/docs/
-├── index.pk              → /docs
+├── index.pk              → /docs/
 └── {slug}*.pk            → /docs/{slug}*
 ```
 

@@ -128,9 +128,9 @@ func (p *geminiProvider) Complete(ctx context.Context, request *llm_dto.Completi
 	}
 
 	config := p.buildGenerateContentConfig(request)
-	contents := p.buildContents(request.Messages)
+	contents := p.buildContents(ctx, request.Messages)
 
-	l.Debug("Sending Gemini completion request",
+	l.Debug(ctx, "Sending Gemini completion request",
 		logger.String("model", modelName),
 		logger.Int("message_count", len(request.Messages)),
 	)
@@ -339,7 +339,7 @@ func (p *geminiProvider) Embed(ctx context.Context, request *llm_dto.EmbeddingRe
 		}
 	}
 
-	l.Debug("Sending Gemini embedding request",
+	l.Debug(ctx, "Sending Gemini embedding request",
 		logger.String("model", model),
 		logger.Int("input_count", len(request.Input)),
 	)
@@ -477,13 +477,13 @@ func (p *geminiProvider) applyResponseFormat(config *genai.GenerateContentConfig
 //
 // Returns []*genai.Content which holds the converted messages, excluding system messages
 // (handled via SystemInstruction in config).
-func (p *geminiProvider) buildContents(messages []llm_dto.Message) []*genai.Content {
+func (p *geminiProvider) buildContents(ctx context.Context, messages []llm_dto.Message) []*genai.Content {
 	result := make([]*genai.Content, 0, len(messages))
 	for _, message := range messages {
 		if message.Role == llm_dto.RoleSystem {
 			continue
 		}
-		result = append(result, p.convertMessage(message))
+		result = append(result, p.convertMessage(ctx, message))
 	}
 	return result
 }
@@ -495,7 +495,7 @@ func (p *geminiProvider) buildContents(messages []llm_dto.Message) []*genai.Cont
 //
 // Returns []*genai.Content which holds the converted messages, excluding system messages
 // (handled via SystemInstruction) and the last user message (sent separately).
-func (p *geminiProvider) convertHistory(messages []llm_dto.Message) []*genai.Content {
+func (p *geminiProvider) convertHistory(ctx context.Context, messages []llm_dto.Message) []*genai.Content {
 	result := make([]*genai.Content, 0, len(messages))
 	lastIndex := len(messages) - 1
 	for i, message := range messages {
@@ -505,7 +505,7 @@ func (p *geminiProvider) convertHistory(messages []llm_dto.Message) []*genai.Con
 		if message.Role == llm_dto.RoleUser && i == lastIndex {
 			continue
 		}
-		result = append(result, p.convertMessage(message))
+		result = append(result, p.convertMessage(ctx, message))
 	}
 	return result
 }
@@ -515,7 +515,7 @@ func (p *geminiProvider) convertHistory(messages []llm_dto.Message) []*genai.Con
 // Takes message (llm_dto.Message) which is the message to convert.
 //
 // Returns *genai.Content which contains the role and parts in Gemini format.
-func (p *geminiProvider) convertMessage(message llm_dto.Message) *genai.Content {
+func (p *geminiProvider) convertMessage(ctx context.Context, message llm_dto.Message) *genai.Content {
 	role := "user"
 	if message.Role == llm_dto.RoleAssistant {
 		role = "model"
@@ -532,8 +532,8 @@ func (p *geminiProvider) convertMessage(message llm_dto.Message) *genai.Content 
 	for _, tc := range message.ToolCalls {
 		var arguments map[string]any
 		if unmarshalError := json.Unmarshal([]byte(tc.Function.Arguments), &arguments); unmarshalError != nil {
-			_, warningLogger := logger.From(context.Background(), nil)
-			warningLogger.Warn("failed to unmarshal tool call arguments",
+			_, l := logger.From(ctx, log)
+			l.Warn(ctx, "failed to unmarshal tool call arguments",
 				logger.String("function", tc.Function.Name),
 				logger.Error(unmarshalError))
 		}

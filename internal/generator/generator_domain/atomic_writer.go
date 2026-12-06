@@ -100,10 +100,10 @@ func cleanupTempFile(ctx context.Context, sandbox safedisk.Sandbox, tempFile saf
 
 	_, l := logger_domain.From(ctx, log)
 	if closeErr := tempFile.Close(); closeErr != nil {
-		l.Warn("Failed to close temporary file during cleanup", logger_domain.Error(closeErr))
+		l.Warn(ctx, "Failed to close temporary file during cleanup", logger_domain.Error(closeErr))
 	}
 	if removeErr := sandbox.Remove(tempFile.Name()); removeErr != nil {
-		l.Warn(errMessageFailedToRemoveTempFile, logger_domain.Error(removeErr))
+		l.Warn(ctx, errMessageFailedToRemoveTempFile, logger_domain.Error(removeErr))
 	}
 }
 
@@ -114,6 +114,6 @@ func cleanupTempFile(ctx context.Context, sandbox safedisk.Sandbox, tempFile saf
 func removeTempFile(ctx context.Context, sandbox safedisk.Sandbox, tempFileName string) {
 	if removeErr := sandbox.Remove(tempFileName); removeErr != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn(errMessageFailedToRemoveTempFile, logger_domain.Error(removeErr))
+		l.Warn(ctx, errMessageFailedToRemoveTempFile, logger_domain.Error(removeErr))
 	}
 }

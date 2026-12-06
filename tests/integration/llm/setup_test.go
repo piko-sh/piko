@@ -72,13 +72,13 @@ func setupTestEnvironment(ctx context.Context) (*testEnv, error) {
 		env.embeddingDigest = ""
 	}
 
-	if !isOllamaReachable(env.ollamaHost) {
+	if !isOllamaReachable(ctx, env.ollamaHost) {
 		_, _ = fmt.Fprintf(os.Stderr,
 			"WARN: Ollama server not reachable at %s (Ollama tests will be skipped).\n"+
 				"  Install with: curl -fsSL https://ollama.com/install.sh | sh\n",
 			env.ollamaHost,
 		)
-	} else if missing := findMissingModels(env.ollamaHost, env.completionModel, env.toolModel, env.embeddingModel); len(missing) > 0 {
+	} else if missing := findMissingModels(ctx, env.ollamaHost, env.completionModel, env.toolModel, env.embeddingModel); len(missing) > 0 {
 		_, _ = fmt.Fprintf(os.Stderr,
 			"WARN: Required Ollama model(s) not found (Ollama tests will be skipped).\n"+
 				"  Missing: %s\n"+
@@ -131,11 +131,15 @@ func setupTestEnvironment(ctx context.Context) (*testEnv, error) {
 	return env, nil
 }
 
-func isOllamaReachable(host string) bool {
+func isOllamaReachable(ctx context.Context, host string) bool {
 	client := &http.Client{Timeout: 3 * time.Second}
 	defer client.CloseIdleConnections()
 
-	response, err := client.Get(host + "/api/version")
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, host+"/api/version", nil)
+	if err != nil {
+		return false
+	}
+	response, err := client.Do(request)
 	if err != nil {
 		return false
 	}
@@ -143,11 +147,15 @@ func isOllamaReachable(host string) bool {
 	return response.StatusCode == http.StatusOK
 }
 
-func findMissingModels(host string, required ...string) []string {
+func findMissingModels(ctx context.Context, host string, required ...string) []string {
 	client := &http.Client{Timeout: 5 * time.Second}
 	defer client.CloseIdleConnections()
 
-	response, err := client.Get(host + "/api/tags")
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, host+"/api/tags", nil)
+	if err != nil {
+		return required
+	}
+	response, err := client.Do(request)
 	if err != nil {
 		return required
 	}

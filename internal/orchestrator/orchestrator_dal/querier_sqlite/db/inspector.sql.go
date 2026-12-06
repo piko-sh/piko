@@ -4,7 +4,7 @@ package db
 
 import "context"
 
-const listrecenttasks = `SELECT
+const listRecentTasks = `SELECT
     id, workflow_id, executor, status, priority, attempt,
     last_error, created_at, updated_at
 FROM tasks
@@ -24,13 +24,16 @@ type ListRecentTasksRow struct {
 }
 
 func (queries *Queries) ListRecentTasks(ctx context.Context, limit int) ([]ListRecentTasksRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, listrecenttasks, limit)
+	rows, err := queries.reader.QueryContext(ctx, listRecentTasks, limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var results []ListRecentTasksRow
 	if rows.Next() {
+		if limit > 0 {
+			results = make([]ListRecentTasksRow, 0, min(limit, 256))
+		}
 		var row ListRecentTasksRow
 		scanArgs := []any{&row.ID, &row.WorkflowID, &row.Executor, &row.Status, pikoScanNumber(&row.Priority), pikoScanNumber(&row.Attempt), &row.LastError, &row.CreatedAt, &row.UpdatedAt}
 		for more := true; more; more = rows.Next() {
@@ -47,7 +50,7 @@ func (queries *Queries) ListRecentTasks(ctx context.Context, limit int) ([]ListR
 	return results, nil
 }
 
-const listtaskstatuscounts = `SELECT status, COUNT(*) AS task_count
+const listTaskStatusCounts = `SELECT status, COUNT(*) AS task_count
 FROM tasks
 GROUP BY status;`
 
@@ -57,7 +60,7 @@ type ListTaskStatusCountsRow struct {
 }
 
 func (queries *Queries) ListTaskStatusCounts(ctx context.Context) ([]ListTaskStatusCountsRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, listtaskstatuscounts)
+	rows, err := queries.reader.QueryContext(ctx, listTaskStatusCounts)
 	if err != nil {
 		return nil, err
 	}
@@ -80,7 +83,7 @@ func (queries *Queries) ListTaskStatusCounts(ctx context.Context) ([]ListTaskSta
 	return results, nil
 }
 
-const listworkflowsummary = `SELECT
+const listWorkflowSummary = `SELECT
     workflow_id,
     COUNT(*) AS task_count,
     SUM(CASE WHEN status = 'COMPLETE' THEN 1 ELSE 0 END) AS complete_count,
@@ -104,13 +107,16 @@ type ListWorkflowSummaryRow struct {
 }
 
 func (queries *Queries) ListWorkflowSummary(ctx context.Context, limit int) ([]ListWorkflowSummaryRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, listworkflowsummary, limit)
+	rows, err := queries.reader.QueryContext(ctx, listWorkflowSummary, limit)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var results []ListWorkflowSummaryRow
 	if rows.Next() {
+		if limit > 0 {
+			results = make([]ListWorkflowSummaryRow, 0, min(limit, 256))
+		}
 		var row ListWorkflowSummaryRow
 		scanArgs := []any{&row.WorkflowID, &row.TaskCount, &row.CompleteCount, &row.FailedCount, &row.ActiveCount, &row.CreatedAt, &row.UpdatedAt}
 		for more := true; more; more = rows.Next() {

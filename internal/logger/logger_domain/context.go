@@ -31,88 +31,69 @@ type loggerCtxKey struct{}
 var (
 	// defaultContextLogger is lazily initialised on first use via resolveDefaultLogger. This
 	// avoids init-order issues while providing a sensible fallback.
-	defaultContextLogger Logger
+	defaultContextLogger *Logger
 )
 
-// WithLogger stores a logger in the given context for later retrieval.
+// WithLogger stores a logger for lookup through the context.
 //
-// Request-scoped data (such as request_id or user_id) then flows through the call stack
-// without passing the logger as a parameter.
-//
-// Takes l (Logger) which is the logger to store in the context.
+// Takes l (*Logger) which is the logger to store. A nil logger hides the inherited
+// context value but does not clear a request carrier's cached logger.
 //
 // Returns context.Context which contains the stored logger.
-func WithLogger(ctx context.Context, l Logger) context.Context {
+func WithLogger(ctx context.Context, l *Logger) context.Context {
+	if l == nil {
+		return context.WithValue(ctx, loggerCtxKey{}, nil)
+	}
 	return context.WithValue(ctx, loggerCtxKey{}, l)
 }
 
-// From retrieves the logger from context, using the PikoRequestCtx cache on HTTP request
-// paths for zero-allocation retrieval.
+// From finds or installs a logger for the current request or context.
 //
-// Request path (PikoRequestCtx present):
-//   - Hot path: returns the logger cached on the PikoRequestCtx.
-//   - Cold path (first call per request): binds the fallback to the request context via
-//     WithSpanContext and caches it on the PikoRequestCtx. When several goroutines of one
-//     request race to cache, all of them return the logger that was stored first.
+// A logger set by WithLogger takes precedence over the request's cached logger.
+// Concurrent lookups on an empty request carrier share the first fallback stored. Without
+// a carrier or an existing logger, From returns a derived context.
 //
-// Non-request path (no PikoRequestCtx):
-//   - Falls back to loggerCtxKey{} lookup and context.WithValue storage.
+// Takes fallback (*Logger) which supplies a missing logger. A nil fallback selects the
+// process default.
 //
-// Takes fallback (Logger) which is the logger to use when none is in context. Pass nil to
-// fall back to a global default logger.
-//
-// Returns context.Context which contains the logger for downstream retrieval.
-// Returns Logger which is the context logger, fallback, or global default.
-//
-// Cost: O(1) on request hot path, O(n) context lookup on non-request paths.
-func From(ctx context.Context, fallback Logger) (context.Context, Logger) {
+// Returns context.Context which carries the selected logger.
+// Returns *Logger which is the selected logger.
+func From(ctx context.Context, fallback *Logger) (context.Context, *Logger) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
 
+	if l, ok := ctx.Value(loggerCtxKey{}).(*Logger); ok {
+		return ctx, l
+	}
+
 	if pctx := daemon_dto.PikoRequestCtxFromContext(ctx); pctx != nil {
-		if l, ok := pctx.CachedLoggerValue().(Logger); ok {
+		if l, ok := pctx.CachedLoggerValue().(*Logger); ok {
 			return ctx, l
 		}
 
-		return ctx, cacheOnCarrier(pctx, resolveFallback(fallback).WithSpanContext(ctx))
+		return ctx, cacheOnCarrier(pctx, resolveFallback(fallback))
 	}
 
-	if l, ok := ctx.Value(loggerCtxKey{}).(Logger); ok {
-		return ctx, l
-	}
 	resolved := resolveFallback(fallback)
 	return context.WithValue(ctx, loggerCtxKey{}, resolved), resolved
 }
 
-// MustFrom retrieves the logger from context, panicking if not present.
+// MustFrom returns the context or request logger and panics if neither is available.
 //
-// Checks the logger cached on the PikoRequestCtx first (request paths), then falls back
-// to loggerCtxKey{}. On a request path whose carrier has no cached logger yet, the
-// loggerCtxKey{} logger is bound to ctx and cached, so a context detached for background
-// work never logs through a logger bound to the original request.
+// A logger set by WithLogger takes precedence. A nil context also causes a panic.
 //
-// Use this in code paths where a logger MUST be in context (e.g., after middleware that
-// guarantees it). Panicking early catches middleware misconfiguration during development.
-//
-// Returns Logger which is the context logger.
-//
-// Panics if no logger is stored in context.
-func MustFrom(ctx context.Context) Logger {
-	pctx := daemon_dto.PikoRequestCtxFromContext(ctx)
-	if pctx != nil {
-		if l, ok := pctx.CachedLoggerValue().(Logger); ok {
+// Returns *Logger which is the selected logger.
+func MustFrom(ctx context.Context) *Logger {
+	if l, ok := ctx.Value(loggerCtxKey{}).(*Logger); ok {
+		return l
+	}
+	if pctx := daemon_dto.PikoRequestCtxFromContext(ctx); pctx != nil {
+		if l, ok := pctx.CachedLoggerValue().(*Logger); ok {
 			return l
 		}
 	}
-	l, ok := ctx.Value(loggerCtxKey{}).(Logger)
-	if !ok {
-		panic("logger: no logger in context - ensure middleware calls WithLogger")
-	}
-	if pctx != nil {
-		return cacheOnCarrier(pctx, l.WithSpanContext(ctx))
-	}
-	return l
+	panic("logger: no logger in context - ensure middleware calls WithLogger")
 }
 
 // HasLogger reports whether a logger is stored in the context.
@@ -123,11 +104,11 @@ func MustFrom(ctx context.Context) Logger {
 // Returns bool which is true when a logger is present, false otherwise.
 func HasLogger(ctx context.Context) bool {
 	if pctx := daemon_dto.PikoRequestCtxFromContext(ctx); pctx != nil {
-		if _, ok := pctx.CachedLoggerValue().(Logger); ok {
+		if _, ok := pctx.CachedLoggerValue().(*Logger); ok {
 			return true
 		}
 	}
-	_, ok := ctx.Value(loggerCtxKey{}).(Logger)
+	_, ok := ctx.Value(loggerCtxKey{}).(*Logger)
 	return ok
 }
 
@@ -135,11 +116,11 @@ func HasLogger(ctx context.Context) bool {
 // a logger first.
 //
 // Takes pctx (*daemon_dto.PikoRequestCtx) which is the request carrier.
-// Takes candidate (Logger) which is the logger to cache.
+// Takes candidate (*Logger) which is the logger to cache.
 //
-// Returns Logger which is the logger now cached on the carrier.
-func cacheOnCarrier(pctx *daemon_dto.PikoRequestCtx, candidate Logger) Logger {
-	if stored, ok := pctx.StoreCachedLogger(candidate).(Logger); ok {
+// Returns *Logger which is the logger now cached on the carrier.
+func cacheOnCarrier(pctx *daemon_dto.PikoRequestCtx, candidate *Logger) *Logger {
+	if stored, ok := pctx.StoreCachedLogger(candidate).(*Logger); ok {
 		return stored
 	}
 	return candidate
@@ -148,10 +129,10 @@ func cacheOnCarrier(pctx *daemon_dto.PikoRequestCtx, candidate Logger) Logger {
 // resolveFallback returns the fallback logger if non-nil, otherwise lazily initialises
 // and returns the global default context logger.
 //
-// Takes fallback (Logger) which is the preferred logger, or nil.
+// Takes fallback (*Logger) which is the preferred logger, or nil.
 //
-// Returns Logger which is the fallback or the global default.
-func resolveFallback(fallback Logger) Logger {
+// Returns *Logger which is the fallback or the global default.
+func resolveFallback(fallback *Logger) *Logger {
 	if fallback != nil {
 		return fallback
 	}

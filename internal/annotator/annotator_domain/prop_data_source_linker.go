@@ -71,7 +71,7 @@ func (v *pdsSetterVisitor) Exit(ctx context.Context, node *ast_domain.TemplateNo
 
 	partialInfo := node.GoAnnotations.PartialInfo
 	_, l := logger_domain.From(ctx, log)
-	l.Trace("[PDS-SETTER Exit] Processing invocation.",
+	l.Trace(ctx, "[PDS-SETTER Exit] Processing invocation.",
 		logger_domain.Int(logKeyDepth, v.depth),
 		logger_domain.String("alias", partialInfo.PartialAlias),
 		logger_domain.String("key", partialInfo.InvocationKey),
@@ -85,7 +85,7 @@ func (v *pdsSetterVisitor) Exit(ctx context.Context, node *ast_domain.TemplateNo
 		}
 
 		if sourceAnn.PropDataSource == nil {
-			l.Trace("[PDS-SETTER] Creating initial PropDataSource.",
+			l.Trace(ctx, "[PDS-SETTER] Creating initial PropDataSource.",
 				logger_domain.Int(logKeyDepth, v.depth),
 				logger_domain.String("prop", htmlPropName),
 				logger_domain.String("expr", sourceExpressionession.String()),
@@ -119,7 +119,12 @@ type pdsLinkerVisitor struct {
 	// name. A nil entry means a previous lookup failed.
 	validPropInfoCache map[string]map[string]validPropInfo
 
-	// invocationByNode maps template nodes to their partial invocation info.
+	// analysis shares prop schemas between the components of one run, or nil to collect them
+	// per component.
+	analysis *buildAnalysisContext
+
+	// invocationByNode maps template nodes to partial invocations. A child shares its
+	// parent's map until it adds its own invocation to a copy.
 	invocationByNode map[*ast_domain.TemplateNode]*ast_domain.PartialInvocationInfo
 
 	// invocationMapStack holds previous invocation maps when entering child nodes.
@@ -142,21 +147,19 @@ func (v *pdsLinkerVisitor) Enter(ctx context.Context, node *ast_domain.TemplateN
 	}
 
 	ctx, l := logger_domain.From(ctx, log)
-	l.Trace("[PDS-LINKER Enter] Visiting node.", logger_domain.Int(logKeyDepth, v.depth), logger_domain.String("tag", node.TagName))
+	l.Trace(ctx, "[PDS-LINKER Enter] Visiting node.", logger_domain.Int(logKeyDepth, v.depth), logger_domain.String("tag", node.TagName))
 
 	v.depth++
 	v.invocationMapStack = append(v.invocationMapStack, v.invocationByNode)
 
-	childInvocationMap := make(map[*ast_domain.TemplateNode]*ast_domain.PartialInvocationInfo, len(v.invocationByNode))
-	maps.Copy(childInvocationMap, v.invocationByNode)
-
 	if isPartialInvocationNode(node) {
 		partialInfo := node.GoAnnotations.PartialInfo
+		childInvocationMap := maps.Clone(v.invocationByNode)
 		childInvocationMap[node] = partialInfo
 		v.linkPropsForInvocation(ctx, node, partialInfo, childInvocationMap)
+		v.invocationByNode = childInvocationMap
 	}
 
-	v.invocationByNode = childInvocationMap
 	return v, nil
 }
 
@@ -236,7 +239,7 @@ func (v *pdsLinkerVisitor) linkDataSourceForExpression(
 			targetAnn.PropDataSource = ultimateDataSource.Clone()
 			if ultimateDataSource.BaseCodeGenVarName != nil {
 				_, l := logger_domain.From(ctx, log)
-				l.Trace("[PDS-LINKER] Successfully linked prop to data source.",
+				l.Trace(ctx, "[PDS-LINKER] Successfully linked prop to data source.",
 					logger_domain.Int(logKeyDepth, v.depth),
 					logger_domain.String("expr", currentExpr.String()),
 					logger_domain.String("source_var", *ultimateDataSource.BaseCodeGenVarName),
@@ -341,7 +344,7 @@ func (v *pdsLinkerVisitor) didPropTransform(ctx context.Context, componentHash s
 	ctx, l := logger_domain.From(ctx, log)
 	validProps, err := v.getValidPropsForComponent(ctx, componentHash)
 	if err != nil {
-		l.Error("[PDS-LINKER] Could not get valid props to check for transformation",
+		l.Error(ctx, "[PDS-LINKER] Could not get valid props to check for transformation",
 			logger_domain.String("hash", componentHash),
 			logger_domain.Error(err),
 		)
@@ -426,7 +429,7 @@ func (v *pdsLinkerVisitor) getValidPropsForComponent(ctx context.Context, hashed
 	partialComp, ok := v.virtualModule.ComponentsByHash[hashedName]
 	if !ok {
 		_, errL := logger_domain.From(ctx, log)
-		errL.Error("[PDS-LINKER] Internal error: could not find component in virtual module during prop map creation",
+		errL.Error(ctx, "[PDS-LINKER] Internal error: could not find component in virtual module during prop map creation",
 			logger_domain.String("hashed_name", hashedName),
 		)
 		return nil, errors.New("could not find component in virtual module during prop map creation")
@@ -440,7 +443,7 @@ func (v *pdsLinkerVisitor) getValidPropsForComponent(ctx context.Context, hashed
 		partialComp.Source.SourcePath,
 	)
 
-	validProps, err := getValidPropsForComponent(partialComp, v.typeResolver.inspector, dummyCtx)
+	validProps, err := v.analysis.validPropsFor(ctx, partialComp, v.typeResolver.inspector, dummyCtx)
 	if err != nil {
 		v.validPropInfoCache[hashedName] = nil
 		return nil, fmt.Errorf("getting valid props for component %q: %w", hashedName, err)
@@ -485,14 +488,34 @@ func (v *pdsLinkerVisitor) getPropMapForComponent(ctx context.Context, hashedNam
 // Returns []*ast_domain.Diagnostic which contains any problems found during the linking
 // passes, or nil if tree is nil.
 func LinkAllPropDataSources(ctx context.Context, tree *ast_domain.TemplateAST, virtualModule *annotator_dto.VirtualModule, typeResolver *TypeResolver) []*ast_domain.Diagnostic {
+	return linkAllPropDataSources(ctx, tree, virtualModule, typeResolver, nil)
+}
+
+// linkAllPropDataSources links all PropDataSource annotations in an annotated AST,
+// sharing prop schemas through the run's analysis context.
+//
+// Takes tree (*ast_domain.TemplateAST) which is the annotated AST to process.
+// Takes virtualModule (*annotator_dto.VirtualModule) which provides module context.
+// Takes typeResolver (*TypeResolver) which resolves types during linking.
+// Takes analysis (*buildAnalysisContext) which shares prop schemas, or is nil.
+//
+// Returns []*ast_domain.Diagnostic which contains any issues found, or nil if tree is
+// nil.
+func linkAllPropDataSources(
+	ctx context.Context,
+	tree *ast_domain.TemplateAST,
+	virtualModule *annotator_dto.VirtualModule,
+	typeResolver *TypeResolver,
+	analysis *buildAnalysisContext,
+) []*ast_domain.Diagnostic {
 	ctx, l := logger_domain.From(ctx, log)
 	if tree == nil {
 		return nil
 	}
-	l.Internal("--- [PDS-LINKER START] --- Starting Prop Data Source Linking Pass ---")
+	l.Internal(ctx, "--- [PDS-LINKER START] --- Starting Prop Data Source Linking Pass ---")
 	var diagnostics []*ast_domain.Diagnostic
 
-	l.Internal("[PDS-LINKER] Starting Pass 1: Setter (Post-Order)")
+	l.Internal(ctx, "[PDS-LINKER] Starting Pass 1: Setter (Post-Order)")
 	setterVisitor := &pdsSetterVisitor{
 		diagnostics:   &diagnostics,
 		virtualModule: virtualModule,
@@ -500,25 +523,26 @@ func LinkAllPropDataSources(ctx context.Context, tree *ast_domain.TemplateAST, v
 		depth:         0,
 	}
 	if err := tree.Accept(ctx, setterVisitor); err != nil {
-		l.Error("[PDS-LINKER] AST traversal with Setter visitor failed unexpectedly.", logger_domain.Error(err))
+		l.Error(ctx, "[PDS-LINKER] AST traversal with Setter visitor failed unexpectedly.", logger_domain.Error(err))
 	}
 
-	l.Internal("[PDS-LINKER] Starting Pass 2: Linker (Pre-Order)")
+	l.Internal(ctx, "[PDS-LINKER] Starting Pass 2: Linker (Pre-Order)")
 	linkerVisitor := &pdsLinkerVisitor{
 		diagnostics:        &diagnostics,
 		virtualModule:      virtualModule,
 		typeResolver:       typeResolver,
 		propMapsByHash:     make(map[string]map[string]string),
 		validPropInfoCache: nil,
+		analysis:           analysis,
 		invocationByNode:   make(map[*ast_domain.TemplateNode]*ast_domain.PartialInvocationInfo),
 		invocationMapStack: nil,
 		depth:              0,
 	}
 	if err := tree.Accept(ctx, linkerVisitor); err != nil {
-		l.Error("[PDS-LINKER] AST traversal with Linker visitor failed unexpectedly.", logger_domain.Error(err))
+		l.Error(ctx, "[PDS-LINKER] AST traversal with Linker visitor failed unexpectedly.", logger_domain.Error(err))
 	}
 
-	l.Internal("--- [PDS-LINKER END] --- Finished Prop Data Source Linking Pass ---", logger_domain.Int("diagnostics_found", len(diagnostics)))
+	l.Internal(ctx, "--- [PDS-LINKER END] --- Finished Prop Data Source Linking Pass ---", logger_domain.Int("diagnostics_found", len(diagnostics)))
 	return diagnostics
 }
 
@@ -557,17 +581,17 @@ func visitNodeExpressions(node *ast_domain.TemplateNode, visit func(ast_domain.E
 // Takes node (*ast_domain.TemplateNode) which is the template node to check.
 // Takes visit (func(...)) which is called for each directive expression found.
 func visitStructuralDirectives(node *ast_domain.TemplateNode, visit func(ast_domain.Expression)) {
-	if node.DirIf != nil && node.DirIf.Expression != nil {
-		visit(node.DirIf.Expression)
+	if node.GetDirective(ast_domain.DirectiveIf) != nil && node.GetDirective(ast_domain.DirectiveIf).Expression != nil {
+		visit(node.GetDirective(ast_domain.DirectiveIf).Expression)
 	}
-	if node.DirElseIf != nil && node.DirElseIf.Expression != nil {
-		visit(node.DirElseIf.Expression)
+	if node.GetDirective(ast_domain.DirectiveElseIf) != nil && node.GetDirective(ast_domain.DirectiveElseIf).Expression != nil {
+		visit(node.GetDirective(ast_domain.DirectiveElseIf).Expression)
 	}
-	if node.DirFor != nil && node.DirFor.Expression != nil {
-		visit(node.DirFor.Expression)
+	if node.GetDirective(ast_domain.DirectiveFor) != nil && node.GetDirective(ast_domain.DirectiveFor).Expression != nil {
+		visit(node.GetDirective(ast_domain.DirectiveFor).Expression)
 	}
-	if node.DirShow != nil && node.DirShow.Expression != nil {
-		visit(node.DirShow.Expression)
+	if node.GetDirective(ast_domain.DirectiveShow) != nil && node.GetDirective(ast_domain.DirectiveShow).Expression != nil {
+		visit(node.GetDirective(ast_domain.DirectiveShow).Expression)
 	}
 }
 
@@ -577,11 +601,11 @@ func visitStructuralDirectives(node *ast_domain.TemplateNode, visit func(ast_dom
 // Takes node (*ast_domain.TemplateNode) which is the template node to check.
 // Takes visit (func(...)) which is called for each content expression found.
 func visitContentDirectives(node *ast_domain.TemplateNode, visit func(ast_domain.Expression)) {
-	if node.DirText != nil && node.DirText.Expression != nil {
-		visit(node.DirText.Expression)
+	if node.GetDirective(ast_domain.DirectiveText) != nil && node.GetDirective(ast_domain.DirectiveText).Expression != nil {
+		visit(node.GetDirective(ast_domain.DirectiveText).Expression)
 	}
-	if node.DirHTML != nil && node.DirHTML.Expression != nil {
-		visit(node.DirHTML.Expression)
+	if node.GetDirective(ast_domain.DirectiveHTML) != nil && node.GetDirective(ast_domain.DirectiveHTML).Expression != nil {
+		visit(node.GetDirective(ast_domain.DirectiveHTML).Expression)
 	}
 }
 
@@ -602,8 +626,8 @@ func visitBindingDirectives(node *ast_domain.TemplateNode, visit func(ast_domain
 // Takes node (*ast_domain.TemplateNode) which is the template node to check.
 // Takes visit (func(...)) which is called with the model expression if found.
 func visitModelDirective(node *ast_domain.TemplateNode, visit func(ast_domain.Expression)) {
-	if node.DirModel != nil && node.DirModel.Expression != nil {
-		visit(node.DirModel.Expression)
+	if node.GetDirective(ast_domain.DirectiveModel) != nil && node.GetDirective(ast_domain.DirectiveModel).Expression != nil {
+		visit(node.GetDirective(ast_domain.DirectiveModel).Expression)
 	}
 }
 
@@ -612,7 +636,7 @@ func visitModelDirective(node *ast_domain.TemplateNode, visit func(ast_domain.Ex
 // Takes node (*ast_domain.TemplateNode) which contains the bind directives.
 // Takes visit (func(...)) which is called for each bind expression that is not nil.
 func visitBindDirectives(node *ast_domain.TemplateNode, visit func(ast_domain.Expression)) {
-	for _, bind := range node.Binds {
+	for _, bind := range node.Binds() {
 		if bind != nil && bind.Expression != nil {
 			visit(bind.Expression)
 		}
@@ -624,7 +648,7 @@ func visitBindDirectives(node *ast_domain.TemplateNode, visit func(ast_domain.Ex
 // Takes node (*ast_domain.TemplateNode) which holds the event bindings to process.
 // Takes visit (func(...)) which is called for each expression found.
 func visitEventDirectives(node *ast_domain.TemplateNode, visit func(ast_domain.Expression)) {
-	for _, events := range node.OnEvents {
+	for _, events := range node.OnEvents() {
 		for i := range events {
 			if events[i].Expression != nil {
 				visit(events[i].Expression)
@@ -639,7 +663,7 @@ func visitEventDirectives(node *ast_domain.TemplateNode, visit func(ast_domain.E
 // Takes node (*ast_domain.TemplateNode) which holds the custom events to check.
 // Takes visit (func(...)) which is called for each expression that is not nil.
 func visitCustomEventDirectives(node *ast_domain.TemplateNode, visit func(ast_domain.Expression)) {
-	for _, events := range node.CustomEvents {
+	for _, events := range node.CustomEvents() {
 		for i := range events {
 			if events[i].Expression != nil {
 				visit(events[i].Expression)
@@ -655,20 +679,20 @@ func visitCustomEventDirectives(node *ast_domain.TemplateNode, visit func(ast_do
 // Takes node (*ast_domain.TemplateNode) which is the template node to walk.
 // Takes visit (func(...)) which is called for each expression found.
 func visitAttributeLikeExpressions(node *ast_domain.TemplateNode, visit func(ast_domain.Expression)) {
-	if node.DirClass != nil && node.DirClass.Expression != nil {
-		visit(node.DirClass.Expression)
+	if node.GetDirective(ast_domain.DirectiveClass) != nil && node.GetDirective(ast_domain.DirectiveClass).Expression != nil {
+		visit(node.GetDirective(ast_domain.DirectiveClass).Expression)
 	}
-	if node.DirStyle != nil && node.DirStyle.Expression != nil {
-		visit(node.DirStyle.Expression)
+	if node.GetDirective(ast_domain.DirectiveStyle) != nil && node.GetDirective(ast_domain.DirectiveStyle).Expression != nil {
+		visit(node.GetDirective(ast_domain.DirectiveStyle).Expression)
 	}
-	for i := range node.DynamicAttributes {
-		if node.DynamicAttributes[i].Expression != nil {
-			visit(node.DynamicAttributes[i].Expression)
+	for i := range node.DynamicAttributes() {
+		if node.DynamicAttributes()[i].Expression != nil {
+			visit(node.DynamicAttributes()[i].Expression)
 		}
 	}
-	for i := range node.RichText {
-		if !node.RichText[i].IsLiteral && node.RichText[i].Expression != nil {
-			visit(node.RichText[i].Expression)
+	for i := range node.RichText() {
+		if !node.RichText()[i].IsLiteral && node.RichText()[i].Expression != nil {
+			visit(node.RichText()[i].Expression)
 		}
 	}
 }

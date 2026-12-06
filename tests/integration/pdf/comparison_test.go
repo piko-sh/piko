@@ -72,7 +72,7 @@ func runPdfTestCase(t *testing.T, tc testCase) {
 		_ = qpdfPath
 
 		decryptedPath := filepath.Join(artefactDirectory, "decrypted.pdf")
-		decryptCmd := exec.Command("qpdf",
+		decryptCmd := exec.CommandContext(t.Context(), "qpdf",
 			"--password="+harness.spec.Encryption.UserPassword,
 			"--decrypt", encryptedPath, decryptedPath)
 		decryptOut, decryptErr := decryptCmd.CombinedOutput()

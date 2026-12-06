@@ -35,23 +35,30 @@ const (
 	// defaultDebounceDuration is the default wait time before processing changes.
 	defaultDebounceDuration = 750 * time.Millisecond
 
-	// coordinatorShutdownTimeout bounds how long Shutdown waits for the build loop to stop,
-	// so a single pathological in-flight build cannot block process shutdown indefinitely.
-	coordinatorShutdownTimeout = 30 * time.Second
+	// defaultEditorDebounceDuration is the default wait before an editor analysis that
+	// arrives within the debounce window of the previous one. The language server already
+	// supersedes stale analyses, so the wait only has to outlast the gap between keystrokes
+	// of a burst, not a file watcher's burst of events.
+	defaultEditorDebounceDuration = 100 * time.Millisecond
+
+	// DefaultShutdownTimeout is the default bound on Shutdown's waits for the build lanes
+	// and the persist writer together, so a build or a write that ignores its cancellation
+	// cannot block process shutdown indefinitely.
+	DefaultShutdownTimeout = 30 * time.Second
 )
 
-// notifyWaiters signals every waiter for the just-built target.
+// notifyWaiters delivers the build result to every waiter with the same target signature.
 //
-// Waiters are matched by build signature, not by exact content hash, so a waiter whose
-// own content edit was coalesced away by a newer same-target edit still receives the
-// latest result rather than blocking until the build wait deadline. CompareAndDelete
-// claims each waiter exactly once, so no done channel is double-closed.
+// A waiter whose edit was superseded receives the latest result for its target.
 //
 // Takes signature (string) which identifies the target set that was built.
 // Takes result (*annotator_dto.ProjectAnnotationResult) which is the build result to pass
 // to waiters, nil when the build failed.
 // Takes generation (coordinator_dto.BuildGeneration) which is the build's generation.
 // Takes err (error) which is any error that occurred during the build.
+//
+// Concurrency: The coordinator unregisters each waiter under waitersMu before releasing
+// it.
 func (s *coordinatorService) notifyWaiters(
 	ctx context.Context,
 	signature string,
@@ -59,80 +66,50 @@ func (s *coordinatorService) notifyWaiters(
 	generation coordinator_dto.BuildGeneration,
 	err error,
 ) {
-	notified := 0
-	s.waiters.Range(func(key, value any) bool {
-		waiter, waiterOK := value.(*buildWaiter)
-		if !waiterOK {
-			_, wl := logger_domain.From(ctx, log)
-			wl.Error("Unexpected type in waiters map, expected *buildWaiter")
-			return true
-		}
-		if waiter.signature != signature {
-			return true
-		}
-		if !s.waiters.CompareAndDelete(key, value) {
-			return true
-		}
+	s.waitersMu.Lock()
+	notified := s.waiters.takeMatching(func(waiter *buildWaiter) bool { return waiter.signature == signature })
+	for _, waiter := range notified {
 		waiter.result = result
 		waiter.generation = generation
 		waiter.err = err
 		close(waiter.done)
-		notified++
-		return true
-	})
+	}
+	s.waitersMu.Unlock()
 
-	if notified > 0 {
-		_, wl := logger_domain.From(ctx, log)
-		wl.Trace("Notified synchronous waiter(s) for build.",
-			logger_domain.Int("count", notified),
+	if len(notified) > 0 {
+		_, l := logger_domain.From(ctx, log)
+		l.Trace(ctx, "Notified synchronous waiter(s) for build.",
+			logger_domain.Int("count", len(notified)),
 			logger_domain.String("signature", signature))
 	}
 }
 
-// notifyAllWaiters releases every registered waiter with err, whatever build it awaits.
-// Shutdown uses it so callers blocked in GetOrBuildProject return straight away instead
-// of waiting out the build wait deadline.
+// notifyAllWaiters releases every registered waiter with the shutdown error.
 //
 // Takes err (error) which is delivered to each waiter.
+//
+// Concurrency: Holds waitersMu while taking and releasing the waiters.
 func (s *coordinatorService) notifyAllWaiters(ctx context.Context, err error) {
-	notified := 0
-	s.waiters.Range(func(key, value any) bool {
-		waiter, waiterOK := value.(*buildWaiter)
-		if !waiterOK || !s.waiters.CompareAndDelete(key, value) {
-			return true
-		}
+	s.waitersMu.Lock()
+	notified := s.waiters.takeMatching(func(*buildWaiter) bool { return true })
+	for _, waiter := range notified {
 		waiter.err = err
 		close(waiter.done)
-		notified++
-		return true
-	})
+	}
+	s.waitersMu.Unlock()
 
-	if notified > 0 {
-		_, wl := logger_domain.From(ctx, log)
-		wl.Internal("Released build waiters.", logger_domain.Int("count", notified), logger_domain.Error(err))
+	if len(notified) > 0 {
+		_, l := logger_domain.From(ctx, log)
+		l.Internal(ctx, "Released build waiters.", logger_domain.Int("count", len(notified)), logger_domain.Error(err))
 	}
 }
 
-// buildLoop is the sole initiator of builds.
-//
-// It processes build requests from the rebuild trigger channel in an infinite loop until
-// shutdown is signalled.
-func (s *coordinatorService) buildLoop(ctx context.Context) {
-	defer s.wg.Done()
-	loopCtx := context.WithoutCancel(ctx)
-	defer goroutine.RecoverPanic(loopCtx, "coordinator.buildLoop")
-
-	loopCtx, bl := logger_domain.From(loopCtx, log)
-
-	for {
-		select {
-		case <-s.rebuildSignal:
-			s.drainPendingBuilds(loopCtx)
-		case <-s.shutdown:
-			bl.Internal("Coordinator build loop shutting down.")
-			return
-		}
-	}
+// startBuildLoop starts the primary lane's loop, the sole initiator of builds for the
+// coordinator's own module root, and the starter of the other modules' lanes, each on a
+// goroutine tracked by the service's wait group. They run until shutdown is signalled.
+func (s *coordinatorService) startBuildLoop(ctx context.Context) {
+	s.wg.Go(func() { s.lanes.primary.run(ctx, 0) })
+	s.wg.Go(func() { s.lanes.startLanes(ctx) })
 }
 
 // drainPendingBuilds builds every queued request, newest-per-target, until the queue
@@ -143,22 +120,26 @@ func (s *coordinatorService) buildLoop(ctx context.Context) {
 // takeNextPendingBuild) is also the point at which the loop may safely block again: a
 // request queued after the final empty read always carries its own wake signal, so no
 // build is lost to a coalesced signal.
-func (s *coordinatorService) drainPendingBuilds(ctx context.Context) {
+func (lane *buildLane) drainPendingBuilds(ctx context.Context) {
 	for {
 		select {
-		case <-s.shutdown:
+		case <-lane.service.shutdown:
 			return
 		default:
 		}
 
-		if !s.buildNextPending(ctx) {
+		if !lane.buildNextPending(ctx) {
 			return
 		}
 	}
 }
 
-// inFlightBuild identifies the build the loop is running.
+// inFlightBuild identifies the build a lane is running.
 type inFlightBuild struct {
+	// abandon cancels the build with errBuildAbandoned, or nil until the build's context
+	// exists and for a build that may not be abandoned.
+	abandon context.CancelCauseFunc
+
 	// signature is the running request's signature.
 	signature string
 
@@ -167,6 +148,10 @@ type inFlightBuild struct {
 
 	// epoch is the invalidation epoch the build started in.
 	epoch uint64
+
+	// attended is true for an editor build only waiting callers asked for, which is
+	// abandoned once they have all left.
+	attended bool
 }
 
 // heldRequest is a waiter's request held while the running build hashes its sources.
@@ -178,7 +163,7 @@ type heldRequest struct {
 	prepared *preparedSources
 }
 
-// isInFlight reports whether the running build matches the request, sources and
+// isInFlight reports whether the lane's running build matches the request, sources and
 // invalidation epoch.
 //
 // A build with an unknown input hash never matches. The loop clears its marker before
@@ -188,82 +173,110 @@ type heldRequest struct {
 // Takes inputHash (string) which is the request's input hash.
 //
 // Returns bool which is true when that exact build is running.
-func (s *coordinatorService) isInFlight(signature, inputHash string) bool {
-	running := s.inFlight.Load()
+func (lane *buildLane) isInFlight(signature, inputHash string) bool {
+	running := lane.inFlight.Load()
 	return running != nil && running.inputHash != "" &&
 		running.signature == signature && running.inputHash == inputHash &&
-		running.epoch == s.invalidationEpoch.Load()
+		running.epoch == lane.service.invalidationEpoch.Load()
 }
 
 // buildNextPending builds the oldest queued request and notifies its waiters.
 //
 // Returns bool which is false when the queue was empty.
 //
-// Concurrent invalidation waits for buildMu, which is held through waiter notification.
-func (s *coordinatorService) buildNextPending(ctx context.Context) bool {
+// Concurrency: The lane holds buildMu through waiter notification so invalidation cannot
+// overtake the build.
+func (lane *buildLane) buildNextPending(ctx context.Context) bool {
 	_, bl := logger_domain.From(ctx, log)
+	service := lane.service
 
-	s.buildMu.Lock()
-	defer s.buildMu.Unlock()
+	lane.buildMu.Lock()
+	defer lane.buildMu.Unlock()
 
-	request, prepared, found := s.takeNextPendingBuild()
+	request, prepared, found := lane.takeNextPendingBuild()
 	if !found {
 		return false
 	}
 
-	bl.Trace("Build loop triggered.")
+	bl.Trace(ctx, "Build loop triggered.")
 
 	if request == nil {
-		s.inFlight.Store(nil)
-		bl.Warn("Build loop triggered, but no build request was found.")
+		lane.inFlight.Store(nil)
+		bl.Warn(ctx, "Build loop triggered, but no build request was found.")
 		return true
 	}
 
-	prepared, err := s.preparedForPendingBuild(ctx, request, prepared)
+	buildCtx, attended := lane.armAbandonment(ctx)
+	prepared, err := service.preparedForPendingBuild(buildCtx, request, prepared)
 	if err != nil {
-		signature := buildRequestSignature(request)
-		bl.Error("Build loop failed to calculate input hash", logger_domain.Error(err))
-
-		s.inFlight.Store(nil)
-		if s.releaseHeldRequests("") {
-			s.wakeBuildLoop(ctx)
-		}
-		s.notifyWaiters(ctx, signature, nil, coordinator_dto.BuildGeneration{}, fmt.Errorf("calculating build input hash: %w", err))
+		lane.failPreparation(ctx, buildCtx, request, err)
 		return true
 	}
 	signature := signatureOf(request, prepared)
 
-	s.inFlight.Store(&inFlightBuild{signature: signature, inputHash: prepared.inputHash, epoch: s.invalidationEpoch.Load()})
-	if s.releaseHeldRequests(prepared.inputHash) {
-		s.wakeBuildLoop(ctx)
+	lane.markHashed(signature, prepared.inputHash)
+	if lane.releaseHeldRequests(prepared.inputHash) {
+		lane.wakeBuildLoop(ctx, service.debounceFor(request))
 	}
 	generation := prepared.generation
-	buildCtx := withBuildGeneration(withBuildSnapshot(ctx, prepared.snapshot), generation)
-	result, buildErr := s.executeBuild(buildCtx, prepared.inputHash, request, prepared.loadContents)
+	result, buildErr := goroutine.SafeCall1(buildCtx, "coordinator.build", func() (*annotator_dto.ProjectAnnotationResult, error) {
+		return service.executeBuild(withBuildGeneration(buildCtx, generation), prepared.inputHash, request, prepared.loadContents, prepared.snapshot)
+	})
+	if _, panicked := errors.AsType[*goroutine.PanicError](buildErr); panicked {
+		buildErr = fmt.Errorf("%w: %w", errBuildPanicked, buildErr)
+	}
 
-	s.inFlight.Store(nil)
-	if errors.Is(buildErr, errSourceChangedDuringBuild) {
-		bl.Internal("A source changed during the build; rebuilding over fresh sources", logger_domain.Error(buildErr))
-		s.enqueuePreparedBuild(ctx, request, nil)
-		s.wakeBuildLoop(ctx)
+	lane.inFlight.Store(nil)
+	if isAbandonedBuild(buildCtx) {
+		lane.settleAbandonedBuild(ctx, signature, request)
 		return true
 	}
-	s.notifyWaiters(ctx, signature, result, generation, buildErr)
+	if errors.Is(buildErr, errSourceChangedDuringBuild) {
+		bl.Internal(ctx, "A source changed during the build; rebuilding over fresh sources", logger_domain.Error(buildErr))
+		lane.requeueBuild(ctx, request, attended)
+		return true
+	}
+	service.notifyWaiters(ctx, signature, result, generation, buildErr)
 
 	if buildErr != nil {
-		bl.Error("Asynchronous rebuild failed", logger_domain.Error(buildErr))
+		bl.Error(ctx, "Asynchronous rebuild failed", logger_domain.Error(buildErr))
 	} else {
-		bl.Internal("Asynchronous rebuild completed successfully.")
+		bl.Internal(ctx, "Asynchronous rebuild completed successfully.")
 	}
 	return true
 }
 
-// triggerBuild queues a build and wakes the loop immediately.
+// failPreparation ends a build whose sources could not be prepared, failing its waiters
+// unless every one of them had already left.
+//
+// Takes request (*coordinator_dto.BuildRequest) which is the build's request.
+// Takes err (error) which is the preparation failure.
+func (lane *buildLane) failPreparation(ctx context.Context, buildCtx context.Context, request *coordinator_dto.BuildRequest, err error) {
+	ctx, l := logger_domain.From(ctx, log)
+	signature := buildRequestSignature(request)
+	lane.inFlight.Store(nil)
+	if lane.releaseHeldRequests("") {
+		lane.wakeBuildLoop(ctx, lane.service.debounceFor(request))
+	}
+	if isAbandonedBuild(buildCtx) {
+		lane.settleAbandonedBuild(ctx, signature, request)
+		return
+	}
+	l.Error(ctx, "Build loop failed to calculate input hash", logger_domain.Error(err))
+	lane.service.notifyWaiters(ctx, signature, nil, coordinator_dto.BuildGeneration{}, fmt.Errorf("calculating build input hash: %w", err))
+}
+
+// triggerBuild queues a build on its module's lane and wakes that lane immediately.
 //
 // Takes request (*coordinator_dto.BuildRequest) which specifies the build to queue.
 func (s *coordinatorService) triggerBuild(ctx context.Context, request *coordinator_dto.BuildRequest) {
-	s.enqueuePreparedBuild(ctx, request, nil)
-	s.signalRebuild(ctx)
+	for {
+		lane := s.lanes.laneFor(request)
+		if lane.enqueuePreparedBuild(ctx, request, nil) {
+			lane.signalRebuild(ctx)
+			return
+		}
+	}
 }
 
 // enqueueUnlessInFlight queues a prepared request unless a matching build is running.
@@ -274,24 +287,28 @@ func (s *coordinatorService) triggerBuild(ctx context.Context, request *coordina
 // Takes request (*coordinator_dto.BuildRequest) which selects the build to queue.
 // Takes prepared (*preparedSources) which carries its input hash.
 //
-// Returns bool which reports whether the request entered the queue immediately.
+// Returns laneAdmission which says whether the request was queued, covered by the running
+// build, or refused by a retired lane.
 //
 // Concurrency: The queue lock protects both the duplicate check and insertion.
-func (s *coordinatorService) enqueueUnlessInFlight(ctx context.Context, request *coordinator_dto.BuildRequest, prepared *preparedSources) bool {
+func (lane *buildLane) enqueueUnlessInFlight(ctx context.Context, request *coordinator_dto.BuildRequest, prepared *preparedSources) laneAdmission {
 	signature := signatureOf(request, prepared)
-	s.pendingMu.Lock()
-	defer s.pendingMu.Unlock()
-	if s.isInFlight(signature, prepared.inputHash) {
+	lane.pendingMu.Lock()
+	defer lane.pendingMu.Unlock()
+	if lane.retired {
+		return admissionRetired
+	}
+	if lane.isInFlight(signature, prepared.inputHash) {
 		_, tl := logger_domain.From(ctx, log)
-		tl.Trace("This exact build is already running; the waiter will be notified by it.")
-		return false
+		tl.Trace(ctx, "This exact build is already running; the waiter will be notified by it.")
+		return admissionCovered
 	}
-	if s.isUnhashedInFlight(signature) {
-		s.heldForRunning = append(s.heldForRunning, heldRequest{request: request, prepared: prepared})
-		return false
+	if lane.isUnhashedInFlight(signature) {
+		lane.heldForRunning = append(lane.heldForRunning, heldRequest{request: request, prepared: prepared})
+		return admissionCovered
 	}
-	s.enqueuePreparedLocked(signature, request, prepared)
-	return true
+	lane.enqueuePreparedLocked(signature, request, prepared, true)
+	return admissionQueued
 }
 
 // isUnhashedInFlight reports whether a matching build in the current epoch is still
@@ -300,10 +317,10 @@ func (s *coordinatorService) enqueueUnlessInFlight(ctx context.Context, request 
 // Takes signature (string) which is the request's signature.
 //
 // Returns bool which is true while such a build is preparing its sources.
-func (s *coordinatorService) isUnhashedInFlight(signature string) bool {
-	running := s.inFlight.Load()
+func (lane *buildLane) isUnhashedInFlight(signature string) bool {
+	running := lane.inFlight.Load()
 	return running != nil && running.inputHash == "" && running.signature == signature &&
-		running.epoch == s.invalidationEpoch.Load()
+		running.epoch == lane.service.invalidationEpoch.Load()
 }
 
 // releaseHeldRequests queues held requests whose inputs the running build does not cover.
@@ -314,84 +331,97 @@ func (s *coordinatorService) isUnhashedInFlight(signature string) bool {
 // Returns bool which is true when any request was queued.
 //
 // Concurrency: The queue lock protects held and pending requests during transfer.
-func (s *coordinatorService) releaseHeldRequests(inputHash string) bool {
-	s.pendingMu.Lock()
-	defer s.pendingMu.Unlock()
+func (lane *buildLane) releaseHeldRequests(inputHash string) bool {
+	lane.pendingMu.Lock()
+	defer lane.pendingMu.Unlock()
 	queued := false
-	for _, held := range s.heldForRunning {
+	for _, held := range lane.heldForRunning {
 		if inputHash != "" && held.prepared.inputHash == inputHash {
 			continue
 		}
-		s.enqueuePreparedLocked(signatureOf(held.request, held.prepared), held.request, held.prepared)
+		lane.enqueuePreparedLocked(signatureOf(held.request, held.prepared), held.request, held.prepared, true)
 		queued = true
 	}
-	s.heldForRunning = nil
+	lane.heldForRunning = nil
 	return queued
 }
 
-// enqueuePreparedBuild queues a request and its source snapshot.
-//
-// A newer request with the same signature replaces both the queued request and its
-// snapshot.
+// enqueuePreparedBuild queues a prepared request, replacing the pending request and its
+// snapshot together under the queue lock.
 //
 // Takes request (*coordinator_dto.BuildRequest) which specifies the build to queue.
 // Takes prepared (*preparedSources) which supplies the source snapshot, or is nil to
 // prepare sources on the build loop.
 //
+// Returns bool which is false when the lane was retired and the request not queued.
+func (lane *buildLane) enqueuePreparedBuild(ctx context.Context, request *coordinator_dto.BuildRequest, prepared *preparedSources) bool {
+	return lane.enqueueBuild(ctx, request, prepared, false)
+}
+
+// requeueBuild queues a build again after its run ended without a result to deliver, and
+// wakes the lane.
+//
+// Takes request (*coordinator_dto.BuildRequest) which is the build to run again.
+// Takes attended (bool) which is true when only waiting callers asked for the build.
+func (lane *buildLane) requeueBuild(ctx context.Context, request *coordinator_dto.BuildRequest, attended bool) {
+	lane.enqueueBuild(ctx, request, nil, attended)
+	lane.wakeBuildLoop(ctx, lane.service.debounceFor(request))
+}
+
+// enqueueBuild queues a request and its source snapshot.
+//
+// Takes request (*coordinator_dto.BuildRequest) which specifies the build to queue.
+// Takes prepared (*preparedSources) which supplies the source snapshot, or is nil.
+// Takes attended (bool) which is true when a waiting caller asked for the build.
+//
+// Returns bool which is false when the lane was retired and the request not queued.
+//
 // Concurrency: The queue lock protects the request and its snapshot during replacement.
-func (s *coordinatorService) enqueuePreparedBuild(ctx context.Context, request *coordinator_dto.BuildRequest, prepared *preparedSources) {
+func (lane *buildLane) enqueueBuild(ctx context.Context, request *coordinator_dto.BuildRequest, prepared *preparedSources, attended bool) bool {
 	_, tl := logger_domain.From(ctx, log)
 	signature := signatureOf(request, prepared)
-	s.pendingMu.Lock()
-	superseded := s.enqueuePreparedLocked(signature, request, prepared)
-	s.pendingMu.Unlock()
-	if superseded {
-		tl.Trace("Superseded a queued build request for the same target with a newer one.")
+	lane.pendingMu.Lock()
+	if lane.retired {
+		lane.pendingMu.Unlock()
+		return false
 	}
+	superseded := lane.enqueuePreparedLocked(signature, request, prepared, attended)
+	lane.pendingMu.Unlock()
+	if superseded {
+		tl.Trace(ctx, "Superseded a queued build request for the same target with a newer one.")
+	}
+	return true
 }
 
 // enqueuePreparedLocked queues a request, replacing a queued one with the same signature.
+//
+// A signature queued once without a waiting caller stays unattended until it is dequeued,
+// so a waiter's request replacing it cannot make its build abandonable.
 //
 // Callers must hold pendingMu.
 //
 // Takes signature (string) which is the request's signature, computed before the lock.
 // Takes request (*coordinator_dto.BuildRequest) which selects the build to queue.
 // Takes prepared (*preparedSources) which the build reuses, or nil.
+// Takes attended (bool) which is true when a waiting caller asked for the build.
 //
 // Returns bool which is true when a queued request was replaced.
-func (s *coordinatorService) enqueuePreparedLocked(signature string, request *coordinator_dto.BuildRequest, prepared *preparedSources) bool {
-	if s.pendingBuilds == nil {
-		s.pendingBuilds = make(map[string]*coordinator_dto.BuildRequest)
-	}
-	if s.pendingPrepared == nil {
-		s.pendingPrepared = make(map[*coordinator_dto.BuildRequest]*preparedSources)
-	}
-	previous, superseded := s.pendingBuilds[signature]
+func (lane *buildLane) enqueuePreparedLocked(signature string, request *coordinator_dto.BuildRequest, prepared *preparedSources, attended bool) bool {
+	previous, superseded := lane.pendingBuilds[signature]
 	if superseded {
-		delete(s.pendingPrepared, previous)
+		delete(lane.pendingPrepared, previous)
 	}
 	if prepared != nil {
-		s.pendingPrepared[request] = prepared
+		lane.pendingPrepared[request] = prepared
 	}
-	s.pendingBuilds[signature] = request
+	if !attended || !request.RequestKind().IsEditor() {
+		lane.pendingUnattended[signature] = struct{}{}
+	}
+	lane.pendingBuilds[signature] = request
 	if !superseded {
-		s.pendingOrder = append(s.pendingOrder, signature)
+		lane.pendingOrder = append(lane.pendingOrder, signature)
 	}
 	return superseded
-}
-
-// signalRebuild wakes the build loop without blocking. The wake is coalesced (the signal
-// has capacity one), which is safe because the loop drains every pending build per wake:
-// a skipped signal is always covered by the pending wake that will drain the just-queued
-// request.
-func (s *coordinatorService) signalRebuild(ctx context.Context) {
-	_, tl := logger_domain.From(ctx, log)
-	select {
-	case s.rebuildSignal <- struct{}{}:
-		tl.Trace("Build loop signalled.")
-	default:
-		tl.Trace("Build loop already signalled; wake coalesced.")
-	}
 }
 
 // takeNextPendingBuild removes the oldest queued request, including a queued nil request.
@@ -401,23 +431,23 @@ func (s *coordinatorService) signalRebuild(ctx context.Context) {
 // queued.
 // Returns bool which reports whether a request was dequeued.
 //
-// Concurrency: The build loop holds buildMu while this method locks the pending queue.
-func (s *coordinatorService) takeNextPendingBuild() (*coordinator_dto.BuildRequest, *preparedSources, bool) {
-	s.pendingMu.Lock()
-	defer s.pendingMu.Unlock()
-	for len(s.pendingOrder) > 0 {
-		signature := s.pendingOrder[0]
-		s.pendingOrder = s.pendingOrder[1:]
-		request, queued := s.pendingBuilds[signature]
+// Concurrency: The lane's loop holds buildMu while this method locks the pending queue.
+func (lane *buildLane) takeNextPendingBuild() (*coordinator_dto.BuildRequest, *preparedSources, bool) {
+	lane.pendingMu.Lock()
+	defer lane.pendingMu.Unlock()
+	for len(lane.pendingOrder) > 0 {
+		signature := lane.pendingOrder[0]
+		lane.pendingOrder = lane.pendingOrder[1:]
+		request, queued := lane.pendingBuilds[signature]
 		if !queued {
 			continue
 		}
-		delete(s.pendingBuilds, signature)
-		return s.markDequeuedLocked(signature, request)
+		delete(lane.pendingBuilds, signature)
+		return lane.markDequeuedLocked(signature, request)
 	}
-	for signature, request := range s.pendingBuilds {
-		delete(s.pendingBuilds, signature)
-		return s.markDequeuedLocked(signature, request)
+	for signature, request := range lane.pendingBuilds {
+		delete(lane.pendingBuilds, signature)
+		return lane.markDequeuedLocked(signature, request)
 	}
 	return nil, nil, false
 }
@@ -433,13 +463,21 @@ func (s *coordinatorService) takeNextPendingBuild() (*coordinator_dto.BuildReque
 // Returns *coordinator_dto.BuildRequest which is request.
 // Returns *preparedSources which is nil when the caller prepared none.
 // Returns bool which is always true.
-func (s *coordinatorService) markDequeuedLocked(signature string, request *coordinator_dto.BuildRequest) (*coordinator_dto.BuildRequest, *preparedSources, bool) {
-	prepared := s.takePreparedLocked(request)
+func (lane *buildLane) markDequeuedLocked(signature string, request *coordinator_dto.BuildRequest) (*coordinator_dto.BuildRequest, *preparedSources, bool) {
+	prepared := lane.takePreparedLocked(request)
 	inputHash := ""
 	if prepared != nil {
 		inputHash = prepared.inputHash
 	}
-	s.inFlight.Store(&inFlightBuild{signature: signature, inputHash: inputHash, epoch: s.invalidationEpoch.Load()})
+	_, unattended := lane.pendingUnattended[signature]
+	delete(lane.pendingUnattended, signature)
+	lane.inFlight.Store(&inFlightBuild{
+		abandon:   nil,
+		signature: signature,
+		inputHash: inputHash,
+		epoch:     lane.service.invalidationEpoch.Load(),
+		attended:  !unattended,
+	})
 	return request, prepared, true
 }
 
@@ -450,9 +488,9 @@ func (s *coordinatorService) markDequeuedLocked(signature string, request *coord
 // Takes request (*coordinator_dto.BuildRequest) which is the dequeued request.
 //
 // Returns *preparedSources which is nil when the caller prepared none.
-func (s *coordinatorService) takePreparedLocked(request *coordinator_dto.BuildRequest) *preparedSources {
-	prepared := s.pendingPrepared[request]
-	delete(s.pendingPrepared, request)
+func (lane *buildLane) takePreparedLocked(request *coordinator_dto.BuildRequest) *preparedSources {
+	prepared := lane.pendingPrepared[request]
+	delete(lane.pendingPrepared, request)
 	return prepared
 }
 
@@ -479,7 +517,8 @@ func (s *coordinatorService) preparedForPendingBuild(
 // contents.
 //
 // The signature covers targets, classification, request kind, fault tolerance and
-// resolver. A nil request has an empty signature.
+// resolver. A single-use request has its own sink and never shares a build. A nil request
+// has an empty signature.
 //
 // Takes request (*coordinator_dto.BuildRequest) which is identified.
 //
@@ -487,6 +526,9 @@ func (s *coordinatorService) preparedForPendingBuild(
 func buildRequestSignature(request *coordinator_dto.BuildRequest) string {
 	if request == nil {
 		return ""
+	}
+	if request.Lifetime.UsedOnce() {
+		return combineHashes(requestFingerprint(request), fmt.Sprintf("used-once:%p", request))
 	}
 	return requestFingerprint(request)
 }

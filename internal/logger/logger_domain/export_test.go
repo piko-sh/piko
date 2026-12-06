@@ -21,7 +21,6 @@
 package logger_domain
 
 import (
-	"context"
 	"log/slog"
 
 	"go.opentelemetry.io/otel/trace"
@@ -44,7 +43,7 @@ func SetDefaultFactory(f *LogFactory) {
 	defaultFactory.Store(f)
 }
 
-func GetLoggerForPackage(f *LogFactory, name string) Logger {
+func GetLoggerForPackage(f *LogFactory, name string) *Logger {
 	return f.getLoggerForPackage(name)
 }
 
@@ -54,15 +53,14 @@ var (
 	NewMockStackTraceProvider    = newMockStackTraceProvider
 	NewLifecycleManager          = newLifecycleManager
 	DefaultLifecycleManager      = defaultLifecycleManager
-	NewMockLoggerWithContext     = newMockLoggerWithContext
 	OtelAttrsFromSlog            = otelAttrsFromSlog
 	AddAttrRecursive             = addAttrRecursive
 	OtelAttrPool                 = &otelAttrPool
 	NewStackTraceFromFrames      = newStackTraceFromFrames
 )
 
-func NewLoggerWithStackTraceProvider(logger *slog.Logger, tracer trace.Tracer, provider StackTraceProvider, ctx ...context.Context) Logger {
-	return newLoggerWithStackTraceProvider(logger, tracer, provider, ctx...)
+func NewLoggerWithStackTraceProvider(logger *slog.Logger, tracer trace.Tracer, provider StackTraceProvider) *Logger {
+	return newLoggerWithStackTraceProvider(logger, tracer, provider)
 }
 
 func NewNotificationHandlerWithOptions(next slog.Handler, notificationPort NotificationPort, minLevel slog.Level, clk clock.Clock, lifecycle *LifecycleManager) *NotificationHandler {
@@ -71,8 +69,4 @@ func NewNotificationHandlerWithOptions(next slog.Handler, notificationPort Notif
 
 func NewNotificationHandlerWithClock(next slog.Handler, notificationPort NotificationPort, minLevel slog.Level, clk clock.Clock) *NotificationHandler {
 	return newNotificationHandlerWithClock(next, notificationPort, minLevel, clk)
-}
-
-func GetHooks(m *MockLogger) []SpanLifecycleHook {
-	return m.hooks
 }

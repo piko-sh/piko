@@ -22,6 +22,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"sync"
 	"time"
 
@@ -69,11 +70,11 @@ type cryptoService struct {
 	// breaker guards against failures in the encryption provider service.
 	breaker *gobreaker.CircuitBreaker[any]
 
-	// activeKeyID is the key identifier used for encryption operations.
+	// activeKeyID is the key identifier used for encryption operations. Guarded by keyMu.
 	activeKeyID string
 
 	// deprecatedKeyIDs holds the list of key IDs that have been rotated out and should no
-	// longer be used for encryption.
+	// longer be used for encryption. Guarded by keyMu.
 	deprecatedKeyIDs []string
 
 	// directModeMaxConcurrency limits parallel KMS calls when envelope encryption is
@@ -82,6 +83,10 @@ type cryptoService struct {
 
 	// mu guards localProviderFactory and dataKeyCache for thread-safe access.
 	mu sync.RWMutex
+
+	// keyMu guards activeKeyID and deprecatedKeyIDs, which RotateKey changes while
+	// encryption calls read them.
+	keyMu sync.RWMutex
 
 	// enableAutoReEncrypt controls whether data encrypted with a deprecated key is
 	// automatically re-encrypted with the current key.
@@ -104,7 +109,7 @@ type ServiceOption func(*cryptoService)
 // Returns string which is the encrypted ciphertext.
 // Returns error when encryption fails.
 func (s *cryptoService) Encrypt(ctx context.Context, plaintext string) (string, error) {
-	return s.EncryptWithKey(ctx, plaintext, s.activeKeyID)
+	return s.EncryptWithKey(ctx, plaintext, s.currentActiveKeyID())
 }
 
 // EncryptWithKey encrypts plaintext using a specific key.
@@ -153,7 +158,7 @@ func (s *cryptoService) EncryptWithKey(ctx context.Context, plaintext string, ke
 
 	duration := time.Since(startTime).Milliseconds()
 	s.recordOperationMetrics(ctx, provider, opEncrypt, statusSuccess, duration)
-	l.Trace("Encryption completed",
+	l.Trace(ctx, "Encryption completed",
 		logger_domain.Int64(attributeKeyDurationMS, duration),
 		logger_domain.String("key_id", keyID),
 		logger_domain.String(attributeKeyProvider, string(goroutine.SafeCallValue(ctx, safeCallCryptoType, func() crypto_dto.ProviderType { return provider.Type() }))),
@@ -208,7 +213,7 @@ func (s *cryptoService) Decrypt(ctx context.Context, ciphertext string) (string,
 
 	duration := time.Since(startTime).Milliseconds()
 	s.recordOperationMetrics(ctx, provider, opDecrypt, statusSuccess, duration)
-	l.Trace("Decryption completed",
+	l.Trace(ctx, "Decryption completed",
 		logger_domain.Int64(attributeKeyDurationMS, duration),
 		logger_domain.String("key_id", metadata.KeyID),
 		logger_domain.String(attributeKeyProvider, metadata.Provider),
@@ -222,7 +227,7 @@ func (s *cryptoService) Decrypt(ctx context.Context, ciphertext string) (string,
 // Returns string which is the active key identifier.
 // Returns error when the key identifier cannot be retrieved.
 func (s *cryptoService) GetActiveKeyID(_ context.Context) (string, error) {
-	return s.activeKeyID, nil
+	return s.currentActiveKeyID(), nil
 }
 
 // NewEncrypt creates a new encryption builder.
@@ -289,6 +294,17 @@ func (s *cryptoService) NewStreamDecrypt() *StreamDecryptBuilder {
 	}
 }
 
+// currentActiveKeyID returns the active key identifier under the key lock.
+//
+// Returns string which is the active key identifier.
+//
+// Concurrency: Safe for concurrent use.
+func (s *cryptoService) currentActiveKeyID() string {
+	s.keyMu.RLock()
+	defer s.keyMu.RUnlock()
+	return s.activeKeyID
+}
+
 // WithLocalProviderFactory sets a factory for creating local providers used in envelope
 // encryption.
 //
@@ -339,11 +355,12 @@ func NewCryptoService(ctx context.Context, cacheService cache_domain.Service, co
 		dataKeyCache:             nil,
 		breaker:                  newCryptoCircuitBreaker(),
 		activeKeyID:              config.ActiveKeyID,
-		deprecatedKeyIDs:         config.DeprecatedKeyIDs,
+		deprecatedKeyIDs:         slices.Clone(config.DeprecatedKeyIDs),
 		enableAutoReEncrypt:      config.EnableAutoReEncrypt,
 		enableEnvelopeEncryption: config.EnableEnvelopeEncryption,
 		directModeMaxConcurrency: directModeConcurrency,
 		mu:                       sync.RWMutex{},
+		keyMu:                    sync.RWMutex{},
 	}
 
 	for _, opt := range opts {
@@ -368,16 +385,16 @@ func NewCryptoService(ctx context.Context, cacheService cache_domain.Service, co
 		}
 
 		s.dataKeyCache = dkCache
-		l.Internal("Data key cache enabled for crypto service (SecureBytes)",
+		l.Internal(ctx, "Data key cache enabled for crypto service (SecureBytes)",
 			logger_domain.String("factory", "crypto-secure-bytes"),
 			logger_domain.Int("max_size", config.DataKeyCacheMaxSize),
 			logger_domain.Duration("ttl", config.DataKeyCacheTTL))
 	}
 
 	if s.enableEnvelopeEncryption {
-		l.Internal("Crypto service using envelope encryption mode (data key briefly in memory)")
+		l.Internal(ctx, "Crypto service using envelope encryption mode (data key briefly in memory)")
 	} else {
-		l.Notice("Crypto service using DIRECT KMS mode (no keys in memory, slower)",
+		l.Notice(ctx, "Crypto service using DIRECT KMS mode (no keys in memory, slower)",
 			logger_domain.Int("max_concurrency", s.directModeMaxConcurrency))
 	}
 

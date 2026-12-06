@@ -720,14 +720,13 @@ func BenchmarkPlainTextWalker_ComplexEmail(b *testing.B) {
 
 func TestPlainTextWalker_HandleTextWithRichText(t *testing.T) {
 
-	node := &ast_domain.TemplateNode{
+	node := (&ast_domain.TemplateNode{
 		NodeType: ast_domain.NodeText,
-		RichText: []ast_domain.TextPart{
-			{IsLiteral: true, Literal: "Hello "},
-			{IsLiteral: false, Literal: "{{ .Name }}"},
-			{IsLiteral: true, Literal: " World"},
-		},
-	}
+	}).SetRichText([]ast_domain.TextPart{
+		{IsLiteral: true, Literal: "Hello "},
+		{IsLiteral: false, Literal: "{{ .Name }}"},
+		{IsLiteral: true, Literal: " World"},
+	})
 
 	result := walkNodes(t, node)
 	assert.Equal(t, "Hello World", result)
@@ -735,12 +734,11 @@ func TestPlainTextWalker_HandleTextWithRichText(t *testing.T) {
 
 func TestPlainTextWalker_HandleTextWithEmptyRichText(t *testing.T) {
 
-	node := &ast_domain.TemplateNode{
+	node := (&ast_domain.TemplateNode{
 		NodeType: ast_domain.NodeText,
-		RichText: []ast_domain.TextPart{
-			{IsLiteral: false, Literal: "{{ .Dynamic }}"},
-		},
-	}
+	}).SetRichText([]ast_domain.TextPart{
+		{IsLiteral: false, Literal: "{{ .Dynamic }}"},
+	})
 
 	result := walkNodes(t, node)
 	assert.Empty(t, result)

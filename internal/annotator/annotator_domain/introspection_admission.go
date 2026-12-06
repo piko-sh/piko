@@ -21,8 +21,6 @@ package annotator_domain
 import (
 	"errors"
 	"fmt"
-
-	"piko.sh/piko/internal/annotator/annotator_dto"
 )
 
 var (
@@ -32,13 +30,15 @@ var (
 
 // admitRefresh rejects edits that change a template input to cached type introspection.
 //
-// Takes cached (*annotator_dto.ParsedComponent) which is the introspected component.
-// Takes fresh (*annotator_dto.ParsedComponent) which is the refreshed component.
+// Takes sourcePath (string) which names the edited component.
+// Takes before (string) which is the introspection digest the snapshot was introspected
+// with.
+// Takes after (string) which is the introspection digest of the edited component.
 //
-// Returns error when the template inputs differ, wrapping ErrIntrospectionStale.
-func admitRefresh(cached, fresh *annotator_dto.ParsedComponent) error {
-	if Phase1ProjectionOf(cached).Equal(Phase1ProjectionOf(fresh)) {
+// Returns error when the digests differ, wrapping ErrIntrospectionStale.
+func admitRefresh(sourcePath, before, after string) error {
+	if before == after {
 		return nil
 	}
-	return fmt.Errorf("%w: %s changed an input of type introspection", ErrIntrospectionStale, fresh.SourcePath)
+	return fmt.Errorf("%w: %s changed an input of type introspection", ErrIntrospectionStale, sourcePath)
 }

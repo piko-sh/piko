@@ -387,7 +387,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 														},
 														DeclarationLocation: ast_domain.Location{
 															Line:   45,
-															Column: 2,
+															Column: 5,
 														},
 													},
 													BaseCodeGenVarName:  new("testdata_modules_composite_widgets_widgets_actionbutton_44cbbf81Data_action_btn_1239629d"),
@@ -416,7 +416,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 													},
 													DeclarationLocation: ast_domain.Location{
 														Line:   45,
-														Column: 2,
+														Column: 5,
 													},
 												},
 												BaseCodeGenVarName:  new("testdata_modules_composite_widgets_widgets_actionbutton_44cbbf81Data_action_btn_1239629d"),
@@ -526,7 +526,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 													},
 													DeclarationLocation: ast_domain.Location{
 														Line:   45,
-														Column: 2,
+														Column: 5,
 													},
 												},
 												BaseCodeGenVarName:  new("testdata_modules_composite_widgets_widgets_actionbutton_44cbbf81Data_action_btn_1239629d"),
@@ -555,7 +555,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 												},
 												DeclarationLocation: ast_domain.Location{
 													Line:   45,
-													Column: 2,
+													Column: 5,
 												},
 											},
 											BaseCodeGenVarName:  new("testdata_modules_composite_widgets_widgets_actionbutton_44cbbf81Data_action_btn_1239629d"),
@@ -578,7 +578,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 											},
 											DeclarationLocation: ast_domain.Location{
 												Line:   45,
-												Column: 2,
+												Column: 5,
 											},
 										},
 										BaseCodeGenVarName:  new("testdata_modules_composite_widgets_widgets_actionbutton_44cbbf81Data_action_btn_1239629d"),
@@ -726,8 +726,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																Column: 19,
 															},
 															DeclarationLocation: ast_domain.Location{
-																Line:   32,
-																Column: 23,
+																Line:   39,
+																Column: 5,
 															},
 														},
 														BaseCodeGenVarName:  new("testdata_modules_ui_components_components_button_127f2b1dData_btn_action_btn_1239629d_04e13e48"),
@@ -755,8 +755,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 															Column: 19,
 														},
 														DeclarationLocation: ast_domain.Location{
-															Line:   32,
-															Column: 23,
+															Line:   39,
+															Column: 5,
 														},
 													},
 													BaseCodeGenVarName:  new("testdata_modules_ui_components_components_button_127f2b1dData_btn_action_btn_1239629d_04e13e48"),
@@ -778,8 +778,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 														Column: 19,
 													},
 													DeclarationLocation: ast_domain.Location{
-														Line:   32,
-														Column: 23,
+														Line:   39,
+														Column: 5,
 													},
 												},
 												BaseCodeGenVarName:  new("testdata_modules_ui_components_components_button_127f2b1dData_btn_action_btn_1239629d_04e13e48"),
@@ -879,7 +879,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 														},
 														DeclarationLocation: ast_domain.Location{
 															Line:   46,
-															Column: 2,
+															Column: 5,
 														},
 													},
 													BaseCodeGenVarName:  new("testdata_modules_composite_widgets_widgets_actionbutton_44cbbf81Data_action_btn_1239629d"),
@@ -908,7 +908,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 													},
 													DeclarationLocation: ast_domain.Location{
 														Line:   46,
-														Column: 2,
+														Column: 5,
 													},
 												},
 												BaseCodeGenVarName:  new("testdata_modules_composite_widgets_widgets_actionbutton_44cbbf81Data_action_btn_1239629d"),
@@ -1018,7 +1018,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 													},
 													DeclarationLocation: ast_domain.Location{
 														Line:   46,
-														Column: 2,
+														Column: 5,
 													},
 												},
 												BaseCodeGenVarName:  new("testdata_modules_composite_widgets_widgets_actionbutton_44cbbf81Data_action_btn_1239629d"),
@@ -1047,7 +1047,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 												},
 												DeclarationLocation: ast_domain.Location{
 													Line:   46,
-													Column: 2,
+													Column: 5,
 												},
 											},
 											BaseCodeGenVarName:  new("testdata_modules_composite_widgets_widgets_actionbutton_44cbbf81Data_action_btn_1239629d"),
@@ -1070,7 +1070,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 											},
 											DeclarationLocation: ast_domain.Location{
 												Line:   46,
-												Column: 2,
+												Column: 5,
 											},
 										},
 										BaseCodeGenVarName:  new("testdata_modules_composite_widgets_widgets_actionbutton_44cbbf81Data_action_btn_1239629d"),

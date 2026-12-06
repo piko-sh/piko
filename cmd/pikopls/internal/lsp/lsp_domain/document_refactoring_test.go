@@ -19,7 +19,6 @@
 package lsp_domain
 
 import (
-	"context"
 	"testing"
 
 	protocol "github.com/politepixels/golang-language-server"
@@ -61,7 +60,7 @@ func TestGetRenameEdits(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result, err := tc.document.GetRenameEdits(context.Background(), tc.position, tc.newName)
+			result, err := tc.document.GetRenameEdits(t.Context(), tc.position, tc.newName)
 			if err != nil {
 				t.Fatalf("GetRenameEdits() returned unexpected error: %v", err)
 			}

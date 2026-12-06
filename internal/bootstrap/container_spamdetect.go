@@ -82,22 +82,22 @@ func (c *Container) createDefaultSpamDetectService() {
 	}
 	ctx := c.GetAppContext()
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("Creating default SpamDetectService...")
+	l.Internal(ctx, "Creating default SpamDetectService...")
 
 	if len(c.spamdetectDetectors) > 0 {
-		l.Internal("Using spam detection detectors registered via options")
+		l.Internal(ctx, "Using spam detection detectors registered via options")
 		c.buildSpamDetectServiceFromDetectors(ctx)
 		return
 	}
 
 	enabled := deref(c.serverConfig.Security.SpamDetectEnabled, false)
 	if !enabled {
-		l.Internal("Spam detection not configured; spam detection service disabled.")
+		l.Internal(ctx, "Spam detection not configured; spam detection service disabled.")
 		c.spamdetectService = spamdetect_domain.NewDisabledSpamDetectService()
 		return
 	}
 
-	l.Internal("Creating built-in detectors from config")
+	l.Internal(ctx, "Creating built-in detectors from config")
 	c.buildSpamDetectServiceFromConfig(ctx)
 }
 
@@ -109,20 +109,20 @@ func (c *Container) buildSpamDetectServiceFromDetectors(ctx context.Context) {
 	service, err := spamdetect_domain.NewSpamDetectService(serviceConfig)
 	if err != nil {
 		c.spamdetectErr = fmt.Errorf("creating spam detection service: %w", err)
-		l.Error("Failed to create spam detection service", logger_domain.Error(c.spamdetectErr))
+		l.Error(ctx, "Failed to create spam detection service", logger_domain.Error(c.spamdetectErr))
 		return
 	}
 
 	for name, detector := range c.spamdetectDetectors {
 		if err := service.RegisterDetector(ctx, name, detector); err != nil {
 			c.spamdetectErr = fmt.Errorf("registering spam detection detector %q: %w", name, err)
-			l.Error("Failed to register spam detection detector",
+			l.Error(ctx, "Failed to register spam detection detector",
 				logger_domain.String("detector", name),
 				logger_domain.Error(c.spamdetectErr),
 			)
 			return
 		}
-		l.Internal("Registered spam detection detector", logger_domain.String("detector", name))
+		l.Internal(ctx, "Registered spam detection detector", logger_domain.String("detector", name))
 	}
 
 	if c.spamdetectFeedbackStore != nil {
@@ -132,7 +132,7 @@ func (c *Container) buildSpamDetectServiceFromDetectors(ctx context.Context) {
 	c.spamdetectService = service
 	registerCloseableForShutdown(c.GetAppContext(), "SpamDetectService", service)
 
-	l.Internal("Spam detection service created",
+	l.Internal(ctx, "Spam detection service created",
 		logger_domain.Int("detectors", len(c.spamdetectDetectors)))
 }
 
@@ -145,7 +145,7 @@ func (c *Container) buildSpamDetectServiceFromConfig(ctx context.Context) {
 	service, err := spamdetect_domain.NewSpamDetectService(serviceConfig)
 	if err != nil {
 		c.spamdetectErr = fmt.Errorf("creating spam detection service: %w", err)
-		l.Error("Failed to create spam detection service", logger_domain.Error(c.spamdetectErr))
+		l.Error(ctx, "Failed to create spam detection service", logger_domain.Error(c.spamdetectErr))
 		return
 	}
 
@@ -165,7 +165,7 @@ func (c *Container) buildSpamDetectServiceFromConfig(ctx context.Context) {
 	})
 	if err != nil {
 		c.spamdetectErr = fmt.Errorf("registering built-in detectors: %w", err)
-		l.Error("Failed to register built-in detectors", logger_domain.Error(c.spamdetectErr))
+		l.Error(ctx, "Failed to register built-in detectors", logger_domain.Error(c.spamdetectErr))
 		return
 	}
 
@@ -176,7 +176,7 @@ func (c *Container) buildSpamDetectServiceFromConfig(ctx context.Context) {
 	c.spamdetectService = service
 	registerCloseableForShutdown(c.GetAppContext(), "SpamDetectService", service)
 
-	l.Internal("Spam detection service created with built-in detectors")
+	l.Internal(ctx, "Spam detection service created with built-in detectors")
 }
 
 // spamDetectServiceConfig builds the service config from server config values.

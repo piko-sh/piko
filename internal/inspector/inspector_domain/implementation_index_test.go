@@ -23,6 +23,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"piko.sh/piko/internal/inspector/inspector_dto"
 )
 
@@ -465,4 +466,96 @@ func TestImplementationIndex(t *testing.T) {
 		impls := index.FindImplementations("pkg/a", "NonExistent")
 		assert.Empty(t, impls)
 	})
+}
+
+func canonicalImplementationTypeData() *inspector_dto.TypeData {
+	return &inspector_dto.TypeData{
+		Packages: map[string]*inspector_dto.Package{
+			"example.org/store": {
+				Path: "example.org/store",
+				Name: "store",
+				NamedTypes: map[string]*inspector_dto.Type{
+					"Store": {
+						Name:                 "Store",
+						UnderlyingTypeString: "interface{Get(key models.Key) models.Value}",
+						Methods: []*inspector_dto.Method{{
+							Name: "Get",
+							Signature: inspector_dto.FunctionSignature{
+								Params:           []string{"models.Key"},
+								Results:          []string{"models.Value"},
+								CanonicalParams:  []string{"example.org/a/models.Key"},
+								CanonicalResults: []string{"example.org/a/models.Value"},
+							},
+						}},
+					},
+				},
+			},
+			"example.org/aliased": {
+				Path: "example.org/aliased",
+				Name: "aliased",
+				NamedTypes: map[string]*inspector_dto.Type{
+					"Memory": {
+						Name:                 "Memory",
+						UnderlyingTypeString: "struct{}",
+						Methods: []*inspector_dto.Method{{
+							Name: "Get",
+							Signature: inspector_dto.FunctionSignature{
+								Params:           []string{"m.Key"},
+								Results:          []string{"m.Value"},
+								CanonicalParams:  []string{"example.org/a/models.Key"},
+								CanonicalResults: []string{"example.org/a/models.Value"},
+							},
+						}},
+					},
+				},
+			},
+			"example.org/collision": {
+				Path: "example.org/collision",
+				Name: "collision",
+				NamedTypes: map[string]*inspector_dto.Type{
+					"Impostor": {
+						Name:                 "Impostor",
+						UnderlyingTypeString: "struct{}",
+						Methods: []*inspector_dto.Method{{
+							Name: "Get",
+							Signature: inspector_dto.FunctionSignature{
+								Params:           []string{"models.Key"},
+								Results:          []string{"models.Value"},
+								CanonicalParams:  []string{"example.org/b/models.Key"},
+								CanonicalResults: []string{"example.org/b/models.Value"},
+							},
+						}},
+					},
+				},
+			},
+		},
+	}
+}
+
+func TestImplementationIndex_ComparesCanonicalSignatures(t *testing.T) {
+	t.Parallel()
+
+	index := NewImplementationIndex(canonicalImplementationTypeData())
+	implementors := index.FindImplementations("example.org/store", "Store")
+
+	names := make([]string, 0, len(implementors))
+	for _, implementor := range implementors {
+		names = append(names, implementor.PackagePath+"."+implementor.TypeName)
+	}
+	assert.Equal(t, []string{"example.org/aliased.Memory"}, names)
+}
+
+func TestCanonicalSignatureString(t *testing.T) {
+	t.Parallel()
+
+	canonical := inspector_dto.FunctionSignature{
+		Params:           []string{"m.Key", "...m.Option"},
+		Results:          []string{"m.Value", "error"},
+		CanonicalParams:  []string{"example.org/models.Key", "...example.org/models.Option"},
+		CanonicalResults: []string{"example.org/models.Value", "error"},
+	}
+	assert.Equal(t, "func(example.org/models.Key, ...example.org/models.Option) (example.org/models.Value, error)", canonicalSignatureString(canonical))
+
+	plain := inspector_dto.FunctionSignature{Params: []string{"m.Key"}, Results: []string{"m.Value"}}
+	assert.Equal(t, "func(m.Key) m.Value", canonicalSignatureString(plain))
 }

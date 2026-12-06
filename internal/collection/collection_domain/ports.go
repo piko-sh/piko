@@ -528,6 +528,15 @@ type CollectionService interface {
 	//
 	// Returns error when resource cleanup fails.
 	Close() error
+
+	// ContentVersion finds the content digest of a static collection in the current project.
+	//
+	// Takes directive (*collection_dto.CollectionDirectiveInfo) which names the collection.
+	//
+	// Returns string which is the digest.
+	// Returns bool which is false when the collection cannot be versioned.
+	// Returns error when versioning fails.
+	ContentVersion(ctx context.Context, directive *collection_dto.CollectionDirectiveInfo) (string, bool, error)
 }
 
 // CollectionDirectiveInfo contains parsed information from a p-collection directive. It

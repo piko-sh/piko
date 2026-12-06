@@ -51,7 +51,7 @@ func (s *collectionService) expandStaticCollection(
 	directive *collection_dto.CollectionDirectiveInfo,
 ) ([]*collection_dto.CollectionEntryPoint, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("Expanding static collection",
+	l.Internal(ctx, "Expanding static collection",
 		logger_domain.String(logKeyProvider, provider.Name()),
 		logger_domain.String(logKeyCollection, directive.CollectionName))
 
@@ -60,14 +60,14 @@ func (s *collectionService) expandStaticCollection(
 		return nil, fmt.Errorf("resolving content source for collection %q: %w", directive.CollectionName, err)
 	}
 
-	l.Trace("Calling provider FetchStaticContent",
+	l.Trace(ctx, "Calling provider FetchStaticContent",
 		logger_domain.String("collection", directive.CollectionName))
 	items, err := provider.FetchStaticContent(ctx, directive.CollectionName, source)
 	if err != nil {
 		return nil, fmt.Errorf("fetching static content: %w", err)
 	}
 
-	l.Internal("Fetched static content",
+	l.Internal(ctx, "Fetched static content",
 		logger_domain.String(logKeyProvider, provider.Name()),
 		logger_domain.String(logKeyCollection, directive.CollectionName),
 		logger_domain.Int(logKeyItemCount, len(items)))
@@ -93,7 +93,7 @@ func (s *collectionService) expandStaticCollection(
 			IsHybrid:             false,
 		}
 
-		l.Trace("Created virtual entry point",
+		l.Trace(ctx, "Created virtual entry point",
 			logger_domain.String("url", items[i].URL),
 			logger_domain.String("locale", items[i].Locale),
 			logger_domain.String("translation_key", items[i].TranslationKey))
@@ -117,7 +117,7 @@ func (*collectionService) expandDynamicCollection(
 	directive *collection_dto.CollectionDirectiveInfo,
 ) ([]*collection_dto.CollectionEntryPoint, error) {
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("Creating dynamic collection route",
+	l.Internal(ctx, "Creating dynamic collection route",
 		logger_domain.String(logKeyProvider, provider.Name()),
 		logger_domain.String(logKeyCollection, directive.CollectionName),
 		logger_domain.String("route", directive.RoutePath))
@@ -157,7 +157,7 @@ func (s *collectionService) expandHybridCollection(
 	directive *collection_dto.CollectionDirectiveInfo,
 ) ([]*collection_dto.CollectionEntryPoint, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("Expanding hybrid collection (ISR)",
+	l.Internal(ctx, "Expanding hybrid collection (ISR)",
 		logger_domain.String(logKeyProvider, provider.Name()),
 		logger_domain.String(logKeyCollection, directive.CollectionName))
 
@@ -219,7 +219,7 @@ func (s *collectionService) resolveContentSource(
 
 		s.trackExternalSandbox(moduleSandbox)
 
-		l.Internal("Resolved external module content source",
+		l.Internal(ctx, "Resolved external module content source",
 			logger_domain.String("module_path", directive.ContentModulePath),
 			logger_domain.String("content_root", contentRoot))
 
@@ -230,7 +230,7 @@ func (s *collectionService) resolveContentSource(
 		}, nil
 	}
 
-	l.Trace("Using local content source",
+	l.Trace(ctx, "Using local content source",
 		logger_domain.String("base_path", directive.BasePath))
 
 	return collection_dto.ContentSource{
@@ -294,27 +294,27 @@ func (s *collectionService) fetchAndPrepareHybridContent(
 		return nil, "", nil, fmt.Errorf("fetching static content for hybrid: %w", err)
 	}
 
-	l.Internal("Fetched static content for hybrid snapshot",
+	l.Internal(ctx, "Fetched static content for hybrid snapshot",
 		logger_domain.String(logKeyProvider, provider.Name()),
 		logger_domain.String(logKeyCollection, directive.CollectionName),
 		logger_domain.Int(logKeyItemCount, len(items)))
 
 	etag, err := provider.ComputeETag(ctx, directive.CollectionName, source)
 	if err != nil {
-		l.Warn("Failed to compute ETag, falling back to static mode",
+		l.Warn(ctx, "Failed to compute ETag, falling back to static mode",
 			logger_domain.String(logKeyProvider, provider.Name()),
 			logger_domain.String(logKeyCollection, directive.CollectionName),
 			logger_domain.Error(err))
 		return nil, "", nil, fmt.Errorf("computing ETag for collection %q: %w", directive.CollectionName, err)
 	}
 
-	l.Trace("Computed ETag for hybrid collection",
+	l.Trace(ctx, "Computed ETag for hybrid collection",
 		logger_domain.String(logKeyCollection, directive.CollectionName),
 		logger_domain.String("etag", etag))
 
 	blob, err := s.encoder.EncodeCollection(items)
 	if err != nil {
-		l.Warn("Failed to encode hybrid snapshot, falling back to static mode",
+		l.Warn(ctx, "Failed to encode hybrid snapshot, falling back to static mode",
 			logger_domain.String(logKeyProvider, provider.Name()),
 			logger_domain.String(logKeyCollection, directive.CollectionName),
 			logger_domain.Error(err))
@@ -343,7 +343,7 @@ func (s *collectionService) registerHybridDirectiveSnapshot(
 	hybridConfig := buildHybridConfigFromDirective(directive)
 	s.hybridRegistry.Register(ctx, providerName, collectionName, blob, etag, hybridConfig)
 
-	l.Internal("Registered hybrid snapshot",
+	l.Internal(ctx, "Registered hybrid snapshot",
 		logger_domain.String(logKeyProvider, providerName),
 		logger_domain.String(logKeyCollection, collectionName),
 		logger_domain.String("etag", etag),
@@ -389,7 +389,7 @@ func (*collectionService) createHybridEntryPoints(
 			IsHybrid:             true,
 		}
 
-		l.Trace("Created hybrid entry point",
+		l.Trace(ctx, "Created hybrid entry point",
 			logger_domain.String("url", items[i].URL),
 			logger_domain.String("locale", items[i].Locale))
 	}

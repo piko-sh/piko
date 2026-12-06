@@ -190,34 +190,34 @@ func TestApplyProviderOptions(t *testing.T) {
 			expectedBurst: 1000,
 		},
 		{
-			name: "withRateLimit option overrides defaults",
+			name: "WithRateLimit option overrides defaults",
 			opts: []ProviderOption{
-				withRateLimit(50, 25),
+				WithRateLimit(50, 25),
 			},
 			expectNil:     false,
 			expectedBurst: 25,
 		},
 		{
-			name: "withUnlimitedRate option overrides defaults",
+			name: "WithUnlimitedRate option overrides defaults",
 			opts: []ProviderOption{
-				withUnlimitedRate(),
+				WithUnlimitedRate(),
 			},
 			expectNil: true,
 		},
 		{
-			name: "Multiple options - last one wins (withRateLimit)",
+			name: "Multiple options - last one wins (WithRateLimit)",
 			opts: []ProviderOption{
-				withUnlimitedRate(),
-				withRateLimit(10, 5),
+				WithUnlimitedRate(),
+				WithRateLimit(10, 5),
 			},
 			expectNil:     false,
 			expectedBurst: 5,
 		},
 		{
-			name: "Multiple options - last one wins (withUnlimitedRate)",
+			name: "Multiple options - last one wins (WithUnlimitedRate)",
 			opts: []ProviderOption{
-				withRateLimit(10, 5),
-				withUnlimitedRate(),
+				WithRateLimit(10, 5),
+				WithUnlimitedRate(),
 			},
 			expectNil: true,
 		},

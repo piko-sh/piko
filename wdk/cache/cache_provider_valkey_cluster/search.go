@@ -70,7 +70,7 @@ func (a *ValkeyClusterAdapter[K, V]) ensureIndexExists(ctx context.Context) erro
 	if indices, err := response.AsStrSlice(); err == nil {
 		if slices.Contains(indices, a.indexName) {
 			a.indexCreated = true
-			l.Internal("Valkey Search index already exists", logger.String(logKeyIndex, a.indexName))
+			l.Internal(ctx, "Valkey Search index already exists", logger.String(logKeyIndex, a.indexName))
 			return nil
 		}
 	}
@@ -116,15 +116,15 @@ func (a *ValkeyClusterAdapter[K, V]) createIndex(ctx context.Context) error {
 			}
 			fieldCount++
 		case cache.FieldTypeText:
-			l.Internal("Skipping TEXT field in Valkey Search index (not supported)",
+			l.Internal(ctx, "Skipping TEXT field in Valkey Search index (not supported)",
 				logger.String("field", field.Name),
 				logger.String(logKeyIndex, a.indexName))
 		case cache.FieldTypeGeo:
-			l.Internal("Skipping GEO field in Valkey Search index (not supported)",
+			l.Internal(ctx, "Skipping GEO field in Valkey Search index (not supported)",
 				logger.String("field", field.Name),
 				logger.String(logKeyIndex, a.indexName))
 		case cache.FieldTypeVector:
-			l.Internal("Skipping VECTOR field in Valkey Search index (not supported)",
+			l.Internal(ctx, "Skipping VECTOR field in Valkey Search index (not supported)",
 				logger.String("field", field.Name),
 				logger.String(logKeyIndex, a.indexName))
 		}
@@ -138,7 +138,7 @@ func (a *ValkeyClusterAdapter[K, V]) createIndex(ctx context.Context) error {
 		return fmt.Errorf("failed to create Valkey Search index %s: %w", a.indexName, err)
 	}
 
-	l.Internal("Created Valkey Search index",
+	l.Internal(ctx, "Created Valkey Search index",
 		logger.String(logKeyIndex, a.indexName),
 		logger.Int("fields", fieldCount))
 
@@ -324,7 +324,7 @@ func (a *ValkeyClusterAdapter[K, V]) parseSearchHit(ctx context.Context, rawResu
 
 	key, err := a.decodeKey(keyString)
 	if err != nil {
-		l.Trace("Failed to decode key from search result",
+		l.Trace(ctx, "Failed to decode key from search result",
 			logger.String(valkeyLogKeyField, keyString),
 			logger.Error(err))
 		return zero, false
@@ -346,7 +346,7 @@ func (a *ValkeyClusterAdapter[K, V]) parseSearchHit(ctx context.Context, rawResu
 
 	var value V
 	if err := json.Unmarshal([]byte(jsonString), &value); err != nil {
-		l.Trace("Failed to unmarshal search result value",
+		l.Trace(ctx, "Failed to unmarshal search result value",
 			logger.String(valkeyLogKeyField, keyString),
 			logger.Error(err))
 		return zero, false
@@ -389,14 +389,14 @@ func (a *ValkeyClusterAdapter[K, V]) indexDocument(ctx context.Context, keyStrin
 	}
 
 	if err := a.ensureIndexExists(ctx); err != nil {
-		l.Warn("Failed to ensure search index exists",
+		l.Warn(ctx, "Failed to ensure search index exists",
 			logger.String(valkeyLogKeyField, keyString),
 			logger.Error(err))
 		return
 	}
 
 	if err := a.setJSONValue(ctx, keyString, value); err != nil {
-		l.Warn("Failed to index document",
+		l.Warn(ctx, "Failed to index document",
 			logger.String(valkeyLogKeyField, keyString),
 			logger.Error(err))
 	}
@@ -489,7 +489,7 @@ func (a *ValkeyClusterAdapter[K, V]) dropIndex(ctx context.Context) {
 	command := a.client.B().Arbitrary("FT.DROPINDEX").Keys(a.indexName).Build()
 	if err := a.client.Do(ctx, command).Error(); err != nil {
 		if !isUnknownIndexError(err) {
-			l.Warn("Failed to drop search index",
+			l.Warn(ctx, "Failed to drop search index",
 				logger.String(logKeyIndex, a.indexName),
 				logger.Error(err))
 		}

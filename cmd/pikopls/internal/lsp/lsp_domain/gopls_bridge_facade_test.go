@@ -62,7 +62,7 @@ func TestGoplsBridgeActiveRequiresManager(t *testing.T) {
 	t.Parallel()
 
 	server := &Server{goplsBridgeEnabled: true, goplsManager: nil}
-	assert.False(t, server.goplsBridgeActive(), "a nil manager means the bridge is inactive")
+	assert.False(t, server.goplsBridgeActive(t.Context()), "a nil manager means the bridge is inactive")
 }
 
 func TestMapLocationsClassifiesURIs(t *testing.T) {

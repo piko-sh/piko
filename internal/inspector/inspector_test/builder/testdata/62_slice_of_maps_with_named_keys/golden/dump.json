@@ -13,6 +13,8 @@
           "defined_in_file_path": "62_slice_of_maps_with_named_keys/src/main.go",
           "type_string": "main.Response",
           "underlying_type_string": "struct{History []map[keys.RequestKey]int}",
+          "canonical_type_string": "testcase_62_slice_of_maps_with_named_keys.Response",
+          "canonical_underlying_type_string": "struct{History []map[testcase_62_slice_of_maps_with_named_keys/keys.RequestKey]int}",
           "fields": [
             {
               "definition_file_path": "62_slice_of_maps_with_named_keys/src/main.go",
@@ -22,11 +24,13 @@
               "declaring_type_name": "Response",
               "name": "History",
               "type_string": "[]map[keys.RequestKey]int",
+              "canonical_type_string": "[]map[testcase_62_slice_of_maps_with_named_keys/keys.RequestKey]int",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "element",
                   "type_string": "map[keys.RequestKey]int",
+                  "canonical_type_string": "map[testcase_62_slice_of_maps_with_named_keys/keys.RequestKey]int",
                   "role": "element",
                   "underlying_type_string": "map[keys.RequestKey]int",
                   "pkg_path": "testcase_62_slice_of_maps_with_named_keys/keys",
@@ -34,6 +38,7 @@
                     {
                       "type": "key",
                       "type_string": "keys.RequestKey",
+                      "canonical_type_string": "testcase_62_slice_of_maps_with_named_keys/keys.RequestKey",
                       "role": "key",
                       "underlying_type_string": "struct{ID string}",
                       "pkg_path": "testcase_62_slice_of_maps_with_named_keys/keys",
@@ -44,6 +49,7 @@
                     {
                       "type": "value",
                       "type_string": "int",
+                      "canonical_type_string": "int",
                       "role": "value",
                       "underlying_type_string": "int",
                       "pkg_path": "",
@@ -90,6 +96,8 @@
           "defined_in_file_path": "62_slice_of_maps_with_named_keys/src/keys/key.go",
           "type_string": "keys.RequestKey",
           "underlying_type_string": "struct{ID string}",
+          "canonical_type_string": "testcase_62_slice_of_maps_with_named_keys/keys.RequestKey",
+          "canonical_underlying_type_string": "struct{ID string}",
           "fields": [
             {
               "definition_file_path": "62_slice_of_maps_with_named_keys/src/keys/key.go",
@@ -99,6 +107,7 @@
               "declaring_type_name": "RequestKey",
               "name": "ID",
               "type_string": "string",
+              "canonical_type_string": "string",
               "raw_tag": "",
               "definition_line": 21,
               "definition_column": 25,

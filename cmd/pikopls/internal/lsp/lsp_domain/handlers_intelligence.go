@@ -39,11 +39,11 @@ import (
 func (s *Server) getDocumentForURIHandler(ctx context.Context, handlerName string, uri protocol.DocumentURI) *document {
 	ctx, l := logger_domain.From(ctx, log)
 
-	l.Debug(handlerName, logger_domain.String(keyURI, uri.Filename()))
+	l.Debug(ctx, handlerName, logger_domain.String(keyURI, uri.Filename()))
 
 	document, err := s.workspace.RunAnalysisForInteractiveRequest(ctx, uri)
 	if err != nil {
-		l.Error(handlerName+": analysis failed", logger_domain.Error(err))
+		l.Error(ctx, handlerName+": analysis failed", logger_domain.Error(err))
 		return nil
 	}
 	return document
@@ -61,11 +61,11 @@ func (s *Server) getDocumentForURIHandler(ctx context.Context, handlerName strin
 func (s *Server) getDocumentForHandler(ctx context.Context, handlerName string, uri protocol.DocumentURI, position protocol.Position) *document {
 	ctx, l := logger_domain.From(ctx, log)
 
-	l.Debug(handlerName, logger_domain.String(keyURI, uri.Filename()), logger_domain.Field(keyPosition, position))
+	l.Debug(ctx, handlerName, logger_domain.String(keyURI, uri.Filename()), logger_domain.Field(keyPosition, position))
 
 	document, err := s.workspace.RunAnalysisForInteractiveRequest(ctx, uri)
 	if err != nil {
-		l.Error(handlerName+": analysis failed", logger_domain.Error(err))
+		l.Error(ctx, handlerName+": analysis failed", logger_domain.Error(err))
 		return nil
 	}
 	return document
@@ -85,7 +85,7 @@ func (s *Server) documentWithLastKnownFallback(ctx context.Context, handlerName 
 	document, err := s.workspace.RunAnalysisForInteractiveRequest(ctx, uri)
 	if err != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Trace(handlerName+": analysis failed, attempting with last-known document", logger_domain.Error(err))
+		l.Trace(ctx, handlerName+": analysis failed, attempting with last-known document", logger_domain.Error(err))
 		document, _ = s.workspace.GetDocument(uri)
 	}
 	return document
@@ -100,7 +100,7 @@ func (s *Server) documentWithLastKnownFallback(ctx context.Context, handlerName 
 func (*Server) CompletionResolve(ctx context.Context, params *protocol.CompletionItem) (*protocol.CompletionItem, error) {
 	_, l := logger_domain.From(ctx, log)
 
-	l.Debug("CompletionResolve", logger_domain.String("label", params.Label))
+	l.Debug(ctx, "CompletionResolve", logger_domain.String("label", params.Label))
 
 	if params.Detail == "" {
 		params.Detail = "Symbol from current scope"
@@ -139,7 +139,7 @@ func (s *Server) TypeDefinition(ctx context.Context, params *protocol.TypeDefini
 func (s *Server) Implementation(ctx context.Context, params *protocol.ImplementationParams) ([]protocol.Location, error) {
 	_, l := logger_domain.From(ctx, log)
 
-	l.Debug("Implementation", logger_domain.String(keyURI, params.TextDocument.URI.Filename()), logger_domain.Field(keyPosition, params.Position))
+	l.Debug(ctx, "Implementation", logger_domain.String(keyURI, params.TextDocument.URI.Filename()), logger_domain.Field(keyPosition, params.Position))
 
 	if s.workspace == nil {
 		return []protocol.Location{}, nil
@@ -147,7 +147,7 @@ func (s *Server) Implementation(ctx context.Context, params *protocol.Implementa
 
 	document, exists := s.workspace.GetDocument(params.TextDocument.URI)
 	if !exists {
-		l.Debug("Implementation: Document not found")
+		l.Debug(ctx, "Implementation: Document not found")
 		return []protocol.Location{}, nil
 	}
 
@@ -171,7 +171,7 @@ func (s *Server) Implementation(ctx context.Context, params *protocol.Implementa
 func (s *Server) Declaration(ctx context.Context, params *protocol.DeclarationParams) ([]protocol.Location, error) {
 	ctx, l := logger_domain.From(ctx, log)
 
-	l.Debug("Declaration", logger_domain.String(keyURI, params.TextDocument.URI.Filename()), logger_domain.Field(keyPosition, params.Position))
+	l.Debug(ctx, "Declaration", logger_domain.String(keyURI, params.TextDocument.URI.Filename()), logger_domain.Field(keyPosition, params.Position))
 
 	defParams := &protocol.DefinitionParams{
 		TextDocumentPositionParams: params.TextDocumentPositionParams,
@@ -190,7 +190,7 @@ func (s *Server) Declaration(ctx context.Context, params *protocol.DeclarationPa
 func (s *Server) References(ctx context.Context, params *protocol.ReferenceParams) ([]protocol.Location, error) {
 	ctx, l := logger_domain.From(ctx, log)
 
-	l.Debug("References", logger_domain.String(keyURI, params.TextDocument.URI.Filename()), logger_domain.Field(keyPosition, params.Position))
+	l.Debug(ctx, "References", logger_domain.String(keyURI, params.TextDocument.URI.Filename()), logger_domain.Field(keyPosition, params.Position))
 
 	if document := s.getDocumentForHandler(ctx, "References", params.TextDocument.URI, params.Position); document != nil {
 		if locations, handled := s.goplsReferences(ctx, document, params.Position); handled {
@@ -200,11 +200,11 @@ func (s *Server) References(ctx context.Context, params *protocol.ReferenceParam
 
 	locations, err := s.workspace.FindAllReferences(ctx, params.TextDocument.URI, params.Position)
 	if err != nil {
-		l.Error("References: workspace search failed", logger_domain.Error(err))
+		l.Error(ctx, "References: workspace search failed", logger_domain.Error(err))
 		return []protocol.Location{}, nil
 	}
 
-	l.Debug("References found",
+	l.Debug(ctx, "References found",
 		logger_domain.Int("count", len(locations)),
 		logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
 
@@ -241,10 +241,10 @@ func (s *Server) DocumentHighlight(ctx context.Context, params *protocol.Documen
 func (s *Server) SignatureHelp(ctx context.Context, params *protocol.SignatureHelpParams) (*protocol.SignatureHelp, error) {
 	ctx, l := logger_domain.From(ctx, log)
 
-	l.Debug("SignatureHelp request received", logger_domain.String("uri", params.TextDocument.URI.Filename()))
+	l.Debug(ctx, "SignatureHelp request received", logger_domain.String("uri", params.TextDocument.URI.Filename()))
 
 	if result := s.tryFastPathSignatureHelp(ctx, params); result != nil {
-		l.Debug("SignatureHelp: fast-path succeeded",
+		l.Debug(ctx, "SignatureHelp: fast-path succeeded",
 			logger_domain.String("uri", params.TextDocument.URI.Filename()),
 			logger_domain.Int("signatures", len(result.Signatures)))
 		return result, nil
@@ -257,7 +257,7 @@ func (s *Server) SignatureHelp(ctx context.Context, params *protocol.SignatureHe
 	if help, handled := s.goplsSignatureHelp(ctx, document, params.Position); handled {
 		return help, nil
 	}
-	return document.GetSignatureHelp(params.Position)
+	return document.GetSignatureHelp(ctx, params.Position)
 }
 
 // SemanticTokensFull rejects textDocument/semanticTokens/full. Semantic tokens are not
@@ -298,7 +298,7 @@ func (*Server) SemanticTokensRange(_ context.Context, _ *protocol.SemanticTokens
 func (*Server) CodeLensResolve(ctx context.Context, params *protocol.CodeLens) (*protocol.CodeLens, error) {
 	_, l := logger_domain.From(ctx, log)
 
-	l.Debug("CodeLensResolve")
+	l.Debug(ctx, "CodeLensResolve")
 	return params, nil
 }
 
@@ -312,11 +312,11 @@ func (*Server) CodeLensResolve(ctx context.Context, params *protocol.CodeLens) (
 func (s *Server) DocumentLink(ctx context.Context, params *protocol.DocumentLinkParams) ([]protocol.DocumentLink, error) {
 	ctx, l := logger_domain.From(ctx, log)
 
-	l.Debug("DocumentLink", logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
+	l.Debug(ctx, "DocumentLink", logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
 
 	document, err := s.workspace.RunAnalysisForInteractiveRequest(ctx, params.TextDocument.URI)
 	if err != nil {
-		l.Error("DocumentLink: analysis failed", logger_domain.Error(err))
+		l.Error(ctx, "DocumentLink: analysis failed", logger_domain.Error(err))
 		return []protocol.DocumentLink{}, nil
 	}
 
@@ -332,7 +332,7 @@ func (s *Server) DocumentLink(ctx context.Context, params *protocol.DocumentLink
 func (*Server) DocumentLinkResolve(ctx context.Context, params *protocol.DocumentLink) (*protocol.DocumentLink, error) {
 	_, l := logger_domain.From(ctx, log)
 
-	l.Debug("DocumentLinkResolve")
+	l.Debug(ctx, "DocumentLinkResolve")
 	return params, nil
 }
 
@@ -362,11 +362,11 @@ func (s *Server) DocumentColor(ctx context.Context, params *protocol.DocumentCol
 func (s *Server) ColorPresentation(ctx context.Context, params *protocol.ColorPresentationParams) ([]protocol.ColorPresentation, error) {
 	ctx, l := logger_domain.From(ctx, log)
 
-	l.Debug("ColorPresentation", logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
+	l.Debug(ctx, "ColorPresentation", logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
 
 	document, err := s.workspace.RunAnalysisForInteractiveRequest(ctx, params.TextDocument.URI)
 	if err != nil {
-		l.Error("ColorPresentation: analysis failed", logger_domain.Error(err))
+		l.Error(ctx, "ColorPresentation: analysis failed", logger_domain.Error(err))
 		return []protocol.ColorPresentation{}, nil
 	}
 
@@ -382,7 +382,7 @@ func (s *Server) ColorPresentation(ctx context.Context, params *protocol.ColorPr
 func (s *Server) Rename(ctx context.Context, params *protocol.RenameParams) (*protocol.WorkspaceEdit, error) {
 	ctx, l := logger_domain.From(ctx, log)
 
-	l.Debug("Rename", logger_domain.String(keyURI, params.TextDocument.URI.Filename()), logger_domain.Field(keyPosition, params.Position), logger_domain.String("newName", params.NewName))
+	l.Debug(ctx, "Rename", logger_domain.String(keyURI, params.TextDocument.URI.Filename()), logger_domain.Field(keyPosition, params.Position), logger_domain.String("newName", params.NewName))
 
 	if document := s.getDocumentForHandler(ctx, "Rename", params.TextDocument.URI, params.Position); document != nil {
 		if edit, handled := s.goplsRename(ctx, document, params.Position, params.NewName); handled {
@@ -392,14 +392,14 @@ func (s *Server) Rename(ctx context.Context, params *protocol.RenameParams) (*pr
 
 	locations, err := s.workspace.FindAllReferences(context.WithoutCancel(ctx), params.TextDocument.URI, params.Position)
 	if err != nil {
-		l.Error("Rename: failed to find references", logger_domain.Error(err))
+		l.Error(ctx, "Rename: failed to find references", logger_domain.Error(err))
 		return &protocol.WorkspaceEdit{
 			Changes: make(map[protocol.DocumentURI][]protocol.TextEdit),
 		}, nil
 	}
 
 	if len(locations) == 0 {
-		l.Debug("Rename: no references found")
+		l.Debug(ctx, "Rename: no references found")
 		return &protocol.WorkspaceEdit{
 			Changes: make(map[protocol.DocumentURI][]protocol.TextEdit),
 		}, nil
@@ -414,7 +414,7 @@ func (s *Server) Rename(ctx context.Context, params *protocol.RenameParams) (*pr
 		editsByFile[location.URI] = append(editsByFile[location.URI], edit)
 	}
 
-	l.Debug("Rename: generated workspace edit",
+	l.Debug(ctx, "Rename: generated workspace edit",
 		logger_domain.Int("totalEdits", len(locations)),
 		logger_domain.Int("filesAffected", len(editsByFile)))
 
@@ -434,11 +434,11 @@ func (s *Server) Rename(ctx context.Context, params *protocol.RenameParams) (*pr
 func (s *Server) PrepareRename(ctx context.Context, params *protocol.PrepareRenameParams) (*protocol.Range, error) {
 	ctx, l := logger_domain.From(ctx, log)
 
-	l.Debug("PrepareRename", logger_domain.String(keyURI, params.TextDocument.URI.Filename()), logger_domain.Field(keyPosition, params.Position))
+	l.Debug(ctx, "PrepareRename", logger_domain.String(keyURI, params.TextDocument.URI.Filename()), logger_domain.Field(keyPosition, params.Position))
 
 	document, err := s.workspace.RunAnalysisForInteractiveRequest(ctx, params.TextDocument.URI)
 	if err != nil {
-		l.Error("PrepareRename: analysis failed", logger_domain.Error(err))
+		l.Error(ctx, "PrepareRename: analysis failed", logger_domain.Error(err))
 		return nil, nil
 	}
 
@@ -474,7 +474,7 @@ func (s *Server) FoldingRanges(ctx context.Context, params *protocol.FoldingRang
 func (*Server) IncomingCalls(ctx context.Context, params *protocol.CallHierarchyIncomingCallsParams) ([]protocol.CallHierarchyIncomingCall, error) {
 	_, l := logger_domain.From(ctx, log)
 
-	l.Debug("IncomingCalls", logger_domain.String("name", params.Item.Name))
+	l.Debug(ctx, "IncomingCalls", logger_domain.String("name", params.Item.Name))
 	return []protocol.CallHierarchyIncomingCall{}, nil
 }
 
@@ -489,7 +489,7 @@ func (*Server) IncomingCalls(ctx context.Context, params *protocol.CallHierarchy
 func (*Server) OutgoingCalls(ctx context.Context, params *protocol.CallHierarchyOutgoingCallsParams) ([]protocol.CallHierarchyOutgoingCall, error) {
 	_, l := logger_domain.From(ctx, log)
 
-	l.Debug("OutgoingCalls", logger_domain.String("name", params.Item.Name))
+	l.Debug(ctx, "OutgoingCalls", logger_domain.String("name", params.Item.Name))
 	return []protocol.CallHierarchyOutgoingCall{}, nil
 }
 
@@ -504,7 +504,7 @@ func (*Server) OutgoingCalls(ctx context.Context, params *protocol.CallHierarchy
 func (*Server) PrepareCallHierarchy(ctx context.Context, params *protocol.CallHierarchyPrepareParams) ([]protocol.CallHierarchyItem, error) {
 	_, l := logger_domain.From(ctx, log)
 
-	l.Debug("PrepareCallHierarchy", logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
+	l.Debug(ctx, "PrepareCallHierarchy", logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
 	return []protocol.CallHierarchyItem{}, nil
 }
 
@@ -535,7 +535,7 @@ func (s *Server) LinkedEditingRange(ctx context.Context, params *protocol.Linked
 func (s *Server) Moniker(ctx context.Context, params *protocol.MonikerParams) ([]protocol.Moniker, error) {
 	_, l := logger_domain.From(ctx, log)
 
-	l.Debug("Moniker", logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
+	l.Debug(ctx, "Moniker", logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
 
 	if s.workspace == nil {
 		return []protocol.Moniker{}, nil
@@ -543,7 +543,7 @@ func (s *Server) Moniker(ctx context.Context, params *protocol.MonikerParams) ([
 
 	document, exists := s.workspace.GetDocument(params.TextDocument.URI)
 	if !exists {
-		l.Debug("Moniker: Document not found")
+		l.Debug(ctx, "Moniker: Document not found")
 		return []protocol.Moniker{}, nil
 	}
 

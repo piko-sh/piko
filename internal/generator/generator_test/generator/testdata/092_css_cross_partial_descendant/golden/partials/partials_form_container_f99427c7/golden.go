@@ -80,7 +80,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar1.Children = append(tempVar1.Children, staticNode_1)
 	tempVar3 := arena.GetNode()
 	tempVar3.NodeType = pikoruntime.NodeFragment
-	_, tempVar4Slice := arena.GetAttrSlice(4)
+	_, tempVar4Slice := arena.GetAttrSlice(3)
 	tempVar3.Attributes = tempVar4Slice
 	_, tempVar5Slice := arena.GetChildSlice(2)
 	tempVar3.Children = tempVar5Slice
@@ -102,7 +102,6 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 var (
 	staticAttrs_1                []pikoruntime.HTMLAttribute // SOURCE: partials/form_container.pk, LINE: 22
 	staticNode_1                 *pikoruntime.TemplateNode   // SOURCE: partials/form_container.pk, LINE: 23
-	staticNode_1_child_0         *pikoruntime.TemplateNode   // SOURCE: partials/form_container.pk, LINE: 23
 	staticNode_2                 *pikoruntime.TemplateNode   // SOURCE: partials/input_fields.pk, LINE: 22
 	staticNode_2_child_0         *pikoruntime.TemplateNode   // SOURCE: partials/input_fields.pk, LINE: 23
 	staticNode_2_child_0_child_0 *pikoruntime.TemplateNode   // SOURCE: partials/input_fields.pk, LINE: 23
@@ -112,23 +111,13 @@ var (
 	staticNode_3_child_0_child_0 *pikoruntime.TemplateNode   // SOURCE: partials/input_fields.pk, LINE: 27
 	staticNode_3_child_1         *pikoruntime.TemplateNode   // SOURCE: partials/input_fields.pk, LINE: 28
 	staticNode_4                 *pikoruntime.TemplateNode   // SOURCE: partials/form_container.pk, LINE: 25
-	staticNode_4_child_0         *pikoruntime.TemplateNode   // SOURCE: partials/form_container.pk, LINE: 25
 )
 
 func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "form"}, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_form_container_f99427c7"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "form_container"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
-	staticNode_1.TagName = "h2"
-	staticNode_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_form_container_f99427c7"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "form-title"})
-	staticNode_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_0.TextContent = "Contact Form"
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_0)
+	staticNode_1.PrerenderedHTML = []byte("<h2 partial=\"partials_form_container_f99427c7\" p-key=\"r.0:0\" class=\"form-title\">Contact Form</h2>")
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
 	staticNode_2.TagName = "div"
@@ -191,16 +180,7 @@ func init() {
 	staticNode_3.Children = append(staticNode_3.Children, staticNode_3_child_1)
 	staticNode_4 = &pikoruntime.TemplateNode{}
 	staticNode_4.NodeType = pikoruntime.NodeElement
-	staticNode_4.TagName = "button"
-	staticNode_4.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
-	staticNode_4.Attributes = append(staticNode_4.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_form_container_f99427c7"})
-	staticNode_4.Attributes = append(staticNode_4.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2"})
-	staticNode_4.Attributes = append(staticNode_4.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "submit"})
-	staticNode_4.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_4_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_4_child_0.NodeType = pikoruntime.NodeText
-	staticNode_4_child_0.TextContent = "Submit"
-	staticNode_4.Children = append(staticNode_4.Children, staticNode_4_child_0)
+	staticNode_4.PrerenderedHTML = []byte("<button partial=\"partials_form_container_f99427c7\" p-key=\"r.0:2\" class=\"submit\">Submit</button>")
 }
 func init() {
 	pikoruntime.RegisterASTFunc("testcase_092_css_cross_partial_descendant/dist/partials/partials_form_container_f99427c7", BuildAST)

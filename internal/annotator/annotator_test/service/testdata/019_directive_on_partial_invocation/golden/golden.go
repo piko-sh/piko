@@ -157,6 +157,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 										},
 										BaseCodeGenVarName: new("__pikoLoopIdx"),
 										OriginalSourcePath: new("main.pk"),
+										Stringability:      1,
 									},
 								},
 								ItemVariable: &ast_domain.Identifier{
@@ -175,8 +176,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 										Symbol: &ast_domain.ResolvedSymbol{
 											Name: "user",
 											ReferenceLocation: ast_domain.Location{
-												Line:   30,
-												Column: 25,
+												Line:   46,
+												Column: 21,
 											},
 											DeclarationLocation: ast_domain.Location{
 												Line:   0,
@@ -184,7 +185,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 											},
 										},
 										BaseCodeGenVarName: new("user"),
-										OriginalSourcePath: new("partials/user_badge.pk"),
+										OriginalSourcePath: new("main.pk"),
 									},
 								},
 								Collection: &ast_domain.MemberExpression{
@@ -237,7 +238,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 												},
 												DeclarationLocation: ast_domain.Location{
 													Line:   31,
-													Column: 23,
+													Column: 2,
 												},
 											},
 											BaseCodeGenVarName:  new("pageData"),
@@ -266,7 +267,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 											},
 											DeclarationLocation: ast_domain.Location{
 												Line:   31,
-												Column: 23,
+												Column: 2,
 											},
 										},
 										BaseCodeGenVarName:  new("pageData"),
@@ -293,7 +294,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 										},
 										DeclarationLocation: ast_domain.Location{
 											Line:   31,
-											Column: 23,
+											Column: 2,
 										},
 									},
 									BaseCodeGenVarName:  new("pageData"),
@@ -315,7 +316,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 										},
 										DeclarationLocation: ast_domain.Location{
 											Line:   31,
-											Column: 23,
+											Column: 2,
 										},
 									},
 									BaseCodeGenVarName:  new("pageData"),
@@ -338,7 +339,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 									},
 									DeclarationLocation: ast_domain.Location{
 										Line:   31,
-										Column: 23,
+										Column: 2,
 									},
 								},
 								BaseCodeGenVarName:  new("pageData"),
@@ -396,8 +397,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 											Symbol: &ast_domain.ResolvedSymbol{
 												Name: "user",
 												ReferenceLocation: ast_domain.Location{
-													Line:   30,
-													Column: 25,
+													Line:   46,
+													Column: 21,
 												},
 												DeclarationLocation: ast_domain.Location{
 													Line:   0,
@@ -405,7 +406,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 												},
 											},
 											BaseCodeGenVarName: new("user"),
-											OriginalSourcePath: new("partials/user_badge.pk"),
+											OriginalSourcePath: new("main.pk"),
 										},
 									},
 								},
@@ -782,31 +783,31 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 												Stringability:      1,
 											},
 											Expression: &ast_domain.Identifier{
-												Name: "user",
+												Name: "__pikoLoopIdx",
 												RelativeLocation: ast_domain.Location{
-													Line:   1,
-													Column: 1,
+													Line:   0,
+													Column: 0,
 												},
 												GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 													ResolvedType: &ast_domain.ResolvedTypeInfo{
-														TypeExpression:       typeExprFromString("models.User"),
-														PackageAlias:         "models",
-														CanonicalPackagePath: "testcase_19_directive_on_partial_invocation/models",
-														UnderlyingTypeString: "struct{ID int; Name string; IsActive bool}",
+														TypeExpression:       typeExprFromString("int"),
+														PackageAlias:         "",
+														CanonicalPackagePath: "",
 													},
 													Symbol: &ast_domain.ResolvedSymbol{
-														Name: "user",
+														Name: "__pikoLoopIdx",
 														ReferenceLocation: ast_domain.Location{
 															Line:   30,
-															Column: 25,
+															Column: 5,
 														},
 														DeclarationLocation: ast_domain.Location{
 															Line:   0,
 															Column: 0,
 														},
 													},
-													BaseCodeGenVarName: new("user"),
+													BaseCodeGenVarName: new("__pikoLoopIdx"),
 													OriginalSourcePath: new("partials/user_badge.pk"),
+													Stringability:      1,
 												},
 											},
 										},
@@ -1146,20 +1147,19 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 														Stringability:      1,
 													},
 													Expression: &ast_domain.Identifier{
-														Name: "user",
+														Name: "__pikoLoopIdx",
 														RelativeLocation: ast_domain.Location{
-															Line:   1,
-															Column: 1,
+															Line:   0,
+															Column: 0,
 														},
 														GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 															ResolvedType: &ast_domain.ResolvedTypeInfo{
-																TypeExpression:       typeExprFromString("models.User"),
-																PackageAlias:         "models",
-																CanonicalPackagePath: "testcase_19_directive_on_partial_invocation/models",
-																UnderlyingTypeString: "struct{ID int; Name string; IsActive bool}",
+																TypeExpression:       typeExprFromString("int"),
+																PackageAlias:         "",
+																CanonicalPackagePath: "",
 															},
 															Symbol: &ast_domain.ResolvedSymbol{
-																Name: "user",
+																Name: "__pikoLoopIdx",
 																ReferenceLocation: ast_domain.Location{
 																	Line:   30,
 																	Column: 25,
@@ -1169,8 +1169,9 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																	Column: 0,
 																},
 															},
-															BaseCodeGenVarName: new("user"),
+															BaseCodeGenVarName: new("__pikoLoopIdx"),
 															OriginalSourcePath: new("partials/user_badge.pk"),
+															Stringability:      1,
 														},
 													},
 												},
@@ -1273,8 +1274,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																	Column: 12,
 																},
 																DeclarationLocation: ast_domain.Location{
-																	Line:   26,
-																	Column: 2,
+																	Line:   25,
+																	Column: 5,
 																},
 															},
 															PropDataSource: &ast_domain.PropDataSource{
@@ -1321,8 +1322,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 																Column: 12,
 															},
 															DeclarationLocation: ast_domain.Location{
-																Line:   26,
-																Column: 2,
+																Line:   25,
+																Column: 5,
 															},
 														},
 														PropDataSource: &ast_domain.PropDataSource{
@@ -1363,8 +1364,8 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 															Column: 12,
 														},
 														DeclarationLocation: ast_domain.Location{
-															Line:   26,
-															Column: 2,
+															Line:   25,
+															Column: 5,
 														},
 													},
 													PropDataSource: &ast_domain.PropDataSource{

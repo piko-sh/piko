@@ -74,7 +74,7 @@ type ResponsiveVariant = image_dto.ResponsiveVariant
 // PlaceholderSpec holds settings for creating LQIP placeholders.
 type PlaceholderSpec = image_dto.PlaceholderSpec
 
-// Logger is the logging interface used by media providers.
+// Logger is the logger used by media providers.
 type Logger = logger.Logger
 
 // Attr is a structured log attribute (key-value pair).
@@ -208,6 +208,20 @@ type DASHResult = video_dto.DASHResult
 
 // TranscodeResult represents the outcome of a basic transcode operation.
 type TranscodeResult = video_dto.TranscodeResult
+
+// NewVideoService creates a video service that uses the supplied transcoders. The
+// service retains the transcoders map.
+//
+// Takes transcoders (map[string]VideoTranscoderPort) which maps names to transcoders.
+// Takes defaultProvider (string) which names the default transcoder.
+// Takes config (VideoServiceConfig) which sets service limits. Nonpositive limits
+// use defaults.
+//
+// Returns VideoService which dispatches work to the registered transcoders.
+// Returns error when transcoders is empty or defaultProvider is empty or unregistered.
+func NewVideoService(transcoders map[string]VideoTranscoderPort, defaultProvider string, config VideoServiceConfig) (VideoService, error) {
+	return video_domain.NewService(transcoders, defaultProvider, config)
+}
 
 // NewService creates a new image service instance.
 //

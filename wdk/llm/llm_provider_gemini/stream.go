@@ -82,9 +82,9 @@ func (p *geminiProvider) Stream(ctx context.Context, request *llm_dto.Completion
 	}
 
 	config := p.buildGenerateContentConfig(request)
-	contents := p.buildContents(request.Messages)
+	contents := p.buildContents(ctx, request.Messages)
 
-	l.Debug("Starting Gemini streaming completion",
+	l.Debug(ctx, "Starting Gemini streaming completion",
 		logger.String("model", modelName),
 		logger.Int("message_count", len(request.Messages)),
 	)

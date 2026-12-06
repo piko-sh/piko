@@ -909,7 +909,7 @@ func (w *Watchdog) CapturePreDeathSnapshot(ctx context.Context) {
 	w.mu.Unlock()
 
 	_, l := logger_domain.From(ctx, log)
-	l.Notice("Capturing pre-death diagnostic snapshot")
+	l.Notice(ctx, "Capturing pre-death diagnostic snapshot")
 
 	preDeathContext := captureContext{Rule: "pre_death", Observed: 0, Threshold: 0}
 	w.captureAndStoreProfile(ctx, profileTypeHeap, preDeathContext)
@@ -933,7 +933,7 @@ func (w *Watchdog) CapturePreDeathSnapshot(ctx context.Context) {
 // cleanly stopped so the next process start can distinguish clean exits from crashes.
 //
 // Safe for concurrent use; protected by the watchdog's mutex.
-func (w *Watchdog) Stop() {
+func (w *Watchdog) Stop(ctx context.Context) {
 	w.mu.Lock()
 	if w.stopped {
 		w.mu.Unlock()
@@ -946,12 +946,12 @@ func (w *Watchdog) Stop() {
 
 	w.captureWG.Wait()
 
-	w.waitBounded(&w.backgroundWG, backgroundDrainTimeout, "background")
+	w.waitBounded(ctx, &w.backgroundWG, backgroundDrainTimeout, "background")
 
-	w.closeAllEventSubscribers(context.Background())
+	w.closeAllEventSubscribers(ctx)
 
 	if w.profileStore != nil {
-		w.markStartupHistoryStopped(context.Background())
+		w.markStartupHistoryStopped(ctx)
 		_ = w.profileStore.close()
 	}
 }
@@ -1110,7 +1110,7 @@ func (w *Watchdog) GetWatchdogStatus(_ context.Context) *WatchdogStatusInfo {
 //
 // Safe for concurrent use; the wait runs on a goroutine spawned per call; that goroutine
 // outlives an abandoned wait and ends when the group drains.
-func (w *Watchdog) waitBounded(group *sync.WaitGroup, timeout time.Duration, name string) {
+func (w *Watchdog) waitBounded(ctx context.Context, group *sync.WaitGroup, timeout time.Duration, name string) {
 	drained := make(chan struct{})
 
 	go func() {
@@ -1124,8 +1124,8 @@ func (w *Watchdog) waitBounded(group *sync.WaitGroup, timeout time.Duration, nam
 	select {
 	case <-drained:
 	case <-timer.C():
-		_, l := logger_domain.From(context.Background(), log)
-		l.Warn("Watchdog shutdown abandoned a wait that did not finish in time",
+		_, l := logger_domain.From(ctx, log)
+		l.Warn(ctx, "Watchdog shutdown abandoned a wait that did not finish in time",
 			String("wait_group", name),
 			String("timeout", timeout.String()),
 		)
@@ -1158,7 +1158,7 @@ func (w *Watchdog) resolveHeapThreshold(ctx context.Context) {
 	}
 
 	_, l := logger_domain.From(ctx, log)
-	l.Warn("GOMEMLIMIT is not configured; the watchdog will use the absolute heap "+
+	l.Warn(ctx, "GOMEMLIMIT is not configured; the watchdog will use the absolute heap "+
 		"threshold. In containerised environments, use piko.WithAutoMemoryLimit for "+
 		"accurate OOM-aware monitoring",
 		logger_domain.Uint64("heap_threshold_bytes", threshold),
@@ -1186,9 +1186,9 @@ func (w *Watchdog) checkProfilingController(ctx context.Context) {
 	}
 
 	_, l := logger_domain.From(ctx, log)
-	l.Warn("Watchdog has no profiling controller; all profile captures " +
-		"(continuous, threshold-triggered, pre-death, contention) will be " +
-		"silently dropped. Add piko.WithMonitoringProfiling() to your " +
+	l.Warn(ctx, "Watchdog has no profiling controller; all profile captures "+
+		"(continuous, threshold-triggered, pre-death, contention) will be "+
+		"silently dropped. Add piko.WithMonitoringProfiling() to your "+
 		"WithMonitoring options to enable captures.")
 }
 
@@ -1207,8 +1207,8 @@ func (w *Watchdog) checkMemProfileRate(ctx context.Context) {
 	w.mu.Unlock()
 
 	_, l := logger_domain.From(ctx, log)
-	l.Warn("runtime.MemProfileRate is 0; heap and allocs captures are disarmed. " +
-		"Set piko.WithProfilingMemProfileRate (default 524288) to re-enable " +
+	l.Warn(ctx, "runtime.MemProfileRate is 0; heap and allocs captures are disarmed. "+
+		"Set piko.WithProfilingMemProfileRate (default 524288) to re-enable "+
 		"heap-based watchdog rules")
 
 	w.sendNotification(ctx, NewMemProfileRateDisabledEvent())
@@ -1277,7 +1277,7 @@ func (w *Watchdog) handleLoopPanic(ctx context.Context, recovered any) {
 	watchdogLoopPanicCount.Add(ctx, 1)
 
 	_, l := logger_domain.From(ctx, log)
-	l.Error("Watchdog evaluation loop panicked",
+	l.Error(ctx, "Watchdog evaluation loop panicked",
 		String("panic", fmt.Sprintf("%v", recovered)),
 		String("stack", string(debug.Stack())),
 	)
@@ -1389,7 +1389,7 @@ func (w *Watchdog) storeCapturedProfile(
 
 	timestamp, err := w.profileStore.write(profileType, profileData)
 	if err != nil {
-		l.Error("Failed to store profile",
+		l.Error(ctx, "Failed to store profile",
 			String(logFieldProfileType, profileType),
 			logger_domain.Error(err),
 		)
@@ -1402,7 +1402,7 @@ func (w *Watchdog) storeCapturedProfile(
 	w.maybeWriteGoroutineStacks(ctx, profileType, timestamp)
 	w.processStoredProfile(ctx, profileType, profileData, capCtx)
 
-	l.Notice("Watchdog captured and stored diagnostic profile",
+	l.Notice(ctx, "Watchdog captured and stored diagnostic profile",
 		String(logFieldProfileType, profileType),
 		String("rule", capCtx.Rule),
 	)
@@ -1429,7 +1429,7 @@ func (w *Watchdog) activeProfilingController(ctx context.Context, profileType st
 
 	if controller == nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Profiling controller not available, skipping capture",
+		l.Warn(ctx, "Profiling controller not available, skipping capture",
 			String(logFieldProfileType, profileType),
 		)
 		return nil, false
@@ -1453,7 +1453,7 @@ func (w *Watchdog) collectProfileBytes(ctx context.Context, controller Profiling
 
 	var buffer bytes.Buffer
 	if _, err := controller.CaptureProfile(ctx, profileType, 0, &buffer); err != nil {
-		l.Error("Failed to capture profile",
+		l.Error(ctx, "Failed to capture profile",
 			String(logFieldProfileType, profileType),
 			logger_domain.Error(err),
 		)
@@ -1464,7 +1464,7 @@ func (w *Watchdog) collectProfileBytes(ctx context.Context, controller Profiling
 
 	profileData := buffer.Bytes()
 	if int64(len(profileData)) > w.config.MaxProfileSizeBytes {
-		l.Warn("Profile exceeds maximum size, discarding to avoid memory pressure",
+		l.Warn(ctx, "Profile exceeds maximum size, discarding to avoid memory pressure",
 			String(logFieldProfileType, profileType),
 			logger_domain.Int64("profile_size_bytes", int64(len(profileData))),
 			logger_domain.Int64("max_profile_size_bytes", w.config.MaxProfileSizeBytes),
@@ -1511,7 +1511,7 @@ func (w *Watchdog) writeSidecarMetadata(ctx context.Context, profileType, timest
 
 	if err := w.profileStore.writeMetadata(profileType, timestamp, meta); err != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Failed to write capture sidecar metadata",
+		l.Warn(ctx, "Failed to write capture sidecar metadata",
 			String(logFieldProfileType, profileType),
 			logger_domain.Error(err),
 		)
@@ -1547,7 +1547,7 @@ func (w *Watchdog) maybeWriteGoroutineStacks(ctx context.Context, profileType, t
 	var buf bytes.Buffer
 	if err := profile.WriteTo(&buf, 2); err != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Failed to capture goroutine stacks sidecar",
+		l.Warn(ctx, "Failed to capture goroutine stacks sidecar",
 			String(logFieldProfileType, profileType),
 			logger_domain.Error(err),
 		)
@@ -1556,7 +1556,7 @@ func (w *Watchdog) maybeWriteGoroutineStacks(ctx context.Context, profileType, t
 
 	if err := w.profileStore.writeStacks(profileType, timestamp, buf.Bytes()); err != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Failed to write goroutine stacks sidecar",
+		l.Warn(ctx, "Failed to write goroutine stacks sidecar",
 			String(logFieldProfileType, profileType),
 			logger_domain.Error(err),
 		)
@@ -1616,7 +1616,7 @@ func (w *Watchdog) captureFlightRecorderSnapshot(ctx context.Context) {
 
 	if _, err := w.profileStore.write(profileTypeTrace, traceData); err != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Failed to store flight recorder snapshot", logger_domain.Error(err))
+		l.Warn(ctx, "Failed to store flight recorder snapshot", logger_domain.Error(err))
 		return
 	}
 
@@ -1649,7 +1649,7 @@ func (w *Watchdog) storeHeapBaseline(ctx context.Context, currentProfileData []b
 
 	if _, err := w.profileStore.write(profileTypeHeapBaseline, previousProfile); err != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Failed to store heap baseline profile", logger_domain.Error(err))
+		l.Warn(ctx, "Failed to store heap baseline profile", logger_domain.Error(err))
 	}
 }
 
@@ -1685,7 +1685,7 @@ func (w *Watchdog) sendNotification(ctx context.Context, event WatchdogEvent) {
 		})
 		if err != nil {
 			_, l := logger_domain.From(detachedCtx, log)
-			l.Warn("Failed to send watchdog notification",
+			l.Warn(detachedCtx, "Failed to send watchdog notification",
 				String("event_type", string(event.EventType)),
 				logger_domain.Error(err),
 			)
@@ -1743,7 +1743,7 @@ func (w *Watchdog) uploadProfile(ctx context.Context, profileType string, data [
 		})
 		if err != nil {
 			_, l := logger_domain.From(detachedCtx, log)
-			l.Warn("Failed to upload watchdog profile",
+			l.Warn(detachedCtx, "Failed to upload watchdog profile",
 				String(logFieldProfileType, profileType),
 				logger_domain.Error(err),
 			)

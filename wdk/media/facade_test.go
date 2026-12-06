@@ -140,3 +140,23 @@ func TestVideoErrorSentinels_AreNonNil(t *testing.T) {
 		require.NotEmpty(t, err.Error())
 	}
 }
+
+// stubVideoTranscoder satisfies VideoTranscoderPort for constructing a video service
+// without a real transcoder.
+type stubVideoTranscoder struct {
+	media.VideoTranscoderPort
+}
+
+func TestNewVideoService(t *testing.T) {
+	transcoders := map[string]media.VideoTranscoderPort{"stub": stubVideoTranscoder{}}
+
+	service, err := media.NewVideoService(transcoders, "stub", media.VideoServiceConfig{})
+	require.NoError(t, err)
+	require.NotNil(t, service)
+
+	_, err = media.NewVideoService(transcoders, "missing", media.VideoServiceConfig{})
+	require.Error(t, err, "the default provider must be registered")
+
+	_, err = media.NewVideoService(nil, "stub", media.VideoServiceConfig{})
+	require.Error(t, err, "at least one transcoder is required")
+}

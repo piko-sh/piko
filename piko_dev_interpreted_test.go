@@ -32,7 +32,7 @@ import (
 
 type stoppableDaemon struct {
 	stopErr error
-	stops int
+	stops   int
 }
 
 func (*stoppableDaemon) RunDev(context.Context) error { return nil }

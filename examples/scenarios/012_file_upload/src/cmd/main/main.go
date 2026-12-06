@@ -1,3 +1,21 @@
+// Copyright 2026 PolitePixels Limited
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// This project stands against fascism, authoritarianism, and all forms of
+// oppression. We built this to empower people, not to enable those who would
+// strip others of their rights and dignity.
+
 package main
 
 import (
@@ -62,11 +80,6 @@ func main() {
 		panic(fmt.Sprintf("creating S3 provider: %v", err))
 	}
 
-	// Allow uploads up to 50 MB (default is 1 MB).
-	if os.Getenv("PIKO_ACTION_MAX_BODY_BYTES") == "" {
-		_ = os.Setenv("PIKO_ACTION_MAX_BODY_BYTES", "52428800")
-	}
-
 	command := piko.RunModeDev
 	if len(os.Args) > 1 {
 		command = os.Args[1]
@@ -88,6 +101,8 @@ func main() {
 				{Type: "google", URL: "https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;500;600&display=swap"},
 			},
 		}),
+		// Raise the action body limit from 1 MiB to 50 MiB for uploads.
+		piko.WithActionMaxBodyBytes(50<<20),
 		piko.WithStorageProvider("s3", s3Provider),
 		piko.WithStoragePresignBaseURL(presignBase),
 		piko.WithCSP(func(b *piko.CSPBuilder) {

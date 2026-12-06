@@ -55,12 +55,13 @@ func NewInMemoryAnnotatorService(
 	profile := annotator_domain.PlaygroundAnnotatorProfile()
 
 	return annotator_domain.NewAnnotatorService(&annotator_domain.AnnotatorServiceConfig{
-		Resolver:          resolver,
-		FSReader:          fsReader,
-		Cache:             cache,
-		CollectionService: nil,
-		TypeInspector:     annotator_domain.NewTypeInspectorBuilderAdapter(typeBuilder),
-		CSSProcessor:      profile.NewCSSProcessor(resolver),
+		Resolver:            resolver,
+		FSReader:            fsReader,
+		Cache:               cache,
+		CollectionService:   nil,
+		TypeInspector:       annotator_domain.NewTypeInspectorBuilderAdapter(typeBuilder.PrepareLite),
+		TypeInspectorConfig: nil,
+		CSSProcessor:        profile.NewCSSProcessor(resolver),
 		PathsConfig: annotator_domain.AnnotatorPathsConfig{
 			PagesSourceDir:    "pages",
 			PartialsSourceDir: "partials",

@@ -36,7 +36,7 @@ func TestStore_NewStore(t *testing.T) {
 
 func TestStore_AddTranslations(t *testing.T) {
 	store := NewStore("en-GB")
-	store.AddTranslations("en-GB", map[string]string{
+	store.AddTranslations(t.Context(), "en-GB", map[string]string{
 		"greeting": "Hello",
 		"farewell": "Goodbye",
 	})
@@ -47,7 +47,7 @@ func TestStore_AddTranslations(t *testing.T) {
 
 func TestStore_Get_Found(t *testing.T) {
 	store := NewStore("en-GB")
-	store.AddTranslations("en-GB", map[string]string{
+	store.AddTranslations(t.Context(), "en-GB", map[string]string{
 		"greeting": "Hello, ${name}!",
 	})
 
@@ -58,7 +58,7 @@ func TestStore_Get_Found(t *testing.T) {
 
 func TestStore_Get_NotFound(t *testing.T) {
 	store := NewStore("en-GB")
-	store.AddTranslations("en-GB", map[string]string{
+	store.AddTranslations(t.Context(), "en-GB", map[string]string{
 		"greeting": "Hello",
 	})
 
@@ -69,11 +69,11 @@ func TestStore_Get_NotFound(t *testing.T) {
 
 func TestStore_Get_LocaleFallback(t *testing.T) {
 	store := NewStore("en")
-	store.AddTranslations("en", map[string]string{
+	store.AddTranslations(t.Context(), "en", map[string]string{
 		"greeting": "Hello",
 		"farewell": "Goodbye",
 	})
-	store.AddTranslations("en-GB", map[string]string{
+	store.AddTranslations(t.Context(), "en-GB", map[string]string{
 		"greeting": "Hello, mate!",
 	})
 
@@ -88,7 +88,7 @@ func TestStore_Get_LocaleFallback(t *testing.T) {
 
 func TestStore_Get_DefaultLocaleFallback(t *testing.T) {
 	store := NewStore("en")
-	store.AddTranslations("en", map[string]string{
+	store.AddTranslations(t.Context(), "en", map[string]string{
 		"greeting": "Hello",
 	})
 
@@ -97,9 +97,41 @@ func TestStore_Get_DefaultLocaleFallback(t *testing.T) {
 	assert.Equal(t, "Hello", entry.Template)
 }
 
+func TestStore_GetWithLocale_ReportsMatchedLocale(t *testing.T) {
+	store := NewStore("en")
+	store.AddTranslations(t.Context(), "en", map[string]string{
+		"greeting": "Hello",
+		"farewell": "Goodbye",
+	})
+	store.AddTranslations(t.Context(), "en-GB", map[string]string{
+		"greeting": "Hello, mate!",
+	})
+
+	tests := []struct {
+		name       string
+		locale     string
+		key        string
+		wantLocale string
+		wantFound  bool
+	}{
+		{name: "exact locale", locale: "en-GB", key: "greeting", wantLocale: "en-GB", wantFound: true},
+		{name: "fallback chain", locale: "en-GB", key: "farewell", wantLocale: "en", wantFound: true},
+		{name: "default locale", locale: "fr", key: "greeting", wantLocale: "en", wantFound: true},
+		{name: "missing key", locale: "fr", key: "missing", wantLocale: "", wantFound: false},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, matched, found := store.GetWithLocale(tc.locale, tc.key)
+			assert.Equal(t, tc.wantFound, found)
+			assert.Equal(t, tc.wantLocale, matched)
+		})
+	}
+}
+
 func TestStore_Get_MissingLocale(t *testing.T) {
 	store := NewStore("en")
-	store.AddTranslations("en", map[string]string{
+	store.AddTranslations(t.Context(), "en", map[string]string{
 		"greeting": "Hello",
 	})
 
@@ -111,7 +143,7 @@ func TestStore_Get_MissingLocale(t *testing.T) {
 func TestStore_AddLocale_PreParsed(t *testing.T) {
 	store := NewStore("en")
 	parts, _ := ParseTemplate("Hello, ${name}!")
-	store.AddLocale("en", map[string]*Entry{
+	store.AddLocale(t.Context(), "en", map[string]*Entry{
 		"greeting": {
 			Template: "Hello, ${name}!",
 			Parts:    parts,
@@ -125,7 +157,7 @@ func TestStore_AddLocale_PreParsed(t *testing.T) {
 
 func TestStore_AddTranslations_ParsesPlurals(t *testing.T) {
 	store := NewStore("en")
-	store.AddTranslations("en", map[string]string{
+	store.AddTranslations(t.Context(), "en", map[string]string{
 		"items": "one item|${count} items",
 	})
 
@@ -139,7 +171,7 @@ func TestStore_AddTranslations_ParsesPlurals(t *testing.T) {
 
 func TestStore_AddTranslations_NoPluralsForms(t *testing.T) {
 	store := NewStore("en")
-	store.AddTranslations("en", map[string]string{
+	store.AddTranslations(t.Context(), "en", map[string]string{
 		"greeting": "Hello, ${name}!",
 	})
 
@@ -151,10 +183,10 @@ func TestStore_AddTranslations_NoPluralsForms(t *testing.T) {
 
 func TestStore_SetDefaultLocale(t *testing.T) {
 	store := NewStore("en")
-	store.AddTranslations("en", map[string]string{
+	store.AddTranslations(t.Context(), "en", map[string]string{
 		"greeting": "Hello",
 	})
-	store.AddTranslations("de", map[string]string{
+	store.AddTranslations(t.Context(), "de", map[string]string{
 		"greeting": "Hallo",
 	})
 
@@ -169,7 +201,7 @@ func TestStore_SetDefaultLocale(t *testing.T) {
 
 func TestStore_HasLocale(t *testing.T) {
 	store := NewStore("en")
-	store.AddTranslations("en-GB", map[string]string{
+	store.AddTranslations(t.Context(), "en-GB", map[string]string{
 		"greeting": "Hello",
 	})
 
@@ -180,9 +212,9 @@ func TestStore_HasLocale(t *testing.T) {
 
 func TestStore_Locales(t *testing.T) {
 	store := NewStore("en")
-	store.AddTranslations("en-GB", map[string]string{"a": "1"})
-	store.AddTranslations("fr-FR", map[string]string{"a": "2"})
-	store.AddTranslations("de-DE", map[string]string{"a": "3"})
+	store.AddTranslations(t.Context(), "en-GB", map[string]string{"a": "1"})
+	store.AddTranslations(t.Context(), "fr-FR", map[string]string{"a": "2"})
+	store.AddTranslations(t.Context(), "de-DE", map[string]string{"a": "3"})
 
 	locales := store.Locales()
 	assert.Len(t, locales, 3)
@@ -193,7 +225,7 @@ func TestStore_Locales(t *testing.T) {
 
 func TestStore_ConcurrentAccess(t *testing.T) {
 	store := NewStore("en")
-	store.AddTranslations("en", map[string]string{
+	store.AddTranslations(t.Context(), "en", map[string]string{
 		"greeting": "Hello",
 	})
 
@@ -221,7 +253,7 @@ func TestStore_ConcurrentWritesAreSeenAtomically(t *testing.T) {
 	)
 
 	store := NewStore("en")
-	store.AddTranslations("en", map[string]string{"greeting": "Hello"})
+	store.AddTranslations(t.Context(), "en", map[string]string{"greeting": "Hello"})
 
 	stop := make(chan struct{})
 	var readersDone sync.WaitGroup
@@ -256,12 +288,12 @@ func TestStore_ConcurrentWritesAreSeenAtomically(t *testing.T) {
 
 	for index := range batches {
 		prefix := fmt.Sprintf("x%d", index)
-		store.AddAllTranslations(Translations{
+		store.AddAllTranslations(t.Context(), Translations{
 			prefix + "-a": {"greeting": "a"},
 			prefix + "-b": {"greeting": "b"},
 		})
 		if index == batches/2 {
-			store.AddTranslations("en-GB", map[string]string{"greeting": "Hiya"})
+			store.AddTranslations(t.Context(), "en-GB", map[string]string{"greeting": "Hiya"})
 		}
 		store.SetDefaultLocale("en")
 	}
@@ -275,10 +307,10 @@ func TestStore_SnapshotsArePublishedNotMutated(t *testing.T) {
 	t.Parallel()
 
 	store := NewStore("en")
-	store.AddTranslations("en", map[string]string{"greeting": "Hello"})
+	store.AddTranslations(t.Context(), "en", map[string]string{"greeting": "Hello"})
 	before := store.snapshot.Load()
 
-	store.AddTranslations("fr", map[string]string{"greeting": "Bonjour"})
+	store.AddTranslations(t.Context(), "fr", map[string]string{"greeting": "Bonjour"})
 	store.SetDefaultLocale("fr")
 
 	assert.NotContains(t, before.locales, "fr", "an earlier snapshot must not change")
@@ -325,7 +357,7 @@ func TestBuildFallbackChain(t *testing.T) {
 
 func BenchmarkStore_Get(b *testing.B) {
 	store := NewStore("en")
-	store.AddTranslations("en", map[string]string{
+	store.AddTranslations(b.Context(), "en", map[string]string{
 		"greeting": "Hello, ${name}!",
 	})
 	b.ResetTimer()
@@ -337,10 +369,10 @@ func BenchmarkStore_Get(b *testing.B) {
 
 func BenchmarkStore_GetWithFallback(b *testing.B) {
 	store := NewStore("en")
-	store.AddTranslations("en", map[string]string{
+	store.AddTranslations(b.Context(), "en", map[string]string{
 		"greeting": "Hello",
 	})
-	store.AddTranslations("en-GB", map[string]string{})
+	store.AddTranslations(b.Context(), "en-GB", map[string]string{})
 	b.ResetTimer()
 
 	for b.Loop() {
@@ -407,7 +439,7 @@ func TestStore_AddTranslations_ReportsTemplateProblems(t *testing.T) {
 
 			store := NewStore("en-GB")
 
-			problems := store.AddTranslations("en-GB", tc.translations)
+			problems := store.AddTranslations(t.Context(), "en-GB", tc.translations)
 
 			var described []string
 			for _, problem := range problems {
@@ -432,7 +464,7 @@ func TestStore_ResolveMessage_UnparsedBrokenTemplateRendersLiterally(t *testing.
 	t.Parallel()
 
 	store := NewStore("en-GB")
-	store.AddLocale("en-GB", map[string]*Entry{
+	store.AddLocale(t.Context(), "en-GB", map[string]*Entry{
 		"broken": {Template: "Hi ${name", Parts: nil, PluralForms: nil, PluralFormsParts: nil, HasPlurals: false},
 	})
 
@@ -462,7 +494,7 @@ func TestStore_AddAllTranslations_OrdersProblemsByLocale(t *testing.T) {
 
 	store := NewStore("en-GB")
 
-	problems := store.AddAllTranslations(Translations{
+	problems := store.AddAllTranslations(t.Context(), Translations{
 		"fr-FR": {"b": "${", "ok": "Bonjour"},
 		"en-GB": {"a": "${", "ok": "Hello"},
 	})
@@ -478,8 +510,8 @@ func TestStore_AddAllTranslations_OrdersProblemsByLocale(t *testing.T) {
 
 func BenchmarkStore_GetParallel(b *testing.B) {
 	store := NewStore("en")
-	store.AddTranslations("en", map[string]string{"greeting": "Hello", "farewell": "Goodbye"})
-	store.AddTranslations("en-GB", map[string]string{"greeting": "Hiya"})
+	store.AddTranslations(b.Context(), "en", map[string]string{"greeting": "Hello", "farewell": "Goodbye"})
+	store.AddTranslations(b.Context(), "en-GB", map[string]string{"greeting": "Hiya"})
 
 	b.ReportAllocs()
 	b.RunParallel(func(pb *testing.PB) {
@@ -488,4 +520,26 @@ func BenchmarkStore_GetParallel(b *testing.B) {
 			_, _ = store.Get("en-GB", "farewell")
 		}
 	})
+}
+
+func TestStore_AddLocale_ParsesTheExpressionsOfEveryEntry(t *testing.T) {
+	t.Parallel()
+
+	parts, _ := ParseTemplate("Hello, ${name}!")
+	formParts, _ := ParsePluralForms([]string{"one ${thing}", "${count} things"})
+	store := NewStore("en")
+	store.AddLocale(t.Context(), "en", map[string]*Entry{
+		"greeting": {Template: "Hello, ${name}!", Parts: parts},
+		"things":   {Template: "one ${thing}|${count} things", PluralForms: []string{"one ${thing}", "${count} things"}, PluralFormsParts: formParts, HasPlurals: true},
+		"missing":  nil,
+	})
+
+	greeting, found := store.Get("en", "greeting")
+	require.True(t, found)
+	assert.NotNil(t, greeting.Parts[1].Expression)
+
+	things, found := store.Get("en", "things")
+	require.True(t, found)
+	assert.NotNil(t, things.PluralFormsParts[0][1].Expression)
+	assert.NotNil(t, things.PluralFormsParts[1][0].Expression)
 }

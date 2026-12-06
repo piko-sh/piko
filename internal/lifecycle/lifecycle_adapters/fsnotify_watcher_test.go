@@ -20,6 +20,7 @@ package lifecycle_adapters
 
 import (
 	"context"
+	"errors"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -743,4 +744,102 @@ func TestResolveEventType(t *testing.T) {
 		result := watcher.resolveEventType(fsnotify.Event{Name: missing, Op: fsnotify.Rename})
 		assert.Equal(t, lifecycle_dto.FileEventTypeRemove, result)
 	})
+}
+
+func TestFSNotifyWatcher_NonRecursiveDirsReportOwnEntriesOnly(t *testing.T) {
+	t.Parallel()
+
+	root := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.org/site\n"), 0o644))
+
+	watcher, err := NewFSNotifyWatcher(nil)
+	require.NoError(t, err)
+	t.Cleanup(func() { require.NoError(t, watcher.Close()) })
+	ctx, cancel := context.WithCancelCause(context.Background())
+	t.Cleanup(func() { cancel(errors.New("test finished")) })
+	events, err := watcher.Watch(ctx, nil, []string{root, filepath.Join(root, "vendor")})
+	require.NoError(t, err, "a missing non-recursive directory is skipped")
+
+	distDirectory := filepath.Join(root, "dist")
+	require.NoError(t, os.MkdirAll(distDirectory, 0o755))
+	require.Eventually(t, func() bool {
+		select {
+		case event := <-events:
+			return event.Path == distDirectory
+		default:
+			return false
+		}
+	}, 3*time.Second, 5*time.Millisecond, "the new directory is reported as an entry of the watched directory")
+	require.NoError(t, os.WriteFile(filepath.Join(root, "dist", "out.go"), []byte("package dist\n"), 0o644))
+	require.NoError(t, os.WriteFile(filepath.Join(root, "go.mod"), []byte("module example.org/site\n\ngo 1.25\n"), 0o644))
+
+	seenGoMod := false
+	deadline := time.NewTimer(3 * time.Second)
+	defer deadline.Stop()
+	for !seenGoMod {
+		select {
+		case event := <-events:
+			assert.NotEqual(t, filepath.Join(root, "dist", "out.go"), event.Path, "subdirectories are not watched")
+			seenGoMod = event.Path == filepath.Join(root, "go.mod")
+		case <-deadline.C:
+			t.Fatal("the go.mod edit was not reported")
+		}
+	}
+}
+
+func TestFSNotifyWatcher_OverflowForgetsFlatWatchesTheKernelLost(t *testing.T) {
+	t.Parallel()
+
+	created, err := NewFSNotifyWatcher(nil)
+	require.NoError(t, err)
+	watcher, ok := created.(*fsNotifyWatcher)
+	require.True(t, ok)
+	t.Cleanup(func() { _ = watcher.Close() })
+	kept := t.TempDir()
+	lost := t.TempDir()
+	require.NoError(t, watcher.WatchDirectoriesFlat(t.Context(), []string{kept, lost}))
+	require.NoError(t, watcher.watcher.Remove(lost))
+	require.True(t, watcher.WatchesDirectory(lost), "the lost watch is still believed installed")
+
+	watcher.handleWatcherError(t.Context(), fsnotify.ErrEventOverflow)
+
+	assert.False(t, watcher.WatchesDirectory(lost))
+	assert.True(t, watcher.WatchesDirectory(kept))
+}
+
+func TestFSNotifyWatcher_RemoveFlatWatchForgetsAndUnwatchesTheDirectory(t *testing.T) {
+	t.Parallel()
+
+	created, err := NewFSNotifyWatcher(nil)
+	require.NoError(t, err)
+	watcher, ok := created.(*fsNotifyWatcher)
+	require.True(t, ok)
+	t.Cleanup(func() { _ = watcher.Close() })
+	removed := t.TempDir()
+	kept := t.TempDir()
+	require.NoError(t, watcher.WatchDirectoriesFlat(t.Context(), []string{removed, kept}))
+
+	watcher.removeFlatWatch(removed)
+
+	assert.False(t, watcher.WatchesDirectory(removed))
+	assert.True(t, watcher.WatchesDirectory(kept))
+	assert.NotContains(t, watcher.watcher.WatchList(), removed)
+	assert.Contains(t, watcher.watcher.WatchList(), kept)
+	require.NoError(t, watcher.WatchDirectoriesFlat(t.Context(), []string{removed}))
+	assert.True(t, watcher.WatchesDirectory(removed))
+}
+
+func TestFSNotifyWatcher_RemoveFlatWatchAfterCloseIsANoOp(t *testing.T) {
+	t.Parallel()
+
+	created, err := NewFSNotifyWatcher(nil)
+	require.NoError(t, err)
+	watcher, ok := created.(*fsNotifyWatcher)
+	require.True(t, ok)
+	directory := t.TempDir()
+	require.NoError(t, watcher.WatchDirectoriesFlat(t.Context(), []string{directory}))
+	require.NoError(t, watcher.Close())
+
+	assert.NotPanics(t, func() { watcher.removeFlatWatch(directory) })
+	assert.False(t, watcher.WatchesDirectory(directory))
 }

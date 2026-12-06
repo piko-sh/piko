@@ -88,6 +88,10 @@ type RouteSettings struct {
 	// MaxParallelBatchWorkers caps concurrent entries in a batch. Zero uses the default.
 	MaxParallelBatchWorkers int
 
+	// MaxActionQueryArguments caps the name=value pairs a GET or HEAD action's query string
+	// may carry. Zero uses the default.
+	MaxActionQueryArguments int
+
 	// E2EMode enables end-to-end test routes in the server.
 	E2EMode bool
 
@@ -285,7 +289,7 @@ func MountRoutesFromManifest(ctx context.Context, mountConfig *MountRoutesConfig
 	ctx, span, l := log.Span(ctx, "MountRoutesFromManifest")
 	defer span.End()
 
-	l.Internal("Starting route registration from manifest")
+	l.Internal(ctx, "Starting route registration from manifest")
 	span.SetAttributes(attribute.Int("actionCount", len(mountConfig.Actions)))
 
 	e2eModeEnabled := mountConfig.RouteSettings.E2EMode
@@ -306,13 +310,13 @@ func MountRoutesFromManifest(ctx context.Context, mountConfig *MountRoutesConfig
 		attribute.Int("pageCount", pageCount),
 		attribute.Int("partialCount", partialCount),
 	)
-	l.Internal("Routes registered from manifest",
+	l.Internal(ctx, "Routes registered from manifest",
 		logger_domain.Int("pageCount", pageCount),
 		logger_domain.Int("partialCount", partialCount),
 		logger_domain.Int(logFieldActionCount, len(mountConfig.Actions)),
 	)
 
-	mountActionRoutes(mountConfig)
+	mountActionRoutes(ctx, mountConfig)
 
 	mountConfig.Router.NotFound(createNotFoundHandler(mountConfig.Router, pageErrorContext{
 		Dependencies:  mountConfig.Dependencies,
@@ -394,7 +398,7 @@ func registerPageRoute(ctx context.Context, regDependencies *routeRegistrationDe
 	ctx, l := logger_domain.From(ctx, log)
 	routePatterns := entry.GetRoutePatterns()
 	if len(routePatterns) == 0 {
-		l.Warn("Skipping page entry (no route patterns configured)",
+		l.Warn(ctx, "Skipping page entry (no route patterns configured)",
 			logger_domain.String(logFieldOriginalPath, entry.GetOriginalPath()))
 		return
 	}
@@ -422,7 +426,7 @@ func registerPageRouteForLocale(
 	_, l := logger_domain.From(ctx, log)
 	chiPattern, aliasedParamName := translateCatchAllForChi(routePattern)
 
-	l.Internal("Registering page route",
+	l.Internal(ctx, "Registering page route",
 		logger_domain.String(logFieldRoutePattern, routePattern),
 		logger_domain.String(logFieldChiPattern, chiPattern),
 		logger_domain.String(logFieldLocale, locale),
@@ -528,12 +532,12 @@ func registerPartialRoute(ctx context.Context, regDependencies *routeRegistratio
 	_, l := logger_domain.From(ctx, log)
 	routePattern := entry.GetRoutePattern()
 	if routePattern == "" {
-		l.Warn("Skipping partial entry (empty route pattern)",
+		l.Warn(ctx, "Skipping partial entry (empty route pattern)",
 			logger_domain.String(logFieldOriginalPath, entry.GetOriginalPath()))
 		return
 	}
 
-	l.Internal("Mounting route for partial",
+	l.Internal(ctx, "Mounting route for partial",
 		logger_domain.String(logFieldRoutePattern, routePattern),
 		logger_domain.String(logFieldOriginalPath, entry.GetOriginalPath()),
 		logger_domain.Bool("isE2EOnly", entry.GetIsE2EOnly()))
@@ -889,7 +893,7 @@ func handlePageRenderError(
 		if cause == nil {
 			cause = err
 		}
-		l.Trace("Page rendering cancelled (client disconnected)",
+		l.Trace(ctx, "Page rendering cancelled (client disconnected)",
 			logger_domain.String(logFieldOriginalPath, pageCtx.Entry.GetOriginalPath()),
 			logger_domain.String("cause", cause.Error()))
 		return
@@ -898,13 +902,13 @@ func handlePageRenderError(
 		if cause == nil {
 			cause = err
 		}
-		l.Warn("Page rendering timed out",
+		l.Warn(ctx, "Page rendering timed out",
 			logger_domain.String(logFieldOriginalPath, pageCtx.Entry.GetOriginalPath()),
 			logger_domain.String("cause", cause.Error()))
 		return
 	}
 
-	l.Error("Error during page stream rendering",
+	l.Error(ctx, "Error during page stream rendering",
 		logger_domain.String(logFieldError, err.Error()),
 		logger_domain.String(logFieldOriginalPath, pageCtx.Entry.GetOriginalPath()))
 	pageCtx.Span.RecordError(err)
@@ -965,11 +969,11 @@ func handlePageRequest(
 		attribute.String("url.query", request.URL.RawQuery),
 	)
 	defer span.End()
-	l := log.WithSpanContext(ctx)
+	ctx, l := logger_domain.From(ctx, log)
 
 	routePath := getMatchedPattern(request)
 	pageRequestCount.Add(ctx, 1, cachedMetricOption(routePath, request.Method))
-	l.Trace("Handling page request")
+	l.Trace(ctx, "Handling page request")
 
 	pageDef := acquirePageDef(entry.GetOriginalPath(), routePath)
 	defer releasePageDef(pageDef)
@@ -1096,7 +1100,7 @@ func handlePageProbeError(
 ) {
 	ctx, l := logger_domain.From(ctx, log)
 
-	l.Error("Error probing page", logger_domain.String(logFieldError, err.Error()),
+	l.Error(ctx, "Error probing page", logger_domain.String(logFieldError, err.Error()),
 		logger_domain.String(logFieldOriginalPath, pageCtx.Entry.GetOriginalPath()))
 	pageCtx.Span.RecordError(err)
 	pageCtx.Span.SetStatus(codes.Error, "Error probing page")
@@ -1136,7 +1140,7 @@ func validateRedirectStatusCode(ctx context.Context, statusCode int) int {
 		http.StatusTemporaryRedirect: true,
 	}
 	if !validCodes[statusCode] {
-		l.Warn("Invalid redirect status code, using 302", logger_domain.Int("providedStatus", statusCode))
+		l.Warn(ctx, "Invalid redirect status code, using 302", logger_domain.Int("providedStatus", statusCode))
 		return http.StatusFound
 	}
 	return statusCode
@@ -1156,7 +1160,7 @@ func handleRedirect(
 	ctx, l := logger_domain.From(ctx, log)
 
 	if meta.ServerRedirect != "" {
-		l.Error("ServerRedirect present in final metadata - this indicates a redirect loop was detected")
+		l.Error(ctx, "ServerRedirect present in final metadata - this indicates a redirect loop was detected")
 		http.Error(w, errMessageInternalServer, http.StatusInternalServerError)
 		span.SetStatus(codes.Error, "Server redirect loop detected")
 		return
@@ -1173,14 +1177,14 @@ func handleRedirect(
 			statusCode = http.StatusFound
 		}
 	default:
-		l.Error("RedirectRequired error without valid redirect target")
+		l.Error(ctx, "RedirectRequired error without valid redirect target")
 		http.Error(w, errMessageInternalServer, http.StatusInternalServerError)
 		span.SetStatus(codes.Error, "Invalid redirect metadata")
 		return
 	}
 
 	statusCode = validateRedirectStatusCode(ctx, statusCode)
-	l.Trace("Issuing HTTP redirect", logger_domain.String("type", redirectType),
+	l.Trace(ctx, "Issuing HTTP redirect", logger_domain.String("type", redirectType),
 		logger_domain.String("targetURL", targetURL), logger_domain.Int("statusCode", statusCode))
 
 	w.Header().Del("Content-Type")
@@ -1220,11 +1224,11 @@ func handlePartialRequest(
 		attribute.String("url.query", request.URL.RawQuery),
 	)
 	defer span.End()
-	l := log.WithSpanContext(ctx)
+	ctx, l := logger_domain.From(ctx, log)
 
 	routePath := entry.GetRoutePattern()
 	partialRequestCount.Add(ctx, 1, cachedMetricOption(routePath, request.Method))
-	l.Trace("Handling partial request")
+	l.Trace(ctx, "Handling partial request")
 
 	partialDef := acquirePartialDef(entry.GetOriginalPath(), routePath)
 	defer releasePartialDef(partialDef)
@@ -1325,7 +1329,7 @@ func handlePartialProbeError(
 ) {
 	ctx, l := logger_domain.From(ctx, log)
 
-	l.Error("Error probing partial", logger_domain.String(logFieldError, err.Error()),
+	l.Error(ctx, "Error probing partial", logger_domain.String(logFieldError, err.Error()),
 		logger_domain.String(logFieldOriginalPath, entry.GetOriginalPath()))
 	span.RecordError(err)
 	span.SetStatus(codes.Error, "Error probing partial")
@@ -1343,7 +1347,7 @@ func handlePartialRenderError(
 ) {
 	ctx, l := logger_domain.From(ctx, log)
 
-	l.Error("Error during partial stream rendering", logger_domain.String(logFieldError, err.Error()),
+	l.Error(ctx, "Error during partial stream rendering", logger_domain.String(logFieldError, err.Error()),
 		logger_domain.String(logFieldOriginalPath, entry.GetOriginalPath()))
 	span.RecordError(err)
 	span.SetStatus(codes.Error, "Error during partial stream")
@@ -1354,19 +1358,20 @@ func handlePartialRenderError(
 //
 // Takes cfg (*MountRoutesConfig) which provides the router, services, and settings needed
 // to register action routes.
-func mountActionRoutes(cfg *MountRoutesConfig) {
-	_, span, l := log.Span(context.Background(), "mountActionRoutes",
+func mountActionRoutes(ctx context.Context, cfg *MountRoutesConfig) {
+	ctx, l := logger_domain.From(ctx, log)
+	spanCtx, span, l := l.Span(ctx, "mountActionRoutes",
 		logger_domain.Int(logFieldActionCount, len(cfg.Actions)),
 	)
 	defer span.End()
 
 	if len(cfg.Actions) == 0 {
-		l.Internal("No actions to register")
+		l.Internal(spanCtx, "No actions to register")
 		span.SetStatus(codes.Ok, "No actions to register")
 		return
 	}
 
-	l.Internal("Starting action registration", logger_domain.Int(logFieldActionCount, len(cfg.Actions)))
+	l.Internal(spanCtx, "Starting action registration", logger_domain.Int(logFieldActionCount, len(cfg.Actions)))
 
 	maxBodyBytes := defaultActionMaxBodyBytes
 	if cfg.RouteSettings.ActionMaxBodyBytes > 0 {
@@ -1381,6 +1386,7 @@ func mountActionRoutes(cfg *MountRoutesConfig) {
 	handler.spamdetectService = cfg.SpamDetectService
 	handler.compressResponses = cfg.RouteSettings.ActionCompression
 	handler.maxParallelBatchWorkers = cfg.RouteSettings.MaxParallelBatchWorkers
+	handler.maxQueryArguments = cfg.RouteSettings.MaxActionQueryArguments
 	handler.requestTimeout = routeRequestTimeout(cfg.RouteSettings)
 
 	if cfg.RouteSettings.DefaultMaxSSEDurationSeconds > 0 {
@@ -1400,12 +1406,12 @@ func mountActionRoutes(cfg *MountRoutesConfig) {
 	}); ok {
 		if challengeHandler := challengeProvider.ChallengeHandler(); challengeHandler != nil {
 			cfg.Router.Get("/_piko/captcha/challenge", challengeHandler.ServeHTTP)
-			l.Internal("HMAC captcha challenge endpoint mounted at /_piko/captcha/challenge")
+			l.Internal(spanCtx, "HMAC captcha challenge endpoint mounted at /_piko/captcha/challenge")
 		}
 	}
 
 	span.SetStatus(codes.Ok, "Actions registered successfully")
-	l.Internal("Action registration complete", logger_domain.Int(logFieldActionCount, len(cfg.Actions)))
+	l.Internal(spanCtx, "Action registration complete", logger_domain.Int(logFieldActionCount, len(cfg.Actions)))
 }
 
 // extractOTelContext extracts OpenTelemetry context from request headers.
@@ -1533,7 +1539,7 @@ func renderErrorPage(
 
 	probe, err := pageCtx.Dependencies.Templater.ProbePage(errCtx, errPageDef, errReq, pageCtx.WebsiteConfig)
 	if err != nil {
-		l.Warn("Failed to probe error page",
+		l.Warn(ctx, "Failed to probe error page",
 			logger_domain.String("errorPage", errEntry.GetOriginalPath()),
 			logger_domain.Error(err))
 		return false
@@ -1553,7 +1559,7 @@ func renderErrorPage(
 		AutoLocaleHead: nil,
 	})
 	if err != nil {
-		l.Warn("Failed to render error page",
+		l.Warn(ctx, "Failed to render error page",
 			logger_domain.String("errorPage", errEntry.GetOriginalPath()),
 			logger_domain.Error(err))
 		return false

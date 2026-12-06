@@ -1,5 +1,5 @@
 {
-  "description": "Mixed modifications: template → script → template sequence",
+  "description": "Mixed modifications: template \u2192 script \u2192 template sequence",
   "requestURL": "/main",
   "isFragment": false,
   "stages": [
@@ -24,13 +24,13 @@
     },
     {
       "stage": 2,
-      "description": "Script changed - should trigger full rebuild (both caches miss)",
+      "description": "Script comment changed with a template edit - interface unchanged, so Tier 1 hits and the fast path refreshes both",
       "expectedGolden": "stage_2.html",
-      "expectTier1Miss": true,
       "expectTier2Miss": true,
-      "expectFullBuild": true,
-      "expectFastPath": false,
-      "expectChange": true
+      "expectFullBuild": false,
+      "expectFastPath": true,
+      "expectChange": true,
+      "expectTier1Hit": true
     },
     {
       "stage": 3,

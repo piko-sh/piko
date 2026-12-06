@@ -420,9 +420,9 @@ func TestParagraph_Transform_PreservesPikoDirectives_NoHeight(t *testing.T) {
 		WithChildren(textNode).
 		Build()
 
-	node.DirIf = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 		Expression: &ast_domain.Identifier{Name: "showText"},
-	}
+	})
 
 	ctx := NewTestContext().Build(node, p)
 
@@ -431,10 +431,10 @@ func TestParagraph_Transform_PreservesPikoDirectives_NoHeight(t *testing.T) {
 	require.Nil(t, errs)
 
 	assert.Equal(t, ast_domain.NodeElement, result.NodeType)
-	assert.NotNil(t, result.DirIf)
-	assert.Equal(t, "showText", result.DirIf.Expression.(*ast_domain.Identifier).Name)
+	assert.NotNil(t, result.GetDirective(ast_domain.DirectiveIf))
+	assert.Equal(t, "showText", result.GetDirective(ast_domain.DirectiveIf).Expression.(*ast_domain.Identifier).Name)
 
-	assert.Nil(t, node.DirIf)
+	assert.Nil(t, node.GetDirective(ast_domain.DirectiveIf))
 }
 
 func TestParagraph_Transform_PreservesPikoDirectives_WithHeight(t *testing.T) {
@@ -446,9 +446,9 @@ func TestParagraph_Transform_PreservesPikoDirectives_WithHeight(t *testing.T) {
 		WithChildren(textNode).
 		Build()
 
-	node.DirIf = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 		Expression: &ast_domain.Identifier{Name: "showText"},
-	}
+	})
 
 	ctx := NewTestContext().Build(node, p)
 
@@ -457,10 +457,10 @@ func TestParagraph_Transform_PreservesPikoDirectives_WithHeight(t *testing.T) {
 	require.Nil(t, errs)
 
 	assert.Equal(t, ast_domain.NodeFragment, result.NodeType)
-	assert.NotNil(t, result.DirIf)
-	assert.Equal(t, "showText", result.DirIf.Expression.(*ast_domain.Identifier).Name)
+	assert.NotNil(t, result.GetDirective(ast_domain.DirectiveIf))
+	assert.Equal(t, "showText", result.GetDirective(ast_domain.DirectiveIf).Expression.(*ast_domain.Identifier).Name)
 
-	assert.Nil(t, node.DirIf)
+	assert.Nil(t, node.GetDirective(ast_domain.DirectiveIf))
 }
 
 func TestParagraph_Transform_RightAlignment(t *testing.T) {
@@ -777,9 +777,9 @@ func TestParagraph_Transform_PmlBrPreservesPikoDirectives(t *testing.T) {
 	p := NewParagraph()
 
 	brNode := NewTestNode().WithTagName("pml-br").Build()
-	brNode.DirIf = &ast_domain.Directive{
+	brNode.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 		Expression: &ast_domain.Identifier{Name: "showBreak"},
-	}
+	})
 
 	node := NewTestNode().
 		WithTagName("pml-p").
@@ -798,8 +798,8 @@ func TestParagraph_Transform_PmlBrPreservesPikoDirectives(t *testing.T) {
 
 	convertedBr := result.Children[1]
 	assert.Equal(t, "br", convertedBr.TagName)
-	assert.NotNil(t, convertedBr.DirIf)
-	assert.Equal(t, "showBreak", convertedBr.DirIf.Expression.(*ast_domain.Identifier).Name)
+	assert.NotNil(t, convertedBr.GetDirective(ast_domain.DirectiveIf))
+	assert.Equal(t, "showBreak", convertedBr.GetDirective(ast_domain.DirectiveIf).Expression.(*ast_domain.Identifier).Name)
 }
 
 func TestProcessInlineChildren_EmptySlice(t *testing.T) {

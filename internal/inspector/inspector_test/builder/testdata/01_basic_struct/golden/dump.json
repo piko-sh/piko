@@ -11,6 +11,8 @@
           "defined_in_file_path": "01_basic_struct/src/main.go",
           "type_string": "main.User",
           "underlying_type_string": "struct{Name string; age int}",
+          "canonical_type_string": "testcase_01_basic_struct.User",
+          "canonical_underlying_type_string": "struct{Name string; age int}",
           "fields": [
             {
               "definition_file_path": "01_basic_struct/src/main.go",
@@ -20,6 +22,7 @@
               "declaring_type_name": "User",
               "name": "Name",
               "type_string": "string",
+              "canonical_type_string": "string",
               "raw_tag": "",
               "definition_line": 22,
               "definition_column": 2,

@@ -51,7 +51,7 @@ func (w *Watchdog) RunContentionDiagnostic(ctx context.Context) error {
 	}
 
 	ctx, l := logger_domain.From(ctx, log)
-	l.Notice("Starting contention diagnostic",
+	l.Notice(ctx, "Starting contention diagnostic",
 		logger_domain.String("window", w.config.ContentionDiagnosticWindowDuration.String()),
 	)
 	w.sendNotification(ctx, NewContentionDiagnosticEvent("started", w.config.ContentionDiagnosticWindowDuration))
@@ -74,7 +74,7 @@ func (w *Watchdog) RunContentionDiagnostic(ctx context.Context) error {
 	watchdogContentionDiagnosticCount.Add(ctx, 1)
 	w.sendNotification(ctx, NewContentionDiagnosticEvent("completed", w.config.ContentionDiagnosticWindowDuration))
 
-	l.Notice("Contention diagnostic completed")
+	l.Notice(ctx, "Contention diagnostic completed")
 	return nil
 }
 
@@ -159,7 +159,7 @@ func (w *Watchdog) fireContentionDiagnosticOnce(ctx context.Context) {
 		defer goroutine.RecoverPanic(detached, "monitoring.watchdogContentionDiagnostic")
 		if err := w.RunContentionDiagnostic(detached); err != nil {
 			_, l := logger_domain.From(detached, log)
-			l.Warn("Contention diagnostic skipped", logger_domain.Error(err))
+			l.Warn(detached, "Contention diagnostic skipped", logger_domain.Error(err))
 		}
 	})
 }

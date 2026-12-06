@@ -292,4 +292,6 @@ func TestActionInputSourceSelectsTheNestedMap(t *testing.T) {
 	assert.Equal(t, nested, binder.ActionInputSource(arguments, "input"))
 	assert.Equal(t, arguments, binder.ActionInputSource(arguments, "absent"))
 	assert.Empty(t, binder.ActionInputSource(map[string]any{"input": "scalar"}, "input"))
+	assert.Empty(t, binder.ActionNestedInputSource(arguments, "absent"))
+	assert.Equal(t, nested, binder.ActionNestedInputSource(arguments, "input"))
 }

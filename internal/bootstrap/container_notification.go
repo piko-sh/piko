@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"sync"
+	"time"
 
 	"piko.sh/piko/internal/deadletter/deadletter_adapters"
 	"piko.sh/piko/internal/logger/logger_domain"
@@ -37,17 +38,19 @@ const (
 	// defaultBatchSize is the number of notifications to process in one batch.
 	defaultBatchSize = 10
 
-	// defaultFlushInterval is the time between automatic batch flushes (30 seconds).
-	defaultFlushInterval = 30_000_000_000
+	// defaultFlushInterval is the time between automatic batch flushes. It is kept short
+	// because builder sends queue through the dispatcher, so a queued alert waits at most
+	// this long before its first delivery attempt.
+	defaultFlushInterval = time.Second
 
 	// defaultMaxRetries is the maximum number of times to retry failed operations.
 	defaultMaxRetries = 3
 
-	// defaultInitialDelay is the starting wait time for retry backoff (5 seconds).
-	defaultInitialDelay = 5_000_000_000
+	// defaultInitialDelay is the starting wait time for retry backoff.
+	defaultInitialDelay = 5 * time.Second
 
-	// defaultMaxDelay is the maximum delay between retry attempts (300 seconds).
-	defaultMaxDelay = 300_000_000_000
+	// defaultMaxDelay is the maximum delay between retry attempts.
+	defaultMaxDelay = 300 * time.Second
 
 	// defaultBackoffFactor is the multiplier applied to the delay between retries.
 	defaultBackoffFactor = 2.0
@@ -56,13 +59,12 @@ const (
 	// circuit breaker opens.
 	defaultCircuitBreakerThreshold = 5
 
-	// defaultCircuitBreakerTimeout is the duration in nanoseconds before a tripped circuit
-	// breaker attempts recovery.
-	defaultCircuitBreakerTimeout = 30_000_000_000
+	// defaultCircuitBreakerTimeout is the duration before a tripped circuit breaker attempts
+	// recovery.
+	defaultCircuitBreakerTimeout = 30 * time.Second
 
-	// defaultCircuitBreakerInterval is the interval in nanoseconds between circuit breaker
-	// state checks.
-	defaultCircuitBreakerInterval = 60_000_000_000
+	// defaultCircuitBreakerInterval is the interval between circuit breaker state checks.
+	defaultCircuitBreakerInterval = 60 * time.Second
 )
 
 // AddNotificationProvider registers a named notification provider.
@@ -75,6 +77,9 @@ const (
 func (c *Container) AddNotificationProvider(name string, provider notification_domain.NotificationProviderPort) {
 	if c.notificationProviders == nil {
 		c.notificationProviders = make(map[string]notification_domain.NotificationProviderPort)
+	}
+	if _, exists := c.notificationProviders[name]; !exists {
+		c.notificationProviderOrder = append(c.notificationProviderOrder, name)
 	}
 	c.notificationProviders[name] = provider
 	registerCloseableForShutdown(c.GetAppContext(), "NotificationProvider-"+name, provider)
@@ -115,12 +120,12 @@ func (c *Container) GetNotificationService() (notification_domain.Service, error
 // for use.
 // Returns error when provider registration fails or the default provider cannot be set.
 func (c *Container) createNotificationService() (notification_domain.Service, error) {
-	_, l := logger_domain.From(c.GetAppContext(), log)
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
 
 	service := notification_domain.NewService()
 
-	for name, provider := range c.notificationProviders {
-		if err := service.RegisterProvider(name, provider); err != nil {
+	for _, name := range c.notificationProviderOrder {
+		if err := service.RegisterProvider(name, c.notificationProviders[name]); err != nil {
 			return nil, fmt.Errorf("registering notification provider %q: %w", name, err)
 		}
 	}
@@ -139,7 +144,7 @@ func (c *Container) createNotificationService() (notification_domain.Service, er
 		if err := service.SetDefaultProvider(notification_dto.NotificationNameStdout); err != nil {
 			return nil, fmt.Errorf("setting default provider: %w", err)
 		}
-		l.Internal("Using default stdout notification provider (no custom providers registered)")
+		l.Internal(ctx, "Using default stdout notification provider (no custom providers registered)")
 	}
 
 	if err := c.createAndRegisterNotificationDispatcher(service); err != nil {
@@ -150,7 +155,7 @@ func (c *Container) createNotificationService() (notification_domain.Service, er
 		return service.Close(ctx)
 	})
 
-	l.Internal("Notification service initialised")
+	l.Internal(ctx, "Notification service initialised")
 
 	return service, nil
 }
@@ -182,16 +187,16 @@ func (c *Container) createAndRegisterNotificationDispatcher(service notification
 	if sandboxErr == nil {
 		dlqOpts = append(dlqOpts, deadletter_adapters.WithDeadLetterSandbox[*notification_dto.DeadLetterEntry](dlqSandbox))
 	} else {
-		_, l := logger_domain.From(c.GetAppContext(), log)
-		l.Warn("Failed to create deadletter sandbox, using fallback",
+		ctx, l := logger_domain.From(c.GetAppContext(), log)
+		l.Warn(ctx, "Failed to create deadletter sandbox, using fallback",
 			logger_domain.Error(sandboxErr))
 	}
 	dlq := deadletter_adapters.NewDiskDeadLetterQueue[*notification_dto.DeadLetterEntry](dispatcherConfig.DeadLetterPath, dlqOpts...)
 
 	dispatcher := notification_domain.NewNotificationDispatcher(service, dlq, dispatcherConfig)
 	if dispatcher == nil {
-		_, l := logger_domain.From(c.GetAppContext(), log)
-		l.Warn("Could not create notification dispatcher, using synchronous sending")
+		ctx, l := logger_domain.From(c.GetAppContext(), log)
+		l.Warn(ctx, "Could not create notification dispatcher, using synchronous sending")
 		return nil
 	}
 

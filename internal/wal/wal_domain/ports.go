@@ -127,7 +127,7 @@ type WAL[K comparable, V any] interface {
 	// will return ErrWALClosed.
 	//
 	// Returns error when the close fails.
-	Close() error
+	Close(ctx context.Context) error
 
 	// EntryCount returns the number of entries currently in the WAL.
 	//

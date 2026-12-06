@@ -171,7 +171,7 @@ func (p *Provider) Connect(ctx context.Context) error {
 		if err := p.electOwner(ctx); err != nil {
 			return err
 		}
-		registryCache, orchCache, err := p.createPersistentCaches(registryCapacity)
+		registryCache, orchCache, err := p.createPersistentCaches(ctx, registryCapacity)
 		if err != nil {
 			_ = p.ownerLock.release()
 			p.ownerLock = nil
@@ -192,7 +192,7 @@ func (p *Provider) Connect(ctx context.Context) error {
 	p.connected = true
 
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("Otter persistence provider connected",
+	l.Internal(ctx, "Otter persistence provider connected",
 		logger_domain.Int64("registry_capacity", registryCapacity),
 		logger_domain.Int64("orchestrator_capacity", orchestratorCapacity),
 		logger_domain.Bool("persistence_enabled", p.persistenceEnabled()))
@@ -217,13 +217,13 @@ func (p *Provider) Close(ctx context.Context) error {
 
 	if closer, ok := p.registryDAL.(interface{ Close() error }); ok {
 		if err := closer.Close(); err != nil {
-			l.Warn("Error closing registry DAL", logger_domain.Error(err))
+			l.Warn(ctx, "Error closing registry DAL", logger_domain.Error(err))
 		}
 	}
 
 	if closer, ok := p.orchestratorDAL.(interface{ Close() error }); ok {
 		if err := closer.Close(); err != nil {
-			l.Warn("Error closing orchestrator DAL", logger_domain.Error(err))
+			l.Warn(ctx, "Error closing orchestrator DAL", logger_domain.Error(err))
 		}
 	}
 
@@ -236,12 +236,12 @@ func (p *Provider) Close(ctx context.Context) error {
 	p.orchestratorDAL = nil
 	p.connected = false
 	if err := p.ownerLock.release(); err != nil {
-		l.Warn("Error releasing the persistence directory's owner lock", logger_domain.Error(err))
+		l.Warn(ctx, "Error releasing the persistence directory's owner lock", logger_domain.Error(err))
 	}
 	p.ownerLock = nil
 	p.secondary = false
 
-	l.Internal("Otter persistence provider closed")
+	l.Internal(ctx, "Otter persistence provider closed")
 	return nil
 }
 
@@ -413,7 +413,7 @@ func (p *Provider) electOwner(ctx context.Context) error {
 		p.secondary = true
 		p.ownerPID = ownerPID
 		_, l := logger_domain.From(ctx, log)
-		l.Notice("Another piko instance owns .piko; running with an in-memory copy and writing nothing to it",
+		l.Notice(ctx, "Another piko instance owns .piko; running with an in-memory copy and writing nothing to it",
 			logger_domain.Int("owner_pid", ownerPID),
 			logger_domain.String("dir", p.walDir()))
 		return nil
@@ -496,7 +496,7 @@ func (p *Provider) persistenceEnabled() bool {
 // Returns cache_domain.ProviderPort[string, *orchestrator_domain.Task] which is the
 // WAL-backed task cache, or nil on a secondary, whose queue lives only in memory.
 // Returns error when cache creation fails.
-func (p *Provider) createPersistentCaches(registryCapacity int64) (
+func (p *Provider) createPersistentCaches(ctx context.Context, registryCapacity int64) (
 	registryCache cache_domain.ProviderPort[string, *registry_dto.ArtefactMeta],
 	orchCache cache_domain.ProviderPort[string, *orchestrator_domain.Task],
 	err error,
@@ -551,7 +551,7 @@ func (p *Provider) createPersistentCaches(registryCapacity int64) (
 
 	orchCache, err = cache_adapters_otter.OtterProviderFactory(orchestratorOpts)
 	if err != nil {
-		_ = registryCache.Close(context.Background())
+		_ = registryCache.Close(ctx)
 		return nil, nil, fmt.Errorf("creating orchestrator cache with WAL: %w", err)
 	}
 

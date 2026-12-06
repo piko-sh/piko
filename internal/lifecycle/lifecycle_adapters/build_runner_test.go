@@ -19,8 +19,10 @@
 package lifecycle_adapters
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"testing"
 	"time"
 
@@ -28,6 +30,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/lifecycle/lifecycle_domain"
+	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/orchestrator/orchestrator_domain"
 )
 
@@ -101,7 +104,7 @@ func TestBuildService_getDirectories(t *testing.T) {
 			},
 		}
 
-		dirs := bs.getDirectories()
+		dirs := bs.getDirectories(t.Context())
 
 		assert.Empty(t, dirs)
 	})
@@ -117,7 +120,7 @@ func TestBuildService_getDirectories(t *testing.T) {
 			},
 		}
 
-		dirs := bs.getDirectories()
+		dirs := bs.getDirectories(t.Context())
 
 		require.Len(t, dirs, 1)
 		assert.Equal(t, "/project/lib", dirs[0])
@@ -134,7 +137,7 @@ func TestBuildService_getDirectories(t *testing.T) {
 			},
 		}
 
-		dirs := bs.getDirectories()
+		dirs := bs.getDirectories(t.Context())
 
 		require.Len(t, dirs, 1)
 		assert.Equal(t, "/project/components", dirs[0])
@@ -151,7 +154,7 @@ func TestBuildService_getDirectories(t *testing.T) {
 			},
 		}
 
-		dirs := bs.getDirectories()
+		dirs := bs.getDirectories(t.Context())
 
 		require.Len(t, dirs, 2)
 		assert.Contains(t, dirs, "/project/lib")
@@ -169,7 +172,7 @@ func TestBuildService_getDirectories(t *testing.T) {
 			},
 		}
 
-		dirs := bs.getDirectories()
+		dirs := bs.getDirectories(t.Context())
 
 		require.Len(t, dirs, 2)
 		assert.Equal(t, "/project/lib", dirs[0])
@@ -187,7 +190,7 @@ func TestBuildService_getDirectories(t *testing.T) {
 			},
 		}
 
-		dirs := bs.getDirectories()
+		dirs := bs.getDirectories(t.Context())
 
 		require.Len(t, dirs, 2)
 		assert.Equal(t, "/home/user/project/src/assets/images", dirs[0])
@@ -483,4 +486,15 @@ func TestBuildService_buildResult(t *testing.T) {
 		assert.GreaterOrEqual(t, result.Duration, 500*time.Millisecond,
 			"Duration should be at least as long as the elapsed time")
 	})
+}
+
+func TestBuildService_GetDirectoriesLogsThroughTheContextLogger(t *testing.T) {
+	t.Parallel()
+
+	var buffer bytes.Buffer
+	ctx := logger_domain.WithLogger(t.Context(), logger_domain.New(slog.New(slog.NewJSONHandler(&buffer, &slog.HandlerOptions{Level: logger_domain.LevelTrace})), "test"))
+	bs := &buildService{pathsConfig: lifecycle_domain.LifecyclePathsConfig{BaseDir: "/project", AssetsSourceDir: "lib", ComponentsSourceDir: "components"}}
+
+	assert.Equal(t, []string{"/project/lib", "/project/components"}, bs.getDirectories(ctx))
+	assert.Contains(t, buffer.String(), "Directories determined")
 }

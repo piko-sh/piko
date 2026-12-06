@@ -18,16 +18,12 @@
 
 // Package piko provides the public API for the Piko web framework.
 //
-// This is the primary entry point for applications built with Piko. It exposes a unified
-// facade over the framework's internal subsystems, including server lifecycle management,
-// server actions, component rendering, collections, search, health monitoring,
-// internationalisation, linguistics, and testing.
-//
 // # Getting started
 //
-// Create a server with functional options and call Run. Every configuration knob is a
-// With* option; piko reads no configuration files and no environment variables (apart
-// from PIKO_LOG_LEVEL, which seeds the bootstrap logger before options are applied).
+// Create a server with [New] and start it with [SSRServer.Run]. Server options override
+// the log level, HTTP port and debugger settings from PIKO_LOG_LEVEL, PIKO_PORT and
+// PIKO_DWARF_LINE_DIRECTIVES. Set [WithWebsiteConfig] to supply the website configuration
+// directly. Otherwise Piko reads config.json from the project root.
 //
 //	server := piko.New(
 //	    piko.WithPort(8080),

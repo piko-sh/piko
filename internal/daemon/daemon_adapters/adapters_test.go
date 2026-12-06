@@ -322,7 +322,7 @@ func TestRouterManager_ServeHTTP_ReturnsServiceUnavailable_WhenNoRouter(t *testi
 
 	rm := NewRouterManager(artefactConfig)
 
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	recorder := httptest.NewRecorder()
 
 	rm.ServeHTTP(recorder, request)
@@ -356,7 +356,7 @@ func TestRouterManager_ServeHTTP_DelegatesToRouter(t *testing.T) {
 	})
 	installRouterForTest(rm, mockHandler)
 
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	recorder := httptest.NewRecorder()
 
 	rm.ServeHTTP(recorder, request)
@@ -534,7 +534,7 @@ func TestFindVariantByStorageKey_ReturnsNil_WhenNotFound(t *testing.T) {
 func TestParseFragmentParam_ReturnsTrue_WhenSetToTrue(t *testing.T) {
 	t.Parallel()
 
-	request := httptest.NewRequest(http.MethodGet, "/?_f=true", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/?_f=true", nil)
 
 	result := parseFragmentParam(request)
 
@@ -544,7 +544,7 @@ func TestParseFragmentParam_ReturnsTrue_WhenSetToTrue(t *testing.T) {
 func TestParseFragmentParam_ReturnsTrue_WhenSetToOne(t *testing.T) {
 	t.Parallel()
 
-	request := httptest.NewRequest(http.MethodGet, "/?_f=1", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/?_f=1", nil)
 
 	result := parseFragmentParam(request)
 
@@ -554,7 +554,7 @@ func TestParseFragmentParam_ReturnsTrue_WhenSetToOne(t *testing.T) {
 func TestParseFragmentParam_ReturnsFalse_WhenSetToFalse(t *testing.T) {
 	t.Parallel()
 
-	request := httptest.NewRequest(http.MethodGet, "/?_f=false", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/?_f=false", nil)
 
 	result := parseFragmentParam(request)
 
@@ -564,7 +564,7 @@ func TestParseFragmentParam_ReturnsFalse_WhenSetToFalse(t *testing.T) {
 func TestParseFragmentParam_ReturnsFalse_WhenNotSet(t *testing.T) {
 	t.Parallel()
 
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 
 	result := parseFragmentParam(request)
 
@@ -574,7 +574,7 @@ func TestParseFragmentParam_ReturnsFalse_WhenNotSet(t *testing.T) {
 func TestParseFragmentParam_ReturnsFalse_WhenInvalidValue(t *testing.T) {
 	t.Parallel()
 
-	request := httptest.NewRequest(http.MethodGet, "/?_f=invalid", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/?_f=invalid", nil)
 
 	result := parseFragmentParam(request)
 
@@ -582,7 +582,7 @@ func TestParseFragmentParam_ReturnsFalse_WhenInvalidValue(t *testing.T) {
 }
 
 type mockLogger struct {
-	logger_domain.Logger
+	*logger_domain.Logger
 	warnCalled     bool
 	internalCalled bool
 }
@@ -660,7 +660,7 @@ func TestValidateRedirectStatusCode_Returns302_For404(t *testing.T) {
 func TestGenerateCacheArtefactID_GeneratesConsistentID(t *testing.T) {
 	t.Parallel()
 
-	request := httptest.NewRequest(http.MethodGet, "/test/page", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test/page", nil)
 	policy := templater_dto.CachePolicy{}
 
 	id1 := generateCacheArtefactID(request, policy, "")
@@ -673,8 +673,8 @@ func TestGenerateCacheArtefactID_GeneratesConsistentID(t *testing.T) {
 func TestGenerateCacheArtefactID_DiffersByPath(t *testing.T) {
 	t.Parallel()
 
-	req1 := httptest.NewRequest(http.MethodGet, "/path/one", nil)
-	req2 := httptest.NewRequest(http.MethodGet, "/path/two", nil)
+	req1 := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/path/one", nil)
+	req2 := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/path/two", nil)
 	policy := templater_dto.CachePolicy{}
 
 	id1 := generateCacheArtefactID(req1, policy, "")
@@ -686,7 +686,7 @@ func TestGenerateCacheArtefactID_DiffersByPath(t *testing.T) {
 func TestGenerateCacheArtefactID_DiffersByPolicyKey(t *testing.T) {
 	t.Parallel()
 
-	request := httptest.NewRequest(http.MethodGet, "/test/page", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test/page", nil)
 	policy1 := templater_dto.CachePolicy{Key: "key1"}
 	policy2 := templater_dto.CachePolicy{Key: "key2"}
 
@@ -699,8 +699,8 @@ func TestGenerateCacheArtefactID_DiffersByPolicyKey(t *testing.T) {
 func TestGenerateCacheArtefactID_DiffersByQueryString(t *testing.T) {
 	t.Parallel()
 
-	req1 := httptest.NewRequest(http.MethodGet, "/test?a=1", nil)
-	req2 := httptest.NewRequest(http.MethodGet, "/test?a=2", nil)
+	req1 := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test?a=1", nil)
+	req2 := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test?a=2", nil)
 	policy := templater_dto.CachePolicy{}
 
 	id1 := generateCacheArtefactID(req1, policy, "")
@@ -719,7 +719,7 @@ func TestFindBestCompressedVariant_ReturnsBrotli_WhenAccepted(t *testing.T) {
 			{VariantID: "source_gzip"},
 		},
 	}
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	request.Header.Set("Accept-Encoding", "br, gzip, deflate")
 
 	result := findBestCompressedVariant(request, artefact, "source")
@@ -738,7 +738,7 @@ func TestFindBestCompressedVariant_ReturnsGzip_WhenOnlyGzipAccepted(t *testing.T
 			{VariantID: "source_gzip"},
 		},
 	}
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	request.Header.Set("Accept-Encoding", "gzip, deflate")
 
 	result := findBestCompressedVariant(request, artefact, "source")
@@ -756,7 +756,7 @@ func TestFindBestCompressedVariant_ReturnsBase_WhenNoEncodingAccepted(t *testing
 			{VariantID: "source_br"},
 		},
 	}
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 
 	result := findBestCompressedVariant(request, artefact, "source")
 
@@ -772,7 +772,7 @@ func TestFindBestCompressedVariant_ReturnsNil_WhenNoVariantsMatch(t *testing.T) 
 			{VariantID: "other"},
 		},
 	}
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	request.Header.Set("Accept-Encoding", "br")
 
 	result := findBestCompressedVariant(request, artefact, "source")
@@ -881,7 +881,7 @@ func TestVariantExistsInArtefact_ReturnsFalse_ForEmptyVariants(t *testing.T) {
 func TestGetMatchedPattern_ReturnsContextPattern_WhenSet(t *testing.T) {
 	t.Parallel()
 
-	request := httptest.NewRequest(http.MethodGet, "/test", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 	ctx := daemon_dto.WithPikoRequestCtx(request.Context(), &daemon_dto.PikoRequestCtx{
 		MatchedPattern: "/test/{id}",
 	})
@@ -895,7 +895,7 @@ func TestGetMatchedPattern_ReturnsContextPattern_WhenSet(t *testing.T) {
 func TestGetMatchedPattern_ReturnsEmpty_WhenNoContext(t *testing.T) {
 	t.Parallel()
 
-	request := httptest.NewRequest(http.MethodGet, "/test", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 
 	result := getMatchedPattern(request)
 
@@ -920,7 +920,7 @@ func TestApplyMiddlewares_AppliesCacheMiddleware(t *testing.T) {
 	entry := &templater_domain.MockPageEntryView{}
 	result := applyMiddlewares(baseHandler, entry, cacheMiddleware, nil)
 
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	recorder := httptest.NewRecorder()
 	result.ServeHTTP(recorder, request)
 
@@ -955,7 +955,7 @@ func TestApplyMiddlewares_AppliesEntryMiddlewares(t *testing.T) {
 	}
 	result := applyMiddlewares(baseHandler, entry, nil, nil)
 
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	recorder := httptest.NewRecorder()
 	result.ServeHTTP(recorder, request)
 
@@ -972,7 +972,7 @@ func TestApplyMiddlewares_ReturnsBaseHandler_WhenNoMiddlewares(t *testing.T) {
 	entry := &templater_domain.MockPageEntryView{}
 	result := applyMiddlewares(baseHandler, entry, nil, nil)
 
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	recorder := httptest.NewRecorder()
 	result.ServeHTTP(recorder, request)
 
@@ -1333,7 +1333,7 @@ func TestStaticArtefactConfig_FieldsWork(t *testing.T) {
 func TestExtractOTelContext_ReturnsContext(t *testing.T) {
 	t.Parallel()
 
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	request.Header.Set("traceparent", "00-abc123-def456-01")
 
 	ctx := extractOTelContext(request)
@@ -1344,7 +1344,7 @@ func TestExtractOTelContext_ReturnsContext(t *testing.T) {
 func TestExtractOTelContext_HandlesMissingHeaders(t *testing.T) {
 	t.Parallel()
 
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 
 	ctx := extractOTelContext(request)
 
@@ -1354,7 +1354,7 @@ func TestExtractOTelContext_HandlesMissingHeaders(t *testing.T) {
 func TestExtractOTelContextFromRequest_ReturnsContext(t *testing.T) {
 	t.Parallel()
 
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	request.Header.Set("traceparent", "00-abc123-def456-01")
 
 	ctx, _ := extractOTelContextFromRequest(request)
@@ -1366,7 +1366,7 @@ func TestSendSpecificEarlyHints_ReturnsFalse_WhenNoHeaders(t *testing.T) {
 	t.Parallel()
 
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 
 	result := sendSpecificEarlyHints(recorder, request, []render_dto.LinkHeader{})
 
@@ -1377,7 +1377,7 @@ func TestSendSpecificEarlyHints_AddsLinkHeaders(t *testing.T) {
 	t.Parallel()
 
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	headers := []render_dto.LinkHeader{
 		{URL: "/style.css", Rel: "preload", As: "style"},
 	}
@@ -1458,7 +1458,7 @@ func TestSelectStaticVariant_WithCompression_ReturnsBestCompressed(t *testing.T)
 			{VariantID: "source_br"},
 		},
 	}
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	request.Header.Set("Accept-Encoding", "br")
 	artefactConfig := staticArtefactConfig{
 		preferredType:  "source",
@@ -1483,7 +1483,7 @@ func TestSelectStaticVariant_NoCompression_ReturnsPreferred(t *testing.T) {
 			{VariantID: "minified", MetadataTags: minTags},
 		},
 	}
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	artefactConfig := staticArtefactConfig{
 		preferredType:  "minified",
 		useCompression: false,
@@ -1503,7 +1503,7 @@ func TestSelectStaticVariant_FallsBackToSource(t *testing.T) {
 			{VariantID: "source"},
 		},
 	}
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	artefactConfig := staticArtefactConfig{
 		preferredType:  "nonexistent",
 		useCompression: false,
@@ -1941,7 +1941,7 @@ func TestSelectStaticVariant_ReturnsCompressedVariant_WhenCompressionEnabled(t *
 			{VariantID: "br", MetadataTags: brTags},
 		},
 	}
-	request := httptest.NewRequest(http.MethodGet, "/test", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 	request.Header.Set("Accept-Encoding", "br, gzip")
 	artefactConfig := staticArtefactConfig{
 		useCompression: true,
@@ -1965,7 +1965,7 @@ func TestSelectStaticVariant_ReturnsSourceVariant_WhenNoCompression(t *testing.T
 			{VariantID: "source", MetadataTags: sourceTags},
 		},
 	}
-	request := httptest.NewRequest(http.MethodGet, "/test", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 	artefactConfig := staticArtefactConfig{}
 
 	variant := selectStaticVariant(request, artefact, artefactConfig)
@@ -1989,7 +1989,7 @@ func TestSelectStaticVariant_ReturnsPreferredType_WhenSpecified(t *testing.T) {
 			{VariantID: "webp", MetadataTags: webpTags},
 		},
 	}
-	request := httptest.NewRequest(http.MethodGet, "/test", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 	artefactConfig := staticArtefactConfig{
 		useCompression: false,
 		preferredType:  "webp",
@@ -2017,7 +2017,7 @@ func TestSendSpecificEarlyHints_WritesLinkHeader_ForSingleHint(t *testing.T) {
 	t.Parallel()
 
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/test", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 	hints := []render_dto.LinkHeader{
 		{
 			URL: "/styles.css",
@@ -2038,7 +2038,7 @@ func TestSendSpecificEarlyHints_WritesMultipleHeaders_ForMultipleHints(t *testin
 	t.Parallel()
 
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/test", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 	hints := []render_dto.LinkHeader{
 		{URL: "/styles.css", Rel: "preload", As: "style"},
 		{URL: "/script.js", Rel: "preload", As: "script"},
@@ -2054,7 +2054,7 @@ func TestSendSpecificEarlyHints_ReturnsFalse_ForEmptyHints(t *testing.T) {
 	t.Parallel()
 
 	recorder := httptest.NewRecorder()
-	request := httptest.NewRequest(http.MethodGet, "/test", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 	hints := []render_dto.LinkHeader{}
 
 	result := sendSpecificEarlyHints(recorder, request, hints)
@@ -2065,7 +2065,7 @@ func TestSendSpecificEarlyHints_ReturnsFalse_ForEmptyHints(t *testing.T) {
 func TestParseFragmentParam_ReturnsTrue_When1(t *testing.T) {
 	t.Parallel()
 
-	request := httptest.NewRequest(http.MethodGet, "/test?_f=1", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test?_f=1", nil)
 
 	result := parseFragmentParam(request)
 
@@ -2075,7 +2075,7 @@ func TestParseFragmentParam_ReturnsTrue_When1(t *testing.T) {
 func TestParseFragmentParam_ReturnsFalse_WhenNotPresent(t *testing.T) {
 	t.Parallel()
 
-	request := httptest.NewRequest(http.MethodGet, "/test", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 
 	result := parseFragmentParam(request)
 
@@ -2097,7 +2097,7 @@ func TestFindBestCompressedVariant_ReturnsBrotli_WhenBothAvailable(t *testing.T)
 			{VariantID: "gzip", MetadataTags: gzTags},
 		},
 	}
-	request := httptest.NewRequest(http.MethodGet, "/test", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 	request.Header.Set("Accept-Encoding", "br, gzip")
 
 	result := findBestCompressedVariant(request, artefact, "")
@@ -2109,8 +2109,8 @@ func TestFindBestCompressedVariant_ReturnsBrotli_WhenBothAvailable(t *testing.T)
 func TestGenerateCacheArtefactID_ReturnsConsistentID(t *testing.T) {
 	t.Parallel()
 
-	req1 := httptest.NewRequest(http.MethodGet, "/path", nil)
-	req2 := httptest.NewRequest(http.MethodGet, "/path", nil)
+	req1 := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/path", nil)
+	req2 := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/path", nil)
 	policy := templater_dto.CachePolicy{Key: "key1"}
 
 	id1 := generateCacheArtefactID(req1, policy, "")
@@ -2122,8 +2122,8 @@ func TestGenerateCacheArtefactID_ReturnsConsistentID(t *testing.T) {
 func TestGenerateCacheArtefactID_ReturnsDifferentIDs_ForDifferentPaths(t *testing.T) {
 	t.Parallel()
 
-	req1 := httptest.NewRequest(http.MethodGet, "/path1", nil)
-	req2 := httptest.NewRequest(http.MethodGet, "/path2", nil)
+	req1 := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/path1", nil)
+	req2 := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/path2", nil)
 	policy := templater_dto.CachePolicy{Key: "key1"}
 
 	id1 := generateCacheArtefactID(req1, policy, "")
@@ -2135,7 +2135,7 @@ func TestGenerateCacheArtefactID_ReturnsDifferentIDs_ForDifferentPaths(t *testin
 func TestGenerateCacheArtefactID_ReturnsDifferentIDs_ForDifferentKeys(t *testing.T) {
 	t.Parallel()
 
-	request := httptest.NewRequest(http.MethodGet, "/path", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/path", nil)
 	policy1 := templater_dto.CachePolicy{Key: "key1"}
 	policy2 := templater_dto.CachePolicy{Key: "key2"}
 
@@ -2148,7 +2148,7 @@ func TestGenerateCacheArtefactID_ReturnsDifferentIDs_ForDifferentKeys(t *testing
 func TestGenerateCacheArtefactID_SeparatesPagesCachedByAnotherRuntimeBuild(t *testing.T) {
 	t.Parallel()
 
-	request := httptest.NewRequest(http.MethodGet, "/path", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/path", nil)
 	policy := templater_dto.CachePolicy{Key: "key1"}
 
 	oldBuild := generateCacheArtefactID(request, policy, "0123456789abcdef")
@@ -2174,7 +2174,7 @@ func TestCacheRuntimeKey_SeparatesPagesCachedForAnotherCoreRuntimeBuild(t *testi
 func TestExtractOTelContextFromRequest_ReturnsContextFromHeader(t *testing.T) {
 	t.Parallel()
 
-	request := httptest.NewRequest(http.MethodGet, "/test", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 
 	request.Header.Set("traceparent", "00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01")
 
@@ -2186,7 +2186,7 @@ func TestExtractOTelContextFromRequest_ReturnsContextFromHeader(t *testing.T) {
 func TestExtractOTelContextFromRequest_ReturnsContextWithoutHeader(t *testing.T) {
 	t.Parallel()
 
-	request := httptest.NewRequest(http.MethodGet, "/test", nil)
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 
 	ctx, _ := extractOTelContextFromRequest(request)
 

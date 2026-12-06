@@ -97,14 +97,14 @@ func TestProcessStreamWriteHonoursDeadline(t *testing.T) {
 func TestSpawnGoplsStartError(t *testing.T) {
 	t.Parallel()
 
-	_, _, err := spawnGopls(filepath.Join(t.TempDir(), "nonexistent-gopls"), t.TempDir())
+	_, _, err := spawnGopls(t.Context(), filepath.Join(t.TempDir(), "nonexistent-gopls"), t.TempDir())
 	require.Error(t, err, "spawning a missing binary fails")
 }
 
 func TestDialChildInitializeError(t *testing.T) {
 	t.Parallel()
 
-	ctx := context.Background()
+	ctx := t.Context()
 	clientEnd, serverEnd := net.Pipe()
 
 	_, serverConn, _ := protocol.NewServer(ctx, &failingGopls{}, jsonrpc2.NewStream(serverEnd), quietLogger())
@@ -126,11 +126,11 @@ func TestChildMonitorMarksDead(t *testing.T) {
 		t.Skip("no `true` binary available")
 	}
 
-	command := exec.Command(binary)
+	command := exec.CommandContext(t.Context(), binary)
 	require.NoError(t, command.Start())
 
 	child := &Child{command: command, done: make(chan struct{})}
-	child.monitor(context.Background())
+	child.monitor(t.Context())
 
 	assert.True(t, child.dead.Load(), "the child is marked dead once the process exits")
 	select {

@@ -81,7 +81,7 @@ func (s *spamDetectService) ResourceListProviders(ctx context.Context) []provide
 			}
 			signalsDisplay = strings.Join(signalStrings, ", ")
 		} else {
-			l.Warn("Failed to resolve detector for resource listing",
+			l.Warn(ctx, "Failed to resolve detector for resource listing",
 				logger_domain.String(attributeKeyDetector, info.Name),
 				logger_domain.Error(err),
 			)

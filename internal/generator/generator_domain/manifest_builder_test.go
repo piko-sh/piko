@@ -24,7 +24,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/annotator/annotator_dto"
+	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 )
 
 func TestBuildJSArtefactIDs(t *testing.T) {
@@ -91,11 +93,12 @@ func TestNewManifestBuilder(t *testing.T) {
 		pathsConfig := GeneratorPathsConfig{}
 		baseDir := "/project/root"
 
-		builder := NewManifestBuilder(pathsConfig, "fr", baseDir)
+		builder := NewManifestBuilder(pathsConfig, "fr", baseDir, config.WebsiteConfig{Name: "Site"})
 
 		require.NotNil(t, builder)
 		assert.Equal(t, "/project/root", builder.baseDir)
 		assert.Equal(t, "fr", builder.i18nDefaultLocale)
+		assert.Equal(t, "Site", builder.websiteConfig.Name)
 	})
 }
 
@@ -339,14 +342,16 @@ func TestAddPartialEntry(t *testing.T) {
 		t.Parallel()
 
 		builder := &ManifestBuilder{}
-		manifest := &generator_dto.Manifest{
-			Partials: make(map[string]generator_dto.ManifestPartialEntry),
+		manifest := &pagecontract_dto.Manifest{
+			Partials: make(map[string]pagecontract_dto.ManifestPartialEntry),
 		}
 
-		artefact := &generator_dto.GeneratedArtefact{
-			JSArtefactID: "js-123",
+		artefact := &EmittedComponent{
 			Result: &annotator_dto.AnnotationResult{
 				StyleBlock: "/* styles */",
+			},
+			GeneratedArtefact: generator_dto.GeneratedArtefact{
+				JSArtefactID: "js-123",
 			},
 		}
 
@@ -372,11 +377,11 @@ func TestAddPartialEntry(t *testing.T) {
 		t.Parallel()
 
 		builder := &ManifestBuilder{}
-		manifest := &generator_dto.Manifest{
-			Partials: make(map[string]generator_dto.ManifestPartialEntry),
+		manifest := &pagecontract_dto.Manifest{
+			Partials: make(map[string]pagecontract_dto.ManifestPartialEntry),
 		}
 
-		artefact := &generator_dto.GeneratedArtefact{
+		artefact := &EmittedComponent{
 			Result: &annotator_dto.AnnotationResult{},
 		}
 
@@ -395,11 +400,11 @@ func TestAddEmailEntry(t *testing.T) {
 		t.Parallel()
 
 		builder := &ManifestBuilder{}
-		manifest := &generator_dto.Manifest{
-			Emails: make(map[string]generator_dto.ManifestEmailEntry),
+		manifest := &pagecontract_dto.Manifest{
+			Emails: make(map[string]pagecontract_dto.ManifestEmailEntry),
 		}
 
-		artefact := &generator_dto.GeneratedArtefact{
+		artefact := &EmittedComponent{
 			Result: &annotator_dto.AnnotationResult{
 				StyleBlock: "/* email styles */",
 			},
@@ -439,7 +444,7 @@ func TestManifestBuilder_Build(t *testing.T) {
 			baseDir: "/project",
 		}
 
-		manifest, err := builder.Build([]*generator_dto.GeneratedArtefact{})
+		manifest, err := builder.Build([]*EmittedComponent{})
 
 		require.NoError(t, err)
 		require.NotNil(t, manifest)
@@ -455,10 +460,12 @@ func TestManifestBuilder_Build(t *testing.T) {
 			baseDir: "/project",
 		}
 
-		artefacts := []*generator_dto.GeneratedArtefact{
+		artefacts := []*EmittedComponent{
 			{
-				SuggestedPath: "/output/test.go",
-				Component:     nil,
+				Component: nil,
+				GeneratedArtefact: generator_dto.GeneratedArtefact{
+					SuggestedPath: "/output/test.go",
+				},
 			},
 		}
 
@@ -477,10 +484,8 @@ func TestManifestBuilder_Build(t *testing.T) {
 			pagesSourceDir: "pages",
 		}
 
-		artefacts := []*generator_dto.GeneratedArtefact{
+		artefacts := []*EmittedComponent{
 			{
-				SuggestedPath: "/output/pages/about.go",
-				JSArtefactID:  "about-js",
 				Component: &annotator_dto.VirtualComponent{
 					IsPage:                 true,
 					IsPublic:               true,
@@ -494,6 +499,10 @@ func TestManifestBuilder_Build(t *testing.T) {
 				},
 				Result: &annotator_dto.AnnotationResult{
 					StyleBlock: "/* about styles */",
+				},
+				GeneratedArtefact: generator_dto.GeneratedArtefact{
+					SuggestedPath: "/output/pages/about.go",
+					JSArtefactID:  "about-js",
 				},
 			},
 		}
@@ -516,10 +525,8 @@ func TestManifestBuilder_Build(t *testing.T) {
 			baseDir: "/project",
 		}
 
-		artefacts := []*generator_dto.GeneratedArtefact{
+		artefacts := []*EmittedComponent{
 			{
-				SuggestedPath: "/output/components/card.go",
-				JSArtefactID:  "card-js",
 				Component: &annotator_dto.VirtualComponent{
 					IsPublic:               true,
 					PartialName:            "Card",
@@ -532,6 +539,10 @@ func TestManifestBuilder_Build(t *testing.T) {
 					},
 				},
 				Result: &annotator_dto.AnnotationResult{},
+				GeneratedArtefact: generator_dto.GeneratedArtefact{
+					SuggestedPath: "/output/components/card.go",
+					JSArtefactID:  "card-js",
+				},
 			},
 		}
 
@@ -549,9 +560,8 @@ func TestManifestBuilder_Build(t *testing.T) {
 			baseDir: "/project",
 		}
 
-		artefacts := []*generator_dto.GeneratedArtefact{
+		artefacts := []*EmittedComponent{
 			{
-				SuggestedPath: "/output/emails/welcome.go",
 				Component: &annotator_dto.VirtualComponent{
 					CanonicalGoPackagePath: "example.com/emails/welcome",
 					Source: &annotator_dto.ParsedComponent{
@@ -561,6 +571,9 @@ func TestManifestBuilder_Build(t *testing.T) {
 					},
 				},
 				Result: &annotator_dto.AnnotationResult{},
+				GeneratedArtefact: generator_dto.GeneratedArtefact{
+					SuggestedPath: "/output/emails/welcome.go",
+				},
 			},
 		}
 
@@ -583,9 +596,8 @@ func TestAddPageEntry_CollectionPageURLFromPagePath(t *testing.T) {
 			pagesSourceDir: "pages",
 		}
 
-		artefacts := []*generator_dto.GeneratedArtefact{
+		artefacts := []*EmittedComponent{
 			{
-				SuggestedPath: "/output/pages/articles/slug.go",
 				Component: &annotator_dto.VirtualComponent{
 					IsPage:                 true,
 					IsPublic:               true,
@@ -605,6 +617,9 @@ func TestAddPageEntry_CollectionPageURLFromPagePath(t *testing.T) {
 					},
 				},
 				Result: &annotator_dto.AnnotationResult{},
+				GeneratedArtefact: generator_dto.GeneratedArtefact{
+					SuggestedPath: "/output/pages/articles/slug.go",
+				},
 			},
 		}
 
@@ -635,9 +650,8 @@ func TestAddPageEntry_CarriesAuthPolicy(t *testing.T) {
 		pagesSourceDir: "pages",
 	}
 
-	artefacts := []*generator_dto.GeneratedArtefact{
+	artefacts := []*EmittedComponent{
 		{
-			SuggestedPath: "/output/pages/dashboard.go",
 			Component: &annotator_dto.VirtualComponent{
 				IsPage:                 true,
 				IsPublic:               true,
@@ -653,6 +667,9 @@ func TestAddPageEntry_CarriesAuthPolicy(t *testing.T) {
 				},
 			},
 			Result: &annotator_dto.AnnotationResult{},
+			GeneratedArtefact: generator_dto.GeneratedArtefact{
+				SuggestedPath: "/output/pages/dashboard.go",
+			},
 		},
 	}
 
@@ -676,14 +693,16 @@ func TestAddErrorPageEntry(t *testing.T) {
 			baseDir:        "/project",
 			pagesSourceDir: "pages",
 		}
-		manifest := &generator_dto.Manifest{
-			ErrorPages: make(map[string]generator_dto.ManifestErrorPageEntry),
+		manifest := &pagecontract_dto.Manifest{
+			ErrorPages: make(map[string]pagecontract_dto.ManifestErrorPageEntry),
 		}
-		artefact := &generator_dto.GeneratedArtefact{
-			JSArtefactID: "err-js",
+		artefact := &EmittedComponent{
 			Result: &annotator_dto.AnnotationResult{
 				StyleBlock: "/* error styles */",
 				CustomTags: []string{"error-tag"},
+			},
+			GeneratedArtefact: generator_dto.GeneratedArtefact{
+				JSArtefactID: "err-js",
 			},
 		}
 		vc := &annotator_dto.VirtualComponent{
@@ -717,10 +736,10 @@ func TestAddErrorPageEntry(t *testing.T) {
 			baseDir:        "/project",
 			pagesSourceDir: "pages",
 		}
-		manifest := &generator_dto.Manifest{
-			ErrorPages: make(map[string]generator_dto.ManifestErrorPageEntry),
+		manifest := &pagecontract_dto.Manifest{
+			ErrorPages: make(map[string]pagecontract_dto.ManifestErrorPageEntry),
 		}
-		artefact := &generator_dto.GeneratedArtefact{
+		artefact := &EmittedComponent{
 			Result: &annotator_dto.AnnotationResult{},
 		}
 		vc := &annotator_dto.VirtualComponent{
@@ -747,10 +766,10 @@ func TestAddErrorPageEntry(t *testing.T) {
 			baseDir:        "/project",
 			pagesSourceDir: "pages",
 		}
-		manifest := &generator_dto.Manifest{
-			ErrorPages: make(map[string]generator_dto.ManifestErrorPageEntry),
+		manifest := &pagecontract_dto.Manifest{
+			ErrorPages: make(map[string]pagecontract_dto.ManifestErrorPageEntry),
 		}
-		artefact := &generator_dto.GeneratedArtefact{
+		artefact := &EmittedComponent{
 			Result: &annotator_dto.AnnotationResult{},
 		}
 		vc := &annotator_dto.VirtualComponent{
@@ -775,10 +794,10 @@ func TestAddErrorPageEntry(t *testing.T) {
 			baseDir:        "/project",
 			pagesSourceDir: "pages",
 		}
-		manifest := &generator_dto.Manifest{
-			ErrorPages: make(map[string]generator_dto.ManifestErrorPageEntry),
+		manifest := &pagecontract_dto.Manifest{
+			ErrorPages: make(map[string]pagecontract_dto.ManifestErrorPageEntry),
 		}
-		artefact := &generator_dto.GeneratedArtefact{
+		artefact := &EmittedComponent{
 			Result: &annotator_dto.AnnotationResult{},
 		}
 		vc := &annotator_dto.VirtualComponent{
@@ -804,10 +823,10 @@ func TestAddErrorPageEntry(t *testing.T) {
 			pagesSourceDir: "pages",
 			e2eSourceDir:   "e2e",
 		}
-		manifest := &generator_dto.Manifest{
-			ErrorPages: make(map[string]generator_dto.ManifestErrorPageEntry),
+		manifest := &pagecontract_dto.Manifest{
+			ErrorPages: make(map[string]pagecontract_dto.ManifestErrorPageEntry),
 		}
-		artefact := &generator_dto.GeneratedArtefact{
+		artefact := &EmittedComponent{
 			Result: &annotator_dto.AnnotationResult{},
 		}
 		vc := &annotator_dto.VirtualComponent{
@@ -950,10 +969,8 @@ func TestPromoteToCatchAll(t *testing.T) {
 func TestManifestBuilder_Build_NamesEveryPartialScript(t *testing.T) {
 	t.Parallel()
 
-	partial := func(partialName, componentType, jsArtefactID string, isPublic bool) *generator_dto.GeneratedArtefact {
-		return &generator_dto.GeneratedArtefact{
-			SuggestedPath: "/output/" + partialName + ".go",
-			JSArtefactID:  jsArtefactID,
+	partial := func(partialName, componentType, jsArtefactID string, isPublic bool) *EmittedComponent {
+		return &EmittedComponent{
 			Component: &annotator_dto.VirtualComponent{
 				IsPublic:    isPublic,
 				HashedName:  partialName + "_hash",
@@ -965,11 +982,13 @@ func TestManifestBuilder_Build_NamesEveryPartialScript(t *testing.T) {
 				},
 			},
 			Result: &annotator_dto.AnnotationResult{},
+			GeneratedArtefact: generator_dto.GeneratedArtefact{
+				SuggestedPath: "/output/" + partialName + ".go",
+				JSArtefactID:  jsArtefactID,
+			},
 		}
 	}
-	page := &generator_dto.GeneratedArtefact{
-		SuggestedPath: "/output/pages/home.go",
-		JSArtefactID:  "pk-js/pages/home.js",
+	page := &EmittedComponent{
 		Component: &annotator_dto.VirtualComponent{
 			IsPage:     true,
 			IsPublic:   true,
@@ -981,10 +1000,14 @@ func TestManifestBuilder_Build_NamesEveryPartialScript(t *testing.T) {
 			},
 		},
 		Result: &annotator_dto.AnnotationResult{},
+		GeneratedArtefact: generator_dto.GeneratedArtefact{
+			SuggestedPath: "/output/pages/home.go",
+			JSArtefactID:  "pk-js/pages/home.js",
+		},
 	}
 
 	tests := []struct {
-		artefact *generator_dto.GeneratedArtefact
+		artefact *EmittedComponent
 		want     map[string]string
 		name     string
 	}{
@@ -1021,7 +1044,7 @@ func TestManifestBuilder_Build_NamesEveryPartialScript(t *testing.T) {
 
 			builder := &ManifestBuilder{baseDir: "/project", pagesSourceDir: "pages"}
 
-			manifest, err := builder.Build([]*generator_dto.GeneratedArtefact{tt.artefact})
+			manifest, err := builder.Build([]*EmittedComponent{tt.artefact})
 
 			require.NoError(t, err)
 			assert.Equal(t, tt.want, manifest.PartialScripts)

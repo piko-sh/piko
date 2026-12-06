@@ -90,18 +90,23 @@ type HTTPRouterBuilder struct {
 // Returns http.Handler which is the fully configured router ready to serve.
 // Returns error when router construction fails.
 func (builder *HTTPRouterBuilder) BuildRouter(
+	ctx context.Context,
 	routerConfig *daemon_domain.RouterConfig,
 	dependencies daemon_domain.RouterDependencies,
 ) (http.Handler, error) {
-	ctx, span, l := log.Span(context.Background(), "BuildRouter",
+	ctx, l := logger_domain.From(ctx, log)
+	ctx, span, l := l.Span(ctx, "BuildRouter",
 		logger_domain.String("port", routerConfig.Port),
 	)
 	defer span.End()
 
-	l.Internal("Building router")
+	l.Internal(ctx, "Building router")
 	mainRouter := chi.NewRouter()
 
-	builder.setupBaseMiddleware(mainRouter, routerConfig, dependencies.CSPConfig)
+	if err := builder.setupBaseMiddleware(mainRouter, routerConfig, dependencies.CSPConfig); err != nil {
+		span.SetStatus(codes.Error, err.Error())
+		return nil, fmt.Errorf("setting up base middleware: %w", err)
+	}
 	builder.setupStaticRoutes(mainRouter, routerConfig, dependencies.RegistryService, dependencies.VariantGenerator, dependencies.PublicDownloadHandler)
 	if err := builder.setupDynamicRoutes(ctx, mainRouter, routerConfig, dependencies); err != nil {
 		span.SetStatus(codes.Error, err.Error())
@@ -126,11 +131,14 @@ func (builder *HTTPRouterBuilder) Close() {
 // settings.
 // Takes cspConfig (security_dto.CSPRuntimeConfig) which provides the computed CSP
 // settings.
+//
+// Returns error when the trusted proxy list or public domain used by the HTTPS redirect
+// is invalid.
 func (*HTTPRouterBuilder) setupBaseMiddleware(
 	router *chi.Mux,
 	routerConfig *daemon_domain.RouterConfig,
 	cspConfig security_dto.CSPRuntimeConfig,
-) {
+) error {
 	if routerConfig.SecurityHeaders.Enabled {
 		securityMiddleware := security_adapters.NewSecurityHeadersMiddleware(
 			routerConfig.SecurityHeaders,
@@ -150,6 +158,15 @@ func (*HTTPRouterBuilder) setupBaseMiddleware(
 	router.Use(headAsGetMiddleware)
 
 	router.Use(middleware.Heartbeat("/ping"))
+
+	if routerConfig.ForceHTTPS {
+		redirect, err := newHTTPSRedirectMiddleware(routerConfig.RateLimit.TrustedProxies, routerConfig.PublicDomain)
+		if err != nil {
+			return err
+		}
+		router.Use(redirect)
+	}
+	return nil
 }
 
 // setupStaticRoutes adds routes for static files without CORS, logging, or timeouts.
@@ -246,7 +263,7 @@ func (builder *HTTPRouterBuilder) setupDynamicRoutes(
 			setupErr = err
 			return
 		}
-		builder.setupCORS(r, routerConfig)
+		builder.setupCORS(ctx, r, routerConfig)
 
 		r.Use(streamAwareThrottle(
 			routerConfig.MaxConcurrentRequests,
@@ -448,7 +465,7 @@ func (builder *HTTPRouterBuilder) serveArtefact(
 		defer span.End()
 
 		if artefactID == "" {
-			l.ReportError(span, errors.New("empty artefact ID"), "Empty artefact ID")
+			l.ReportError(ctx, span, errors.New("empty artefact ID"), "Empty artefact ID")
 			http.NotFound(w, r)
 			return
 		}
@@ -510,7 +527,7 @@ func (builder *HTTPRouterBuilder) resolveVariant(
 		variant := findVariantByStorageKey(artefact.ActualVariants, artefactID)
 		if variant == nil {
 			err := fmt.Errorf("variant with storage key %q not found for artefact %s", artefactID, artefact.ID)
-			l.ReportError(vrc.span, err, "Consistency error: Artefact found by storage key but variant missing")
+			l.ReportError(ctx, vrc.span, err, "Consistency error: Artefact found by storage key but variant missing")
 			http.Error(vrc.w, errMessageInternalServer, http.StatusInternalServerError)
 			return nil
 		}
@@ -541,7 +558,7 @@ func (builder *HTTPRouterBuilder) resolveVariantForPendingArtefact(
 
 	lazyArtefactServeCount.Add(ctx, 1)
 
-	l.Trace("Artefact in PENDING state, generating first variant on-demand",
+	l.Trace(ctx, "Artefact in PENDING state, generating first variant on-demand",
 		logger_domain.String(logFieldArtefactID, artefact.ID))
 
 	baseVariantID := variantSource
@@ -555,7 +572,7 @@ func (builder *HTTPRouterBuilder) resolveVariantForPendingArtefact(
 
 	if variant == nil {
 		err := fmt.Errorf("failed to generate variant %q for pending artefact %s", baseVariantID, artefact.ID)
-		l.ReportError(vrc.span, err, "Lazy variant generation failed")
+		l.ReportError(ctx, vrc.span, err, "Lazy variant generation failed")
 		http.Error(vrc.w, "Service Unavailable", http.StatusServiceUnavailable)
 		return nil
 	}
@@ -601,12 +618,12 @@ func (builder *HTTPRouterBuilder) resolveVariantByArtefactID(
 
 	if variant == nil {
 		if variantParam != "" {
-			l.Trace("Variant not found or generation failed, falling back to source",
+			l.Trace(ctx, "Variant not found or generation failed, falling back to source",
 				logger_domain.String("requestedVariant", variantParam))
 		}
 		variant = builder.selectVariant(artefact, variantSource)
 		if variant == nil {
-			l.Internal("Variant not found",
+			l.Internal(ctx, "Variant not found",
 				logger_domain.String(logFieldVariantID, baseVariantID),
 				logger_domain.String(logFieldArtefactID, artefact.ID))
 			vrc.span.SetStatus(codes.Error, "Variant not found")
@@ -635,24 +652,24 @@ func (*HTTPRouterBuilder) tryGenerateVariantOnDemand(
 	ctx, l := logger_domain.From(ctx, log)
 
 	if generator == nil {
-		l.Trace("On-demand variant generator not available, skipping generation")
+		l.Trace(ctx, "On-demand variant generator not available, skipping generation")
 		return nil
 	}
 
 	if generator.ParseProfileName(profileName) == nil {
-		l.Trace("Profile name is not a valid on-demand generation profile",
+		l.Trace(ctx, "Profile name is not a valid on-demand generation profile",
 			logger_domain.String("profileName", profileName))
 		return nil
 	}
 
-	l.Trace("Attempting on-demand variant generation",
+	l.Trace(ctx, "Attempting on-demand variant generation",
 		logger_domain.String(logFieldArtefactID, artefact.ID),
 		logger_domain.String("profileName", profileName),
 	)
 
 	variant, err := generator.GenerateVariant(ctx, artefact, profileName)
 	if err != nil {
-		l.Warn("On-demand variant generation failed",
+		l.Warn(ctx, "On-demand variant generation failed",
 			logger_domain.String(logFieldArtefactID, artefact.ID),
 			logger_domain.String("profileName", profileName),
 			logger_domain.String(logFieldError, err.Error()),
@@ -660,7 +677,7 @@ func (*HTTPRouterBuilder) tryGenerateVariantOnDemand(
 		return nil
 	}
 
-	l.Trace("Successfully generated variant on-demand",
+	l.Trace(ctx, "Successfully generated variant on-demand",
 		logger_domain.String(logFieldArtefactID, artefact.ID),
 		logger_domain.String("variantID", variant.VariantID),
 		logger_domain.Int64("sizeBytes", variant.SizeBytes),
@@ -697,11 +714,11 @@ func (builder *HTTPRouterBuilder) queueRemainingVariants(
 
 	profileNames := collectMissingVariantProfiles(artefact, alreadyGenerated)
 	if len(profileNames) == 0 {
-		l.Trace("No additional variants to queue for background generation")
+		l.Trace(ctx, "No additional variants to queue for background generation")
 		return
 	}
 
-	l.Trace("Queueing background variant generation",
+	l.Trace(ctx, "Queueing background variant generation",
 		logger_domain.Int("variantCount", len(profileNames)),
 		logger_domain.String(logFieldArtefactID, artefact.ID))
 
@@ -760,14 +777,14 @@ func (*HTTPRouterBuilder) serveVideoMasterPlaylist(
 		defer span.End()
 
 		if artefactID == "" {
-			l.ReportError(span, errors.New("empty artefact ID"), "Empty video artefact ID")
+			l.ReportError(ctx, span, errors.New("empty artefact ID"), "Empty video artefact ID")
 			http.NotFound(w, r)
 			return
 		}
 
 		artefact, err := registryService.GetArtefact(ctx, artefactID)
 		if err != nil {
-			l.ReportError(span, err, "Failed to find video artefact")
+			l.ReportError(ctx, span, err, "Failed to find video artefact")
 			http.NotFound(w, r)
 			return
 		}
@@ -807,7 +824,7 @@ func (*HTTPRouterBuilder) serveVideoVariantPlaylist(
 		defer span.End()
 
 		if artefactID == "" || quality == "" {
-			l.ReportError(span, errors.New("missing parameters"), "Missing artefact ID or quality")
+			l.ReportError(ctx, span, errors.New("missing parameters"), "Missing artefact ID or quality")
 			http.NotFound(w, r)
 			return
 		}
@@ -815,14 +832,14 @@ func (*HTTPRouterBuilder) serveVideoVariantPlaylist(
 		variantID := hlsVariantPrefix + quality
 		artefact, err := registryService.GetArtefact(ctx, artefactID)
 		if err != nil {
-			l.ReportError(span, err, "Failed to find video artefact")
+			l.ReportError(ctx, span, err, "Failed to find video artefact")
 			http.NotFound(w, r)
 			return
 		}
 
 		variant := findVariantByID(artefact.ActualVariants, variantID)
 		if variant == nil {
-			l.Warn(msgVariantNotFound, logger_domain.String("variantID", variantID))
+			l.Warn(ctx, msgVariantNotFound, logger_domain.String("variantID", variantID))
 			http.NotFound(w, r)
 			return
 		}
@@ -859,7 +876,7 @@ func (*HTTPRouterBuilder) serveVideoChunk(
 		defer span.End()
 
 		if artefactID == "" || quality == "" || chunkID == "" {
-			l.ReportError(span, errors.New("missing parameters"), "Missing chunk parameters")
+			l.ReportError(ctx, span, errors.New("missing parameters"), "Missing chunk parameters")
 			http.NotFound(w, r)
 			return
 		}
@@ -872,7 +889,7 @@ func (*HTTPRouterBuilder) serveVideoChunk(
 
 		chunkData, err := registryService.GetVariantChunk(ctx, variant, chunkID)
 		if err != nil {
-			l.ReportError(span, err, "Failed to get chunk data")
+			l.ReportError(ctx, span, err, "Failed to get chunk data")
 			http.Error(w, "Failed to load video chunk", http.StatusInternalServerError)
 			return
 		}
@@ -934,9 +951,10 @@ func NewHTTPRouterBuilder(artefactCache cache_domain.Cache[string, *registry_dto
 // HTTPS setting.
 //
 // Returns []string which contains the allowed origins.
-func buildAllowedOrigins(routerConfig *daemon_domain.RouterConfig) []string {
+func buildAllowedOrigins(ctx context.Context, routerConfig *daemon_domain.RouterConfig) []string {
 	if routerConfig.PublicDomain == "" {
-		log.Warn("PublicDomain is not configured - cross-origin requests will be rejected. Set PublicDomain to enable CORS.")
+		_, l := logger_domain.From(ctx, log)
+		l.Warn(ctx, "PublicDomain is not configured - cross-origin requests will be rejected. Set PublicDomain to enable CORS.")
 		return nil
 	}
 	origins := []string{
@@ -968,12 +986,12 @@ func fetchStaticArtefact(
 	artefact, err := registryService.GetArtefact(ctx, artefactID)
 	if err != nil {
 		if errors.Is(err, registry_domain.ErrArtefactNotFound) {
-			l.Internal("Artefact not found in registry",
+			l.Internal(ctx, "Artefact not found in registry",
 				logger_domain.String(logFieldArtefactID, artefactID))
 			span.SetStatus(codes.Error, "Artefact not found")
 			return nil, false
 		}
-		l.ReportError(span, err, "Failed to get artefact from registry",
+		l.ReportError(ctx, span, err, "Failed to get artefact from registry",
 			logger_domain.String(logFieldArtefactID, artefactID))
 		return nil, false
 	}
@@ -1029,7 +1047,7 @@ func writeStaticVariantResponse(
 
 	blobStream, err := registryService.GetVariantData(ctx, variant)
 	if err != nil {
-		l.ReportError(span, err, "Failed to get blob stream for variant",
+		l.ReportError(ctx, span, err, "Failed to get blob stream for variant",
 			logger_domain.String(logFieldVariantID, variant.VariantID))
 		http.Error(w, errMessageInternalServer, http.StatusInternalServerError)
 		return
@@ -1058,7 +1076,7 @@ func writeStaticVariantResponse(
 	span.SetStatus(codes.Ok, "Artefact served successfully")
 
 	if _, err := io.Copy(w, blobStream); err != nil {
-		l.Warn("Error while streaming artefact to client",
+		l.Warn(ctx, "Error while streaming artefact to client",
 			logger_domain.String(logFieldError, err.Error()))
 	}
 }
@@ -1159,7 +1177,7 @@ func serveStaticArtefactHandler(
 		bestVariant := selectStaticVariant(r, artefact, config)
 		if bestVariant == nil {
 			err := fmt.Errorf("no suitable variant found for artefact %s", artefact.ID)
-			l.ReportError(span, err, "Consistency error: artefact exists but has no suitable variant")
+			l.ReportError(ctx, span, err, "Consistency error: artefact exists but has no suitable variant")
 			http.Error(w, errMessageInternalServer, http.StatusInternalServerError)
 			return
 		}
@@ -1209,7 +1227,7 @@ func lookupArtefact(
 	}
 
 	if !errors.Is(err, registry_domain.ErrArtefactNotFound) {
-		l.ReportError(span, err, "Failed to find artefact by ID")
+		l.ReportError(ctx, span, err, "Failed to find artefact by ID")
 		return artefactLookupResult{err: err, artefact: nil, httpStatus: http.StatusInternalServerError, foundByStorageKey: false}
 	}
 
@@ -1233,16 +1251,16 @@ func lookupArtefactByStorageKey(
 ) artefactLookupResult {
 	ctx, l := logger_domain.From(ctx, log)
 
-	l.Trace("Artefact not found by ID, trying storage key lookup", logger_domain.String(logFieldPath, artefactID))
+	l.Trace(ctx, "Artefact not found by ID, trying storage key lookup", logger_domain.String(logFieldPath, artefactID))
 
 	artefact, err := registryService.FindArtefactByVariantStorageKey(ctx, artefactID)
 	if err != nil {
 		if errors.Is(err, registry_domain.ErrArtefactNotFound) {
-			l.Internal("Asset not found in registry by artefact ID or storage key")
+			l.Internal(ctx, "Asset not found in registry by artefact ID or storage key")
 			span.SetStatus(codes.Error, "Asset not found")
 			return artefactLookupResult{err: err, artefact: nil, httpStatus: http.StatusNotFound, foundByStorageKey: false}
 		}
-		l.ReportError(span, err, "Failed to find artefact by storage key")
+		l.ReportError(ctx, span, err, "Failed to find artefact by storage key")
 		return artefactLookupResult{err: err, artefact: nil, httpStatus: http.StatusInternalServerError, foundByStorageKey: false}
 	}
 
@@ -1282,7 +1300,7 @@ func serveVariantResponse(
 
 	blobStream, err := vrc.registryService.GetVariantData(ctx, bestVariant)
 	if err != nil {
-		l.ReportError(vrc.span, err, "Failed to get blob stream for variant",
+		l.ReportError(ctx, vrc.span, err, "Failed to get blob stream for variant",
 			logger_domain.String(logFieldArtefactID, artefact.ID),
 			logger_domain.String(logFieldVariantID, bestVariant.VariantID),
 		)
@@ -1309,7 +1327,7 @@ func serveVariantResponse(
 	artefactServeCount.Add(ctx, 1)
 
 	if _, err := io.Copy(vrc.w, blobStream); err != nil {
-		l.Warn("Error while streaming artefact to client", logger_domain.String(logFieldError, err.Error()))
+		l.Warn(ctx, "Error while streaming artefact to client", logger_domain.String(logFieldError, err.Error()))
 	}
 }
 
@@ -1367,7 +1385,7 @@ func generateMissingVariants(
 	for _, profileName := range profileNames {
 		freshArtefact, err := registryService.GetArtefact(ctx, artefact.ID)
 		if err == nil && variantExistsInArtefact(freshArtefact, profileName) {
-			l.Trace("Variant already exists, skipping background generation",
+			l.Trace(ctx, "Variant already exists, skipping background generation",
 				logger_domain.String(logFieldProfileName, profileName))
 			continue
 		}
@@ -1394,13 +1412,13 @@ func generateBackgroundVariant(
 	duration := time.Since(startTime).Milliseconds()
 
 	if err != nil {
-		l.Warn("Background variant generation failed",
+		l.Warn(ctx, "Background variant generation failed",
 			logger_domain.String(logFieldArtefactID, artefact.ID),
 			logger_domain.String(logFieldProfileName, profileName),
 			logger_domain.Error(err))
 		return
 	}
-	l.Trace("Background variant generated successfully",
+	l.Trace(ctx, "Background variant generated successfully",
 		logger_domain.String(logFieldArtefactID, artefact.ID),
 		logger_domain.String(logFieldProfileName, profileName),
 		logger_domain.Int64("durationMs", duration))
@@ -1499,19 +1517,19 @@ func lookupArtefactChunk(
 	variantID := hlsVariantPrefix + quality
 	artefact, err := registryService.GetArtefact(ctx, artefactID)
 	if err != nil {
-		l.Warn("Failed to find video artefact", logger_domain.Error(err))
+		l.Warn(ctx, "Failed to find video artefact", logger_domain.Error(err))
 		return nil, nil, fmt.Errorf("getting video artefact %q: %w", artefactID, err)
 	}
 
 	variant := findVariantByID(artefact.ActualVariants, variantID)
 	if variant == nil {
-		l.Warn(msgVariantNotFound, logger_domain.String("variantID", variantID))
+		l.Warn(ctx, msgVariantNotFound, logger_domain.String("variantID", variantID))
 		return nil, nil, fmt.Errorf("variant not found: %s", variantID)
 	}
 
 	chunk := findChunkByID(variant, chunkID)
 	if chunk == nil {
-		l.Warn("Chunk not found", logger_domain.String(logFieldChunkID, chunkID))
+		l.Warn(ctx, "Chunk not found", logger_domain.String(logFieldChunkID, chunkID))
 		return nil, nil, fmt.Errorf("chunk not found: %s", chunkID)
 	}
 
@@ -1533,7 +1551,7 @@ func streamChunkToResponse(
 
 	defer func() {
 		if closeErr := chunkData.Close(); closeErr != nil {
-			l.Warn("Failed to close chunk data", logger_domain.Error(closeErr))
+			l.Warn(ctx, "Failed to close chunk data", logger_domain.Error(closeErr))
 		}
 	}()
 
@@ -1543,7 +1561,7 @@ func streamChunkToResponse(
 	h[headerContentLength] = []string{strconv.FormatInt(chunk.SizeBytes, 10)}
 
 	if _, err := io.Copy(w, chunkData); err != nil {
-		l.Warn("Error streaming chunk", logger_domain.Error(err))
+		l.Warn(ctx, "Error streaming chunk", logger_domain.Error(err))
 	}
 }
 

@@ -34,9 +34,9 @@ import (
 	"piko.sh/piko/internal/daemon/daemon_adapters"
 	"piko.sh/piko/internal/daemon/daemon_domain"
 	"piko.sh/piko/internal/daemon/daemon_frontend"
-	"piko.sh/piko/internal/generator/generator_adapters"
-	"piko.sh/piko/internal/generator/generator_domain"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/pagecontract/pagecontract_adapters"
+	"piko.sh/piko/internal/pagecontract/pagecontract_domain"
 	"piko.sh/piko/internal/registry/registry_dto"
 	"piko.sh/piko/internal/render/render_domain"
 	"piko.sh/piko/internal/security/security_domain"
@@ -92,19 +92,19 @@ var (
 	// functions. Each builder receives the manifest file path and an optional sandbox for
 	// safe filesystem access.
 	manifestProviderBuilders = map[string]manifestProviderBuilder{
-		manifestFormatJSON: func(path string, sandbox safedisk.Sandbox) generator_domain.ManifestProviderPort {
-			var opts []generator_adapters.JSONManifestProviderOption
+		manifestFormatJSON: func(path string, sandbox safedisk.Sandbox, maxBytes int64) pagecontract_domain.ManifestProviderPort {
+			opts := []pagecontract_adapters.JSONManifestProviderOption{pagecontract_adapters.WithJSONManifestMaxBytes(maxBytes)}
 			if sandbox != nil {
-				opts = append(opts, generator_adapters.WithJSONManifestSandbox(sandbox))
+				opts = append(opts, pagecontract_adapters.WithJSONManifestSandbox(sandbox))
 			}
-			return generator_adapters.NewJSONManifestProvider(path, opts...)
+			return pagecontract_adapters.NewJSONManifestProvider(path, opts...)
 		},
-		manifestFormatFlatbuffers: func(path string, sandbox safedisk.Sandbox) generator_domain.ManifestProviderPort {
-			var opts []generator_adapters.FlatBufferManifestProviderOption
+		manifestFormatFlatbuffers: func(path string, sandbox safedisk.Sandbox, maxBytes int64) pagecontract_domain.ManifestProviderPort {
+			opts := []pagecontract_adapters.FlatBufferManifestProviderOption{pagecontract_adapters.WithFlatBufferManifestMaxBytes(maxBytes)}
 			if sandbox != nil {
-				opts = append(opts, generator_adapters.WithFlatBufferManifestSandbox(sandbox))
+				opts = append(opts, pagecontract_adapters.WithFlatBufferManifestSandbox(sandbox))
 			}
-			return generator_adapters.NewFlatBufferManifestProvider(path, opts...)
+			return pagecontract_adapters.NewFlatBufferManifestProvider(path, opts...)
 		},
 	}
 )
@@ -152,10 +152,10 @@ type routerOperation struct {
 // Returns http.Handler which is the fully set up router ready to serve requests.
 // Returns error when service resolution or router building fails.
 func (op *routerOperation) execute(ctx context.Context) (http.Handler, error) {
-	_, span, l := log.Span(ctx, "bootstrap.routerOperation.execute")
+	spanCtx, span, l := log.Span(ctx, "bootstrap.routerOperation.execute")
 	defer span.End()
 
-	l.Internal("Starting to build the main HTTP router...")
+	l.Internal(spanCtx, "Starting to build the main HTTP router...")
 
 	if err := op.resolveServices(ctx); err != nil {
 		return nil, fmt.Errorf("resolving router services: %w", err)
@@ -167,7 +167,7 @@ func (op *routerOperation) execute(ctx context.Context) (http.Handler, error) {
 	}
 
 	span.SetStatus(codes.Ok, "Router built successfully")
-	l.Internal("HTTP router built")
+	l.Internal(spanCtx, "HTTP router built")
 	return finalRouter, nil
 }
 
@@ -186,7 +186,7 @@ func (op *routerOperation) resolveServices(ctx context.Context) error {
 	op.services = services
 	op.renderRegistry = op.container.GetRenderRegistry()
 
-	l.Internal("All core services for router resolved successfully.")
+	l.Internal(ctx, "All core services for router resolved successfully.")
 	return nil
 }
 
@@ -211,6 +211,7 @@ func (op *routerOperation) buildFinalRouter(ctx context.Context) (http.Handler, 
 
 	builder := daemon_adapters.NewHTTPRouterBuilder(op.services.artefactCache, op.services.instanceRelease)
 	finalRouter, err := builder.BuildRouter(
+		ctx,
 		op.buildRouterConfig(ctx),
 		daemon_domain.RouterDependencies{
 			RegistryService:        op.services.registry,
@@ -234,7 +235,7 @@ func (op *routerOperation) buildFinalRouter(ctx context.Context) (http.Handler, 
 		builder.Close()
 		return nil
 	})
-	l.Internal("Top-level router with system middleware and routes has been built.")
+	l.Internal(ctx, "Top-level router with system middleware and routes has been built.")
 
 	return finalRouter, nil
 }
@@ -249,13 +250,13 @@ func (c *Container) subscribeArtefactInvalidation(ctx context.Context, artefactM
 
 	eventBus, err := c.GetEventBus()
 	if err != nil {
-		l.Warn("Failed to get event bus, artefact cache invalidation disabled",
+		l.Warn(ctx, "Failed to get event bus, artefact cache invalidation disabled",
 			logger_domain.Error(err))
 		return
 	}
 
 	if subscribeErr := daemon_adapters.SubscribeArtefactMetadataInvalidation(ctx, eventBus, artefactMetaCache, c.artefactInvalidators()...); subscribeErr != nil {
-		l.Warn("Failed to subscribe artefact cache invalidation",
+		l.Warn(ctx, "Failed to subscribe artefact cache invalidation",
 			logger_domain.Error(subscribeErr))
 	}
 }
@@ -288,9 +289,9 @@ func (op *routerOperation) createCacheMiddleware(ctx context.Context) *daemon_ad
 		deref(op.container.serverConfig.Paths.PartialServePath, "/_piko/partials"),
 	)
 	if staticPageCacheTurnedOffByCSP(op.cspConfig, op.store) {
-		l.Info("Static page cache is off because the Content Security Policy uses per-request tokens")
+		l.Info(ctx, "Static page cache is off because the Content Security Policy uses per-request tokens")
 	}
-	l.Internal("Cache middleware initialised.")
+	l.Internal(ctx, "Cache middleware initialised.")
 	return cacheMiddleware
 }
 
@@ -319,7 +320,7 @@ func (op *routerOperation) mountApplicationRoutes(ctx context.Context, cacheMidd
 		CaptchaService:      op.services.captcha,
 		SpamDetectService:   op.services.spamDetect,
 	})
-	l.Internal("All dynamic application routes from manifest have been mounted.")
+	l.Internal(ctx, "All dynamic application routes from manifest have been mounted.")
 }
 
 // buildRouterConfig constructs the typed RouterConfig from the server configuration with
@@ -334,8 +335,8 @@ func (op *routerOperation) buildRouterConfig(ctx context.Context) *daemon_domain
 	}, op.disableHTTPCache)
 }
 
-// manifestProviderBuilder defines a function signature for creating a manifest provider.
-type manifestProviderBuilder func(path string, sandbox safedisk.Sandbox) generator_domain.ManifestProviderPort
+// manifestProviderBuilder creates a manifest provider with a file size limit.
+type manifestProviderBuilder func(path string, sandbox safedisk.Sandbox, maxBytes int64) pagecontract_domain.ManifestProviderPort
 
 // devRouterHandlers holds optional dev-mode handlers passed to buildRouter.
 type devRouterHandlers struct {
@@ -468,14 +469,14 @@ func buildCSPRuntimeConfig(c *Container) security_dto.CSPRuntimeConfig {
 
 	if builder := c.GetCSPConfig(); builder != nil {
 		mergeCaptchaCSPDomains(ctx, c, builder)
-		l.Internal("Building CSP runtime config from builder",
+		l.Internal(ctx, "Building CSP runtime config from builder",
 			logger_domain.Bool("report_only", builder.IsReportOnly()),
 			logger_domain.Bool("uses_request_tokens", builder.UsesRequestTokens()))
 		return builder.RuntimeConfig()
 	}
 
 	if policy, wasSet := c.GetCSPPolicyString(); wasSet {
-		l.Internal("Using raw CSP policy string")
+		l.Internal(ctx, "Using raw CSP policy string")
 		return security_dto.CSPRuntimeConfig{
 			Policy:            policy,
 			ReportOnly:        false,
@@ -484,7 +485,7 @@ func buildCSPRuntimeConfig(c *Container) security_dto.CSPRuntimeConfig {
 	}
 
 	if policy := deref(c.serverConfig.Security.Headers.ContentSecurityPolicy, ""); policy != "" {
-		l.Internal("Using CSP policy from server config")
+		l.Internal(ctx, "Using CSP policy from server config")
 		return security_dto.CSPRuntimeConfig{
 			Policy:            policy,
 			ReportOnly:        false,
@@ -494,7 +495,7 @@ func buildCSPRuntimeConfig(c *Container) security_dto.CSPRuntimeConfig {
 
 	builder := security_domain.NewCSPBuilder().WithPikoDefaults()
 	mergeCaptchaCSPDomains(ctx, c, builder)
-	l.Internal("Using Piko default CSP policy")
+	l.Internal(ctx, "Using Piko default CSP policy")
 	return builder.RuntimeConfig()
 }
 
@@ -527,7 +528,7 @@ func mergeCaptchaCSPDomains(ctx context.Context, c *Container, builder *security
 
 		mergeProviderCSPDomains(builder, requirements)
 
-		l.Internal("Merged captcha CSP domains",
+		l.Internal(ctx, "Merged captcha CSP domains",
 			logger_domain.String("provider", providerInfo.Name))
 	}
 }
@@ -561,20 +562,20 @@ func mergeProviderCSPDomains(builder *security_domain.CSPBuilder, requirements *
 	}
 }
 
-// createManifestProvider selects the correct manifest loading adapter based on
-// configuration.
+// createManifestProvider selects a manifest loader that warns when the build and startup
+// website configurations differ.
 //
 // Takes c (*Container) which provides configuration and sandbox creation.
 //
-// Returns generator_domain.ManifestProviderPort which is the selected manifest loader.
+// Returns pagecontract_domain.ManifestProviderPort which is the selected manifest loader.
 // Returns error when the manifest format is not recognised or the manifest directory
 // cannot be opened.
-func createManifestProvider(ctx context.Context, c *Container) (generator_domain.ManifestProviderPort, error) {
+func createManifestProvider(ctx context.Context, c *Container) (pagecontract_domain.ManifestProviderPort, error) {
 	_, l := logger_domain.From(ctx, log)
 
 	if len(c.embeddedManifest) > 0 {
-		l.Internal("Loading component manifest from embedded bytes (embedded mode)")
-		return generator_adapters.NewFlatBufferManifestProviderFromBytes(c.embeddedManifest), nil
+		l.Internal(ctx, "Loading component manifest from embedded bytes (embedded mode)")
+		return c.checkWebsiteConfigFingerprint(pagecontract_adapters.NewFlatBufferManifestProviderFromBytes(c.embeddedManifest)), nil
 	}
 
 	if c.embeddedPikoFS != nil {
@@ -585,7 +586,7 @@ func createManifestProvider(ctx context.Context, c *Container) (generator_domain
 
 	distDir := filepath.Join(deref(serverConfig.Paths.BaseDir, "."), distDirName)
 	manifestPath := filepath.Join(distDir, manifestFilenameBinary)
-	l.Internal("Loading component manifest",
+	l.Internal(ctx, "Loading component manifest",
 		logger_domain.String("format", config.ManifestFormat),
 		logger_domain.String("path", manifestPath),
 	)
@@ -600,7 +601,8 @@ func createManifestProvider(ctx context.Context, c *Container) (generator_domain
 		return nil, fmt.Errorf("opening manifest directory %q: %w", distDir, err)
 	}
 
-	return builder(manifestPath, sandbox), nil
+	return c.checkWebsiteConfigFingerprint(builder(manifestPath, sandbox,
+		int64(deref(serverConfig.Build.ManifestMaxBytes, int(pagecontract_adapters.DefaultManifestMaxBytes))))), nil
 }
 
 // buildRouteSettings constructs a RouteSettings from the server configuration,
@@ -622,6 +624,7 @@ func buildRouteSettings(serverConfig *ServerConfig) daemon_adapters.RouteSetting
 		CSRFSecFetchSiteEnforcement:  deref(serverConfig.Security.CSRF.SecFetchSiteEnforcement, true),
 		ActionCompression:            deref(serverConfig.Network.ActionCompression, true),
 		MaxParallelBatchWorkers:      deref(serverConfig.Network.MaxParallelBatchWorkers, 0),
+		MaxActionQueryArguments:      deref(serverConfig.Network.MaxActionQueryArguments, 0),
 	}
 }
 
@@ -648,7 +651,7 @@ func newActionResponseCache(ctx context.Context, c *Container) cache_domain.Cach
 		WriteExpiration(defaultActionResponseCacheMaxTTL).
 		Build(ctx)
 	if err != nil {
-		l.Warn("Failed to create action response cache, response caching disabled",
+		l.Warn(ctx, "Failed to create action response cache, response caching disabled",
 			logger_domain.Error(err))
 		return nil
 	}
@@ -678,7 +681,7 @@ func newPresignHandlers(
 
 	storageService, err := c.GetStorageService()
 	if err != nil {
-		l.Internal("Storage service not available, presigned uploads/downloads disabled",
+		l.Internal(ctx, "Storage service not available, presigned uploads/downloads disabled",
 			logger_domain.Error(err))
 		return nil, nil, nil
 	}
@@ -689,21 +692,21 @@ func newPresignHandlers(
 	if rateLimitService != nil {
 		presignConfig.RateLimiter = rateLimitService
 	} else if presignConfig.RateLimitPerMinute > 0 {
-		l.Warn("Presign rate limit is configured but no rate limit service is available, so it is not enforced",
+		l.Warn(ctx, "Presign rate limit is configured but no rate limit service is available, so it is not enforced",
 			logger_domain.Int("rate_limit_per_minute", presignConfig.RateLimitPerMinute))
 	}
 
 	publicDownloadHandler = presign_http.NewPublicDownloadHandler(storageService)
-	l.Internal("Public download handler configured at /_piko/storage/public")
+	l.Internal(ctx, "Public download handler configured at /_piko/storage/public")
 
 	if len(presignConfig.Secret) == 0 {
-		l.Warn("Presign secret not available, presigned uploads/downloads disabled")
+		l.Warn(ctx, "Presign secret not available, presigned uploads/downloads disabled")
 		return nil, nil, publicDownloadHandler
 	}
 
 	uploadHandler = presign_http.NewHandler(storageService, presignConfig)
 	downloadHandler = presign_http.NewDownloadHandler(storageService, presignConfig)
-	l.Internal("Presigned handlers configured at /_piko/storage/upload and /_piko/storage/download")
+	l.Internal(ctx, "Presigned handlers configured at /_piko/storage/upload and /_piko/storage/download")
 	return uploadHandler, downloadHandler, publicDownloadHandler
 }
 

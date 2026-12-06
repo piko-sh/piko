@@ -61,7 +61,7 @@ func (a *ValkeyClusterAdapter[K, V]) primaryNodes(ctx context.Context) map[strin
 	for addr, nodeClient := range nodes {
 		primary, err := nodeIsPrimary(roleCtx, nodeClient)
 		if err != nil {
-			l.Trace("Could not read the role of a cluster node; treating it as a primary",
+			l.Trace(ctx, "Could not read the role of a cluster node; treating it as a primary",
 				logger.String(logKeyNode, addr),
 				logger.Error(err))
 			primaries[addr] = nodeClient
@@ -102,7 +102,7 @@ func (*ValkeyClusterAdapter[K, V]) scanNodeKeys(ctx context.Context, nodeClient 
 		response := nodeClient.Do(ctx, nodeClient.B().Scan().Cursor(cursor).Match(pattern).Count(scanBatchSize).Build())
 		scanEntry, err := response.AsScanEntry()
 		if err != nil {
-			l.Trace("SCAN failed on cluster node during iteration",
+			l.Trace(ctx, "SCAN failed on cluster node during iteration",
 				logger.String(logKeyNode, addr),
 				logger.Error(err))
 			break
@@ -137,14 +137,14 @@ func (a *ValkeyClusterAdapter[K, V]) yieldScannedKeys(ctx context.Context, keys 
 	for _, keyString := range keys {
 		key, err := a.decodeKey(keyString)
 		if err != nil {
-			l.Trace("Failed to decode key during iteration",
+			l.Trace(ctx, "Failed to decode key during iteration",
 				logger.String(logKeyField, keyString), logger.Error(err))
 			continue
 		}
 
 		value, ok, getErr := a.GetIfPresent(ctx, key)
 		if getErr != nil {
-			l.Trace("Failed to get value during iteration",
+			l.Trace(ctx, "Failed to get value during iteration",
 				logger.String(logKeyField, keyString), logger.Error(getErr))
 			continue
 		}
@@ -306,7 +306,7 @@ func (a *ValkeyClusterAdapter[K, V]) EstimatedSize() int {
 		for addr, nodeClient := range primaries {
 			size, err := nodeClient.Do(ctx, nodeClient.B().Dbsize().Build()).AsInt64()
 			if err != nil {
-				l.Warn("Failed to get DBSIZE from cluster node",
+				l.Warn(ctx, "Failed to get DBSIZE from cluster node",
 					logger.String(logKeyNode, addr),
 					logger.Error(err))
 				continue
@@ -323,7 +323,7 @@ func (a *ValkeyClusterAdapter[K, V]) EstimatedSize() int {
 		for {
 			response, err := nodeClient.Do(ctx, nodeClient.B().Scan().Cursor(cursor).Match(scanPattern).Count(scanBatchSize).Build()).AsScanEntry()
 			if err != nil {
-				l.Warn("Failed to scan keys for EstimatedSize",
+				l.Warn(ctx, "Failed to scan keys for EstimatedSize",
 					logger.String(logKeyNode, addr),
 					logger.Error(err))
 				break
@@ -350,13 +350,13 @@ func (*ValkeyClusterAdapter[K, V]) parseValkeyStatsInfo(ctx context.Context, inf
 	for line := range strings.SplitSeq(info, "\r\n") {
 		if strings.HasPrefix(line, "keyspace_hits:") {
 			if _, err := fmt.Sscanf(line, "keyspace_hits:%d", &hits); err != nil {
-				l.Trace("Failed to parse keyspace_hits from cluster node",
+				l.Trace(ctx, "Failed to parse keyspace_hits from cluster node",
 					logger.String("line", line), logger.Error(err))
 			}
 		}
 		if strings.HasPrefix(line, "keyspace_misses:") {
 			if _, err := fmt.Sscanf(line, "keyspace_misses:%d", &misses); err != nil {
-				l.Trace("Failed to parse keyspace_misses from cluster node",
+				l.Trace(ctx, "Failed to parse keyspace_misses from cluster node",
 					logger.String("line", line), logger.Error(err))
 			}
 		}
@@ -380,7 +380,7 @@ func (a *ValkeyClusterAdapter[K, V]) Stats() cache.Stats {
 	for addr, nodeClient := range a.primaryNodes(ctx) {
 		info, err := nodeClient.Do(ctx, nodeClient.B().Info().Section("stats").Build()).ToString()
 		if err != nil {
-			l.Warn("Failed to get INFO from cluster node",
+			l.Warn(ctx, "Failed to get INFO from cluster node",
 				logger.String(logKeyNode, addr),
 				logger.Error(err))
 			continue
@@ -485,8 +485,8 @@ func (a *ValkeyClusterAdapter[K, V]) GetMaximum() uint64 {
 // SetMaximum is not supported by the Valkey Cluster provider as it is a server-level
 // configuration.
 func (*ValkeyClusterAdapter[K, V]) SetMaximum(_ uint64) {
-	_, l := logger.From(context.Background(), log)
-	l.Warn("SetMaximum is not supported by the Valkey Cluster provider and will have no effect.")
+	ctx, l := logger.From(context.Background(), log)
+	l.Warn(ctx, "SetMaximum is not supported by the Valkey Cluster provider and will have no effect.")
 }
 
 // WeightedSize sums memory usage from known primaries and nodes whose role could not be
@@ -505,7 +505,7 @@ func (a *ValkeyClusterAdapter[K, V]) WeightedSize() uint64 {
 	for addr, nodeClient := range a.primaryNodes(ctx) {
 		info, err := nodeClient.Do(ctx, nodeClient.B().Info().Section("memory").Build()).ToString()
 		if err != nil {
-			l.Warn("Failed to get memory info from cluster node",
+			l.Warn(ctx, "Failed to get memory info from cluster node",
 				logger.String(logKeyNode, addr),
 				logger.Error(err))
 			continue
@@ -515,7 +515,7 @@ func (a *ValkeyClusterAdapter[K, V]) WeightedSize() uint64 {
 			if strings.HasPrefix(line, "used_memory:") {
 				var used uint64
 				if _, err := fmt.Sscanf(line, "used_memory:%d", &used); err != nil {
-					l.Trace("Failed to parse used_memory from cluster node",
+					l.Trace(ctx, "Failed to parse used_memory from cluster node",
 						logger.String("line", line), logger.Error(err))
 					break
 				}
@@ -535,7 +535,7 @@ func (a *ValkeyClusterAdapter[K, V]) WeightedSize() uint64 {
 func (*ValkeyClusterAdapter[K, V]) SetRefreshableAfter(ctx context.Context, _ K, _ time.Duration) error {
 	_, l := logger.From(ctx, log)
 
-	l.Internal("SetRefreshableAfter is not natively supported by the Valkey Cluster provider.")
+	l.Internal(ctx, "SetRefreshableAfter is not natively supported by the Valkey Cluster provider.")
 	return nil
 }
 

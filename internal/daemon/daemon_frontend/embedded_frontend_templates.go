@@ -75,11 +75,11 @@ func InitAssetStore(ctx context.Context) error {
 	defer span.End()
 
 	assetCacheInitCount.Add(ctx, 1)
-	l.Internal("Initialising embedded asset cache via init()...")
+	l.Internal(ctx, "Initialising embedded asset cache via init()...")
 
 	store := make(map[string]*EmbeddedAsset)
 
-	err := l.RunInSpan(ctx, "WalkEmbeddedFS", func(ctx context.Context, _ logger_domain.Logger) error {
+	err := l.RunInSpan(ctx, "WalkEmbeddedFS", func(ctx context.Context) error {
 		return fs.WalkDir(EmbeddedFrontendTemplates, "built", func(assetPath string, d fs.DirEntry, err error) error {
 			if err != nil {
 				return fmt.Errorf("walking embedded asset path %q: %w", assetPath, err)
@@ -99,7 +99,7 @@ func InitAssetStore(ctx context.Context) error {
 
 	if err != nil {
 		assetCacheInitErrorCount.Add(ctx, 1)
-		l.ReportError(span, err, "Failed to walk embedded filesystem to build asset cache")
+		l.ReportError(ctx, span, err, "Failed to walk embedded filesystem to build asset cache")
 		return fmt.Errorf("walking embedded filesystem to build asset cache: %w", err)
 	}
 
@@ -108,13 +108,13 @@ func InitAssetStore(ctx context.Context) error {
 	populateSRIHashes(ctx, store)
 
 	if versionErr := runtimeVersionError(); versionErr != nil {
-		l.Warn("Cannot compute the framework runtime version, so pages will use unversioned bundle URLs",
+		l.Warn(ctx, "Cannot compute the framework runtime version, so pages will use unversioned bundle URLs",
 			logger_domain.Error(versionErr),
 		)
 	}
 
 	assetCacheSize.Add(ctx, int64(len(assetStore)))
-	l.Internal("Embedded asset cache initialised successfully",
+	l.Internal(ctx, "Embedded asset cache initialised successfully",
 		logger_domain.Int("itemCount", len(assetStore)),
 	)
 
@@ -151,7 +151,7 @@ func GetAsset(ctx context.Context, assetPath string) (*EmbeddedAsset, bool) {
 	asset, found := assetStore[assetPath]
 	if !found {
 		assetCacheMissCount.Add(ctx, 1)
-		l.Trace("Asset cache miss", logger_domain.String(logger_domain.FieldStrPath, assetPath))
+		l.Trace(ctx, "Asset cache miss", logger_domain.String(logger_domain.FieldStrPath, assetPath))
 	}
 
 	return asset, found
@@ -175,7 +175,7 @@ func DetermineBestAssetPath(ctx context.Context, basePath, acceptEncoding string
 	if strings.Contains(acceptEncoding, "br") {
 		brPath := basePath + ".br"
 		if _, ok := assetStore[brPath]; ok {
-			l.Trace("Using Brotli compressed asset",
+			l.Trace(ctx, "Using Brotli compressed asset",
 				logger_domain.String(logger_domain.FieldStrPath, brPath),
 			)
 			return brPath
@@ -185,14 +185,14 @@ func DetermineBestAssetPath(ctx context.Context, basePath, acceptEncoding string
 	if strings.Contains(acceptEncoding, "gzip") || strings.Contains(acceptEncoding, "gz") {
 		gzPath := basePath + ".gz"
 		if _, ok := assetStore[gzPath]; ok {
-			l.Trace("Using Gzip compressed asset",
+			l.Trace(ctx, "Using Gzip compressed asset",
 				logger_domain.String(logger_domain.FieldStrPath, gzPath),
 			)
 			return gzPath
 		}
 	}
 
-	l.Trace("Using uncompressed asset",
+	l.Trace(ctx, "Using uncompressed asset",
 		logger_domain.String(logger_domain.FieldStrPath, basePath),
 	)
 	return basePath
@@ -216,7 +216,7 @@ func RegisterCustomModule(ctx context.Context, name string, content []byte, etag
 
 	if assetStore == nil {
 		err := errors.New("asset store not initialised; call InitAssetStore first")
-		l.ReportError(span, err, "Cannot register custom module")
+		l.ReportError(ctx, span, err, "Cannot register custom module")
 		return fmt.Errorf("registering custom module %q: %w", name, err)
 	}
 
@@ -233,7 +233,7 @@ func RegisterCustomModule(ctx context.Context, name string, content []byte, etag
 
 	SetSRIHash(assetPath, ComputeSRIHash(content))
 
-	l.Internal("Custom frontend module registered",
+	l.Internal(ctx, "Custom frontend module registered",
 		logger_domain.String("asset_path", assetPath),
 		logger_domain.Int("content_size", len(content)),
 	)
@@ -252,7 +252,7 @@ func loadEmbeddedAsset(ctx context.Context, assetPath string) (*EmbeddedAsset, e
 
 	contentBytes, readErr := EmbeddedFrontendTemplates.ReadFile(assetPath)
 	if readErr != nil {
-		l.Warn("Failed to read embedded asset, skipping cache",
+		l.Warn(ctx, "Failed to read embedded asset, skipping cache",
 			logger_domain.String(logger_domain.FieldStrPath, assetPath),
 			logger_domain.String(logger_domain.FieldStrError, readErr.Error()),
 		)
@@ -291,7 +291,7 @@ func loadAssetETag(ctx context.Context, assetFS fs.ReadFileFS, assetPath string,
 
 	etagBytes, err := assetFS.ReadFile(assetPath + ".etag")
 	if err != nil {
-		l.Warn("Missing .etag file for embedded asset, deriving it from the content",
+		l.Warn(ctx, "Missing .etag file for embedded asset, deriving it from the content",
 			logger_domain.String(logger_domain.FieldStrPath, assetPath),
 			logger_domain.Error(err),
 		)
@@ -300,7 +300,7 @@ func loadAssetETag(ctx context.Context, assetFS fs.ReadFileFS, assetPath string,
 
 	etag := strings.TrimSpace(string(etagBytes))
 	if etag == "" {
-		l.Warn("Empty .etag file for embedded asset, deriving it from the content",
+		l.Warn(ctx, "Empty .etag file for embedded asset, deriving it from the content",
 			logger_domain.String(logger_domain.FieldStrPath, assetPath),
 		)
 		return computeETag(content)
@@ -325,7 +325,7 @@ func loadAssetSRI(ctx context.Context, assetPath string, content []byte) string 
 		return string(sriBytes)
 	}
 
-	l.Warn("Missing .sri file for embedded asset, computing at runtime",
+	l.Warn(ctx, "Missing .sri file for embedded asset, computing at runtime",
 		logger_domain.String(logger_domain.FieldStrPath, assetPath),
 	)
 	return ComputeSRIHash(content)

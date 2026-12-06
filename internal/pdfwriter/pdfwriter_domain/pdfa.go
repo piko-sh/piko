@@ -226,6 +226,14 @@ func (c *PdfAConfig) conformanceLetter() string {
 	}
 }
 
+// requiresTagging reports whether the configured level is an accessible ("a") conformance
+// level, which requires a tagged PDF structure tree.
+//
+// Returns bool which is true for PdfA2A and PdfA3A.
+func (c *PdfAConfig) requiresTagging() bool {
+	return c.conformanceLetter() == "A"
+}
+
 // part returns the PDF/A part number ("2" or "3") for the configured level. PDF/A-3 is
 // required to embed arbitrary associated files.
 //

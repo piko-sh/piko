@@ -230,25 +230,18 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 }
 
 var (
-	staticAttrs_1                        []pikoruntime.HTMLAttribute // SOURCE: partials/level1_layout.pk, LINE: 22
-	staticAttrs_2                        []pikoruntime.HTMLAttribute // SOURCE: partials/level2_header.pk, LINE: 22
-	staticAttrs_3                        []pikoruntime.HTMLAttribute // SOURCE: partials/level2_header.pk, LINE: 23
-	staticAttrs_4                        []pikoruntime.HTMLAttribute // SOURCE: partials/level3_profile.pk, LINE: 22
-	staticAttrs_5                        []pikoruntime.HTMLAttribute // SOURCE: partials/level3_profile.pk, LINE: 23
-	staticAttrs_6                        []pikoruntime.HTMLAttribute // SOURCE: partials/level3_profile.pk, LINE: 23
-	staticAttrs_7                        []pikoruntime.HTMLAttribute // SOURCE: partials/level4_avatar.pk, LINE: 22
-	staticAttrs_8                        []pikoruntime.HTMLAttribute // SOURCE: partials/level4_avatar.pk, LINE: 23
-	staticAttrs_9                        []pikoruntime.HTMLAttribute // SOURCE: partials/level5_subtext.pk, LINE: 22
-	staticNode_1                         *pikoruntime.TemplateNode   // SOURCE: partials/level3_profile.pk, LINE: 23
-	staticNode_2                         *pikoruntime.TemplateNode   // SOURCE: partials/level1_layout.pk, LINE: 24
-	staticNode_2_child_0                 *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 23
-	staticNode_2_child_0_child_0         *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 24
-	staticNode_2_child_0_child_0_child_0 *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 24
-	staticNode_2_child_0_child_1         *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 25
-	staticNode_2_child_0_child_1_child_0 *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 25
-	staticNode_3                         *pikoruntime.TemplateNode   // SOURCE: partials/level1_layout.pk, LINE: 27
-	staticNode_3_child_0                 *pikoruntime.TemplateNode   // SOURCE: partials/level1_layout.pk, LINE: 28
-	staticNode_3_child_0_child_0         *pikoruntime.TemplateNode   // SOURCE: partials/level1_layout.pk, LINE: 28
+	staticAttrs_1 []pikoruntime.HTMLAttribute // SOURCE: partials/level1_layout.pk, LINE: 22
+	staticAttrs_2 []pikoruntime.HTMLAttribute // SOURCE: partials/level2_header.pk, LINE: 22
+	staticAttrs_3 []pikoruntime.HTMLAttribute // SOURCE: partials/level2_header.pk, LINE: 23
+	staticAttrs_4 []pikoruntime.HTMLAttribute // SOURCE: partials/level3_profile.pk, LINE: 22
+	staticAttrs_5 []pikoruntime.HTMLAttribute // SOURCE: partials/level3_profile.pk, LINE: 23
+	staticAttrs_6 []pikoruntime.HTMLAttribute // SOURCE: partials/level3_profile.pk, LINE: 23
+	staticAttrs_7 []pikoruntime.HTMLAttribute // SOURCE: partials/level4_avatar.pk, LINE: 22
+	staticAttrs_8 []pikoruntime.HTMLAttribute // SOURCE: partials/level4_avatar.pk, LINE: 23
+	staticAttrs_9 []pikoruntime.HTMLAttribute // SOURCE: partials/level5_subtext.pk, LINE: 22
+	staticNode_1  *pikoruntime.TemplateNode   // SOURCE: partials/level3_profile.pk, LINE: 23
+	staticNode_2  *pikoruntime.TemplateNode   // SOURCE: partials/level1_layout.pk, LINE: 24
+	staticNode_3  *pikoruntime.TemplateNode   // SOURCE: partials/level1_layout.pk, LINE: 27
 )
 
 func init() {
@@ -259,70 +252,17 @@ func init() {
 	staticAttrs_5 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_level3_profile_9f247195"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0:1:0"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeText
-	staticNode_1.TextContent = "Welcome, "
+	staticNode_1.PrerenderedHTML = []byte("Welcome, ")
 	staticAttrs_6 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_level3_profile_9f247195"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0:1:0:1"}}
 	staticAttrs_7 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_level4_avatar_dd5bb04f"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "level4_avatar"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0:1:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "avatar"}}
 	staticAttrs_8 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_level4_avatar_dd5bb04f"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0:1:1:0"}}
 	staticAttrs_9 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_level5_subtext_a77f881b"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "level5_subtext"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0:1:1:1"}}
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
-	staticNode_2.TagName = "main"
-	staticNode_2.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_level1_layout_21bc9d4e"})
-	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"})
-	staticNode_2.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_2_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_2_child_0.NodeType = pikoruntime.NodeElement
-	staticNode_2_child_0.TagName = "div"
-	staticNode_2_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
-	staticNode_2_child_0.Attributes = append(staticNode_2_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_level1_layout_21bc9d4e pages_main_594861c5"})
-	staticNode_2_child_0.Attributes = append(staticNode_2_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:0"})
-	staticNode_2_child_0.Attributes = append(staticNode_2_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "page-specific-content"})
-	staticNode_2_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 2)
-	staticNode_2_child_0_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_2_child_0_child_0.NodeType = pikoruntime.NodeElement
-	staticNode_2_child_0_child_0.TagName = "h2"
-	staticNode_2_child_0_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_2_child_0_child_0.Attributes = append(staticNode_2_child_0_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_2_child_0_child_0.Attributes = append(staticNode_2_child_0_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:0:0"})
-	staticNode_2_child_0_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_2_child_0_child_0_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_2_child_0_child_0_child_0.NodeType = pikoruntime.NodeText
-	staticNode_2_child_0_child_0_child_0.TextContent = "Page Title"
-	staticNode_2_child_0_child_0.Children = append(staticNode_2_child_0_child_0.Children, staticNode_2_child_0_child_0_child_0)
-	staticNode_2_child_0.Children = append(staticNode_2_child_0.Children, staticNode_2_child_0_child_0)
-	staticNode_2_child_0_child_1 = &pikoruntime.TemplateNode{}
-	staticNode_2_child_0_child_1.NodeType = pikoruntime.NodeElement
-	staticNode_2_child_0_child_1.TagName = "p"
-	staticNode_2_child_0_child_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_2_child_0_child_1.Attributes = append(staticNode_2_child_0_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_2_child_0_child_1.Attributes = append(staticNode_2_child_0_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:0:1"})
-	staticNode_2_child_0_child_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_2_child_0_child_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_2_child_0_child_1_child_0.NodeType = pikoruntime.NodeText
-	staticNode_2_child_0_child_1_child_0.TextContent = "This is the content unique to the main page."
-	staticNode_2_child_0_child_1.Children = append(staticNode_2_child_0_child_1.Children, staticNode_2_child_0_child_1_child_0)
-	staticNode_2_child_0.Children = append(staticNode_2_child_0.Children, staticNode_2_child_0_child_1)
-	staticNode_2.Children = append(staticNode_2.Children, staticNode_2_child_0)
+	staticNode_2.PrerenderedHTML = []byte("<main partial=\"partials_level1_layout_21bc9d4e\" p-key=\"r.0:1\"><div partial=\"partials_level1_layout_21bc9d4e pages_main_594861c5\" p-key=\"r.0:1:0\" class=\"page-specific-content\"><h2 partial=\"pages_main_594861c5\" p-key=\"r.0:1:0:0\">Page Title</h2><p partial=\"pages_main_594861c5\" p-key=\"r.0:1:0:1\">This is the content unique to the main page.</p></div></main>")
 	staticNode_3 = &pikoruntime.TemplateNode{}
 	staticNode_3.NodeType = pikoruntime.NodeElement
-	staticNode_3.TagName = "footer"
-	staticNode_3.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_3.Attributes = append(staticNode_3.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_level1_layout_21bc9d4e"})
-	staticNode_3.Attributes = append(staticNode_3.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2"})
-	staticNode_3.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_3_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_3_child_0.NodeType = pikoruntime.NodeElement
-	staticNode_3_child_0.TagName = "p"
-	staticNode_3_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_3_child_0.Attributes = append(staticNode_3_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_level1_layout_21bc9d4e"})
-	staticNode_3_child_0.Attributes = append(staticNode_3_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2:0"})
-	staticNode_3_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_3_child_0_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_3_child_0_child_0.NodeType = pikoruntime.NodeText
-	staticNode_3_child_0_child_0.TextContent = "Site Footer"
-	staticNode_3_child_0.Children = append(staticNode_3_child_0.Children, staticNode_3_child_0_child_0)
-	staticNode_3.Children = append(staticNode_3.Children, staticNode_3_child_0)
+	staticNode_3.PrerenderedHTML = []byte("<footer partial=\"partials_level1_layout_21bc9d4e\" p-key=\"r.0:2\"><p partial=\"partials_level1_layout_21bc9d4e\" p-key=\"r.0:2:0\">Site Footer</p></footer>")
 }
 func init() {
 	pikoruntime.RegisterASTFunc("testcase_021_deeply_nested_partials/dist/pages/pages_main_594861c5", BuildAST)

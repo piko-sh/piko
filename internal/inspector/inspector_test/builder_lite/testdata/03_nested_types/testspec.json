@@ -34,9 +34,9 @@
       "expect": "Ref"
     },
     {
-      "description": "The 'Ref' field type should be '*Item'",
+      "description": "The 'Ref' field type should be '*main.Item'",
       "select": "packages.testcase_lite_03.named_types.Container.fields.2.type_string",
-      "expect": "*Item"
+      "expect": "*main.Item"
     }
   ]
 }

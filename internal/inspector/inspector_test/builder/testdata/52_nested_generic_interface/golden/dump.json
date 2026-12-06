@@ -11,6 +11,8 @@
           "defined_in_file_path": "52_nested_generic_interface/src/main.go",
           "type_string": "main.Box[T]",
           "underlying_type_string": "struct{Value T}",
+          "canonical_type_string": "testcase_52_nested_generic_interface.Box[T]",
+          "canonical_underlying_type_string": "struct{Value T}",
           "fields": [
             {
               "declaring_pkg_path": "testcase_52_nested_generic_interface",
@@ -19,6 +21,7 @@
               "declaring_type_name": "Box",
               "name": "Value",
               "type_string": "T",
+              "canonical_type_string": "T",
               "raw_tag": "",
               "is_internal_type": false,
               "is_embedded": false,
@@ -37,6 +40,9 @@
               "signature": {
                 "params": null,
                 "results": [
+                  "T"
+                ],
+                "canonical_results": [
                   "T"
                 ]
               },
@@ -59,6 +65,8 @@
           "defined_in_file_path": "52_nested_generic_interface/src/main.go",
           "type_string": "main.Container[E, G]",
           "underlying_type_string": "struct{Source G}",
+          "canonical_type_string": "testcase_52_nested_generic_interface.Container[E, G]",
+          "canonical_underlying_type_string": "struct{Source G}",
           "fields": [
             {
               "declaring_pkg_path": "testcase_52_nested_generic_interface",
@@ -67,6 +75,7 @@
               "declaring_type_name": "Container",
               "name": "Source",
               "type_string": "G",
+              "canonical_type_string": "G",
               "raw_tag": "",
               "is_internal_type": false,
               "is_embedded": false,
@@ -90,6 +99,8 @@
           "defined_in_file_path": "52_nested_generic_interface/src/main.go",
           "type_string": "main.Getter[T]",
           "underlying_type_string": "interface{Get() T}",
+          "canonical_type_string": "testcase_52_nested_generic_interface.Getter[T]",
+          "canonical_underlying_type_string": "interface{Get() T}",
           "fields": null,
           "methods": [
             {
@@ -102,6 +113,9 @@
               "signature": {
                 "params": null,
                 "results": [
+                  "T"
+                ],
+                "canonical_results": [
                   "T"
                 ]
               },
@@ -124,6 +138,8 @@
           "defined_in_file_path": "52_nested_generic_interface/src/main.go",
           "type_string": "main.Report",
           "underlying_type_string": "struct{StringSource main.Container[string, main.Box[string]]}",
+          "canonical_type_string": "testcase_52_nested_generic_interface.Report",
+          "canonical_underlying_type_string": "struct{StringSource testcase_52_nested_generic_interface.Container[string, testcase_52_nested_generic_interface.Box[string]]}",
           "fields": [
             {
               "definition_file_path": "52_nested_generic_interface/src/main.go",
@@ -133,11 +149,13 @@
               "declaring_type_name": "Report",
               "name": "StringSource",
               "type_string": "main.Container[string, main.Box[string]]",
+              "canonical_type_string": "testcase_52_nested_generic_interface.Container[string, testcase_52_nested_generic_interface.Box[string]]",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "generic_arg",
                   "type_string": "string",
+                  "canonical_type_string": "string",
                   "role": "generic_arg_0",
                   "underlying_type_string": "string",
                   "pkg_path": "",
@@ -149,6 +167,7 @@
                 {
                   "type": "generic_arg",
                   "type_string": "main.Box[string]",
+                  "canonical_type_string": "testcase_52_nested_generic_interface.Box[string]",
                   "role": "generic_arg_1",
                   "underlying_type_string": "struct{Value string}",
                   "pkg_path": "testcase_52_nested_generic_interface",
@@ -156,6 +175,7 @@
                     {
                       "type": "generic_arg",
                       "type_string": "string",
+                      "canonical_type_string": "string",
                       "role": "generic_arg_0",
                       "underlying_type_string": "string",
                       "pkg_path": "",

@@ -121,7 +121,7 @@ func (p *TracesProvider) Refresh(ctx context.Context) error {
 			TraceId:    "",
 		})
 		if err != nil {
-			l.Debug("Failed to fetch traces", logger.Error(err))
+			l.Debug(ctx, "Failed to fetch traces", logger.Error(err))
 			return fmt.Errorf("fetching traces: %w", err)
 		}
 

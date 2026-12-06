@@ -147,6 +147,10 @@ type Service struct {
 	// detected; nil when the watchdog is not enabled.
 	watchdog *Watchdog
 
+	// watchdogErr holds the startup error reported when the service runs without its
+	// configured watchdog.
+	watchdogErr error
+
 	// store provides telemetry data for the server dashboard.
 	store *TelemetryStore
 
@@ -209,7 +213,7 @@ func NewService(dependencies MonitoringDependencies, factories ServiceFactories,
 	systemCollector := NewSystemCollector(WithListenAddress(listenAddr))
 	resourceCollector := NewResourceCollector()
 
-	watchdog := createWatchdogFromConfig(&config, systemCollector)
+	watchdog, watchdogErr := createWatchdogFromConfig(&config, systemCollector)
 
 	service := &Service{
 		store:                 store,
@@ -218,6 +222,7 @@ func NewService(dependencies MonitoringDependencies, factories ServiceFactories,
 		systemCollector:       systemCollector,
 		resourceCollector:     resourceCollector,
 		watchdog:              watchdog,
+		watchdogErr:           watchdogErr,
 		config:                config,
 		factories:             factories,
 		orchestratorInspector: dependencies.OrchestratorInspector,
@@ -329,7 +334,11 @@ func (s *Service) SetWatchdogInspector(inspector WatchdogInspector) {
 // blocks on the transport (or context) until cancelled.
 func (s *Service) Start(ctx context.Context) error {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("Starting monitoring service")
+	l.Internal(ctx, "Starting monitoring service")
+	if s.watchdogErr != nil {
+		l.Warn(ctx, "Failed to initialise runtime watchdog, continuing without it",
+			logger_domain.Error(s.watchdogErr))
+	}
 
 	address := s.config.Address
 	if s.config.Address[0] == ':' {
@@ -388,7 +397,7 @@ func (s *Service) Start(ctx context.Context) error {
 // Safe for concurrent use. Protected by a read lock on the service mutex.
 func (s *Service) Stop(ctx context.Context) {
 	_, l := logger_domain.From(ctx, log)
-	l.Notice("Stopping monitoring service")
+	l.Notice(ctx, "Stopping monitoring service")
 
 	s.mu.RLock()
 	transport := s.transport
@@ -401,12 +410,12 @@ func (s *Service) Stop(ctx context.Context) {
 
 	if s.watchdog != nil {
 		s.watchdog.CapturePreDeathSnapshot(ctx)
-		s.watchdog.Stop()
+		s.watchdog.Stop(ctx)
 	}
 
 	if profilingController != nil {
 		if err := profilingController.Close(ctx); err != nil {
-			l.Error("Failed to close profiling controller", logger_domain.Error(err))
+			l.Error(ctx, "Failed to close profiling controller", logger_domain.Error(err))
 		}
 	}
 	s.systemCollector.Stop()
@@ -648,9 +657,10 @@ func DefaultServiceConfig() ServiceConfig {
 //
 // Returns *Watchdog which is the initialised watchdog, or nil when the watchdog is not
 // configured or fails to initialise.
-func createWatchdogFromConfig(config *ServiceConfig, systemCollector *SystemCollector) *Watchdog {
+// Returns error when an enabled watchdog cannot be created.
+func createWatchdogFromConfig(config *ServiceConfig, systemCollector *SystemCollector) (*Watchdog, error) {
 	if config.WatchdogConfig == nil || !config.WatchdogConfig.Enabled {
-		return nil
+		return nil, nil
 	}
 
 	var watchdogOpts []WatchdogOption
@@ -664,12 +674,8 @@ func createWatchdogFromConfig(config *ServiceConfig, systemCollector *SystemColl
 
 	watchdog, err := NewWatchdog(*config.WatchdogConfig, systemCollector, watchdogOpts...)
 	if err != nil {
-		log.Warn("Failed to initialise runtime watchdog, continuing without it",
-			logger_domain.Error(err),
-		)
-
-		return nil
+		return nil, fmt.Errorf("creating runtime watchdog: %w", err)
 	}
 
-	return watchdog
+	return watchdog, nil
 }

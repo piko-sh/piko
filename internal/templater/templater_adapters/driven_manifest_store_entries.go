@@ -19,7 +19,7 @@
 package templater_adapters
 
 import (
-	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 )
 
 // linkEntry binds the store's registry and base directory to the entry, then links the
@@ -36,10 +36,10 @@ func (s *ManifestStore) linkEntry(entry *PageEntry) {
 // Runtime state (registry, linked functions, caches and the local translation store) is
 // left empty for the caller to populate.
 //
-// Takes pageData (generator_dto.ManifestPageEntry) which holds the static page data.
+// Takes pageData (pagecontract_dto.ManifestPageEntry) which holds the static page data.
 //
 // Returns *PageEntry which wraps the page data and is not yet linked.
-func NewPageEntry(pageData generator_dto.ManifestPageEntry) *PageEntry {
+func NewPageEntry(pageData pagecontract_dto.ManifestPageEntry) *PageEntry {
 	entry := new(PageEntry)
 	entry.ManifestPageEntry = pageData
 	return entry
@@ -62,23 +62,22 @@ func NewComponentPageEntry(packagePath, originalSourcePath string) *PageEntry {
 // Takes packagePath (string) which is the component's Go package path.
 // Takes originalSourcePath (string) which is the project-relative source path.
 //
-// Returns generator_dto.ManifestPageEntry which holds the two paths.
-func newComponentManifest(packagePath, originalSourcePath string) generator_dto.ManifestPageEntry {
-	entry := generator_dto.ManifestPageEntry{}
+// Returns pagecontract_dto.ManifestPageEntry which holds the two paths.
+func newComponentManifest(packagePath, originalSourcePath string) pagecontract_dto.ManifestPageEntry {
+	entry := pagecontract_dto.ManifestPageEntry{}
 	entry.PackagePath = packagePath
 	entry.OriginalSourcePath = originalSourcePath
 	return entry
 }
 
-// NewPartialPageEntry creates a PageEntry from a partial manifest entry, adapting the
-// partial's single source route into a default-locale route pattern. The partial name
-// reaches the runtime through the store's JS artefact map instead, and the route pattern
-// always equals the partial source, so neither is copied.
+// NewPartialPageEntry adapts a partial's source path to a default-locale route.
 //
-// Takes partialData (generator_dto.ManifestPartialEntry) which holds the partial data.
+// The partial name is resolved through the store's JavaScript artefact map.
+//
+// Takes partialData (pagecontract_dto.ManifestPartialEntry) which holds the partial data.
 //
 // Returns *PageEntry which wraps the partial data and is not yet linked.
-func NewPartialPageEntry(partialData generator_dto.ManifestPartialEntry) *PageEntry {
+func NewPartialPageEntry(partialData pagecontract_dto.ManifestPartialEntry) *PageEntry {
 	entry := NewComponentPageEntry(partialData.PackagePath, partialData.OriginalSourcePath)
 	entry.RoutePatterns = map[string]string{"": partialData.PartialSrc}
 	entry.StyleBlock = partialData.StyleBlock
@@ -92,10 +91,10 @@ func NewPartialPageEntry(partialData generator_dto.ManifestPartialEntry) *PageEn
 // path, source path, style block, supported locales and preview flags, and local
 // translations are copied.
 //
-// Takes emailData (generator_dto.ManifestEmailEntry) which holds the email data.
+// Takes emailData (pagecontract_dto.ManifestEmailEntry) which holds the email data.
 //
 // Returns *PageEntry which wraps the email data and is not yet linked.
-func NewEmailPageEntry(emailData generator_dto.ManifestEmailEntry) *PageEntry {
+func NewEmailPageEntry(emailData pagecontract_dto.ManifestEmailEntry) *PageEntry {
 	entry := NewComponentPageEntry(emailData.PackagePath, emailData.OriginalSourcePath)
 	entry.StyleBlock = emailData.StyleBlock
 	entry.HasSupportedLocales = emailData.HasSupportedLocales
@@ -108,10 +107,10 @@ func NewEmailPageEntry(emailData generator_dto.ManifestEmailEntry) *PageEntry {
 // source path, style block, supported locales and preview flags, and local translations
 // are copied.
 //
-// Takes pdfData (generator_dto.ManifestPdfEntry) which holds the PDF data.
+// Takes pdfData (pagecontract_dto.ManifestPdfEntry) which holds the PDF data.
 //
 // Returns *PageEntry which wraps the PDF data and is not yet linked.
-func NewPdfPageEntry(pdfData generator_dto.ManifestPdfEntry) *PageEntry {
+func NewPdfPageEntry(pdfData pagecontract_dto.ManifestPdfEntry) *PageEntry {
 	entry := NewComponentPageEntry(pdfData.PackagePath, pdfData.OriginalSourcePath)
 	entry.StyleBlock = pdfData.StyleBlock
 	entry.HasSupportedLocales = pdfData.HasSupportedLocales
@@ -120,14 +119,15 @@ func NewPdfPageEntry(pdfData generator_dto.ManifestPdfEntry) *PageEntry {
 	return entry
 }
 
-// NewErrorPageEntry creates a PageEntry from an error page manifest entry. Only the
-// package path, source path, style block, JS artefacts, custom tags and E2E flag are
-// copied; the routing metadata is left unset (see NewErrorPageDispatch).
+// NewErrorPageEntry creates an error page entry with its assets and render flags.
 //
-// Takes errorData (generator_dto.ManifestErrorPageEntry) which holds the error page data.
+// NewErrorPageDispatch supplies its routing metadata.
+//
+// Takes errorData (pagecontract_dto.ManifestErrorPageEntry) which holds the error page
+// data.
 //
 // Returns *PageEntry which wraps the error page data and is not yet linked.
-func NewErrorPageEntry(errorData generator_dto.ManifestErrorPageEntry) *PageEntry {
+func NewErrorPageEntry(errorData pagecontract_dto.ManifestErrorPageEntry) *PageEntry {
 	entry := NewComponentPageEntry(errorData.PackagePath, errorData.OriginalSourcePath)
 	entry.StyleBlock = errorData.StyleBlock
 	entry.JSArtefactIDs = errorData.JSArtefactIDs
@@ -138,11 +138,11 @@ func NewErrorPageEntry(errorData generator_dto.ManifestErrorPageEntry) *PageEntr
 
 // NewErrorPageDispatch creates the routing metadata for an error page manifest entry.
 //
-// Takes errorData (generator_dto.ManifestErrorPageEntry) which holds the error page's
+// Takes errorData (pagecontract_dto.ManifestErrorPageEntry) which holds the error page's
 // scope and status code bounds.
 //
 // Returns *ErrorPageDispatch which describes which statuses and paths the page handles.
-func NewErrorPageDispatch(errorData generator_dto.ManifestErrorPageEntry) *ErrorPageDispatch {
+func NewErrorPageDispatch(errorData pagecontract_dto.ManifestErrorPageEntry) *ErrorPageDispatch {
 	return &ErrorPageDispatch{
 		ScopePath:     errorData.ScopePath,
 		StatusCode:    errorData.StatusCode,

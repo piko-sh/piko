@@ -1,6 +1,3 @@
-<!-- Multi-step signup wizard. Uses p-if / p-else-if / p-else to show one
-     step at a time, p-model for input binding, and onConnected() for lifecycle.
-     See https://piko.sh/docs/guide/client-components and https://piko.sh/docs/guide/template-syntax -->
 <template name="pp-signup-wizard">
     <div class="wizard">
         <h2>Create account</h2>
@@ -105,9 +102,9 @@
         completed: false as boolean,
     };
 
-    function onConnected() {
+    pkc.onConnected(() => {
         console.log('Wizard initialised');
-    }
+    });
 
     function nextStep() {
         if (state.step === 1) {

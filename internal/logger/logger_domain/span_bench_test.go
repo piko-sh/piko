@@ -31,7 +31,7 @@ import (
 	"piko.sh/piko/internal/logger/logger_domain"
 )
 
-func setupBenchLogger(tracer trace.Tracer) logger_domain.Logger {
+func setupBenchLogger(tracer trace.Tracer) *logger_domain.Logger {
 	discardHandler := slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelDebug})
 	slogLogger := slog.New(discardHandler)
 	return logger_domain.NewLoggerWithStackTraceProvider(
@@ -157,9 +157,9 @@ func BenchmarkSpan_LogWithinSpan(b *testing.B) {
 			b.ResetTimer()
 
 			for b.Loop() {
-				_, span, spanLog := log.Span(ctx, "test-span")
+				spanCtx, span, spanLog := log.Span(ctx, "test-span")
 				for range sc.logCalls {
-					spanLog.Debug("test message")
+					spanLog.Debug(spanCtx, "test message")
 				}
 				span.End()
 			}

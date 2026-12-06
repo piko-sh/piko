@@ -21,9 +21,9 @@
  * This file is required to run Go WASM in the browser.
  */
 
-const fs = require('fs');
-const path = require('path');
-const { execSync } = require('child_process');
+import fs from 'node:fs';
+import path from 'node:path';
+import { execSync } from 'node:child_process';
 
 // Get GOROOT from the environment
 let goroot;
@@ -57,7 +57,7 @@ if (!source) {
   process.exit(1);
 }
 
-const dest = path.join(__dirname, '..', 'assets', 'wasm_exec.js');
+const dest = path.join(import.meta.dirname, '..', 'assets', 'wasm_exec.js');
 
 // Ensure assets directory exists
 const assetsDir = path.dirname(dest);

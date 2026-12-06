@@ -42,7 +42,7 @@ var (
 	codeFiles = []string{
 		"internal/ast/ast_domain/diagnostic_codes.go",
 		"internal/annotator/annotator_dto/diagnostic_codes.go",
-		"internal/generator/generator_dto/diagnostic_codes.go",
+		"internal/pagecontract/pagecontract_dto/diagnostic_codes.go",
 	}
 	emittingTrees = []string{
 		"internal/ast",
@@ -65,7 +65,7 @@ var (
 		"Warning": SeverityWarning,
 		"Info":    SeverityInfo,
 	}
-	severityPackages = map[string]bool{"ast_domain": true, "generator_dto": true}
+	severityPackages = map[string]bool{"ast_domain": true, "pagecontract_dto": true}
 )
 
 func TestCatalogueMatchesConstants(t *testing.T) {
@@ -346,6 +346,39 @@ func TestRenderedExamplesMatchBuildOutput(t *testing.T) {
 		rendered := entry.RenderExample()
 		require.Containsf(t, rendered, "["+entry.Code+"]: "+entry.Example.Message, "%s example message", entry.Code)
 		require.Containsf(t, rendered, "= docs: "+entry.URL(), "%s example docs line", entry.Code)
+	}
+}
+
+func TestMarkdownText(t *testing.T) {
+	cases := map[string]string{
+		"only works on <input>, <textarea> and <select>.": "only works on `<input>`, `<textarea>` and `<select>`.",
+		"A <script> block has no lang.":                   "A `<script>` block has no lang.",
+		"<piko:partial is> must be a static string.":      "`<piko:partial is>` must be a static string.",
+		"Use Piko components (<piko:*>) in web pages.":    "Use Piko components (`<piko:*>`) in web pages.",
+		"a < b and </template> closes":                    "a < b and `</template>` closes",
+		"Ordering operators (<, >, <=, >=) need types.":   "Ordering operators (<, >, <=, >=) need types.",
+		"an unclosed <tag with no end":                    "an unclosed &lt;tag with no end",
+		"An operand of &&, || or ! is not a boolean.":     "An operand of &&, || or ! is not a boolean.",
+		"no markup at all":                                "no markup at all",
+	}
+	for input, want := range cases {
+		require.Equal(t, want, markdownText(input), input)
+	}
+	require.Equal(t, "a \\|\\| b `<x>`", markdownTableCell("a || b <x>"))
+}
+
+func TestRenderMarkdownEscapesProseAndMarksUnusedCodes(t *testing.T) {
+	page := string(RenderMarkdown())
+
+	require.NotContains(t, page, "works on <input>", "catalogue prose must not leak raw HTML tags")
+	require.NotContains(t, page, "A <script> block", "catalogue prose must not leak raw HTML tags")
+
+	for _, entry := range All() {
+		if !entry.Unused {
+			continue
+		}
+		row := "| [" + entry.Code + "](#" + strings.ToLower(entry.Code) + ") | " + unusedSeverityLabel + " |"
+		require.Containsf(t, page, row, "overview must mark unused code %s as not reported", entry.Code)
 	}
 }
 

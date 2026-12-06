@@ -19,13 +19,17 @@
 package config_domain
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/safeerror"
 )
 
@@ -311,7 +315,7 @@ func TestSecret_Refresh(t *testing.T) {
 		handle1.Release()
 
 		_ = os.Setenv("TEST_REFRESH_KEY", "updated")
-		s.Refresh()
+		s.Refresh(t.Context())
 
 		handle2, _ := s.Acquire(context.Background())
 		value2, err := handle2.Value()
@@ -328,9 +332,12 @@ func TestSecret_Refresh(t *testing.T) {
 
 		handle, _ := s.Acquire(context.Background())
 		assert.True(t, s.resolved.Load())
+		var buffer bytes.Buffer
+		ctx := logger_domain.WithLogger(t.Context(), logger_domain.New(slog.New(slog.NewJSONHandler(&buffer, &slog.HandlerOptions{Level: slog.LevelDebug})), "test"))
 
-		s.Refresh()
+		s.Refresh(ctx)
 		assert.True(t, s.resolved.Load())
+		assert.Contains(t, buffer.String(), "Cannot refresh secret with active handles")
 
 		handle.Release()
 	})
@@ -437,4 +444,66 @@ func TestSecret_ConcurrentAccess(t *testing.T) {
 
 		assert.Equal(t, int64(0), s.refCount.Load())
 	})
+}
+
+func acquireSecretString(t *testing.T, raw string) (string, error) {
+	t.Helper()
+
+	var s Secret[string]
+	require.NoError(t, s.UnmarshalText([]byte(raw)))
+
+	handle, err := s.Acquire(context.Background())
+	if err != nil {
+		return "", err
+	}
+	defer handle.Release()
+
+	return handle.Value()
+}
+
+func TestSecret_BuiltinResolversWithoutRegistration(t *testing.T) {
+	t.Cleanup(ResetSecretManager)
+	t.Cleanup(ResetGlobalResolverRegistry)
+	ResetGlobalResolverRegistry()
+
+	t.Run("env", func(t *testing.T) {
+		t.Setenv("PIKO_TEST_BUILTIN_SECRET", "from-env")
+
+		got, err := acquireSecretString(t, "env:PIKO_TEST_BUILTIN_SECRET")
+		require.NoError(t, err)
+		assert.Equal(t, "from-env", got)
+	})
+
+	t.Run("base64", func(t *testing.T) {
+		got, err := acquireSecretString(t, "base64:aGVsbG8=")
+		require.NoError(t, err)
+		assert.Equal(t, "hello", got)
+	})
+
+	t.Run("file", func(t *testing.T) {
+		path := filepath.Join(t.TempDir(), "secret.txt")
+		require.NoError(t, os.WriteFile(path, []byte("from-file\n"), 0o600))
+
+		got, err := acquireSecretString(t, "file:"+path)
+		require.NoError(t, err)
+		assert.Equal(t, "from-file", got)
+	})
+
+	t.Run("unknown prefix still fails", func(t *testing.T) {
+		_, err := acquireSecretString(t, "unknown:KEY")
+		assert.ErrorIs(t, err, ErrNoResolver)
+	})
+}
+
+func TestSecret_RegisteredResolverOverridesBuiltin(t *testing.T) {
+	t.Cleanup(ResetSecretManager)
+	t.Cleanup(ResetGlobalResolverRegistry)
+	ResetGlobalResolverRegistry()
+
+	t.Setenv("PIKO_TEST_OVERRIDDEN_SECRET", "from-env")
+	require.NoError(t, GetGlobalResolverRegistry().Register(&fixedValueResolver{prefix: "env:", value: "from-registry"}))
+
+	got, err := acquireSecretString(t, "env:PIKO_TEST_OVERRIDDEN_SECRET")
+	require.NoError(t, err)
+	assert.Equal(t, "from-registry", got)
 }

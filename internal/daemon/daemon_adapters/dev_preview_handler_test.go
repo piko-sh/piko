@@ -670,7 +670,7 @@ func TestDevPreviewHandler_PdfPreviewStylesFollowTheCSPToken(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 			handler := NewDevPreviewHandler(nil, nil, nil, nil, nil, nil)
-			request := httptest.NewRequest(http.MethodGet, "/_piko/dev/preview/pdf/invoice", nil)
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/_piko/dev/preview/pdf/invoice", nil)
 			request = request.WithContext(daemon_dto.WithPikoRequestCtx(request.Context(), &daemon_dto.PikoRequestCtx{CSPToken: testCase.cspToken}))
 			recorder := httptest.NewRecorder()
 

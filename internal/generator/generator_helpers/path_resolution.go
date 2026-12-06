@@ -22,7 +22,7 @@ import (
 	"strings"
 	"sync"
 
-	"piko.sh/piko/internal/resolver/resolver_adapters"
+	"piko.sh/piko/internal/assetpath"
 )
 
 var (
@@ -52,7 +52,8 @@ func ClearModulePathCaches() {
 // Returns string which is the resolved full path, or the original path if no resolution
 // is needed.
 func ResolveModulePath(path, moduleName string) string {
-	if !strings.HasPrefix(path, resolver_adapters.ModuleAliasPrefix) {
+	suffix, aliased := strings.CutPrefix(path, assetpath.ModuleAliasPrefix)
+	if !aliased {
 		return path
 	}
 
@@ -64,7 +65,6 @@ func ResolveModulePath(path, moduleName string) string {
 		return cached
 	}
 
-	suffix := path[len(resolver_adapters.ModuleAliasPrefix):]
 	resolved := moduleName + "/" + suffix
 
 	cacheI, _ := modulePathCaches.LoadOrStore(moduleName, &sync.Map{})

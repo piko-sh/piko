@@ -92,9 +92,9 @@ func (p *anthropicProvider) Stream(ctx context.Context, request *llm_dto.Complet
 		model = p.defaultModel
 	}
 
-	params := p.buildMessageParams(request, model)
+	params := p.buildMessageParams(ctx, request, model)
 
-	l.Debug("Starting Anthropic streaming completion",
+	l.Debug(ctx, "Starting Anthropic streaming completion",
 		logger.String("model", model),
 		logger.Int("message_count", len(request.Messages)),
 	)

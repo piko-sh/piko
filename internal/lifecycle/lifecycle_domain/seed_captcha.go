@@ -43,7 +43,7 @@ func (s *AssetSeeder) seedCaptcha(ctx context.Context, plan SeedPlan, sink SeedS
 	defer span.End()
 
 	providers := s.dependencies.CaptchaService.ListProviders(ctx)
-	l.Internal("Seeding captcha init scripts", logger_domain.Int("provider_count", len(providers)))
+	l.Internal(ctx, "Seeding captcha init scripts", logger_domain.Int("provider_count", len(providers)))
 	for _, providerInfo := range providers {
 		if err := s.seedCaptchaProvider(ctx, providerInfo.Name, sink); err != nil {
 			span.RecordError(err)
@@ -64,7 +64,7 @@ func (s *AssetSeeder) seedCaptchaProvider(ctx context.Context, providerName stri
 
 	provider, err := s.dependencies.CaptchaService.GetProviderByName(ctx, providerName)
 	if err != nil {
-		l.Warn("Failed to resolve captcha provider for init script seeding",
+		l.Warn(ctx, "Failed to resolve captcha provider for init script seeding",
 			logger_domain.String("provider", providerName),
 			logger_domain.Error(err))
 		return nil
@@ -77,7 +77,7 @@ func (s *AssetSeeder) seedCaptchaProvider(ctx context.Context, providerName stri
 
 	scriptContent, err := requirements.InitScript()
 	if err != nil {
-		l.Warn("Failed to get captcha init script content",
+		l.Warn(ctx, "Failed to get captcha init script content",
 			logger_domain.String("provider", providerName),
 			logger_domain.Error(err))
 		return nil
@@ -89,7 +89,7 @@ func (s *AssetSeeder) seedCaptchaProvider(ctx context.Context, providerName stri
 		return fmt.Errorf("seeding captcha init script %q: %w", artefactID, err)
 	}
 
-	l.Internal("Seeded captcha init script",
+	l.Internal(ctx, "Seeded captcha init script",
 		logger_domain.String("artefact_id", artefactID),
 		logger_domain.Int("size_bytes", len(scriptContent)))
 	return nil

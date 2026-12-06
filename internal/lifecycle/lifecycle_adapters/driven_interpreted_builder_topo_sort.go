@@ -24,23 +24,22 @@ import (
 	"slices"
 
 	"piko.sh/piko/internal/generator/generator_domain"
-	"piko.sh/piko/internal/generator/generator_dto"
 )
 
 // topologicallySortArtefacts sorts artefacts by their dependencies.
 //
-// Takes artefacts ([]*generator_dto.GeneratedArtefact) which contains the artefacts to
+// Takes artefacts ([]*generator_domain.EmittedComponent) which contains the artefacts to
 // sort.
 //
-// Returns []*generator_dto.GeneratedArtefact which contains the artefacts in dependency
+// Returns []*generator_domain.EmittedComponent which contains the artefacts in dependency
 // order.
 // Returns error when a dependency cycle is found.
 func (o *InterpretedBuildOrchestrator) topologicallySortArtefacts(
-	artefacts []*generator_dto.GeneratedArtefact,
-) ([]*generator_dto.GeneratedArtefact, error) {
+	artefacts []*generator_domain.EmittedComponent,
+) ([]*generator_domain.EmittedComponent, error) {
 	sorter := &topologicalSorter{
 		resolver:              newImportResolver(o.projectRoot, o.moduleName, slices.Values(artefacts)),
-		artefactByPackagePath: make(map[string]*generator_dto.GeneratedArtefact),
+		artefactByPackagePath: make(map[string]*generator_domain.EmittedComponent),
 		adjacency:             make(map[string][]string),
 		inDegree:              make(map[string]int),
 		allPaths:              make([]string, 0, len(artefacts)),
@@ -55,7 +54,7 @@ type topologicalSorter struct {
 	resolver *importResolver
 
 	// artefactByPackagePath maps canonical Go package paths to their generated artefacts.
-	artefactByPackagePath map[string]*generator_dto.GeneratedArtefact
+	artefactByPackagePath map[string]*generator_domain.EmittedComponent
 
 	// adjacency maps each package path to its list of dependent packages.
 	adjacency map[string][]string
@@ -70,13 +69,13 @@ type topologicalSorter struct {
 
 // sort performs the topological sort using Kahn's algorithm.
 //
-// Takes artefacts ([]*generator_dto.GeneratedArtefact) which contains the items to sort
+// Takes artefacts ([]*generator_domain.EmittedComponent) which contains the items to sort
 // by their dependencies.
 //
-// Returns []*generator_dto.GeneratedArtefact which contains the artefacts in dependency
+// Returns []*generator_domain.EmittedComponent which contains the artefacts in dependency
 // order.
 // Returns error when a dependency cycle is detected or validation fails.
-func (sorter *topologicalSorter) sort(artefacts []*generator_dto.GeneratedArtefact) ([]*generator_dto.GeneratedArtefact, error) {
+func (sorter *topologicalSorter) sort(artefacts []*generator_domain.EmittedComponent) ([]*generator_domain.EmittedComponent, error) {
 	sorter.buildArtefactMap(artefacts)
 	if err := sorter.buildDependencyGraph(); err != nil {
 		return nil, err
@@ -87,9 +86,9 @@ func (sorter *topologicalSorter) sort(artefacts []*generator_dto.GeneratedArtefa
 
 // buildArtefactMap creates a map from package paths to artefacts.
 //
-// Takes artefacts ([]*generator_dto.GeneratedArtefact) which provides the generated
+// Takes artefacts ([]*generator_domain.EmittedComponent) which provides the generated
 // artefacts to index by their package path.
-func (sorter *topologicalSorter) buildArtefactMap(artefacts []*generator_dto.GeneratedArtefact) {
+func (sorter *topologicalSorter) buildArtefactMap(artefacts []*generator_domain.EmittedComponent) {
 	for _, artefact := range artefacts {
 		component, _ := generator_domain.GetMainComponent(artefact.Result)
 		if component == nil {
@@ -126,11 +125,11 @@ func (sorter *topologicalSorter) initialiseGraphNode(packagePath string) {
 // processArtefactImports processes all piko imports for an artefact.
 //
 // Takes packagePath (string) which identifies the package being processed.
-// Takes artefact (*generator_dto.GeneratedArtefact) which contains the artefact with piko
-// imports to process.
+// Takes artefact (*generator_domain.EmittedComponent) which contains the artefact with
+// piko imports to process.
 //
 // Returns error when an import matches more than one component.
-func (sorter *topologicalSorter) processArtefactImports(packagePath string, artefact *generator_dto.GeneratedArtefact) error {
+func (sorter *topologicalSorter) processArtefactImports(packagePath string, artefact *generator_domain.EmittedComponent) error {
 	component, _ := generator_domain.GetMainComponent(artefact.Result)
 	if component == nil {
 		return nil
@@ -166,11 +165,11 @@ func (sorter *topologicalSorter) processImport(packagePath, importPath string) e
 
 // executeKahnsAlgorithm performs Kahn's algorithm to produce a topologically sorted list.
 //
-// Returns []*generator_dto.GeneratedArtefact which contains the artefacts ordered by
+// Returns []*generator_domain.EmittedComponent which contains the artefacts ordered by
 // their dependencies.
-func (sorter *topologicalSorter) executeKahnsAlgorithm() []*generator_dto.GeneratedArtefact {
+func (sorter *topologicalSorter) executeKahnsAlgorithm() []*generator_domain.EmittedComponent {
 	queue := sorter.initialiseQueue()
-	sorted := make([]*generator_dto.GeneratedArtefact, 0, len(sorter.artefactByPackagePath))
+	sorted := make([]*generator_domain.EmittedComponent, 0, len(sorter.artefactByPackagePath))
 
 	for len(queue) > 0 {
 		packagePath := queue[0]
@@ -213,11 +212,11 @@ func (sorter *topologicalSorter) processNodeDependents(packagePath string, queue
 
 // validateAndReturn checks the sorted result and returns it if valid.
 //
-// Takes sorted ([]*generator_dto.GeneratedArtefact) which is the sorted list to check.
+// Takes sorted ([]*generator_domain.EmittedComponent) which is the sorted list to check.
 //
-// Returns []*generator_dto.GeneratedArtefact which is the checked sorted list.
+// Returns []*generator_domain.EmittedComponent which is the checked sorted list.
 // Returns error when a circular dependency is found.
-func (sorter *topologicalSorter) validateAndReturn(sorted []*generator_dto.GeneratedArtefact) ([]*generator_dto.GeneratedArtefact, error) {
+func (sorter *topologicalSorter) validateAndReturn(sorted []*generator_domain.EmittedComponent) ([]*generator_domain.EmittedComponent, error) {
 	if len(sorted) != len(sorter.artefactByPackagePath) {
 		return nil, fmt.Errorf("circular dependency detected: %d of %d components could not be sorted",
 			len(sorter.artefactByPackagePath)-len(sorted), len(sorter.artefactByPackagePath))

@@ -212,6 +212,24 @@ func TestConvertCallParamsToParamSpecs(t *testing.T) {
 			wantNil: true,
 		},
 		{
+			name: "generic instantiation",
+			input: []annotator_dto.ActionTypeInfo{
+				{
+					Name:      "types.Page[types.User]",
+					ParamName: "page",
+					TSType:    "Page<User>",
+					Generic:   &annotator_dto.ActionTypeInfo{Name: "Page", PackagePath: "mymod/types", TypeParams: []string{"T"}},
+				},
+			},
+			wantLen: 1,
+			validate: func(t *testing.T, params []annotator_dto.ParamSpec) {
+				assert.Nil(t, params[0].Struct, "Go code must not rebuild the parameter from the generic type")
+				require.NotNil(t, params[0].Instantiation)
+				require.NotNil(t, params[0].Instantiation.Generic)
+				assert.Equal(t, "Page", params[0].Instantiation.Generic.Name)
+			},
+		},
+		{
 			name: "basic type",
 			input: []annotator_dto.ActionTypeInfo{
 				{
@@ -352,6 +370,25 @@ func TestConvertActionTypeInfoToTypeSpec(t *testing.T) {
 				require.Len(t, spec.Fields, 2)
 				assert.Equal(t, "ID", spec.Fields[0].Name)
 				assert.Equal(t, "Name", spec.Fields[1].Name)
+			},
+		},
+		{
+			name: "generic instantiation",
+			info: &annotator_dto.ActionTypeInfo{
+				Name:    "types.Page[types.User]",
+				Generic: &annotator_dto.ActionTypeInfo{Name: "Page", PackagePath: "mymod/types", TypeParams: []string{"T"}},
+				TypeArguments: []annotator_dto.ActionTypeInfo{
+					{Name: "User", PackagePath: "mymod/types"},
+				},
+			},
+			validate: func(t *testing.T, spec *annotator_dto.TypeSpec) {
+				assert.Equal(t, "types.Page[types.User]", spec.Name)
+				assert.Empty(t, spec.PackagePath, "Go code is generated from the written instantiation")
+				require.NotNil(t, spec.Generic)
+				assert.Equal(t, []string{"T"}, spec.Generic.TypeParams)
+				require.Len(t, spec.TypeArguments, 1)
+				assert.Equal(t, "User", spec.TypeArguments[0].Name)
+				assert.Equal(t, "mymod/types", spec.TypeArguments[0].PackagePath)
 			},
 		},
 	}

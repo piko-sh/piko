@@ -565,3 +565,44 @@ func TestTransformPKSource_ScannerAgreesWithDeclarationCheck(t *testing.T) {
 
 	require.Empty(t, undetectedFunctionNames(docsShellScript, found))
 }
+
+func TestFindTopLevelFunctions_ContextualKeywordNames(t *testing.T) {
+	t.Parallel()
+
+	tests := []scannerCase{
+		{
+			name:   "function declarations named with contextual keywords",
+			source: "function target() {}\nfunction of() {}\nfunction get() {}\nfunction set() {}\nfunction as() {}\nfunction from() {}\nfunction meta() {}\nfunction async() {}",
+			want:   []string{"target", "of", "get", "set", "as", "from", "meta", "async"},
+		},
+		{
+			name:   "async function declarations named with contextual keywords",
+			source: "async function target() {}\nasync function get() {}",
+			want:   []string{"target", "get"},
+		},
+		{
+			name:   "exported function declarations named with contextual keywords",
+			source: "export function target() {}\nexport async function set() {}",
+			want:   []string{"target", "set"},
+		},
+		{
+			name:   "arrow functions named with contextual keywords",
+			source: "const target = () => {};\nconst of = async (value: number) => value;\nexport const from = () => {};",
+			want:   []string{"target", "of", "from"},
+		},
+		{
+			name:   "generator declarations",
+			source: "function* counter() {}\nexport function *target() {}",
+			want:   []string{"counter", "target"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			requireExportsFunctions(t, tt.source, tt.want)
+			require.Empty(t, undetectedFunctionNames(tt.source, findTopLevelFunctions(tt.source)))
+		})
+	}
+}

@@ -162,7 +162,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 		tempVar19 := arena.GetNode()
 		tempVar19.NodeType = pikoruntime.NodeText
 		tempVar20 := arena.GetDirectWriter()
-		tempVar20.AppendString(strconv.FormatInt(int64(pageData.DisplayAge), 10))
+		tempVar20.AppendInt(int64(pageData.DisplayAge))
 		tempVar19.TextContentWriter = tempVar20
 		tempVar17.Children = append(tempVar17.Children, tempVar19)
 		tempVar15.Children = append(tempVar15.Children, tempVar17)
@@ -198,26 +198,23 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 				tempVar25 := arena.GetNode()
 				tempVar25.NodeType = pikoruntime.NodeElement
 				tempVar25.TagName = "li"
-				_, tempVar26Slice := arena.GetAttrSlice(2)
-				tempVar25.Attributes = tempVar26Slice
-				_, tempVar27Slice := arena.GetAttrWriterSlice(1)
-				tempVar25.AttributeWriters = tempVar27Slice
-				_, tempVar28Slice := arena.GetChildSlice(1)
-				tempVar25.Children = tempVar28Slice
-				tempVar25.Attributes = append(tempVar25.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_greeting_bead2026"})
-				tempVar25.Attributes = append(tempVar25.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "tag-item"})
-				tempVar29 := arena.GetDirectWriter()
-				tempVar29.SetName("p-key")
-				tempVar29.AppendString("r.0:2:1:0.")
-				tempVar29.AppendFNVString(pikoruntime.ValueToString(__pikoLoopIdx))
-				tempVar25.AttributeWriters = append(tempVar25.AttributeWriters, tempVar29)
+				tempVar25.Attributes = staticAttrs_10
+				_, tempVar26Slice := arena.GetAttrWriterSlice(1)
+				tempVar25.AttributeWriters = tempVar26Slice
+				_, tempVar27Slice := arena.GetChildSlice(1)
+				tempVar25.Children = tempVar27Slice
+				tempVar28 := arena.GetDirectWriter()
+				tempVar28.SetName("p-key")
+				tempVar28.AppendString("r.0:2:1:0.")
+				tempVar28.AppendInt(int64(__pikoLoopIdx))
+				tempVar25.AttributeWriters = append(tempVar25.AttributeWriters, tempVar28)
 				// line pages/greeting.pk:79
-				tempVar30 := arena.GetNode()
-				tempVar30.NodeType = pikoruntime.NodeText
-				tempVar31 := arena.GetDirectWriter()
-				tempVar31.AppendEscapeString(tag)
-				tempVar30.TextContentWriter = tempVar31
-				tempVar25.Children = append(tempVar25.Children, tempVar30)
+				tempVar29 := arena.GetNode()
+				tempVar29.NodeType = pikoruntime.NodeText
+				tempVar30 := arena.GetDirectWriter()
+				tempVar30.AppendEscapeString(tag)
+				tempVar29.TextContentWriter = tempVar30
+				tempVar25.Children = append(tempVar25.Children, tempVar29)
 				tempVar23.Children = append(tempVar23.Children, tempVar25)
 			}
 		}
@@ -236,6 +233,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 
 var (
 	staticAttrs_1                []pikoruntime.HTMLAttribute // SOURCE: pages/greeting.pk, LINE: 69
+	staticAttrs_10               []pikoruntime.HTMLAttribute // SOURCE: pages/greeting.pk, LINE: 79
 	staticAttrs_2                []pikoruntime.HTMLAttribute // SOURCE: pages/greeting.pk, LINE: 70
 	staticAttrs_3                []pikoruntime.HTMLAttribute // SOURCE: pages/greeting.pk, LINE: 71
 	staticAttrs_4                []pikoruntime.HTMLAttribute // SOURCE: pages/greeting.pk, LINE: 72
@@ -294,6 +292,7 @@ func init() {
 	staticNode_4_child_0.TextContent = "Tags:"
 	staticNode_4.Children = append(staticNode_4.Children, staticNode_4_child_0)
 	staticAttrs_9 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_greeting_bead2026"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "tag-list"}}
+	staticAttrs_10 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_greeting_bead2026"}, pikoruntime.HTMLAttribute{Name: "class", Value: "tag-item"}}
 	staticNode_5 = &pikoruntime.TemplateNode{}
 	staticNode_5.NodeType = pikoruntime.NodeElement
 	staticNode_5.TagName = "div"

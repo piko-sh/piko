@@ -38,7 +38,7 @@ import (
 // flush all data to disk.
 // Returns error when the output sandbox cannot be created or the CPU profile cannot be
 // started.
-func StartCapture(config Config) (func(), error) {
+func StartCapture(ctx context.Context, config Config) (func(), error) {
 	sandbox, err := resolveProfilerSandbox(config)
 	if err != nil {
 		return nil, err
@@ -79,11 +79,11 @@ func StartCapture(config Config) (func(), error) {
 		pprof.StopCPUProfile()
 		_ = cpuFile.Close()
 
-		writeNamedProfile(sandbox, "heap.pprof", "heap")
-		writeNamedProfile(sandbox, "block.pprof", "block")
-		writeNamedProfile(sandbox, "mutex.pprof", "mutex")
-		writeNamedProfile(sandbox, "goroutine.pprof", "goroutine")
-		writeNamedProfile(sandbox, "allocs.pprof", "allocs")
+		writeNamedProfile(ctx, sandbox, "heap.pprof", "heap")
+		writeNamedProfile(ctx, sandbox, "block.pprof", "block")
+		writeNamedProfile(ctx, sandbox, "mutex.pprof", "mutex")
+		writeNamedProfile(ctx, sandbox, "goroutine.pprof", "goroutine")
+		writeNamedProfile(ctx, sandbox, "allocs.pprof", "allocs")
 
 		_ = sandbox.Close()
 	}
@@ -122,7 +122,7 @@ func resolveProfilerSandbox(config Config) (safedisk.Sandbox, error) {
 // Takes sandbox (safedisk.Sandbox) which provides sandboxed file creation.
 // Takes filename (string) which is the profile file name.
 // Takes profileName (string) which is the runtime profile name.
-func writeNamedProfile(sandbox safedisk.Sandbox, filename, profileName string) {
+func writeNamedProfile(ctx context.Context, sandbox safedisk.Sandbox, filename, profileName string) {
 	p := pprof.Lookup(profileName)
 	if p == nil {
 		return
@@ -135,8 +135,8 @@ func writeNamedProfile(sandbox safedisk.Sandbox, filename, profileName string) {
 	defer func() { _ = f.Close() }()
 
 	if writeError := p.WriteTo(f, 0); writeError != nil {
-		_, errorLogger := logger_domain.From(context.Background(), nil)
-		errorLogger.Error("failed to write profile",
+		ctx, l := logger_domain.From(ctx, log)
+		l.Error(ctx, "failed to write profile",
 			logger_domain.String("profile", profileName),
 			logger_domain.String("filename", filename),
 			logger_domain.Error(writeError))

@@ -32,8 +32,36 @@ import (
 	"piko.sh/piko/internal/daemon/daemon_domain"
 	"piko.sh/piko/internal/healthprobe/healthprobe_adapters"
 	"piko.sh/piko/internal/healthprobe/healthprobe_domain"
+	"piko.sh/piko/internal/healthprobe/healthprobe_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/shutdown"
+	"piko.sh/piko/wdk/clock"
+)
+
+const (
+	// defaultCheckTimeoutSeconds is the default health probe check timeout.
+	defaultCheckTimeoutSeconds = 5
+)
+
+var (
+	// serviceProbes lists all services that may implement health probes.
+	serviceProbes = []probeRegistration{
+		{name: "RegistryService", getter: func(c *Container) (any, error) { return c.GetRegistryService() }, required: false},
+		{name: "CollectionService", getter: func(c *Container) (any, error) { return c.GetCollectionService() }, required: false},
+		{name: "OrchestratorService", getter: func(c *Container) (any, error) { return c.GetOrchestratorService() }, required: true},
+		{name: "EventsProvider", getter: func(c *Container) (any, error) { return c.GetEventsProvider() }, required: false},
+		{name: "StorageService", getter: func(c *Container) (any, error) { return c.GetStorageService() }, required: false},
+		{name: "EmailService", getter: func(c *Container) (any, error) { return c.GetEmailService() }, required: false},
+		{name: "CryptoService", getter: func(c *Container) (any, error) { return c.GetCryptoService() }, required: false},
+		{name: "CacheService", getter: func(c *Container) (any, error) { return c.GetCacheService() }, required: false},
+		{name: "SEOService", getter: func(c *Container) (any, error) { return c.GetSEOService() }, required: false},
+		{name: "ImageService", getter: func(c *Container) (any, error) { return c.GetImageService() }, required: false},
+		{name: "VideoService", getter: func(c *Container) (any, error) { return c.GetVideoService() }, required: false},
+		{name: "LLMService", getter: func(c *Container) (any, error) { return c.GetLLMService() }, required: false},
+		{name: "DatabaseService", getter: func(c *Container) (any, error) { return c.GetDatabaseService() }, required: false},
+		{name: "CaptchaService", getter: func(c *Container) (any, error) { return c.GetCaptchaService() }, required: false},
+		{name: "SpamDetectService", getter: func(c *Container) (any, error) { return c.GetSpamDetectService() }, required: false},
+	}
 )
 
 // probeGetter is a function that returns a service that may implement
@@ -47,34 +75,45 @@ type probeRegistration struct {
 
 	// name is the service name used for logging.
 	name string
+
+	// required marks a service whose creation failure must show as an unhealthy probe rather
+	// than being skipped, because the getter only errors on a real failure.
+	required bool
 }
 
-const (
+// failedServiceProbe reports a service that could not be created, so that the failure
+// shows in liveness and readiness checks instead of disappearing.
+type failedServiceProbe struct {
+	// err is the error the service's creation returned.
+	err error
 
-	// defaultCheckTimeoutSeconds is the default health probe check timeout.
-	defaultCheckTimeoutSeconds = 5
-)
+	// clock supplies the time each check is stamped with.
+	clock clock.Clock
 
-var (
-	// serviceProbes lists all services that may implement health probes.
-	serviceProbes = []probeRegistration{
-		{name: "RegistryService", getter: func(c *Container) (any, error) { return c.GetRegistryService() }},
-		{name: "CollectionService", getter: func(c *Container) (any, error) { return c.GetCollectionService() }},
-		{name: "OrchestratorService", getter: func(c *Container) (any, error) { return c.GetOrchestratorService() }},
-		{name: "EventsProvider", getter: func(c *Container) (any, error) { return c.GetEventsProvider() }},
-		{name: "StorageService", getter: func(c *Container) (any, error) { return c.GetStorageService() }},
-		{name: "EmailService", getter: func(c *Container) (any, error) { return c.GetEmailService() }},
-		{name: "CryptoService", getter: func(c *Container) (any, error) { return c.GetCryptoService() }},
-		{name: "CacheService", getter: func(c *Container) (any, error) { return c.GetCacheService() }},
-		{name: "SEOService", getter: func(c *Container) (any, error) { return c.GetSEOService() }},
-		{name: "ImageService", getter: func(c *Container) (any, error) { return c.GetImageService() }},
-		{name: "VideoService", getter: func(c *Container) (any, error) { return c.GetVideoService() }},
-		{name: "LLMService", getter: func(c *Container) (any, error) { return c.GetLLMService() }},
-		{name: "DatabaseService", getter: func(c *Container) (any, error) { return c.GetDatabaseService() }},
-		{name: "CaptchaService", getter: func(c *Container) (any, error) { return c.GetCaptchaService() }},
-		{name: "SpamDetectService", getter: func(c *Container) (any, error) { return c.GetSpamDetectService() }},
+	// name is the service name reported by the probe.
+	name string
+}
+
+// Name returns the name of the service that failed to start.
+//
+// Returns string which is the service name.
+func (p *failedServiceProbe) Name() string {
+	return p.name
+}
+
+// Check reports the service as unhealthy with the creation error.
+//
+// Returns healthprobe_dto.Status which is always unhealthy.
+func (p *failedServiceProbe) Check(_ context.Context, _ healthprobe_dto.CheckType) healthprobe_dto.Status {
+	return healthprobe_dto.Status{
+		Name:         p.name,
+		State:        healthprobe_dto.StateUnhealthy,
+		Message:      "service failed to start: " + p.err.Error(),
+		Timestamp:    p.clock.Now(),
+		Duration:     "",
+		Dependencies: nil,
 	}
-)
+}
 
 // createHealthProbeService creates and sets up the health probe service with health check
 // probes from all services. Call this once during bootstrap.
@@ -91,8 +130,8 @@ var (
 // for use.
 // Returns error when the service cannot be created.
 func createHealthProbeService(c *Container) (healthprobe_domain.Service, error) {
-	_, l := logger_domain.From(c.GetAppContext(), log)
-	l.Internal("Creating health probe service...")
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
+	l.Internal(ctx, "Creating health probe service...")
 
 	registry := healthprobe_adapters.NewInMemoryRegistry()
 	config := c.serverConfig
@@ -105,7 +144,7 @@ func createHealthProbeService(c *Container) (healthprobe_domain.Service, error) 
 	registerCustomProbes(c, registry)
 
 	healthProbeService := healthprobe_domain.NewService(registry, checkTimeout, "PikoApplication")
-	l.Internal("Health probe service initialised")
+	l.Internal(ctx, "Health probe service initialised")
 
 	return healthProbeService, nil
 }
@@ -116,16 +155,21 @@ func createHealthProbeService(c *Container) (healthprobe_domain.Service, error) 
 // Takes c (*Container) which provides access to service instances.
 // Takes registry (healthprobe_domain.Registry) which receives probe registrations.
 func registerServiceProbes(c *Container, registry healthprobe_domain.Registry) {
-	_, l := logger_domain.From(c.GetAppContext(), log)
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
 
 	for _, reg := range serviceProbes {
 		service, err := reg.getter(c)
 		if err != nil {
+			if reg.required {
+				registry.Register(&failedServiceProbe{err: err, clock: clock.RealClock(), name: reg.name})
+				l.Internal(ctx, "Registered a health probe that reports the failed service as unhealthy",
+					logger_domain.String("service", reg.name))
+			}
 			continue
 		}
 		if probe, ok := service.(healthprobe_domain.Probe); ok {
 			registry.Register(probe)
-			l.Internal("Registered health probe", logger_domain.String("service", reg.name))
+			l.Internal(ctx, "Registered health probe", logger_domain.String("service", reg.name))
 		}
 	}
 }
@@ -135,18 +179,18 @@ func registerServiceProbes(c *Container, registry healthprobe_domain.Registry) {
 // Takes c (*Container) which provides access to the service instances.
 // Takes registry (healthprobe_domain.Registry) which receives the probe registrations.
 func registerDirectProbes(c *Container, registry healthprobe_domain.Registry) {
-	_, l := logger_domain.From(c.GetAppContext(), log)
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
 
 	if probe, ok := c.GetRenderer().(healthprobe_domain.Probe); ok {
 		registry.Register(probe)
-		l.Internal("Registered RenderService health probe")
+		l.Internal(ctx, "Registered RenderService health probe")
 	}
 
 	if csrfService, err := c.GetCSRFService(); err != nil {
-		l.Internal("CSRF service not available for health probes", logger_domain.Error(err))
+		l.Internal(ctx, "CSRF service not available for health probes", logger_domain.Error(err))
 	} else if probe, ok := csrfService.(healthprobe_domain.Probe); ok {
 		registry.Register(probe)
-		l.Internal("Registered CSRFService health probe")
+		l.Internal(ctx, "Registered CSRFService health probe")
 	}
 }
 
@@ -155,15 +199,15 @@ func registerDirectProbes(c *Container, registry healthprobe_domain.Registry) {
 // Takes c (*Container) which holds the custom health probes to register.
 // Takes registry (healthprobe_domain.Registry) which receives the probe registrations.
 func registerCustomProbes(c *Container, registry healthprobe_domain.Registry) {
-	_, l := logger_domain.From(c.GetAppContext(), log)
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
 
 	for _, customProbe := range c.customHealthProbes {
 		registry.Register(customProbe)
-		l.Internal("Registered custom health probe", logger_domain.String("probe_name", customProbe.Name()))
+		l.Internal(ctx, "Registered custom health probe", logger_domain.String("probe_name", customProbe.Name()))
 	}
 
 	if len(c.customHealthProbes) > 0 {
-		l.Internal("Registered custom health probes", logger_domain.Int("count", len(c.customHealthProbes)))
+		l.Internal(ctx, "Registered custom health probes", logger_domain.Int("count", len(c.customHealthProbes)))
 	}
 }
 
@@ -201,14 +245,14 @@ func setupHealthProbeServer(
 	r.Method(http.MethodGet, livePath, http.HandlerFunc(healthHandler.ServeLiveness))
 	r.Method(http.MethodGet, readyPath, http.HandlerFunc(healthHandler.ServeReadiness))
 
-	_, l := logger_domain.From(c.GetAppContext(), log)
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
 
 	if deref(config.HealthProbe.MetricsEnabled, true) {
 		metricsExporter := c.GetMetricsExporter()
 		if metricsExporter != nil {
 			metricsPath := deref(config.HealthProbe.MetricsPath, "/metrics")
 			r.Method(http.MethodGet, metricsPath, metricsExporter.Handler())
-			l.Internal("Metrics endpoint configured",
+			l.Internal(ctx, "Metrics endpoint configured",
 				logger_domain.String("metrics_path", metricsPath))
 		}
 	}
@@ -229,7 +273,7 @@ func setupHealthProbeServer(
 		})
 	}
 
-	l.Internal("Health check server configured",
+	l.Internal(ctx, "Health check server configured",
 		logger_domain.String("live_path", livePath),
 		logger_domain.String("ready_path", readyPath))
 

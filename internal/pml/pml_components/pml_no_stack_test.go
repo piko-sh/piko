@@ -325,9 +325,9 @@ func TestNoStack_Transform_PreservesPikoDirectives(t *testing.T) {
 		WithChildren(childNode).
 		Build()
 
-	node.DirIf = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 		Expression: &ast_domain.Identifier{Name: "showNoStack"},
-	}
+	})
 
 	ctx := NewTestContext().
 		WithContainerWidth(600).
@@ -337,10 +337,10 @@ func TestNoStack_Transform_PreservesPikoDirectives(t *testing.T) {
 
 	require.Nil(t, errs)
 
-	assert.NotNil(t, result.DirIf)
-	assert.Equal(t, "showNoStack", result.DirIf.Expression.(*ast_domain.Identifier).Name)
+	assert.NotNil(t, result.GetDirective(ast_domain.DirectiveIf))
+	assert.Equal(t, "showNoStack", result.GetDirective(ast_domain.DirectiveIf).Expression.(*ast_domain.Identifier).Name)
 
-	assert.Nil(t, node.DirIf)
+	assert.Nil(t, node.GetDirective(ast_domain.DirectiveIf))
 }
 
 func TestNoStack_Transform_DefaultWidthWhenNotSpecified(t *testing.T) {

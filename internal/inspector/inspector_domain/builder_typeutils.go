@@ -18,10 +18,6 @@
 
 package inspector_domain
 
-// This file provides a collection of pure helper functions for deeply inspecting,
-// transforming, and encoding `go/types.Type` objects, central to the type encoding
-// process.
-
 import (
 	"bytes"
 	"go/types"

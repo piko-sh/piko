@@ -100,7 +100,7 @@ func TestWatchdog_RunContentionDiagnosticErrorsWhenStopped(t *testing.T) {
 
 	watchdog := newTestWatchdog(t, config, mockClock)
 	watchdog.SetProfilingController(&mockProfilingController{})
-	watchdog.Stop()
+	watchdog.Stop(t.Context())
 
 	err := watchdog.RunContentionDiagnostic(context.Background())
 	require.Error(t, err)

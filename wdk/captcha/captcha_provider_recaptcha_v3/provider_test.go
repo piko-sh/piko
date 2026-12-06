@@ -19,9 +19,11 @@
 package captcha_provider_recaptcha_v3
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"math"
 	"net/http"
 	"net/http/httptest"
@@ -33,6 +35,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/captcha/captcha_domain"
 	"piko.sh/piko/internal/captcha/captcha_dto"
+	"piko.sh/piko/internal/logger/logger_domain"
 )
 
 type stubTransport struct {
@@ -482,6 +485,38 @@ func TestCaptchaService_VerifyWithProvider_RecaptchaTestKeys(t *testing.T) {
 			require.NotNil(t, response.Score)
 			assert.InDelta(t, testCase.wantScore, *response.Score, 0.0001)
 			assert.Equal(t, "contact", response.Action)
+		})
+	}
+}
+
+func TestProvider_Verify_WarnsOnceAboutATestKeyScoreThroughTheContextLogger(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		testKeyScore *float64
+		name         string
+		wantWarnings int
+	}{
+		{name: "no test key score logs nothing", testKeyScore: nil, wantWarnings: 0},
+		{name: "a test key score is warned about on the first verification only", testKeyScore: new(0.9), wantWarnings: 1},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var buffer bytes.Buffer
+			ctx := logger_domain.WithLogger(t.Context(), logger_domain.New(slog.New(slog.NewJSONHandler(&buffer, &slog.HandlerOptions{Level: slog.LevelDebug})), "test"))
+			testProvider, err := newProvider(Config{SiteKey: "site", SecretKey: "secret", TestKeyScore: tc.testKeyScore}, "http://127.0.0.1:1")
+			require.NoError(t, err)
+			assert.Empty(t, buffer.String(), "creating the provider logs nothing")
+
+			for range 2 {
+				_, err := testProvider.Verify(ctx, &captcha_dto.VerifyRequest{})
+				require.NoError(t, err)
+			}
+
+			assert.Equal(t, tc.wantWarnings, strings.Count(buffer.String(), "reCAPTCHA test key score is set"))
 		})
 	}
 }

@@ -151,7 +151,7 @@ func NewContainer(opts ...Option) *Container {
 	c := &Container{}
 	c.containerLifecycle = newContainerLifecycle()
 	c.csrfSecretKeyProvider = func() []byte {
-		return resolveCSRFSecret(deref(c.serverConfig.CSRFSecret, ""))
+		return resolveCSRFSecret(c.GetAppContext(), deref(c.serverConfig.CSRFSecret, ""))
 	}
 
 	for _, opt := range opts {
@@ -184,11 +184,9 @@ func (c *Container) GetServerConfig() *ServerConfig {
 	return &c.serverConfig
 }
 
-// GetWebsiteConfig returns a pointer to the website configuration supplied via
-// WithWebsiteConfig.
+// GetWebsiteConfig returns the website configuration selected at startup.
 //
 // Returns *config.WebsiteConfig which provides theme, fonts, favicons, and i18n metadata.
-// Empty when WithWebsiteConfig was not called.
 func (c *Container) GetWebsiteConfig() *config.WebsiteConfig {
 	return &c.websiteConfig
 }
@@ -387,10 +385,10 @@ func (c *Container) GetComponentRegistry() component_domain.ComponentRegistry {
 	c.componentRegistryOnce.Do(func() {
 		c.componentRegistry = component_adapters.NewInMemoryRegistry()
 
-		_, l := logger_domain.From(c.GetAppContext(), log)
+		ctx, l := logger_domain.From(c.GetAppContext(), log)
 		for _, definition := range c.externalComponents {
 			if err := c.componentRegistry.Register(definition); err != nil {
-				l.Error("Failed to register external component",
+				l.Error(ctx, "Failed to register external component",
 					logger_domain.String("tag_name", definition.TagName),
 					logger_domain.Error(err),
 				)
@@ -398,7 +396,7 @@ func (c *Container) GetComponentRegistry() component_domain.ComponentRegistry {
 		}
 
 		if len(c.externalComponents) > 0 {
-			l.Internal("Registered external components",
+			l.Internal(ctx, "Registered external components",
 				logger_domain.Int("count", len(c.externalComponents)),
 			)
 		}
@@ -625,7 +623,7 @@ func (c *Container) StartMonitoringService() {
 	go func() {
 		if err := monitoringService.Start(appCtx); err != nil {
 			if appCtx.Err() == nil {
-				l.Error("Monitoring gRPC server failed",
+				l.Error(appCtx, "Monitoring gRPC server failed",
 					logger_domain.Error(err))
 			}
 		}
@@ -636,7 +634,7 @@ func (c *Container) StartMonitoringService() {
 		return nil
 	})
 
-	l.Internal(
+	l.Internal(appCtx,
 		"Monitoring gRPC service started",
 		logger_domain.String("address", monitoringService.Address()),
 	)
@@ -654,22 +652,22 @@ func (c *Container) StartProfilingServer() {
 		return
 	}
 
-	_, l := logger_domain.From(c.GetAppContext(), log)
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
 
 	profiler.SetRuntimeRates(*profilingConfig)
 
 	if warning := profiler.CheckBuildFlags(); warning != "" {
-		l.Warn(warning)
+		l.Warn(ctx, warning)
 	}
 
 	server, err := profiler.StartServer(c.GetAppContext(), *profilingConfig)
 	if err != nil {
-		l.Error("Failed to start profiling server",
+		l.Error(ctx, "Failed to start profiling server",
 			logger_domain.Error(err))
 		return
 	}
 	server.SetErrorHandler(func(err error) {
-		l.Error("Profiling server error", logger_domain.Error(err))
+		l.Error(ctx, "Profiling server error", logger_domain.Error(err))
 	})
 	c.profilingServer = server
 	addr := server.Address()
@@ -693,7 +691,7 @@ func (c *Container) StartProfilingServer() {
 		)
 	}
 
-	l.Notice("Profiling server started", noticeAttrs...)
+	l.Notice(ctx, "Profiling server started", noticeAttrs...)
 	logProfilingEndpoints(c.GetAppContext(), base, addr, profilingConfig.EnableRollingTrace)
 }
 
@@ -722,7 +720,7 @@ func logProfilingEndpoints(ctx context.Context, base, addr string, rollingTraceE
 		)
 	}
 
-	l.Internal("Available pprof endpoints", internalAttrs...)
+	l.Internal(ctx, "Available pprof endpoints", internalAttrs...)
 }
 
 // StartGeneratorProfiling begins capture-to-disk profiling if generator profiling was
@@ -738,39 +736,39 @@ func (c *Container) StartGeneratorProfiling() func() {
 		return nil
 	}
 
-	_, l := logger_domain.From(c.GetAppContext(), log)
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
 
 	profiler.SetRuntimeRates(*generatorProfilingConfig)
 
 	if warning := profiler.CheckBuildFlags(); warning != "" {
-		l.Warn(warning)
+		l.Warn(ctx, warning)
 	}
 
 	if generatorProfilingConfig.Sandbox == nil {
 		sandbox, sandboxErr := c.createSandbox("profiler-capture", generatorProfilingConfig.OutputDir, safedisk.ModeReadWrite)
 		if sandboxErr != nil {
-			l.Warn("Failed to create profiler sandbox, using fallback",
+			l.Warn(ctx, "Failed to create profiler sandbox, using fallback",
 				logger_domain.Error(sandboxErr))
 		} else {
 			generatorProfilingConfig.Sandbox = sandbox
 		}
 	}
 
-	cleanup, err := profiler.StartCapture(*generatorProfilingConfig)
+	cleanup, err := profiler.StartCapture(ctx, *generatorProfilingConfig)
 	if err != nil {
-		l.Error("Failed to start generator profiling",
+		l.Error(ctx, "Failed to start generator profiling",
 			logger_domain.Error(err))
 		return nil
 	}
 
-	l.Notice("Generator profiling started",
+	l.Notice(ctx, "Generator profiling started",
 		logger_domain.String("output_dir", generatorProfilingConfig.OutputDir),
 		logger_domain.Int("goroutine_count", profiler.GoroutineCount()),
 	)
 
 	return func() {
 		cleanup()
-		l.Notice("Generator profiling complete",
+		l.Notice(ctx, "Generator profiling complete",
 			logger_domain.String("output_dir", generatorProfilingConfig.OutputDir),
 		)
 	}
@@ -779,14 +777,15 @@ func (c *Container) StartGeneratorProfiling() func() {
 // registryBlobsReadOnly reports whether registry blob storage resolves to the read-only
 // embedded filesystem.
 //
-// True for an embedded boot with no writable storage provider registered (embeddedPikoFS
-// is set) and no in-memory runtime store enabled. This mirrors getRegistryBlobProvider's
-// fall-through to the embedded fs.FS. On-demand variant generation cannot persist in that
-// case, so callers skip it and fall back to the baked source asset.
+// True for an embedded boot (embeddedPikoFS is set) with no provider eligible for Piko's
+// internal blobs (see hasInternalStorageProvider) and no in-memory runtime store enabled.
+// This mirrors getRegistryBlobProvider's fall-through to the embedded fs.FS. On-demand
+// variant generation cannot persist in that case, so callers skip it and fall back to the
+// baked source asset.
 //
 // Returns bool which is true when registry blob writes would fail (read-only).
 func (c *Container) registryBlobsReadOnly() bool {
-	return c.embeddedPikoFS != nil && len(c.storageProviders) == 0 && !c.inMemoryRuntimeStoreEnabled
+	return c.embeddedPikoFS != nil && !c.hasInternalStorageProvider() && !c.inMemoryRuntimeStoreEnabled
 }
 
 // isProductionMode reports whether the container is running a compiled production build
@@ -802,7 +801,9 @@ func (c *Container) isProductionMode() bool {
 // applyAutoMemoryLimit calls the configured auto memory limit function to set GOMEMLIMIT
 // based on the container's cgroup memory limit.
 //
-// This is a no-op when no auto memory limit provider is configured.
+// This is a no-op when no auto memory limit provider is configured. A provider that
+// returns a zero limit applied nothing (for example because GOMEMLIMIT is already set,
+// AUTOMEMLIMIT=off, or no limit was detected), which is logged as skipped.
 func (c *Container) applyAutoMemoryLimit(ctx context.Context) {
 	if c.autoMemoryLimitFunc == nil {
 		return
@@ -812,11 +813,17 @@ func (c *Container) applyAutoMemoryLimit(ctx context.Context) {
 
 	limit, err := c.autoMemoryLimitFunc()
 	if err != nil {
-		l.Warn("Auto memory limit detection skipped", logger_domain.Error(err))
+		l.Warn(ctx, "Auto memory limit detection skipped", logger_domain.Error(err))
 		return
 	}
 
-	l.Info("Auto memory limit applied",
+	if limit <= 0 {
+		l.Info(ctx, "Auto memory limit skipped",
+			logger_domain.String("reason", "no limit applied (GOMEMLIMIT already set, AUTOMEMLIMIT=off, or no memory limit detected)"))
+		return
+	}
+
+	l.Info(ctx, "Auto memory limit applied",
 		logger_domain.String("GOMEMLIMIT", fmt.Sprintf("%d MiB", limit/bytesPerMebibyte)))
 }
 
@@ -837,11 +844,11 @@ func (c *Container) ensureOverrides() *ServerConfig {
 // Component tag names come from the filename without the .pkc extension. For example,
 // "my-button.pkc" registers as tag name "my-button".
 func (c *Container) discoverLocalComponents() {
-	_, l := logger_domain.From(c.GetAppContext(), log)
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
 	serverConfig := c.serverConfig
 	componentsDir := deref(serverConfig.Paths.ComponentsSourceDir, "components")
 	if componentsDir == "" {
-		l.Internal("No components directory configured, skipping local component discovery")
+		l.Internal(ctx, "No components directory configured, skipping local component discovery")
 		return
 	}
 
@@ -864,7 +871,7 @@ func (c *Container) discoverLocalComponents() {
 // Returns int which is the count of successfully registered components.
 // Returns []string which contains error messages for any failed registrations.
 func (c *Container) walkAndRegisterComponents(absDir, baseDir string) (int, []string) {
-	_, l := logger_domain.From(c.GetAppContext(), log)
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
 	var registered int
 	var regErrors []string
 
@@ -894,7 +901,7 @@ func (c *Container) walkAndRegisterComponents(absDir, baseDir string) (int, []st
 	})
 
 	if walkErr != nil {
-		l.Warn("Error walking components directory",
+		l.Warn(ctx, "Error walking components directory",
 			logger_domain.String(logKeyPath, absDir),
 			logger_domain.Error(walkErr))
 	}
@@ -938,17 +945,17 @@ func validateComponentsDirectory(ctx context.Context, absDir string) bool {
 	info, err := os.Stat(absDir)
 	if err != nil {
 		if os.IsNotExist(err) {
-			l.Internal("Components directory does not exist, skipping discovery",
+			l.Internal(ctx, "Components directory does not exist, skipping discovery",
 				logger_domain.String(logKeyPath, absDir))
 			return false
 		}
-		l.Warn("Failed to stat components directory",
+		l.Warn(ctx, "Failed to stat components directory",
 			logger_domain.String(logKeyPath, absDir),
 			logger_domain.Error(err))
 		return false
 	}
 	if !info.IsDir() {
-		l.Warn("Components path is not a directory",
+		l.Warn(ctx, "Components path is not a directory",
 			logger_domain.String(logKeyPath, absDir))
 		return false
 	}
@@ -963,13 +970,13 @@ func validateComponentsDirectory(ctx context.Context, absDir string) bool {
 func logComponentDiscoveryResults(ctx context.Context, registered int, regErrors []string, componentsDir string) {
 	_, l := logger_domain.From(ctx, log)
 	if len(regErrors) > 0 {
-		l.Warn("Some components failed to register",
+		l.Warn(ctx, "Some components failed to register",
 			logger_domain.Int("failed_count", len(regErrors)),
 			logger_domain.Strings("errors", regErrors))
 	}
 
 	if registered > 0 {
-		l.Internal("Discovered and registered local components",
+		l.Internal(ctx, "Discovered and registered local components",
 			logger_domain.Int("count", registered),
 			logger_domain.String("dir", componentsDir))
 	}
@@ -1009,7 +1016,7 @@ func registerCloseableForShutdown(ctx context.Context, name string, service any)
 		shutdown.Register(ctx, shutdownName, func(ctx context.Context) error {
 			return closer.Close(ctx)
 		})
-		l.Internal(logMessageAutoRegisteredShutdown,
+		l.Internal(ctx, logMessageAutoRegisteredShutdown,
 			logger_domain.String(logKeyService, name),
 			logger_domain.String(logKeyMethod, "Close(ctx)"))
 		return
@@ -1019,7 +1026,7 @@ func registerCloseableForShutdown(ctx context.Context, name string, service any)
 		shutdown.Register(ctx, shutdownName, func(ctx context.Context) error {
 			return shutdowner.Shutdown(ctx)
 		})
-		l.Internal(logMessageAutoRegisteredShutdown,
+		l.Internal(ctx, logMessageAutoRegisteredShutdown,
 			logger_domain.String(logKeyService, name),
 			logger_domain.String(logKeyMethod, "Shutdown(ctx)"))
 		return
@@ -1029,7 +1036,7 @@ func registerCloseableForShutdown(ctx context.Context, name string, service any)
 		shutdown.Register(ctx, shutdownName, func(ctx context.Context) error {
 			return stopper.Stop(ctx)
 		})
-		l.Internal(logMessageAutoRegisteredShutdown,
+		l.Internal(ctx, logMessageAutoRegisteredShutdown,
 			logger_domain.String(logKeyService, name),
 			logger_domain.String(logKeyMethod, "Stop(ctx)"))
 		return
@@ -1039,13 +1046,13 @@ func registerCloseableForShutdown(ctx context.Context, name string, service any)
 		shutdown.Register(ctx, shutdownName, func(_ context.Context) error {
 			return closer.Close()
 		})
-		l.Internal(logMessageAutoRegisteredShutdown,
+		l.Internal(ctx, logMessageAutoRegisteredShutdown,
 			logger_domain.String(logKeyService, name),
 			logger_domain.String(logKeyMethod, "Close()"))
 		return
 	}
 
-	l.Trace("Service does not implement shutdown interface",
+	l.Trace(ctx, "Service does not implement shutdown interface",
 		logger_domain.String("service", name))
 }
 

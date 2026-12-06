@@ -76,7 +76,7 @@ func (*memoryFileHashCache) Load(ctx context.Context) error {
 	ctx, span, l := l.Span(ctx, "MemoryFileHashCache.Load")
 	defer span.End()
 
-	l.Internal("Load called on in-memory cache (no-op).")
+	l.Internal(ctx, "Load called on in-memory cache (no-op).")
 	span.SetStatus(codes.Ok, "No-op for memory cache")
 	return nil
 }
@@ -90,7 +90,7 @@ func (*memoryFileHashCache) Persist(ctx context.Context) error {
 	ctx, span, l := l.Span(ctx, "MemoryFileHashCache.Persist")
 	defer span.End()
 
-	l.Internal("Persist called on in-memory cache (no-op).")
+	l.Internal(ctx, "Persist called on in-memory cache (no-op).")
 	span.SetStatus(codes.Ok, "No-op for memory cache")
 	return nil
 }

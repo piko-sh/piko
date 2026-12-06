@@ -143,6 +143,7 @@ func unpackVariableSafe(fb *inspector_schema_gen.Variable, arena *unpackArena) *
 	result.DefinitionColumn = int(fb.DefinitionColumn())
 	result.CompositeType = inspector_dto.CompositeType(fb.CompositeType())
 	result.IsConst = fb.IsConst()
+	result.CanonicalTypeString = unpackCanonicalString(fb.CanonicalTypeString(), result.TypeString)
 	return result
 }
 
@@ -191,6 +192,8 @@ func unpackTypeSafe(fb *inspector_schema_gen.Type, arena *unpackArena) *inspecto
 	result.IsAlias = fb.IsAlias()
 	result.DefinitionLine = int(fb.DefinitionLine())
 	result.DefinitionColumn = int(fb.DefinitionColumn())
+	result.CanonicalTypeString = unpackCanonicalString(fb.CanonicalTypeString(), result.TypeString)
+	result.CanonicalUnderlyingTypeString = unpackCanonicalString(fb.CanonicalUnderlyingTypeString(), result.UnderlyingTypeString)
 	return result
 }
 
@@ -244,6 +247,7 @@ func unpackFieldSafe(fb *inspector_schema_gen.Field, arena *unpackArena) *inspec
 	result.DefinitionFilePath = mem.String(fb.DefinitionFilePath())
 	result.DefinitionLine = int(fb.DefinitionLine())
 	result.DefinitionColumn = int(fb.DefinitionColumn())
+	result.CanonicalTypeString = unpackCanonicalString(fb.CanonicalTypeString(), result.TypeString)
 	return result
 }
 
@@ -292,6 +296,7 @@ func unpackCompositePartSafe(fb *inspector_schema_gen.CompositePart, arena *unpa
 	result.IsGenericPlaceholder = fb.IsGenericPlaceholder()
 	result.IsAlias = fb.IsAlias()
 	result.IsUnderlyingPrimitive = fb.IsUnderlyingPrimitive()
+	result.CanonicalTypeString = unpackCanonicalString(fb.CanonicalTypeString(), result.TypeString)
 	return result
 }
 
@@ -444,6 +449,8 @@ func unpackFunctionSignatureSafe(fb *inspector_schema_gen.FunctionSignature, are
 		Params:               backing[paramsStart : paramsStart+paramsLen : paramsStart+paramsLen],
 		Results:              backing[resultsStart : resultsStart+resultsLen : resultsStart+resultsLen],
 		ParamNames:           nil,
+		CanonicalParams:      nil,
+		CanonicalResults:     nil,
 		TypeParamNames:       nil,
 		TypeParamConstraints: nil,
 	}
@@ -456,6 +463,7 @@ func unpackFunctionSignatureSafe(fb *inspector_schema_gen.FunctionSignature, are
 	if typeParamConstraintsLen > 0 {
 		sig.TypeParamConstraints = backing[typeParamConstraintsStart : typeParamConstraintsStart+typeParamConstraintsLen : typeParamConstraintsStart+typeParamConstraintsLen]
 	}
+	restoreCanonicalSignature(fb, &sig, arena)
 	return sig
 }
 

@@ -319,7 +319,7 @@ func (d *watermillTaskDispatcher) DispatchDelayed(ctx context.Context, task *orc
 	defer span.End()
 
 	if err := d.ValidateTask(task); err != nil {
-		l.ReportError(span, err, "Task validation failed")
+		l.ReportError(ctx, span, err, "Task validation failed")
 		orchestrator_domain.DispatcherValidationErrorCount.Add(ctx, 1)
 		return fmt.Errorf("validating delayed task %q: %w", task.ID, err)
 	}
@@ -335,12 +335,12 @@ func (d *watermillTaskDispatcher) DispatchDelayed(ctx context.Context, task *orc
 	}
 
 	if err := d.DelayedPublisher.Schedule(ctx, task); err != nil {
-		l.ReportError(span, err, "Failed to schedule delayed task")
+		l.ReportError(ctx, span, err, "Failed to schedule delayed task")
 		orchestrator_domain.DelayedTaskPublishErrorCount.Add(ctx, 1)
 		return fmt.Errorf("scheduling delayed task: %w", err)
 	}
 
-	l.Trace("Task scheduled for delayed execution",
+	l.Trace(ctx, "Task scheduled for delayed execution",
 		logger_domain.Duration("delay", executeAt.Sub(d.Clock.Now())))
 	span.SetStatus(codes.Ok, "Task scheduled")
 	return nil
@@ -364,7 +364,7 @@ func (d *watermillTaskDispatcher) Start(ctx context.Context) error {
 	defer d.cancel(errDispatcherShutdown)
 
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("Starting task dispatcher",
+	l.Internal(ctx, "Starting task dispatcher",
 		logger_domain.String("transport", d.transportName()),
 		logger_domain.Int("highWorkers", d.Config.WatermillHighHandlers),
 		logger_domain.Int("normalWorkers", d.Config.WatermillNormalHandlers),
@@ -388,18 +388,18 @@ func (d *watermillTaskDispatcher) Start(ctx context.Context) error {
 	}
 	d.startBackgroundLoops(ctx, heartbeat, leased)
 
-	l.Internal("Task dispatcher started")
+	l.Internal(ctx, "Task dispatcher started")
 
 	<-d.runCtx.Done()
 
-	l.Internal("Task dispatcher shutting down")
+	l.Internal(ctx, "Task dispatcher shutting down")
 	d.dropHeld(ctx)
 	d.stopLocal(ctx)
 
 	d.wg.Wait()
 	d.DelayedPublisher.Stop()
 
-	l.Internal("Task dispatcher stopped")
+	l.Internal(ctx, "Task dispatcher stopped")
 	return nil
 }
 
@@ -544,7 +544,7 @@ func (d *watermillTaskDispatcher) persistDelayed(ctx context.Context, task *orch
 	if err := d.PersistWithDedup(ctx, task); err != nil {
 		if errors.Is(err, orchestrator_domain.ErrDuplicateTask) {
 			_, l := logger_domain.From(ctx, log)
-			l.Trace("Duplicate delayed task blocked by deduplication",
+			l.Trace(ctx, "Duplicate delayed task blocked by deduplication",
 				logger_domain.String(payloadKeyDeduplicationKey, task.DeduplicationKey))
 			orchestrator_domain.TaskDeduplicationBlockedCount.Add(ctx, 1)
 		}
@@ -566,7 +566,7 @@ func (d *watermillTaskDispatcher) publishRerun(ctx context.Context, task *orches
 	}
 	if err != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Rerun left pending for the next sweep",
+		l.Warn(ctx, "Rerun left pending for the next sweep",
 			logger_domain.String(attributeKeyTaskID, task.ID),
 			logger_domain.Error(err))
 	}
@@ -633,7 +633,7 @@ func (d *watermillTaskDispatcher) dispatch(
 	defer span.End()
 
 	if err := d.ValidateTask(task); err != nil {
-		l.ReportError(span, err, "Task validation failed")
+		l.ReportError(ctx, span, err, "Task validation failed")
 		orchestrator_domain.DispatcherValidationErrorCount.Add(ctx, 1)
 		return fmt.Errorf("validating task %q: %w", task.ID, err)
 	}
@@ -667,7 +667,7 @@ func (d *watermillTaskDispatcher) dispatch(
 		if created && classifyPublishError(err) == publishPermanent {
 			d.abandonTask(ctx, task, err)
 		}
-		l.ReportError(span, err, "Failed to publish task to topic")
+		l.ReportError(ctx, span, err, "Failed to publish task to topic")
 		orchestrator_domain.TaskDispatchErrorCount.Add(ctx, 1)
 		return fmt.Errorf("publishing task %q: %w", task.ID, err)
 	}
@@ -695,8 +695,8 @@ func rejectNilTask(ctx context.Context) error {
 //
 // Returns context.Context which carries the span when one was opened.
 // Returns trace.Span which is the dispatch's span, or a no-op span.
-// Returns logger_domain.Logger which logs within the span.
-func startDispatchSpan(ctx context.Context, task *orchestrator_domain.Task) (context.Context, trace.Span, logger_domain.Logger) {
+// Returns *logger_domain.Logger which logs within the span.
+func startDispatchSpan(ctx context.Context, task *orchestrator_domain.Task) (context.Context, trace.Span, *logger_domain.Logger) {
 	l := log
 	var span trace.Span = noop.Span{}
 	if logger_domain.SpansActive(ctx) {
@@ -726,7 +726,7 @@ func (d *watermillTaskDispatcher) persistOrUpdateTask(ctx context.Context, task 
 	isRetry := task.Attempt > 0 || task.Status == orchestrator_domain.StatusRetrying
 
 	if isRetry {
-		l.Trace("Retry task updated for re-dispatch",
+		l.Trace(ctx, "Retry task updated for re-dispatch",
 			logger_domain.Int(attributeKeyAttempt, task.Attempt))
 		return false, nil
 	}
@@ -734,7 +734,7 @@ func (d *watermillTaskDispatcher) persistOrUpdateTask(ctx context.Context, task 
 	alreadyPersisted := task.Persisted()
 	if err := d.PersistWithDedup(ctx, task); err != nil {
 		if errors.Is(err, orchestrator_domain.ErrDuplicateTask) {
-			l.Trace("Duplicate task blocked by deduplication",
+			l.Trace(ctx, "Duplicate task blocked by deduplication",
 				logger_domain.String(payloadKeyDeduplicationKey, task.DeduplicationKey))
 			orchestrator_domain.TaskDeduplicationBlockedCount.Add(ctx, 1)
 		}
@@ -765,7 +765,7 @@ func (d *watermillTaskDispatcher) confirmRequired(
 	ctx, l := logger_domain.From(ctx, log)
 	stillRequired, err := required(ctx)
 	if err != nil {
-		l.Warn("Dispatch requirement check failed, publishing task anyway",
+		l.Warn(ctx, "Dispatch requirement check failed, publishing task anyway",
 			logger_domain.String(attributeKeyTaskID, task.ID),
 			logger_domain.Error(err))
 		return nil
@@ -776,17 +776,17 @@ func (d *watermillTaskDispatcher) confirmRequired(
 
 	if err := d.ReleaseUnrequiredTask(ctx, task); err != nil {
 		if errors.Is(err, orchestrator_domain.ErrObsoleteDelivery) {
-			l.Trace("Unrequired task was already claimed; leaving it to its owner",
+			l.Trace(ctx, "Unrequired task was already claimed; leaving it to its owner",
 				logger_domain.String(attributeKeyTaskID, task.ID))
 			return errTaskAlreadyClaimed
 		}
-		l.Warn("Releasing unrequired task failed, publishing task so its completion frees the key",
+		l.Warn(ctx, "Releasing unrequired task failed, publishing task so its completion frees the key",
 			logger_domain.String(attributeKeyTaskID, task.ID),
 			logger_domain.Error(err))
 		return nil
 	}
 
-	l.Trace("Task no longer required, released without publishing",
+	l.Trace(ctx, "Task no longer required, released without publishing",
 		logger_domain.String(payloadKeyDeduplicationKey, task.DeduplicationKey))
 	return fmt.Errorf("dispatching task %q: %w", task.ID, orchestrator_domain.ErrTaskNotRequired)
 }
@@ -1011,7 +1011,7 @@ func (d *watermillTaskDispatcher) publishHeld(ctx context.Context) {
 		default:
 			d.requeueHeld(held[i:])
 			_, l := logger_domain.From(ctx, log)
-			l.Trace("Bus cannot take held task messages yet",
+			l.Trace(ctx, "Bus cannot take held task messages yet",
 				logger_domain.Int("waiting", len(held)-i),
 				logger_domain.Error(err))
 			return
@@ -1110,7 +1110,7 @@ func (d *watermillTaskDispatcher) dropHeld(ctx context.Context) {
 	d.pendingTasks.Add(-int64(len(held)))
 	d.TasksDispatched.Add(-int64(len(held)))
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("Left held tasks pending for the next sweep", logger_domain.Int(attributeKeyCount, len(held)))
+	l.Internal(ctx, "Left held tasks pending for the next sweep", logger_domain.Int(attributeKeyCount, len(held)))
 }
 
 // failHeldRef records a permanently unpublishable held task as failed.
@@ -1126,7 +1126,7 @@ func (d *watermillTaskDispatcher) failHeldRef(ctx context.Context, ref orchestra
 	task, current := d.storedAttempt(ctx, ref)
 	if !current {
 		d.TasksDispatched.Add(-1)
-		l.Warn("Held task message can never be published; its attempt has already moved on",
+		l.Warn(ctx, "Held task message can never be published; its attempt has already moved on",
 			logger_domain.String(attributeKeyTaskID, ref.ID),
 			logger_domain.Error(cause))
 		return
@@ -1135,7 +1135,7 @@ func (d *watermillTaskDispatcher) failHeldRef(ctx context.Context, ref orchestra
 	d.TasksFailed.Add(1)
 	orchestrator_domain.TaskFailureCount.Add(ctx, 1)
 	d.SignalSettled()
-	l.Warn("Held task can never be published",
+	l.Warn(ctx, "Held task can never be published",
 		logger_domain.String(attributeKeyTaskID, ref.ID),
 		logger_domain.Error(cause))
 }
@@ -1221,7 +1221,7 @@ func (d *watermillTaskDispatcher) subscribeHandlers() error {
 		{orchestrator_domain.TopicTaskDispatchLow, d.Config.WatermillLowHandlers},
 	}
 
-	_, sl := logger_domain.From(d.runCtx, log)
+	ctx, sl := logger_domain.From(d.runCtx, log)
 
 	for _, p := range priorities {
 		var err error
@@ -1236,7 +1236,7 @@ func (d *watermillTaskDispatcher) subscribeHandlers() error {
 			return fmt.Errorf("subscribing to %s: %w", p.topic, err)
 		}
 
-		sl.Trace("Subscribed to topic with single handler",
+		sl.Trace(ctx, "Subscribed to topic with single handler",
 			logger_domain.String("topic", p.topic),
 			logger_domain.Int("configuredWorkers", p.configuredWorkers))
 	}
@@ -1255,7 +1255,7 @@ func (d *watermillTaskDispatcher) subscribeHandlers() error {
 // The handler is wrapped in a recover so a panic does not crash the process; recovered
 // panics are logged and the message is dropped.
 func (d *watermillTaskDispatcher) handleTaskEvent(ctx context.Context, event orchestrator_domain.Event, _ int) error {
-	task, err := d.taskFromPayload(event.Payload)
+	task, err := d.taskFromPayload(ctx, event.Payload)
 	return d.handleDelivery(ctx, task, err)
 }
 
@@ -1324,7 +1324,7 @@ func (d *watermillTaskDispatcher) handleDelivery(ctx context.Context, task *orch
 			d.TasksDispatched.Add(-1)
 			orchestrator_domain.ObsoleteDeliveryCount.Add(ctx, 1)
 			_, l := logger_domain.From(ctx, log)
-			l.Trace("Acknowledged obsolete task delivery", logger_domain.Error(err))
+			l.Trace(ctx, "Acknowledged obsolete task delivery", logger_domain.Error(err))
 			return nil
 		}
 		acknowledged = false
@@ -1346,14 +1346,14 @@ func (d *watermillTaskDispatcher) deferPrematureDelivery(ctx context.Context, ta
 
 	orchestrator_domain.PrematureDeliveryCount.Add(ctx, 1)
 	if err := d.DelayedPublisher.Schedule(context.WithoutCancel(ctx), task); err != nil {
-		l.Warn("Premature task delivery left for recovery",
+		l.Warn(ctx, "Premature task delivery left for recovery",
 			logger_domain.String(attributeKeyTaskID, taskID),
 			logger_domain.Int(attributeKeyAttempt, attempt),
 			logger_domain.Error(err))
 	}
 	d.TasksDispatched.Add(-1)
 
-	l.Debug("Re-armed premature task delivery",
+	l.Debug(ctx, "Re-armed premature task delivery",
 		logger_domain.String(attributeKeyTaskID, taskID),
 		logger_domain.Int(attributeKeyAttempt, attempt),
 		logger_domain.Time("dueAt", dueAt))
@@ -1367,7 +1367,7 @@ func (d *watermillTaskDispatcher) processTask(ctx context.Context, task *orchest
 	slot, err := d.pool.Acquire(ctx, task.Config.Priority)
 	if err != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("No worker to run task; it stays pending for the sweep",
+		l.Warn(ctx, "No worker to run task; it stays pending for the sweep",
 			logger_domain.String(attributeKeyTaskID, task.ID),
 			logger_domain.Error(err))
 		return
@@ -1428,7 +1428,7 @@ func refPayload(ref orchestrator_domain.TaskRef) map[string]any {
 //
 // Returns *orchestrator_domain.Task which is the reconstructed task.
 // Returns error when the task ID is missing or invalid.
-func (d *watermillTaskDispatcher) taskFromPayload(payload map[string]any) (*orchestrator_domain.Task, error) {
+func (d *watermillTaskDispatcher) taskFromPayload(ctx context.Context, payload map[string]any) (*orchestrator_domain.Task, error) {
 	id, ok := payload["id"].(string)
 	if !ok {
 		return nil, errors.New("missing or invalid task ID")
@@ -1443,10 +1443,10 @@ func (d *watermillTaskDispatcher) taskFromPayload(payload map[string]any) (*orch
 		LastError:          payloadString(payload, "lastError"),
 		DeduplicationKey:   payloadString(payload, payloadKeyDeduplicationKey),
 		BuildTag:           payloadString(payload, "buildTag"),
-		ExecuteAt:          payloadTime(payload, "executeAt"),
-		ScheduledExecuteAt: payloadTime(payload, "scheduledExecuteAt"),
-		CreatedAt:          payloadTime(payload, "createdAt"),
-		UpdatedAt:          payloadTime(payload, "updatedAt"),
+		ExecuteAt:          payloadTime(ctx, payload, "executeAt"),
+		ScheduledExecuteAt: payloadTime(ctx, payload, "scheduledExecuteAt"),
+		CreatedAt:          payloadTime(ctx, payload, "createdAt"),
+		UpdatedAt:          payloadTime(ctx, payload, "updatedAt"),
 		Status:             "",
 		Config:             orchestrator_domain.TaskConfig{},
 		Attempt:            0,
@@ -1621,7 +1621,7 @@ func payloadMap(payload map[string]any, key string) map[string]any {
 //
 // Returns time.Time which is the extracted value, or zero time if the key is missing, an
 // unsupported type, or an unparseable string.
-func payloadTime(payload map[string]any, key string) time.Time {
+func payloadTime(ctx context.Context, payload map[string]any, key string) time.Time {
 	value, exists := payload[key]
 	if !exists || value == nil {
 		return time.Time{}
@@ -1640,14 +1640,14 @@ func payloadTime(payload map[string]any, key string) time.Time {
 		if parsed, err := time.Parse(time.RFC3339, typed); err == nil {
 			return parsed
 		}
-		_, l := logger_domain.From(context.Background(), log)
-		l.Warn("payloadTime received unparseable RFC3339 string",
+		_, l := logger_domain.From(ctx, log)
+		l.Warn(ctx, "payloadTime received unparseable RFC3339 string",
 			logger_domain.String("key", key),
 			logger_domain.String("value", typed))
 		return time.Time{}
 	default:
-		_, l := logger_domain.From(context.Background(), log)
-		l.Warn("payloadTime received unsupported type",
+		_, l := logger_domain.From(ctx, log)
+		l.Warn(ctx, "payloadTime received unsupported type",
 			logger_domain.String("key", key),
 			logger_domain.String("type", fmt.Sprintf("%T", value)))
 		return time.Time{}

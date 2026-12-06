@@ -21,6 +21,7 @@
 package wasm_test
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -129,7 +130,7 @@ func findPikoRoot() (string, error) {
 func buildWASM(outputPath string) error {
 
 	wasmModuleDir := filepath.Join(pikoProjectRoot, "cmd", "wasm")
-	command := exec.Command("go", "build", "-o", outputPath, ".")
+	command := exec.CommandContext(context.Background(), "go", "build", "-buildvcs=false", "-o", outputPath, ".")
 	command.Dir = wasmModuleDir
 	command.Env = append(os.Environ(), "GOOS=js", "GOARCH=wasm")
 

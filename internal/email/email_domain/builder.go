@@ -449,7 +449,7 @@ func (b *baseEmailBuilder) dispatchOrSend(ctx context.Context) error {
 
 	if s.dispatcher != nil && !b.immediateSend {
 		if b.providerName != "" && b.providerName != s.registry.GetDefaultProvider() {
-			l.Warn("Sending immediately: specific provider requested, which bypasses the default dispatcher queue",
+			l.Warn(ctx, "Sending immediately: specific provider requested, which bypasses the default dispatcher queue",
 				logger_domain.String("provider", b.providerName))
 			return s.sendImmediateWithProvider(ctx, b.providerName, b.params)
 		}
@@ -483,7 +483,7 @@ func (b *EmailBuilder) Do(ctx context.Context) error {
 		return fmt.Errorf("context cancelled before sending email: %w", err)
 	}
 	ctx, l := logger_domain.From(ctx, log)
-	return l.RunInSpan(ctx, "EmailBuilder.Do", func(spanCtx context.Context, _ logger_domain.Logger) error {
+	return l.RunInSpan(ctx, "EmailBuilder.Do", func(spanCtx context.Context) error {
 		start := time.Now()
 		defer func() {
 			builderSendDuration.Record(spanCtx, float64(time.Since(start).Milliseconds()))
@@ -512,11 +512,24 @@ func (b *TemplatedEmailBuilder[PropsT]) getPremailerOptions() premailer.Options 
 	if b.premailerOptions != nil {
 		return *b.premailerOptions
 	}
+	return DefaultPremailerOptions()
+}
+
+// DefaultPremailerOptions returns the premailer settings templated emails use when the
+// caller does not override them. Start from these and change only the fields needed,
+// because a zero-valued premailer.Options turns off shorthand expansion and the
+// !important handling.
+//
+// The Theme is left empty, which makes the email renderer resolve var() references
+// against the site theme. Set Theme to use a different variable map.
+//
+// Returns premailer.Options which holds the default settings.
+func DefaultPremailerOptions() premailer.Options {
 	return premailer.Options{
 		ExpandShorthands:         true,
 		MakeLeftoverImportant:    true,
 		KeepBangImportant:        true,
-		Theme:                    map[string]string{},
+		Theme:                    nil,
 		LinkQueryParams:          nil,
 		ExternalCSS:              "",
 		RemoveClasses:            false,
@@ -570,7 +583,7 @@ func (b *TemplatedEmailBuilder[PropsT]) Do(ctx context.Context) error {
 		return fmt.Errorf("context cancelled before sending templated email: %w", err)
 	}
 	ctx, l := logger_domain.From(ctx, log)
-	return l.RunInSpan(ctx, "TemplatedEmailBuilder.Do", func(spanCtx context.Context, _ logger_domain.Logger) error {
+	return l.RunInSpan(ctx, "TemplatedEmailBuilder.Do", func(spanCtx context.Context) error {
 		start := time.Now()
 		defer func() {
 			builderSendDuration.Record(spanCtx, float64(time.Since(start).Milliseconds()))
@@ -613,7 +626,7 @@ func (b *TemplatedEmailBuilder[PropsT]) resolveAndAttachAssets(ctx context.Conte
 		return
 	}
 
-	l.Trace("Resolving email assets for CID embedding",
+	l.Trace(ctx, "Resolving email assets for CID embedding",
 		logger_domain.Int("asset_request_count", len(requests)))
 
 	attachments, resolvedErrors := b.assetResolver.ResolveAssets(ctx, requests)
@@ -637,7 +650,7 @@ func (*TemplatedEmailBuilder[PropsT]) logAssetResolutionErrors(ctx context.Conte
 	for i, err := range errors {
 		if err != nil {
 			failureCount++
-			l.Warn("Failed to resolve email asset",
+			l.Warn(ctx, "Failed to resolve email asset",
 				logger_domain.String("source_path", requests[i].SourcePath),
 				logger_domain.String("profile", requests[i].Profile),
 				logger_domain.String("cid", requests[i].CID),
@@ -660,7 +673,7 @@ func (b *TemplatedEmailBuilder[PropsT]) attachResolvedAssets(ctx context.Context
 				b.params.Attachments = append(b.params.Attachments, *attachment)
 			}
 		}
-		l.Trace("Successfully resolved and attached email assets",
+		l.Trace(ctx, "Successfully resolved and attached email assets",
 			logger_domain.Int("success_count", len(attachments)),
 			logger_domain.Int("failure_count", failureCount),
 		)
@@ -668,7 +681,7 @@ func (b *TemplatedEmailBuilder[PropsT]) attachResolvedAssets(ctx context.Context
 	}
 
 	if failureCount > 0 {
-		l.Warn("All email asset resolutions failed, email will be sent without embedded images",
+		l.Warn(ctx, "All email asset resolutions failed, email will be sent without embedded images",
 			logger_domain.Int("total_failures", failureCount))
 	}
 }

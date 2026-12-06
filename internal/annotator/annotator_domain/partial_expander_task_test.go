@@ -50,7 +50,6 @@ func TestIsWhitespaceOrCommentNode(t *testing.T) {
 			node: &ast_domain.TemplateNode{
 				NodeType:    ast_domain.NodeText,
 				TextContent: "   \t\n  ",
-				RichText:    nil,
 			},
 			expected: true,
 		},
@@ -59,7 +58,6 @@ func TestIsWhitespaceOrCommentNode(t *testing.T) {
 			node: &ast_domain.TemplateNode{
 				NodeType:    ast_domain.NodeText,
 				TextContent: "",
-				RichText:    nil,
 			},
 			expected: true,
 		},
@@ -68,19 +66,17 @@ func TestIsWhitespaceOrCommentNode(t *testing.T) {
 			node: &ast_domain.TemplateNode{
 				NodeType:    ast_domain.NodeText,
 				TextContent: "Hello",
-				RichText:    nil,
 			},
 			expected: false,
 		},
 		{
 			name: "text node with rich text returns false",
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				NodeType:    ast_domain.NodeText,
 				TextContent: "",
-				RichText: []ast_domain.TextPart{
-					{Literal: "text", IsLiteral: true},
-				},
-			},
+			}).SetRichText([]ast_domain.TextPart{
+				{Literal: "text", IsLiteral: true},
+			}),
 			expected: false,
 		},
 		{
@@ -275,8 +271,8 @@ func TestFindDefaultSlotLocation(t *testing.T) {
 
 		result := findDefaultSlotLocation(nodes)
 
-		assert.Equal(t, 3, result.Line)
-		assert.Equal(t, 5, result.Column)
+		assert.Equal(t, int32(3), result.Line)
+		assert.Equal(t, int32(5), result.Column)
 	})
 
 	t.Run("returns first node location when all are whitespace", func(t *testing.T) {
@@ -289,8 +285,8 @@ func TestFindDefaultSlotLocation(t *testing.T) {
 
 		result := findDefaultSlotLocation(nodes)
 
-		assert.Equal(t, 1, result.Line)
-		assert.Equal(t, 1, result.Column)
+		assert.Equal(t, int32(1), result.Line)
+		assert.Equal(t, int32(1), result.Column)
 	})
 
 	t.Run("returns zero location for empty nodes", func(t *testing.T) {
@@ -300,9 +296,8 @@ func TestFindDefaultSlotLocation(t *testing.T) {
 
 		result := findDefaultSlotLocation(nodes)
 
-		assert.Equal(t, 0, result.Line)
-		assert.Equal(t, 0, result.Column)
-		assert.Equal(t, 0, result.Offset)
+		assert.Equal(t, int32(0), result.Line)
+		assert.Equal(t, int32(0), result.Column)
 	})
 }
 
@@ -658,19 +653,18 @@ func TestGroupContentBySlot(t *testing.T) {
 		t.Parallel()
 
 		nodes := []*ast_domain.TemplateNode{
-			{
+			(&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeElement,
 				TagName:  "article",
 				Location: ast_domain.Location{Line: 1, Column: 1},
-				DirSlot:  &ast_domain.Directive{RawExpression: "content"},
-			},
+			}).SetDirective(ast_domain.DirectiveSlot, &ast_domain.Directive{RawExpression: "content"}),
 		}
 
 		result := groupContentBySlot(nodes)
 
 		require.Len(t, result["content"].Nodes, 1)
 		assert.Equal(t, "article", result["content"].Nodes[0].TagName)
-		assert.Nil(t, result["content"].Nodes[0].DirSlot, "DirSlot should be cleared")
+		assert.Nil(t, result["content"].Nodes[0].GetDirective(ast_domain.DirectiveSlot), "DirSlot should be cleared")
 	})
 
 	t.Run("puts non-slot content in default slot", func(t *testing.T) {
@@ -980,15 +974,14 @@ func TestCollectPartialDynamicAttrs(t *testing.T) {
 	t.Run("collects dynamic attributes with lowercase keys", func(t *testing.T) {
 		t.Parallel()
 
-		targetNode := &ast_domain.TemplateNode{
-			DynamicAttributes: []ast_domain.DynamicAttribute{
-				{Name: "Title", RawExpression: "state.title"},
-				{Name: "VISIBLE", RawExpression: "state.visible"},
-			},
+		targetNode := (&ast_domain.TemplateNode{
 			GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 				DynamicAttributeOrigins: make(map[string]string),
 			},
-		}
+		}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+			{Name: "Title", RawExpression: "state.title"},
+			{Name: "VISIBLE", RawExpression: "state.visible"},
+		})
 		finalDynAttrs := make(map[string]ast_domain.DynamicAttribute)
 
 		collectPartialDynamicAttrs(targetNode, finalDynAttrs, "partial_pkg")
@@ -1003,14 +996,13 @@ func TestCollectPartialDynamicAttrs(t *testing.T) {
 	t.Run("skips origin recording when partialOrigin is empty", func(t *testing.T) {
 		t.Parallel()
 
-		targetNode := &ast_domain.TemplateNode{
-			DynamicAttributes: []ast_domain.DynamicAttribute{
-				{Name: "title", RawExpression: "state.title"},
-			},
+		targetNode := (&ast_domain.TemplateNode{
 			GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 				DynamicAttributeOrigins: make(map[string]string),
 			},
-		}
+		}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+			{Name: "title", RawExpression: "state.title"},
+		})
 		finalDynAttrs := make(map[string]ast_domain.DynamicAttribute)
 
 		collectPartialDynamicAttrs(targetNode, finalDynAttrs, "")
@@ -1026,11 +1018,9 @@ func TestCollectInvokerDynamicAttrs(t *testing.T) {
 	t.Run("collects normal dynamic attributes from invoker", func(t *testing.T) {
 		t.Parallel()
 
-		invokerNode := &ast_domain.TemplateNode{
-			DynamicAttributes: []ast_domain.DynamicAttribute{
-				{Name: "title", RawExpression: "state.title"},
-			},
-		}
+		invokerNode := (&ast_domain.TemplateNode{}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+			{Name: "title", RawExpression: "state.title"},
+		})
 		targetNode := &ast_domain.TemplateNode{
 			GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 				DynamicAttributeOrigins: make(map[string]string),
@@ -1048,12 +1038,10 @@ func TestCollectInvokerDynamicAttrs(t *testing.T) {
 	t.Run("skips server prefix attributes", func(t *testing.T) {
 		t.Parallel()
 
-		invokerNode := &ast_domain.TemplateNode{
-			DynamicAttributes: []ast_domain.DynamicAttribute{
-				{Name: "server.data", RawExpression: "state.data"},
-				{Name: "normal", RawExpression: "state.normal"},
-			},
-		}
+		invokerNode := (&ast_domain.TemplateNode{}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+			{Name: "server.data", RawExpression: "state.data"},
+			{Name: "normal", RawExpression: "state.normal"},
+		})
 		targetNode := &ast_domain.TemplateNode{
 			GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 				DynamicAttributeOrigins: make(map[string]string),
@@ -1071,12 +1059,10 @@ func TestCollectInvokerDynamicAttrs(t *testing.T) {
 	t.Run("skips request prefix attributes", func(t *testing.T) {
 		t.Parallel()
 
-		invokerNode := &ast_domain.TemplateNode{
-			DynamicAttributes: []ast_domain.DynamicAttribute{
-				{Name: "request.path", RawExpression: "state.path"},
-				{Name: "colour", RawExpression: "state.colour"},
-			},
-		}
+		invokerNode := (&ast_domain.TemplateNode{}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+			{Name: "request.path", RawExpression: "state.path"},
+			{Name: "colour", RawExpression: "state.colour"},
+		})
 		targetNode := &ast_domain.TemplateNode{
 			GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 				DynamicAttributeOrigins: make(map[string]string),
@@ -1094,11 +1080,9 @@ func TestCollectInvokerDynamicAttrs(t *testing.T) {
 	t.Run("stamps origin on collected attributes", func(t *testing.T) {
 		t.Parallel()
 
-		invokerNode := &ast_domain.TemplateNode{
-			DynamicAttributes: []ast_domain.DynamicAttribute{
-				{Name: "label", RawExpression: "state.label"},
-			},
-		}
+		invokerNode := (&ast_domain.TemplateNode{}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+			{Name: "label", RawExpression: "state.label"},
+		})
 		targetNode := &ast_domain.TemplateNode{
 			GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 				DynamicAttributeOrigins: make(map[string]string),
@@ -1210,75 +1194,66 @@ func TestApplyInvokerDirectives(t *testing.T) {
 
 		invokerOrigin := "inv_pkg"
 		targetNode := &ast_domain.TemplateNode{TagName: "div"}
-		invokerNode := &ast_domain.TemplateNode{
+		invokerNode := (&ast_domain.TemplateNode{
 			TagName: "piko:partial",
 			GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 				OriginalSourcePath: new("/invoker.pk"),
 			},
-			DirIf:    &ast_domain.Directive{RawExpression: "state.show"},
-			DirFor:   &ast_domain.Directive{RawExpression: "item in state.items"},
-			DirShow:  &ast_domain.Directive{RawExpression: "state.visible"},
-			DirKey:   &ast_domain.Directive{RawExpression: "item.id"},
-			DirClass: &ast_domain.Directive{RawExpression: "state.classes"},
-			DirStyle: &ast_domain.Directive{RawExpression: "state.styles"},
-		}
+		}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{RawExpression: "state.show"}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{RawExpression: "item in state.items"}).SetDirective(ast_domain.DirectiveShow, &ast_domain.Directive{RawExpression: "state.visible"}).SetDirective(ast_domain.DirectiveKey, &ast_domain.Directive{RawExpression: "item.id"}).SetDirective(ast_domain.DirectiveClass, &ast_domain.Directive{RawExpression: "state.classes"}).SetDirective(ast_domain.DirectiveStyle, &ast_domain.Directive{RawExpression: "state.styles"})
 
 		applyInvokerDirectives(targetNode, invokerNode, invokerOrigin)
 
-		require.NotNil(t, targetNode.DirIf)
-		assert.Equal(t, "state.show", targetNode.DirIf.RawExpression)
-		require.NotNil(t, targetNode.DirIf.GoAnnotations)
-		assert.Equal(t, "inv_pkg", *targetNode.DirIf.GoAnnotations.OriginalPackageAlias)
-		assert.Equal(t, "/invoker.pk", *targetNode.DirIf.GoAnnotations.OriginalSourcePath)
+		require.NotNil(t, targetNode.GetDirective(ast_domain.DirectiveIf))
+		assert.Equal(t, "state.show", targetNode.GetDirective(ast_domain.DirectiveIf).RawExpression)
+		require.NotNil(t, targetNode.GetDirective(ast_domain.DirectiveIf).GoAnnotations)
+		assert.Equal(t, "inv_pkg", *targetNode.GetDirective(ast_domain.DirectiveIf).GoAnnotations.OriginalPackageAlias)
+		assert.Equal(t, "/invoker.pk", *targetNode.GetDirective(ast_domain.DirectiveIf).GoAnnotations.OriginalSourcePath)
 
-		require.NotNil(t, targetNode.DirFor)
-		assert.Equal(t, "item in state.items", targetNode.DirFor.RawExpression)
+		require.NotNil(t, targetNode.GetDirective(ast_domain.DirectiveFor))
+		assert.Equal(t, "item in state.items", targetNode.GetDirective(ast_domain.DirectiveFor).RawExpression)
 
-		require.NotNil(t, targetNode.DirShow)
-		assert.Equal(t, "state.visible", targetNode.DirShow.RawExpression)
+		require.NotNil(t, targetNode.GetDirective(ast_domain.DirectiveShow))
+		assert.Equal(t, "state.visible", targetNode.GetDirective(ast_domain.DirectiveShow).RawExpression)
 
-		require.NotNil(t, targetNode.DirKey)
-		assert.Equal(t, "item.id", targetNode.DirKey.RawExpression)
+		require.NotNil(t, targetNode.GetDirective(ast_domain.DirectiveKey))
+		assert.Equal(t, "item.id", targetNode.GetDirective(ast_domain.DirectiveKey).RawExpression)
 
-		require.NotNil(t, targetNode.DirClass)
-		assert.Equal(t, "state.classes", targetNode.DirClass.RawExpression)
+		require.NotNil(t, targetNode.GetDirective(ast_domain.DirectiveClass))
+		assert.Equal(t, "state.classes", targetNode.GetDirective(ast_domain.DirectiveClass).RawExpression)
 
-		require.NotNil(t, targetNode.DirStyle)
-		assert.Equal(t, "state.styles", targetNode.DirStyle.RawExpression)
+		require.NotNil(t, targetNode.GetDirective(ast_domain.DirectiveStyle))
+		assert.Equal(t, "state.styles", targetNode.GetDirective(ast_domain.DirectiveStyle).RawExpression)
 	})
 
 	t.Run("copies else-if and else directives", func(t *testing.T) {
 		t.Parallel()
 
 		targetNode := &ast_domain.TemplateNode{TagName: "div"}
-		invokerNode := &ast_domain.TemplateNode{
-			TagName:   "piko:partial",
-			DirElseIf: &ast_domain.Directive{RawExpression: "state.other"},
-			DirElse:   &ast_domain.Directive{},
-		}
+		invokerNode := (&ast_domain.TemplateNode{
+			TagName: "piko:partial",
+		}).SetDirective(ast_domain.DirectiveElseIf, &ast_domain.Directive{RawExpression: "state.other"}).SetDirective(ast_domain.DirectiveElse, &ast_domain.Directive{})
 
 		applyInvokerDirectives(targetNode, invokerNode, "pkg")
 
-		require.NotNil(t, targetNode.DirElseIf)
-		assert.Equal(t, "state.other", targetNode.DirElseIf.RawExpression)
+		require.NotNil(t, targetNode.GetDirective(ast_domain.DirectiveElseIf))
+		assert.Equal(t, "state.other", targetNode.GetDirective(ast_domain.DirectiveElseIf).RawExpression)
 
-		require.NotNil(t, targetNode.DirElse)
+		require.NotNil(t, targetNode.GetDirective(ast_domain.DirectiveElse))
 	})
 
 	t.Run("does not overwrite target directives when invoker has none", func(t *testing.T) {
 		t.Parallel()
 
-		targetNode := &ast_domain.TemplateNode{
+		targetNode := (&ast_domain.TemplateNode{
 			TagName: "div",
-			DirIf:   &ast_domain.Directive{RawExpression: "original"},
-		}
+		}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{RawExpression: "original"})
 		invokerNode := &ast_domain.TemplateNode{
 			TagName: "piko:partial",
 		}
 
 		applyInvokerDirectives(targetNode, invokerNode, "pkg")
 
-		assert.Equal(t, "original", targetNode.DirIf.RawExpression)
+		assert.Equal(t, "original", targetNode.GetDirective(ast_domain.DirectiveIf).RawExpression)
 	})
 }
 
@@ -1314,7 +1289,7 @@ func TestApplyInvokerAttributesToExpandedRoot(t *testing.T) {
 				{Name: "class", Value: "target-cls"},
 			},
 		}
-		invokerNode := &ast_domain.TemplateNode{
+		invokerNode := (&ast_domain.TemplateNode{
 			TagName: "piko:partial",
 			GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 				OriginalPackageAlias: new("inv_pkg"),
@@ -1323,8 +1298,7 @@ func TestApplyInvokerAttributesToExpandedRoot(t *testing.T) {
 				{Name: "class", Value: "invoker-cls"},
 				{Name: "data-test", Value: "true"},
 			},
-			DirIf: &ast_domain.Directive{RawExpression: "state.show"},
-		}
+		}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{RawExpression: "state.show"})
 
 		applyInvokerAttributesToExpandedRoot(targetNode, invokerNode)
 
@@ -1339,8 +1313,8 @@ func TestApplyInvokerAttributesToExpandedRoot(t *testing.T) {
 		assert.Contains(t, classAttr.Value, "target-cls")
 		assert.Contains(t, classAttr.Value, "invoker-cls")
 
-		require.NotNil(t, targetNode.DirIf)
-		assert.Equal(t, "state.show", targetNode.DirIf.RawExpression)
+		require.NotNil(t, targetNode.GetDirective(ast_domain.DirectiveIf))
+		assert.Equal(t, "state.show", targetNode.GetDirective(ast_domain.DirectiveIf).RawExpression)
 	})
 }
 
@@ -1604,46 +1578,42 @@ func TestMergeDynamicAttributes(t *testing.T) {
 	t.Run("merges target and invoker dynamic attributes sorted", func(t *testing.T) {
 		t.Parallel()
 
-		targetNode := &ast_domain.TemplateNode{
+		targetNode := (&ast_domain.TemplateNode{
 			TagName: "div",
-			DynamicAttributes: []ast_domain.DynamicAttribute{
-				{Name: "zebra", RawExpression: "state.z"},
-			},
-		}
-		invokerNode := &ast_domain.TemplateNode{
+		}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+			{Name: "zebra", RawExpression: "state.z"},
+		})
+		invokerNode := (&ast_domain.TemplateNode{
 			TagName: "piko:partial",
-			DynamicAttributes: []ast_domain.DynamicAttribute{
-				{Name: "alpha", RawExpression: "state.a"},
-			},
-		}
+		}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+			{Name: "alpha", RawExpression: "state.a"},
+		})
 
 		mergeDynamicAttributes(targetNode, invokerNode, "inv_pkg")
 
-		require.Len(t, targetNode.DynamicAttributes, 2)
-		assert.Equal(t, "alpha", targetNode.DynamicAttributes[0].Name)
-		assert.Equal(t, "zebra", targetNode.DynamicAttributes[1].Name)
+		require.Len(t, targetNode.DynamicAttributes(), 2)
+		assert.Equal(t, "alpha", targetNode.DynamicAttributes()[0].Name)
+		assert.Equal(t, "zebra", targetNode.DynamicAttributes()[1].Name)
 	})
 
 	t.Run("invoker attribute overrides target with same name", func(t *testing.T) {
 		t.Parallel()
 
-		targetNode := &ast_domain.TemplateNode{
+		targetNode := (&ast_domain.TemplateNode{
 			TagName: "div",
-			DynamicAttributes: []ast_domain.DynamicAttribute{
-				{Name: "title", RawExpression: "state.old"},
-			},
-		}
-		invokerNode := &ast_domain.TemplateNode{
+		}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+			{Name: "title", RawExpression: "state.old"},
+		})
+		invokerNode := (&ast_domain.TemplateNode{
 			TagName: "piko:partial",
-			DynamicAttributes: []ast_domain.DynamicAttribute{
-				{Name: "title", RawExpression: "state.new"},
-			},
-		}
+		}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+			{Name: "title", RawExpression: "state.new"},
+		})
 
 		mergeDynamicAttributes(targetNode, invokerNode, "inv_pkg")
 
-		require.Len(t, targetNode.DynamicAttributes, 1)
-		assert.Equal(t, "state.new", targetNode.DynamicAttributes[0].RawExpression)
+		require.Len(t, targetNode.DynamicAttributes(), 1)
+		assert.Equal(t, "state.new", targetNode.DynamicAttributes()[0].RawExpression)
 	})
 
 	t.Run("initialises GoAnnotations when nil", func(t *testing.T) {
@@ -1666,18 +1636,16 @@ func TestGroupContentBySlotMultiplePSlotDirectives(t *testing.T) {
 		t.Parallel()
 
 		nodes := []*ast_domain.TemplateNode{
-			{
+			(&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeElement,
 				TagName:  "div",
 				Location: ast_domain.Location{Line: 1, Column: 1},
-				DirSlot:  &ast_domain.Directive{RawExpression: "sidebar"},
-			},
-			{
+			}).SetDirective(ast_domain.DirectiveSlot, &ast_domain.Directive{RawExpression: "sidebar"}),
+			(&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeElement,
 				TagName:  "nav",
 				Location: ast_domain.Location{Line: 2, Column: 1},
-				DirSlot:  &ast_domain.Directive{RawExpression: "sidebar"},
-			},
+			}).SetDirective(ast_domain.DirectiveSlot, &ast_domain.Directive{RawExpression: "sidebar"}),
 		}
 
 		result := groupContentBySlot(nodes)
@@ -1685,7 +1653,7 @@ func TestGroupContentBySlotMultiplePSlotDirectives(t *testing.T) {
 		require.Len(t, result["sidebar"].Nodes, 2)
 		assert.Equal(t, "div", result["sidebar"].Nodes[0].TagName)
 		assert.Equal(t, "nav", result["sidebar"].Nodes[1].TagName)
-		assert.Equal(t, 1, result["sidebar"].Location.Line, "location should come from first node")
+		assert.Equal(t, int32(1), result["sidebar"].Location.Line, "location should come from first node")
 	})
 
 	t.Run("mixed slot types and default content", func(t *testing.T) {
@@ -1703,12 +1671,11 @@ func TestGroupContentBySlotMultiplePSlotDirectives(t *testing.T) {
 					{NodeType: ast_domain.NodeText, TextContent: "Header content"},
 				},
 			},
-			{
+			(&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeElement,
 				TagName:  "aside",
 				Location: ast_domain.Location{Line: 2, Column: 1},
-				DirSlot:  &ast_domain.Directive{RawExpression: "sidebar"},
-			},
+			}).SetDirective(ast_domain.DirectiveSlot, &ast_domain.Directive{RawExpression: "sidebar"}),
 			{
 				NodeType: ast_domain.NodeElement,
 				TagName:  "p",
@@ -2227,19 +2194,18 @@ func TestApplyInvokerDirectivesNilNodes(t *testing.T) {
 		t.Parallel()
 
 		targetNode := &ast_domain.TemplateNode{TagName: "div"}
-		invokerNode := &ast_domain.TemplateNode{
+		invokerNode := (&ast_domain.TemplateNode{
 			TagName:       "piko:partial",
 			GoAnnotations: nil,
-			DirIf:         &ast_domain.Directive{RawExpression: "state.show"},
-		}
+		}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{RawExpression: "state.show"})
 
 		applyInvokerDirectives(targetNode, invokerNode, "pkg")
 
-		require.NotNil(t, targetNode.DirIf)
-		assert.Equal(t, "state.show", targetNode.DirIf.RawExpression)
-		require.NotNil(t, targetNode.DirIf.GoAnnotations)
-		assert.Equal(t, "pkg", *targetNode.DirIf.GoAnnotations.OriginalPackageAlias)
-		assert.Nil(t, targetNode.DirIf.GoAnnotations.OriginalSourcePath)
+		require.NotNil(t, targetNode.GetDirective(ast_domain.DirectiveIf))
+		assert.Equal(t, "state.show", targetNode.GetDirective(ast_domain.DirectiveIf).RawExpression)
+		require.NotNil(t, targetNode.GetDirective(ast_domain.DirectiveIf).GoAnnotations)
+		assert.Equal(t, "pkg", *targetNode.GetDirective(ast_domain.DirectiveIf).GoAnnotations.OriginalPackageAlias)
+		assert.Nil(t, targetNode.GetDirective(ast_domain.DirectiveIf).GoAnnotations.OriginalSourcePath)
 	})
 }
 
@@ -2251,9 +2217,8 @@ func TestFindDefaultSlotLocationNilSlice(t *testing.T) {
 
 		result := findDefaultSlotLocation(nil)
 
-		assert.Equal(t, 0, result.Line)
-		assert.Equal(t, 0, result.Column)
-		assert.Equal(t, 0, result.Offset)
+		assert.Equal(t, int32(0), result.Line)
+		assert.Equal(t, int32(0), result.Column)
 	})
 }
 
@@ -2340,19 +2305,18 @@ func TestMergeDynamicAttributesServerAndRequestSkip(t *testing.T) {
 		targetNode := &ast_domain.TemplateNode{
 			TagName: "div",
 		}
-		invokerNode := &ast_domain.TemplateNode{
+		invokerNode := (&ast_domain.TemplateNode{
 			TagName: "piko:partial",
-			DynamicAttributes: []ast_domain.DynamicAttribute{
-				{Name: "server.data", RawExpression: "state.data"},
-				{Name: "request.param", RawExpression: "state.param"},
-				{Name: "title", RawExpression: "state.title"},
-			},
-		}
+		}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+			{Name: "server.data", RawExpression: "state.data"},
+			{Name: "request.param", RawExpression: "state.param"},
+			{Name: "title", RawExpression: "state.title"},
+		})
 
 		mergeDynamicAttributes(targetNode, invokerNode, "inv_pkg")
 
-		require.Len(t, targetNode.DynamicAttributes, 1)
-		assert.Equal(t, "title", targetNode.DynamicAttributes[0].Name)
+		require.Len(t, targetNode.DynamicAttributes(), 1)
+		assert.Equal(t, "title", targetNode.DynamicAttributes()[0].Name)
 	})
 }
 

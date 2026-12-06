@@ -19,7 +19,6 @@
 package lsp_domain
 
 import (
-	"context"
 	"strings"
 	"testing"
 
@@ -68,9 +67,7 @@ func TestGenerateCoerceFix_GuardClauses(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			document := &document{URI: "file:///test.pk"}
-			ws := &workspace{
-				docCache: NewDocumentCache(),
-			}
+			ws := newTestWorkspace(nil)
 
 			diagnostic := protocol.Diagnostic{
 				Range: protocol.Range{
@@ -80,7 +77,7 @@ func TestGenerateCoerceFix_GuardClauses(t *testing.T) {
 				Data: tc.data,
 			}
 
-			action := generateCoerceFix(context.Background(), diagnostic, document, ws)
+			action := generateCoerceFix(t.Context(), diagnostic, document, ws)
 
 			if action != nil {
 				t.Error("expected nil action")
@@ -104,9 +101,9 @@ type Props struct {
 	docCache.Set(targetURI, []byte(sfcContent))
 
 	document := &document{URI: "file:///test.pk"}
-	ws := &workspace{
-		docCache: docCache,
-	}
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.docCache = docCache
+	})
 
 	diagnostic := protocol.Diagnostic{
 		Range: protocol.Range{
@@ -120,7 +117,7 @@ type Props struct {
 		},
 	}
 
-	action := generateCoerceFix(context.Background(), diagnostic, document, ws)
+	action := generateCoerceFix(t.Context(), diagnostic, document, ws)
 
 	if action == nil {
 		t.Fatal("expected non-nil action")
@@ -161,9 +158,9 @@ type Props struct {
 	docCache := NewDocumentCache()
 	docCache.Set(targetURI, []byte(sfcContent))
 
-	ws := &workspace{
-		docCache: docCache,
-	}
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.docCache = docCache
+	})
 
 	code, script, err := prepareCoerceTagModification(ws, targetURI, "Title")
 
@@ -212,9 +209,7 @@ type Props struct {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			ws := &workspace{
-				docCache: NewDocumentCache(),
-			}
+			ws := newTestWorkspace(nil)
 			tc.setup(ws)
 
 			_, _, err := prepareCoerceTagModification(ws, tc.targetURI, tc.propName)
@@ -259,9 +254,9 @@ type Props struct {
 			if tc.content != "" {
 				docCache.Set(tc.targetURI, []byte(tc.content))
 			}
-			ws := &workspace{
-				docCache: docCache,
-			}
+			ws := newTestWorkspace(func(testWorkspace *workspace) {
+				testWorkspace.docCache = docCache
+			})
 
 			script, goFile, fset, err := parsePropsFromURI(ws, tc.targetURI)
 

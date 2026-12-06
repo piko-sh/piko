@@ -217,7 +217,7 @@ func (d *watermillTaskDispatcher) publishLocal(ctx context.Context, ref orchestr
 	d.TasksDispatched.Add(-1)
 	d.pendingTasks.Add(-1)
 	_, l := logger_domain.From(ctx, log)
-	l.Debug("Workers are saturated; task left pending for the sweep",
+	l.Debug(ctx, "Workers are saturated; task left pending for the sweep",
 		logger_domain.String(attributeKeyTaskID, ref.ID))
 	return nil
 }
@@ -241,7 +241,7 @@ func (d *watermillTaskDispatcher) handleLocalRef(ctx context.Context, ref orches
 			orchestrator_domain.ObsoleteDeliveryCount.Add(ctx, 1)
 		default:
 			d.TasksDispatched.Add(-1)
-			l.Warn("Could not claim task; it stays pending for the sweep",
+			l.Warn(ctx, "Could not claim task; it stays pending for the sweep",
 				logger_domain.String(attributeKeyTaskID, ref.ID),
 				logger_domain.Error(err))
 		}
@@ -337,7 +337,7 @@ func (d *watermillTaskDispatcher) registerNode(ctx context.Context, interval tim
 	})
 	if err != nil && !errors.Is(err, orchestrator_domain.ErrStoreUnsupported) {
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Failed to register node lease; trying again on the next heartbeat", logger_domain.Error(err))
+		l.Warn(ctx, "Failed to register node lease; trying again on the next heartbeat", logger_domain.Error(err))
 	}
 	return err == nil
 }
@@ -360,7 +360,7 @@ func (d *watermillTaskDispatcher) beat(leased bool, interval time.Duration) bool
 	}
 	if _, err := d.TaskStore.TouchOwned(ctx, d.InstanceID(), now); err != nil &&
 		!errors.Is(err, orchestrator_domain.ErrStoreUnsupported) {
-		l.Warn("Failed to refresh running tasks", logger_domain.Error(err))
+		l.Warn(ctx, "Failed to refresh running tasks", logger_domain.Error(err))
 	}
 	return leased
 }
@@ -383,12 +383,12 @@ func (d *watermillTaskDispatcher) renewNode(ctx context.Context, now time.Time, 
 	})
 	if errors.Is(err, orchestrator_domain.ErrLeaseLost) {
 		cancelled := d.pool.CancelRunning(errNodeLeaseLost)
-		l.Warn("Node lease lapsed; cancelled running tasks, which other nodes may have recovered, and registering again",
+		l.Warn(ctx, "Node lease lapsed; cancelled running tasks, which other nodes may have recovered, and registering again",
 			logger_domain.Int("cancelled", cancelled))
 		return d.registerNode(ctx, interval)
 	}
 	if err != nil {
-		l.Warn("Failed to renew node lease", logger_domain.Error(err))
+		l.Warn(ctx, "Failed to renew node lease", logger_domain.Error(err))
 	}
 	return true
 }
@@ -404,12 +404,12 @@ func (d *watermillTaskDispatcher) stopLocal(ctx context.Context) {
 	wait, cancelWait := context.WithTimeout(context.WithoutCancel(ctx), shutdownGrace+shutdownReleaseTimeout)
 	defer cancelWait()
 	if err := d.pool.Stop(wait, grace, errDispatcherShutdown); err != nil {
-		l.Warn("Execution workers did not stop in time", logger_domain.Error(err))
+		l.Warn(ctx, "Execution workers did not stop in time", logger_domain.Error(err))
 	}
 	queued := len(d.pool.DrainQueued()) + len(d.localOverflow.takeAll())
 	if queued > 0 {
 		d.TasksDispatched.Add(-int64(queued))
 		d.pendingTasks.Add(-int64(queued))
-		l.Internal("Left queued tasks pending for the next start", logger_domain.Int(attributeKeyCount, queued))
+		l.Internal(ctx, "Left queued tasks pending for the next start", logger_domain.Int(attributeKeyCount, queued))
 	}
 }

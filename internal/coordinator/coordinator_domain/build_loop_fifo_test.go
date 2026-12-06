@@ -45,12 +45,12 @@ func TestPendingBuildsAreServedFirstInFirstOut(t *testing.T) {
 		request("pages/a.pk", "a-second"),
 		request("pages/d.pk", "d"),
 	} {
-		service.enqueuePreparedBuild(t.Context(), queued, nil)
+		service.lanes.primary.enqueuePreparedBuild(t.Context(), queued, nil)
 	}
 
 	var served []string
 	for {
-		next, _, found := service.takeNextPendingBuild()
+		next, _, found := service.lanes.primary.takeNextPendingBuild()
 		if !found {
 			break
 		}
@@ -60,8 +60,8 @@ func TestPendingBuildsAreServedFirstInFirstOut(t *testing.T) {
 	assert.Equal(t, []string{"a-second", "b", "c", "d"}, served,
 		"requests are served in arrival order; a newer request for a queued target replaces it in place")
 
-	service.enqueuePreparedBuild(t.Context(), request("pages/e.pk", "e"), nil)
+	service.lanes.primary.enqueuePreparedBuild(t.Context(), request("pages/e.pk", "e"), nil)
 	service.drainRebuildTrigger(t.Context())
-	_, _, found := service.takeNextPendingBuild()
+	_, _, found := service.lanes.primary.takeNextPendingBuild()
 	require.False(t, found, "invalidation discards the queue and its order")
 }

@@ -20,6 +20,7 @@ package annotator_domain
 
 import (
 	"context"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -28,29 +29,23 @@ import (
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/typefacts"
+	"piko.sh/piko/internal/typefacts/tstype"
 )
 
 const (
-	// tsNumber is the TypeScript number type for Go numeric types.
-	tsNumber = "number"
-
-	// tsString is the TypeScript string type for Go string, time, and UUID types.
-	tsString = "string"
-
-	// tsBoolean is the TypeScript boolean type string.
-	tsBoolean = "boolean"
-
-	// tsError is the TypeScript type for Go error values.
-	tsError = "Error"
-
-	// tsAny is the TypeScript any type for Go any and interface{} values.
-	tsAny = "any"
-
 	// pointerPrefix is the symbol used to mark pointer types in Go type strings.
 	pointerPrefix = "*"
 
 	// slicePrefix is the marker for slice types in Go type strings.
 	slicePrefix = "[]"
+
+	// actionCallMethodName is the method an action struct handles its requests with.
+	actionCallMethodName = "Call"
+
+	// maxActionTypeArgumentDepth caps how deeply generic type arguments nest before the
+	// innermost instantiations are left unresolved.
+	maxActionTypeArgumentDepth = 32
 )
 
 // ResolveActionTypes enriches the ActionManifest with full type information for
@@ -72,23 +67,22 @@ func ResolveActionTypes(
 
 	ctx, l := logger_domain.From(ctx, log)
 	var diagnostics []*ast_domain.Diagnostic
-	inspector := typeResolver.inspector
 
-	l.Internal("Resolving action types",
+	l.Internal(ctx, "Resolving action types",
 		logger_domain.Int("actionCount", len(manifest.Actions)),
 	)
 
-	packages := inspector.GetAllPackages()
+	packages := typeResolver.inspector.GetAllPackages()
 
 	for i := range manifest.Actions {
 		action := &manifest.Actions[i]
-		actionDiags := resolveActionDefinition(ctx, action, packages, inspector)
+		actionDiags := resolveActionDefinition(ctx, action, packages, manifest.HTTPMethodOverrides)
 		diagnostics = append(diagnostics, actionDiags...)
 
 		manifest.ByName[action.Name] = action
 	}
 
-	l.Internal("Action type resolution complete",
+	l.Internal(ctx, "Action type resolution complete",
 		logger_domain.Int("diagnosticCount", len(diagnostics)),
 	)
 
@@ -101,13 +95,15 @@ func ResolveActionTypes(
 // details.
 // Takes packages (map[string]*inspector_dto.Package) which maps package paths to their
 // definitions for type lookups.
+// Takes overrides (map[string]annotator_dto.HTTPMethodOverride) which holds every
+// Method() receiver found in the actions directory.
 //
 // Returns []*ast_domain.Diagnostic which contains any errors found during resolution.
 func resolveActionDefinition(
 	ctx context.Context,
 	action *annotator_dto.ActionDefinition,
 	packages map[string]*inspector_dto.Package,
-	_ TypeInspectorPort,
+	overrides map[string]annotator_dto.HTTPMethodOverride,
 ) []*ast_domain.Diagnostic {
 	ctx, l := logger_domain.From(ctx, log)
 	pkg, diagnostic := findActionPackage(ctx, action, packages)
@@ -123,23 +119,27 @@ func resolveActionDefinition(
 		return []*ast_domain.Diagnostic{diagnostic}
 	}
 
+	var diagnostics []*ast_domain.Diagnostic
+	if promoted := applyPromotedHTTPMethodOverride(action, actionType, overrides); promoted != nil {
+		diagnostics = append(diagnostics, promoted)
+	}
+
 	callMethod, diagnostic := findActionCallMethod(action, actionType)
 	if callMethod == nil {
-		return []*ast_domain.Diagnostic{diagnostic}
+		return append(diagnostics, diagnostic)
 	}
 
 	extractInputOutputTypes(action, callMethod, packages)
 	action.Capabilities = detectActionCapabilities(actionType)
-	detectHTTPMethodOverride(action, actionType)
 
-	l.Trace("Resolved action type",
+	l.Trace(ctx, "Resolved action type",
 		logger_domain.String("action", action.Name),
 		logger_domain.String("struct", action.StructName),
 		logger_domain.Int("paramCount", len(action.CallParams)),
 		logger_domain.Bool("hasOutput", action.OutputType != nil),
 	)
 
-	return nil
+	return diagnostics
 }
 
 // findActionPackage finds the package containing an action.
@@ -159,7 +159,7 @@ func findActionPackage(
 	ctx, l := logger_domain.From(ctx, log)
 	pkg, ok := packages[action.PackagePath]
 	if !ok {
-		l.Internal("Package not found for action",
+		l.Internal(ctx, "Package not found for action",
 			logger_domain.String("action", action.Name),
 			logger_domain.String("packagePath", action.PackagePath),
 		)
@@ -207,7 +207,7 @@ func findActionCallMethod(
 	action *annotator_dto.ActionDefinition,
 	actionType *inspector_dto.Type,
 ) (*inspector_dto.Method, *ast_domain.Diagnostic) {
-	callMethod := findCallMethodInType(actionType)
+	callMethod := findMethodInType(actionType, actionCallMethodName)
 	if callMethod == nil {
 		return nil, ast_domain.NewDiagnosticWithCode(
 			ast_domain.Error,
@@ -235,7 +235,7 @@ func extractInputOutputTypes(
 	packages map[string]*inspector_dto.Package,
 ) {
 	for i, paramTypeString := range callMethod.Signature.Params {
-		typeInfo := extractTypeInfoFromString(paramTypeString, packages)
+		typeInfo := extractTypeInfoFromString(paramTypeString, canonicalAt(callMethod.Signature.CanonicalParams, i), packages)
 		if typeInfo != nil {
 			if i < len(callMethod.Signature.ParamNames) {
 				typeInfo.ParamName = callMethod.Signature.ParamNames[i]
@@ -247,7 +247,7 @@ func extractInputOutputTypes(
 	if len(callMethod.Signature.Results) > 0 {
 		firstResult := callMethod.Signature.Results[0]
 		if !isErrorTypeString(firstResult) {
-			action.OutputType = extractTypeInfoFromString(firstResult, packages)
+			action.OutputType = extractTypeInfoFromString(firstResult, canonicalAt(callMethod.Signature.CanonicalResults, 0), packages)
 			action.HasError = len(callMethod.Signature.Results) > 1
 		} else {
 			action.HasError = true
@@ -255,45 +255,21 @@ func extractInputOutputTypes(
 	}
 }
 
-// detectHTTPMethodOverride checks if the action has a Method override.
-//
-// Takes action (*annotator_dto.ActionDefinition) which receives the HTTP method override
-// if detected.
-// Takes actionType (*inspector_dto.Type) which is inspected for a Method field.
-func detectHTTPMethodOverride(action *annotator_dto.ActionDefinition, actionType *inspector_dto.Type) {
-	if hasMethod(actionType, "Method") {
-		action.HTTPMethod = "POST"
-	}
-}
-
-// findCallMethodInType finds the Call method on a type.
-//
-// Takes t (*inspector_dto.Type) which is the type to search for a Call method.
-//
-// Returns *inspector_dto.Method which is the Call method if found, or nil if the type has
-// no Call method.
-func findCallMethodInType(t *inspector_dto.Type) *inspector_dto.Method {
-	for _, method := range t.Methods {
-		if method.Name == "Call" {
-			return method
-		}
-	}
-	return nil
-}
-
-// hasMethod checks if a type has a method with the given name.
+// findMethodInType finds a method in a type's method set by name, which includes the
+// methods the type gains from embedded types.
 //
 // Takes t (*inspector_dto.Type) which is the type to search.
 // Takes methodName (string) which is the name of the method to find.
 //
-// Returns bool which is true if the type has a method with the given name.
-func hasMethod(t *inspector_dto.Type, methodName string) bool {
+// Returns *inspector_dto.Method which is the method, or nil when the type has none by
+// that name.
+func findMethodInType(t *inspector_dto.Type, methodName string) *inspector_dto.Method {
 	for _, method := range t.Methods {
 		if method.Name == methodName {
-			return true
+			return method
 		}
 	}
-	return false
+	return nil
 }
 
 // isErrorTypeString checks if a type string represents the error type.
@@ -305,9 +281,14 @@ func isErrorTypeString(typeString string) bool {
 	return typeString == "error"
 }
 
-// extractTypeInfoFromString extracts ActionTypeInfo from a type string.
+// extractTypeInfoFromString derives action type information from a Go type string.
+//
+// When a canonical name is available, the TypeScript mapping uses it so import aliases do
+// not affect the wire type.
 //
 // Takes typeString (string) which is the Go type representation to parse.
+// Takes canonicalTypeString (string) which is the same type with every package qualified
+// by its full import path, or empty when unknown.
 // Takes packages (map[string]*inspector_dto.Package) which provides package data for
 // resolving qualified types.
 //
@@ -315,22 +296,52 @@ func isErrorTypeString(typeString string) bool {
 // name, TypeScript equivalent, and any resolved fields.
 func extractTypeInfoFromString(
 	typeString string,
+	canonicalTypeString string,
 	packages map[string]*inspector_dto.Package,
 ) *annotator_dto.ActionTypeInfo {
+	return extractTypeInfoAtDepth(typeString, canonicalTypeString, packages, 0)
+}
+
+// extractTypeInfoAtDepth derives action type information from a Go type string, tracking
+// how deeply generic type arguments have nested.
+//
+// Takes typeString (string) which is the Go type representation to parse.
+// Takes canonicalTypeString (string) which is the canonical form, or empty when unknown.
+// Takes packages (map[string]*inspector_dto.Package) which provides package data.
+// Takes depth (int) which is how many generic argument levels have been entered.
+//
+// Returns *annotator_dto.ActionTypeInfo which contains the parsed type details.
+func extractTypeInfoAtDepth(
+	typeString string,
+	canonicalTypeString string,
+	packages map[string]*inspector_dto.Package,
+	depth int,
+) *annotator_dto.ActionTypeInfo {
+	mappedTypeString := typeString
+	if canonicalTypeString != "" {
+		mappedTypeString = canonicalTypeString
+	}
 	typeInfo := &annotator_dto.ActionTypeInfo{
-		Name:        typeString,
-		TSType:      goTypeToTSType(typeString),
-		IsPointer:   strings.HasPrefix(typeString, pointerPrefix),
-		Description: "",
-		ParamName:   "",
-		PackagePath: "",
-		PackageName: "",
-		Fields:      nil,
+		Name:          typeString,
+		TSType:        tstype.OfTypeString(strings.TrimPrefix(mappedTypeString, pointerPrefix), tstype.ModeWire),
+		IsPointer:     strings.HasPrefix(typeString, pointerPrefix),
+		Description:   "",
+		ParamName:     "",
+		PackagePath:   "",
+		PackageName:   "",
+		Fields:        nil,
+		TypeParams:    nil,
+		Generic:       nil,
+		TypeArguments: nil,
 	}
 
 	cleanTypeString := strings.TrimPrefix(typeString, pointerPrefix)
 
-	if packageAlias, typeName, found := strings.CutLast(cleanTypeString, "."); found {
+	if head, arguments, generic := tstype.SplitTypeArguments(cleanTypeString); generic {
+		if depth < maxActionTypeArgumentDepth {
+			resolveGenericActionType(typeInfo, head, arguments, strings.TrimPrefix(canonicalTypeString, pointerPrefix), packages, depth)
+		}
+	} else if packageAlias, typeName, found := strings.CutLast(cleanTypeString, "."); found {
 		if packagePath := findActionTypePackagePath(packages, packageAlias, typeName); packagePath != "" {
 			pkg := packages[packagePath]
 			typeInfo.Name = typeName
@@ -338,13 +349,87 @@ func extractTypeInfoFromString(
 			typeInfo.PackageName = pkg.Name
 			typeInfo.Fields = extractFieldsFromType(pkg.NamedTypes[typeName], packages)
 		}
-	} else {
-		if isPrimitive(cleanTypeString) {
-			typeInfo.Name = cleanTypeString
-		}
+	} else if typefacts.IsPredeclared(cleanTypeString) {
+		typeInfo.Name = cleanTypeString
 	}
 
 	return typeInfo
+}
+
+// resolveGenericActionType describes a generic instantiation by its generic type and type
+// arguments.
+//
+// The generic type is recorded with its name, package, fields written in terms of its
+// type parameters, and the type parameters themselves, and each type argument is resolved
+// in turn. The instantiation keeps its written name so Go code is generated from it
+// unchanged. An instantiation whose generic type cannot be found, or whose argument count
+// does not match, is left as written.
+//
+// Takes typeInfo (*annotator_dto.ActionTypeInfo) which receives the resolved details.
+// Takes head (string) which is the qualified generic type name, such as "dto.Page".
+// Takes arguments ([]string) which are the written type arguments.
+// Takes canonicalTypeString (string) which is the canonical instantiation, or empty.
+// Takes packages (map[string]*inspector_dto.Package) which provides package data.
+// Takes depth (int) which is how many generic argument levels have been entered.
+func resolveGenericActionType(
+	typeInfo *annotator_dto.ActionTypeInfo,
+	head string,
+	arguments []string,
+	canonicalTypeString string,
+	packages map[string]*inspector_dto.Package,
+	depth int,
+) {
+	packageAlias, typeName, found := strings.CutLast(head, ".")
+	if !found {
+		return
+	}
+	packagePath := findActionTypePackagePath(packages, packageAlias, typeName)
+	if packagePath == "" {
+		return
+	}
+	pkg := packages[packagePath]
+	definition := pkg.NamedTypes[typeName]
+	if len(definition.TypeParams) != len(arguments) {
+		return
+	}
+
+	_, canonicalArguments, canonicalGeneric := tstype.SplitTypeArguments(canonicalTypeString)
+	if !canonicalGeneric || len(canonicalArguments) != len(arguments) {
+		canonicalArguments = nil
+	}
+
+	typeInfo.Generic = &annotator_dto.ActionTypeInfo{
+		Name:          typeName,
+		ParamName:     "",
+		PackagePath:   packagePath,
+		PackageName:   pkg.Name,
+		TSType:        "",
+		Description:   "",
+		Fields:        extractFieldsFromType(definition, packages),
+		TypeParams:    slices.Clone(definition.TypeParams),
+		Generic:       nil,
+		TypeArguments: nil,
+		IsPointer:     false,
+	}
+	typeInfo.TypeArguments = make([]annotator_dto.ActionTypeInfo, len(arguments))
+	for index, argument := range arguments {
+		typeInfo.TypeArguments[index] = *extractTypeInfoAtDepth(argument, canonicalAt(canonicalArguments, index), packages, depth+1)
+	}
+}
+
+// canonicalAt returns the canonical type string at an index of a signature's canonical
+// list.
+//
+// Takes canonicalTypeStrings ([]string) which may be shorter than the written list, or
+// nil when the signature was captured without canonical forms.
+// Takes index (int) which is the parameter or result position.
+//
+// Returns string which is the canonical type, or empty when there is none.
+func canonicalAt(canonicalTypeStrings []string, index int) string {
+	if index < len(canonicalTypeStrings) {
+		return canonicalTypeStrings[index]
+	}
+	return ""
 }
 
 // findActionTypePackagePath finds a package declaring the qualified action type.
@@ -395,7 +480,7 @@ func extractFieldsFromType(
 		fieldInfo := annotator_dto.ActionFieldInfo{
 			Name:         field.Name,
 			GoType:       field.TypeString,
-			TSType:       goTypeToTSType(field.TypeString),
+			TSType:       tstype.Of(field, tstype.ModeWire),
 			JSONName:     resolveFieldJSONName(field.RawTag, field.Name),
 			Validation:   extractValidateTag(field.RawTag),
 			Optional:     isOptionalField(field),
@@ -410,14 +495,17 @@ func extractFieldsFromType(
 			if pkg, ok := packages[field.PackagePath]; ok {
 				if nestedType, ok := pkg.NamedTypes[nestedTypeName]; ok {
 					fieldInfo.NestedType = &annotator_dto.ActionTypeInfo{
-						Name:        nestedType.Name,
-						PackagePath: field.PackagePath,
-						PackageName: pkg.Name,
-						Fields:      extractFieldsFromType(nestedType, packages),
-						ParamName:   "",
-						TSType:      "",
-						Description: "",
-						IsPointer:   false,
+						Name:          nestedType.Name,
+						PackagePath:   field.PackagePath,
+						PackageName:   pkg.Name,
+						Fields:        extractFieldsFromType(nestedType, packages),
+						ParamName:     "",
+						TSType:        "",
+						Description:   "",
+						TypeParams:    nil,
+						Generic:       nil,
+						TypeArguments: nil,
+						IsPointer:     false,
 					}
 				}
 			}
@@ -552,94 +640,6 @@ func isOptionalField(field *inspector_dto.Field) bool {
 	}
 
 	return false
-}
-
-// goTypeToTSType converts a Go type string to a TypeScript type string. This is a
-// simplified conversion; the full ActionTypeMapper provides more comprehensive mapping.
-//
-// Takes goType (string) which is the Go type to convert.
-//
-// Returns string which is the equivalent TypeScript type.
-func goTypeToTSType(goType string) string {
-	goType = strings.TrimPrefix(goType, pointerPrefix)
-
-	typeMap := map[string]string{
-		"string":      tsString,
-		"int":         tsNumber,
-		"int8":        tsNumber,
-		"int16":       tsNumber,
-		"int32":       tsNumber,
-		"int64":       tsNumber,
-		"uint":        tsNumber,
-		"uint8":       tsNumber,
-		"uint16":      tsNumber,
-		"uint32":      tsNumber,
-		"uint64":      tsNumber,
-		"float32":     tsNumber,
-		"float64":     tsNumber,
-		"bool":        tsBoolean,
-		"byte":        tsNumber,
-		"rune":        tsNumber,
-		"error":       tsError,
-		"any":         tsAny,
-		"interface{}": tsAny,
-	}
-
-	if tsType, ok := typeMap[goType]; ok {
-		return tsType
-	}
-
-	if strings.HasPrefix(goType, slicePrefix) {
-		innerType := goTypeToTSType(goType[2:])
-		return innerType + slicePrefix
-	}
-
-	if strings.HasPrefix(goType, "map[") {
-		return "Record<string, any>"
-	}
-
-	if goType == "time.Time" || strings.HasSuffix(goType, ".Time") {
-		return tsString
-	}
-
-	if strings.HasSuffix(goType, ".UUID") {
-		return tsString
-	}
-
-	if _, typeName, found := strings.CutLast(goType, "."); found {
-		return typeName
-	}
-
-	return goType
-}
-
-// isPrimitive checks if a type string represents a Go primitive type.
-//
-// Takes typeString (string) which is the type name to check.
-//
-// Returns bool which is true if the type is a built-in primitive type.
-func isPrimitive(typeString string) bool {
-	primitives := map[string]bool{
-		"string":  true,
-		"int":     true,
-		"int8":    true,
-		"int16":   true,
-		"int32":   true,
-		"int64":   true,
-		"uint":    true,
-		"uint8":   true,
-		"uint16":  true,
-		"uint32":  true,
-		"uint64":  true,
-		"float32": true,
-		"float64": true,
-		"bool":    true,
-		"byte":    true,
-		"rune":    true,
-		"error":   true,
-		"any":     true,
-	}
-	return primitives[typeString]
 }
 
 // resolveFieldJSONName returns the effective wire key for a field: the json tag name when

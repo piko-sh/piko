@@ -18,10 +18,6 @@
 
 package annotator_domain
 
-// Processes and scopes CSS for components by parsing, inlining @import statements, and
-// applying component-specific attributes. Transforms CSS selectors to ensure styles are
-// isolated to their component, preventing cross-component style leakage.
-
 import (
 	"context"
 	"errors"
@@ -49,6 +45,10 @@ import (
 type CSSProcessor struct {
 	// processor provides CSS @import inlining and printing.
 	processor *cssinliner.Processor
+
+	// settingsKey identifies the loader and the output settings, which change the styles
+	// annotation produces.
+	settingsKey string
 }
 
 // NewCSSProcessor creates a new CSS processor with the given settings.
@@ -72,7 +72,35 @@ func NewCSSProcessor(
 			ImportDiagnosticCode: annotator_dto.CodeCSSImportError,
 			Limits:               cssinliner.Limits{},
 		}),
+		settingsKey: cssSettingsKey(loader, options),
 	}
+}
+
+// cssSettingsKey identifies a loader and the output settings of CSS options.
+//
+// The remaining options are code constants of each annotator profile, so the piko build
+// identity covers them.
+//
+// Takes loader (config.Loader) which parses styles.
+// Takes options (*config.Options) which may be nil.
+//
+// Returns string which identifies the settings.
+func cssSettingsKey(loader config.Loader, options *config.Options) string {
+	if options == nil {
+		return fmt.Sprintf("loader=%d;options=none", loader)
+	}
+	return fmt.Sprintf("loader=%d;whitespace=%t;syntax=%t;identifiers=%t;unsupported=%d",
+		loader, options.MinifyWhitespace, options.MinifySyntax, options.MinifyIdentifiers, options.UnsupportedCSSFeatures)
+}
+
+// SettingsKey identifies the processor's loader and output settings.
+//
+// Returns string which is empty for a nil processor.
+func (cp *CSSProcessor) SettingsKey() string {
+	if cp == nil {
+		return ""
+	}
+	return cp.settingsKey
 }
 
 // SetResolver updates the resolver used for @import resolution. This is used by the LSP
@@ -92,7 +120,8 @@ func (cp *CSSProcessor) SetResolver(resolver resolver_domain.ResolverPort) {
 // Returns *CSSProcessor which is a new processor with the given resolver.
 func (cp *CSSProcessor) WithResolver(resolver resolver_domain.ResolverPort) *CSSProcessor {
 	return &CSSProcessor{
-		processor: cp.processor.WithResolver(resolver),
+		processor:   cp.processor.WithResolver(resolver),
+		settingsKey: cp.settingsKey,
 	}
 }
 
@@ -159,7 +188,7 @@ type processAndScopeParams struct {
 // processing.
 // Returns error when the input validation fails.
 func (cp *CSSProcessor) ProcessAndScope(ctx context.Context, params *processAndScopeParams) ([]*ast_domain.Diagnostic, error) {
-	var l logger_domain.Logger
+	var l *logger_domain.Logger
 	ctx, l = logger_domain.From(ctx, log)
 	ctx, span, l := l.Span(ctx, "CSSProcessor.ProcessAndScope", logger_domain.String("scopeID", params.scopeID))
 	defer span.End()
@@ -176,7 +205,7 @@ func (cp *CSSProcessor) ProcessAndScope(ctx context.Context, params *processAndS
 
 	trimmed := strings.TrimSpace(*params.cssBlock)
 	if trimmed == "" {
-		l.Trace("Empty CSS block, nothing to scope")
+		l.Trace(ctx, "Empty CSS block, nothing to scope")
 		*params.cssBlock = ""
 		return nil, nil
 	}
@@ -187,14 +216,14 @@ func (cp *CSSProcessor) ProcessAndScope(ctx context.Context, params *processAndS
 
 	if tree == nil {
 		CSSScopeErrorCount.Add(ctx, 1)
-		l.Error("Failed to scope CSS with fatal error during import resolution")
+		l.Error(ctx, "Failed to scope CSS with fatal error during import resolution")
 		*params.cssBlock = ""
 		return inlinerDiags, nil
 	}
 
 	*params.cssBlock = string(cp.transformAndPrintCSS(tree, params.scopeID, params.template, markers))
 
-	l.Trace("CSS scoped and bundled successfully",
+	l.Trace(ctx, "CSS scoped and bundled successfully",
 		logger_domain.Int("inputSize", len(trimmed)),
 		logger_domain.Int("outputSize", len(*params.cssBlock)),
 	)
@@ -213,7 +242,7 @@ func (*CSSProcessor) validateCSSProcessingInputs(ctx context.Context, template *
 		err := errors.New("ProcessAndScope: templateAST, cssBlock and scopeID must be non-empty")
 		CSSScopeErrorCount.Add(ctx, 1)
 		_, l := logger_domain.From(ctx, log)
-		l.Error("Invalid parameters", logger_domain.Error(err))
+		l.Error(ctx, "Invalid parameters", logger_domain.Error(err))
 		return fmt.Errorf("validating CSS processing inputs: %w", err)
 	}
 	return nil

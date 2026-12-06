@@ -21,11 +21,22 @@
 package render_test_bench
 
 import (
+	"fmt"
+	"os"
 	"testing"
 
+	"piko.sh/piko/internal/render/render_domain"
 	"piko.sh/piko/internal/testutil/leakcheck"
 )
 
 func TestMain(m *testing.M) {
-	leakcheck.VerifyTestMain(m)
+	exitCode := m.Run()
+
+	render_domain.ShutdownSpriteSheetCache()
+
+	if err := leakcheck.FindLeaks(); err != nil {
+		_, _ = fmt.Fprintln(os.Stderr, err)
+		os.Exit(1)
+	}
+	os.Exit(exitCode)
 }

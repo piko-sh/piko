@@ -128,7 +128,7 @@ func (p *PostmarkProvider) Send(ctx context.Context, params *email_dto.SendParam
 
 	_, l := logger.From(ctx, log)
 	contextLog := l.With(logger.String("method", "Postmark.Send"))
-	contextLog.Trace("Sending email via Postmark",
+	contextLog.Trace(ctx, "Sending email via Postmark",
 		logger.Strings(logKeyTo, params.To),
 		logger.String("subject", params.Subject))
 
@@ -146,13 +146,13 @@ func (p *PostmarkProvider) Send(ctx context.Context, params *email_dto.SendParam
 	recordSendMetrics(ctx, startTime, err, metricSendTypeSingle)
 
 	if err != nil {
-		contextLog.ReportError(nil, err, "Failed to send email via Postmark",
+		contextLog.ReportError(ctx, nil, err, "Failed to send email via Postmark",
 			logger.Strings(logKeyTo, params.To),
 			logger.String("subject", params.Subject))
 		return fmt.Errorf("failed to send email via Postmark: %w", err)
 	}
 
-	contextLog.Trace("Email sent successfully via Postmark",
+	contextLog.Trace(ctx, "Email sent successfully via Postmark",
 		logger.String("message_id", response.MessageID),
 		logger.Strings(logKeyTo, params.To))
 
@@ -181,7 +181,7 @@ func (p *PostmarkProvider) SendBulk(ctx context.Context, emails []*email_dto.Sen
 	startTime := time.Now()
 	_, l := logger.From(ctx, log)
 	contextLog := l.With(logger.String("method", "Postmark.SendBulk"))
-	contextLog.Trace("Sending emails via Postmark (individual sends)",
+	contextLog.Trace(ctx, "Sending emails via Postmark (individual sends)",
 		logger.Int("count", len(emails)))
 
 	multiError := p.sendEmailsIndividually(ctx, emails)
@@ -192,7 +192,7 @@ func (p *PostmarkProvider) SendBulk(ctx context.Context, emails []*email_dto.Sen
 		return multiError
 	}
 
-	contextLog.Trace("Bulk email send completed successfully",
+	contextLog.Trace(ctx, "Bulk email send completed successfully",
 		logger.Int("total", len(emails)))
 
 	return nil
@@ -258,7 +258,7 @@ func (p *PostmarkProvider) sendEmailsIndividually(ctx context.Context, emails []
 
 	for i, emailMessage := range emails {
 		if err := p.Send(ctx, emailMessage); err != nil {
-			l.ReportError(nil, err, "Failed to send email in bulk operation",
+			l.ReportError(ctx, nil, err, "Failed to send email in bulk operation",
 				logger.Int("email_index", i),
 				logger.String("subject", emailMessage.Subject),
 				logger.Strings(logKeyTo, emailMessage.To))
@@ -301,7 +301,7 @@ func NewPostmarkProvider(ctx context.Context, arguments PostmarkProviderArgs, op
 
 	_, l := logger.From(ctx, log)
 	contextLog := l.With(logger.String("method", "NewPostmarkProvider"))
-	contextLog.Internal("Creating Postmark provider")
+	contextLog.Internal(ctx, "Creating Postmark provider")
 
 	client := postmark.NewClient(arguments.ServerToken, arguments.AccountToken)
 

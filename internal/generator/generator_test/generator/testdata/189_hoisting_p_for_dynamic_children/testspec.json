@@ -1,0 +1,5 @@
+{
+  "description": "A p-for body hoists only when every child is static and nothing uses a loop variable: children with p-show, p-class, a nested p-if/p-else, p-bind, a non-static p-on or piko:img keep the body dynamic.",
+  "packageName": "testcase_189_hoisting_p_for_dynamic_children",
+  "isPage": true
+}

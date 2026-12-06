@@ -69,7 +69,7 @@ func (*Collector) Collect(ctx context.Context, event *analytics_dto.Event) error
 	fields = appendOptionalFields(fields, event)
 	fields = appendPropertyFields(fields, event)
 
-	l.Info("Analytics event", fields...)
+	l.Info(ctx, "Analytics event", fields...)
 	return nil
 }
 

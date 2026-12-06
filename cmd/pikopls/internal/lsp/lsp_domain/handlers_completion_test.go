@@ -19,21 +19,19 @@
 package lsp_domain
 
 import (
-	"context"
+	"sync"
 	"testing"
 
 	protocol "github.com/politepixels/golang-language-server"
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 )
 
 func TestCompletion_DocumentNotFound_ReturnsEmptyList(t *testing.T) {
 
-	ws := &workspace{
-		documents:    make(map[protocol.DocumentURI]*document),
-		docCache:     NewDocumentCache(),
-		cancelFuncs:  make(map[protocol.DocumentURI]context.CancelCauseFunc),
-		analysisDone: make(map[protocol.DocumentURI]chan struct{}),
-		client:       &mockClient{},
-	}
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.client = &mockClient{}
+	})
 
 	server := &Server{
 		workspace: ws,
@@ -47,7 +45,7 @@ func TestCompletion_DocumentNotFound_ReturnsEmptyList(t *testing.T) {
 		Position: protocol.Position{},
 	}
 
-	result, err := server.Completion(context.Background(), params)
+	result, err := server.Completion(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -67,18 +65,16 @@ func TestCompletion_ValidDocument_ReturnsCompletions(t *testing.T) {
 	content := []byte(`<template><div>{{ n }}</div></template>`)
 	docCache.Set(uri, content)
 
-	ws := &workspace{
-		documents: map[protocol.DocumentURI]*document{
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.documents = map[protocol.DocumentURI]*document{
 			uri: {
 				URI:     uri,
 				Content: content,
 				dirty:   false,
 			},
-		},
-		docCache:     docCache,
-		cancelFuncs:  make(map[protocol.DocumentURI]context.CancelCauseFunc),
-		analysisDone: make(map[protocol.DocumentURI]chan struct{}),
-	}
+		}
+		testWorkspace.docCache = docCache
+	})
 
 	server := &Server{
 		workspace: ws,
@@ -90,7 +86,7 @@ func TestCompletion_ValidDocument_ReturnsCompletions(t *testing.T) {
 		Position:     protocol.Position{Line: 0, Character: 20},
 	}
 
-	result, err := server.Completion(context.Background(), params)
+	result, err := server.Completion(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -99,4 +95,26 @@ func TestCompletion_ValidDocument_ReturnsCompletions(t *testing.T) {
 		t.Fatal("expected non-nil result")
 	}
 
+}
+
+func TestCompletion_AnEditAfterTheRequestAnswersWithAnIncompleteList(t *testing.T) {
+	ws := createTestWorkspace()
+	uri := protocol.DocumentURI("file:///project/pages/index.pk")
+	ws.UpdateDocument(uri, []byte("<template>{{ st }}</template>"), 1)
+	done := make(chan struct{})
+	ws.analysisDone[uri] = done
+	ctx := WithOrderingRelease(t.Context(), sync.OnceFunc(func() {
+		ws.UpdateDocument(uri, []byte("<template>{{ sta }}</template>"), 2)
+		close(done)
+	}))
+	server := &Server{workspace: ws, docCache: ws.docCache}
+	params := &protocol.CompletionParams{}
+	params.TextDocument.URI = uri
+	params.Position = protocol.Position{Line: 0, Character: 15}
+
+	result, err := server.Completion(ctx, params)
+
+	require.NoError(t, err)
+	assert.True(t, result.IsIncomplete, "the client asks again for the version it now has")
+	assert.Empty(t, result.Items)
 }

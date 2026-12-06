@@ -28,6 +28,7 @@ import (
 	"piko.sh/goastutil"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/typefacts"
 )
 
 // isHelperCall checks if a directive is a helper function call. Helper calls use the
@@ -92,6 +93,7 @@ func (aa *AttributeAnalyser) resolveClientEventHandlerArgs(ctx context.Context, 
 				TypeExpression:          goast.NewIdent(jsEventTypeName),
 				PackageAlias:            "",
 				CanonicalPackagePath:    "",
+				CanonicalTypeString:     "",
 				IsSynthetic:             true,
 				IsExportedPackageSymbol: false,
 				InitialPackagePath:      "",
@@ -107,6 +109,7 @@ func (aa *AttributeAnalyser) resolveClientEventHandlerArgs(ctx context.Context, 
 				TypeExpression:          goast.NewIdent(jsFormTypeName),
 				PackageAlias:            "",
 				CanonicalPackagePath:    "",
+				CanonicalTypeString:     "",
 				IsSynthetic:             true,
 				IsExportedPackageSymbol: false,
 				InitialPackagePath:      "",
@@ -131,6 +134,7 @@ func (aa *AttributeAnalyser) resolveClientEventHandlerArgs(ctx context.Context, 
 		TypeExpression:          goast.NewIdent(typeAny),
 		PackageAlias:            "",
 		CanonicalPackagePath:    "",
+		CanonicalTypeString:     "",
 		IsSynthetic:             false,
 		IsExportedPackageSymbol: false,
 		InitialPackagePath:      "",
@@ -594,8 +598,8 @@ func isClassBindingType(typeInfo *ast_domain.ResolvedTypeInfo) bool {
 	if typeInfo == nil || typeInfo.TypeExpression == nil {
 		return false
 	}
-	typeString := goastutil.ASTToTypeString(typeInfo.TypeExpression, typeInfo.PackageAlias)
-	return typeString == "string" || strings.HasPrefix(typeString, "[]") || strings.HasPrefix(typeString, "map[string]")
+	return isStringTypeExpression(typeInfo.TypeExpression) || isSliceTypeExpression(typeInfo.TypeExpression) ||
+		isStringKeyedMapTypeExpression(typeInfo.TypeExpression)
 }
 
 // isStyleBindingType checks whether a type is valid for :style binding. Valid types are
@@ -609,8 +613,40 @@ func isStyleBindingType(typeInfo *ast_domain.ResolvedTypeInfo) bool {
 	if typeInfo == nil || typeInfo.TypeExpression == nil {
 		return false
 	}
-	typeString := goastutil.ASTToTypeString(typeInfo.TypeExpression, typeInfo.PackageAlias)
-	return typeString == "string" || strings.HasPrefix(typeString, "map[string]")
+	return isStringTypeExpression(typeInfo.TypeExpression) || isStringKeyedMapTypeExpression(typeInfo.TypeExpression)
+}
+
+// isStringTypeExpression reports whether a type expression is the predeclared string, as
+// rendering it would give "string".
+//
+// Takes expression (goast.Expr) which is the type expression.
+//
+// Returns bool which is true for string.
+func isStringTypeExpression(expression goast.Expr) bool {
+	identifier, ok := expression.(*goast.Ident)
+	return ok && identifier.Name == "string"
+}
+
+// isSliceTypeExpression reports whether a type expression is a slice, as a rendering
+// starting with "[]" would show.
+//
+// Takes expression (goast.Expr) which is the type expression.
+//
+// Returns bool which is true for a slice.
+func isSliceTypeExpression(expression goast.Expr) bool {
+	array, ok := expression.(*goast.ArrayType)
+	return ok && array.Len == nil
+}
+
+// isStringKeyedMapTypeExpression reports whether a type expression is a map with string
+// keys, as a rendering starting with "map[string]" would show.
+//
+// Takes expression (goast.Expr) which is the type expression.
+//
+// Returns bool which is true for a string-keyed map.
+func isStringKeyedMapTypeExpression(expression goast.Expr) bool {
+	mapType, ok := expression.(*goast.MapType)
+	return ok && isStringTypeExpression(mapType.Key)
 }
 
 // isComplexType checks whether a type is complex, such as a struct, map, or slice.
@@ -625,7 +661,7 @@ func isComplexType(typeInfo *ast_domain.ResolvedTypeInfo) bool {
 		return true
 	}
 	if identifier, ok := typeInfo.TypeExpression.(*goast.Ident); ok {
-		return !goastutil.IsPrimitiveOrBuiltin(identifier.Name)
+		return !typefacts.IsPredeclared(identifier.Name) && !typefacts.IsTypeExpressionKeyword(identifier.Name)
 	}
 	return true
 }

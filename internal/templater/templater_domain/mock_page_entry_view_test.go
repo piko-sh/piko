@@ -28,6 +28,7 @@ import (
 
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/i18n/i18n_domain"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 	"piko.sh/piko/internal/templater/templater_domain"
 	"piko.sh/piko/internal/templater/templater_dto"
 )
@@ -89,7 +90,7 @@ func TestMockPageEntryView_ConcurrentAccess(t *testing.T) {
 			return &ast_domain.TemplateAST{}, templater_dto.InternalMetadata{}
 		},
 		GetStylingFunc:          func() string { return "css" },
-		GetAssetRefsFunc:        func() []templater_dto.AssetRef { return nil },
+		GetAssetRefsFunc:        func() []pagecontract_dto.AssetRef { return nil },
 		GetCustomTagsFunc:       func() []string { return nil },
 		GetSupportedLocalesFunc: func() []string { return nil },
 		GetLocalStoreFunc:       func() *i18n_domain.Store { return nil },
@@ -501,9 +502,9 @@ func TestMockPageEntryView_GetAssetRefs(t *testing.T) {
 
 	t.Run("delegates to GetAssetRefsFunc", func(t *testing.T) {
 		t.Parallel()
-		expected := []templater_dto.AssetRef{{Kind: "svg", Path: "/icons/logo.svg"}}
+		expected := []pagecontract_dto.AssetRef{{Kind: "svg", Path: "/icons/logo.svg"}}
 		m := &templater_domain.MockPageEntryView{
-			GetAssetRefsFunc: func() []templater_dto.AssetRef { return expected },
+			GetAssetRefsFunc: func() []pagecontract_dto.AssetRef { return expected },
 		}
 		got := m.GetAssetRefs()
 		assert.Equal(t, expected, got)

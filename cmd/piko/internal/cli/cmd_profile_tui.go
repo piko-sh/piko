@@ -645,7 +645,7 @@ func runProfilePipeline(ctx context.Context, params profilePipelineParams) {
 		stderr:       io.Discard,
 		metricsCh:    params.metricsCh,
 		phaseCh:      params.phaseCh,
-		interrupt:    nil,
+		interrupted:  nil,
 	})
 
 	params.doneCh <- profileDoneMessage{err: err}

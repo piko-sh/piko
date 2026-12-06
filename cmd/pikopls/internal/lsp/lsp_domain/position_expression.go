@@ -95,7 +95,7 @@ func findExpressionAtPositionWithContext(ctx context.Context, tree *ast_domain.T
 	topLevelExpr, baseLocation := findExpressionOnNodeOrChildren(ctx, tree, targetNode, position)
 
 	if topLevelExpr == nil {
-		l.Debug("findExpressionAtPosition: No top-level expression found on node or children")
+		l.Debug(ctx, "findExpressionAtPosition: No top-level expression found on node or children")
 		return expressionFindResult{}
 	}
 
@@ -119,15 +119,15 @@ func findTargetNodeWithFallback(ctx context.Context, tree *ast_domain.TemplateAS
 		return targetNode
 	}
 
-	l.Debug("findExpressionAtPosition: Primary search returned nil, trying partial invocation fallback",
+	l.Debug(ctx, "findExpressionAtPosition: Primary search returned nil, trying partial invocation fallback",
 		logger_domain.Int("line", int(position.Line)), logger_domain.Int("char", int(position.Character)))
 
 	targetNode = findNodeAtPartialInvocationSite(ctx, tree, position)
 	if targetNode != nil {
-		l.Debug("findExpressionAtPosition: Found node via partial invocation fallback",
+		l.Debug(ctx, "findExpressionAtPosition: Found node via partial invocation fallback",
 			logger_domain.String("tagName", targetNode.TagName))
 	} else {
-		l.Debug("findExpressionAtPosition: No target node found",
+		l.Debug(ctx, "findExpressionAtPosition: No target node found",
 			logger_domain.Int("line", int(position.Line)), logger_domain.Int("char", int(position.Character)))
 	}
 	return targetNode
@@ -144,15 +144,15 @@ func logTargetNodeInfo(ctx context.Context, targetNode *ast_domain.TemplateNode)
 	if targetNode.GoAnnotations != nil && targetNode.GoAnnotations.OriginalSourcePath != nil {
 		sourcePath = *targetNode.GoAnnotations.OriginalSourcePath
 	}
-	l.Debug("findExpressionAtPosition: Found target node",
+	l.Debug(ctx, "findExpressionAtPosition: Found target node",
 		logger_domain.Int("nodeType", int(targetNode.NodeType)),
 		logger_domain.String("tagName", targetNode.TagName),
-		logger_domain.Int("richTextLen", len(targetNode.RichText)),
+		logger_domain.Int("richTextLen", len(targetNode.RichText())),
 		logger_domain.Int("childrenLen", len(targetNode.Children)),
 		logger_domain.Bool("hasPartialInfo", hasPartialInfo),
 		logger_domain.String("sourcePath", sourcePath),
 		logger_domain.Int("numAttrs", len(targetNode.Attributes)),
-		logger_domain.Int("numDynAttrs", len(targetNode.DynamicAttributes)))
+		logger_domain.Int("numDynAttrs", len(targetNode.DynamicAttributes())))
 }
 
 // findExpressionOnNodeOrChildren finds an expression on the node or its children.
@@ -189,12 +189,12 @@ func findExprInTextChildren(ctx context.Context, targetNode *ast_domain.Template
 	_, l := logger_domain.From(ctx, log)
 
 	for _, child := range targetNode.Children {
-		if child.NodeType != ast_domain.NodeText || len(child.RichText) == 0 {
+		if child.NodeType != ast_domain.NodeText || len(child.RichText()) == 0 {
 			continue
 		}
-		l.Debug("findExpressionAtPosition: Checking text child for RichText",
-			logger_domain.Int("childRichTextLen", len(child.RichText)))
-		if expression, location := findExprInRichText(ctx, child.RichText, position); expression != nil {
+		l.Debug(ctx, "findExpressionAtPosition: Checking text child for RichText",
+			logger_domain.Int("childRichTextLen", len(child.RichText())))
+		if expression, location := findExprInRichText(ctx, child.RichText(), position); expression != nil {
 			return expression, location
 		}
 	}
@@ -212,18 +212,18 @@ func findExprInTextChildren(ctx context.Context, targetNode *ast_domain.Template
 func tryPartialInvocationFallback(ctx context.Context, tree *ast_domain.TemplateAST, position protocol.Position) (ast_domain.Expression, ast_domain.Location) {
 	_, l := logger_domain.From(ctx, log)
 
-	l.Debug("findExpressionAtPosition: No expression on primary node, trying partial invocation fallback")
+	l.Debug(ctx, "findExpressionAtPosition: No expression on primary node, trying partial invocation fallback")
 	partialNode := findNodeAtPartialInvocationSite(ctx, tree, position)
 	if partialNode == nil {
 		return nil, ast_domain.Location{}
 	}
 
-	l.Debug("findExpressionAtPosition: Found partial invocation node",
+	l.Debug(ctx, "findExpressionAtPosition: Found partial invocation node",
 		logger_domain.String("tagName", partialNode.TagName))
 
 	expression, location := findTopLevelExpressionOnNode(ctx, partialNode, position)
 	if expression != nil {
-		l.Debug("findExpressionAtPosition: Found expression on partial invocation node")
+		l.Debug(ctx, "findExpressionAtPosition: Found expression on partial invocation node")
 	}
 	return expression, location
 }
@@ -367,12 +367,12 @@ func calculateExpressionRange(expression ast_domain.Expression, baseLocation ast
 
 	return protocol.Range{
 		Start: protocol.Position{
-			Line:      safeconv.IntToUint32(finalStart.Line - 1),
-			Character: safeconv.IntToUint32(finalStart.Column - 1),
+			Line:      safeconv.Int32ToUint32(finalStart.Line - 1),
+			Character: safeconv.Int32ToUint32(finalStart.Column - 1),
 		},
 		End: protocol.Position{
-			Line:      safeconv.IntToUint32(finalStart.Line - 1),
-			Character: safeconv.IntToUint32(finalStart.Column - 1 + expressionLength),
+			Line:      safeconv.Int32ToUint32(finalStart.Line - 1),
+			Character: safeconv.IntToUint32(int(finalStart.Column-1) + expressionLength),
 		},
 	}
 }
@@ -461,7 +461,7 @@ func visitForInExprChildren(n *ast_domain.ForInExpression, visitor func(ast_doma
 // Returns ast_domain.Expression which is the found expression, or nil if none.
 // Returns ast_domain.Location which is the location of the expression.
 func findTopLevelExpressionOnNode(ctx context.Context, node *ast_domain.TemplateNode, position protocol.Position) (ast_domain.Expression, ast_domain.Location) {
-	if expression, location := findExprInDynamicAttrs(node.DynamicAttributes, position); expression != nil {
+	if expression, location := findExprInDynamicAttrs(node.DynamicAttributes(), position); expression != nil {
 		return expression, location
 	}
 
@@ -469,7 +469,7 @@ func findTopLevelExpressionOnNode(ctx context.Context, node *ast_domain.Template
 		return expression, location
 	}
 
-	if expression, location := findExprInRichText(ctx, node.RichText, position); expression != nil {
+	if expression, location := findExprInRichText(ctx, node.RichText(), position); expression != nil {
 		return expression, location
 	}
 
@@ -507,53 +507,55 @@ func findExprInPassedProps(ctx context.Context, node *ast_domain.TemplateNode, p
 			continue
 		}
 
-		propLine := safeconv.IntToUint32(nameLocation.Line - 1)
+		propLine := safeconv.Int32ToUint32(nameLocation.Line - 1)
 		if position.Line != propLine {
 			continue
 		}
 
-		propCol := safeconv.IntToUint32(nameLocation.Column - 1)
+		propCol := safeconv.Int32ToUint32(nameLocation.Column - 1)
 		if position.Character >= propCol {
-			l.Debug("findExprInPassedProps: Found expression",
+			l.Debug(ctx, "findExprInPassedProps: Found expression",
 				logger_domain.String("propName", propName),
-				logger_domain.Int("propLine", nameLocation.Line),
-				logger_domain.Int("propCol", nameLocation.Column))
+				logger_domain.Int("propLine", int(nameLocation.Line)),
+				logger_domain.Int("propCol", int(nameLocation.Column)))
 
-			if propValue.InvokerAnnotation != nil && propValue.Expression != nil {
-				copyAnnotationToExpression(propValue.Expression, propValue.InvokerAnnotation)
-			}
-
-			return propValue.Expression, propValue.Location
+			return withInvokerAnnotation(propValue.Expression, propValue.InvokerAnnotation), propValue.Location
 		}
 	}
 
 	return nil, ast_domain.Location{}
 }
 
-// copyAnnotationToExpression copies relevant fields from an annotation to the
-// expression's own GoAnnotations. This is needed for PassedProps where the type info is
-// stored in InvokerAnnotation but hover code expects it on the expression itself.
+// withInvokerAnnotation adds the invoker's type and symbol to a passed prop expression
+// without modifying the annotated tree.
 //
-// Takes expression (ast_domain.Expression) which is the target expression to update.
-// Takes ann (*ast_domain.GoGeneratorAnnotation) which provides the annotation data to
-// copy.
-func copyAnnotationToExpression(expression ast_domain.Expression, ann *ast_domain.GoGeneratorAnnotation) {
+// Takes expression (ast_domain.Expression) which is the prop's expression.
+// Takes ann (*ast_domain.GoGeneratorAnnotation) which is the invoker's annotation.
+//
+// Returns ast_domain.Expression which is expression itself when nothing is added, or a
+// copy carrying the merged annotation.
+func withInvokerAnnotation(expression ast_domain.Expression, ann *ast_domain.GoGeneratorAnnotation) ast_domain.Expression {
 	if expression == nil || ann == nil {
-		return
+		return expression
 	}
-
-	expressionAnnotation := expression.GetGoAnnotation()
-	if expressionAnnotation == nil {
-		expression.SetGoAnnotation(ann)
-		return
+	existing := expression.GetGoAnnotation()
+	if existing != nil && (existing.ResolvedType != nil || ann.ResolvedType == nil) && (existing.Symbol != nil || ann.Symbol == nil) {
+		return expression
 	}
-
-	if expressionAnnotation.ResolvedType == nil && ann.ResolvedType != nil {
-		expressionAnnotation.ResolvedType = ann.ResolvedType
+	merged := expression.Clone()
+	if existing == nil {
+		merged.SetGoAnnotation(ann)
+		return merged
 	}
-	if expressionAnnotation.Symbol == nil && ann.Symbol != nil {
-		expressionAnnotation.Symbol = ann.Symbol
+	mergedAnnotation := existing.Clone()
+	if mergedAnnotation.ResolvedType == nil {
+		mergedAnnotation.ResolvedType = ann.ResolvedType
 	}
+	if mergedAnnotation.Symbol == nil {
+		mergedAnnotation.Symbol = ann.Symbol
+	}
+	merged.SetGoAnnotation(mergedAnnotation)
+	return merged
 }
 
 // findExprInDynamicAttrs searches dynamic attributes for an expression at the given
@@ -571,8 +573,8 @@ func findExprInDynamicAttrs(attrs []ast_domain.DynamicAttribute, position protoc
 	for i := range attrs {
 		attribute := &attrs[i]
 		attributeRange := protocol.Range{
-			Start: protocol.Position{Line: safeconv.IntToUint32(attribute.AttributeRange.Start.Line - 1), Character: safeconv.IntToUint32(attribute.AttributeRange.Start.Column - 1)},
-			End:   protocol.Position{Line: safeconv.IntToUint32(attribute.AttributeRange.End.Line - 1), Character: safeconv.IntToUint32(attribute.AttributeRange.End.Column - 1)},
+			Start: protocol.Position{Line: safeconv.Int32ToUint32(attribute.AttributeRange.Start.Line - 1), Character: safeconv.Int32ToUint32(attribute.AttributeRange.Start.Column - 1)},
+			End:   protocol.Position{Line: safeconv.Int32ToUint32(attribute.AttributeRange.End.Line - 1), Character: safeconv.Int32ToUint32(attribute.AttributeRange.End.Column - 1)},
 		}
 		if isPositionInRange(position, attributeRange) {
 			return attribute.Expression, attribute.Location
@@ -593,9 +595,10 @@ func findExprInDynamicAttrs(attrs []ast_domain.DynamicAttribute, position protoc
 // location if none exists.
 func findExprInNodeDirectives(node *ast_domain.TemplateNode, position protocol.Position) (ast_domain.Expression, ast_domain.Location) {
 	directives := []*ast_domain.Directive{
-		node.DirIf, node.DirElseIf, node.DirFor, node.DirShow, node.DirModel,
-		node.DirText, node.DirHTML, node.DirClass, node.DirStyle,
-		node.DirKey, node.DirContext, node.DirScaffold,
+		node.GetDirective(ast_domain.DirectiveIf), node.GetDirective(ast_domain.DirectiveElseIf), node.GetDirective(ast_domain.DirectiveFor),
+		node.GetDirective(ast_domain.DirectiveShow), node.GetDirective(ast_domain.DirectiveModel),
+		node.GetDirective(ast_domain.DirectiveText), node.GetDirective(ast_domain.DirectiveHTML), node.GetDirective(ast_domain.DirectiveClass), node.GetDirective(ast_domain.DirectiveStyle),
+		node.GetDirective(ast_domain.DirectiveKey), node.GetDirective(ast_domain.DirectiveContext), node.GetDirective(ast_domain.DirectiveScaffold),
 	}
 
 	for _, directive := range directives {
@@ -604,13 +607,13 @@ func findExprInNodeDirectives(node *ast_domain.TemplateNode, position protocol.P
 		}
 	}
 
-	for _, directive := range node.Binds {
+	for _, directive := range node.Binds() {
 		if expression, location, ok := checkDirectiveAtPos(directive, position); ok {
 			return expression, location
 		}
 	}
 
-	for _, dirs := range node.OnEvents {
+	for _, dirs := range node.OnEvents() {
 		for i := range dirs {
 			if expression, location, ok := checkDirectiveAtPos(&dirs[i], position); ok {
 				return expression, location
@@ -634,8 +637,8 @@ func checkDirectiveAtPos(directive *ast_domain.Directive, position protocol.Posi
 		return nil, ast_domain.Location{}, false
 	}
 	directiveRange := protocol.Range{
-		Start: protocol.Position{Line: safeconv.IntToUint32(directive.AttributeRange.Start.Line - 1), Character: safeconv.IntToUint32(directive.AttributeRange.Start.Column - 1)},
-		End:   protocol.Position{Line: safeconv.IntToUint32(directive.AttributeRange.End.Line - 1), Character: safeconv.IntToUint32(directive.AttributeRange.End.Column - 1)},
+		Start: protocol.Position{Line: safeconv.Int32ToUint32(directive.AttributeRange.Start.Line - 1), Character: safeconv.Int32ToUint32(directive.AttributeRange.Start.Column - 1)},
+		End:   protocol.Position{Line: safeconv.Int32ToUint32(directive.AttributeRange.End.Line - 1), Character: safeconv.Int32ToUint32(directive.AttributeRange.End.Column - 1)},
 	}
 	if isPositionInRange(position, directiveRange) {
 		return directive.Expression, directive.Location, true
@@ -657,7 +660,7 @@ func checkDirectiveAtPos(directive *ast_domain.Directive, position protocol.Posi
 func findExprInRichText(ctx context.Context, parts []ast_domain.TextPart, position protocol.Position) (ast_domain.Expression, ast_domain.Location) {
 	_, l := logger_domain.From(ctx, log)
 
-	l.Debug("findExprInRichText: Searching",
+	l.Debug(ctx, "findExprInRichText: Searching",
 		logger_domain.Int("partsLen", len(parts)),
 		logger_domain.Int(logKeyPosLine, int(position.Line)),
 		logger_domain.Int(logKeyPosChar, int(position.Character)))
@@ -668,14 +671,14 @@ func findExprInRichText(ctx context.Context, parts []ast_domain.TextPart, positi
 			continue
 		}
 		partRange := protocol.Range{
-			Start: protocol.Position{Line: safeconv.IntToUint32(part.Location.Line - 1), Character: safeconv.IntToUint32(part.Location.Column - 1 - 2)},
-			End:   protocol.Position{Line: safeconv.IntToUint32(part.Location.Line - 1), Character: safeconv.IntToUint32(part.Location.Column - 1 + len(part.RawExpression) + 2)},
+			Start: protocol.Position{Line: safeconv.Int32ToUint32(part.Location.Line - 1), Character: safeconv.Int32ToUint32(part.Location.Column - 1 - 2)},
+			End:   protocol.Position{Line: safeconv.Int32ToUint32(part.Location.Line - 1), Character: safeconv.IntToUint32(int(part.Location.Column-1) + len(part.RawExpression) + 2)},
 		}
 
-		l.Debug("findExprInRichText: Checking part",
+		l.Debug(ctx, "findExprInRichText: Checking part",
 			logger_domain.Int("partIndex", i),
-			logger_domain.Int("partLocLine", part.Location.Line),
-			logger_domain.Int("partLocCol", part.Location.Column),
+			logger_domain.Int("partLocLine", int(part.Location.Line)),
+			logger_domain.Int("partLocCol", int(part.Location.Column)),
 			logger_domain.String("rawExpr", part.RawExpression),
 			logger_domain.Int(logKeyRangeStartLine, int(partRange.Start.Line)),
 			logger_domain.Int(logKeyRangeStartChar, int(partRange.Start.Character)),
@@ -683,7 +686,7 @@ func findExprInRichText(ctx context.Context, parts []ast_domain.TextPart, positi
 			logger_domain.Int(logKeyRangeEndChar, int(partRange.End.Character)))
 
 		if isPositionInRange(position, partRange) {
-			l.Debug("findExprInRichText: Found matching part")
+			l.Debug(ctx, "findExprInRichText: Found matching part")
 			return part.Expression, part.Location
 		}
 	}
@@ -724,7 +727,7 @@ func findExprInStaticAttrs(attrs []ast_domain.HTMLAttribute, position protocol.P
 // lines, this is the string length.
 func calculateAttrSourceLen(attribute *ast_domain.HTMLAttribute) int {
 	if attribute.AttributeRange.Start.Line == attribute.AttributeRange.End.Line {
-		return attribute.AttributeRange.End.Column - attribute.Location.Column - 1
+		return int(attribute.AttributeRange.End.Column - attribute.Location.Column - 1)
 	}
 	return len(attribute.Value)
 }
@@ -753,7 +756,7 @@ func createSyntheticStringLiteral(attribute *ast_domain.HTMLAttribute, sourceLen
 
 	return &ast_domain.StringLiteral{
 		Value:            attribute.Value,
-		RelativeLocation: ast_domain.Location{Line: 1, Column: 1, Offset: 0},
+		RelativeLocation: ast_domain.Location{Line: 1, Column: 1},
 		SourceLength:     sourceLen,
 		GoAnnotations:    annotation,
 	}
@@ -771,8 +774,8 @@ func isPositionInAttributeValue(position protocol.Position, attributeRange *ast_
 		return false
 	}
 	r := protocol.Range{
-		Start: protocol.Position{Line: safeconv.IntToUint32(attributeRange.Start.Line - 1), Character: safeconv.IntToUint32(attributeRange.Start.Column - 1)},
-		End:   protocol.Position{Line: safeconv.IntToUint32(attributeRange.End.Line - 1), Character: safeconv.IntToUint32(attributeRange.End.Column - 1)},
+		Start: protocol.Position{Line: safeconv.Int32ToUint32(attributeRange.Start.Line - 1), Character: safeconv.Int32ToUint32(attributeRange.Start.Column - 1)},
+		End:   protocol.Position{Line: safeconv.Int32ToUint32(attributeRange.End.Line - 1), Character: safeconv.Int32ToUint32(attributeRange.End.Column - 1)},
 	}
 	return isPositionInRange(position, r)
 }

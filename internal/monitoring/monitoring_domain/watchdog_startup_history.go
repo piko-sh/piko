@@ -78,7 +78,7 @@ func (w *Watchdog) processStartupHistory(ctx context.Context) {
 	file, existed, err := w.profileStore.readHistory()
 	if err != nil && existed {
 		watchdogStartupHistoryReadErrorCount.Add(ctx, 1)
-		l.Warn("Failed to read startup history; continuing with empty history",
+		l.Warn(ctx, "Failed to read startup history; continuing with empty history",
 			logger_domain.Error(err),
 		)
 	}
@@ -103,7 +103,7 @@ func (w *Watchdog) processStartupHistory(ctx context.Context) {
 
 	if writeErr := w.profileStore.writeHistory(file); writeErr != nil {
 		watchdogStartupHistoryWriteErrorCount.Add(ctx, 1)
-		l.Warn("Failed to write startup history", logger_domain.Error(writeErr))
+		l.Warn(ctx, "Failed to write startup history", logger_domain.Error(writeErr))
 	}
 }
 
@@ -126,7 +126,7 @@ func (w *Watchdog) classifyPreviousEntry(ctx context.Context, file *startupHisto
 	watchdogUncleanShutdownCount.Add(ctx, 1)
 
 	_, l := logger_domain.From(ctx, log)
-	l.Notice("Previous run did not exit cleanly; classifying as unclean shutdown",
+	l.Notice(ctx, "Previous run did not exit cleanly; classifying as unclean shutdown",
 		logger_domain.Int("prev_pid", last.PID),
 	)
 
@@ -163,7 +163,7 @@ func (w *Watchdog) detectCrashLoop(ctx context.Context, file startupHistoryFile)
 	watchdogCrashLoopDetectionCount.Add(ctx, 1)
 
 	_, l := logger_domain.From(ctx, log)
-	l.Error("Crash loop detected from startup history",
+	l.Error(ctx, "Crash loop detected from startup history",
 		logger_domain.Int("unclean_in_window", unclean),
 		logger_domain.Int("window_seconds", int(w.config.CrashLoopWindow.Seconds())),
 	)
@@ -197,6 +197,6 @@ func (w *Watchdog) markStartupHistoryStopped(ctx context.Context) {
 	if writeErr := w.profileStore.writeHistory(file); writeErr != nil {
 		watchdogStartupHistoryWriteErrorCount.Add(ctx, 1)
 		_, l := logger_domain.From(ctx, log)
-		l.Warn("Failed to mark startup history as cleanly stopped", logger_domain.Error(writeErr))
+		l.Warn(ctx, "Failed to mark startup history as cleanly stopped", logger_domain.Error(writeErr))
 	}
 }

@@ -252,12 +252,10 @@ func TestPrettyPrinter_collectAttributes(t *testing.T) {
 	})
 
 	t.Run("dynamic attributes", func(t *testing.T) {
-		node := &ast_domain.TemplateNode{
-			DynamicAttributes: []ast_domain.DynamicAttribute{
-				{Name: "title", RawExpression: "state.Title"},
-				{Name: "href", RawExpression: "state.URL"},
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+			{Name: "title", RawExpression: "state.Title"},
+			{Name: "href", RawExpression: "state.URL"},
+		})
 
 		attrs := collectAttributesSorted(node, false)
 		assert.Len(t, attrs, 2)
@@ -300,14 +298,11 @@ func TestPrettyPrinter_collectAttributes(t *testing.T) {
 
 func TestPrettyPrinter_formatDirectives(t *testing.T) {
 	t.Run("structural directives", func(t *testing.T) {
-		node := &ast_domain.TemplateNode{
-			DirIf: &ast_domain.Directive{
-				RawExpression: "state.IsVisible",
-			},
-			DirFor: &ast_domain.Directive{
-				RawExpression: "item in items",
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
+			RawExpression: "state.IsVisible",
+		}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+			RawExpression: "item in items",
+		})
 
 		directives := formatDirectives(node)
 		assert.Contains(t, directives, `p-if="state.IsVisible"`)
@@ -315,23 +310,18 @@ func TestPrettyPrinter_formatDirectives(t *testing.T) {
 	})
 
 	t.Run("p-else directive", func(t *testing.T) {
-		node := &ast_domain.TemplateNode{
-			DirElse: &ast_domain.Directive{},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveElse, &ast_domain.Directive{})
 
 		directives := formatDirectives(node)
 		assert.Contains(t, directives, "p-else")
 	})
 
 	t.Run("content directives", func(t *testing.T) {
-		node := &ast_domain.TemplateNode{
-			DirText: &ast_domain.Directive{
-				RawExpression: "state.Message",
-			},
-			DirHTML: &ast_domain.Directive{
-				RawExpression: "state.HTML",
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveText, &ast_domain.Directive{
+			RawExpression: "state.Message",
+		}).SetDirective(ast_domain.DirectiveHTML, &ast_domain.Directive{
+			RawExpression: "state.HTML",
+		})
 
 		directives := formatDirectives(node)
 		assert.Contains(t, directives, `p-text="state.Message"`)
@@ -339,14 +329,11 @@ func TestPrettyPrinter_formatDirectives(t *testing.T) {
 	})
 
 	t.Run("style and class bindings", func(t *testing.T) {
-		node := &ast_domain.TemplateNode{
-			DirClass: &ast_domain.Directive{
-				RawExpression: "{'active': state.IsActive}",
-			},
-			DirStyle: &ast_domain.Directive{
-				RawExpression: "{'color': state.Color}",
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveClass, &ast_domain.Directive{
+			RawExpression: "{'active': state.IsActive}",
+		}).SetDirective(ast_domain.DirectiveStyle, &ast_domain.Directive{
+			RawExpression: "{'color': state.Color}",
+		})
 
 		directives := formatDirectives(node)
 		assert.Contains(t, directives, `p-class="{'active': state.IsActive}"`)
@@ -354,12 +341,10 @@ func TestPrettyPrinter_formatDirectives(t *testing.T) {
 	})
 
 	t.Run("binds directive", func(t *testing.T) {
-		node := &ast_domain.TemplateNode{
-			Binds: map[string]*ast_domain.Directive{
-				"disabled": {RawExpression: "state.IsDisabled"},
-				"value":    {RawExpression: "state.Value"},
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetBinds(map[string]*ast_domain.Directive{
+			"disabled": {RawExpression: "state.IsDisabled"},
+			"value":    {RawExpression: "state.Value"},
+		})
 
 		directives := formatDirectives(node)
 		assert.Contains(t, directives, `p-bind:disabled="state.IsDisabled"`)
@@ -367,16 +352,14 @@ func TestPrettyPrinter_formatDirectives(t *testing.T) {
 	})
 
 	t.Run("event handlers", func(t *testing.T) {
-		node := &ast_domain.TemplateNode{
-			OnEvents: map[string][]ast_domain.Directive{
-				"click": {
-					{RawExpression: "handleClick()"},
-				},
-				"submit": {
-					{RawExpression: "handleSubmit()"},
-				},
+		node := (&ast_domain.TemplateNode{}).SetOnEvents(map[string][]ast_domain.Directive{
+			"click": {
+				{RawExpression: "handleClick()"},
 			},
-		}
+			"submit": {
+				{RawExpression: "handleSubmit()"},
+			},
+		})
 
 		directives := formatDirectives(node)
 		assert.Contains(t, directives, `p-on:click="handleClick()"`)
@@ -384,17 +367,13 @@ func TestPrettyPrinter_formatDirectives(t *testing.T) {
 	})
 
 	t.Run("other directives", func(t *testing.T) {
-		node := &ast_domain.TemplateNode{
-			DirModel: &ast_domain.Directive{
-				RawExpression: "state.Username",
-			},
-			DirRef: &ast_domain.Directive{
-				RawExpression: "myRef",
-			},
-			DirKey: &ast_domain.Directive{
-				RawExpression: "item.id",
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveModel, &ast_domain.Directive{
+			RawExpression: "state.Username",
+		}).SetDirective(ast_domain.DirectiveRef, &ast_domain.Directive{
+			RawExpression: "myRef",
+		}).SetDirective(ast_domain.DirectiveKey, &ast_domain.Directive{
+			RawExpression: "item.id",
+		})
 
 		directives := formatDirectives(node)
 		assert.Contains(t, directives, `p-model="state.Username"`)
@@ -977,11 +956,10 @@ func TestShouldAddEmptyLineBefore(t *testing.T) {
 		t.Parallel()
 		p := newPrettyPrinter(&FormatOptions{PreserveEmptyLines: true})
 		p.lastWasBlock = true
-		node := &ast_domain.TemplateNode{
+		node := (&ast_domain.TemplateNode{
 			NodeType: ast_domain.NodeElement,
 			TagName:  "div",
-			DirIf:    &ast_domain.Directive{RawExpression: "x"},
-		}
+		}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{RawExpression: "x"})
 		assert.True(t, p.shouldAddEmptyLineBefore(node))
 	})
 
@@ -989,11 +967,10 @@ func TestShouldAddEmptyLineBefore(t *testing.T) {
 		t.Parallel()
 		p := newPrettyPrinter(&FormatOptions{PreserveEmptyLines: true})
 		p.lastWasBlock = true
-		node := &ast_domain.TemplateNode{
+		node := (&ast_domain.TemplateNode{
 			NodeType: ast_domain.NodeElement,
 			TagName:  "div",
-			DirFor:   &ast_domain.Directive{RawExpression: "x in y"},
-		}
+		}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{RawExpression: "x in y"})
 		assert.True(t, p.shouldAddEmptyLineBefore(node))
 	})
 

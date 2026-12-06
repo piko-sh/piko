@@ -116,6 +116,11 @@ func convertCallParamsToParamSpecs(params []annotator_dto.ActionTypeInfo) []anno
 			structSpec = convertActionTypeInfoToTypeSpec(&params[i])
 		}
 
+		var instantiation *annotator_dto.TypeSpec
+		if params[i].Generic != nil {
+			instantiation = convertActionTypeInfoToTypeSpec(&params[i])
+		}
+
 		specs = append(specs, annotator_dto.ParamSpec{
 			Name:              paramName,
 			GoType:            params[i].Name,
@@ -123,6 +128,7 @@ func convertCallParamsToParamSpecs(params []annotator_dto.ActionTypeInfo) []anno
 			JSONName:          paramName,
 			Optional:          params[i].IsPointer,
 			Struct:            structSpec,
+			Instantiation:     instantiation,
 			IsFileUpload:      isFileUpload,
 			IsFileUploadSlice: false,
 			IsRawBody:         isRawBody,
@@ -156,12 +162,23 @@ func convertActionTypeInfoToTypeSpec(info *annotator_dto.ActionTypeInfo) *annota
 		return nil
 	}
 
+	var typeArguments []*annotator_dto.TypeSpec
+	if len(info.TypeArguments) > 0 {
+		typeArguments = make([]*annotator_dto.TypeSpec, len(info.TypeArguments))
+		for index := range info.TypeArguments {
+			typeArguments[index] = convertActionTypeInfoToTypeSpec(&info.TypeArguments[index])
+		}
+	}
+
 	return &annotator_dto.TypeSpec{
-		Name:        info.Name,
-		PackagePath: info.PackagePath,
-		PackageName: info.PackageName,
-		Fields:      convertFieldsToFieldSpecs(info.Fields),
-		Description: info.Description,
+		Name:          info.Name,
+		PackagePath:   info.PackagePath,
+		PackageName:   info.PackageName,
+		Fields:        convertFieldsToFieldSpecs(info.Fields),
+		Description:   info.Description,
+		TypeParams:    info.TypeParams,
+		Generic:       convertActionTypeInfoToTypeSpec(info.Generic),
+		TypeArguments: typeArguments,
 	}
 }
 

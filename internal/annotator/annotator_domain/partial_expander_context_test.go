@@ -285,13 +285,12 @@ func TestValidatePikoPartialElement(t *testing.T) {
 		},
 		{
 			name: "dynamic :is on piko:partial",
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				TagName:  "piko:partial",
 				NodeType: ast_domain.NodeElement,
-				DynamicAttributes: []ast_domain.DynamicAttribute{
-					{Name: "is", RawExpression: "state.partial"},
-				},
-			},
+			}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+				{Name: "is", RawExpression: "state.partial"},
+			}),
 			expectError:  true,
 			errorMessage: "cannot be dynamic",
 		},
@@ -450,16 +449,15 @@ func TestExtractPropsForLinking(t *testing.T) {
 		},
 		{
 			name: "node with request override",
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				TagName:  "div",
 				NodeType: ast_domain.NodeElement,
-				DynamicAttributes: []ast_domain.DynamicAttribute{
-					{
-						Name:       "request.userId",
-						Expression: &ast_domain.Identifier{Name: "userId"},
-					},
+			}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+				{
+					Name:       "request.userId",
+					Expression: &ast_domain.Identifier{Name: "userId"},
 				},
-			},
+			}),
 			expectedReqOverrides: 1,
 			expectedPassedProps:  0,
 			validateProps: func(t *testing.T, reqOverrides, passedProps map[string]ast_domain.PropValue) {
@@ -470,16 +468,15 @@ func TestExtractPropsForLinking(t *testing.T) {
 		},
 		{
 			name: "node with passed prop",
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				TagName:  "div",
 				NodeType: ast_domain.NodeElement,
-				DynamicAttributes: []ast_domain.DynamicAttribute{
-					{
-						Name:       "title",
-						Expression: &ast_domain.StringLiteral{Value: "Hello"},
-					},
+			}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+				{
+					Name:       "title",
+					Expression: &ast_domain.StringLiteral{Value: "Hello"},
 				},
-			},
+			}),
 			expectedReqOverrides: 0,
 			expectedPassedProps:  1,
 			validateProps: func(t *testing.T, reqOverrides, passedProps map[string]ast_domain.PropValue) {
@@ -490,20 +487,19 @@ func TestExtractPropsForLinking(t *testing.T) {
 		},
 		{
 			name: "node with both request overrides and passed props",
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				TagName:  "div",
 				NodeType: ast_domain.NodeElement,
-				DynamicAttributes: []ast_domain.DynamicAttribute{
-					{
-						Name:       "request.path",
-						Expression: &ast_domain.StringLiteral{Value: "/home"},
-					},
-					{
-						Name:       "caption",
-						Expression: &ast_domain.StringLiteral{Value: "Welcome"},
-					},
+			}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+				{
+					Name:       "request.path",
+					Expression: &ast_domain.StringLiteral{Value: "/home"},
 				},
-			},
+				{
+					Name:       "caption",
+					Expression: &ast_domain.StringLiteral{Value: "Welcome"},
+				},
+			}),
 			expectedReqOverrides: 1,
 			expectedPassedProps:  1,
 			validateProps: func(t *testing.T, reqOverrides, passedProps map[string]ast_domain.PropValue) {
@@ -517,20 +513,19 @@ func TestExtractPropsForLinking(t *testing.T) {
 		},
 		{
 			name: "node with dynamic and static attributes",
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				TagName:  "div",
 				NodeType: ast_domain.NodeElement,
-				DynamicAttributes: []ast_domain.DynamicAttribute{
-					{
-						Name:       "dynamicProp",
-						Expression: &ast_domain.StringLiteral{Value: "dynamic"},
-					},
-				},
 				Attributes: []ast_domain.HTMLAttribute{
 					{Name: "class", Value: "container"},
 					{Name: "title", Value: "Hello"},
 				},
-			},
+			}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+				{
+					Name:       "dynamicProp",
+					Expression: &ast_domain.StringLiteral{Value: "dynamic"},
+				},
+			}),
 			expectedReqOverrides: 0,
 			expectedPassedProps:  2,
 			validateProps: func(t *testing.T, reqOverrides, passedProps map[string]ast_domain.PropValue) {
@@ -547,20 +542,19 @@ func TestExtractPropsForLinking(t *testing.T) {
 		},
 		{
 			name: "node with server.* prefix in dynamic attributes",
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				TagName:  "div",
 				NodeType: ast_domain.NodeElement,
-				DynamicAttributes: []ast_domain.DynamicAttribute{
-					{
-						Name:       "server.meta",
-						Expression: &ast_domain.StringLiteral{Value: "test"},
-					},
-					{
-						Name:       "normalProp",
-						Expression: &ast_domain.StringLiteral{Value: "value"},
-					},
+			}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+				{
+					Name:       "server.meta",
+					Expression: &ast_domain.StringLiteral{Value: "test"},
 				},
-			},
+				{
+					Name:       "normalProp",
+					Expression: &ast_domain.StringLiteral{Value: "value"},
+				},
+			}),
 			expectedReqOverrides: 0,
 			expectedPassedProps:  2,
 			validateProps: func(t *testing.T, reqOverrides, passedProps map[string]ast_domain.PropValue) {
@@ -818,7 +812,7 @@ func TestCreatePartialInfoAnnotation(t *testing.T) {
 		invokerNode := &ast_domain.TemplateNode{
 			TagName:  "piko:partial",
 			NodeType: ast_domain.NodeElement,
-			Location: ast_domain.Location{Line: 10, Column: 5, Offset: 100},
+			Location: ast_domain.Location{Line: 10, Column: 5},
 		}
 
 		partialInfo := ec.createPartialInfoAnnotation(context.Background(), invokerNode, "card", "target_hash", "invoker_hash")
@@ -827,7 +821,7 @@ func TestCreatePartialInfoAnnotation(t *testing.T) {
 		assert.Equal(t, "card", partialInfo.PartialAlias)
 		assert.Equal(t, "target_hash", partialInfo.PartialPackageName)
 		assert.Equal(t, "invoker_hash", partialInfo.InvokerPackageAlias)
-		assert.Equal(t, ast_domain.Location{Line: 10, Column: 5, Offset: 100}, partialInfo.Location)
+		assert.Equal(t, ast_domain.Location{Line: 10, Column: 5}, partialInfo.Location)
 		assert.NotEmpty(t, partialInfo.InvocationKey)
 		assert.Empty(t, partialInfo.InvokerInvocationKey)
 	})
@@ -929,16 +923,15 @@ func TestCreatePartialInfoAnnotation(t *testing.T) {
 			invocationOrder:   make([]string, 0),
 		}
 
-		invokerNode := &ast_domain.TemplateNode{
+		invokerNode := (&ast_domain.TemplateNode{
 			TagName:  "piko:partial",
 			NodeType: ast_domain.NodeElement,
-			DynamicAttributes: []ast_domain.DynamicAttribute{
-				{
-					Name:       "title",
-					Expression: &ast_domain.StringLiteral{Value: "Hello"},
-				},
+		}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+			{
+				Name:       "title",
+				Expression: &ast_domain.StringLiteral{Value: "Hello"},
 			},
-		}
+		})
 
 		pInfo := ec.createPartialInfoAnnotation(context.Background(), invokerNode, "card", "target_hash", "invoker_hash")
 
@@ -963,16 +956,15 @@ func TestCreatePartialInfoAnnotation(t *testing.T) {
 			invocationOrder:   make([]string, 0),
 		}
 
-		invokerNode := &ast_domain.TemplateNode{
+		invokerNode := (&ast_domain.TemplateNode{
 			TagName:  "piko:partial",
 			NodeType: ast_domain.NodeElement,
-			DynamicAttributes: []ast_domain.DynamicAttribute{
-				{
-					Name:       "request.userId",
-					Expression: &ast_domain.Identifier{Name: "userId"},
-				},
+		}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+			{
+				Name:       "request.userId",
+				Expression: &ast_domain.Identifier{Name: "userId"},
 			},
-		}
+		})
 
 		pInfo := ec.createPartialInfoAnnotation(context.Background(), invokerNode, "card", "target_hash", "invoker_hash")
 
@@ -997,20 +989,18 @@ func TestCreatePartialInfoAnnotation(t *testing.T) {
 			invocationOrder:   make([]string, 0),
 		}
 
-		node1 := &ast_domain.TemplateNode{
+		node1 := (&ast_domain.TemplateNode{
 			TagName:  "piko:partial",
 			NodeType: ast_domain.NodeElement,
-			DynamicAttributes: []ast_domain.DynamicAttribute{
-				{Name: "title", Expression: &ast_domain.StringLiteral{Value: "Hello"}},
-			},
-		}
-		node2 := &ast_domain.TemplateNode{
+		}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+			{Name: "title", Expression: &ast_domain.StringLiteral{Value: "Hello"}},
+		})
+		node2 := (&ast_domain.TemplateNode{
 			TagName:  "piko:partial",
 			NodeType: ast_domain.NodeElement,
-			DynamicAttributes: []ast_domain.DynamicAttribute{
-				{Name: "title", Expression: &ast_domain.StringLiteral{Value: "World"}},
-			},
-		}
+		}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+			{Name: "title", Expression: &ast_domain.StringLiteral{Value: "World"}},
+		})
 
 		pInfo1 := ec.createPartialInfoAnnotation(context.Background(), node1, "card", "target_hash", "invoker_hash")
 		pInfo2 := ec.createPartialInfoAnnotation(context.Background(), node2, "card", "target_hash", "invoker_hash")
@@ -1170,13 +1160,12 @@ func TestValidatePikoPartialElementTextNode(t *testing.T) {
 	t.Run("dynamic is attribute with case insensitive match", func(t *testing.T) {
 		t.Parallel()
 
-		node := &ast_domain.TemplateNode{
+		node := (&ast_domain.TemplateNode{
 			TagName:  "piko:partial",
 			NodeType: ast_domain.NodeElement,
-			DynamicAttributes: []ast_domain.DynamicAttribute{
-				{Name: "IS", RawExpression: "state.comp", Location: ast_domain.Location{Line: 3, Column: 5}},
-			},
-		}
+		}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+			{Name: "IS", RawExpression: "state.comp", Location: ast_domain.Location{Line: 3, Column: 5}},
+		})
 
 		diagnostic := validatePikoPartialElement(node, "/test.pk")
 
@@ -1423,13 +1412,12 @@ func TestValidatePikoElementNode(t *testing.T) {
 		},
 		{
 			name: "valid dynamic :is",
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				TagName:  "piko:element",
 				NodeType: ast_domain.NodeElement,
-				DynamicAttributes: []ast_domain.DynamicAttribute{
-					{Name: "is", RawExpression: "state.tag"},
-				},
-			},
+			}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+				{Name: "is", RawExpression: "state.tag"},
+			}),
 			expectError: false,
 		},
 		{
@@ -1558,13 +1546,12 @@ func TestResolvePikoElementStaticIs(t *testing.T) {
 		},
 		{
 			name: "does not resolve dynamic :is",
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				TagName:  "piko:element",
 				NodeType: ast_domain.NodeElement,
-				DynamicAttributes: []ast_domain.DynamicAttribute{
-					{Name: "is", RawExpression: "state.tag"},
-				},
-			},
+			}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+				{Name: "is", RawExpression: "state.tag"},
+			}),
 			expectResolved: false,
 			expectedTag:    "piko:element",
 		},

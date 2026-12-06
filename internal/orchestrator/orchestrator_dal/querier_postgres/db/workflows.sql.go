@@ -4,7 +4,7 @@ package db
 
 import "context"
 
-const createworkflowreceipt = `INSERT INTO orchestrator_workflow_receipts (
+const createWorkflowReceipt = `INSERT INTO orchestrator_workflow_receipts (
     id, workflow_id, node_id, status, created_at, updated_at
 ) VALUES ($1, $2, $3, 'PENDING', $4, $5);`
 
@@ -17,11 +17,11 @@ type CreateWorkflowReceiptParams struct {
 }
 
 func (queries *Queries) CreateWorkflowReceipt(ctx context.Context, params CreateWorkflowReceiptParams) error {
-	_, err := queries.writer.ExecContext(ctx, createworkflowreceipt, params.ID, params.WorkflowID, params.NodeID, params.CreatedAt, params.UpdatedAt)
+	_, err := queries.writer.ExecContext(ctx, createWorkflowReceipt, params.ID, params.WorkflowID, params.NodeID, params.CreatedAt, params.UpdatedAt)
 	return err
 }
 
-const getpendingreceiptsbynode = `SELECT id, workflow_id, created_at
+const getPendingReceiptsByNode = `SELECT id, workflow_id, created_at
 FROM orchestrator_workflow_receipts
 WHERE node_id = $1 AND status = 'PENDING';`
 
@@ -32,7 +32,7 @@ type GetPendingReceiptsByNodeRow struct {
 }
 
 func (queries *Queries) GetPendingReceiptsByNode(ctx context.Context, nodeID string) ([]GetPendingReceiptsByNodeRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, getpendingreceiptsbynode, nodeID)
+	rows, err := queries.reader.QueryContext(ctx, getPendingReceiptsByNode, nodeID)
 	if err != nil {
 		return nil, err
 	}
@@ -55,7 +55,7 @@ func (queries *Queries) GetPendingReceiptsByNode(ctx context.Context, nodeID str
 	return results, nil
 }
 
-const getpendingreceiptsbyworkflow = `SELECT id, workflow_id, node_id, created_at
+const getPendingReceiptsByWorkflow = `SELECT id, workflow_id, node_id, created_at
 FROM orchestrator_workflow_receipts
 WHERE workflow_id = $1 AND status = 'PENDING';`
 
@@ -67,7 +67,7 @@ type GetPendingReceiptsByWorkflowRow struct {
 }
 
 func (queries *Queries) GetPendingReceiptsByWorkflow(ctx context.Context, workflowID string) ([]GetPendingReceiptsByWorkflowRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, getpendingreceiptsbyworkflow, workflowID)
+	rows, err := queries.reader.QueryContext(ctx, getPendingReceiptsByWorkflow, workflowID)
 	if err != nil {
 		return nil, err
 	}
@@ -90,7 +90,7 @@ func (queries *Queries) GetPendingReceiptsByWorkflow(ctx context.Context, workfl
 	return results, nil
 }
 
-const getworkflowstatus = `SELECT EXISTS(
+const getWorkflowStatus = `SELECT EXISTS(
     SELECT 1 FROM orchestrator_tasks
     WHERE workflow_id = $1
     AND status NOT IN ('COMPLETE', 'FAILED')
@@ -102,14 +102,14 @@ type GetWorkflowStatusRow struct {
 
 func (queries *Queries) GetWorkflowStatus(ctx context.Context, workflowID string) (GetWorkflowStatusRow, error) {
 	var row GetWorkflowStatusRow
-	err := queries.reader.QueryRowContext(ctx, getworkflowstatus, workflowID).Scan(&row.HasIncomplete)
+	err := queries.reader.QueryRowContext(ctx, getWorkflowStatus, workflowID).Scan(&row.HasIncomplete)
 	if err != nil {
 		return GetWorkflowStatusRow{}, err
 	}
 	return row, nil
 }
 
-const resolveworkflowreceipts = `UPDATE orchestrator_workflow_receipts
+const resolveWorkflowReceipts = `UPDATE orchestrator_workflow_receipts
 SET status = 'RESOLVED',
     error_message = $1,
     updated_at = $2,
@@ -123,7 +123,7 @@ type ResolveWorkflowReceiptsParams struct {
 }
 
 func (queries *Queries) ResolveWorkflowReceipts(ctx context.Context, params ResolveWorkflowReceiptsParams) (int64, error) {
-	results, err := queries.writer.ExecContext(ctx, resolveworkflowreceipts, params.ErrorMessage, params.UpdatedAt, params.WorkflowID)
+	results, err := queries.writer.ExecContext(ctx, resolveWorkflowReceipts, params.ErrorMessage, params.UpdatedAt, params.WorkflowID)
 	if err != nil {
 		return 0, err
 	}

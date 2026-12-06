@@ -188,7 +188,7 @@ String config fields can reference secrets via resolver prefixes:
 | `vault:` | HashiCorp Vault | `vault:secret/data/prod/db#password` |
 | `kubernetes-secret:` | Kubernetes Secrets | `kubernetes-secret:ns/secret#key` |
 
-Register cloud resolvers in `func main` (Piko itself never auto-loads config files; resolution happens at startup). Two patterns:
+Register cloud resolvers in `main` before loading configuration. The following examples show both registration patterns.
 
 Per-loader resolvers via `LoaderOptions.Resolvers`:
 

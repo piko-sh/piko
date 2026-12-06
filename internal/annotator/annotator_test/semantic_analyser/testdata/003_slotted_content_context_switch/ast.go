@@ -61,14 +61,13 @@ func CreateLinkingResult(t *testing.T, vm *annotator_dto.VirtualModule) *annotat
 					OriginalSourcePath:   &wrapperSrcPath,
 					PartialInfo:          &ast_domain.PartialInvocationInfo{PartialPackageName: wrapperHashedName, InvokerPackageAlias: mainHashedName},
 				},
-				Children: []*ast_domain.TemplateNode{{
+				Children: []*ast_domain.TemplateNode{(&ast_domain.TemplateNode{
 					NodeType: ast_domain.NodeText,
 					GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 						OriginalPackageAlias: &wrapperHashedName,
 						OriginalSourcePath:   &wrapperSrcPath,
 					},
-					RichText: []ast_domain.TextPart{{IsLiteral: false, RawExpression: "state.WrapperTitle", Expression: &ast_domain.MemberExpression{Base: &ast_domain.Identifier{Name: "state"}, Property: &ast_domain.Identifier{Name: "WrapperTitle"}}}},
-				}},
+				}).SetRichText([]ast_domain.TextPart{{IsLiteral: false, RawExpression: "state.WrapperTitle", Expression: &ast_domain.MemberExpression{Base: &ast_domain.Identifier{Name: "state"}, Property: &ast_domain.Identifier{Name: "WrapperTitle"}}}})},
 			},
 			{
 				NodeType: ast_domain.NodeElement, TagName: "main",
@@ -83,14 +82,13 @@ func CreateLinkingResult(t *testing.T, vm *annotator_dto.VirtualModule) *annotat
 							OriginalPackageAlias: &mainHashedName,
 							OriginalSourcePath:   &mainSrcPath,
 						},
-						Children: []*ast_domain.TemplateNode{{
+						Children: []*ast_domain.TemplateNode{(&ast_domain.TemplateNode{
 							NodeType: ast_domain.NodeText,
 							GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 								OriginalPackageAlias: &mainHashedName,
 								OriginalSourcePath:   &mainSrcPath,
 							},
-							RichText: []ast_domain.TextPart{{IsLiteral: false, RawExpression: "state.MainMessage", Expression: &ast_domain.MemberExpression{Base: &ast_domain.Identifier{Name: "state"}, Property: &ast_domain.Identifier{Name: "MainMessage"}}}},
-						}},
+						}).SetRichText([]ast_domain.TextPart{{IsLiteral: false, RawExpression: "state.MainMessage", Expression: &ast_domain.MemberExpression{Base: &ast_domain.Identifier{Name: "state"}, Property: &ast_domain.Identifier{Name: "MainMessage"}}}})},
 					},
 				},
 			},

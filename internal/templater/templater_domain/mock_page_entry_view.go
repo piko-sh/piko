@@ -25,6 +25,7 @@ import (
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/daemon/daemon_dto"
 	"piko.sh/piko/internal/i18n/i18n_domain"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 	"piko.sh/piko/internal/templater/templater_dto"
 )
 
@@ -74,7 +75,7 @@ type MockPageEntryView struct {
 	GetStylingFunc func() string
 
 	// GetAssetRefsFunc is the function called by GetAssetRefs.
-	GetAssetRefsFunc func() []templater_dto.AssetRef
+	GetAssetRefsFunc func() []pagecontract_dto.AssetRef
 
 	// GetCustomTagsFunc is the function called by GetCustomTags.
 	GetCustomTagsFunc func() []string
@@ -356,7 +357,7 @@ func (m *MockPageEntryView) GetStyling() string {
 // GetAssetRefs returns the asset references associated with this entry.
 //
 // Returns []AssetRef, or nil if GetAssetRefsFunc is nil.
-func (m *MockPageEntryView) GetAssetRefs() []templater_dto.AssetRef {
+func (m *MockPageEntryView) GetAssetRefs() []pagecontract_dto.AssetRef {
 	m.GetAssetRefsCallCount.Add(1)
 	if m.GetAssetRefsFunc != nil {
 		return m.GetAssetRefsFunc()

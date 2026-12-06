@@ -108,22 +108,21 @@ func (l *RateLimiter) SetLimits(scope string, requestsPerMinute, tokensPerMinute
 // Takes scope (string) which identifies the scope to remove limits from.
 //
 // Safe for concurrent use. Protected by mutex.
-func (l *RateLimiter) RemoveLimits(scope string) {
+func (l *RateLimiter) RemoveLimits(ctx context.Context, scope string) {
+	ctx, warningLogger := logger_domain.From(ctx, log)
+
 	l.mu.Lock()
 	defer l.mu.Unlock()
 
 	delete(l.configs, scope)
 
-	backgroundCtx := context.Background()
-	if requestDeleteError := l.store.DeleteBucket(backgroundCtx, buildBucketKey(scope, BucketTypeRequest)); requestDeleteError != nil {
-		_, warningLogger := logger_domain.From(backgroundCtx, nil)
-		warningLogger.Warn("failed to delete request rate limit bucket",
+	if requestDeleteError := l.store.DeleteBucket(ctx, buildBucketKey(scope, BucketTypeRequest)); requestDeleteError != nil {
+		warningLogger.Warn(ctx, "failed to delete request rate limit bucket",
 			logger_domain.String("scope", scope),
 			logger_domain.Error(requestDeleteError))
 	}
-	if tokenDeleteError := l.store.DeleteBucket(backgroundCtx, buildBucketKey(scope, BucketTypeToken)); tokenDeleteError != nil {
-		_, warningLogger := logger_domain.From(backgroundCtx, nil)
-		warningLogger.Warn("failed to delete token rate limit bucket",
+	if tokenDeleteError := l.store.DeleteBucket(ctx, buildBucketKey(scope, BucketTypeToken)); tokenDeleteError != nil {
+		warningLogger.Warn(ctx, "failed to delete token rate limit bucket",
 			logger_domain.String("scope", scope),
 			logger_domain.Error(tokenDeleteError))
 	}

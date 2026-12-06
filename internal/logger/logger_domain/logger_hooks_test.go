@@ -35,6 +35,7 @@ import (
 type hooksTestContextKey string
 
 type mockHook struct {
+	lastErrorContext  context.Context
 	lastError         error
 	lastSpanName      string
 	lastErrorMessage  string
@@ -55,6 +56,7 @@ func (m *mockHook) OnSpanStart(ctx context.Context, spanName string, attrs []slo
 
 func (m *mockHook) OnReportError(ctx context.Context, err error, message string, attrs []slog.Attr) {
 	m.reportErrorCalls++
+	m.lastErrorContext = ctx
 	m.lastError = err
 	m.lastErrorMessage = message
 }
@@ -107,21 +109,43 @@ func TestLogger_AddSpanLifecycleHook_PropagatedToWithLogger(t *testing.T) {
 	assert.Equal(t, "derived-span", hook.lastSpanName)
 }
 
-func TestLogger_AddSpanLifecycleHook_PropagatedToWithContext(t *testing.T) {
-	baseLogger := slog.New(slog.NewJSONHandler(io.Discard, nil))
-	logger := logger_domain.NewLogger(baseLogger, otel.Tracer("test"))
+func TestLogger_Hooks_ReceiveTheCallContext(t *testing.T) {
+	testCases := []struct {
+		call func(logger *logger_domain.Logger, ctx context.Context)
+		got  func(hook *mockHook) context.Context
+		name string
+	}{
+		{
+			name: "span start receives the context the span starts in",
+			call: func(logger *logger_domain.Logger, ctx context.Context) {
+				_, span, _ := logger.Span(ctx, "context-span")
+				span.End()
+			},
+			got: func(hook *mockHook) context.Context { return hook.spanStartContexts[0] },
+		},
+		{
+			name: "report error receives the context of the report",
+			call: func(logger *logger_domain.Logger, ctx context.Context) {
+				logger.ReportError(ctx, nil, assert.AnError, "failed")
+			},
+			got: func(hook *mockHook) context.Context { return hook.lastErrorContext },
+		},
+	}
 
-	hook := &mockHook{}
-	logger.AddSpanLifecycleHook(hook)
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			logger := logger_domain.NewLogger(slog.New(slog.NewJSONHandler(io.Discard, nil)), otel.Tracer("test"))
+			hook := &mockHook{}
+			logger.AddSpanLifecycleHook(hook)
+			ctx := context.WithValue(context.Background(), hooksTestContextKey("test-key"), "test-value")
 
-	ctx := context.WithValue(context.Background(), hooksTestContextKey("test-key"), "test-value")
-	derivedLogger := logger.WithContext(ctx)
+			tc.call(logger.With(logger_domain.String("key", "value")), ctx)
 
-	_, span, _ := derivedLogger.Span(context.Background(), "context-span")
-	defer span.End()
-
-	assert.Equal(t, 1, hook.spanStartCalls, "hook should be called on context logger")
-	assert.Equal(t, "context-span", hook.lastSpanName)
+			got := tc.got(hook)
+			require.NotNil(t, got)
+			assert.Equal(t, "test-value", got.Value(hooksTestContextKey("test-key")))
+		})
+	}
 }
 
 func TestLogger_ReportError_CallsHook(t *testing.T) {
@@ -135,7 +159,7 @@ func TestLogger_ReportError_CallsHook(t *testing.T) {
 	defer span.End()
 
 	testErr := assert.AnError
-	spanLogger.ReportError(span, testErr, "test error message")
+	spanLogger.ReportError(ctx, span, testErr, "test error message")
 
 	assert.Equal(t, 1, hook.reportErrorCalls, "ReportError hook should be called")
 	assert.ErrorIs(t, hook.lastError, testErr, "error should be captured")
@@ -166,14 +190,4 @@ func TestLogger_HookIsolation_BetweenInstances(t *testing.T) {
 
 	assert.Equal(t, 1, hook2.spanStartCalls, "hook2 should only be called for logger2")
 	assert.Equal(t, "span2", hook2.lastSpanName)
-}
-
-func TestMockLogger_AddSpanLifecycleHook(t *testing.T) {
-	mockLogger := logger_domain.NewMockLogger()
-
-	hook := &mockHook{}
-	mockLogger.AddSpanLifecycleHook(hook)
-
-	hooks := logger_domain.GetHooks(mockLogger)
-	require.Len(t, hooks, 1, "mock logger should store the hook")
 }

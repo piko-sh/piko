@@ -230,7 +230,7 @@ func listenForServer(ctx context.Context, config Config) (net.Listener, error) {
 	}
 
 	if !config.AutoNextPort {
-		return listenOnPort(config.BindAddress, config.Port)
+		return listenOnPort(ctx, config.BindAddress, config.Port)
 	}
 
 	var lastErr error
@@ -244,10 +244,10 @@ func listenForServer(ctx context.Context, config Config) (net.Listener, error) {
 			return nil, fmt.Errorf("selecting a profiling port: %w", err)
 		}
 
-		listener, err := listenOnPort(config.BindAddress, currentPort)
+		listener, err := listenOnPort(ctx, config.BindAddress, currentPort)
 		if err == nil {
 			if attempt > 0 {
-				l.Notice("Profiling server using alternative port",
+				l.Notice(ctx, "Profiling server using alternative port",
 					logger_domain.Int("port", currentPort),
 					logger_domain.Int("requestedPort", config.Port))
 			}
@@ -260,7 +260,7 @@ func listenForServer(ctx context.Context, config Config) (net.Listener, error) {
 		}
 
 		lastErr = err
-		l.Trace("Profiling port in use, trying the next one",
+		l.Trace(ctx, "Profiling port in use, trying the next one",
 			logger_domain.Int("port", currentPort))
 	}
 
@@ -275,10 +275,10 @@ func listenForServer(ctx context.Context, config Config) (net.Listener, error) {
 //
 // Returns net.Listener which is the bound listener.
 // Returns error when the address could not be bound.
-func listenOnPort(bindAddress string, port int) (net.Listener, error) {
+func listenOnPort(ctx context.Context, bindAddress string, port int) (net.Listener, error) {
 	addr := net.JoinHostPort(bindAddress, strconv.Itoa(port))
 
-	listener, err := net.Listen("tcp", addr)
+	listener, err := new(net.ListenConfig).Listen(ctx, "tcp", addr)
 	if err != nil {
 		return nil, fmt.Errorf("listening on %s: %w", addr, err)
 	}

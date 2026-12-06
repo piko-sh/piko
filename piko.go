@@ -72,6 +72,13 @@ const (
 	// //line directives in generated code, so debuggers can set breakpoints in .pk files.
 	envDwarfLineDirectives = "PIKO_DWARF_LINE_DIRECTIVES"
 
+	// envPort names the environment variable that supplies the HTTP port unless WithPort
+	// overrides it.
+	envPort = "PIKO_PORT"
+
+	// maxPort is the highest TCP port number.
+	maxPort = 65535
+
 	// defaultComponentStartTimeout is the maximum time allowed for a lifecycle component to
 	// start before the start is considered failed.
 	defaultComponentStartTimeout = 30 * time.Second
@@ -247,6 +254,10 @@ type SSRServer struct {
 
 	// options holds bootstrap settings passed to ConfigAndContainer.
 	options []Option
+
+	// lifecycleStartedCount is the number of leading lifecycle components whose OnStart has
+	// succeeded. Shutdown hooks skip OnStop for components at or beyond this index.
+	lifecycleStartedCount atomic.Int64
 }
 
 // Configure appends additional bootstrap options to the server based on the supplied
@@ -289,8 +300,6 @@ func (s *SSRServer) RegisterLifecycle(component LifecycleComponent) {
 		return
 	}
 	s.lifecycleComponents = append(s.lifecycleComponents, component)
-	_, l := logger_domain.From(context.Background(), log)
-	l.Internal("Lifecycle component registered", logger_domain.String(logger_domain.FieldStrComponent, component.Name()))
 }
 
 // Setup bootstraps the configuration and creates the DI container without starting the
@@ -420,8 +429,7 @@ func (s *SSRServer) Generate(ctx context.Context, runMode string) error {
 // components fail to start, daemon bootstrap fails, or the daemon exits with an
 // unexpected error.
 func (s *SSRServer) Run(runMode string) error {
-	ctx := context.Background()
-	ctx, l := logger_domain.From(ctx, log)
+	ctx, l := logger_domain.From(context.Background(), log)
 	l = l.With(logger_domain.String(logger_domain.FieldStrContext, "piko.Run"))
 
 	dependencies, err := s.buildDependencies(ctx, runMode)
@@ -445,7 +453,7 @@ func (s *SSRServer) Run(runMode string) error {
 
 	defer func() {
 		if r := recover(); r != nil {
-			l.Error(fmt.Sprintf("Panic in main: %v", r))
+			l.Error(ctx, fmt.Sprintf("Panic in main: %v", r))
 			shutdown.Cleanup(ctx, shutdown.DefaultTimeout)
 			os.Exit(1)
 		}
@@ -460,7 +468,7 @@ func (s *SSRServer) Run(runMode string) error {
 	}()
 
 	if err := s.startLifecycleComponents(ctx); err != nil {
-		l.Error("Lifecycle component startup failed, running cleanup", logger_domain.Error(err))
+		l.Error(ctx, "Lifecycle component startup failed, running cleanup", logger_domain.Error(err))
 		shutdown.Cleanup(ctx, shutdown.DefaultTimeout)
 		return fmt.Errorf("failed to start lifecycle components: %w", err)
 	}
@@ -694,8 +702,6 @@ func (s *SSRServer) buildDependencies(ctx context.Context, runMode string) (*boo
 // Returns error when bootstrapping fails, the run mode is invalid, or the daemon exits
 // unexpectedly.
 func (s *SSRServer) startAndRunDaemon(ctx context.Context, runMode string, container *bootstrap.Container, dependencies *bootstrap.Dependencies) error {
-	ctx, l := logger_domain.From(ctx, log)
-
 	daemonConfig := bootstrap.NewDaemonConfig(container.GetServerConfig())
 	daemonConfig.IAmACatPerson = container.IsIAmACatPerson()
 	bannerInfo := daemon_domain.BuildStartupBannerInfo(daemonConfig, runMode, Version)
@@ -739,7 +745,7 @@ func (s *SSRServer) startAndRunDaemon(ctx context.Context, runMode string, conta
 	}
 	s.daemon = daemonService
 
-	return s.runDaemonForMode(ctx, runMode, l)
+	return s.runDaemonForMode(ctx, runMode)
 }
 
 // runDaemonForMode selects the appropriate daemon run method based on the mode, executes
@@ -747,10 +753,11 @@ func (s *SSRServer) startAndRunDaemon(ctx context.Context, runMode string, conta
 // stop.
 //
 // Takes runMode (string) which selects between prod and dev execution paths.
-// Takes l (logger_domain.Logger) which is the logger for reporting the outcome.
 //
 // Returns error when the run mode is invalid or the daemon exits unexpectedly.
-func (s *SSRServer) runDaemonForMode(ctx context.Context, runMode string, l logger_domain.Logger) error {
+func (s *SSRServer) runDaemonForMode(ctx context.Context, runMode string) error {
+	ctx, l := logger_domain.From(ctx, log)
+
 	var runErr error
 	switch runMode {
 	case RunModeProd:
@@ -762,11 +769,11 @@ func (s *SSRServer) runDaemonForMode(ctx context.Context, runMode string, l logg
 	}
 
 	if runErr != nil && !errors.Is(runErr, http.ErrServerClosed) {
-		l.Error("Daemon exited with an unexpected error", logger_domain.Error(runErr))
+		l.Error(ctx, "Daemon exited with an unexpected error", logger_domain.Error(runErr))
 		return runErr
 	}
 
-	l.Notice("Daemon stopped gracefully.")
+	l.Notice(ctx, "Daemon stopped gracefully.")
 	return nil
 }
 
@@ -781,11 +788,11 @@ func (s *SSRServer) startLifecycleComponents(ctx context.Context) error {
 		return nil
 	}
 
-	l.Internal("Starting lifecycle components...", logger_domain.Int("count", len(s.lifecycleComponents)))
+	l.Internal(ctx, "Starting lifecycle components...", logger_domain.Int("count", len(s.lifecycleComponents)))
 
-	for _, component := range s.lifecycleComponents {
+	for i, component := range s.lifecycleComponents {
 		componentLog := l.With(logger_domain.String(logger_domain.FieldStrComponent, component.Name()))
-		componentLog.Internal("Starting lifecycle component...")
+		componentLog.Internal(ctx, "Starting lifecycle component...")
 
 		timeout := defaultComponentStartTimeout
 		if t, ok := component.(LifecycleStartTimeout); ok {
@@ -798,14 +805,15 @@ func (s *SSRServer) startLifecycleComponents(ctx context.Context) error {
 		cancel()
 
 		if err != nil {
-			componentLog.Error("Failed to start lifecycle component", logger_domain.Error(err))
+			componentLog.Error(ctx, "Failed to start lifecycle component", logger_domain.Error(err))
 			return fmt.Errorf("lifecycle component %q failed to start: %w", component.Name(), err)
 		}
 
-		componentLog.Internal("Lifecycle component started successfully")
+		s.lifecycleStartedCount.Store(int64(i + 1))
+		componentLog.Internal(ctx, "Lifecycle component started successfully")
 	}
 
-	l.Internal("All lifecycle components started successfully")
+	l.Internal(ctx, "All lifecycle components started successfully")
 	return nil
 }
 
@@ -821,28 +829,30 @@ func (s *SSRServer) registerLifecycleShutdownHooks(ctx context.Context) {
 		return
 	}
 
+	ctx, l := logger_domain.From(ctx, log)
 	shutdownCtx := context.WithoutCancel(ctx)
 
-	for i := 0; i < len(s.lifecycleComponents); i++ {
-		component := s.lifecycleComponents[i]
-
-		shutdown.Register(shutdownCtx, fmt.Sprintf("LifecycleComponent:%s", component.Name()), func(ctx context.Context) error {
+	for i, component := range s.lifecycleComponents {
+		index := int64(i)
+		shutdown.Register(shutdownCtx, "LifecycleComponent:"+component.Name(), func(ctx context.Context) error {
 			ctx, componentLog := logger_domain.From(ctx, log)
 			componentLog = componentLog.With(logger_domain.String(logger_domain.FieldStrComponent, component.Name()))
-			componentLog.Internal("Stopping lifecycle component...")
+			if index >= s.lifecycleStartedCount.Load() {
+				componentLog.Internal(ctx, "Skipping OnStop for lifecycle component that did not start")
+				return nil
+			}
+			componentLog.Internal(ctx, "Stopping lifecycle component...")
 
 			if err := component.OnStop(ctx); err != nil {
-				componentLog.Error("Error stopping lifecycle component", logger_domain.Error(err))
-				return err
+				return fmt.Errorf("stopping lifecycle component %q: %w", component.Name(), err)
 			}
 
-			componentLog.Internal("Lifecycle component stopped successfully")
+			componentLog.Internal(ctx, "Lifecycle component stopped successfully")
 			return nil
 		})
 	}
 
-	_, sl := logger_domain.From(ctx, log)
-	sl.Internal("Registered shutdown hooks for lifecycle components", logger_domain.Int("count", len(s.lifecycleComponents)))
+	l.Internal(ctx, "Registered shutdown hooks for lifecycle components", logger_domain.Int("count", len(s.lifecycleComponents)))
 }
 
 // registerLifecycleHealthProbes registers health probes for lifecycle components. If a
@@ -856,7 +866,7 @@ func (s *SSRServer) registerLifecycleHealthProbes(container *bootstrap.Container
 		return
 	}
 
-	_, l := logger_domain.From(s.Container.GetAppContext(), log)
+	ctx, l := logger_domain.From(s.Container.GetAppContext(), log)
 	probeCount := 0
 	for _, component := range s.lifecycleComponents {
 		if probe, ok := component.(LifecycleHealthProbe); ok {
@@ -868,12 +878,12 @@ func (s *SSRServer) registerLifecycleHealthProbes(container *bootstrap.Container
 			container.AddCustomHealthProbe(adapter)
 			probeCount++
 
-			l.Internal("Registered health probe for lifecycle component", logger_domain.String(logger_domain.FieldStrComponent, component.Name()))
+			l.Internal(ctx, "Registered health probe for lifecycle component", logger_domain.String(logger_domain.FieldStrComponent, component.Name()))
 		}
 	}
 
 	if probeCount > 0 {
-		l.Internal("Registered health probes for lifecycle components", logger_domain.Int("count", probeCount))
+		l.Internal(ctx, "Registered health probes for lifecycle components", logger_domain.Int("count", probeCount))
 	}
 }
 
@@ -902,6 +912,15 @@ type OtlpTLSConfig = config.OtlpTLSConfig
 
 // LoggerConfig holds settings for the application logger. Pass to WithLogger.
 type LoggerConfig = logger_dto.Config
+
+// LoggerIntegrationConfig enables a third-party logging integration (such as Sentry) in
+// LoggerConfig.Integrations. The integration's adapter package must be imported, for
+// example piko.sh/piko/wdk/logger/logger_integration_sentry.
+type LoggerIntegrationConfig = logger_dto.IntegrationConfig
+
+// LoggerSentryConfig holds the Sentry settings for a LoggerIntegrationConfig whose Type
+// is "sentry".
+type LoggerSentryConfig = logger_dto.SentryConfig
 
 // StoragePresignConfig configures presigned URL support for storage operations. Pass to
 // WithStoragePresign.
@@ -1041,6 +1060,7 @@ func withEmbeddedDefaults(runMode string, options []bootstrap.Option) []bootstra
 	return append([]bootstrap.Option{
 		bootstrap.WithEmbeddedPikoFolder(fsys),
 		bootstrap.WithEmbeddedManifest(manifest),
+		bootstrap.WithEmbeddedModuleName(embedregistry.ModuleName()),
 	}, options...)
 }
 
@@ -1114,23 +1134,19 @@ func seoProductionSignal(mode string) *bool {
 	return new(mode == RunModeProd)
 }
 
-// New creates and sets up a new SSRServer instance.
+// New creates an SSR server with a default router.
 //
-// Configure the server through the supplied With* options. piko reads no configuration
-// files and almost no environment variables. The exceptions are PIKO_LOG_LEVEL, which
-// seeds the bootstrap logger level, and PIKO_DWARF_LINE_DIRECTIVES, which seeds
-// WithExperimentalDwarfLineDirectives so a development build can turn on .pk breakpoints
-// without a code change. Both are applied before opts, so an explicit option in opts
-// overrides them.
+// Explicit options override defaults from PIKO_LOG_LEVEL, PIKO_PORT and
+// PIKO_DWARF_LINE_DIRECTIVES. The server resolves its website configuration at startup.
 //
-// Takes opts (...bootstrap.Option) which configure the server behaviour.
+// Takes opts (...bootstrap.Option) which configure the server.
 //
-// Returns *SSRServer which is ready for use with default router and config.
+// Returns *SSRServer which is ready to configure or run.
 func New(opts ...bootstrap.Option) *SSRServer {
 	environmentOptions, err := environmentDefaultOptions(os.Getenv)
 	if err != nil {
-		_, l := logger_domain.From(context.Background(), log)
-		l.Warn("Ignoring an invalid environment variable", logger_domain.Error(err))
+		ctx, l := logger_domain.From(context.Background(), log)
+		l.Warn(ctx, "Ignoring an invalid environment variable", logger_domain.Error(err))
 	}
 	opts = append(environmentOptions, opts...)
 	server := SSRServer{}
@@ -1219,8 +1235,6 @@ func InitialiseForTesting(opts ...Option) *bootstrap.Container {
 // Returns error when logger setup fails, directory creation fails, or module registration
 // fails.
 func performGlobalSetup(ctx context.Context, container *bootstrap.Container, devMode bool) error {
-	ctx, l := logger_domain.From(ctx, log)
-
 	serverConfig := container.GetServerConfig()
 	if err := logger.Apply(bootstrap.NewOtelSetupConfig(serverConfig)); err != nil {
 		return fmt.Errorf("failed to apply logger configuration: %w", err)
@@ -1245,7 +1259,7 @@ func performGlobalSetup(ctx context.Context, container *bootstrap.Container, dev
 	}
 
 	if container != nil {
-		if err := setupFrontendModules(ctx, l, container, devMode); err != nil {
+		if err := setupFrontendModules(ctx, container, devMode); err != nil {
 			return err
 		}
 	}
@@ -1256,12 +1270,13 @@ func performGlobalSetup(ctx context.Context, container *bootstrap.Container, dev
 // setupFrontendModules configures frontend SRI, custom modules, and module HTML from the
 // container.
 //
-// Takes l (logger_domain.Logger) which logs diagnostic messages about module setup.
 // Takes container (*bootstrap.Container) which provides frontend module configuration.
 // Takes devMode (bool) which enables development-specific module setup.
 //
 // Returns error when a custom frontend module fails to register.
-func setupFrontendModules(ctx context.Context, l logger_domain.Logger, container *bootstrap.Container, devMode bool) error {
+func setupFrontendModules(ctx context.Context, container *bootstrap.Container, devMode bool) error {
+	ctx, l := logger_domain.From(ctx, log)
+
 	if devMode {
 		daemon_frontend.SetSRIEnabled(false)
 	} else {
@@ -1281,7 +1296,7 @@ func setupFrontendModules(ctx context.Context, l logger_domain.Logger, container
 	daemon_frontend.SetModuleHTML(preloadHTML, scriptHTML, configHTML)
 
 	if preloadHTML != "" || scriptHTML != "" {
-		l.Internal("Frontend modules configured",
+		l.Internal(ctx, "Frontend modules configured",
 			logger_domain.Int("builtin_count", len(container.GetFrontendModules())),
 			logger_domain.Int("custom_count", len(container.GetCustomFrontendModules())))
 	}
@@ -1326,19 +1341,32 @@ func ensurePikoInternalDir(baseDir, internalPath string) error {
 // Returns error which wraps errInvalidEnvironmentValue when a variable cannot be parsed.
 func environmentDefaultOptions(lookup func(string) string) ([]bootstrap.Option, error) {
 	var options []bootstrap.Option
+	var problems []error
 	if level := lookup("PIKO_LOG_LEVEL"); level != "" {
 		options = append(options, bootstrap.WithLogLevel(level))
 	}
 
-	rawDwarf := strings.TrimSpace(lookup(envDwarfLineDirectives))
-	if rawDwarf == "" {
-		return options, nil
+	if rawPort := strings.TrimSpace(lookup(envPort)); rawPort != "" {
+		port, err := strconv.Atoi(rawPort)
+		switch {
+		case err != nil:
+			problems = append(problems, fmt.Errorf("%w: %s=%q is not a number: %w", errInvalidEnvironmentValue, envPort, rawPort, err))
+		case port < 0 || port > maxPort:
+			problems = append(problems, fmt.Errorf("%w: %s=%q is not a port from 0 to %d", errInvalidEnvironmentValue, envPort, rawPort, maxPort))
+		default:
+			options = append(options, bootstrap.WithPort(port))
+		}
 	}
-	enabled, err := strconv.ParseBool(rawDwarf)
-	if err != nil {
-		return options, fmt.Errorf("%w: %s=%q is not a boolean: %w", errInvalidEnvironmentValue, envDwarfLineDirectives, rawDwarf, err)
+
+	if rawDwarf := strings.TrimSpace(lookup(envDwarfLineDirectives)); rawDwarf != "" {
+		enabled, err := strconv.ParseBool(rawDwarf)
+		if err != nil {
+			problems = append(problems, fmt.Errorf("%w: %s=%q is not a boolean: %w", errInvalidEnvironmentValue, envDwarfLineDirectives, rawDwarf, err))
+		} else {
+			options = append(options, bootstrap.WithExperimentalDwarfLineDirectives(enabled))
+		}
 	}
-	return append(options, bootstrap.WithExperimentalDwarfLineDirectives(enabled)), nil
+	return options, errors.Join(problems...)
 }
 
 // bannerURL builds the URL the startup banner shows for a bound listener.

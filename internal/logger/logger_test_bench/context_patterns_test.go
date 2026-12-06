@@ -33,7 +33,7 @@ import (
 	"piko.sh/piko/internal/logger/logger_test"
 )
 
-func setupDiscardLogger(b *testing.B) logger_domain.Logger {
+func setupDiscardLogger(b *testing.B) *logger_domain.Logger {
 	b.Helper()
 	otel.SetTracerProvider(noopTracerProvider())
 	handler := slog.NewJSONHandler(io.Discard, nil)
@@ -44,7 +44,7 @@ func setupDiscardLogger(b *testing.B) logger_domain.Logger {
 	return logger_domain.GetLogger("bench")
 }
 
-func getPackageLogger(b *testing.B) logger_domain.Logger {
+func getPackageLogger(b *testing.B) *logger_domain.Logger {
 	b.Helper()
 	otel.SetTracerProvider(noopTracerProvider())
 	handler := slog.NewJSONHandler(io.Discard, nil)
@@ -57,12 +57,12 @@ func BenchmarkPattern_PackageGlobal_Log(b *testing.B) {
 	b.ResetTimer()
 
 	for b.Loop() {
-		pkgLog.Info("message", slog.String("key", "value"))
+		pkgLog.Info(context.Background(), "message", slog.String("key", "value"))
 	}
 }
 
-func doWorkWithLoggerArg(log logger_domain.Logger) {
-	log.Info("message", slog.String("key", "value"))
+func doWorkWithLoggerArg(log *logger_domain.Logger) {
+	log.Info(context.Background(), "message", slog.String("key", "value"))
 }
 
 func BenchmarkPattern_LoggerArg_Log(b *testing.B) {
@@ -77,7 +77,7 @@ func BenchmarkPattern_LoggerArg_Log(b *testing.B) {
 
 func doWorkWithContextLogger(ctx context.Context) {
 	_, l := logger_domain.From(ctx, nil)
-	l.Info("message", slog.String("key", "value"))
+	l.Info(ctx, "message", slog.String("key", "value"))
 }
 
 func BenchmarkPattern_FromContext_Log(b *testing.B) {
@@ -91,9 +91,9 @@ func BenchmarkPattern_FromContext_Log(b *testing.B) {
 	}
 }
 
-func doWorkWithContextLoggerFallback(ctx context.Context, fallback logger_domain.Logger) {
+func doWorkWithContextLoggerFallback(ctx context.Context, fallback *logger_domain.Logger) {
 	_, l := logger_domain.From(ctx, fallback)
-	l.Info("message", slog.String("key", "value"))
+	l.Info(ctx, "message", slog.String("key", "value"))
 }
 
 func BenchmarkPattern_FromContextFallback_Log(b *testing.B) {
@@ -143,7 +143,7 @@ func BenchmarkFrom_LoggerAbsent_WithFallback(b *testing.B) {
 
 type contextDepthKey int
 
-func buildDeepContext(depth int, log logger_domain.Logger) context.Context {
+func buildDeepContext(depth int, log *logger_domain.Logger) context.Context {
 	ctx := logger_domain.WithLogger(context.Background(), log)
 	for i := range depth {
 		ctx = context.WithValue(ctx, contextDepthKey(i), i)
@@ -205,15 +205,15 @@ func BenchmarkRequest_PackageGlobal(b *testing.B) {
 	var repo func(context.Context)
 
 	requestHandler = func(_ context.Context) {
-		pkgLog.Info("handler", slog.String("step", "1"))
+		pkgLog.Info(ctx, "handler", slog.String("step", "1"))
 		service(ctx)
 	}
 	service = func(_ context.Context) {
-		pkgLog.Info("service", slog.String("step", "2"))
+		pkgLog.Info(ctx, "service", slog.String("step", "2"))
 		repo(ctx)
 	}
 	repo = func(_ context.Context) {
-		pkgLog.Info("repo", slog.String("step", "3"))
+		pkgLog.Info(ctx, "repo", slog.String("step", "3"))
 	}
 
 	b.ReportAllocs()
@@ -224,18 +224,18 @@ func BenchmarkRequest_PackageGlobal(b *testing.B) {
 	}
 }
 
-func requestHandler_LoggerArg(ctx context.Context, log logger_domain.Logger) {
-	log.Info("handler", slog.String("step", "1"))
+func requestHandler_LoggerArg(ctx context.Context, log *logger_domain.Logger) {
+	log.Info(ctx, "handler", slog.String("step", "1"))
 	service_LoggerArg(ctx, log)
 }
 
-func service_LoggerArg(ctx context.Context, log logger_domain.Logger) {
-	log.Info("service", slog.String("step", "2"))
+func service_LoggerArg(ctx context.Context, log *logger_domain.Logger) {
+	log.Info(ctx, "service", slog.String("step", "2"))
 	repo_LoggerArg(ctx, log)
 }
 
-func repo_LoggerArg(ctx context.Context, log logger_domain.Logger) {
-	log.Info("repo", slog.String("step", "3"))
+func repo_LoggerArg(ctx context.Context, log *logger_domain.Logger) {
+	log.Info(ctx, "repo", slog.String("step", "3"))
 }
 
 func BenchmarkRequest_LoggerArg(b *testing.B) {
@@ -251,19 +251,19 @@ func BenchmarkRequest_LoggerArg(b *testing.B) {
 
 func requestHandler_FromContext(ctx context.Context) {
 	_, l := logger_domain.From(ctx, nil)
-	l.Info("handler", slog.String("step", "1"))
+	l.Info(ctx, "handler", slog.String("step", "1"))
 	service_FromContext(ctx)
 }
 
 func service_FromContext(ctx context.Context) {
 	_, l := logger_domain.From(ctx, nil)
-	l.Info("service", slog.String("step", "2"))
+	l.Info(ctx, "service", slog.String("step", "2"))
 	repo_FromContext(ctx)
 }
 
 func repo_FromContext(ctx context.Context) {
 	_, l := logger_domain.From(ctx, nil)
-	l.Info("repo", slog.String("step", "3"))
+	l.Info(ctx, "repo", slog.String("step", "3"))
 }
 
 func BenchmarkRequest_FromContext(b *testing.B) {
@@ -497,7 +497,7 @@ func BenchmarkAutoCaller_Enabled(b *testing.B) {
 	b.ResetTimer()
 
 	for b.Loop() {
-		log.Info("message", slog.String("key", "value"))
+		log.Info(context.Background(), "message", slog.String("key", "value"))
 	}
 }
 
@@ -508,7 +508,7 @@ func BenchmarkAutoCaller_Disabled(b *testing.B) {
 	b.ResetTimer()
 
 	for b.Loop() {
-		log.Info("message", slog.String("key", "value"))
+		log.Info(context.Background(), "message", slog.String("key", "value"))
 	}
 }
 
@@ -524,6 +524,6 @@ func BenchmarkAutoCaller_DisabledLevel(b *testing.B) {
 	b.ResetTimer()
 
 	for b.Loop() {
-		log.Debug("this should be skipped entirely")
+		log.Debug(context.Background(), "this should be skipped entirely")
 	}
 }

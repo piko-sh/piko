@@ -22,7 +22,6 @@ import (
 	"context"
 	"encoding/hex"
 	"fmt"
-	"io/fs"
 	"sync"
 	"testing"
 	"time"
@@ -92,128 +91,6 @@ func (m *mockFileHashCache) Persist(_ context.Context) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	return m.persistErr
-}
-
-func TestIsRelevantGoFile(t *testing.T) {
-	testCases := []struct {
-		name     string
-		filename string
-		expected bool
-	}{
-		{
-			name:     "regular go file",
-			filename: "main.go",
-			expected: true,
-		},
-		{
-			name:     "test file",
-			filename: "main_test.go",
-			expected: false,
-		},
-		{
-			name:     "not a go file",
-			filename: "readme.md",
-			expected: false,
-		},
-		{
-			name:     "go file in path",
-			filename: "handler.go",
-			expected: true,
-		},
-		{
-			name:     "test file with prefix",
-			filename: "something_test.go",
-			expected: false,
-		},
-		{
-			name:     "file ending in go but not go extension",
-			filename: "mango",
-			expected: false,
-		},
-		{
-			name:     "empty string",
-			filename: "",
-			expected: false,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			result := isRelevantGoFile(tc.filename)
-			assert.Equal(t, tc.expected, result)
-		})
-	}
-}
-
-func TestHandleDirEntry(t *testing.T) {
-	s := &coordinatorService{}
-
-	testCases := []struct {
-		name        string
-		dirname     string
-		description string
-		expectSkip  bool
-	}{
-		{
-			name:        "regular directory",
-			dirname:     "src",
-			expectSkip:  false,
-			description: "Regular directories should not be skipped",
-		},
-		{
-			name:        "hidden directory (git)",
-			dirname:     ".git",
-			expectSkip:  true,
-			description: "Hidden directories should be skipped",
-		},
-		{
-			name:        "hidden directory (vscode)",
-			dirname:     ".vscode",
-			expectSkip:  true,
-			description: "IDE directories should be skipped",
-		},
-		{
-			name:        "vendor directory",
-			dirname:     "vendor",
-			expectSkip:  true,
-			description: "Vendor directory should be skipped",
-		},
-		{
-			name:        "dist directory",
-			dirname:     "dist",
-			expectSkip:  true,
-			description: "Build output directory should be skipped",
-		},
-		{
-			name:        "node_modules directory",
-			dirname:     "node_modules",
-			expectSkip:  true,
-			description: "Node modules should be skipped",
-		},
-		{
-			name:        "components directory",
-			dirname:     "components",
-			expectSkip:  false,
-			description: "Source directories should not be skipped",
-		},
-		{
-			name:        "hidden directory (idea)",
-			dirname:     ".idea",
-			expectSkip:  true,
-			description: "IDE directories should be skipped",
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			err := s.handleDirEntry(tc.dirname)
-			if tc.expectSkip {
-				assert.ErrorIs(t, err, fs.SkipDir, tc.description)
-			} else {
-				assert.NoError(t, err, tc.description)
-			}
-		})
-	}
 }
 
 func TestGetEntrypointPaths(t *testing.T) {
@@ -487,11 +364,11 @@ func importsFromReader(reader annotator_domain.FSReaderPort) func(ctx context.Co
 		if err != nil {
 			return nil, fmt.Errorf("failed to read file during hash discovery '%s': %w", path, err)
 		}
-		facts, err := computeScriptFacts(ctx, path, content)
+		facts, err := annotator_domain.NewComponentFactsSource(nil, annotator_domain.AnnotatorPathsConfig{}).ComponentFacts(ctx, nil, path, content)
 		if err != nil {
 			return nil, err
 		}
-		return facts.pkImports, nil
+		return facts.PKImports, nil
 	}
 }
 

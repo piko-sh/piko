@@ -19,14 +19,15 @@
 package templater_domain_test
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"testing"
 
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/config"
-	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/i18n/i18n_domain"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 	"piko.sh/piko/internal/templater/templater_domain"
 	"piko.sh/piko/internal/templater/templater_dto"
 )
@@ -63,7 +64,7 @@ func NewTestFixture(t *testing.T) *TestFixture {
 }
 
 func (f *TestFixture) RegisterTestComponent(packagePath string, ast *ast_domain.TemplateAST) {
-	f.Registry.RegisterASTFunc(packagePath, func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*generator_dto.RuntimeDiagnostic) {
+	f.Registry.RegisterASTFunc(packagePath, func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
 		return ast, templater_dto.InternalMetadata{}, nil
 	})
 }
@@ -119,13 +120,7 @@ func NewTestASTWithElement(tagName string, children ...*ast_domain.TemplateNode)
 }
 
 func NewTestRequest(method, url string) *http.Request {
-	return httptest.NewRequest(method, url, nil)
-}
-
-func NewTestRequestWithLocale(method, url, locale string) *http.Request {
-	request := httptest.NewRequest(method, url, nil)
-	request.Header.Set("Accept-Language", locale)
-	return request
+	return httptest.NewRequestWithContext(context.Background(), method, url, nil)
 }
 
 func NewTestResponseWriter() *httptest.ResponseRecorder {
@@ -138,12 +133,12 @@ func NewTestConfig() *config.WebsiteConfig {
 
 func NewTestMetadata() templater_dto.InternalMetadata {
 	return templater_dto.InternalMetadata{
-		AssetRefs:  []templater_dto.AssetRef{},
+		AssetRefs:  []pagecontract_dto.AssetRef{},
 		CustomTags: []string{},
 	}
 }
 
-func NewTestMetadataWithAssets(assets []templater_dto.AssetRef) templater_dto.InternalMetadata {
+func NewTestMetadataWithAssets(assets []pagecontract_dto.AssetRef) templater_dto.InternalMetadata {
 	return templater_dto.InternalMetadata{
 		AssetRefs:  assets,
 		CustomTags: []string{},

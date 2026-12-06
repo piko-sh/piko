@@ -34,13 +34,19 @@ import (
 
 // Config holds configuration for the astiav video provider.
 type Config struct {
+	// VideoServiceConfig holds the limits (resolution, bitrate, file size, timeout) the
+	// video service enforces. When this provider is the default video provider and
+	// piko.WithVideoServiceConfig is not used, Piko applies these limits. Zero fields keep
+	// their defaults.
 	media.VideoServiceConfig
 
 	// MaxConcurrentTranscodes sets the maximum number of transcode operations that can run
 	// at the same time. Defaults to 10.
 	MaxConcurrentTranscodes int
 
-	// EnableHWAccel enables hardware acceleration when supported.
+	// EnableHWAccel logs a warning when set.
+	//
+	// Deprecated: The provider supports only software transcoding.
 	EnableHWAccel bool
 }
 
@@ -52,6 +58,9 @@ type Provider struct {
 
 	// semaphore limits concurrent transcoding operations.
 	semaphore chan struct{}
+
+	// serviceConfig holds the video service limits from Config.VideoServiceConfig.
+	serviceConfig media.VideoServiceConfig
 
 	// maxConcurrent is the maximum number of concurrent transcoding operations.
 	maxConcurrent int
@@ -80,17 +89,28 @@ func NewProvider(config Config) (*Provider, error) {
 
 	p := &Provider{
 		codecRegistry: NewCodecRegistry(),
+		serviceConfig: config.VideoServiceConfig,
 		maxConcurrent: maxConcurrent,
 		semaphore:     make(chan struct{}, maxConcurrent),
 	}
 
-	_, l := logger.From(context.Background(), log)
-	l.Internal("Initialised astiav video provider",
-		logger.Int("maxConcurrent", p.maxConcurrent),
-		logger.String("supportedCodecs", fmt.Sprintf("%v", p.codecRegistry.SupportedCodecs())),
-	)
+	if config.EnableHWAccel {
+		ctx, l := logger.From(context.Background(), log)
+		l.Warn(ctx, "EnableHWAccel is set but hardware acceleration is not implemented, "+
+			"so the astiav provider transcodes in software")
+	}
 
 	return p, nil
+}
+
+// VideoServiceConfig returns the video service limits from Config.VideoServiceConfig.
+// Piko reads them when this provider is the default video provider and
+// piko.WithVideoServiceConfig is not used.
+//
+// Returns media.VideoServiceConfig which holds the limits, or a zero value when none were
+// set.
+func (p *Provider) VideoServiceConfig() media.VideoServiceConfig {
+	return p.serviceConfig
 }
 
 // Transcode converts video from one format/codec to another. Delegates the actual
@@ -116,7 +136,7 @@ func (p *Provider) Transcode(ctx context.Context, input io.Reader, spec media.Tr
 	defer span.End()
 
 	if err := p.acquireSemaphore(ctx); err != nil {
-		l.Warn("Transcode cancelled before starting")
+		l.Warn(ctx, "Transcode cancelled before starting")
 		return nil, err
 	}
 	defer func() { <-p.semaphore }()
@@ -125,11 +145,11 @@ func (p *Provider) Transcode(ctx context.Context, input io.Reader, spec media.Tr
 	defer ActiveTranscodes.Add(ctx, -1)
 
 	if err := p.validateTranscodeSpec(ctx, &spec); err != nil {
-		l.ReportError(span, err, "Transcode spec validation failed")
+		l.ReportError(ctx, span, err, "Transcode spec validation failed")
 		return nil, err
 	}
 
-	return p.startTranscodeGoroutine(ctx, input, spec, l)
+	return p.startTranscodeGoroutine(ctx, input, spec)
 }
 
 // ExtractCapabilities analyses input video and returns metadata.
@@ -148,11 +168,11 @@ func (p *Provider) ExtractCapabilities(ctx context.Context, input io.Reader) (me
 	caps := media.VideoCapabilities{}
 	caps.SupportedCodecs = p.codecRegistry.SupportedCodecs()
 	caps.SupportedFormats = []string{"mp4", "webm", "mkv"}
-	caps.SupportsHLS = true
+	caps.SupportsHLS = false
 
 	inputCtx, err := p.createInputFormatContext(ctx, input)
 	if err != nil {
-		l.ReportError(span, err, "Failed to create input format context")
+		l.ReportError(ctx, span, err, "Failed to create input format context")
 		return caps, err
 	}
 	defer inputCtx.Free()
@@ -196,17 +216,16 @@ func (p *Provider) SupportsCodec(codec string) bool {
 	return p.codecRegistry.SupportsCodec(codec)
 }
 
-// TranscodeHLS is the planned HLS manifest and segment generator. The current build
-// returns an unimplemented error.
+// TranscodeHLS reports that this provider cannot generate HLS output.
 //
-// Returns media.HLSResult which contains the manifest and segment paths.
-// Returns error when the transcoding fails.
+// Returns media.HLSResult which is always the zero value.
+// Returns error which always reports that HLS transcoding is unimplemented.
 func (*Provider) TranscodeHLS(ctx context.Context, _ io.Reader, _ media.HLSSpec) (media.HLSResult, error) {
 	ctx, l := logger.From(ctx, log)
 	ctx, span, l := l.Span(ctx, "Provider.TranscodeHLS")
 	defer span.End()
 
-	l.Warn("HLS transcoding not yet implemented (Phase 3)")
+	l.Warn(ctx, "HLS transcoding not yet implemented (Phase 3)")
 	return media.HLSResult{}, errors.New("HLS transcoding not yet implemented")
 }
 
@@ -227,21 +246,21 @@ func (p *Provider) ExtractThumbnail(ctx context.Context, input io.Reader, spec m
 	defer span.End()
 
 	if err := p.acquireSemaphore(ctx); err != nil {
-		l.Warn("Thumbnail extraction cancelled before starting")
+		l.Warn(ctx, "Thumbnail extraction cancelled before starting")
 		return nil, err
 	}
 	defer func() { <-p.semaphore }()
 
 	inputCtx, err := p.createInputFormatContext(ctx, input)
 	if err != nil {
-		l.ReportError(span, err, "Failed to create input format context")
+		l.ReportError(ctx, span, err, "Failed to create input format context")
 		return nil, err
 	}
 	defer inputCtx.Free()
 
 	frame, err := p.decodeThumbnailFrame(ctx, inputCtx, spec)
 	if err != nil {
-		l.ReportError(span, err, "Failed to decode thumbnail frame")
+		l.ReportError(ctx, span, err, "Failed to decode thumbnail frame")
 		return nil, err
 	}
 	defer frame.Free()
@@ -281,21 +300,21 @@ func (p *Provider) validateTranscodeSpec(ctx context.Context, spec *media.Transc
 	return nil
 }
 
-// startTranscodeGoroutine spawns the asynchronous transcode pipeline and returns a reader
-// for consuming the output.
+// startTranscodeGoroutine starts transcoding and returns a reader immediately. The
+// caller must close the reader when finished.
 //
-// Takes input (io.Reader) which provides the source video data.
-// Takes spec (media.TranscodeSpec) which defines the transcode settings.
-// Takes l (logger.Logger) which is used for logging within the spawned goroutine.
+// Takes input (io.Reader) which supplies the source video.
+// Takes spec (media.TranscodeSpec) which sets the encoding options.
 //
-// Returns io.ReadCloser which streams the transcoded output.
-// Returns error when the pipe cannot be created.
+// Returns io.ReadCloser which streams the output and reports transcoding errors on
+// read.
+// Returns error which is always nil.
 //
-// Safe for concurrent use; the spawned goroutine writes to an io.Pipe independently of
-// the caller.
+// Concurrency: A goroutine reads input until transcoding ends.
 func (p *Provider) startTranscodeGoroutine(
-	ctx context.Context, input io.Reader, spec media.TranscodeSpec, l logger.Logger,
+	ctx context.Context, input io.Reader, spec media.TranscodeSpec,
 ) (io.ReadCloser, error) {
+	ctx, l := logger.From(ctx, log)
 	startTime := time.Now()
 	outputReader, outputWriter := io.Pipe()
 
@@ -303,7 +322,7 @@ func (p *Provider) startTranscodeGoroutine(
 		defer outputWriter.Close()
 
 		if err := p.runTranscode(ctx, input, outputWriter, spec); err != nil {
-			l.Error("Transcoding failed", logger.Error(err))
+			l.Error(ctx, "Transcoding failed", logger.Error(err))
 			TranscodeErrorCount.Add(ctx, 1)
 			_ = outputWriter.CloseWithError(err)
 			return
@@ -348,7 +367,7 @@ func (p *Provider) decodeThumbnailFrame(
 			videoStreamIndex, timestampPts,
 			astiav.NewSeekFlags(astiav.SeekFlagBackward),
 		); err != nil {
-			l.Trace("Seek failed, using first frame", logger.Error(err))
+			l.Trace(ctx, "Seek failed, using first frame", logger.Error(err))
 		}
 	}
 
@@ -633,7 +652,7 @@ func (*Provider) createInputFormatContext(ctx context.Context, input io.Reader) 
 	inputFormatContext := astiav.AllocFormatContext()
 	if inputFormatContext == nil {
 		err := errors.New("failed to allocate input format context")
-		l.ReportError(span, err, "Allocation failed")
+		l.ReportError(ctx, span, err, "Allocation failed")
 		return nil, err
 	}
 
@@ -650,7 +669,7 @@ func (*Provider) createInputFormatContext(ctx context.Context, input io.Reader) 
 	)
 	if err != nil {
 		inputFormatContext.Free()
-		l.ReportError(span, err, "Failed to create IO context")
+		l.ReportError(ctx, span, err, "Failed to create IO context")
 		return nil, fmt.Errorf("creating IO context: %w", err)
 	}
 
@@ -658,13 +677,13 @@ func (*Provider) createInputFormatContext(ctx context.Context, input io.Reader) 
 
 	if err := inputFormatContext.OpenInput("", nil, nil); err != nil {
 		inputFormatContext.Free()
-		l.ReportError(span, err, "Failed to open input")
+		l.ReportError(ctx, span, err, "Failed to open input")
 		return nil, fmt.Errorf("opening input: %w", err)
 	}
 
 	if err := inputFormatContext.FindStreamInfo(nil); err != nil {
 		inputFormatContext.Free()
-		l.ReportError(span, err, "Failed to find stream info")
+		l.ReportError(ctx, span, err, "Failed to find stream info")
 		return nil, fmt.Errorf("finding stream info: %w", err)
 	}
 

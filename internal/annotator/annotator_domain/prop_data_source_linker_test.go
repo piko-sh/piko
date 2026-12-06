@@ -21,6 +21,7 @@ package annotator_domain
 import (
 	"context"
 	goast "go/ast"
+	"reflect"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -30,6 +31,8 @@ import (
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/inspector/inspector_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
+	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/testutil/allocbudget"
 )
 
 func TestIsPartialInvocationNode(t *testing.T) {
@@ -656,11 +659,9 @@ func TestVisitStructuralDirectives(t *testing.T) {
 
 	t.Run("visits DirIf expression", func(t *testing.T) {
 		t.Parallel()
-		node := &ast_domain.TemplateNode{
-			DirIf: &ast_domain.Directive{
-				Expression: &ast_domain.Identifier{Name: "visible"},
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
+			Expression: &ast_domain.Identifier{Name: "visible"},
+		})
 		var visited []string
 		visitStructuralDirectives(node, func(e ast_domain.Expression) {
 			visited = append(visited, e.String())
@@ -670,11 +671,9 @@ func TestVisitStructuralDirectives(t *testing.T) {
 
 	t.Run("visits DirElseIf expression", func(t *testing.T) {
 		t.Parallel()
-		node := &ast_domain.TemplateNode{
-			DirElseIf: &ast_domain.Directive{
-				Expression: &ast_domain.Identifier{Name: "altCond"},
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveElseIf, &ast_domain.Directive{
+			Expression: &ast_domain.Identifier{Name: "altCond"},
+		})
 		var visited []string
 		visitStructuralDirectives(node, func(e ast_domain.Expression) {
 			visited = append(visited, e.String())
@@ -684,11 +683,9 @@ func TestVisitStructuralDirectives(t *testing.T) {
 
 	t.Run("visits DirFor expression", func(t *testing.T) {
 		t.Parallel()
-		node := &ast_domain.TemplateNode{
-			DirFor: &ast_domain.Directive{
-				Expression: &ast_domain.Identifier{Name: "collection"},
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+			Expression: &ast_domain.Identifier{Name: "collection"},
+		})
 		var visited []string
 		visitStructuralDirectives(node, func(e ast_domain.Expression) {
 			visited = append(visited, e.String())
@@ -698,11 +695,9 @@ func TestVisitStructuralDirectives(t *testing.T) {
 
 	t.Run("visits DirShow expression", func(t *testing.T) {
 		t.Parallel()
-		node := &ast_domain.TemplateNode{
-			DirShow: &ast_domain.Directive{
-				Expression: &ast_domain.Identifier{Name: "shown"},
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveShow, &ast_domain.Directive{
+			Expression: &ast_domain.Identifier{Name: "shown"},
+		})
 		var visited []string
 		visitStructuralDirectives(node, func(e ast_domain.Expression) {
 			visited = append(visited, e.String())
@@ -712,12 +707,7 @@ func TestVisitStructuralDirectives(t *testing.T) {
 
 	t.Run("visits all structural directives when present", func(t *testing.T) {
 		t.Parallel()
-		node := &ast_domain.TemplateNode{
-			DirIf:     &ast_domain.Directive{Expression: &ast_domain.Identifier{Name: "a"}},
-			DirElseIf: &ast_domain.Directive{Expression: &ast_domain.Identifier{Name: "b"}},
-			DirFor:    &ast_domain.Directive{Expression: &ast_domain.Identifier{Name: "c"}},
-			DirShow:   &ast_domain.Directive{Expression: &ast_domain.Identifier{Name: "d"}},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{Expression: &ast_domain.Identifier{Name: "a"}}).SetDirective(ast_domain.DirectiveElseIf, &ast_domain.Directive{Expression: &ast_domain.Identifier{Name: "b"}}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{Expression: &ast_domain.Identifier{Name: "c"}}).SetDirective(ast_domain.DirectiveShow, &ast_domain.Directive{Expression: &ast_domain.Identifier{Name: "d"}})
 		var visited []string
 		visitStructuralDirectives(node, func(e ast_domain.Expression) {
 			visited = append(visited, e.String())
@@ -737,10 +727,7 @@ func TestVisitStructuralDirectives(t *testing.T) {
 
 	t.Run("skips directives with nil expressions", func(t *testing.T) {
 		t.Parallel()
-		node := &ast_domain.TemplateNode{
-			DirIf:  &ast_domain.Directive{},
-			DirFor: &ast_domain.Directive{},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{})
 		callCount := 0
 		visitStructuralDirectives(node, func(_ ast_domain.Expression) {
 			callCount++
@@ -754,11 +741,9 @@ func TestVisitContentDirectives(t *testing.T) {
 
 	t.Run("visits DirText expression", func(t *testing.T) {
 		t.Parallel()
-		node := &ast_domain.TemplateNode{
-			DirText: &ast_domain.Directive{
-				Expression: &ast_domain.Identifier{Name: "content"},
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveText, &ast_domain.Directive{
+			Expression: &ast_domain.Identifier{Name: "content"},
+		})
 		var visited []string
 		visitContentDirectives(node, func(e ast_domain.Expression) {
 			visited = append(visited, e.String())
@@ -768,11 +753,9 @@ func TestVisitContentDirectives(t *testing.T) {
 
 	t.Run("visits DirHTML expression", func(t *testing.T) {
 		t.Parallel()
-		node := &ast_domain.TemplateNode{
-			DirHTML: &ast_domain.Directive{
-				Expression: &ast_domain.Identifier{Name: "rawHTML"},
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveHTML, &ast_domain.Directive{
+			Expression: &ast_domain.Identifier{Name: "rawHTML"},
+		})
 		var visited []string
 		visitContentDirectives(node, func(e ast_domain.Expression) {
 			visited = append(visited, e.String())
@@ -782,10 +765,7 @@ func TestVisitContentDirectives(t *testing.T) {
 
 	t.Run("visits all content directives when present", func(t *testing.T) {
 		t.Parallel()
-		node := &ast_domain.TemplateNode{
-			DirText: &ast_domain.Directive{Expression: &ast_domain.Identifier{Name: "text"}},
-			DirHTML: &ast_domain.Directive{Expression: &ast_domain.Identifier{Name: "html"}},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveText, &ast_domain.Directive{Expression: &ast_domain.Identifier{Name: "text"}}).SetDirective(ast_domain.DirectiveHTML, &ast_domain.Directive{Expression: &ast_domain.Identifier{Name: "html"}})
 		var visited []string
 		visitContentDirectives(node, func(e ast_domain.Expression) {
 			visited = append(visited, e.String())
@@ -795,9 +775,7 @@ func TestVisitContentDirectives(t *testing.T) {
 
 	t.Run("skips nil and nil-expression directives", func(t *testing.T) {
 		t.Parallel()
-		node := &ast_domain.TemplateNode{
-			DirText: &ast_domain.Directive{},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveText, &ast_domain.Directive{})
 		callCount := 0
 		visitContentDirectives(node, func(_ ast_domain.Expression) {
 			callCount++
@@ -811,11 +789,9 @@ func TestVisitModelDirective(t *testing.T) {
 
 	t.Run("visits model expression when present", func(t *testing.T) {
 		t.Parallel()
-		node := &ast_domain.TemplateNode{
-			DirModel: &ast_domain.Directive{
-				Expression: &ast_domain.Identifier{Name: "formValue"},
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveModel, &ast_domain.Directive{
+			Expression: &ast_domain.Identifier{Name: "formValue"},
+		})
 		var visited []string
 		visitModelDirective(node, func(e ast_domain.Expression) {
 			visited = append(visited, e.String())
@@ -835,9 +811,7 @@ func TestVisitModelDirective(t *testing.T) {
 
 	t.Run("skips model directive with nil expression", func(t *testing.T) {
 		t.Parallel()
-		node := &ast_domain.TemplateNode{
-			DirModel: &ast_domain.Directive{},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveModel, &ast_domain.Directive{})
 		callCount := 0
 		visitModelDirective(node, func(_ ast_domain.Expression) {
 			callCount++
@@ -851,12 +825,10 @@ func TestVisitBindDirectives(t *testing.T) {
 
 	t.Run("visits all bind expressions", func(t *testing.T) {
 		t.Parallel()
-		node := &ast_domain.TemplateNode{
-			Binds: map[string]*ast_domain.Directive{
-				"title": {Expression: &ast_domain.Identifier{Name: "pageTitle"}},
-				"href":  {Expression: &ast_domain.Identifier{Name: "link"}},
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetBinds(map[string]*ast_domain.Directive{
+			"title": {Expression: &ast_domain.Identifier{Name: "pageTitle"}},
+			"href":  {Expression: &ast_domain.Identifier{Name: "link"}},
+		})
 		var visited []string
 		visitBindDirectives(node, func(e ast_domain.Expression) {
 			visited = append(visited, e.String())
@@ -868,11 +840,9 @@ func TestVisitBindDirectives(t *testing.T) {
 
 	t.Run("skips nil bind entries", func(t *testing.T) {
 		t.Parallel()
-		node := &ast_domain.TemplateNode{
-			Binds: map[string]*ast_domain.Directive{
-				"title": nil,
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetBinds(map[string]*ast_domain.Directive{
+			"title": nil,
+		})
 		callCount := 0
 		visitBindDirectives(node, func(_ ast_domain.Expression) {
 			callCount++
@@ -882,11 +852,9 @@ func TestVisitBindDirectives(t *testing.T) {
 
 	t.Run("skips bind entries with nil expressions", func(t *testing.T) {
 		t.Parallel()
-		node := &ast_domain.TemplateNode{
-			Binds: map[string]*ast_domain.Directive{
-				"title": {Expression: nil},
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetBinds(map[string]*ast_domain.Directive{
+			"title": {Expression: nil},
+		})
 		callCount := 0
 		visitBindDirectives(node, func(_ ast_domain.Expression) {
 			callCount++
@@ -896,9 +864,7 @@ func TestVisitBindDirectives(t *testing.T) {
 
 	t.Run("empty binds visits nothing", func(t *testing.T) {
 		t.Parallel()
-		node := &ast_domain.TemplateNode{
-			Binds: map[string]*ast_domain.Directive{},
-		}
+		node := (&ast_domain.TemplateNode{}).SetBinds(map[string]*ast_domain.Directive{})
 		callCount := 0
 		visitBindDirectives(node, func(_ ast_domain.Expression) {
 			callCount++
@@ -922,16 +888,14 @@ func TestVisitEventDirectives(t *testing.T) {
 
 	t.Run("visits all event handler expressions", func(t *testing.T) {
 		t.Parallel()
-		node := &ast_domain.TemplateNode{
-			OnEvents: map[string][]ast_domain.Directive{
-				"click": {
-					{Expression: &ast_domain.Identifier{Name: "handleClick"}},
-				},
-				"submit": {
-					{Expression: &ast_domain.Identifier{Name: "handleSubmit"}},
-				},
+		node := (&ast_domain.TemplateNode{}).SetOnEvents(map[string][]ast_domain.Directive{
+			"click": {
+				{Expression: &ast_domain.Identifier{Name: "handleClick"}},
 			},
-		}
+			"submit": {
+				{Expression: &ast_domain.Identifier{Name: "handleSubmit"}},
+			},
+		})
 		var visited []string
 		visitEventDirectives(node, func(e ast_domain.Expression) {
 			visited = append(visited, e.String())
@@ -943,14 +907,12 @@ func TestVisitEventDirectives(t *testing.T) {
 
 	t.Run("visits multiple handlers for same event", func(t *testing.T) {
 		t.Parallel()
-		node := &ast_domain.TemplateNode{
-			OnEvents: map[string][]ast_domain.Directive{
-				"click": {
-					{Expression: &ast_domain.Identifier{Name: "handlerA"}},
-					{Expression: &ast_domain.Identifier{Name: "handlerB"}},
-				},
+		node := (&ast_domain.TemplateNode{}).SetOnEvents(map[string][]ast_domain.Directive{
+			"click": {
+				{Expression: &ast_domain.Identifier{Name: "handlerA"}},
+				{Expression: &ast_domain.Identifier{Name: "handlerB"}},
 			},
-		}
+		})
 		var visited []string
 		visitEventDirectives(node, func(e ast_domain.Expression) {
 			visited = append(visited, e.String())
@@ -962,13 +924,11 @@ func TestVisitEventDirectives(t *testing.T) {
 
 	t.Run("skips events with nil expressions", func(t *testing.T) {
 		t.Parallel()
-		node := &ast_domain.TemplateNode{
-			OnEvents: map[string][]ast_domain.Directive{
-				"click": {
-					{Expression: nil},
-				},
+		node := (&ast_domain.TemplateNode{}).SetOnEvents(map[string][]ast_domain.Directive{
+			"click": {
+				{Expression: nil},
 			},
-		}
+		})
 		callCount := 0
 		visitEventDirectives(node, func(_ ast_domain.Expression) {
 			callCount++
@@ -978,9 +938,7 @@ func TestVisitEventDirectives(t *testing.T) {
 
 	t.Run("empty OnEvents visits nothing", func(t *testing.T) {
 		t.Parallel()
-		node := &ast_domain.TemplateNode{
-			OnEvents: map[string][]ast_domain.Directive{},
-		}
+		node := (&ast_domain.TemplateNode{}).SetOnEvents(map[string][]ast_domain.Directive{})
 		callCount := 0
 		visitEventDirectives(node, func(_ ast_domain.Expression) {
 			callCount++
@@ -1004,13 +962,11 @@ func TestVisitCustomEventDirectives(t *testing.T) {
 
 	t.Run("visits all custom event expressions", func(t *testing.T) {
 		t.Parallel()
-		node := &ast_domain.TemplateNode{
-			CustomEvents: map[string][]ast_domain.Directive{
-				"update": {
-					{Expression: &ast_domain.Identifier{Name: "onUpdate"}},
-				},
+		node := (&ast_domain.TemplateNode{}).SetCustomEvents(map[string][]ast_domain.Directive{
+			"update": {
+				{Expression: &ast_domain.Identifier{Name: "onUpdate"}},
 			},
-		}
+		})
 		var visited []string
 		visitCustomEventDirectives(node, func(e ast_domain.Expression) {
 			visited = append(visited, e.String())
@@ -1020,14 +976,12 @@ func TestVisitCustomEventDirectives(t *testing.T) {
 
 	t.Run("visits multiple handlers for same custom event", func(t *testing.T) {
 		t.Parallel()
-		node := &ast_domain.TemplateNode{
-			CustomEvents: map[string][]ast_domain.Directive{
-				"change": {
-					{Expression: &ast_domain.Identifier{Name: "first"}},
-					{Expression: &ast_domain.Identifier{Name: "second"}},
-				},
+		node := (&ast_domain.TemplateNode{}).SetCustomEvents(map[string][]ast_domain.Directive{
+			"change": {
+				{Expression: &ast_domain.Identifier{Name: "first"}},
+				{Expression: &ast_domain.Identifier{Name: "second"}},
 			},
-		}
+		})
 		var visited []string
 		visitCustomEventDirectives(node, func(e ast_domain.Expression) {
 			visited = append(visited, e.String())
@@ -1039,13 +993,11 @@ func TestVisitCustomEventDirectives(t *testing.T) {
 
 	t.Run("skips custom events with nil expressions", func(t *testing.T) {
 		t.Parallel()
-		node := &ast_domain.TemplateNode{
-			CustomEvents: map[string][]ast_domain.Directive{
-				"change": {
-					{Expression: nil},
-				},
+		node := (&ast_domain.TemplateNode{}).SetCustomEvents(map[string][]ast_domain.Directive{
+			"change": {
+				{Expression: nil},
 			},
-		}
+		})
 		callCount := 0
 		visitCustomEventDirectives(node, func(_ ast_domain.Expression) {
 			callCount++
@@ -1069,11 +1021,9 @@ func TestVisitAttributeLikeExpressions(t *testing.T) {
 
 	t.Run("visits DirClass expression", func(t *testing.T) {
 		t.Parallel()
-		node := &ast_domain.TemplateNode{
-			DirClass: &ast_domain.Directive{
-				Expression: &ast_domain.Identifier{Name: "classes"},
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveClass, &ast_domain.Directive{
+			Expression: &ast_domain.Identifier{Name: "classes"},
+		})
 		var visited []string
 		visitAttributeLikeExpressions(node, func(e ast_domain.Expression) {
 			visited = append(visited, e.String())
@@ -1083,11 +1033,9 @@ func TestVisitAttributeLikeExpressions(t *testing.T) {
 
 	t.Run("visits DirStyle expression", func(t *testing.T) {
 		t.Parallel()
-		node := &ast_domain.TemplateNode{
-			DirStyle: &ast_domain.Directive{
-				Expression: &ast_domain.Identifier{Name: "styles"},
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveStyle, &ast_domain.Directive{
+			Expression: &ast_domain.Identifier{Name: "styles"},
+		})
 		var visited []string
 		visitAttributeLikeExpressions(node, func(e ast_domain.Expression) {
 			visited = append(visited, e.String())
@@ -1097,12 +1045,10 @@ func TestVisitAttributeLikeExpressions(t *testing.T) {
 
 	t.Run("visits dynamic attribute expressions", func(t *testing.T) {
 		t.Parallel()
-		node := &ast_domain.TemplateNode{
-			DynamicAttributes: []ast_domain.DynamicAttribute{
-				{Name: "title", Expression: &ast_domain.Identifier{Name: "pageTitle"}},
-				{Name: "href", Expression: &ast_domain.Identifier{Name: "link"}},
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+			{Name: "title", Expression: &ast_domain.Identifier{Name: "pageTitle"}},
+			{Name: "href", Expression: &ast_domain.Identifier{Name: "link"}},
+		})
 		var visited []string
 		visitAttributeLikeExpressions(node, func(e ast_domain.Expression) {
 			visited = append(visited, e.String())
@@ -1112,11 +1058,9 @@ func TestVisitAttributeLikeExpressions(t *testing.T) {
 
 	t.Run("skips dynamic attributes with nil expressions", func(t *testing.T) {
 		t.Parallel()
-		node := &ast_domain.TemplateNode{
-			DynamicAttributes: []ast_domain.DynamicAttribute{
-				{Name: "title", Expression: nil},
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+			{Name: "title", Expression: nil},
+		})
 		callCount := 0
 		visitAttributeLikeExpressions(node, func(_ ast_domain.Expression) {
 			callCount++
@@ -1126,13 +1070,11 @@ func TestVisitAttributeLikeExpressions(t *testing.T) {
 
 	t.Run("visits non-literal rich text expressions", func(t *testing.T) {
 		t.Parallel()
-		node := &ast_domain.TemplateNode{
-			RichText: []ast_domain.TextPart{
-				{IsLiteral: true, Literal: "Hello "},
-				{IsLiteral: false, Expression: &ast_domain.Identifier{Name: "userName"}},
-				{IsLiteral: true, Literal: "!"},
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetRichText([]ast_domain.TextPart{
+			{IsLiteral: true, Literal: "Hello "},
+			{IsLiteral: false, Expression: &ast_domain.Identifier{Name: "userName"}},
+			{IsLiteral: true, Literal: "!"},
+		})
 		var visited []string
 		visitAttributeLikeExpressions(node, func(e ast_domain.Expression) {
 			visited = append(visited, e.String())
@@ -1142,11 +1084,9 @@ func TestVisitAttributeLikeExpressions(t *testing.T) {
 
 	t.Run("skips literal rich text parts", func(t *testing.T) {
 		t.Parallel()
-		node := &ast_domain.TemplateNode{
-			RichText: []ast_domain.TextPart{
-				{IsLiteral: true, Literal: "static text"},
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetRichText([]ast_domain.TextPart{
+			{IsLiteral: true, Literal: "static text"},
+		})
 		callCount := 0
 		visitAttributeLikeExpressions(node, func(_ ast_domain.Expression) {
 			callCount++
@@ -1156,11 +1096,9 @@ func TestVisitAttributeLikeExpressions(t *testing.T) {
 
 	t.Run("skips non-literal rich text with nil expression", func(t *testing.T) {
 		t.Parallel()
-		node := &ast_domain.TemplateNode{
-			RichText: []ast_domain.TextPart{
-				{IsLiteral: false, Expression: nil},
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetRichText([]ast_domain.TextPart{
+			{IsLiteral: false, Expression: nil},
+		})
 		callCount := 0
 		visitAttributeLikeExpressions(node, func(_ ast_domain.Expression) {
 			callCount++
@@ -1180,20 +1118,15 @@ func TestVisitAttributeLikeExpressions(t *testing.T) {
 
 	t.Run("visits everything combined", func(t *testing.T) {
 		t.Parallel()
-		node := &ast_domain.TemplateNode{
-			DirClass: &ast_domain.Directive{
-				Expression: &ast_domain.Identifier{Name: "cls"},
-			},
-			DirStyle: &ast_domain.Directive{
-				Expression: &ast_domain.Identifier{Name: "sty"},
-			},
-			DynamicAttributes: []ast_domain.DynamicAttribute{
-				{Name: "title", Expression: &ast_domain.Identifier{Name: "ttl"}},
-			},
-			RichText: []ast_domain.TextPart{
-				{IsLiteral: false, Expression: &ast_domain.Identifier{Name: "txt"}},
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveClass, &ast_domain.Directive{
+			Expression: &ast_domain.Identifier{Name: "cls"},
+		}).SetDirective(ast_domain.DirectiveStyle, &ast_domain.Directive{
+			Expression: &ast_domain.Identifier{Name: "sty"},
+		}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+			{Name: "title", Expression: &ast_domain.Identifier{Name: "ttl"}},
+		}).SetRichText([]ast_domain.TextPart{
+			{IsLiteral: false, Expression: &ast_domain.Identifier{Name: "txt"}},
+		})
 		var visited []string
 		visitAttributeLikeExpressions(node, func(e ast_domain.Expression) {
 			visited = append(visited, e.String())
@@ -1207,20 +1140,15 @@ func TestVisitBindingDirectives(t *testing.T) {
 
 	t.Run("visits model, bind, on, and custom event directives", func(t *testing.T) {
 		t.Parallel()
-		node := &ast_domain.TemplateNode{
-			DirModel: &ast_domain.Directive{
-				Expression: &ast_domain.Identifier{Name: "model"},
-			},
-			Binds: map[string]*ast_domain.Directive{
-				"value": {Expression: &ast_domain.Identifier{Name: "val"}},
-			},
-			OnEvents: map[string][]ast_domain.Directive{
-				"click": {{Expression: &ast_domain.Identifier{Name: "onClick"}}},
-			},
-			CustomEvents: map[string][]ast_domain.Directive{
-				"update": {{Expression: &ast_domain.Identifier{Name: "onUpdate"}}},
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveModel, &ast_domain.Directive{
+			Expression: &ast_domain.Identifier{Name: "model"},
+		}).SetBinds(map[string]*ast_domain.Directive{
+			"value": {Expression: &ast_domain.Identifier{Name: "val"}},
+		}).SetOnEvents(map[string][]ast_domain.Directive{
+			"click": {{Expression: &ast_domain.Identifier{Name: "onClick"}}},
+		}).SetCustomEvents(map[string][]ast_domain.Directive{
+			"update": {{Expression: &ast_domain.Identifier{Name: "onUpdate"}}},
+		})
 		var visited []string
 		visitBindingDirectives(node, func(e ast_domain.Expression) {
 			visited = append(visited, e.String())
@@ -1248,24 +1176,15 @@ func TestVisitNodeExpressions(t *testing.T) {
 
 	t.Run("visits structural, content, binding, and attribute expressions", func(t *testing.T) {
 		t.Parallel()
-		node := &ast_domain.TemplateNode{
-
-			DirIf: &ast_domain.Directive{
-				Expression: &ast_domain.Identifier{Name: "ifCond"},
-			},
-
-			DirText: &ast_domain.Directive{
-				Expression: &ast_domain.Identifier{Name: "textVal"},
-			},
-
-			DirModel: &ast_domain.Directive{
-				Expression: &ast_domain.Identifier{Name: "modelVal"},
-			},
-
-			DirClass: &ast_domain.Directive{
-				Expression: &ast_domain.Identifier{Name: "classVal"},
-			},
-		}
+		node := (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
+			Expression: &ast_domain.Identifier{Name: "ifCond"},
+		}).SetDirective(ast_domain.DirectiveText, &ast_domain.Directive{
+			Expression: &ast_domain.Identifier{Name: "textVal"},
+		}).SetDirective(ast_domain.DirectiveModel, &ast_domain.Directive{
+			Expression: &ast_domain.Identifier{Name: "modelVal"},
+		}).SetDirective(ast_domain.DirectiveClass, &ast_domain.Directive{
+			Expression: &ast_domain.Identifier{Name: "classVal"},
+		})
 		var visited []string
 		visitNodeExpressions(node, func(e ast_domain.Expression) {
 			visited = append(visited, e.String())
@@ -1660,6 +1579,68 @@ func TestPdsLinkerVisitor_Enter_Exit_StackIntegrity(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, 0, v.depth)
 	assert.Empty(t, v.invocationMapStack)
+}
+
+func TestPdsLinkerVisitor_Enter_CopiesTheInvocationMapOnlyForAPartialInvocation(t *testing.T) {
+	t.Parallel()
+
+	outerInvocation := &ast_domain.TemplateNode{TagName: "outer"}
+	parentMap := map[*ast_domain.TemplateNode]*ast_domain.PartialInvocationInfo{
+		outerInvocation: {PartialAlias: "outer"},
+	}
+	partialAnnotations := &ast_domain.GoGeneratorAnnotation{}
+	partialAnnotations.PartialInfo = &ast_domain.PartialInvocationInfo{PartialAlias: "card"}
+	partialNode := &ast_domain.TemplateNode{TagName: "div", GoAnnotations: partialAnnotations}
+
+	testCases := []struct {
+		name          string
+		node          *ast_domain.TemplateNode
+		sharesParent  bool
+		childEntries  int
+		parentEntries int
+	}{
+		{name: "a plain node shares its parent's map", node: &ast_domain.TemplateNode{TagName: "span"}, sharesParent: true, childEntries: 1, parentEntries: 1},
+		{name: "a partial invocation gets a copy holding itself", node: partialNode, sharesParent: false, childEntries: 2, parentEntries: 1},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			v := &pdsLinkerVisitor{
+				diagnostics:        new([]*ast_domain.Diagnostic),
+				propMapsByHash:     make(map[string]map[string]string),
+				virtualModule:      &annotator_dto.VirtualModule{ComponentsByHash: map[string]*annotator_dto.VirtualComponent{}},
+				invocationByNode:   parentMap,
+				invocationMapStack: nil,
+				depth:              0,
+			}
+
+			_, err := v.Enter(context.Background(), testCase.node)
+
+			require.NoError(t, err)
+			assert.Equal(t, testCase.sharesParent, reflect.ValueOf(v.invocationByNode).Pointer() == reflect.ValueOf(parentMap).Pointer())
+			assert.Len(t, v.invocationByNode, testCase.childEntries)
+			assert.Len(t, parentMap, testCase.parentEntries, "the parent's map is never written")
+			require.NoError(t, v.Exit(context.Background(), testCase.node))
+			assert.Len(t, v.invocationByNode, testCase.parentEntries)
+		})
+	}
+}
+
+func TestPdsLinkerVisitor_EnteringAPlainNodeAllocatesNothing(t *testing.T) {
+	v := &pdsLinkerVisitor{
+		diagnostics:        new([]*ast_domain.Diagnostic),
+		propMapsByHash:     make(map[string]map[string]string),
+		invocationByNode:   make(map[*ast_domain.TemplateNode]*ast_domain.PartialInvocationInfo),
+		invocationMapStack: nil,
+		depth:              0,
+	}
+	node := &ast_domain.TemplateNode{TagName: "div"}
+	ctx, _ := logger_domain.From(context.Background(), log)
+
+	allocbudget.Assert(t, allocbudget.Budget{Allocs: 0, Bytes: 0}, func() {
+		_, _ = v.Enter(ctx, node)
+		_ = v.Exit(ctx, node)
+	})
 }
 
 func TestLinkAllPropDataSources_EmptyTree(t *testing.T) {
@@ -2428,15 +2409,14 @@ func TestLinkPropsForInvocation(t *testing.T) {
 			},
 		})
 
-		childNode := &ast_domain.TemplateNode{
+		childNode := (&ast_domain.TemplateNode{
 			TagName: "span",
 			GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 				OriginalPackageAlias: new(compHash),
 			},
-			DirText: &ast_domain.Directive{
-				Expression: propExpr,
-			},
-		}
+		}).SetDirective(ast_domain.DirectiveText, &ast_domain.Directive{
+			Expression: propExpr,
+		})
 
 		invocationNode := &ast_domain.TemplateNode{
 			TagName: "child-comp",
@@ -2500,15 +2480,14 @@ func TestLinkPropsForInvocation(t *testing.T) {
 			},
 		})
 
-		childNode := &ast_domain.TemplateNode{
+		childNode := (&ast_domain.TemplateNode{
 			TagName: "span",
 			GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 				OriginalPackageAlias: new("pkg/other"),
 			},
-			DirText: &ast_domain.Directive{
-				Expression: propExpr,
-			},
-		}
+		}).SetDirective(ast_domain.DirectiveText, &ast_domain.Directive{
+			Expression: propExpr,
+		})
 
 		invocationNode := &ast_domain.TemplateNode{
 			TagName: "child-comp",

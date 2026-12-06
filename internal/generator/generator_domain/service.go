@@ -19,7 +19,6 @@
 package generator_domain
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -27,13 +26,11 @@ import (
 	"maps"
 	paths "path"
 	"path/filepath"
-	"runtime"
 	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
 
-	"golang.org/x/sync/errgroup"
 	"golang.org/x/sync/syncmap"
 	"piko.sh/piko/internal/annotator/annotator_domain"
 	"piko.sh/piko/internal/annotator/annotator_dto"
@@ -42,10 +39,13 @@ import (
 	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/coordinator/coordinator_dto"
 	"piko.sh/piko/internal/daemon/daemon_frontend"
+	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 	"piko.sh/piko/internal/resolver/resolver_domain"
-	"piko.sh/piko/internal/seo/seo_adapters"
+	"piko.sh/piko/internal/seo/seo_dto"
+	"piko.sh/piko/internal/workbudget"
 	"piko.sh/safedisk"
 )
 
@@ -82,6 +82,22 @@ const (
 
 	// logKeyCollection is the logger key for collection names.
 	logKeyCollection = "collection"
+
+	// i18nStagedPath is where the i18n FlatBuffer binary is staged.
+	i18nStagedPath = distDir + "/i18n.bin"
+
+	// actionsRegistryStagedPath is where the generated action registry is staged.
+	actionsRegistryStagedPath = distDir + "/actions/registry.go"
+
+	// actionsWrappersStagedPath is where the generated action wrappers are staged.
+	actionsWrappersStagedPath = distDir + "/actions/wrappers.go"
+
+	// actionsTypeScriptStagedPath is where the generated TypeScript actions file is staged.
+	actionsTypeScriptStagedPath = distDir + "/ts/actions.gen.ts"
+
+	// actionsScriptPagePath is the page path the actions client script compiles under,
+	// giving the artefact ID pk-js/pk/actions.gen.js.
+	actionsScriptPagePath = "pk/actions.gen"
 )
 
 var (
@@ -95,17 +111,18 @@ var (
 import { ActionBuilder, createActionBuilder } from '` + daemon_frontend.CoreModuleImportURL() + `';
 export const action = {} as const;
 `
+
+	// errMissingGeneratorPort reports a generator constructed without a required port. An
+	// origin without a feature passes the feature's Disabled port instead.
+	errMissingGeneratorPort = errors.New("generator port is required")
 )
 
 // generatorService implements the GeneratorService interface. It coordinates the Piko
 // compilation pipeline by calling the annotator service first, then directing its
 // adapters to emit code.
 type generatorService struct {
-	// fsWriter writes generated code files to the file system.
-	fsWriter FSWriterPort
-
-	// manifestEmitter writes compilation manifests.
-	manifestEmitter ManifestEmitterPort
+	// generatedFiles lists the generated files the orphan scan reads.
+	generatedFiles GeneratedFileListerPort
 
 	// coordinator provides the project's annotation result.
 	coordinator AnnotationProvider
@@ -119,21 +136,23 @@ type generatorService struct {
 	// codeEmitterFactory creates code emitters for output generation.
 	codeEmitterFactory CodeEmitterFactoryPort
 
+	// staticRenderer renders the static subtrees the optimisation stage prerenders, or nil
+	// when the policy never prerenders.
+	staticRenderer optimisation.StaticRenderer
+
 	// collectionEmitter creates static collection files from annotated content.
 	collectionEmitter CollectionEmitterPort
 
-	// searchIndexEmitter creates search indexes for collections; nil skips search index
-	// generation.
+	// searchIndexEmitter creates search indexes for collections.
 	searchIndexEmitter SearchIndexEmitterPort
 
-	// pkJSEmitter writes client-side JavaScript files for pages; nil means no JavaScript
-	// output is created.
+	// pkJSEmitter compiles the client-side JavaScript of pages and the actions script.
 	pkJSEmitter PKJSEmitterPort
 
-	// i18nEmitter creates the i18n FlatBuffer binary file; nil skips generation.
+	// i18nEmitter creates the i18n FlatBuffer binary file.
 	i18nEmitter I18nEmitterPort
 
-	// actionGenerator generates action code files; nil skips action generation.
+	// actionGenerator generates action code files.
 	actionGenerator ActionGeneratorPort
 
 	// manifestBuilder builds manifest files from the generated artefacts.
@@ -142,8 +161,11 @@ type generatorService struct {
 	// builder caches the component builder for the current module name.
 	builder atomic.Pointer[ComponentArtefactBuilder]
 
-	// seoService creates SEO files for the project; nil turns off SEO creation.
-	seoService SEOServicePort
+	// seoViewTranslator turns the annotation result into the view the SEO service reads.
+	seoViewTranslator SEOViewTranslatorPort
+
+	// outputReuse decides which pages keep the previous build's output.
+	outputReuse *PageOutputReuse
 
 	// baseSandbox provides sandboxed access to the project root directory for file
 	// operations that are not routed through port interfaces.
@@ -157,12 +179,22 @@ type generatorService struct {
 	// distSandbox nor baseSandbox is set.
 	sandboxFactory safedisk.Factory
 
+	// workBudget supplies the emission tasks' slots, or nil to keep a GOMAXPROCS limit.
+	workBudget *workbudget.Budget
+
+	// generations issues the number of each generation, which also stamps its emission
+	// stream so the stream drops events of another generation.
+	generations *GenerationSequence
+
 	// baseDir is the absolute path to the project root directory.
 	baseDir string
 
-	// i18nLocales is the full configured locale set, forwarded to the SEO translator so
-	// pages that declare a SupportedLocales() function receive hreflang alternates.
-	i18nLocales []string
+	// websiteConfigFingerprint identifies the resolved website configuration in every
+	// manifest, or empty to record none.
+	websiteConfigFingerprint string
+
+	// maxStagedBytes bounds the bytes of files and client scripts one generation stages.
+	maxStagedBytes int64
 
 	// policy holds the emission settings every component is emitted with.
 	policy generator_dto.EmissionPolicy
@@ -173,12 +205,13 @@ type generatorService struct {
 
 // GeneratorPorts groups all adapter ports required by the generator service. It follows
 // the dependency injection pattern to reduce parameter count in constructors.
+//
+// Every port except BaseSandbox and SandboxFactory is required. An origin that does not
+// publish a feature passes that feature's Disabled port (for example
+// DisabledCollectionEmitter), and a nil port is a construction error.
 type GeneratorPorts struct {
-	// FSWriter writes generated output to the file system.
-	FSWriter FSWriterPort
-
-	// ManifestEmitter writes the generated manifest data to its output destination.
-	ManifestEmitter ManifestEmitterPort
+	// GeneratedFiles lists the generated files the orphan scan reads.
+	GeneratedFiles GeneratedFileListerPort
 
 	// Coordinator provides the project's annotation result.
 	Coordinator AnnotationProvider
@@ -192,23 +225,32 @@ type GeneratorPorts struct {
 	// CodeEmitterFactory creates code file emitters for each package.
 	CodeEmitterFactory CodeEmitterFactoryPort
 
-	// CollectionEmitter writes collection data files and Go wrappers to the output.
+	// StaticRenderer renders the static subtrees the optimisation stage prerenders. It may
+	// be nil only when the policy never prerenders.
+	StaticRenderer optimisation.StaticRenderer
+
+	// CollectionEmitter produces collection data files and Go wrappers for staging.
 	CollectionEmitter CollectionEmitterPort
 
 	// SearchIndexEmitter outputs search index data for the site.
 	SearchIndexEmitter SearchIndexEmitterPort
 
-	// PKJSEmitter outputs pre-processed front-end JavaScript files.
+	// PKJSEmitter compiles front-end JavaScript. The commit stores it.
 	PKJSEmitter PKJSEmitterPort
 
-	// I18nEmitter writes translation data to the output.
+	// I18nEmitter encodes translation data for staging.
 	I18nEmitter I18nEmitterPort
 
 	// ActionGenerator creates action code files from the ActionManifest.
 	ActionGenerator ActionGeneratorPort
 
-	// SEOService provides search engine optimisation features.
-	SEOService SEOServicePort
+	// SEOViewTranslator turns the annotation result into the SEO project view the commit
+	// generates the SEO artefacts from.
+	SEOViewTranslator SEOViewTranslatorPort
+
+	// OutputReuse selects page reuse for production and interpreted development or
+	// regeneration for playground and regression builds.
+	OutputReuse *PageOutputReuse
 
 	// BaseSandbox provides sandboxed access to the project root directory for file
 	// operations not routed through port interfaces. If nil in non-WASM mode, a NoOpSandbox
@@ -229,70 +271,25 @@ type generatorServiceOptions struct {
 	// be created from the base folder.
 	distSandbox safedisk.Sandbox
 
-	// i18nLocales is the full configured locale set, forwarded to the SEO translator for
-	// hreflang generation.
-	i18nLocales []string
+	// workBudget is the process-wide worker budget, or nil to keep a GOMAXPROCS limit.
+	workBudget *workbudget.Budget
+
+	// generations issues generation numbers. A process sequence when not set.
+	generations *GenerationSequence
+
+	// websiteConfigFingerprint identifies websiteConfig in the manifest, or empty to record
+	// none.
+	websiteConfigFingerprint string
+
+	// websiteConfig is the website configuration bootstrap resolved for the process.
+	websiteConfig config.WebsiteConfig
+
+	// maxStagedBytes bounds the bytes of files and client scripts one generation stages.
+	maxStagedBytes int64
 
 	// inMemoryMode skips filesystem operations such as creating the dist folder. Use this
 	// for WASM or testing where file access is not available.
 	inMemoryMode bool
-
-	// policy configures emission, using the compiler's static hoisting setting unless
-	// overridden.
-	policy generator_dto.EmissionPolicy
-}
-
-// Generate runs the full annotation and generation pipeline for a single entry-point
-// component. A convenience wrapper for development and single-file builds.
-//
-// Takes request (generator_dto.GenerateRequest) which specifies the source path and
-// generation options.
-//
-// Returns *generator_dto.GeneratedArtefact which contains the generated output for the
-// component.
-// Returns error when annotation, component resolution, or generation fails.
-func (s *generatorService) Generate(
-	ctx context.Context,
-	request generator_dto.GenerateRequest,
-) (*generator_dto.GeneratedArtefact, error) {
-	ctx, span, l := log.Span(ctx, "GeneratorService.Generate", logger_domain.String("sourcePath", request.SourcePath))
-	defer span.End()
-
-	generateCount.Add(ctx, 1)
-	startTime := time.Now()
-	defer func() {
-		duration := time.Since(startTime)
-		generateDuration.Record(ctx, float64(duration.Milliseconds()))
-	}()
-
-	l.Trace("Starting single-file compilation pipeline...")
-
-	projectResult, err := s.runSingleFileAnnotation(ctx, request)
-	if err != nil {
-		generateErrorCount.Add(ctx, 1)
-		return nil, fmt.Errorf("running single-file annotation for %q: %w", request.SourcePath, err)
-	}
-
-	targetResult, mainComponent, err := s.resolveTargetComponent(ctx, request, projectResult)
-	if err != nil {
-		generateErrorCount.Add(ctx, 1)
-		return nil, fmt.Errorf("resolving target component for %q: %w", request.SourcePath, err)
-	}
-
-	genCtx := &singleFileGenerationContext{
-		request:       request,
-		targetResult:  targetResult,
-		mainComponent: mainComponent,
-		projectResult: projectResult,
-	}
-	artefact, err := s.generateAndFinaliseArtefact(ctx, genCtx)
-	if err != nil {
-		generateErrorCount.Add(ctx, 1)
-		return nil, fmt.Errorf("generating artefact for %q: %w", request.SourcePath, err)
-	}
-
-	l.Trace("Single-file compilation pipeline finished successfully.")
-	return artefact, nil
 }
 
 // Resolver returns the path resolver for this service.
@@ -325,99 +322,47 @@ func (s *generatorService) EnsureDistPackage(ctx context.Context) error {
 	return nil
 }
 
-// GenerateProject orchestrates the full compilation pipeline for an entire project. It
-// annotates all entry points and their dependencies, generates Go code for every
-// discovered component (pages and partials), and finally produces a project manifest and
-// a registration file.
+// GenerateProject stages component Go code, client scripts, support files and the project
+// manifest.
 //
-// Actions are auto-discovered from the actions/ directory during annotation.
+// Emission may run during annotation. Components with superseded streamed results are
+// emitted with their final annotation before the manifest is built. A GenerationCommitter
+// publishes the outputs.
 //
 // Takes entryPoints ([]annotator_dto.EntryPoint) which lists the pages and layouts to
 // compile.
+// Takes opts (...GenerateProjectOption) which configure this call.
 //
-// Returns artefacts ([]*generator_dto.GeneratedArtefact) which contains the generated Go
-// source files.
-// Returns manifest (*generator_dto.Manifest) which describes the project's pages,
-// partials, and routes.
+// Returns staged (*StagedGeneration) which holds the generated artefacts, the manifest,
+// every file to write, the client scripts and the orphaned directories.
 // Returns err (error) when any phase of the pipeline fails.
 func (s *generatorService) GenerateProject(
 	ctx context.Context,
 	entryPoints []annotator_dto.EntryPoint,
-) (artefacts []*generator_dto.GeneratedArtefact, manifest *generator_dto.Manifest, err error) {
-	ctx, span, _ := log.Span(ctx, "GeneratorService.GenerateProject")
-	defer span.End()
-
-	generateProjectCount.Add(ctx, 1)
-	startTime := time.Now()
-	defer func() {
-		generateProjectDuration.Record(ctx, float64(time.Since(startTime).Milliseconds()))
-		if err != nil {
-			generateProjectErrorCount.Add(ctx, 1)
-		}
-	}()
-
-	projectResult, err := s.runAnnotationPhase(ctx, entryPoints)
-	if err != nil {
-		return nil, nil, fmt.Errorf("running annotation phase: %w", err)
-	}
-
-	return s.EmitProject(ctx, projectResult)
+	opts ...GenerateProjectOption,
+) (staged *StagedGeneration, err error) {
+	return s.generateProject(ctx, coordinator_dto.NewFullBuild(entryPoints, generatorCausationID), opts)
 }
 
-// EmitProject runs the post-annotation emission pipeline: static collections, search
-// indexes, i18n, actions, parallel code generation, manifest building, and SEO artefacts.
-// It takes a pre-computed annotation result so the caller can run annotation once and fan
-// out emission and asset building in parallel.
+// GenerateProjectOnce stages a project while releasing each fresh annotated tree after
+// emission.
 //
-// Takes projectResult (*annotator_dto.ProjectAnnotationResult) which contains the
-// annotated project data from AnnotateProject.
+// The coordinator neither caches nor publishes the annotation. Staged artefacts retain
+// component facts. Call GenerateProject to retain the annotated trees.
 //
-// Returns []*generator_dto.GeneratedArtefact which contains all generated Go source
-// files.
-// Returns *generator_dto.Manifest which describes the project's pages, partials, and
-// routes.
-// Returns error when any emission step fails.
-func (s *generatorService) EmitProject(
+// Takes entryPoints ([]annotator_dto.EntryPoint) which lists the pages and layouts to
+// compile.
+// Takes opts (...GenerateProjectOption) which configure this call.
+//
+// Returns staged (*StagedGeneration) which holds the generated artefacts, the manifest,
+// every file to write, the client scripts and the orphaned directories.
+// Returns err (error) when any phase of the pipeline fails.
+func (s *generatorService) GenerateProjectOnce(
 	ctx context.Context,
-	projectResult *annotator_dto.ProjectAnnotationResult,
-) ([]*generator_dto.GeneratedArtefact, *generator_dto.Manifest, error) {
-	ctx, span, l := log.Span(ctx, "GeneratorService.EmitProject")
-	defer span.End()
-
-	if projectResult == nil || len(projectResult.ComponentResults) == 0 {
-		l.Internal("No components found in the project, nothing to generate.")
-		return []*generator_dto.GeneratedArtefact{}, &generator_dto.Manifest{}, nil
-	}
-
-	collectionPackagePaths, collectionItems, err := s.generateStaticCollections(ctx, projectResult)
-	if err != nil {
-		return nil, nil, fmt.Errorf("generating static collections: %w", err)
-	}
-
-	if err := s.generateSearchIndexes(ctx, collectionItems); err != nil {
-		return nil, nil, fmt.Errorf("generating search indexes: %w", err)
-	}
-
-	if err := s.generateI18nFlatBuffer(ctx); err != nil {
-		return nil, nil, fmt.Errorf("generating i18n FlatBuffer: %w", err)
-	}
-
-	actionsPackagePath, err := s.generateActionFiles(ctx, projectResult)
-	if err != nil {
-		return nil, nil, fmt.Errorf("generating action files: %w", err)
-	}
-
-	artefactMap, err := s.generateComponentsInParallel(ctx, projectResult)
-	if err != nil {
-		return nil, nil, fmt.Errorf("generating components in parallel: %w", err)
-	}
-
-	allArtefacts, allPackagePaths, err := s.aggregateArtefactsAndDiagnostics(ctx, artefactMap, projectResult)
-	if err != nil {
-		return nil, nil, fmt.Errorf("aggregating artefacts and diagnostics: %w", err)
-	}
-
-	return s.finaliseProjectGeneration(ctx, projectResult, allArtefacts, allPackagePaths, collectionPackagePaths, actionsPackagePath)
+	entryPoints []annotator_dto.EntryPoint,
+	opts ...GenerateProjectOption,
+) (staged *StagedGeneration, err error) {
+	return s.generateProject(ctx, coordinator_dto.NewOneShotBuild(entryPoints, generatorCausationID), opts)
 }
 
 // AnnotateProject runs only the annotation phase of the compilation pipeline, returning
@@ -434,32 +379,153 @@ func (s *generatorService) AnnotateProject(
 	ctx context.Context,
 	entryPoints []annotator_dto.EntryPoint,
 ) (*annotator_dto.ProjectAnnotationResult, error) {
-	return s.runAnnotationPhase(ctx, entryPoints)
+	return s.runAnnotationPhase(ctx, coordinator_dto.NewFullBuild(entryPoints, generatorCausationID))
 }
 
-// finaliseProjectGeneration completes project generation by building the manifest and
-// running cleanup tasks.
+// generateProject runs one generation for a full build request, streaming each
+// component's emission from the request's annotation.
+//
+// Takes request (coordinator_dto.PreparedRequest) which is the full build to annotate. A
+// sink feeding the emission stream is added to it.
+// Takes opts ([]GenerateProjectOption) which configure this call.
+//
+// Returns staged (*StagedGeneration) which holds every staged output.
+// Returns err (error) when any phase of the pipeline fails.
+func (s *generatorService) generateProject(
+	ctx context.Context,
+	request coordinator_dto.PreparedRequest,
+	opts []GenerateProjectOption,
+) (staged *StagedGeneration, err error) {
+	ctx, span, _ := log.Span(ctx, "GeneratorService.GenerateProject")
+	defer span.End()
+
+	generateProjectCount.Add(ctx, 1)
+	startTime := time.Now()
+	defer func() {
+		generateProjectDuration.Record(ctx, float64(time.Since(startTime).Milliseconds()))
+		if err != nil {
+			generateProjectErrorCount.Add(ctx, 1)
+		}
+	}()
+
+	options := newGenerateProjectOptions(opts)
+	generation, err := s.generations.Issue(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("numbering the generation: %w", err)
+	}
+	outputs := s.outputReuse.begin(ctx, pageOutputScope{
+		buildIdentity: "",
+		baseDir:       s.baseDir,
+		moduleName:    s.resolver.GetModuleName(),
+		policy:        s.policy,
+	})
+	stream := newComponentEmissionStream(ctx, s.workBudget, generation, s.componentEmitter(outputs))
+	defer stream.abandon()
+
+	projectResult, err := s.runAnnotationPhase(ctx, request.WithAnnotatedComponentSink(stream.sink()).WithTreeDemand(outputs.needsTree))
+	if err != nil {
+		return nil, fmt.Errorf("running annotation phase: %w", err)
+	}
+	stream.markAnnotationFinished()
+	options.notifyAnnotationReady(projectResult)
+
+	stage := newGenerationStage(generation, s.baseDir).withPageOutputs(outputs).withMaxStagedBytes(s.maxStagedBytes)
+	return s.emitProject(ctx, projectResult, stream, stage)
+}
+
+// emitProject stages the project outputs and builds the manifest and SEO data after
+// annotation.
 //
 // Takes projectResult (*annotator_dto.ProjectAnnotationResult) which contains the
 // annotated project data.
-// Takes allArtefacts ([]*generator_dto.GeneratedArtefact) which holds the generated
-// artefacts to include in the manifest.
+// Takes stream (*componentEmissionStream) which emitted components during annotation.
+// Takes stage (*generationStage) which collects the generation's outputs.
+//
+// Returns *StagedGeneration which holds every staged output.
+// Returns error when any emission step fails.
+func (s *generatorService) emitProject(
+	ctx context.Context,
+	projectResult *annotator_dto.ProjectAnnotationResult,
+	stream *componentEmissionStream,
+	stage *generationStage,
+) (*StagedGeneration, error) {
+	ctx, span, l := log.Span(ctx, "GeneratorService.emitProject")
+	defer span.End()
+
+	if projectResult == nil || len(projectResult.ComponentResults) == 0 {
+		l.Internal(ctx, "No components found in the project, nothing to generate.")
+		return stage.finish(ctx, &pagecontract_dto.Manifest{}, nil, &seo_dto.ProjectView{}, nil)
+	}
+	if projectResult.VirtualModule == nil {
+		return nil, errNoVirtualModule
+	}
+	if err := checkComponentsComplete(projectResult); err != nil {
+		return nil, fmt.Errorf("checking annotated components: %w", err)
+	}
+
+	collectionPackagePaths, collectionItems, err := s.generateStaticCollections(ctx, stage, projectResult)
+	if err != nil {
+		return nil, fmt.Errorf("generating static collections: %w", err)
+	}
+
+	if err := s.generateSearchIndexes(ctx, stage, collectionItems); err != nil {
+		return nil, fmt.Errorf("generating search indexes: %w", err)
+	}
+
+	if err := s.generateI18nFlatBuffer(ctx, stage); err != nil {
+		return nil, fmt.Errorf("generating i18n FlatBuffer: %w", err)
+	}
+
+	actionsPackagePath, err := s.generateActionFiles(ctx, stage, projectResult)
+	if err != nil {
+		return nil, fmt.Errorf("generating action files: %w", err)
+	}
+
+	artefactMap, stats, err := stream.finish(ctx, s.workBudget, projectResult, s.generateComponentInto(projectResult, stage.outputs))
+	if err != nil {
+		return nil, fmt.Errorf("generating components in parallel: %w", err)
+	}
+
+	allArtefacts, allPackagePaths, err := s.aggregateArtefactsAndDiagnostics(ctx, artefactMap, projectResult)
+	if err != nil {
+		return nil, fmt.Errorf("aggregating artefacts and diagnostics: %w", err)
+	}
+
+	staged, err := s.finaliseProjectGeneration(ctx, stage, projectResult, allArtefacts, allPackagePaths, collectionPackagePaths, actionsPackagePath)
+	if err != nil {
+		return nil, err
+	}
+	staged.StreamedComponents = stats.Streamed
+	staged.ComponentsEmittedAtJoin = stats.EmittedAtJoin
+	staged.DroppedEmissions = stats.Dropped
+	return staged, nil
+}
+
+// finaliseProjectGeneration completes project generation by building the manifest and the
+// register file, staging every artefact and client script, translating the SEO view and
+// listing the orphaned directories.
+//
+// Takes stage (*generationStage) which collects the generation's outputs.
+// Takes projectResult (*annotator_dto.ProjectAnnotationResult) which contains the
+// annotated project data.
+// Takes allArtefacts ([]*EmittedComponent) which holds the generated artefacts to include
+// in the manifest.
 // Takes allPackagePaths ([]string) which lists the package paths to register.
 // Takes collectionPackagePaths ([]string) which lists additional collection package paths
 // to append.
 // Takes actionsPackagePath (string) which specifies the actions package path, or empty if
 // none.
 //
-// Returns []*generator_dto.GeneratedArtefact which contains all registered artefacts.
-// Returns *generator_dto.Manifest which is the built project manifest.
-// Returns error when manifest building fails.
+// Returns *StagedGeneration which holds every staged output.
+// Returns error when manifest building or the orphan scan fails.
 func (s *generatorService) finaliseProjectGeneration(
 	ctx context.Context,
+	stage *generationStage,
 	projectResult *annotator_dto.ProjectAnnotationResult,
-	allArtefacts []*generator_dto.GeneratedArtefact,
+	allArtefacts []*EmittedComponent,
 	allPackagePaths, collectionPackagePaths []string,
 	actionsPackagePath string,
-) ([]*generator_dto.GeneratedArtefact, *generator_dto.Manifest, error) {
+) (*StagedGeneration, error) {
 	ctx, l := logger_domain.From(ctx, log)
 	allPackagePaths = append(allPackagePaths, collectionPackagePaths...)
 	if actionsPackagePath != "" {
@@ -468,138 +534,36 @@ func (s *generatorService) finaliseProjectGeneration(
 
 	manifest, allArtefacts, err := s.buildManifestAndRegister(ctx, allArtefacts, allPackagePaths)
 	if err != nil {
-		return nil, nil, fmt.Errorf("building manifest and register file: %w", err)
+		return nil, fmt.Errorf("building manifest and register file: %w", err)
 	}
 
-	if err := s.generateSEOArtefacts(ctx, projectResult); err != nil {
-		return nil, nil, err
-	}
-
-	s.cleanOrphanedDirs(ctx, projectResult.VirtualModule)
-	l.Internal("Project generation finished successfully.")
-	return allArtefacts, manifest, nil
-}
-
-// runSingleFileAnnotation runs the annotation process for a single file.
-//
-// Takes request (generator_dto.GenerateRequest) which specifies the file to annotate.
-//
-// Returns *annotator_dto.ProjectAnnotationResult which contains the annotation output for
-// the file.
-// Returns error when the annotation process fails.
-func (s *generatorService) runSingleFileAnnotation(
-	ctx context.Context,
-	request generator_dto.GenerateRequest,
-) (*annotator_dto.ProjectAnnotationResult, error) {
-	entryPoints := []annotator_dto.EntryPoint{{
-		Path:               request.SourcePath,
-		IsPage:             request.IsPage,
-		IsPublic:           false,
-		IsEmail:            false,
-		VirtualPageSource:  nil,
-		ErrorStatusCode:    0,
-		ErrorStatusCodeMin: 0,
-		ErrorStatusCodeMax: 0,
-		IsPdf:              false,
-		IsE2EOnly:          false,
-		IsErrorPage:        false,
-		IsCatchAllError:    false,
-	}}
-	return s.coordinator.LastResultOrBuild(ctx, coordinator_dto.NewFullBuild(entryPoints, generatorCausationID))
-}
-
-// resolveTargetComponent finds the target component from the annotation result.
-//
-// Takes request (generator_dto.GenerateRequest) which specifies the source path to find.
-// Takes projectResult (*annotator_dto.ProjectAnnotationResult) which contains the
-// annotated project data.
-//
-// Returns *annotator_dto.AnnotationResult which is the annotation result for the target
-// component.
-// Returns *annotator_dto.VirtualComponent which is the main component at the entry point.
-// Returns error when the path cannot be found, the entry point is not in the graph, or
-// compilation failed with errors.
-func (s *generatorService) resolveTargetComponent(
-	ctx context.Context,
-	request generator_dto.GenerateRequest,
-	projectResult *annotator_dto.ProjectAnnotationResult,
-) (*annotator_dto.AnnotationResult, *annotator_dto.VirtualComponent, error) {
-	absoluteSourcePath, err := s.resolver.ResolvePKPath(ctx, request.SourcePath, "")
+	orphans, err := s.findOrphanedDirs(ctx, projectResult.VirtualModule)
 	if err != nil {
-		return nil, nil, fmt.Errorf("could not resolve entry point path '%s': %w", request.SourcePath, err)
+		return nil, fmt.Errorf("finding orphaned generated directories: %w", err)
 	}
 
-	hashedName, ok := projectResult.VirtualModule.Graph.PathToHashedName[absoluteSourcePath]
-	if !ok {
-		return nil, nil, fmt.Errorf("internal error: no hash found for entry point %s", request.SourcePath)
-	}
-
-	targetResult, ok := projectResult.ComponentResults[hashedName]
-	if !ok {
-		if ast_domain.HasErrors(projectResult.AllDiagnostics) {
-			formattedErrors := annotator_domain.FormatAllDiagnostics(projectResult.AllDiagnostics, projectResult.AllSourceContents)
-			return nil, nil, fmt.Errorf("compilation failed with errors:\n%s", formattedErrors)
-		}
-		return nil, nil, fmt.Errorf("internal error: no annotation result found for entry point %s", request.SourcePath)
-	}
-
-	mainComponent := targetResult.VirtualModule.ComponentsByHash[hashedName]
-	return targetResult, mainComponent, nil
-}
-
-// singleFileGenerationContext holds all the context needed for generating a single file.
-type singleFileGenerationContext struct {
-	// targetResult holds the annotation result for the file being processed.
-	targetResult *annotator_dto.AnnotationResult
-
-	// mainComponent is the component being documented in this file.
-	mainComponent *annotator_dto.VirtualComponent
-
-	// projectResult holds the project-wide annotation data, including all diagnostics.
-	projectResult *annotator_dto.ProjectAnnotationResult
-
-	// request holds the parameters for the generation request.
-	request generator_dto.GenerateRequest
-}
-
-// generateAndFinaliseArtefact creates the artefact and adds diagnostics to it.
-//
-// Takes genCtx (*singleFileGenerationContext) which holds the generation context,
-// including the request and target.
-//
-// Returns *generator_dto.GeneratedArtefact which holds the created artefact with
-// project-wide diagnostics added.
-// Returns error when creation fails or the code has errors.
-func (s *generatorService) generateAndFinaliseArtefact(ctx context.Context, genCtx *singleFileGenerationContext) (*generator_dto.GeneratedArtefact, error) {
-	artefact, err := s.generateSingleArtefact(ctx, genCtx.request, genCtx.targetResult, genCtx.mainComponent)
-	if err != nil {
-		if semanticErr, ok := errors.AsType[*annotator_domain.SemanticError](err); ok {
-			formattedErrors := annotator_domain.FormatAllDiagnostics(semanticErr.Diagnostics, genCtx.projectResult.AllSourceContents)
-			return nil, fmt.Errorf("compilation failed with errors:\n%s", formattedErrors)
-		}
-		return nil, fmt.Errorf("generating single artefact: %w", err)
-	}
-
-	artefact.Result.AnnotatedAST.Diagnostics = genCtx.projectResult.AllDiagnostics
-	return artefact, nil
+	view := s.seoViewTranslator.Translate(projectResult)
+	l.Internal(ctx, "Project generation staged successfully.")
+	return stage.finish(ctx, manifest, allArtefacts, view, orphans)
 }
 
 // runAnnotationPhase runs dependency analysis and annotation for all parts.
 //
 // Actions are found from the actions/ folder during annotation.
 //
-// Takes entryPoints ([]annotator_dto.EntryPoint) which specifies the packages to analyse.
+// Takes request (coordinator_dto.PreparedRequest) which is the full build of the packages
+// to analyse.
 //
 // Returns *annotator_dto.ProjectAnnotationResult which contains the full annotation
 // results for all entry points.
 // Returns error when compilation fails or a fatal error occurs during analysis.
 func (s *generatorService) runAnnotationPhase(
 	ctx context.Context,
-	entryPoints []annotator_dto.EntryPoint,
+	request coordinator_dto.PreparedRequest,
 ) (*annotator_dto.ProjectAnnotationResult, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("Running annotation phase for all entry points...")
-	projectResult, err := s.coordinator.LastResultOrBuild(ctx, coordinator_dto.NewFullBuild(entryPoints, generatorCausationID))
+	l.Internal(ctx, "Running annotation phase for all entry points...")
+	projectResult, err := s.coordinator.LastResultOrBuild(ctx, request)
 	if err != nil {
 		if semanticErr, ok := errors.AsType[*annotator_domain.SemanticError](err); ok && projectResult != nil {
 			formattedErrors := annotator_domain.FormatAllDiagnostics(semanticErr.Diagnostics, projectResult.AllSourceContents)
@@ -607,49 +571,46 @@ func (s *generatorService) runAnnotationPhase(
 		}
 		return nil, fmt.Errorf("build failed with a fatal error during analysis: %w", err)
 	}
-	l.Internal("Annotation phase successful.")
+	l.Internal(ctx, "Annotation phase successful.")
 	return projectResult, nil
 }
 
-// generateStaticCollections creates binary collection files for all static collections.
+// generateStaticCollections stages the binary collection files of all static collections.
 //
 // Gets collection data from the VirtualModule (created during annotation), groups items
-// by collection, and writes binary files to dist/collections/{collectionName}/.
+// by collection, and stages files under dist/collections/{package}/.
 //
+// Takes stage (*generationStage) which collects the staged files.
 // Takes projectResult (*annotator_dto.ProjectAnnotationResult) which contains the virtual
 // module with collection data.
 //
 // Returns []string which contains Go package paths for the generated collection packages.
-// Returns map[string][]collection_dto.ContentItem which maps collection names to their
-// items for search index generation.
+// Returns map[string][]collection_dto.ContentItem which maps the names of the collections
+// that generated a package to their items for search index generation.
 // Returns error when any collection fails to generate.
 func (s *generatorService) generateStaticCollections(
 	ctx context.Context,
+	stage *generationStage,
 	projectResult *annotator_dto.ProjectAnnotationResult,
 ) ([]string, map[string][]collection_dto.ContentItem, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	if s.collectionEmitter == nil {
-		l.Internal("No collection emitter configured, skipping collection generation.")
-		return nil, nil, nil
-	}
-
-	l.Internal("Starting static collection generation...")
+	l.Internal(ctx, "Starting static collection generation...")
 
 	collectionItems := extractCollectionItemsFromModule(projectResult.VirtualModule)
 	if len(collectionItems) == 0 {
-		l.Internal("No static collections found in virtual module.")
+		l.Internal(ctx, "No static collections found in virtual module.")
 		return nil, nil, nil
 	}
 
-	l.Internal("Found static collections to generate", logger_domain.Int("collection_count", len(collectionItems)))
+	l.Internal(ctx, "Found static collections to generate", logger_domain.Int("collection_count", len(collectionItems)))
 
-	packagePaths, err := s.emitCollections(ctx, collectionItems)
+	packagePaths, generated, err := s.emitCollections(ctx, stage, collectionItems)
 	if err != nil {
 		return nil, nil, fmt.Errorf("emitting static collections: %w", err)
 	}
 
-	l.Internal("Static collection generation complete", logger_domain.Int("collections_generated", len(packagePaths)))
-	return packagePaths, collectionItems, nil
+	l.Internal(ctx, "Static collection generation complete", logger_domain.Int("collections_generated", len(packagePaths)))
+	return packagePaths, generated, nil
 }
 
 var (
@@ -657,353 +618,428 @@ var (
 	ErrCollectionPackageCollision = errors.New("collection package collision")
 )
 
-// emitCollections builds binary output for all collection items.
+// emitCollections stages the binary output for all collection items in collection name
+// order.
 //
+// Takes stage (*generationStage) which collects the staged files.
 // Takes collectionItems (map[string][]collection_dto.ContentItem) which maps collection
 // names to their content items.
 //
-// Returns []string which contains the package paths for each generated collection.
+// Returns []string which contains the package paths for each generated collection. A
+// collection the emitter generates no package for (an empty path) is left out.
+// Returns map[string][]collection_dto.ContentItem which holds the items of the
+// collections that generated a package.
 // Returns error when a collection fails to build, or when two collections generate one
 // package, which would leave one silently overwriting the other on disk.
 func (s *generatorService) emitCollections(
 	ctx context.Context,
+	stage *generationStage,
 	collectionItems map[string][]collection_dto.ContentItem,
-) ([]string, error) {
+) ([]string, map[string][]collection_dto.ContentItem, error) {
 	ctx, l := logger_domain.From(ctx, log)
 	packagePaths := make([]string, 0, len(collectionItems))
-	outputDir := filepath.Join(s.baseDir, distDir)
+	generated := make(map[string][]collection_dto.ContentItem, len(collectionItems))
 
 	claimedPaths := make(map[string]string, len(collectionItems))
 
-	for collectionName, items := range collectionItems {
+	for _, collectionName := range slices.Sorted(maps.Keys(collectionItems)) {
 		if ctx.Err() != nil {
-			return nil, ctx.Err()
+			return nil, nil, context.Cause(ctx)
 		}
+		items := collectionItems[collectionName]
 
-		l.Trace("Generating collection",
+		l.Trace(ctx, "Generating collection",
 			logger_domain.String(logKeyCollection, collectionName),
 			logger_domain.Int("item_count", len(items)))
 
-		packagePath, err := s.collectionEmitter.EmitCollection(ctx, collectionName, items, outputDir)
+		emitted, err := s.collectionEmitter.EmitCollection(ctx, collectionName, items)
 		if err != nil {
-			return nil, fmt.Errorf("failed to generate collection %q: %w", collectionName, err)
+			return nil, nil, fmt.Errorf("failed to generate collection %q: %w", collectionName, err)
+		}
+		if emitted.PackagePath == "" {
+			continue
 		}
 
-		if claimedBy, claimed := claimedPaths[packagePath]; claimed {
-			return nil, fmt.Errorf(
+		if claimedBy, claimed := claimedPaths[emitted.PackagePath]; claimed {
+			return nil, nil, fmt.Errorf(
 				"collections %q and %q both generate the package %q, so one would overwrite the "+
 					"other; rename one of them: %w",
-				claimedBy, collectionName, packagePath, ErrCollectionPackageCollision,
+				claimedBy, collectionName, emitted.PackagePath, ErrCollectionPackageCollision,
 			)
 		}
-		claimedPaths[packagePath] = collectionName
+		claimedPaths[emitted.PackagePath] = collectionName
 
-		packagePaths = append(packagePaths, packagePath)
-		l.Trace("Collection generated successfully",
+		if err := stage.putFiles(emitted.Files); err != nil {
+			return nil, nil, fmt.Errorf("staging collection %q: %w", collectionName, err)
+		}
+		packagePaths = append(packagePaths, emitted.PackagePath)
+		generated[collectionName] = items
+		l.Trace(ctx, "Collection generated successfully",
 			logger_domain.String(logKeyCollection, collectionName),
-			logger_domain.String("package_path", packagePath))
+			logger_domain.String("package_path", emitted.PackagePath))
 	}
 
-	return packagePaths, nil
+	return packagePaths, generated, nil
 }
 
-// generateSearchIndexes generates search index binaries for all static collections.
+// generateSearchIndexes stages the search index binaries of every generated static
+// collection, in collection name order.
 //
 // Builds inverted indexes for Fast and Smart modes, enabling zero-copy full-text search
 // with BM25 ranking at runtime.
 //
+// Takes stage (*generationStage) which collects the staged files.
 // Takes collectionItems (map[string][]collection_dto.ContentItem) which maps collection
 // names to their content items.
 //
 // Returns error when any index fails to generate.
 func (s *generatorService) generateSearchIndexes(
 	ctx context.Context,
+	stage *generationStage,
 	collectionItems map[string][]collection_dto.ContentItem,
 ) error {
 	ctx, l := logger_domain.From(ctx, log)
-	if s.searchIndexEmitter == nil {
-		l.Internal("No search index emitter configured, skipping search index generation.")
-		return nil
-	}
-
 	if len(collectionItems) == 0 {
-		l.Internal("No collections to index for search.")
+		l.Internal(ctx, "No collections to index for search.")
 		return nil
 	}
 
-	l.Internal("Starting search index generation...", logger_domain.Int("collection_count", len(collectionItems)))
+	l.Internal(ctx, "Starting search index generation...", logger_domain.Int("collection_count", len(collectionItems)))
 
-	outputDir := filepath.Join(s.baseDir, distDir)
-
-	for collectionName, items := range collectionItems {
+	modes := []string{"fast", "smart"}
+	for _, collectionName := range slices.Sorted(maps.Keys(collectionItems)) {
 		if ctx.Err() != nil {
-			return ctx.Err()
+			return context.Cause(ctx)
 		}
+		items := collectionItems[collectionName]
 
-		l.Trace("Generating search indexes for collection",
+		l.Trace(ctx, "Generating search indexes for collection",
 			logger_domain.String(logKeyCollection, collectionName),
 			logger_domain.Int("item_count", len(items)))
 
-		modes := []string{"fast", "smart"}
-
-		err := s.searchIndexEmitter.EmitSearchIndex(ctx, collectionName, items, outputDir, modes)
+		files, err := s.searchIndexEmitter.EmitSearchIndex(ctx, collectionName, items, modes)
 		if err != nil {
 			return fmt.Errorf("failed to generate search indexes for collection %q: %w", collectionName, err)
 		}
+		if err := stage.putFiles(files); err != nil {
+			return fmt.Errorf("staging search indexes for collection %q: %w", collectionName, err)
+		}
 
-		l.Trace("Search indexes generated successfully",
+		l.Trace(ctx, "Search indexes generated successfully",
 			logger_domain.String(logKeyCollection, collectionName),
 			logger_domain.Strings("modes", modes))
 	}
 
-	l.Internal("Search index generation complete", logger_domain.Int("collections_indexed", len(collectionItems)))
+	l.Internal(ctx, "Search index generation complete", logger_domain.Int("collections_indexed", len(collectionItems)))
 	return nil
 }
 
-// generateI18nFlatBuffer creates the i18n FlatBuffer binary file if an emitter is set up.
+// generateI18nFlatBuffer stages the i18n FlatBuffer binary as dist/i18n.bin when the
+// project has translations.
+//
+// Takes stage (*generationStage) which collects the staged file.
 //
 // Returns error when the FlatBuffer creation fails.
 func (s *generatorService) generateI18nFlatBuffer(
 	ctx context.Context,
+	stage *generationStage,
 ) error {
 	ctx, l := logger_domain.From(ctx, log)
-	if s.i18nEmitter == nil {
-		l.Internal("No i18n emitter configured, skipping i18n FlatBuffer generation.")
-		return nil
-	}
+	l.Internal(ctx, "Starting i18n FlatBuffer generation...")
 
-	l.Internal("Starting i18n FlatBuffer generation...")
-
-	outputPath := filepath.Join(s.baseDir, distDir, "i18n.bin")
-
-	if err := s.i18nEmitter.EmitI18n(ctx, outputPath); err != nil {
+	content, err := s.i18nEmitter.EmitI18n(ctx)
+	if err != nil {
 		return fmt.Errorf("failed to generate i18n FlatBuffer: %w", err)
 	}
+	if content == nil {
+		return nil
+	}
+	if err := stage.putFile(i18nStagedPath, content); err != nil {
+		return err
+	}
 
-	l.Internal("i18n FlatBuffer generation complete", logger_domain.String("output_path", outputPath))
+	l.Internal(ctx, "i18n FlatBuffer generation complete", logger_domain.String("output_path", i18nStagedPath))
 	return nil
 }
 
-// generateActionFiles generates action code files from the discovered ActionManifest if
-// an action generator is configured.
+// generateActionFiles stages the action code generated from the discovered
+// ActionManifest, and the actions client script compiled from the same TypeScript.
 //
+// A project without actions stages the empty actions stub, because PKC components always
+// import from actions.gen.ts.
+//
+// Takes stage (*generationStage) which collects the staged files and script.
 // Takes projectResult (*annotator_dto.ProjectAnnotationResult) which contains the
 // discovered action manifest and virtual module data.
 //
-// Returns string which is the package path of the generated actions package, or empty if
-// no generator is configured.
-// Returns error when action code generation fails.
+// Returns string which is the package path of the generated actions package, or empty
+// when no actions were discovered.
+// Returns error when action code generation or the actions script compilation fails.
 func (s *generatorService) generateActionFiles(
 	ctx context.Context,
+	stage *generationStage,
 	projectResult *annotator_dto.ProjectAnnotationResult,
 ) (string, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	if s.actionGenerator == nil {
-		l.Internal("No action generator configured, skipping action file generation.")
-		return "", nil
-	}
-
 	manifest := projectResult.VirtualModule.ActionManifest
-	outputDir := s.baseDir
-	actionsGenTSPath := filepath.Join(outputDir, "dist", "ts", "actions.gen.ts")
 
-	actionsPackagePath, err := s.generateActionSource(ctx, manifest, outputDir, actionsGenTSPath)
+	actionsPackagePath, typeScript, err := s.generateActionSource(ctx, stage, manifest)
 	if err != nil {
 		return "", fmt.Errorf("generating action source: %w", err)
 	}
 
-	if err := s.emitActionsJS(ctx, actionsGenTSPath, outputDir); err != nil {
-		return "", fmt.Errorf("emitting actions JavaScript: %w", err)
+	if err := s.compileActionsJS(ctx, stage, typeScript); err != nil {
+		return "", fmt.Errorf("compiling actions JavaScript: %w", err)
 	}
 
 	actionCount := 0
 	if manifest != nil {
 		actionCount = len(manifest.Actions)
 	}
-	l.Internal("Action file generation complete",
+	l.Internal(ctx, "Action file generation complete",
 		logger_domain.Int("action_count", actionCount),
 		logger_domain.String("package_path", actionsPackagePath))
 	return actionsPackagePath, nil
 }
 
-// generateActionSource generates the TypeScript action source file.
+// generateActionSource stages the generated action Go files and the TypeScript actions
+// file.
 //
+// Takes stage (*generationStage) which collects the staged files.
 // Takes manifest (*annotator_dto.ActionManifest) which contains the discovered actions to
 // generate.
-// Takes outputDir (string) which specifies the output directory path.
-// Takes actionsGenTSPath (string) which specifies the path for the generated TypeScript
-// file.
 //
 // Returns string which is the module path for the generated actions, or empty if no
 // actions were found.
-// Returns error when directory creation or file writing fails.
+// Returns []byte which is the staged TypeScript, or nil when none was generated.
+// Returns error when action code generation fails.
 func (s *generatorService) generateActionSource(
 	ctx context.Context,
+	stage *generationStage,
 	manifest *annotator_dto.ActionManifest,
-	outputDir, actionsGenTSPath string,
-) (string, error) {
+) (string, []byte, error) {
 	ctx, l := logger_domain.From(ctx, log)
 	if manifest == nil || len(manifest.Actions) == 0 {
-		l.Internal("No actions discovered, generating empty actions stub for components.")
-		if s.baseSandbox != nil {
-			relPath, _ := filepath.Rel(s.baseDir, actionsGenTSPath)
-			if err := s.baseSandbox.MkdirAll(filepath.Dir(relPath), PublicDirPermission); err != nil {
-				return "", fmt.Errorf("creating pk directory: %w", err)
-			}
-			if err := s.baseSandbox.WriteFile(relPath, []byte(emptyActionsStub), PublicFilePermission); err != nil {
-				return "", fmt.Errorf("writing empty actions stub: %w", err)
-			}
+		l.Internal(ctx, "No actions discovered, staging the empty actions stub for components.")
+		if err := stage.putFile(actionsTypeScriptStagedPath, []byte(emptyActionsStub)); err != nil {
+			return "", nil, err
 		}
-		return "", nil
+		return "", []byte(emptyActionsStub), nil
 	}
 
-	l.Internal("Starting action file generation...",
+	l.Internal(ctx, "Starting action file generation...",
 		logger_domain.Int("action_count", len(manifest.Actions)))
 
 	moduleName := s.resolver.GetModuleName()
-	if err := s.actionGenerator.GenerateActions(ctx, manifest, moduleName, outputDir); err != nil {
-		return "", fmt.Errorf("failed to generate action files: %w", err)
+	generated, err := s.actionGenerator.GenerateActions(ctx, manifest, moduleName)
+	if err != nil {
+		return "", nil, fmt.Errorf("failed to generate action files: %w", err)
 	}
-	return paths.Join(moduleName, distDir, "actions"), nil
+	for _, file := range []StagedFile{
+		{Path: actionsRegistryStagedPath, Content: generated.RegistryCode},
+		{Path: actionsWrappersStagedPath, Content: generated.WrapperCode},
+		{Path: actionsTypeScriptStagedPath, Content: generated.TypeScriptCode},
+	} {
+		if len(file.Content) == 0 {
+			continue
+		}
+		if err := stage.putFile(file.Path, file.Content); err != nil {
+			return "", nil, err
+		}
+	}
+	return paths.Join(moduleName, distDir, "actions"), generated.TypeScriptCode, nil
 }
 
-// emitActionsJS transpiles the TypeScript actions file to JavaScript.
+// compileActionsJS compiles the staged TypeScript actions file to the actions client
+// script, from the bytes the generation staged rather than from disk.
 //
-// In disk mode the source is read from the sandbox where generateActionSource just wrote
-// it. In in-memory mode (WASM) the sandbox is nil but compiled component JS still imports
-// from /_piko/assets/pk-js/pk/actions.gen.js, so we feed the static empty stub straight
-// into the emitter, equivalent to the disk path's "no actions discovered" branch.
+// Takes stage (*generationStage) which collects the compiled script.
+// Takes typeScript ([]byte) which is the staged TypeScript. Nothing is compiled when it
+// is empty.
 //
-// Takes actionsGenTSPath (string) which is the path to the TypeScript file (used only in
-// disk mode).
-// Takes outputDir (string) which is the directory for the emitted JavaScript (used only
-// in disk mode).
-//
-// Returns error when the JavaScript emission fails.
-func (s *generatorService) emitActionsJS(
+// Returns error when the JavaScript compilation fails.
+func (s *generatorService) compileActionsJS(
 	ctx context.Context,
-	actionsGenTSPath, outputDir string,
+	stage *generationStage,
+	typeScript []byte,
 ) error {
-	ctx, l := logger_domain.From(ctx, log)
-	if s.pkJSEmitter == nil {
+	if len(typeScript) == 0 {
 		return nil
 	}
-
-	var tsSource string
-	if s.baseSandbox == nil {
-		tsSource = emptyActionsStub
-	} else {
-		relPath, _ := filepath.Rel(s.baseDir, actionsGenTSPath)
-		raw, err := s.baseSandbox.ReadFile(relPath)
-		if err != nil || len(raw) == 0 {
-			return nil
-		}
-		tsSource = string(raw)
+	ctx, l := logger_domain.From(ctx, log)
+	compiled, err := s.pkJSEmitter.CompileJS(ctx, string(typeScript), actionsScriptPagePath, generator_dto.ModuleScriptTarget(), s.resolver.GetModuleName())
+	if err != nil {
+		return fmt.Errorf("failed to compile actions JavaScript: %w", err)
 	}
-
-	if _, err := s.pkJSEmitter.EmitJS(ctx, tsSource, "pk/actions.gen", generator_dto.ModuleScriptTarget(), s.resolver.GetModuleName(), outputDir, false); err != nil {
-		return fmt.Errorf("failed to emit actions JavaScript: %w", err)
+	if err := stage.putScript(compiled); err != nil {
+		return err
 	}
-	l.Internal("Emitted actions JavaScript for browser consumption")
+	l.Internal(ctx, "Compiled actions JavaScript for browser consumption")
 	return nil
 }
 
-// workerContext holds all the shared state needed by worker goroutines during parallel
-// generation.
+// workerContext holds the shared state of the join's component workers.
 type workerContext struct {
 	// projectResult holds the pre-computed annotation results for the project.
 	projectResult *annotator_dto.ProjectAnnotationResult
 
 	// artefactMap stores generated artefacts or errors, keyed by source path.
 	artefactMap *syncmap.Map
+
+	// outputs decides which pages keep the previous build's output, or is nil.
+	outputs *pageOutputSession
 }
 
-// generateComponentsInParallel sets up a worker pool to generate Go code for all
-// components at the same time.
+// generateComponent generates code for one component, or keeps its previous output, and
+// stores the artefact, or the error, in the artefact map under its source path.
 //
-// Takes projectResult (*annotator_dto.ProjectAnnotationResult) which provides the
-// annotated project with all components to generate.
-//
-// Returns *syncmap.Map which contains the generated results keyed by component hash.
-// Returns error when any worker fails during code generation.
-func (s *generatorService) generateComponentsInParallel(
+// Takes vc (*annotator_dto.VirtualComponent) which is the component to generate.
+// Takes wctx (*workerContext) which holds the shared state.
+func (s *generatorService) generateComponent(
 	ctx context.Context,
-	projectResult *annotator_dto.ProjectAnnotationResult,
-) (*syncmap.Map, error) {
-	ctx, l := logger_domain.From(ctx, log)
-
-	virtualModule := projectResult.VirtualModule
-	allComponentsToGenerate := virtualModule.ComponentsByHash
-
-	l.Internal("Starting project generation pipeline...", logger_domain.Int("component_count", len(allComponentsToGenerate)))
-
-	var artefactMap syncmap.Map
-	g, gCtx := errgroup.WithContext(ctx)
-	jobs := make(chan *annotator_dto.VirtualComponent, len(allComponentsToGenerate))
-
-	wctx := &workerContext{
-		projectResult: projectResult,
-		artefactMap:   &artefactMap,
-	}
-
-	numWorkers := calculateWorkerCount(len(allComponentsToGenerate))
-	for range numWorkers {
-		g.Go(func() error {
-			return s.processComponentWorker(gCtx, jobs, wctx)
-		})
-	}
-
-	for _, vc := range allComponentsToGenerate {
-		jobs <- vc
-	}
-	close(jobs)
-
-	if err := g.Wait(); err != nil {
-		return nil, fmt.Errorf("processing components in parallel: %w", err)
-	}
-
-	return &artefactMap, nil
-}
-
-// processComponentWorker reads components from the jobs channel and generates code for
-// each one.
-//
-// Takes jobs (<-chan *annotator_dto.VirtualComponent) which provides components to
-// process.
-// Takes wctx (*workerContext) which holds shared state for the worker.
-//
-// Returns error when processing fails.
-func (s *generatorService) processComponentWorker(
-	ctx context.Context,
-	jobs <-chan *annotator_dto.VirtualComponent,
+	vc *annotator_dto.VirtualComponent,
 	wctx *workerContext,
-) error {
+) {
 	ctx, l := logger_domain.From(ctx, log)
+	l.Trace(ctx, "Worker processing component...", logger_domain.String("sourcePath", vc.Source.SourcePath))
 
-	for vc := range jobs {
-		if ctx.Err() != nil {
-			break
-		}
+	annotationResult, ok := wctx.projectResult.ComponentResults[vc.HashedName]
+	if !ok {
+		wctx.artefactMap.Store(vc.Source.SourcePath,
+			fmt.Errorf("internal consistency error: no annotation result found for component hash %s", vc.HashedName))
+		return
+	}
+	artefact, err := s.emitOrReuse(ctx, wctx.outputs, vc, annotationResult, wctx.projectResult.EntryKeys[vc.HashedName])
+	storeEmission(wctx.artefactMap, vc.Source.SourcePath, artefact, err)
+}
 
-		l.Trace("Worker processing component...", logger_domain.String("sourcePath", vc.Source.SourcePath))
+// generateComponentInto returns a function that writes a final component's output to the
+// artefact map.
+//
+// Takes projectResult (*annotator_dto.ProjectAnnotationResult) which holds the
+// component's annotation and entry key.
+// Takes outputs (*pageOutputSession) which decides reuse, or is nil.
+//
+// Returns func(ctx context.Context, vc *annotator_dto.VirtualComponent, artefactMap
+// *syncmap.Map) which generates a component into the artefact map.
+func (s *generatorService) generateComponentInto(
+	projectResult *annotator_dto.ProjectAnnotationResult,
+	outputs *pageOutputSession,
+) func(ctx context.Context, vc *annotator_dto.VirtualComponent, artefactMap *syncmap.Map) {
+	return func(ctx context.Context, vc *annotator_dto.VirtualComponent, artefactMap *syncmap.Map) {
+		s.generateComponent(ctx, vc, &workerContext{projectResult: projectResult, artefactMap: artefactMap, outputs: outputs})
+	}
+}
 
-		annotationResult, ok := wctx.projectResult.ComponentResults[vc.HashedName]
-		if !ok {
-			err := fmt.Errorf("internal consistency error: no annotation result found for component hash %s", vc.HashedName)
-			wctx.artefactMap.Store(vc.Source.SourcePath, err)
-			continue
-		}
+// componentEmitter returns a function that emits or reuses an annotated component.
+//
+// Takes outputs (*pageOutputSession) which decides reuse, or is nil to always emit.
+//
+// Returns func(ctx context.Context, vc *annotator_dto.VirtualComponent, result
+// *annotator_dto.AnnotationResult, entryKey string) (*EmittedComponent, error) which
+// emits a component, or keeps its previous output.
+func (s *generatorService) componentEmitter(
+	outputs *pageOutputSession,
+) func(ctx context.Context, vc *annotator_dto.VirtualComponent, result *annotator_dto.AnnotationResult, entryKey string) (*EmittedComponent, error) {
+	return func(ctx context.Context, vc *annotator_dto.VirtualComponent, result *annotator_dto.AnnotationResult, entryKey string) (*EmittedComponent, error) {
+		return s.emitOrReuse(ctx, outputs, vc, result, entryKey)
+	}
+}
 
-		request := newComponentRequest(vc, s.policy, s.baseDir, s.resolver.GetModuleName())
-
-		artefact, err := s.generateSingleArtefact(ctx, request, annotationResult, vc)
-		if err != nil {
-			wctx.artefactMap.Store(request.SourcePath, err)
-		} else {
-			wctx.artefactMap.Store(request.SourcePath, artefact)
+// emitOrReuse keeps a component's previous output when its page output key and generated
+// file are unchanged, and emits it otherwise.
+//
+// A kept output is not emitted and its file is not written. Its client script is still
+// compiled, since the commit stores every script of the generation. A component whose
+// annotated tree was released, or never decoded because its output was to be kept, cannot
+// be emitted and fails with errReleasedTreeAtJoin.
+//
+// Takes outputs (*pageOutputSession) which decides reuse, or is nil.
+// Takes vc (*annotator_dto.VirtualComponent) which is the component.
+// Takes annotationResult (*annotator_dto.AnnotationResult) which is its annotation.
+// Takes entryKey (string) which is its per-entry annotation key, or empty.
+//
+// Returns *EmittedComponent which holds the generated code, or no code for a kept output.
+// Returns error when emission fails or produces diagnostics.
+func (s *generatorService) emitOrReuse(
+	ctx context.Context,
+	outputs *pageOutputSession,
+	vc *annotator_dto.VirtualComponent,
+	annotationResult *annotator_dto.AnnotationResult,
+	entryKey string,
+) (*EmittedComponent, error) {
+	key, keyed := outputs.keyOf(entryKey, vc)
+	if keyed {
+		if outputs.reusable(key, vc) {
+			return s.reusedArtefact(ctx, vc, annotationResult, key)
 		}
 	}
-	return nil
+	if annotationResult != nil && annotationResult.TreeReleased {
+		return nil, fmt.Errorf("emitting %s: %w", vc.Source.SourcePath, errReleasedTreeAtJoin)
+	}
+	artefact, err := s.emitComponent(ctx, vc, annotationResult)
+	if err != nil {
+		return nil, err
+	}
+	artefact.OutputKey = string(key)
+	return artefact, nil
+}
+
+// reusedArtefact compiles a retained page's client script and supplies its annotation for
+// the manifest without emitting Go code.
+//
+// Takes vc (*annotator_dto.VirtualComponent) which is the component.
+// Takes annotationResult (*annotator_dto.AnnotationResult) which is its annotation.
+// Takes key (PageOutputKey) which is its page output key.
+//
+// Returns *EmittedComponent which has no content.
+// Returns error when the component builder cannot be constructed, the client script fails
+// to compile, or the context is cancelled.
+func (s *generatorService) reusedArtefact(
+	ctx context.Context,
+	vc *annotator_dto.VirtualComponent,
+	annotationResult *annotator_dto.AnnotationResult,
+	key PageOutputKey,
+) (*EmittedComponent, error) {
+	builder, err := s.componentBuilder()
+	if err != nil {
+		return nil, err
+	}
+	script, diagnostics, err := builder.compileClientScript(ctx, vc, annotationResult)
+	if err != nil {
+		return nil, fmt.Errorf("compiling the client script of %s: %w", vc.Source.SourcePath, err)
+	}
+	if err := CheckEmissionDiagnostics(ctx, vc.Source.SourcePath, diagnostics); err != nil {
+		return nil, err
+	}
+	return &EmittedComponent{
+		Result:    annotationResult,
+		Component: vc,
+		GeneratedArtefact: generator_dto.GeneratedArtefact{
+			SuggestedPath: vc.VirtualGoFilePath,
+			JSArtefactID:  script.ID,
+			Content:       nil,
+			JSCode:        script.Code,
+			OutputKey:     string(key),
+			EmissionStats: generator_dto.EmissionStats{},
+			ReusedOutput:  true,
+		},
+	}, nil
+}
+
+// emitComponent emits one component from its annotation.
+//
+// Takes vc (*annotator_dto.VirtualComponent) which is the component to emit.
+// Takes annotationResult (*annotator_dto.AnnotationResult) which is its annotation.
+//
+// Returns *EmittedComponent which holds the generated code.
+// Returns error when emission fails or produces diagnostics.
+func (s *generatorService) emitComponent(
+	ctx context.Context,
+	vc *annotator_dto.VirtualComponent,
+	annotationResult *annotator_dto.AnnotationResult,
+) (*EmittedComponent, error) {
+	return s.generateSingleArtefact(ctx, newComponentRequest(vc, s.policy, s.baseDir, s.resolver.GetModuleName()), annotationResult, vc)
 }
 
 // aggregateArtefactsAndDiagnostics collects all artefacts and diagnostics from the
@@ -1014,16 +1050,16 @@ func (s *generatorService) processComponentWorker(
 // Takes projectResult (*annotator_dto.ProjectAnnotationResult) which provides the
 // project-level diagnostics.
 //
-// Returns []*generator_dto.GeneratedArtefact which contains the collected artefacts.
+// Returns []*EmittedComponent which contains the collected artefacts.
 // Returns []string which contains the canonical package paths of all components.
 // Returns error when the diagnostics contain errors.
-func (s *generatorService) aggregateArtefactsAndDiagnostics(
+func (*generatorService) aggregateArtefactsAndDiagnostics(
 	ctx context.Context,
 	artefactMap *syncmap.Map,
 	projectResult *annotator_dto.ProjectAnnotationResult,
-) ([]*generator_dto.GeneratedArtefact, []string, error) {
+) ([]*EmittedComponent, []string, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	var allArtefacts []*generator_dto.GeneratedArtefact
+	var allArtefacts []*EmittedComponent
 	var allDiagnostics []*ast_domain.Diagnostic
 	var allPackagePaths []string
 
@@ -1043,7 +1079,7 @@ func (s *generatorService) aggregateArtefactsAndDiagnostics(
 				diagnostic := ast_domain.NewDiagnostic(ast_domain.Error, "An unknown fatal error occurred during generation: "+err.Error(), "", ast_domain.Location{}, sourcePath)
 				allDiagnostics = append(allDiagnostics, diagnostic)
 			}
-		} else if artefact, ok := value.(*generator_dto.GeneratedArtefact); ok {
+		} else if artefact, ok := value.(*EmittedComponent); ok {
 			allArtefacts = append(allArtefacts, artefact)
 			if artefact.Component != nil {
 				allPackagePaths = append(allPackagePaths, artefact.Component.CanonicalGoPackagePath)
@@ -1054,8 +1090,7 @@ func (s *generatorService) aggregateArtefactsAndDiagnostics(
 
 	if ast_domain.HasErrors(allDiagnostics) {
 		formattedErrors := annotator_domain.FormatAllDiagnostics(allDiagnostics, projectResult.AllSourceContents)
-		l.Error("Project generation failed with errors.", logger_domain.Int("diagnostic_count", len(allDiagnostics)))
-		_, _ = s.manifestBuilder.Build(allArtefacts)
+		l.Error(ctx, "Project generation failed with errors.", logger_domain.Int("diagnostic_count", len(allDiagnostics)))
 		return nil, nil, fmt.Errorf("project generation failed:\n%s", formattedErrors)
 	}
 
@@ -1065,74 +1100,53 @@ func (s *generatorService) aggregateArtefactsAndDiagnostics(
 // buildManifestAndRegister builds the project manifest and adds the register file as an
 // artefact.
 //
-// Takes allArtefacts ([]*generator_dto.GeneratedArtefact) which contains the generated
-// artefacts to include in the manifest.
+// Takes allArtefacts ([]*EmittedComponent) which contains the generated artefacts to
+// include in the manifest.
 // Takes allPackagePaths ([]string) which lists the package paths for the register file.
 //
-// Returns *generator_dto.Manifest which contains the built project manifest.
-// Returns []*generator_dto.GeneratedArtefact which includes the original artefacts plus
-// the generated register file.
+// Returns *pagecontract_dto.Manifest which contains the built project manifest.
+// Returns []*EmittedComponent which includes the original artefacts plus the generated
+// register file.
 // Returns error when the manifest cannot be built or register file generation fails.
 func (s *generatorService) buildManifestAndRegister(
 	ctx context.Context,
-	allArtefacts []*generator_dto.GeneratedArtefact,
+	allArtefacts []*EmittedComponent,
 	allPackagePaths []string,
-) (*generator_dto.Manifest, []*generator_dto.GeneratedArtefact, error) {
+) (*pagecontract_dto.Manifest, []*EmittedComponent, error) {
 	ctx, l := logger_domain.From(ctx, log)
 	manifest, err := s.manifestBuilder.Build(allArtefacts)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to build manifest: %w", err)
 	}
+	manifest.WebsiteConfigFingerprint = s.websiteConfigFingerprint
 
 	registerContent, err := s.registerEmitter.Generate(ctx, allPackagePaths)
 	if err != nil {
 		return nil, nil, fmt.Errorf("failed to generate register aggregator file: %w", err)
 	}
 
-	registerPath := paths.Join(s.baseDir, distDir, "piko_register.go")
-	registerArtefact := &generator_dto.GeneratedArtefact{
-		Content:       registerContent,
-		SuggestedPath: registerPath,
-		Result:        nil,
-		Component:     nil,
-		JSArtefactID:  "",
+	registerArtefact := &EmittedComponent{
+		Result:    nil,
+		Component: nil,
+		GeneratedArtefact: generator_dto.GeneratedArtefact{
+			Content:       registerContent,
+			SuggestedPath: paths.Join(s.baseDir, distDir, "piko_register.go"),
+			JSArtefactID:  "",
+			JSCode:        nil,
+			OutputKey:     "",
+			EmissionStats: generator_dto.EmissionStats{},
+			ReusedOutput:  false,
+		},
 	}
 	allArtefacts = append(allArtefacts, registerArtefact)
-	l.Internal("Register aggregator file generated.")
+	l.Internal(ctx, "Register aggregator file generated.")
 
 	return manifest, allArtefacts, nil
 }
 
-// generateSEOArtefacts creates SEO files such as sitemap.xml and robots.txt if an SEO
-// service is set.
-//
-// Takes projectResult (*annotator_dto.ProjectAnnotationResult) which provides the project
-// data used for SEO file creation.
-//
-// Returns error when the SEO artefacts could not be generated or stored.
-func (s *generatorService) generateSEOArtefacts(
-	ctx context.Context,
-	projectResult *annotator_dto.ProjectAnnotationResult,
-) error {
-	ctx, l := logger_domain.From(ctx, log)
-	if s.seoService == nil {
-		return nil
-	}
-
-	l.Internal("Generating SEO artefacts (sitemap.xml, robots.txt)...")
-	translator := seo_adapters.NewProjectViewTranslator(s.i18nLocales)
-	projectView := translator.Translate(projectResult)
-	if err := s.seoService.GenerateArtefacts(ctx, projectView); err != nil {
-		return fmt.Errorf("generating SEO artefacts: %w", err)
-	}
-
-	l.Internal("SEO artefacts generated successfully.")
-	return nil
-}
-
 // generateSingleArtefact contains the core logic for generating one Go file from a
 // component. It orchestrates the code emitter and packages the output into a
-// self-contained GeneratedArtefact.
+// self-contained EmittedComponent.
 //
 // Takes request (generator_dto.GenerateRequest) which specifies the generation settings
 // and source path.
@@ -1141,22 +1155,26 @@ func (s *generatorService) generateSEOArtefacts(
 // Takes vc (*annotator_dto.VirtualComponent) which defines the component to generate code
 // for.
 //
-// Returns *generator_dto.GeneratedArtefact which contains the generated code and
-// metadata.
-// Returns error when code emission fails or produces diagnostics.
+// Returns *EmittedComponent which contains the generated code and metadata.
+// Returns error when code emission fails or reports an error diagnostic. Warnings are
+// reported by CheckEmissionDiagnostics and do not fail it.
 func (s *generatorService) generateSingleArtefact(
 	ctx context.Context,
 	request generator_dto.GenerateRequest,
 	annotationResult *annotator_dto.AnnotationResult,
 	vc *annotator_dto.VirtualComponent,
-) (*generator_dto.GeneratedArtefact, error) {
+) (*EmittedComponent, error) {
 	request.CanonicalGoPackagePath = vc.CanonicalGoPackagePath
-	artefact, diagnostics, err := s.componentBuilder().emitRequest(ctx, request, annotationResult, vc)
+	builder, err := s.componentBuilder()
 	if err != nil {
 		return nil, err
 	}
-	if len(diagnostics) > 0 {
-		return nil, annotator_domain.NewSemanticError(diagnostics)
+	artefact, diagnostics, err := builder.emitRequest(ctx, request, annotationResult, vc)
+	if err != nil {
+		return nil, err
+	}
+	if err := CheckEmissionDiagnostics(ctx, request.SourcePath, diagnostics); err != nil {
+		return nil, err
 	}
 	return artefact, nil
 }
@@ -1164,80 +1182,119 @@ func (s *generatorService) generateSingleArtefact(
 // componentBuilder retrieves the emitter for the resolver's current module name.
 //
 // Returns *ComponentArtefactBuilder which emits with this service's emitters.
-func (s *generatorService) componentBuilder() *ComponentArtefactBuilder {
+// Returns error when the builder cannot be constructed from the service's ports.
+func (s *generatorService) componentBuilder() (*ComponentArtefactBuilder, error) {
 	moduleName := s.resolver.GetModuleName()
 	if cached := s.builder.Load(); cached != nil && cached.moduleName == moduleName {
-		return cached
+		return cached, nil
 	}
-	built := NewComponentArtefactBuilder(s.codeEmitterFactory, s.pkJSEmitter, s.baseDir,
-		moduleName, filepath.Join(s.baseDir, distDir))
+	built, err := NewComponentArtefactBuilder(s.codeEmitterFactory, s.staticRenderer, s.pkJSEmitter, s.workBudget, s.baseDir, moduleName)
+	if err != nil {
+		return nil, fmt.Errorf("constructing the component builder: %w", err)
+	}
 	s.builder.Store(built)
-	return built
+	return built, nil
 }
 
-// cleanOrphanedDirs removes generated directories that no longer have matching source
-// files. It scans the pages, partials, and emails output directories and removes any
-// subdirectories that are not present in the current VirtualModule's ComponentsByHash
-// map.
+// findOrphanedDirs lists generated page, partial and email directories whose hashes no
+// longer match a component.
+//
+// The commit removes these directories after writing the generation's files.
 //
 // Takes virtualModule (*annotator_dto.VirtualModule) which contains the current set of
 // valid components.
-func (s *generatorService) cleanOrphanedDirs(
+//
+// Returns []string which lists the orphaned directories relative to the project root.
+// Returns error when ctx is cancelled or an output directory exists but cannot be read.
+func (s *generatorService) findOrphanedDirs(
 	ctx context.Context,
 	virtualModule *annotator_dto.VirtualModule,
-) {
-	validHashes := make(map[string]bool)
-	for hashedName := range virtualModule.ComponentsByHash {
-		validHashes[hashedName] = true
-	}
-
+) ([]string, error) {
 	targetDirs := []string{
 		config.CompiledPagesTargetDir,
 		config.CompiledPartialsTargetDir,
 		config.CompiledEmailsTargetDir,
 	}
 
+	var orphans []string
 	for _, targetDir := range targetDirs {
 		if targetDir == "" {
 			continue
 		}
-		s.cleanOrphanedInDir(ctx, targetDir, validHashes)
+		found, err := s.findOrphanedInDir(ctx, targetDir, virtualModule.ComponentsByHash)
+		if err != nil {
+			return nil, err
+		}
+		orphans = append(orphans, found...)
+	}
+	return orphans, nil
+}
+
+// findOrphanedInDir lists subdirectories containing generated files whose directory names
+// match no current component hash.
+//
+// Takes directory (string) which is the directory to scan for orphaned subdirectories.
+// Takes components (map[string]*annotator_dto.VirtualComponent) which holds the valid
+// component hashes.
+//
+// Returns []string which lists the orphaned subdirectories, slash-separated and sorted.
+// Returns error when ctx is cancelled or the directory exists but cannot be listed.
+func (s *generatorService) findOrphanedInDir(
+	ctx context.Context,
+	directory string,
+	components map[string]*annotator_dto.VirtualComponent,
+) ([]string, error) {
+	slashed := filepath.ToSlash(directory)
+	files, err := s.generatedFiles.ListFiles(slashed)
+	if err != nil {
+		return nil, fmt.Errorf("listing generated directory %s: %w", directory, err)
+	}
+
+	orphaned := make(map[string]struct{})
+	for _, file := range files {
+		if ctx.Err() != nil {
+			return nil, fmt.Errorf("scanning generated directory %s: %w", directory, context.Cause(ctx))
+		}
+		relative, inside := strings.CutPrefix(file, slashed+"/")
+		subdirectory, _, nested := strings.Cut(relative, "/")
+		if !inside || !nested {
+			continue
+		}
+		if _, valid := components[subdirectory]; !valid {
+			orphaned[paths.Join(slashed, subdirectory)] = struct{}{}
+		}
+	}
+	return slices.Sorted(maps.Keys(orphaned)), nil
+}
+
+// WithGenerationSequence makes the generator number its generations from the project's
+// sequence, the one the generation committer checks, so numbers keep increasing when the
+// generator service is recreated and across processes committing to the same project.
+//
+// Without it the generator numbers its generations from one, which suits an origin that
+// commits nowhere another process reads.
+//
+// Takes sequence (*GenerationSequence) which issues the numbers.
+//
+// Returns GeneratorServiceOption which configures the service.
+func WithGenerationSequence(sequence *GenerationSequence) GeneratorServiceOption {
+	return func(o *generatorServiceOptions) {
+		if sequence != nil {
+			o.generations = sequence
+		}
 	}
 }
 
-// cleanOrphanedInDir removes orphaned subdirectories from a single target directory.
+// WithMaxStagedBytes limits the total file and script content a generation can stage.
 //
-// Takes directory (string) which is the directory to scan for orphaned subdirectories.
-// Takes validHashes (map[string]bool) which is the set of valid component hashes.
-func (s *generatorService) cleanOrphanedInDir(
-	ctx context.Context,
-	directory string,
-	validHashes map[string]bool,
-) {
-	ctx, l := logger_domain.From(ctx, log)
-	entries, err := s.fsWriter.ReadDir(directory)
-	if err != nil {
-		return
-	}
-
-	for _, entry := range entries {
-		if ctx.Err() != nil {
-			return
-		}
-
-		if !entry.IsDir() {
-			continue
-		}
-		dirName := entry.Name()
-		if !validHashes[dirName] {
-			fullPath := filepath.Join(directory, dirName)
-			l.Internal("Removing orphaned generated directory", logger_domain.String("path", fullPath))
-			if err := s.fsWriter.RemoveAll(fullPath); err != nil {
-				l.Warn("Failed to remove orphaned directory",
-					logger_domain.String("path", fullPath),
-					logger_domain.Error(err))
-			}
-		}
+// A generation warns at four fifths of the limit and fails above the limit.
+//
+// Takes limit (int64) which is the bound. It must be positive.
+//
+// Returns GeneratorServiceOption which sets the bound.
+func WithMaxStagedBytes(limit int64) GeneratorServiceOption {
+	return func(o *generatorServiceOptions) {
+		o.maxStagedBytes = limit
 	}
 }
 
@@ -1249,18 +1306,6 @@ func (s *generatorService) cleanOrphanedInDir(
 func WithInMemoryMode() GeneratorServiceOption {
 	return func(o *generatorServiceOptions) {
 		o.inMemoryMode = true
-	}
-}
-
-// WithI18nLocales sets the full configured locale set, forwarded to the SEO translator so
-// pages declaring a SupportedLocales() function get hreflang alternates in the sitemap.
-//
-// Takes locales ([]string) which is the configured locale set.
-//
-// Returns GeneratorServiceOption which configures the locale set on the service.
-func WithI18nLocales(locales []string) GeneratorServiceOption {
-	return func(o *generatorServiceOptions) {
-		o.i18nLocales = locales
 	}
 }
 
@@ -1279,39 +1324,73 @@ func WithDistSandbox(sandbox safedisk.Sandbox) GeneratorServiceOption {
 	}
 }
 
-// WithEmissionPolicy configures how the generator emits each component.
+// validateGeneratorConstruction checks the policy and ports a generator is constructed
+// with.
 //
-// Takes policy (generator_dto.EmissionPolicy) which shapes the emitted code.
+// Takes policy (generator_dto.EmissionPolicy) which is the origin's named policy.
+// Takes ports (*GeneratorPorts) which are the service adapters.
 //
-// Returns GeneratorServiceOption which configures the service.
-func WithEmissionPolicy(policy generator_dto.EmissionPolicy) GeneratorServiceOption {
-	return func(o *generatorServiceOptions) {
-		o.policy = policy
+// Returns error when the policy was not built by a named constructor, its settings turn
+// on an optimisation without one it requires, a required port is nil (the static renderer
+// when the policy prerenders), or the output reuse belongs to another origin.
+func validateGeneratorConstruction(policy generator_dto.EmissionPolicy, ports *GeneratorPorts) error {
+	if err := policy.Validate(); err != nil {
+		return err
 	}
+	passes, err := optimisation.Select(policy, optimisation.ComponentPage)
+	if err != nil {
+		return err
+	}
+	if passes.Has(optimisation.PrerenderStaticSubtrees) && ports.StaticRenderer == nil {
+		return optimisation.ErrMissingStaticRenderer
+	}
+	if err := validateGeneratorPorts(ports); err != nil {
+		return err
+	}
+	return ports.OutputReuse.checkOrigin(policy)
 }
 
 // NewGeneratorService creates a new, fully configured generator service.
 //
 // It takes all its dependencies as interfaces, adhering to the Hexagonal architecture.
-// Construction does not create the dist package; the owner calls EnsureDistPackage before
+// Construction does not create the dist package. The owner calls EnsureDistPackage before
 // the first build.
 //
 // Takes pathsConfig (GeneratorPathsConfig) which provides path settings.
 // Takes i18nDefaultLocale (string) which is the default locale for i18n.
 // Takes ports (GeneratorPorts) which provides the required service adapters.
+// Takes policy (generator_dto.EmissionPolicy) which must specify the origin's emission
+// policy.
 // Takes opts (...GeneratorServiceOption) which provides optional configuration.
 //
 // Returns GeneratorService which is the configured service ready for use.
-// Returns error when the base sandbox cannot be created.
-func NewGeneratorService(pathsConfig GeneratorPathsConfig, i18nDefaultLocale string, ports GeneratorPorts, opts ...GeneratorServiceOption) (GeneratorService, error) {
+// Returns error when the policy was not built by a named constructor, its settings turn
+// on an optimisation without one it requires, a required port is nil, or the base sandbox
+// cannot be created.
+func NewGeneratorService(
+	pathsConfig GeneratorPathsConfig,
+	i18nDefaultLocale string,
+	ports GeneratorPorts,
+	policy generator_dto.EmissionPolicy,
+	opts ...GeneratorServiceOption,
+) (GeneratorService, error) {
+	if err := validateGeneratorConstruction(policy, &ports); err != nil {
+		return nil, fmt.Errorf("constructing the generator: %w", err)
+	}
 	options := &generatorServiceOptions{
-		distSandbox:  nil,
-		i18nLocales:  nil,
-		inMemoryMode: false,
-		policy:       generator_dto.PlaygroundPolicy(config.CompilerEnableStaticHoisting),
+		distSandbox:              nil,
+		inMemoryMode:             false,
+		workBudget:               nil,
+		generations:              processGenerationSequence(),
+		websiteConfig:            config.WebsiteConfig{},
+		websiteConfigFingerprint: "",
+		maxStagedBytes:           DefaultMaxStagedBytes,
 	}
 	for _, opt := range opts {
 		opt(options)
+	}
+	if options.maxStagedBytes <= 0 {
+		return nil, fmt.Errorf("constructing the generator: %w", errInvalidStagedBytesLimit)
 	}
 
 	baseSandbox := ports.BaseSandbox
@@ -1328,28 +1407,63 @@ func NewGeneratorService(pathsConfig GeneratorPathsConfig, i18nDefaultLocale str
 	}
 
 	return &generatorService{
-		baseDir:            pathsConfig.BaseDir,
-		fsWriter:           ports.FSWriter,
-		manifestEmitter:    ports.ManifestEmitter,
-		coordinator:        ports.Coordinator,
-		resolver:           ports.Resolver,
-		manifestBuilder:    NewManifestBuilder(pathsConfig, i18nDefaultLocale, ports.Resolver.GetBaseDir(), WithConfigSandbox(baseSandbox)),
-		registerEmitter:    ports.RegisterEmitter,
-		codeEmitterFactory: ports.CodeEmitterFactory,
-		collectionEmitter:  ports.CollectionEmitter,
-		searchIndexEmitter: ports.SearchIndexEmitter,
-		pkJSEmitter:        ports.PKJSEmitter,
-		i18nEmitter:        ports.I18nEmitter,
-		actionGenerator:    ports.ActionGenerator,
-		seoService:         ports.SEOService,
-		baseSandbox:        baseSandbox,
-		distSandbox:        options.distSandbox,
-		sandboxFactory:     ports.SandboxFactory,
-		inMemoryMode:       options.inMemoryMode,
-		policy:             options.policy,
-		i18nLocales:        options.i18nLocales,
-		builder:            atomic.Pointer[ComponentArtefactBuilder]{},
+		baseDir:                  pathsConfig.BaseDir,
+		generatedFiles:           ports.GeneratedFiles,
+		coordinator:              ports.Coordinator,
+		resolver:                 ports.Resolver,
+		manifestBuilder:          NewManifestBuilder(pathsConfig, i18nDefaultLocale, ports.Resolver.GetBaseDir(), options.websiteConfig),
+		registerEmitter:          ports.RegisterEmitter,
+		codeEmitterFactory:       ports.CodeEmitterFactory,
+		staticRenderer:           ports.StaticRenderer,
+		collectionEmitter:        ports.CollectionEmitter,
+		searchIndexEmitter:       ports.SearchIndexEmitter,
+		pkJSEmitter:              ports.PKJSEmitter,
+		i18nEmitter:              ports.I18nEmitter,
+		actionGenerator:          ports.ActionGenerator,
+		seoViewTranslator:        ports.SEOViewTranslator,
+		outputReuse:              ports.OutputReuse,
+		baseSandbox:              baseSandbox,
+		distSandbox:              options.distSandbox,
+		sandboxFactory:           ports.SandboxFactory,
+		inMemoryMode:             options.inMemoryMode,
+		policy:                   policy,
+		workBudget:               options.workBudget,
+		builder:                  atomic.Pointer[ComponentArtefactBuilder]{},
+		generations:              options.generations,
+		websiteConfigFingerprint: options.websiteConfigFingerprint,
+		maxStagedBytes:           options.maxStagedBytes,
 	}, nil
+}
+
+// validateGeneratorPorts checks that every required port is set.
+//
+// Takes ports (*GeneratorPorts) which holds the ports to check.
+//
+// Returns error which wraps errMissingGeneratorPort and names the first nil port.
+func validateGeneratorPorts(ports *GeneratorPorts) error {
+	required := []struct {
+		name    string
+		missing bool
+	}{
+		{name: "GeneratedFiles", missing: ports.GeneratedFiles == nil},
+		{name: "Coordinator", missing: ports.Coordinator == nil},
+		{name: "Resolver", missing: ports.Resolver == nil},
+		{name: "RegisterEmitter", missing: ports.RegisterEmitter == nil},
+		{name: "CodeEmitterFactory", missing: ports.CodeEmitterFactory == nil},
+		{name: "CollectionEmitter", missing: ports.CollectionEmitter == nil},
+		{name: "SearchIndexEmitter", missing: ports.SearchIndexEmitter == nil},
+		{name: "PKJSEmitter", missing: ports.PKJSEmitter == nil},
+		{name: "I18nEmitter", missing: ports.I18nEmitter == nil},
+		{name: "ActionGenerator", missing: ports.ActionGenerator == nil},
+		{name: "SEOViewTranslator", missing: ports.SEOViewTranslator == nil},
+		{name: "OutputReuse", missing: ports.OutputReuse == nil},
+	}
+	for _, port := range required {
+		if port.missing {
+			return fmt.Errorf("%s: %w", port.name, errMissingGeneratorPort)
+		}
+	}
+	return nil
 }
 
 // GetMainComponent finds the main virtual component for an annotation result.
@@ -1361,7 +1475,8 @@ func NewGeneratorService(pathsConfig GeneratorPathsConfig, i18nDefaultLocale str
 // Returns error when result is nil, missing required data, or when the component cannot
 // be found due to internal data problems.
 func GetMainComponent(result *annotator_dto.AnnotationResult) (*annotator_dto.VirtualComponent, error) {
-	if result == nil || result.AnnotatedAST == nil || result.AnnotatedAST.SourcePath == nil {
+	if result == nil || result.AnnotatedAST == nil || result.AnnotatedAST.SourcePath == nil ||
+		result.VirtualModule == nil || result.VirtualModule.Graph == nil {
 		return nil, errors.New("internal error: annotation result is missing required data to find main component")
 	}
 
@@ -1450,24 +1565,13 @@ func convertVirtualInstanceToContentItem(instance annotator_dto.VirtualPageInsta
 	return item, true
 }
 
-// calculateWorkerCount finds the best number of workers to use based on the CPU count and
-// the number of components.
-//
-// Takes componentCount (int) which is the number of components to process.
-//
-// Returns int which is the worker count, always at least 1 but never more than the CPU
-// count.
-func calculateWorkerCount(componentCount int) int {
-	return cmp.Or(min(runtime.NumCPU(), componentCount), 1)
-}
-
 // logCodeEmissionDebug logs debug details about generated code.
 //
 // Takes sourcePath (string) which is the path to the source file.
 // Takes code ([]byte) which is the generated code to log.
 func logCodeEmissionDebug(ctx context.Context, sourcePath string, code []byte) {
 	_, l := logger_domain.From(ctx, log)
-	l.Trace("Code emission complete",
+	l.Trace(ctx, "Code emission complete",
 		logger_domain.String(logger_domain.KeySource, sourcePath),
 		logger_domain.Bool("has_init", strings.Contains(string(code), "func init()")),
 		logger_domain.Bool("has_register", strings.Contains(string(code), "RegisterASTFunc")),
@@ -1511,7 +1615,7 @@ func ensureDistPackageExists(ctx context.Context, baseDir string, sandbox safedi
 	_, l := logger_domain.From(ctx, log)
 	_, err := baseSandbox.Stat(placeholderRelPath)
 	if err == nil {
-		l.Internal("Placeholder 'dist/generated.go' already exists.")
+		l.Internal(ctx, "Placeholder 'dist/generated.go' already exists.")
 		return nil
 	}
 
@@ -1519,7 +1623,7 @@ func ensureDistPackageExists(ctx context.Context, baseDir string, sandbox safedi
 		return fmt.Errorf("failed to check status of placeholder file '%s': %w", placeholderRelPath, err)
 	}
 
-	l.Internal("Placeholder 'dist/generated.go' not found. Ensuring it and its parent directory exist.")
+	l.Internal(ctx, "Placeholder 'dist/generated.go' not found. Ensuring it and its parent directory exist.")
 
 	if err := baseSandbox.MkdirAll(distDir, DirectoryPermission); err != nil {
 		return fmt.Errorf("failed to create dist directory at '%s': %w", outputDistDir, err)
@@ -1529,6 +1633,6 @@ func ensureDistPackageExists(ctx context.Context, baseDir string, sandbox safedi
 		return fmt.Errorf("failed to write placeholder 'generated.go' in dist directory: %w", err)
 	}
 
-	l.Internal("Successfully created placeholder 'dist/generated.go'.")
+	l.Internal(ctx, "Successfully created placeholder 'dist/generated.go'.")
 	return nil
 }

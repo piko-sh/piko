@@ -18,8 +18,6 @@
 
 package coordinator_domain
 
-// This file provides input hashing for cache key generation.
-
 import (
 	"context"
 	"errors"
@@ -33,7 +31,6 @@ import (
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/coordinator/coordinator_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
-	"piko.sh/piko/internal/pathutil"
 	"piko.sh/piko/internal/resolver/resolver_domain"
 	"piko.sh/safedisk"
 )
@@ -74,7 +71,7 @@ func (s *coordinatorService) statFile(ctx context.Context, path string) (fs.File
 	defer func() {
 		if closeErr := sandbox.Close(); closeErr != nil {
 			_, wl := logger_domain.From(ctx, log)
-			wl.Warn("Failed to close sandbox", logger_domain.Error(closeErr), logger_domain.String("dir", directory))
+			wl.Warn(ctx, "Failed to close sandbox", logger_domain.Error(closeErr), logger_domain.String("dir", directory))
 		}
 	}()
 
@@ -109,7 +106,11 @@ func (p *preparedSources) loadContents(ctx context.Context) (map[string][]byte, 
 	return p.snapshot.contentsFor(ctx, p.inputPaths)
 }
 
-// prepareSources snapshots build inputs and hashes them with the request fingerprint.
+// prepareSources snapshots build inputs and hashes them with the type universe key and
+// the request fingerprint.
+//
+// The universe key is computed once here and carried on the snapshot, so a go.mod,
+// toolchain or replace-target change misses Tier-2 as well as Tier-1.
 //
 // Discovery, hashing and annotation share the snapshot. Files with trusted cached hashes
 // need only be read if their contents are requested.
@@ -129,7 +130,12 @@ func (s *coordinatorService) prepareSources(
 
 	generation := s.startGeneration(request)
 	snapshot := newSourceSnapshot(s.fsReader, s.clock.Now())
-	sortedPaths, err := s.discoverAndSortAllSourcePaths(ctx, snapshot, request.EntryPoints, s.getEffectiveResolver(request))
+	snapshot.recent = &s.recentContents
+	if s.sourceIndex != nil {
+		snapshot.indexVersion, snapshot.indexed = s.sourceIndex.Version(), true
+	}
+	resolver := s.getEffectiveResolver(request)
+	sortedPaths, err := s.discoverAndSortAllSourcePaths(ctx, snapshot, request.EntryPoints, resolver)
 	if err != nil {
 		return nil, err
 	}
@@ -137,11 +143,15 @@ func (s *coordinatorService) prepareSources(
 	if err != nil {
 		return nil, err
 	}
-	signature := requestFingerprint(request)
-	inputHash := combineHashes(filesHash, signature)
+	universe, err := s.buildInputsKeyOf(ctx, snapshot, resolver)
+	if err != nil {
+		return nil, err
+	}
+	signature := buildRequestSignature(request)
+	inputHash := combineHashes(combineHashes(filesHash, universe), signature)
 
 	inputHashDuration.Record(ctx, float64(time.Since(startTime).Milliseconds()))
-	l.Trace("Input hash calculated", logger_domain.String("hash", inputHash), logger_domain.Int("fileCount", len(sortedPaths)))
+	l.Trace(ctx, "Input hash calculated", logger_domain.String("hash", inputHash), logger_domain.Int("fileCount", len(sortedPaths)))
 	return &preparedSources{snapshot: snapshot, inputHash: inputHash, inputPaths: sortedPaths, signature: signature, generation: generation}, nil
 }
 
@@ -173,10 +183,15 @@ func (s *coordinatorService) discoverAndSortAllSourcePaths(
 	entryPoints []annotator_dto.EntryPoint,
 	resolver resolver_domain.ResolverPort,
 ) ([]string, error) {
+	sources, err := s.projectSourcesOf(ctx, snapshot, resolver)
+	if err != nil {
+		return nil, fmt.Errorf("failed to discover go file paths: %w", err)
+	}
+
 	discoverer := &hasherDependencyDiscoverer{
 		resolver: resolver,
 		importsOf: func(ctx context.Context, path string) ([]string, error) {
-			facts, err := s.scriptFactsOf(ctx, snapshot, path)
+			facts, err := s.scriptFactsOf(ctx, snapshot, resolver, path)
 			if err != nil {
 				return nil, err
 			}
@@ -189,10 +204,7 @@ func (s *coordinatorService) discoverAndSortAllSourcePaths(
 		return nil, fmt.Errorf("failed to discover component paths: %w", err)
 	}
 
-	goFilePaths, err := s.collectOriginalGoFilePaths(ctx, resolver)
-	if err != nil {
-		return nil, fmt.Errorf("failed to discover go file paths: %w", err)
-	}
+	goFilePaths := sources.goFiles
 
 	allSourceFiles := make(map[string]struct{}, len(allComponentPaths)+len(goFilePaths))
 	for _, path := range allComponentPaths {
@@ -229,7 +241,7 @@ func (s *coordinatorService) includeKnownStyleDependencies(ctx context.Context, 
 		if _, err := s.statFile(ctx, cssPath); err != nil {
 			if !errors.Is(err, fs.ErrNotExist) {
 				_, l := logger_domain.From(ctx, log)
-				l.Warn("Skipping imported stylesheet from input hash; stat failed",
+				l.Warn(ctx, "Skipping imported stylesheet from input hash; stat failed",
 					logger_domain.String("path", cssPath),
 					logger_domain.Error(err))
 			}
@@ -237,99 +249,6 @@ func (s *coordinatorService) includeKnownStyleDependencies(ctx context.Context, 
 		}
 		allSourceFiles[cssPath] = struct{}{}
 	}
-}
-
-// collectOriginalGoFilePaths walks the project directory to find all relevant .go files.
-//
-// Takes resolver (ResolverPort) which provides the base directory path.
-//
-// Returns []string which contains absolute paths to discovered Go files.
-// Returns error when the directory walk fails.
-func (s *coordinatorService) collectOriginalGoFilePaths(ctx context.Context, resolver resolver_domain.ResolverPort) ([]string, error) {
-	baseDir := resolver.GetBaseDir()
-	if baseDir == "" {
-		return nil, nil
-	}
-
-	sandbox, needsClose, err := s.getOrCreateSandbox(baseDir)
-	if err != nil {
-		return nil, fmt.Errorf("obtaining sandbox for Go file collection: %w", err)
-	}
-	if needsClose {
-		defer func() {
-			if closeErr := sandbox.Close(); closeErr != nil {
-				_, wl := logger_domain.From(ctx, log)
-				wl.Warn("Failed to close sandbox", logger_domain.Error(closeErr), logger_domain.String("dir", baseDir))
-			}
-		}()
-	}
-
-	fi, err := sandbox.Stat(".")
-	if err != nil || !fi.IsDir() {
-		return nil, nil
-	}
-
-	var goFilePaths []string
-	err = sandbox.WalkDir(".", func(path string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if d.IsDir() {
-			return s.handleDirEntry(d.Name())
-		}
-		if isRelevantGoFile(d.Name()) {
-			goFilePaths = append(goFilePaths, filepath.Join(baseDir, path))
-		}
-		return nil
-	})
-	return goFilePaths, err
-}
-
-// collectAllPKFilePaths finds .pk files across the project, matching the extension
-// without regard to case.
-//
-// Takes resolver (resolver_domain.ResolverPort) which provides the base directory.
-//
-// Returns []string which contains absolute paths to all .pk files.
-// Returns error when the directory walk fails.
-func (s *coordinatorService) collectAllPKFilePaths(ctx context.Context, resolver resolver_domain.ResolverPort) ([]string, error) {
-	baseDir := resolver.GetBaseDir()
-	if baseDir == "" {
-		return nil, nil
-	}
-
-	sandbox, needsClose, err := s.getOrCreateSandbox(baseDir)
-	if err != nil {
-		return nil, fmt.Errorf("obtaining sandbox for PK file collection: %w", err)
-	}
-	if needsClose {
-		defer func() {
-			if closeErr := sandbox.Close(); closeErr != nil {
-				_, wl := logger_domain.From(ctx, log)
-				wl.Warn("Failed to close sandbox", logger_domain.Error(closeErr), logger_domain.String("dir", baseDir))
-			}
-		}()
-	}
-
-	fi, err := sandbox.Stat(".")
-	if err != nil || !fi.IsDir() {
-		return nil, nil
-	}
-
-	var pkFilePaths []string
-	err = sandbox.WalkDir(".", func(path string, d fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if d.IsDir() {
-			return s.handleDirEntry(d.Name())
-		}
-		if pathutil.HasSuffixFold(d.Name(), ".pk") {
-			pkFilePaths = append(pkFilePaths, filepath.Join(baseDir, path))
-		}
-		return nil
-	})
-	return pkFilePaths, err
 }
 
 // getOrCreateSandbox returns the existing baseDirSandbox if it matches the requested
@@ -358,24 +277,6 @@ func (s *coordinatorService) getOrCreateSandbox(baseDir string) (safedisk.Sandbo
 	return sandbox, true, nil
 }
 
-// handleDirEntry checks if a directory should be skipped during traversal.
-//
-// Takes name (string) which is the directory name to check.
-//
-// Returns error when the directory should be skipped (returns fs.SkipDir for hidden
-// directories, vendor, dist, and node_modules directories).
-func (*coordinatorService) handleDirEntry(name string) error {
-	if len(name) > 1 && name[0] == '.' {
-		return fs.SkipDir
-	}
-	switch name {
-	case "vendor", "dist", "node_modules":
-		return fs.SkipDir
-	default:
-		return nil
-	}
-}
-
 // calculateIntrospectionHash hashes the inputs to type introspection across the project.
 //
 // The key covers Go files, script blocks, template references and directives, and the
@@ -383,43 +284,43 @@ func (*coordinatorService) handleDirEntry(name string) error {
 // key.
 //
 // Takes request (*coordinator_dto.BuildRequest) which may carry a resolver override.
+// Takes snapshot (*sourceSnapshot) which is the build's snapshot.
 //
 // Returns string which is the computed hash of introspection-affecting content.
-// Returns map[string]string which maps file paths to their individual hashes.
-// Returns error when file discovery or hashing fails.
+// Returns error when there is no snapshot, or file discovery or hashing fails.
 func (s *coordinatorService) calculateIntrospectionHash(
 	ctx context.Context,
 	request *coordinator_dto.BuildRequest,
-) (string, map[string]string, error) {
+	snapshot *sourceSnapshot,
+) (string, error) {
 	ctx, l := logger_domain.From(ctx, log)
 	ctx, span, l := l.Span(ctx, "CoordinatorService.calculateIntrospectionHash")
 	defer span.End()
 	startTime := time.Now()
 
+	if snapshot == nil {
+		return "", errNoBuildSnapshot
+	}
 	resolver := s.getEffectiveResolver(request)
-	pkPaths, err := s.collectAllPKFilePaths(ctx, resolver)
+	sources, err := s.projectSourcesOf(ctx, snapshot, resolver)
 	if err != nil {
-		return "", nil, fmt.Errorf("collecting pk file paths for introspection hash: %w", err)
+		return "", fmt.Errorf("collecting source paths for introspection hash: %w", err)
 	}
-	goPaths, err := s.collectOriginalGoFilePaths(ctx, resolver)
-	if err != nil {
-		return "", nil, fmt.Errorf("collecting go file paths for introspection hash: %w", err)
-	}
-	sortedPaths := slices.Concat(pkPaths, goPaths)
+	sortedPaths := slices.Concat(sources.pkFiles, sources.goFiles)
 	slices.Sort(sortedPaths)
 	sortedPaths = slices.Compact(sortedPaths)
 
-	hash, scriptHashes, err := s.snapshotIntrospectionHash(ctx, s.buildSnapshot(ctx), sortedPaths)
+	hash, err := s.snapshotIntrospectionHash(ctx, snapshot, resolver, sortedPaths)
 	if err != nil {
-		return "", nil, err
+		return "", err
 	}
 
 	introspectionHashDuration.Record(ctx, float64(time.Since(startTime).Milliseconds()))
-	l.Trace("Introspection hash calculated",
+	l.Trace(ctx, "Introspection hash calculated",
 		logger_domain.String("hash", hash),
-		logger_domain.Int("pk_file_count", len(scriptHashes)),
+		logger_domain.Int("pk_file_count", len(sources.pkFiles)),
 		logger_domain.Int("total_file_count", len(sortedPaths)))
-	return hash, scriptHashes, nil
+	return hash, nil
 }
 
 // hasherDependencyDiscoverer finds all .pk file paths for an input hasher. It focuses on
@@ -552,15 +453,6 @@ func signatureOf(request *coordinator_dto.BuildRequest, prepared *preparedSource
 		return prepared.signature
 	}
 	return buildRequestSignature(request)
-}
-
-// isRelevantGoFile checks if a filename is a Go source file that is not a test.
-//
-// Takes name (string) which is the filename to check.
-//
-// Returns bool which is true if the file ends with .go but not _test.go.
-func isRelevantGoFile(name string) bool {
-	return strings.HasSuffix(name, ".go") && !strings.HasSuffix(name, "_test.go")
 }
 
 // getEntrypointPaths extracts the path strings from a list of entry points.

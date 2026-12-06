@@ -13,6 +13,8 @@
           "defined_in_file_path": "18_promotion_external_method/src/main.go",
           "type_string": "main.Price",
           "underlying_type_string": "struct{currency.Amount; Locale string}",
+          "canonical_type_string": "testcase_18_promotion_external_method.Price",
+          "canonical_underlying_type_string": "struct{github.com/bojanz/currency.Amount; Locale string}",
           "fields": [
             {
               "definition_file_path": "18_promotion_external_method/src/main.go",
@@ -22,6 +24,7 @@
               "declaring_type_name": "Price",
               "name": "Amount",
               "type_string": "currency.Amount",
+              "canonical_type_string": "github.com/bojanz/currency.Amount",
               "raw_tag": "",
               "definition_line": 24,
               "definition_column": 11,
@@ -37,6 +40,7 @@
               "declaring_type_name": "Price",
               "name": "Locale",
               "type_string": "string",
+              "canonical_type_string": "string",
               "raw_tag": "",
               "definition_line": 25,
               "definition_column": 2,
@@ -64,10 +68,17 @@
                 "results": [
                   "currency.Amount",
                   "error"
+                ],
+                "canonical_params": [
+                  "github.com/bojanz/currency.Amount"
+                ],
+                "canonical_results": [
+                  "github.com/bojanz/currency.Amount",
+                  "error"
                 ]
               },
               "definition_line": 160,
-              "definition_column": 1,
+              "definition_column": 17,
               "is_pointer_receiver": false
             },
             {
@@ -81,10 +92,13 @@
                 "params": null,
                 "results": [
                   "*big.Int"
+                ],
+                "canonical_results": [
+                  "*math/big.Int"
                 ]
               },
               "definition_line": 124,
-              "definition_column": 1,
+              "definition_column": 17,
               "is_pointer_receiver": false
             },
             {
@@ -104,10 +118,17 @@
                 "results": [
                   "int",
                   "error"
+                ],
+                "canonical_params": [
+                  "github.com/bojanz/currency.Amount"
+                ],
+                "canonical_results": [
+                  "int",
+                  "error"
                 ]
               },
               "definition_line": 249,
-              "definition_column": 1,
+              "definition_column": 17,
               "is_pointer_receiver": false
             },
             {
@@ -129,10 +150,18 @@
                 "results": [
                   "currency.Amount",
                   "error"
+                ],
+                "canonical_params": [
+                  "string",
+                  "string"
+                ],
+                "canonical_results": [
+                  "github.com/bojanz/currency.Amount",
+                  "error"
                 ]
               },
               "definition_line": 145,
-              "definition_column": 1,
+              "definition_column": 17,
               "is_pointer_receiver": false
             },
             {
@@ -146,10 +175,13 @@
                 "params": null,
                 "results": [
                   "string"
+                ],
+                "canonical_results": [
+                  "string"
                 ]
               },
               "definition_line": 114,
-              "definition_column": 1,
+              "definition_column": 17,
               "is_pointer_receiver": false
             },
             {
@@ -169,10 +201,17 @@
                 "results": [
                   "currency.Amount",
                   "error"
+                ],
+                "canonical_params": [
+                  "string"
+                ],
+                "canonical_results": [
+                  "github.com/bojanz/currency.Amount",
+                  "error"
                 ]
               },
               "definition_line": 211,
-              "definition_column": 1,
+              "definition_column": 17,
               "is_pointer_receiver": false
             },
             {
@@ -191,10 +230,16 @@
                 ],
                 "results": [
                   "bool"
+                ],
+                "canonical_params": [
+                  "github.com/bojanz/currency.Amount"
+                ],
+                "canonical_results": [
+                  "bool"
                 ]
               },
               "definition_line": 257,
-              "definition_column": 1,
+              "definition_column": 17,
               "is_pointer_receiver": false
             },
             {
@@ -209,10 +254,14 @@
                 "results": [
                   "int64",
                   "error"
+                ],
+                "canonical_results": [
+                  "int64",
+                  "error"
                 ]
               },
               "definition_line": 137,
-              "definition_column": 1,
+              "definition_column": 17,
               "is_pointer_receiver": false
             },
             {
@@ -226,10 +275,13 @@
                 "params": null,
                 "results": [
                   "bool"
+                ],
+                "canonical_results": [
+                  "bool"
                 ]
               },
               "definition_line": 271,
-              "definition_column": 1,
+              "definition_column": 17,
               "is_pointer_receiver": false
             },
             {
@@ -243,10 +295,13 @@
                 "params": null,
                 "results": [
                   "bool"
+                ],
+                "canonical_results": [
+                  "bool"
                 ]
               },
               "definition_line": 265,
-              "definition_column": 1,
+              "definition_column": 17,
               "is_pointer_receiver": false
             },
             {
@@ -260,10 +315,13 @@
                 "params": null,
                 "results": [
                   "bool"
+                ],
+                "canonical_results": [
+                  "bool"
                 ]
               },
               "definition_line": 277,
-              "definition_column": 1,
+              "definition_column": 17,
               "is_pointer_receiver": false
             },
             {
@@ -278,10 +336,14 @@
                 "results": [
                   "[]byte",
                   "error"
+                ],
+                "canonical_results": [
+                  "[]byte",
+                  "error"
                 ]
               },
               "definition_line": 283,
-              "definition_column": 1,
+              "definition_column": 17,
               "is_pointer_receiver": false
             },
             {
@@ -296,10 +358,14 @@
                 "results": [
                   "[]byte",
                   "error"
+                ],
+                "canonical_results": [
+                  "[]byte",
+                  "error"
                 ]
               },
               "definition_line": 312,
-              "definition_column": 1,
+              "definition_column": 17,
               "is_pointer_receiver": false
             },
             {
@@ -319,10 +385,17 @@
                 "results": [
                   "currency.Amount",
                   "error"
+                ],
+                "canonical_params": [
+                  "string"
+                ],
+                "canonical_results": [
+                  "github.com/bojanz/currency.Amount",
+                  "error"
                 ]
               },
               "definition_line": 199,
-              "definition_column": 1,
+              "definition_column": 17,
               "is_pointer_receiver": false
             },
             {
@@ -336,10 +409,13 @@
                 "params": null,
                 "results": [
                   "string"
+                ],
+                "canonical_results": [
+                  "string"
                 ]
               },
               "definition_line": 109,
-              "definition_column": 1,
+              "definition_column": 17,
               "is_pointer_receiver": false
             },
             {
@@ -353,10 +429,13 @@
                 "params": null,
                 "results": [
                   "currency.Amount"
+                ],
+                "canonical_results": [
+                  "github.com/bojanz/currency.Amount"
                 ]
               },
               "definition_line": 227,
-              "definition_column": 1,
+              "definition_column": 17,
               "is_pointer_receiver": false
             },
             {
@@ -377,10 +456,17 @@
                 ],
                 "results": [
                   "currency.Amount"
+                ],
+                "canonical_params": [
+                  "uint8",
+                  "github.com/bojanz/currency.RoundingMode"
+                ],
+                "canonical_results": [
+                  "github.com/bojanz/currency.Amount"
                 ]
               },
               "definition_line": 232,
-              "definition_column": 1,
+              "definition_column": 17,
               "is_pointer_receiver": false
             },
             {
@@ -399,10 +485,16 @@
                 ],
                 "results": [
                   "error"
+                ],
+                "canonical_params": [
+                  "interface{}"
+                ],
+                "canonical_results": [
+                  "error"
                 ]
               },
               "definition_line": 361,
-              "definition_column": 1,
+              "definition_column": 18,
               "is_pointer_receiver": true
             },
             {
@@ -416,10 +508,13 @@
                 "params": null,
                 "results": [
                   "string"
+                ],
+                "canonical_results": [
+                  "string"
                 ]
               },
               "definition_line": 119,
-              "definition_column": 1,
+              "definition_column": 17,
               "is_pointer_receiver": false
             },
             {
@@ -439,10 +534,17 @@
                 "results": [
                   "currency.Amount",
                   "error"
+                ],
+                "canonical_params": [
+                  "github.com/bojanz/currency.Amount"
+                ],
+                "canonical_results": [
+                  "github.com/bojanz/currency.Amount",
+                  "error"
                 ]
               },
               "definition_line": 178,
-              "definition_column": 1,
+              "definition_column": 17,
               "is_pointer_receiver": false
             },
             {
@@ -461,10 +563,16 @@
                 ],
                 "results": [
                   "error"
+                ],
+                "canonical_params": [
+                  "[]byte"
+                ],
+                "canonical_results": [
+                  "error"
                 ]
               },
               "definition_line": 292,
-              "definition_column": 1,
+              "definition_column": 18,
               "is_pointer_receiver": true
             },
             {
@@ -483,10 +591,16 @@
                 ],
                 "results": [
                   "error"
+                ],
+                "canonical_params": [
+                  "[]byte"
+                ],
+                "canonical_results": [
+                  "error"
                 ]
               },
               "definition_line": 323,
-              "definition_column": 1,
+              "definition_column": 18,
               "is_pointer_receiver": true
             },
             {
@@ -501,10 +615,14 @@
                 "results": [
                   "driver.Value",
                   "error"
+                ],
+                "canonical_results": [
+                  "database/sql/driver.Value",
+                  "error"
                 ]
               },
               "definition_line": 354,
-              "definition_column": 1,
+              "definition_column": 17,
               "is_pointer_receiver": false
             }
           ],

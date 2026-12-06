@@ -59,46 +59,44 @@ func CreateLinkingResult(t *testing.T, vm *annotator_dto.VirtualModule) *annotat
 					OriginalSourcePath:   &mainSrcPath,
 				},
 				Children: []*ast_domain.TemplateNode{
-					{
+					(&ast_domain.TemplateNode{
 						NodeType: ast_domain.NodeElement, TagName: "li",
 						GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 							OriginalPackageAlias: &mainHashedName,
 							OriginalSourcePath:   &mainSrcPath,
 						},
-						DirFor: &ast_domain.Directive{
-							Type:          ast_domain.DirectiveFor,
-							RawExpression: "(i, user) in state.Users",
-							Expression: &ast_domain.ForInExpression{
-								IndexVariable: &ast_domain.Identifier{Name: "i"},
-								ItemVariable:  &ast_domain.Identifier{Name: "user"},
-								Collection: &ast_domain.MemberExpression{
-									Base:     &ast_domain.Identifier{Name: "state"},
-									Property: &ast_domain.Identifier{Name: "Users"},
-								},
-							},
-						},
 						Children: []*ast_domain.TemplateNode{
-							{
+							(&ast_domain.TemplateNode{
 								NodeType: ast_domain.NodeText,
 								GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 									OriginalPackageAlias: &mainHashedName,
 									OriginalSourcePath:   &mainSrcPath,
 								},
-								RichText: []ast_domain.TextPart{
-									{IsLiteral: false, RawExpression: "i", Expression: &ast_domain.Identifier{Name: "i"}},
-									{IsLiteral: true, Literal: ": "},
-									{
-										IsLiteral:     false,
-										RawExpression: "user.Name",
-										Expression: &ast_domain.MemberExpression{
-											Base:     &ast_domain.Identifier{Name: "user"},
-											Property: &ast_domain.Identifier{Name: "Name"},
-										},
+							}).SetRichText([]ast_domain.TextPart{
+								{IsLiteral: false, RawExpression: "i", Expression: &ast_domain.Identifier{Name: "i"}},
+								{IsLiteral: true, Literal: ": "},
+								{
+									IsLiteral:     false,
+									RawExpression: "user.Name",
+									Expression: &ast_domain.MemberExpression{
+										Base:     &ast_domain.Identifier{Name: "user"},
+										Property: &ast_domain.Identifier{Name: "Name"},
 									},
 								},
+							}),
+						},
+					}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
+						Type:          ast_domain.DirectiveFor,
+						RawExpression: "(i, user) in state.Users",
+						Expression: &ast_domain.ForInExpression{
+							IndexVariable: &ast_domain.Identifier{Name: "i"},
+							ItemVariable:  &ast_domain.Identifier{Name: "user"},
+							Collection: &ast_domain.MemberExpression{
+								Base:     &ast_domain.Identifier{Name: "state"},
+								Property: &ast_domain.Identifier{Name: "Users"},
 							},
 						},
-					},
+					}),
 				},
 			},
 			{
@@ -108,16 +106,15 @@ func CreateLinkingResult(t *testing.T, vm *annotator_dto.VirtualModule) *annotat
 					OriginalSourcePath:   &mainSrcPath,
 				},
 				Children: []*ast_domain.TemplateNode{
-					{
+					(&ast_domain.TemplateNode{
 						NodeType: ast_domain.NodeText,
 						GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 							OriginalPackageAlias: &mainHashedName,
 							OriginalSourcePath:   &mainSrcPath,
 						},
-						RichText: []ast_domain.TextPart{
-							{IsLiteral: false, RawExpression: "user", Expression: &ast_domain.Identifier{Name: "user"}},
-						},
-					},
+					}).SetRichText([]ast_domain.TextPart{
+						{IsLiteral: false, RawExpression: "user", Expression: &ast_domain.Identifier{Name: "user"}},
+					}),
 				},
 			},
 		},

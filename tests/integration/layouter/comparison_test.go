@@ -214,7 +214,7 @@ func extractLayouterPositions(t *testing.T, tempDirectory string, spec *layouter
 
 	manifestPath := filepath.Join(tempDirectory, "dist", "manifest.bin")
 
-	command := exec.Command(filepath.Join(tempDirectory, "server"))
+	command := exec.CommandContext(t.Context(), filepath.Join(tempDirectory, "server"))
 	command.Dir = tempDirectory
 	envVars := []string{
 		"PIKO_EXTRACT_POSITIONS=1",

@@ -127,13 +127,11 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 }
 
 var (
-	staticAttrs_1                []pikoruntime.HTMLAttribute // SOURCE: partials/optional.pk, LINE: 22
-	staticAttrs_2                []pikoruntime.HTMLAttribute // SOURCE: partials/optional.pk, LINE: 23
-	staticAttrs_3                []pikoruntime.HTMLAttribute // SOURCE: partials/optional.pk, LINE: 24
-	staticAttrs_4                []pikoruntime.HTMLAttribute // SOURCE: partials/optional.pk, LINE: 25
-	staticNode_1                 *pikoruntime.TemplateNode   // SOURCE: partials/optional.pk, LINE: 27
-	staticNode_1_child_0         *pikoruntime.TemplateNode   // SOURCE: partials/optional.pk, LINE: 28
-	staticNode_1_child_0_child_0 *pikoruntime.TemplateNode   // SOURCE: partials/optional.pk, LINE: 28
+	staticAttrs_1 []pikoruntime.HTMLAttribute // SOURCE: partials/optional.pk, LINE: 22
+	staticAttrs_2 []pikoruntime.HTMLAttribute // SOURCE: partials/optional.pk, LINE: 23
+	staticAttrs_3 []pikoruntime.HTMLAttribute // SOURCE: partials/optional.pk, LINE: 24
+	staticAttrs_4 []pikoruntime.HTMLAttribute // SOURCE: partials/optional.pk, LINE: 25
+	staticNode_1  *pikoruntime.TemplateNode   // SOURCE: partials/optional.pk, LINE: 27
 )
 
 func init() {
@@ -143,23 +141,7 @@ func init() {
 	staticAttrs_4 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_optional_68cf5cc2"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0:1"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
-	staticNode_1.TagName = "p-else"
-	staticNode_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_optional_68cf5cc2"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"})
-	staticNode_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_0.NodeType = pikoruntime.NodeElement
-	staticNode_1_child_0.TagName = "span"
-	staticNode_1_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_1_child_0.Attributes = append(staticNode_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_optional_68cf5cc2"})
-	staticNode_1_child_0.Attributes = append(staticNode_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:0"})
-	staticNode_1_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_0_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_0_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_0_child_0.TextContent = "No profile provided"
-	staticNode_1_child_0.Children = append(staticNode_1_child_0.Children, staticNode_1_child_0_child_0)
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_0)
+	staticNode_1.PrerenderedHTML = []byte("<p-else partial=\"partials_optional_68cf5cc2\" p-key=\"r.0:1\"><span partial=\"partials_optional_68cf5cc2\" p-key=\"r.0:1:0\">No profile provided</span></p-else>")
 }
 func init() {
 	pikoruntime.RegisterASTFunc("testcase_072_prop_tags_comprehensive/dist/partials/partials_optional_68cf5cc2", BuildAST)

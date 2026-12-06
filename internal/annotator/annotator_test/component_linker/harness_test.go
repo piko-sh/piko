@@ -22,6 +22,7 @@ import (
 	"context"
 	"flag"
 	"go/format"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -97,6 +98,7 @@ type NodeAssertDetails struct {
 }
 
 func runTestCase(t *testing.T, tc testCase) {
+	t.Helper()
 	testSpecPath := filepath.Join(tc.Path, "testspec.json")
 	specBytes, err := os.ReadFile(testSpecPath)
 	require.NoError(t, err, "Failed to read testspec.json for %s", tc.Name)
@@ -157,6 +159,7 @@ func runTestCase(t *testing.T, tc testCase) {
 }
 
 func setupTestEnvironment(t *testing.T, tc testCase) (*annotator_dto.VirtualModule, *inspector_domain.TypeQuerier, resolver_domain.ResolverPort) {
+	t.Helper()
 	ctx := context.Background()
 	srcPath := filepath.Join(tc.Path, "src")
 	absSrcPath, err := filepath.Abs(srcPath)
@@ -201,11 +204,10 @@ func setupTestEnvironment(t *testing.T, tc testCase) (*annotator_dto.VirtualModu
 		inspector_dto.Config{BaseDir: absSrcPath, ModuleName: resolver.GetModuleName()},
 		inspector_domain.WithProvider(inspector_adapters.NewInMemoryProvider(nil)),
 	)
-	err = manager.Build(context.Background(), virtualModule.SourceOverlay, nil)
+	prepared, err := manager.PrepareForBuild(t.Context(), inspector_dto.TypeBuildRequest{Config: inspector_dto.Config{BaseDir: absSrcPath, ModuleName: resolver.GetModuleName()}, Overlay: virtualModule.SourceOverlay})
 	require.NoError(t, err, "TypeInspectorManager failed to build from virtualised module")
 
-	inspector, ok := manager.GetQuerier()
-	require.True(t, ok, "Failed to get TypeInspector from manager")
+	inspector := prepared.Querier()
 
 	return virtualModule, inspector, resolver
 }
@@ -216,7 +218,12 @@ func (r *realFSReader) ReadFile(ctx context.Context, filePath string) ([]byte, e
 	return os.ReadFile(filePath)
 }
 
+func (r *realFSReader) StatFile(_ context.Context, filePath string) (fs.FileInfo, error) {
+	return os.Stat(filePath)
+}
+
 func assertInvocation(t *testing.T, invocations []*annotator_dto.PartialInvocation, assertion InvocationAssertion) {
+	t.Helper()
 	var targetInvocation *annotator_dto.PartialInvocation
 	for _, inv := range invocations {
 		if inv.PartialAlias != assertion.SelectByPartialAlias {
@@ -251,6 +258,7 @@ func assertInvocation(t *testing.T, invocations []*annotator_dto.PartialInvocati
 }
 
 func assertNode(t *testing.T, linkedAST *ast_domain.TemplateAST, assertion NodeAssertion) {
+	t.Helper()
 	const sourcePathForQuery = "harness_test.go"
 
 	nodes, queryDiags := ast_domain.QueryAll(linkedAST, assertion.Select, sourcePathForQuery)
@@ -289,6 +297,7 @@ func assertNode(t *testing.T, linkedAST *ast_domain.TemplateAST, assertion NodeA
 }
 
 func generateAndCheckGoldenFiles(t *testing.T, tc testCase, fullAst *ast_domain.TemplateAST, srcRootPath string) {
+	t.Helper()
 	sanitisedAST := ast_domain.SanitiseForEncoding(fullAst, srcRootPath)
 	ast_domain.SortAttributesByName(sanitisedAST)
 	actualASTDump := ast_domain.DumpAST(context.Background(), sanitisedAST)

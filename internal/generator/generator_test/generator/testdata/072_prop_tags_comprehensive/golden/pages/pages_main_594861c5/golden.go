@@ -312,11 +312,11 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar27.AttributeWriters = tempVar28Slice
 	_, tempVar29Slice := arena.GetChildSlice(2)
 	tempVar27.Children = tempVar29Slice
-	tempVar30 := pikoruntime.ClassesFromStringBytesArena(arena, "themed-card theme-"+partials_default_value_b97ed726Data_defaultval_label_click_me_size_medium_theme_dark_0c5f3c87.Theme)
+	tempVar30 := pikoruntime.BuildClassBytes2Arena(arena, "themed-card theme-", partials_default_value_b97ed726Data_defaultval_label_click_me_size_medium_theme_dark_0c5f3c87.Theme)
 	if tempVar30 != nil {
 		tempVar31 := arena.GetDirectWriter()
 		tempVar31.SetName("class")
-		tempVar31.AppendPooledBytes(tempVar30)
+		tempVar31.AppendEscapePooledBytes(tempVar30)
 		tempVar27.AttributeWriters = append(tempVar27.AttributeWriters, tempVar31)
 	}
 	// line partials/default-value.pk:23
@@ -347,11 +347,11 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar36.AttributeWriters = tempVar37Slice
 	_, tempVar38Slice := arena.GetChildSlice(2)
 	tempVar36.Children = tempVar38Slice
-	tempVar39 := pikoruntime.ClassesFromStringBytesArena(arena, "themed-card theme-"+partials_default_value_b97ed726Data_defaultval_label_custom_label_size_large_theme_custom_a00c63c5.Theme)
+	tempVar39 := pikoruntime.BuildClassBytes2Arena(arena, "themed-card theme-", partials_default_value_b97ed726Data_defaultval_label_custom_label_size_large_theme_custom_a00c63c5.Theme)
 	if tempVar39 != nil {
 		tempVar40 := arena.GetDirectWriter()
 		tempVar40.SetName("class")
-		tempVar40.AppendPooledBytes(tempVar39)
+		tempVar40.AppendEscapePooledBytes(tempVar39)
 		tempVar36.AttributeWriters = append(tempVar36.AttributeWriters, tempVar40)
 	}
 	// line partials/default-value.pk:23
@@ -391,11 +391,11 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar47.AttributeWriters = tempVar48Slice
 	_, tempVar49Slice := arena.GetChildSlice(1)
 	tempVar47.Children = tempVar49Slice
-	tempVar50 := pikoruntime.ClassesFromStringBytesArena(arena, "avatar avatar-"+partials_factory_default_937e675cData_factorydefault_options_partials_factory_default_937e675c_getdefaultoptions_36c30c3d.Options.Shape)
+	tempVar50 := pikoruntime.BuildClassBytes2Arena(arena, "avatar avatar-", partials_factory_default_937e675cData_factorydefault_options_partials_factory_default_937e675c_getdefaultoptions_36c30c3d.Options.Shape)
 	if tempVar50 != nil {
 		tempVar51 := arena.GetDirectWriter()
 		tempVar51.SetName("class")
-		tempVar51.AppendPooledBytes(tempVar50)
+		tempVar51.AppendEscapePooledBytes(tempVar50)
 		tempVar47.AttributeWriters = append(tempVar47.AttributeWriters, tempVar51)
 	}
 	// line partials/factory-default.pk:23
@@ -421,11 +421,11 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar57.SetName("options")
 	tempVar57.AppendEscapeString(pikoruntime.ValueToString(pageData.CustomOptions))
 	tempVar54.AttributeWriters = append(tempVar54.AttributeWriters, tempVar57)
-	tempVar58 := pikoruntime.ClassesFromStringBytesArena(arena, "avatar avatar-"+partials_factory_default_937e675cData_factorydefault_options_state_customoptions_20f3f550.Options.Shape)
+	tempVar58 := pikoruntime.BuildClassBytes2Arena(arena, "avatar avatar-", partials_factory_default_937e675cData_factorydefault_options_state_customoptions_20f3f550.Options.Shape)
 	if tempVar58 != nil {
 		tempVar59 := arena.GetDirectWriter()
 		tempVar59.SetName("class")
-		tempVar59.AppendPooledBytes(tempVar58)
+		tempVar59.AppendEscapePooledBytes(tempVar58)
 		tempVar54.AttributeWriters = append(tempVar54.AttributeWriters, tempVar59)
 	}
 	// line partials/factory-default.pk:23
@@ -464,7 +464,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar66.TagName = "span"
 	tempVar66.Attributes = staticAttrs_24
 	tempVar67 := arena.GetDirectWriter()
-	tempVar67.AppendString(strconv.FormatInt(int64(partials_coercion_97bb15e1Data_coercion_count_42_is_active_true_price_19_99_7ee9fd01.Count), 10))
+	tempVar67.AppendInt(int64(partials_coercion_97bb15e1Data_coercion_count_42_is_active_true_price_19_99_7ee9fd01.Count))
 	tempVar66.TextContentWriter = tempVar67
 	tempVar64.Children = append(tempVar64.Children, tempVar66)
 	// line partials/coercion.pk:25
@@ -473,7 +473,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar68.TagName = "span"
 	tempVar68.Attributes = staticAttrs_25
 	tempVar69 := arena.GetDirectWriter()
-	tempVar69.AppendString(strconv.FormatFloat(partials_coercion_97bb15e1Data_coercion_count_42_is_active_true_price_19_99_7ee9fd01.Price, 'f', -1, 64))
+	tempVar69.AppendFloat(partials_coercion_97bb15e1Data_coercion_count_42_is_active_true_price_19_99_7ee9fd01.Price)
 	tempVar68.TextContentWriter = tempVar69
 	tempVar64.Children = append(tempVar64.Children, tempVar68)
 	tempVar62.Children = append(tempVar62.Children, tempVar64)
@@ -481,7 +481,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar70 := arena.GetNode()
 	tempVar70.NodeType = pikoruntime.NodeElement
 	tempVar70.TagName = "div"
-	_, tempVar71Slice := arena.GetAttrSlice(6)
+	_, tempVar71Slice := arena.GetAttrSlice(5)
 	tempVar70.Attributes = tempVar71Slice
 	_, tempVar72Slice := arena.GetAttrWriterSlice(2)
 	tempVar70.AttributeWriters = tempVar72Slice
@@ -489,6 +489,8 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar70.Children = tempVar73Slice
 	tempVar70.Attributes = append(tempVar70.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_coercion_97bb15e1"})
 	tempVar70.Attributes = append(tempVar70.Attributes, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "coercion"})
+	tempVar70.Attributes = append(tempVar70.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:5:2"})
+	tempVar70.Attributes = append(tempVar70.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "coerced-display"})
 	tempVar74 := arena.GetDirectWriter()
 	tempVar74.SetName("count")
 	tempVar74.AppendInt(int64(pageData.DynamicInt))
@@ -500,8 +502,6 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar75.SetName("price")
 	tempVar75.AppendFloat(pageData.DynamicFloat)
 	tempVar70.AttributeWriters = append(tempVar70.AttributeWriters, tempVar75)
-	tempVar70.Attributes = append(tempVar70.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "coerced-display"})
-	tempVar70.Attributes = append(tempVar70.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:5:2"})
 	// line partials/coercion.pk:23:11
 	if partials_coercion_97bb15e1Data_coercion_count_state_dynamicint_is_active_state_dynamicbool_price_state_dynamicfloat_61565a07.IsActive {
 		tempVar70.Children = append(tempVar70.Children, staticNode_8)
@@ -512,7 +512,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar76.TagName = "span"
 	tempVar76.Attributes = staticAttrs_26
 	tempVar77 := arena.GetDirectWriter()
-	tempVar77.AppendString(strconv.FormatInt(int64(partials_coercion_97bb15e1Data_coercion_count_state_dynamicint_is_active_state_dynamicbool_price_state_dynamicfloat_61565a07.Count), 10))
+	tempVar77.AppendInt(int64(partials_coercion_97bb15e1Data_coercion_count_state_dynamicint_is_active_state_dynamicbool_price_state_dynamicfloat_61565a07.Count))
 	tempVar76.TextContentWriter = tempVar77
 	tempVar70.Children = append(tempVar70.Children, tempVar76)
 	// line partials/coercion.pk:25
@@ -521,7 +521,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar78.TagName = "span"
 	tempVar78.Attributes = staticAttrs_27
 	tempVar79 := arena.GetDirectWriter()
-	tempVar79.AppendString(strconv.FormatFloat(partials_coercion_97bb15e1Data_coercion_count_state_dynamicint_is_active_state_dynamicbool_price_state_dynamicfloat_61565a07.Price, 'f', -1, 64))
+	tempVar79.AppendFloat(partials_coercion_97bb15e1Data_coercion_count_state_dynamicint_is_active_state_dynamicbool_price_state_dynamicfloat_61565a07.Price)
 	tempVar78.TextContentWriter = tempVar79
 	tempVar70.Children = append(tempVar70.Children, tempVar78)
 	tempVar62.Children = append(tempVar62.Children, tempVar70)
@@ -632,11 +632,11 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar105.SetName("card-title")
 	tempVar105.AppendEscapeString(pageData.CompTitle)
 	tempVar102.AttributeWriters = append(tempVar102.AttributeWriters, tempVar105)
-	tempVar106 := pikoruntime.ClassesFromStringBytesArena(arena, "comprehensive-card theme-"+partials_comprehensive_3b6160d5Data_comprehensive_card_theme_default_card_title_state_comptitle_description_no_description_provided_options_partials_comprehensive_3b6160d5_getdefaultcardoptions_priority_1_7a85f91c.Theme)
+	tempVar106 := pikoruntime.BuildClassBytes2Arena(arena, "comprehensive-card theme-", partials_comprehensive_3b6160d5Data_comprehensive_card_theme_default_card_title_state_comptitle_description_no_description_provided_options_partials_comprehensive_3b6160d5_getdefaultcardoptions_priority_1_7a85f91c.Theme)
 	if tempVar106 != nil {
 		tempVar107 := arena.GetDirectWriter()
 		tempVar107.SetName("class")
-		tempVar107.AppendPooledBytes(tempVar106)
+		tempVar107.AppendEscapePooledBytes(tempVar106)
 		tempVar102.AttributeWriters = append(tempVar102.AttributeWriters, tempVar107)
 	}
 	// line partials/comprehensive.pk:23
@@ -667,7 +667,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar112.TagName = "span"
 	tempVar112.Attributes = staticAttrs_41
 	tempVar113 := arena.GetDirectWriter()
-	tempVar113.AppendString(strconv.FormatInt(int64(partials_comprehensive_3b6160d5Data_comprehensive_card_theme_default_card_title_state_comptitle_description_no_description_provided_options_partials_comprehensive_3b6160d5_getdefaultcardoptions_priority_1_7a85f91c.Priority), 10))
+	tempVar113.AppendInt(int64(partials_comprehensive_3b6160d5Data_comprehensive_card_theme_default_card_title_state_comptitle_description_no_description_provided_options_partials_comprehensive_3b6160d5_getdefaultcardoptions_priority_1_7a85f91c.Priority))
 	tempVar112.TextContentWriter = tempVar113
 	tempVar102.Children = append(tempVar102.Children, tempVar112)
 	// line partials/comprehensive.pk:27
@@ -697,11 +697,11 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar120.SetName("options")
 	tempVar120.AppendEscapeString(pikoruntime.ValueToString(pageData.CustomOptions))
 	tempVar116.AttributeWriters = append(tempVar116.AttributeWriters, tempVar120)
-	tempVar121 := pikoruntime.ClassesFromStringBytesArena(arena, "comprehensive-card theme-"+partials_comprehensive_3b6160d5Data_comprehensive_card_theme_dark_card_title_state_comptitle_description_custom_description_highlighted_true_options_state_customoptions_priority_5_98c8be01.Theme)
+	tempVar121 := pikoruntime.BuildClassBytes2Arena(arena, "comprehensive-card theme-", partials_comprehensive_3b6160d5Data_comprehensive_card_theme_dark_card_title_state_comptitle_description_custom_description_highlighted_true_options_state_customoptions_priority_5_98c8be01.Theme)
 	if tempVar121 != nil {
 		tempVar122 := arena.GetDirectWriter()
 		tempVar122.SetName("class")
-		tempVar122.AppendPooledBytes(tempVar121)
+		tempVar122.AppendEscapePooledBytes(tempVar121)
 		tempVar116.AttributeWriters = append(tempVar116.AttributeWriters, tempVar122)
 	}
 	// line partials/comprehensive.pk:23
@@ -732,7 +732,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar127.TagName = "span"
 	tempVar127.Attributes = staticAttrs_46
 	tempVar128 := arena.GetDirectWriter()
-	tempVar128.AppendString(strconv.FormatInt(int64(partials_comprehensive_3b6160d5Data_comprehensive_card_theme_dark_card_title_state_comptitle_description_custom_description_highlighted_true_options_state_customoptions_priority_5_98c8be01.Priority), 10))
+	tempVar128.AppendInt(int64(partials_comprehensive_3b6160d5Data_comprehensive_card_theme_dark_card_title_state_comptitle_description_custom_description_highlighted_true_options_state_customoptions_priority_5_98c8be01.Priority))
 	tempVar127.TextContentWriter = tempVar128
 	tempVar116.Children = append(tempVar116.Children, tempVar127)
 	// line partials/comprehensive.pk:27
@@ -755,140 +755,96 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 }
 
 var (
-	staticAttrs_1                 []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 22
-	staticAttrs_10                []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 35
-	staticAttrs_11                []pikoruntime.HTMLAttribute // SOURCE: partials/default-value.pk, LINE: 22
-	staticAttrs_12                []pikoruntime.HTMLAttribute // SOURCE: partials/default-value.pk, LINE: 23
-	staticAttrs_13                []pikoruntime.HTMLAttribute // SOURCE: partials/default-value.pk, LINE: 24
-	staticAttrs_14                []pikoruntime.HTMLAttribute // SOURCE: partials/default-value.pk, LINE: 22
-	staticAttrs_15                []pikoruntime.HTMLAttribute // SOURCE: partials/default-value.pk, LINE: 23
-	staticAttrs_16                []pikoruntime.HTMLAttribute // SOURCE: partials/default-value.pk, LINE: 24
-	staticAttrs_17                []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 41
-	staticAttrs_18                []pikoruntime.HTMLAttribute // SOURCE: partials/factory-default.pk, LINE: 22
-	staticAttrs_19                []pikoruntime.HTMLAttribute // SOURCE: partials/factory-default.pk, LINE: 23
-	staticAttrs_2                 []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 25
-	staticAttrs_20                []pikoruntime.HTMLAttribute // SOURCE: partials/factory-default.pk, LINE: 22
-	staticAttrs_21                []pikoruntime.HTMLAttribute // SOURCE: partials/factory-default.pk, LINE: 23
-	staticAttrs_22                []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 47
-	staticAttrs_23                []pikoruntime.HTMLAttribute // SOURCE: partials/coercion.pk, LINE: 22
-	staticAttrs_24                []pikoruntime.HTMLAttribute // SOURCE: partials/coercion.pk, LINE: 24
-	staticAttrs_25                []pikoruntime.HTMLAttribute // SOURCE: partials/coercion.pk, LINE: 25
-	staticAttrs_26                []pikoruntime.HTMLAttribute // SOURCE: partials/coercion.pk, LINE: 24
-	staticAttrs_27                []pikoruntime.HTMLAttribute // SOURCE: partials/coercion.pk, LINE: 25
-	staticAttrs_28                []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 53
-	staticAttrs_29                []pikoruntime.HTMLAttribute // SOURCE: partials/optional.pk, LINE: 22
-	staticAttrs_3                 []pikoruntime.HTMLAttribute // SOURCE: partials/basic.pk, LINE: 22
-	staticAttrs_30                []pikoruntime.HTMLAttribute // SOURCE: partials/optional.pk, LINE: 23
-	staticAttrs_31                []pikoruntime.HTMLAttribute // SOURCE: partials/optional.pk, LINE: 24
-	staticAttrs_32                []pikoruntime.HTMLAttribute // SOURCE: partials/optional.pk, LINE: 25
-	staticAttrs_33                []pikoruntime.HTMLAttribute // SOURCE: partials/optional.pk, LINE: 22
-	staticAttrs_34                []pikoruntime.HTMLAttribute // SOURCE: partials/optional.pk, LINE: 23
-	staticAttrs_35                []pikoruntime.HTMLAttribute // SOURCE: partials/optional.pk, LINE: 24
-	staticAttrs_36                []pikoruntime.HTMLAttribute // SOURCE: partials/optional.pk, LINE: 25
-	staticAttrs_37                []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 59
-	staticAttrs_38                []pikoruntime.HTMLAttribute // SOURCE: partials/comprehensive.pk, LINE: 22
-	staticAttrs_39                []pikoruntime.HTMLAttribute // SOURCE: partials/comprehensive.pk, LINE: 23
-	staticAttrs_4                 []pikoruntime.HTMLAttribute // SOURCE: partials/basic.pk, LINE: 23
-	staticAttrs_40                []pikoruntime.HTMLAttribute // SOURCE: partials/comprehensive.pk, LINE: 24
-	staticAttrs_41                []pikoruntime.HTMLAttribute // SOURCE: partials/comprehensive.pk, LINE: 26
-	staticAttrs_42                []pikoruntime.HTMLAttribute // SOURCE: partials/comprehensive.pk, LINE: 27
-	staticAttrs_43                []pikoruntime.HTMLAttribute // SOURCE: partials/comprehensive.pk, LINE: 22
-	staticAttrs_44                []pikoruntime.HTMLAttribute // SOURCE: partials/comprehensive.pk, LINE: 23
-	staticAttrs_45                []pikoruntime.HTMLAttribute // SOURCE: partials/comprehensive.pk, LINE: 24
-	staticAttrs_46                []pikoruntime.HTMLAttribute // SOURCE: partials/comprehensive.pk, LINE: 26
-	staticAttrs_47                []pikoruntime.HTMLAttribute // SOURCE: partials/comprehensive.pk, LINE: 27
-	staticAttrs_5                 []pikoruntime.HTMLAttribute // SOURCE: partials/basic.pk, LINE: 24
-	staticAttrs_6                 []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 30
-	staticAttrs_7                 []pikoruntime.HTMLAttribute // SOURCE: partials/required.pk, LINE: 22
-	staticAttrs_8                 []pikoruntime.HTMLAttribute // SOURCE: partials/required.pk, LINE: 23
-	staticAttrs_9                 []pikoruntime.HTMLAttribute // SOURCE: partials/required.pk, LINE: 24
-	staticNode_1                  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 23
-	staticNode_10                 *pikoruntime.TemplateNode   // SOURCE: partials/optional.pk, LINE: 27
-	staticNode_10_child_0         *pikoruntime.TemplateNode   // SOURCE: partials/optional.pk, LINE: 28
-	staticNode_10_child_0_child_0 *pikoruntime.TemplateNode   // SOURCE: partials/optional.pk, LINE: 28
-	staticNode_11                 *pikoruntime.TemplateNode   // SOURCE: partials/optional.pk, LINE: 27
-	staticNode_11_child_0         *pikoruntime.TemplateNode   // SOURCE: partials/optional.pk, LINE: 28
-	staticNode_11_child_0_child_0 *pikoruntime.TemplateNode   // SOURCE: partials/optional.pk, LINE: 28
-	staticNode_12                 *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 60
-	staticNode_12_child_0         *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 60
-	staticNode_13                 *pikoruntime.TemplateNode   // SOURCE: partials/comprehensive.pk, LINE: 25
-	staticNode_13_child_0         *pikoruntime.TemplateNode   // SOURCE: partials/comprehensive.pk, LINE: 25
-	staticNode_14                 *pikoruntime.TemplateNode   // SOURCE: partials/comprehensive.pk, LINE: 25
-	staticNode_14_child_0         *pikoruntime.TemplateNode   // SOURCE: partials/comprehensive.pk, LINE: 25
-	staticNode_1_child_0          *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 23
-	staticNode_2                  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 26
-	staticNode_2_child_0          *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 26
-	staticNode_3                  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 31
-	staticNode_3_child_0          *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 31
-	staticNode_4                  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 36
-	staticNode_4_child_0          *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 36
-	staticNode_5                  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 42
-	staticNode_5_child_0          *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 42
-	staticNode_6                  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 48
-	staticNode_6_child_0          *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 48
-	staticNode_7                  *pikoruntime.TemplateNode   // SOURCE: partials/coercion.pk, LINE: 23
-	staticNode_7_child_0          *pikoruntime.TemplateNode   // SOURCE: partials/coercion.pk, LINE: 23
-	staticNode_8                  *pikoruntime.TemplateNode   // SOURCE: partials/coercion.pk, LINE: 23
-	staticNode_8_child_0          *pikoruntime.TemplateNode   // SOURCE: partials/coercion.pk, LINE: 23
-	staticNode_9                  *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 54
-	staticNode_9_child_0          *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 54
+	staticAttrs_1         []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 22
+	staticAttrs_10        []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 35
+	staticAttrs_11        []pikoruntime.HTMLAttribute // SOURCE: partials/default-value.pk, LINE: 22
+	staticAttrs_12        []pikoruntime.HTMLAttribute // SOURCE: partials/default-value.pk, LINE: 23
+	staticAttrs_13        []pikoruntime.HTMLAttribute // SOURCE: partials/default-value.pk, LINE: 24
+	staticAttrs_14        []pikoruntime.HTMLAttribute // SOURCE: partials/default-value.pk, LINE: 22
+	staticAttrs_15        []pikoruntime.HTMLAttribute // SOURCE: partials/default-value.pk, LINE: 23
+	staticAttrs_16        []pikoruntime.HTMLAttribute // SOURCE: partials/default-value.pk, LINE: 24
+	staticAttrs_17        []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 41
+	staticAttrs_18        []pikoruntime.HTMLAttribute // SOURCE: partials/factory-default.pk, LINE: 22
+	staticAttrs_19        []pikoruntime.HTMLAttribute // SOURCE: partials/factory-default.pk, LINE: 23
+	staticAttrs_2         []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 25
+	staticAttrs_20        []pikoruntime.HTMLAttribute // SOURCE: partials/factory-default.pk, LINE: 22
+	staticAttrs_21        []pikoruntime.HTMLAttribute // SOURCE: partials/factory-default.pk, LINE: 23
+	staticAttrs_22        []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 47
+	staticAttrs_23        []pikoruntime.HTMLAttribute // SOURCE: partials/coercion.pk, LINE: 22
+	staticAttrs_24        []pikoruntime.HTMLAttribute // SOURCE: partials/coercion.pk, LINE: 24
+	staticAttrs_25        []pikoruntime.HTMLAttribute // SOURCE: partials/coercion.pk, LINE: 25
+	staticAttrs_26        []pikoruntime.HTMLAttribute // SOURCE: partials/coercion.pk, LINE: 24
+	staticAttrs_27        []pikoruntime.HTMLAttribute // SOURCE: partials/coercion.pk, LINE: 25
+	staticAttrs_28        []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 53
+	staticAttrs_29        []pikoruntime.HTMLAttribute // SOURCE: partials/optional.pk, LINE: 22
+	staticAttrs_3         []pikoruntime.HTMLAttribute // SOURCE: partials/basic.pk, LINE: 22
+	staticAttrs_30        []pikoruntime.HTMLAttribute // SOURCE: partials/optional.pk, LINE: 23
+	staticAttrs_31        []pikoruntime.HTMLAttribute // SOURCE: partials/optional.pk, LINE: 24
+	staticAttrs_32        []pikoruntime.HTMLAttribute // SOURCE: partials/optional.pk, LINE: 25
+	staticAttrs_33        []pikoruntime.HTMLAttribute // SOURCE: partials/optional.pk, LINE: 22
+	staticAttrs_34        []pikoruntime.HTMLAttribute // SOURCE: partials/optional.pk, LINE: 23
+	staticAttrs_35        []pikoruntime.HTMLAttribute // SOURCE: partials/optional.pk, LINE: 24
+	staticAttrs_36        []pikoruntime.HTMLAttribute // SOURCE: partials/optional.pk, LINE: 25
+	staticAttrs_37        []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 59
+	staticAttrs_38        []pikoruntime.HTMLAttribute // SOURCE: partials/comprehensive.pk, LINE: 22
+	staticAttrs_39        []pikoruntime.HTMLAttribute // SOURCE: partials/comprehensive.pk, LINE: 23
+	staticAttrs_4         []pikoruntime.HTMLAttribute // SOURCE: partials/basic.pk, LINE: 23
+	staticAttrs_40        []pikoruntime.HTMLAttribute // SOURCE: partials/comprehensive.pk, LINE: 24
+	staticAttrs_41        []pikoruntime.HTMLAttribute // SOURCE: partials/comprehensive.pk, LINE: 26
+	staticAttrs_42        []pikoruntime.HTMLAttribute // SOURCE: partials/comprehensive.pk, LINE: 27
+	staticAttrs_43        []pikoruntime.HTMLAttribute // SOURCE: partials/comprehensive.pk, LINE: 22
+	staticAttrs_44        []pikoruntime.HTMLAttribute // SOURCE: partials/comprehensive.pk, LINE: 23
+	staticAttrs_45        []pikoruntime.HTMLAttribute // SOURCE: partials/comprehensive.pk, LINE: 24
+	staticAttrs_46        []pikoruntime.HTMLAttribute // SOURCE: partials/comprehensive.pk, LINE: 26
+	staticAttrs_47        []pikoruntime.HTMLAttribute // SOURCE: partials/comprehensive.pk, LINE: 27
+	staticAttrs_5         []pikoruntime.HTMLAttribute // SOURCE: partials/basic.pk, LINE: 24
+	staticAttrs_6         []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 30
+	staticAttrs_7         []pikoruntime.HTMLAttribute // SOURCE: partials/required.pk, LINE: 22
+	staticAttrs_8         []pikoruntime.HTMLAttribute // SOURCE: partials/required.pk, LINE: 23
+	staticAttrs_9         []pikoruntime.HTMLAttribute // SOURCE: partials/required.pk, LINE: 24
+	staticNode_1          *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 23
+	staticNode_10         *pikoruntime.TemplateNode   // SOURCE: partials/optional.pk, LINE: 27
+	staticNode_11         *pikoruntime.TemplateNode   // SOURCE: partials/optional.pk, LINE: 27
+	staticNode_12         *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 60
+	staticNode_13         *pikoruntime.TemplateNode   // SOURCE: partials/comprehensive.pk, LINE: 25
+	staticNode_13_child_0 *pikoruntime.TemplateNode   // SOURCE: partials/comprehensive.pk, LINE: 25
+	staticNode_14         *pikoruntime.TemplateNode   // SOURCE: partials/comprehensive.pk, LINE: 25
+	staticNode_14_child_0 *pikoruntime.TemplateNode   // SOURCE: partials/comprehensive.pk, LINE: 25
+	staticNode_2          *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 26
+	staticNode_3          *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 31
+	staticNode_4          *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 36
+	staticNode_5          *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 42
+	staticNode_6          *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 48
+	staticNode_7          *pikoruntime.TemplateNode   // SOURCE: partials/coercion.pk, LINE: 23
+	staticNode_7_child_0  *pikoruntime.TemplateNode   // SOURCE: partials/coercion.pk, LINE: 23
+	staticNode_8          *pikoruntime.TemplateNode   // SOURCE: partials/coercion.pk, LINE: 23
+	staticNode_8_child_0  *pikoruntime.TemplateNode   // SOURCE: partials/coercion.pk, LINE: 23
+	staticNode_9          *pikoruntime.TemplateNode   // SOURCE: pages/main.pk, LINE: 54
 )
 
 func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "prop-tags-demo"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
-	staticNode_1.TagName = "h1"
-	staticNode_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0"})
-	staticNode_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_0.TextContent = "Prop Tags Comprehensive Test"
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_0)
+	staticNode_1.PrerenderedHTML = []byte("<h1 partial=\"pages_main_594861c5\" p-key=\"r.0:0\">Prop Tags Comprehensive Test</h1>")
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "test-basic"}}
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
-	staticNode_2.TagName = "h2"
-	staticNode_2.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:0"})
-	staticNode_2.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_2_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_2_child_0.NodeType = pikoruntime.NodeText
-	staticNode_2_child_0.TextContent = "1. Basic Prop Tag (prop:&#34;name&#34;)"
-	staticNode_2.Children = append(staticNode_2.Children, staticNode_2_child_0)
+	staticNode_2.PrerenderedHTML = []byte("<h2 partial=\"pages_main_594861c5\" p-key=\"r.0:1:0\">1. Basic Prop Tag (prop:&quot;name&quot;)</h2>")
 	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_basic_ae555b0a"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "basic"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "basic-card"}}
 	staticAttrs_4 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_basic_ae555b0a"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1:0"}}
 	staticAttrs_5 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_basic_ae555b0a"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1:1"}}
 	staticAttrs_6 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2"}, pikoruntime.HTMLAttribute{Name: "class", Value: "test-required"}}
 	staticNode_3 = &pikoruntime.TemplateNode{}
 	staticNode_3.NodeType = pikoruntime.NodeElement
-	staticNode_3.TagName = "h2"
-	staticNode_3.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_3.Attributes = append(staticNode_3.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_3.Attributes = append(staticNode_3.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2:0"})
-	staticNode_3.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_3_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_3_child_0.NodeType = pikoruntime.NodeText
-	staticNode_3_child_0.TextContent = "2. Required Props (validate:&#34;required&#34;)"
-	staticNode_3.Children = append(staticNode_3.Children, staticNode_3_child_0)
+	staticNode_3.PrerenderedHTML = []byte("<h2 partial=\"pages_main_594861c5\" p-key=\"r.0:2:0\">2. Required Props (validate:&quot;required&quot;)</h2>")
 	staticAttrs_7 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_required_e49b403b"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "required"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "required-card"}}
 	staticAttrs_8 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_required_e49b403b"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2:1:0"}}
 	staticAttrs_9 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_required_e49b403b"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2:1:1"}}
 	staticAttrs_10 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:3"}, pikoruntime.HTMLAttribute{Name: "class", Value: "test-defaults"}}
 	staticNode_4 = &pikoruntime.TemplateNode{}
 	staticNode_4.NodeType = pikoruntime.NodeElement
-	staticNode_4.TagName = "h2"
-	staticNode_4.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_4.Attributes = append(staticNode_4.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_4.Attributes = append(staticNode_4.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:3:0"})
-	staticNode_4.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_4_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_4_child_0.NodeType = pikoruntime.NodeText
-	staticNode_4_child_0.TextContent = "3. Default Values (default:&#34;value&#34;)"
-	staticNode_4.Children = append(staticNode_4.Children, staticNode_4_child_0)
+	staticNode_4.PrerenderedHTML = []byte("<h2 partial=\"pages_main_594861c5\" p-key=\"r.0:3:0\">3. Default Values (default:&quot;value&quot;)</h2>")
 	staticAttrs_11 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_default_value_b97ed726"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "default-value"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:3:1"}, pikoruntime.HTMLAttribute{Name: "theme", Value: "dark"}}
 	staticAttrs_12 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_default_value_b97ed726"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:3:1:0"}}
 	staticAttrs_13 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_default_value_b97ed726"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:3:1:1"}}
@@ -898,15 +854,7 @@ func init() {
 	staticAttrs_17 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:4"}, pikoruntime.HTMLAttribute{Name: "class", Value: "test-factory"}}
 	staticNode_5 = &pikoruntime.TemplateNode{}
 	staticNode_5.NodeType = pikoruntime.NodeElement
-	staticNode_5.TagName = "h2"
-	staticNode_5.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_5.Attributes = append(staticNode_5.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_5.Attributes = append(staticNode_5.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:4:0"})
-	staticNode_5.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_5_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_5_child_0.NodeType = pikoruntime.NodeText
-	staticNode_5_child_0.TextContent = "4. Factory Function Default (factory:&#34;FuncName&#34;)"
-	staticNode_5.Children = append(staticNode_5.Children, staticNode_5_child_0)
+	staticNode_5.PrerenderedHTML = []byte("<h2 partial=\"pages_main_594861c5\" p-key=\"r.0:4:0\">4. Factory Function Default (factory:&quot;FuncName&quot;)</h2>")
 	staticAttrs_18 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_factory_default_937e675c"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "factory-default"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:4:1"}}
 	staticAttrs_19 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_factory_default_937e675c"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:4:1:0"}}
 	staticAttrs_20 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_factory_default_937e675c"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "factory-default"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:4:2"}}
@@ -914,15 +862,7 @@ func init() {
 	staticAttrs_22 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:5"}, pikoruntime.HTMLAttribute{Name: "class", Value: "test-coercion"}}
 	staticNode_6 = &pikoruntime.TemplateNode{}
 	staticNode_6.NodeType = pikoruntime.NodeElement
-	staticNode_6.TagName = "h2"
-	staticNode_6.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_6.Attributes = append(staticNode_6.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_6.Attributes = append(staticNode_6.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:5:0"})
-	staticNode_6.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_6_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_6_child_0.NodeType = pikoruntime.NodeText
-	staticNode_6_child_0.TextContent = "5. Type Coercion (coerce:&#34;true&#34;)"
-	staticNode_6.Children = append(staticNode_6.Children, staticNode_6_child_0)
+	staticNode_6.PrerenderedHTML = []byte("<h2 partial=\"pages_main_594861c5\" p-key=\"r.0:5:0\">5. Type Coercion (coerce:&quot;true&quot;)</h2>")
 	staticAttrs_23 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_coercion_97bb15e1"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "coercion"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:5:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "coerced-display"}, pikoruntime.HTMLAttribute{Name: "count", Value: "42"}, pikoruntime.HTMLAttribute{Name: "is-active", Value: "true"}, pikoruntime.HTMLAttribute{Name: "price", Value: "19.99"}}
 	staticNode_7 = &pikoruntime.TemplateNode{}
 	staticNode_7.NodeType = pikoruntime.NodeElement
@@ -953,73 +893,25 @@ func init() {
 	staticAttrs_28 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:6"}, pikoruntime.HTMLAttribute{Name: "class", Value: "test-optional"}}
 	staticNode_9 = &pikoruntime.TemplateNode{}
 	staticNode_9.NodeType = pikoruntime.NodeElement
-	staticNode_9.TagName = "h2"
-	staticNode_9.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_9.Attributes = append(staticNode_9.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_9.Attributes = append(staticNode_9.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:6:0"})
-	staticNode_9.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_9_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_9_child_0.NodeType = pikoruntime.NodeText
-	staticNode_9_child_0.TextContent = "6. Optional Pointer Props (*Type)"
-	staticNode_9.Children = append(staticNode_9.Children, staticNode_9_child_0)
+	staticNode_9.PrerenderedHTML = []byte("<h2 partial=\"pages_main_594861c5\" p-key=\"r.0:6:0\">6. Optional Pointer Props (*Type)</h2>")
 	staticAttrs_29 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_optional_68cf5cc2"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "optional"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:6:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "user-card"}}
 	staticAttrs_30 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_optional_68cf5cc2"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:6:1:0"}, pikoruntime.HTMLAttribute{Name: "condition", Value: "state.HasProfile"}}
 	staticAttrs_31 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_optional_68cf5cc2"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:6:1:0:0"}}
 	staticAttrs_32 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_optional_68cf5cc2"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:6:1:0:1"}}
 	staticNode_10 = &pikoruntime.TemplateNode{}
 	staticNode_10.NodeType = pikoruntime.NodeElement
-	staticNode_10.TagName = "p-else"
-	staticNode_10.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_10.Attributes = append(staticNode_10.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_optional_68cf5cc2"})
-	staticNode_10.Attributes = append(staticNode_10.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:6:1:1"})
-	staticNode_10.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_10_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_10_child_0.NodeType = pikoruntime.NodeElement
-	staticNode_10_child_0.TagName = "span"
-	staticNode_10_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_10_child_0.Attributes = append(staticNode_10_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_optional_68cf5cc2"})
-	staticNode_10_child_0.Attributes = append(staticNode_10_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:6:1:1:0"})
-	staticNode_10_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_10_child_0_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_10_child_0_child_0.NodeType = pikoruntime.NodeText
-	staticNode_10_child_0_child_0.TextContent = "No profile provided"
-	staticNode_10_child_0.Children = append(staticNode_10_child_0.Children, staticNode_10_child_0_child_0)
-	staticNode_10.Children = append(staticNode_10.Children, staticNode_10_child_0)
+	staticNode_10.PrerenderedHTML = []byte("<p-else partial=\"partials_optional_68cf5cc2\" p-key=\"r.0:6:1:1\"><span partial=\"partials_optional_68cf5cc2\" p-key=\"r.0:6:1:1:0\">No profile provided</span></p-else>")
 	staticAttrs_33 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_optional_68cf5cc2"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "optional"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:6:2"}, pikoruntime.HTMLAttribute{Name: "class", Value: "user-card"}}
 	staticAttrs_34 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_optional_68cf5cc2"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:6:2:0"}, pikoruntime.HTMLAttribute{Name: "condition", Value: "state.HasProfile"}}
 	staticAttrs_35 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_optional_68cf5cc2"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:6:2:0:0"}}
 	staticAttrs_36 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_optional_68cf5cc2"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:6:2:0:1"}}
 	staticNode_11 = &pikoruntime.TemplateNode{}
 	staticNode_11.NodeType = pikoruntime.NodeElement
-	staticNode_11.TagName = "p-else"
-	staticNode_11.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_11.Attributes = append(staticNode_11.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_optional_68cf5cc2"})
-	staticNode_11.Attributes = append(staticNode_11.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:6:2:1"})
-	staticNode_11.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_11_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_11_child_0.NodeType = pikoruntime.NodeElement
-	staticNode_11_child_0.TagName = "span"
-	staticNode_11_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_11_child_0.Attributes = append(staticNode_11_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_optional_68cf5cc2"})
-	staticNode_11_child_0.Attributes = append(staticNode_11_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:6:2:1:0"})
-	staticNode_11_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_11_child_0_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_11_child_0_child_0.NodeType = pikoruntime.NodeText
-	staticNode_11_child_0_child_0.TextContent = "No profile provided"
-	staticNode_11_child_0.Children = append(staticNode_11_child_0.Children, staticNode_11_child_0_child_0)
-	staticNode_11.Children = append(staticNode_11.Children, staticNode_11_child_0)
+	staticNode_11.PrerenderedHTML = []byte("<p-else partial=\"partials_optional_68cf5cc2\" p-key=\"r.0:6:2:1\"><span partial=\"partials_optional_68cf5cc2\" p-key=\"r.0:6:2:1:0\">No profile provided</span></p-else>")
 	staticAttrs_37 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:7"}, pikoruntime.HTMLAttribute{Name: "class", Value: "test-comprehensive"}}
 	staticNode_12 = &pikoruntime.TemplateNode{}
 	staticNode_12.NodeType = pikoruntime.NodeElement
-	staticNode_12.TagName = "h2"
-	staticNode_12.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_12.Attributes = append(staticNode_12.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
-	staticNode_12.Attributes = append(staticNode_12.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:7:0"})
-	staticNode_12.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_12_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_12_child_0.NodeType = pikoruntime.NodeText
-	staticNode_12_child_0.TextContent = "7. Comprehensive (Multiple Tags)"
-	staticNode_12.Children = append(staticNode_12.Children, staticNode_12_child_0)
+	staticNode_12.PrerenderedHTML = []byte("<h2 partial=\"pages_main_594861c5\" p-key=\"r.0:7:0\">7. Comprehensive (Multiple Tags)</h2>")
 	staticAttrs_38 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_comprehensive_3b6160d5"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "comprehensive"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:7:1"}}
 	staticAttrs_39 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_comprehensive_3b6160d5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:7:1:0"}}
 	staticAttrs_40 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_comprehensive_3b6160d5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:7:1:1"}}

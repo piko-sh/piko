@@ -8,7 +8,7 @@ import (
 	"piko.sh/piko/wdk/maths"
 )
 
-const createproduct = `INSERT INTO products (name, category, price, created_at)
+const createProduct = `INSERT INTO products (name, category, price, created_at)
 VALUES ($1, $2, $3, $4)
 RETURNING id, name, category, price, created_at;`
 
@@ -28,14 +28,14 @@ type CreateProductRow struct {
 
 func (queries *Queries) CreateProduct(ctx context.Context, params CreateProductParams) (CreateProductRow, error) {
 	var row CreateProductRow
-	err := queries.writer.QueryRowContext(ctx, createproduct, params.Name, params.Category, params.Price, params.CreatedAt).Scan(&row.ID, &row.Name, &row.Category, &row.Price, &row.CreatedAt)
+	err := queries.writer.QueryRowContext(ctx, createProduct, params.Name, params.Category, params.Price, params.CreatedAt).Scan(pikoScanNumber(&row.ID), &row.Name, &row.Category, &row.Price, &row.CreatedAt)
 	if err != nil {
 		return CreateProductRow{}, err
 	}
 	return row, nil
 }
 
-const getproduct = `SELECT id, name, category, price, created_at
+const getProduct = `SELECT id, name, category, price, created_at
 FROM products
 WHERE id = $1;`
 
@@ -49,14 +49,14 @@ type GetProductRow struct {
 
 func (queries *Queries) GetProduct(ctx context.Context, id int32) (GetProductRow, error) {
 	var row GetProductRow
-	err := queries.reader.QueryRowContext(ctx, getproduct, id).Scan(&row.ID, &row.Name, &row.Category, &row.Price, &row.CreatedAt)
+	err := queries.reader.QueryRowContext(ctx, getProduct, id).Scan(pikoScanNumber(&row.ID), &row.Name, &row.Category, &row.Price, &row.CreatedAt)
 	if err != nil {
 		return GetProductRow{}, err
 	}
 	return row, nil
 }
 
-const listproducts = `SELECT id, name, category, price, created_at
+const listProducts = `SELECT id, name, category, price, created_at
 FROM products
 ORDER BY name;`
 
@@ -69,7 +69,7 @@ type ListProductsRow struct {
 }
 
 func (queries *Queries) ListProducts(ctx context.Context) ([]ListProductsRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, listproducts)
+	rows, err := queries.reader.QueryContext(ctx, listProducts)
 	if err != nil {
 		return nil, err
 	}
@@ -77,7 +77,7 @@ func (queries *Queries) ListProducts(ctx context.Context) ([]ListProductsRow, er
 	var results []ListProductsRow
 	for rows.Next() {
 		var row ListProductsRow
-		if err := rows.Scan(&row.ID, &row.Name, &row.Category, &row.Price, &row.CreatedAt); err != nil {
+		if err := rows.Scan(pikoScanNumber(&row.ID), &row.Name, &row.Category, &row.Price, &row.CreatedAt); err != nil {
 			return nil, err
 		}
 		results = append(results, row)

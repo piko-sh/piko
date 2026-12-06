@@ -136,7 +136,7 @@ func TestSecurityHeadersMiddleware_SetSecurityHeaders(t *testing.T) {
 
 			m := NewSecurityHeadersMiddleware(tc.config, tc.forceHTTPS, security_dto.CSPRuntimeConfig{}, tc.reportingConfig)
 			w := httptest.NewRecorder()
-			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 
 			m.setSecurityHeaders(w, r)
 
@@ -185,7 +185,7 @@ func TestSecurityHeadersMiddleware_CSP(t *testing.T) {
 
 			m := NewSecurityHeadersMiddleware(SecurityHeadersValues{}, false, tc.cspConfig, ReportingValues{})
 			w := httptest.NewRecorder()
-			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 
 			m.setCSPHeader(w.Header(), r)
 
@@ -216,7 +216,7 @@ func TestSecurityHeadersMiddleware_CSP_RequestTokenReplacement(t *testing.T) {
 	})
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	r = r.WithContext(daemon_dto.WithPikoRequestCtx(r.Context(), &daemon_dto.PikoRequestCtx{}))
 
 	m.Handler(next).ServeHTTP(w, r)
@@ -275,7 +275,7 @@ func TestSecurityHeadersMiddleware_Handler_StripHeaders(t *testing.T) {
 			})
 
 			w := httptest.NewRecorder()
-			r := httptest.NewRequest(http.MethodGet, "/", nil)
+			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 
 			m.Handler(next).ServeHTTP(w, r)
 
@@ -299,7 +299,7 @@ func TestSecurityHeadersMiddleware_Handler_CallsNext(t *testing.T) {
 	})
 
 	w := httptest.NewRecorder()
-	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 
 	m.Handler(next).ServeHTTP(w, r)
 	assert.True(t, called)

@@ -26,6 +26,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/config"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 	"piko.sh/piko/internal/render/render_dto"
 	"piko.sh/piko/internal/templater/templater_dto"
 )
@@ -84,7 +85,7 @@ func TestCollectMetadata(t *testing.T) {
 			name:     "with SVG asset refs triggers preload",
 			registry: &MockRegistryPort{},
 			metadata: &templater_dto.InternalMetadata{
-				AssetRefs: []templater_dto.AssetRef{
+				AssetRefs: []pagecontract_dto.AssetRef{
 					{Kind: "svg", Path: "icons/home.svg"},
 				},
 			},
@@ -241,7 +242,7 @@ func TestPreloadAssetsAndComponents_NilRegistryReturnsEarly(t *testing.T) {
 	rctx := NewTestRenderContextBuilder().Build()
 
 	metadata := &templater_dto.InternalMetadata{
-		AssetRefs:  []templater_dto.AssetRef{{Kind: "svg", Path: "icons/home.svg"}},
+		AssetRefs:  []pagecontract_dto.AssetRef{{Kind: "svg", Path: "icons/home.svg"}},
 		CustomTags: []string{"some-component"},
 	}
 
@@ -411,7 +412,7 @@ func TestCollectMetadata_CombinedMetadata(t *testing.T) {
 		JSScriptMetas: []templater_dto.JSScriptMeta{
 			{URL: "/_piko/assets/pk-js/page.js"},
 		},
-		AssetRefs: []templater_dto.AssetRef{
+		AssetRefs: []pagecontract_dto.AssetRef{
 			{Kind: "svg", Path: "icons/arrow.svg"},
 		},
 		CustomTags: []string{"carousel", "tabs"},

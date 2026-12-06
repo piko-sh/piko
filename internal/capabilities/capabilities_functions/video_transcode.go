@@ -79,7 +79,7 @@ func VideoTranscode(videoService video_domain.Service) capabilities_domain.Capab
 
 		transcodeParams := buildVideoTranscodeParams(params)
 
-		l.Trace("Executing video transcoding",
+		l.Trace(ctx, "Executing video transcoding",
 			logger_domain.String(paramCodec, transcodeParams[paramCodec]),
 			logger_domain.String("resolution", transcodeParams["resolution"]),
 			logger_domain.String("bitrate", transcodeParams["bitrate"]),
@@ -87,7 +87,7 @@ func VideoTranscode(videoService video_domain.Service) capabilities_domain.Capab
 
 		result, err := videoService.Transcode(ctx, inputData, transcodeParams)
 		if err != nil {
-			l.ReportError(span, err, "Video service failed to transcode")
+			l.ReportError(ctx, span, err, "Video service failed to transcode")
 			return nil, fmt.Errorf("failed to transcode video: %w", err)
 		}
 

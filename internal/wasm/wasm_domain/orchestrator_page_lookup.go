@@ -49,8 +49,14 @@ type routeCandidate struct {
 	// pattern is the route pattern that matched.
 	pattern string
 
-	// page is the matching manifest entry.
-	page wasm_dto.ManifestPageEntry
+	// pageKey is the matching page's key in the manifest.
+	pageKey string
+
+	// sourcePath is the matching page's original source path.
+	sourcePath string
+
+	// packagePath is the matching page's Go package path.
+	packagePath string
 
 	// dynamicSegments counts the pattern's single-segment parameters.
 	dynamicSegments int
@@ -144,8 +150,8 @@ func artefactDirectory(path string) string {
 func findMatchingPageFromManifest(artefacts []wasm_dto.GeneratedArtefact, manifest *wasm_dto.GeneratedManifest, requestURL string) (*wasm_dto.GeneratedArtefact, string) {
 	candidates := rankRouteCandidates(manifest, requestURL)
 	for i := range candidates {
-		if artefact := findArtefactBySourcePath(artefacts, candidates[i].page.SourcePath); artefact != nil {
-			return artefact, candidates[i].page.PackagePath
+		if artefact := findArtefactBySourcePath(artefacts, candidates[i].sourcePath); artefact != nil {
+			return artefact, candidates[i].packagePath
 		}
 	}
 	return nil, ""
@@ -171,7 +177,7 @@ func rankRouteCandidates(manifest *wasm_dto.GeneratedManifest, requestURL string
 			if !matchesRoute(pattern, requestURL) {
 				continue
 			}
-			candidate := newRouteCandidate(page, pattern)
+			candidate := newRouteCandidate(pageKey, page.OriginalSourcePath, page.PackagePath, pattern)
 			if best == nil || compareRouteCandidates(candidate, *best) < 0 {
 				best = &candidate
 			}
@@ -186,12 +192,22 @@ func rankRouteCandidates(manifest *wasm_dto.GeneratedManifest, requestURL string
 
 // newRouteCandidate measures a matching route pattern's specificity.
 //
-// Takes page (wasm_dto.ManifestPageEntry) which is the page the pattern belongs to.
+// Takes pageKey (string) which is the page's key in the manifest.
+// Takes sourcePath (string) which is the page's original source path.
+// Takes packagePath (string) which is the page's Go package path.
 // Takes pattern (string) which is the matching route pattern.
 //
 // Returns routeCandidate which carries the pattern's specificity measures.
-func newRouteCandidate(page wasm_dto.ManifestPageEntry, pattern string) routeCandidate {
-	candidate := routeCandidate{pattern: pattern, page: page, dynamicSegments: 0, segments: 0, catchAll: false}
+func newRouteCandidate(pageKey, sourcePath, packagePath, pattern string) routeCandidate {
+	candidate := routeCandidate{
+		pattern:         pattern,
+		pageKey:         pageKey,
+		sourcePath:      sourcePath,
+		packagePath:     packagePath,
+		dynamicSegments: 0,
+		segments:        0,
+		catchAll:        false,
+	}
 	trimmed := strings.Trim(pattern, "/")
 	if trimmed == "" {
 		return candidate
@@ -226,7 +242,7 @@ func compareRouteCandidates(left, right routeCandidate) int {
 		cmp.Compare(left.dynamicSegments, right.dynamicSegments),
 		cmp.Compare(right.segments, left.segments),
 		cmp.Compare(left.pattern, right.pattern),
-		cmp.Compare(left.page.SourcePath, right.page.SourcePath),
+		cmp.Compare(left.sourcePath, right.sourcePath),
 	)
 }
 
@@ -278,7 +294,7 @@ func lookupPackagePath(manifest *wasm_dto.GeneratedManifest, sourcePath string) 
 		return ""
 	}
 	for _, pageKey := range slices.Sorted(maps.Keys(manifest.Pages)) {
-		if page := manifest.Pages[pageKey]; page.SourcePath == sourcePath {
+		if page := manifest.Pages[pageKey]; page.OriginalSourcePath == sourcePath {
 			return page.PackagePath
 		}
 	}
@@ -413,5 +429,5 @@ func findPageStyleBlock(genResp *wasm_dto.GenerateFromSourcesResponse, requestUR
 	if len(candidates) == 0 {
 		return ""
 	}
-	return candidates[0].page.StyleBlock
+	return genResp.Manifest.Pages[candidates[0].pageKey].StyleBlock
 }

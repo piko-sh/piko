@@ -299,11 +299,11 @@ func (ls *lifecycleService) Start(ctx context.Context) error {
 	ctx, span, l := log.Span(ctx, "LifecycleService.Start")
 	defer span.End()
 
-	l.Internal("Starting lifecycle service...")
+	l.Internal(ctx, "Starting lifecycle service...")
 
 	if ls.componentRegistry != nil {
 		if err := ls.discoverAndRegisterComponents(ctx); err != nil {
-			l.Warn("Failed to discover local components", logger_domain.Error(err))
+			l.Warn(ctx, "Failed to discover local components", logger_domain.Error(err))
 		}
 	}
 
@@ -311,24 +311,24 @@ func (ls *lifecycleService) Start(ctx context.Context) error {
 	ls.entryPoints = slices.Clone(ls.initialEntryPoints)
 	entrypoints := ls.entryPoints
 	ls.mu.Unlock()
-	l.Internal("Initial entry points received", logger_domain.Int("count", len(entrypoints)))
+	l.Internal(ctx, "Initial entry points received", logger_domain.Int("count", len(entrypoints)))
 
 	if ls.watcherAdapter != nil {
 		staticDirs := ls.sourceClassifier().WatchRoots()
-		events, err := ls.watcherAdapter.Watch(ctx, staticDirs, nil)
+		events, err := ls.watcherAdapter.Watch(ctx, staticDirs, ls.sourceClassifier().ModuleWatchDirs())
 		if err != nil {
 			return fmt.Errorf("failed to start file watcher: %w", err)
 		}
 
 		go ls.watchLoop(ctx, events)
-		l.Internal("File watcher started", logger_domain.Int("watch_dirs", len(staticDirs)))
+		l.Internal(ctx, "File watcher started", logger_domain.Int("watch_dirs", len(staticDirs)))
 	}
 
 	if ls.coordinatorService != nil {
 		notifications, unsubscribe := ls.coordinatorService.Subscribe("lifecycle-service")
 		ls.unsubscribe = unsubscribe
 		go ls.handleBuildNotifications(ctx, notifications)
-		l.Internal("Subscribed to build notifications")
+		l.Internal(ctx, "Subscribed to build notifications")
 
 		if len(entrypoints) > 0 {
 			ls.registerInitialStyleDependencies(ctx, entrypoints)
@@ -355,12 +355,12 @@ func (ls *lifecycleService) Stop(ctx context.Context) error {
 
 	var stopErr error
 	ls.stopOnce.Do(func() {
-		l.Internal("Stopping lifecycle service...")
+		l.Internal(ctx, "Stopping lifecycle service...")
 		ls.beginStopping()
 		close(ls.stopChan)
 
 		if ls.stopStartupGC() {
-			l.Internal("Stopped post-startup GC timer")
+			l.Internal(ctx, "Stopped post-startup GC timer")
 		}
 
 		if ls.unsubscribe != nil {
@@ -404,23 +404,23 @@ func (ls *lifecycleService) RunInitialTasks(ctx context.Context) error {
 	ctx, span, l := log.Span(ctx, "RunInitialTasks")
 	defer span.End()
 
-	l.Internal("Running initial tasks...")
+	l.Internal(ctx, "Running initial tasks...")
 
 	if ls.registryBlobsReadOnly {
-		l.Warn("Registry blob storage is read-only (embedded build with no writable overlay); " +
-			"runtime asset writes are skipped and the baked-in release assets are served as-is. " +
-			"Register a writable blob store (piko.WithSystemStorageProvider) to persist assets " +
+		l.Warn(ctx, "Registry blob storage is read-only (embedded build with no writable overlay); "+
+			"runtime asset writes are skipped and the baked-in release assets are served as-is. "+
+			"Register a writable blob store (piko.WithSystemStorageProvider) to persist assets "+
 			"rendered or derived after the release.")
 	}
 
 	ls.reconcileUnbuiltProfiles(ctx)
 
 	plan := ls.runtimeSeedPlan()
-	l.Internal("Concurrency limit set for initial tasks", logger_domain.Int("workers", plan.Workers))
+	l.Internal(ctx, "Concurrency limit set for initial tasks", logger_domain.Int("workers", plan.Workers))
 	span.SetAttributes(attribute.Int("workerLimit", plan.Workers))
 	if ls.registryBlobsReadOnly && ls.captchaService != nil && ls.captchaService.IsEnabled() {
-		l.Warn("Registry blob storage is read-only but captcha is enabled; the init script can only " +
-			"be served if the release already contains it. Register a writable blob store " +
+		l.Warn(ctx, "Registry blob storage is read-only but captcha is enabled; the init script can only "+
+			"be served if the release already contains it. Register a writable blob store "+
 			"(piko.WithSystemStorageProvider) so captcha assets can be seeded at runtime.")
 	}
 
@@ -431,12 +431,12 @@ func (ls *lifecycleService) RunInitialTasks(ctx context.Context) error {
 	}
 
 	ls.armStartupGC(func() {
-		l.Internal("Initial build period has passed. Forcing GC and attempting to release OS memory.")
+		l.Internal(ctx, "Initial build period has passed. Forcing GC and attempting to release OS memory.")
 		runtime.GC()
 		debug.FreeOSMemory()
 	})
 
-	l.Internal("All initial tasks have been launched concurrently.")
+	l.Internal(ctx, "All initial tasks have been launched concurrently.")
 	span.SetStatus(codes.Ok, "Initial tasks completed successfully")
 	return nil
 }
@@ -543,7 +543,7 @@ func (ls *lifecycleService) discoverAndRegisterComponents(ctx context.Context) e
 	for _, absDir := range slices.Sorted(maps.Keys(ls.externalComponentDirs(ctx))) {
 		registered, regErrors, err := ls.walkAndRegisterLocalComponents(ctx, absDir, absDir)
 		if err != nil && !ls.fs.IsNotExist(err) {
-			l.Warn("Failed to walk external component directory",
+			l.Warn(ctx, "Failed to walk external component directory",
 				logger_domain.String("dir", absDir),
 				logger_domain.Error(err))
 		}
@@ -551,7 +551,7 @@ func (ls *lifecycleService) discoverAndRegisterComponents(ctx context.Context) e
 		totalErrors = append(totalErrors, regErrors...)
 	}
 
-	l.Internal("Component discovery complete",
+	l.Internal(ctx, "Component discovery complete",
 		logger_domain.Int("registered", totalRegistered),
 		logger_domain.Int("errors", len(totalErrors)),
 	)
@@ -594,14 +594,14 @@ func (ls *lifecycleService) walkAndRegisterLocalComponents(ctx context.Context, 
 
 		if regErr := ls.componentRegistry.Register(definition); regErr != nil {
 			regErrors = append(regErrors, fmt.Sprintf("%s: %v", tagName, regErr))
-			l.Warn("Failed to register component",
+			l.Warn(ctx, "Failed to register component",
 				logger_domain.String("tag_name", tagName),
 				logger_domain.String(fieldPath, relPath),
 				logger_domain.Error(regErr),
 			)
 		} else {
 			registered++
-			l.Internal("Registered local component",
+			l.Internal(ctx, "Registered local component",
 				logger_domain.String("tag_name", tagName),
 				logger_domain.String(fieldPath, relPath),
 			)
@@ -624,11 +624,11 @@ func (ls *lifecycleService) reconcileUnbuiltProfiles(ctx context.Context) {
 	_, l := logger_domain.From(ctx, log)
 	dispatched, err := ReconcileUnbuiltProfiles(ctx, ls.registryService, ls.artefactReconciler)
 	if err != nil {
-		l.Warn("Some artefacts could not be checked for profiles an earlier run left unbuilt",
+		l.Warn(ctx, "Some artefacts could not be checked for profiles an earlier run left unbuilt",
 			logger_domain.Error(err))
 	}
 	if dispatched > 0 {
-		l.Notice("Rebuilding profiles an earlier run left unbuilt", logger_domain.Int("tasks", dispatched))
+		l.Notice(ctx, "Rebuilding profiles an earlier run left unbuilt", logger_domain.Int("tasks", dispatched))
 	}
 }
 

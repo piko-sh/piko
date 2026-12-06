@@ -26,7 +26,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/templater/templater_dto"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 )
 
 func TestEncodeStaticActionPayload(t *testing.T) {
@@ -35,9 +35,9 @@ func TestEncodeStaticActionPayload(t *testing.T) {
 	t.Run("zero arguments", func(t *testing.T) {
 		t.Parallel()
 
-		payload := templater_dto.ActionPayload{
+		payload := pagecontract_dto.ActionPayload{
 			Function: "handleClick",
-			Args:     []templater_dto.ActionArgument{},
+			Args:     []pagecontract_dto.ActionArgument{},
 		}
 
 		result := EncodeStaticActionPayload(payload)
@@ -46,7 +46,7 @@ func TestEncodeStaticActionPayload(t *testing.T) {
 		jsonBytes, err := base64.RawURLEncoding.DecodeString(result)
 		require.NoError(t, err)
 
-		var parsed templater_dto.ActionPayload
+		var parsed pagecontract_dto.ActionPayload
 		require.NoError(t, json.Unmarshal(jsonBytes, &parsed))
 		assert.Equal(t, "handleClick", parsed.Function)
 		assert.NotNil(t, parsed.Args)
@@ -56,9 +56,9 @@ func TestEncodeStaticActionPayload(t *testing.T) {
 	t.Run("with arguments", func(t *testing.T) {
 		t.Parallel()
 
-		payload := templater_dto.ActionPayload{
+		payload := pagecontract_dto.ActionPayload{
 			Function: "handleSubmit",
-			Args: []templater_dto.ActionArgument{
+			Args: []pagecontract_dto.ActionArgument{
 				{Type: "s", Value: "hello"},
 			},
 		}
@@ -69,7 +69,7 @@ func TestEncodeStaticActionPayload(t *testing.T) {
 		jsonBytes, err := base64.RawURLEncoding.DecodeString(result)
 		require.NoError(t, err)
 
-		var parsed templater_dto.ActionPayload
+		var parsed pagecontract_dto.ActionPayload
 		require.NoError(t, json.Unmarshal(jsonBytes, &parsed))
 		assert.Equal(t, "handleSubmit", parsed.Function)
 		require.Len(t, parsed.Args, 1)
@@ -79,7 +79,7 @@ func TestEncodeStaticActionPayload(t *testing.T) {
 	t.Run("nil arguments", func(t *testing.T) {
 		t.Parallel()
 
-		payload := templater_dto.ActionPayload{
+		payload := pagecontract_dto.ActionPayload{
 			Function: "noArgs",
 			Args:     nil,
 		}
@@ -90,7 +90,7 @@ func TestEncodeStaticActionPayload(t *testing.T) {
 		jsonBytes, err := base64.RawURLEncoding.DecodeString(result)
 		require.NoError(t, err)
 
-		var parsed templater_dto.ActionPayload
+		var parsed pagecontract_dto.ActionPayload
 		require.NoError(t, json.Unmarshal(jsonBytes, &parsed))
 		assert.Equal(t, "noArgs", parsed.Function)
 		assert.Nil(t, parsed.Args)
@@ -103,9 +103,9 @@ func TestEncodeActionPayloadBytesArena(t *testing.T) {
 	arena := ast_domain.GetArena()
 	defer ast_domain.PutArena(arena)
 
-	payload := templater_dto.ActionPayload{
+	payload := pagecontract_dto.ActionPayload{
 		Function: "handleClick",
-		Args: []templater_dto.ActionArgument{
+		Args: []pagecontract_dto.ActionArgument{
 			{Type: "s", Value: "val"},
 		},
 	}
@@ -116,7 +116,7 @@ func TestEncodeActionPayloadBytesArena(t *testing.T) {
 	jsonBytes, err := base64.RawURLEncoding.DecodeString(string(*result))
 	require.NoError(t, err)
 
-	var parsed templater_dto.ActionPayload
+	var parsed pagecontract_dto.ActionPayload
 	require.NoError(t, json.Unmarshal(jsonBytes, &parsed))
 	assert.Equal(t, "handleClick", parsed.Function)
 }
@@ -133,7 +133,7 @@ func TestEncodeActionPayloadBytes0Arena(t *testing.T) {
 	jsonBytes, err := base64.RawURLEncoding.DecodeString(string(*result))
 	require.NoError(t, err)
 
-	var parsed templater_dto.ActionPayload
+	var parsed pagecontract_dto.ActionPayload
 	require.NoError(t, json.Unmarshal(jsonBytes, &parsed))
 	assert.Equal(t, "handleClick", parsed.Function)
 	assert.Empty(t, parsed.Args)
@@ -146,14 +146,14 @@ func TestEncodeActionPayloadBytes1Arena(t *testing.T) {
 	defer ast_domain.PutArena(arena)
 
 	result := EncodeActionPayloadBytes1Arena(arena, "handleDelete",
-		templater_dto.ActionArgument{Type: "s", Value: "item_1"},
+		pagecontract_dto.ActionArgument{Type: "s", Value: "item_1"},
 	)
 	require.NotNil(t, result)
 
 	jsonBytes, err := base64.RawURLEncoding.DecodeString(string(*result))
 	require.NoError(t, err)
 
-	var parsed templater_dto.ActionPayload
+	var parsed pagecontract_dto.ActionPayload
 	require.NoError(t, json.Unmarshal(jsonBytes, &parsed))
 	assert.Equal(t, "handleDelete", parsed.Function)
 	require.Len(t, parsed.Args, 1)
@@ -166,15 +166,15 @@ func TestEncodeActionPayloadBytes2Arena(t *testing.T) {
 	defer ast_domain.PutArena(arena)
 
 	result := EncodeActionPayloadBytes2Arena(arena, "handleUpdate",
-		templater_dto.ActionArgument{Type: "e"},
-		templater_dto.ActionArgument{Type: "s", Value: "val"},
+		pagecontract_dto.ActionArgument{Type: "e"},
+		pagecontract_dto.ActionArgument{Type: "s", Value: "val"},
 	)
 	require.NotNil(t, result)
 
 	jsonBytes, err := base64.RawURLEncoding.DecodeString(string(*result))
 	require.NoError(t, err)
 
-	var parsed templater_dto.ActionPayload
+	var parsed pagecontract_dto.ActionPayload
 	require.NoError(t, json.Unmarshal(jsonBytes, &parsed))
 	assert.Equal(t, "handleUpdate", parsed.Function)
 	require.Len(t, parsed.Args, 2)
@@ -187,16 +187,16 @@ func TestEncodeActionPayloadBytes3Arena(t *testing.T) {
 	defer ast_domain.PutArena(arena)
 
 	result := EncodeActionPayloadBytes3Arena(arena, "handleCreate",
-		templater_dto.ActionArgument{Type: "e"},
-		templater_dto.ActionArgument{Type: "s", Value: "a"},
-		templater_dto.ActionArgument{Type: "s", Value: "b"},
+		pagecontract_dto.ActionArgument{Type: "e"},
+		pagecontract_dto.ActionArgument{Type: "s", Value: "a"},
+		pagecontract_dto.ActionArgument{Type: "s", Value: "b"},
 	)
 	require.NotNil(t, result)
 
 	jsonBytes, err := base64.RawURLEncoding.DecodeString(string(*result))
 	require.NoError(t, err)
 
-	var parsed templater_dto.ActionPayload
+	var parsed pagecontract_dto.ActionPayload
 	require.NoError(t, json.Unmarshal(jsonBytes, &parsed))
 	assert.Equal(t, "handleCreate", parsed.Function)
 	require.Len(t, parsed.Args, 3)
@@ -209,17 +209,17 @@ func TestEncodeActionPayloadBytes4Arena(t *testing.T) {
 	defer ast_domain.PutArena(arena)
 
 	result := EncodeActionPayloadBytes4Arena(arena, "handleBatch",
-		templater_dto.ActionArgument{Type: "e"},
-		templater_dto.ActionArgument{Type: "s", Value: "a"},
-		templater_dto.ActionArgument{Type: "s", Value: "b"},
-		templater_dto.ActionArgument{Type: "s", Value: "c"},
+		pagecontract_dto.ActionArgument{Type: "e"},
+		pagecontract_dto.ActionArgument{Type: "s", Value: "a"},
+		pagecontract_dto.ActionArgument{Type: "s", Value: "b"},
+		pagecontract_dto.ActionArgument{Type: "s", Value: "c"},
 	)
 	require.NotNil(t, result)
 
 	jsonBytes, err := base64.RawURLEncoding.DecodeString(string(*result))
 	require.NoError(t, err)
 
-	var parsed templater_dto.ActionPayload
+	var parsed pagecontract_dto.ActionPayload
 	require.NoError(t, json.Unmarshal(jsonBytes, &parsed))
 	assert.Equal(t, "handleBatch", parsed.Function)
 	require.Len(t, parsed.Args, 4)
@@ -233,22 +233,22 @@ func TestArenaActionEncoder_EquivalenceWithPool(t *testing.T) {
 	testCases := []struct {
 		name      string
 		function  string
-		arguments []templater_dto.ActionArgument
+		arguments []pagecontract_dto.ActionArgument
 	}{
 		{
 			name:      "zero arguments",
 			function:  "handleClick",
-			arguments: []templater_dto.ActionArgument{},
+			arguments: []pagecontract_dto.ActionArgument{},
 		},
 		{
 			name:      "one argument",
 			function:  "handleDelete",
-			arguments: []templater_dto.ActionArgument{{Type: "s", Value: "item_1"}},
+			arguments: []pagecontract_dto.ActionArgument{{Type: "s", Value: "item_1"}},
 		},
 		{
 			name:     "two arguments",
 			function: "handleUpdate",
-			arguments: []templater_dto.ActionArgument{
+			arguments: []pagecontract_dto.ActionArgument{
 				{Type: "e"},
 				{Type: "s", Value: "test"},
 			},
@@ -256,7 +256,7 @@ func TestArenaActionEncoder_EquivalenceWithPool(t *testing.T) {
 		{
 			name:     "three arguments",
 			function: "handleCreate",
-			arguments: []templater_dto.ActionArgument{
+			arguments: []pagecontract_dto.ActionArgument{
 				{Type: "e"},
 				{Type: "s", Value: "name"},
 				{Type: "s", Value: "value"},
@@ -265,7 +265,7 @@ func TestArenaActionEncoder_EquivalenceWithPool(t *testing.T) {
 		{
 			name:     "four arguments",
 			function: "handleBatch",
-			arguments: []templater_dto.ActionArgument{
+			arguments: []pagecontract_dto.ActionArgument{
 				{Type: "e"},
 				{Type: "s", Value: "a"},
 				{Type: "s", Value: "b"},
@@ -278,7 +278,7 @@ func TestArenaActionEncoder_EquivalenceWithPool(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			poolBuf := EncodeActionPayloadBytes(templater_dto.ActionPayload{
+			poolBuf := EncodeActionPayloadBytes(pagecontract_dto.ActionPayload{
 				Function: tc.function,
 				Args:     tc.arguments,
 			})
@@ -287,7 +287,7 @@ func TestArenaActionEncoder_EquivalenceWithPool(t *testing.T) {
 			ast_domain.PutByteBuf(poolBuf)
 
 			arena := ast_domain.GetArena()
-			arenaBuf := EncodeActionPayloadBytesArena(arena, templater_dto.ActionPayload{
+			arenaBuf := EncodeActionPayloadBytesArena(arena, pagecontract_dto.ActionPayload{
 				Function: tc.function,
 				Args:     tc.arguments,
 			})

@@ -10,7 +10,7 @@ nav:
 
 # How to project content into a partial with slots
 
-Use `<piko:slot>` to let a partial accept arbitrary HTML from the page that invokes it. For the full PK syntax see [pk-file-format](../../reference/pk-file-format.md).
+Use `<piko:slot>` to let a partial accept any HTML from the page that invokes it.
 
 > **Note:** This guide covers `.pk` (server-rendered) partials only. `.pkc` files use the standard HTML `<slot>` element because they compile to native Web Components.
 
@@ -28,7 +28,7 @@ To accept content, declare a `<piko:slot />` inside the partial:
 </template>
 ```
 
-The page invokes the partial and places content directly inside the tag:
+The page then invokes the partial and places content directly inside the tag:
 
 ```piko
 <template>
@@ -66,7 +66,7 @@ To project content into more than one place, give each slot a `name`:
 </template>
 ```
 
-The page assigns content to a named slot either by wrapping with `<piko:slot name="...">` or by adding `p-slot="..."` to any element:
+The page assigns content to a named slot either by wrapping it in `<piko:slot name="...">` or by adding `p-slot="..."` to any element:
 
 ```piko
 <template>
@@ -86,19 +86,19 @@ The page assigns content to a named slot either by wrapping with `<piko:slot nam
 
 Use `p-slot` when the marked element is itself the content. Use `<piko:slot name="...">` when the content is a fragment.
 
-## Use any tag name with `is`
+## Invoke partials only with `<piko:partial>`
 
-`<piko:partial is="X">` is one form. Any tag name works as long as `is="..."` matches an imported alias:
+Use the imported alias as the `is` attribute on `<piko:partial>`, because on any other element Piko passes `is` through as an ordinary HTML attribute:
 
 ```piko
-<card is="my_card">
+<piko:partial is="my_card">
   <p>Slot content.</p>
-</card>
+</piko:partial>
 ```
 
 ## Conditionally render a slot
 
-Combine `p-if` with the slot's wrapper to drop both when a condition is false. The wrapper suppresses the caller's sidebar content entirely when `state.HasSidebar` is false:
+To drop a slot and its wrapper when a condition is false, put `p-if` on the wrapper. In this example the caller's sidebar content disappears entirely when `state.HasSidebar` is false:
 
 ```piko
 <template>
@@ -113,7 +113,7 @@ Combine `p-if` with the slot's wrapper to drop both when a condition is false. T
 
 ## Nest partials inside slot content
 
-Slot content may itself invoke another partial. Piko resolves the inner invocation against the page's imports, not the layout's:
+Slot content can itself invoke another partial, and Piko resolves the inner invocation against the page's imports, not the layout's. Given this layout partial:
 
 ```piko
 <!-- partials/page_layout.pk -->
@@ -125,9 +125,11 @@ Slot content may itself invoke another partial. Piko resolves the inner invocati
 </template>
 ```
 
+The page imports both partials, with `page_layout "myapp/partials/page_layout.pk"` and `sidebar "myapp/partials/sidebar.pk"`, and invokes the sidebar inside the layout's slot:
+
 ```piko
 <template>
-  <piko:partial is="layout">
+  <piko:partial is="page_layout">
     <piko:slot name="main-content"><h1>Welcome</h1></piko:slot>
     <piko:slot name="sidebar">
       <piko:partial is="sidebar" :is-collapsible="true">
@@ -154,7 +156,7 @@ To render default content when the parent does not supply any, place it inside t
 
 ## Bind slot expressions to the invoker's state
 
-Expressions inside slotted content resolve against the *invoking* component, not the partial. A `{{ state.X }}` in slotted content reads from the page that supplied the content:
+Expressions inside slotted content resolve against the *invoking* component, not the partial, so a `{{ state.X }}` in slotted content reads from the page that supplied the content:
 
 ```piko
 <template>
@@ -168,7 +170,7 @@ Piko resolves `state.PageMessage` against the page's `Response`, even though `my
 
 ## Slot validation
 
-The annotator emits warnings when slot content does not match what the partial declares.
+Piko warns at build time when slot content does not match the slots the partial declares.
 
 If you target a slot that the partial does not define, you see:
 
@@ -176,7 +178,7 @@ If you target a slot that the partial does not define, you see:
 Component <X> does not have a slot named 'Y'. Did you mean 'Z'?
 ```
 
-The suggestion is the closest match, if any. Fix the typo on the caller side, or add a matching `<piko:slot name="Y" />` inside the partial.
+The suggestion is the closest match, if there is one. Fix the typo on the caller side, or add a matching `<piko:slot name="Y" />` inside the partial.
 
 If you place default-slot content inside a partial that has no default `<piko:slot />`, you see:
 
@@ -188,9 +190,11 @@ Either move the content into a named slot, or add a default `<piko:slot />` to t
 
 ## See also
 
-- [Template syntax reference](../../reference/template-syntax.md), [directives reference](../../reference/directives.md): grammar for `<piko:slot>`, `p-slot`, and `p-if`.
-- [PK file format reference](../../reference/pk-file-format.md): structure of `.pk` partials.
-- [About .pk files](../../explanation/about-pk-files.md): why server-rendered partials exist.
-- [About reactivity](../../explanation/about-reactivity.md): how slot expressions resolve against the invoker's state.
-- [How to layout partials](../partials/layout.md), [how to nest partials](../partials/nested.md), [how to pass props](../partials/passing-props.md).
+These pages cover related material:
+
+- [Template syntax reference](../../reference/template-syntax.md) and [directives reference](../../reference/directives.md) for the grammar of `<piko:slot>`, `p-slot` and `p-if`.
+- [PK file format reference](../../reference/pk-file-format.md) for the structure of `.pk` partials.
+- [About .pk files](../../explanation/about-pk-files.md) for why server-rendered partials exist.
+- [About reactivity](../../explanation/about-reactivity.md) for how slot expressions resolve against the invoker's state.
+- [How to use a layout partial](../partials/layout.md), [how to nest partials](../partials/nested.md) and [how to pass props](../partials/passing-props.md).
 - [How to build a multi-root partial](multi-root-partial.md).

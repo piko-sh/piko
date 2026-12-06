@@ -18,10 +18,6 @@
 
 package annotator_domain
 
-// Provides helper functions for creating and manipulating AST node structures during
-// compilation. Contains utility methods for building fragment nodes, annotations, and
-// other AST elements used throughout the annotator.
-
 import (
 	"piko.sh/piko/internal/ast/ast_domain"
 )

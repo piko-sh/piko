@@ -74,7 +74,7 @@ func (c *Container) createRateLimiter() {
 			c.rateLimiterErr = fmt.Errorf("rate limiter cache provider %q needs a cache service: %w", provider, err)
 			return
 		}
-		l.Warn("Rate limiting is disabled because no cache service is configured",
+		l.Warn(ctx, "Rate limiting is disabled because no cache service is configured",
 			logger_domain.Error(err))
 		c.rateLimiter = newNoopRateLimiter()
 		return
@@ -86,7 +86,7 @@ func (c *Container) createRateLimiter() {
 			c.rateLimiterErr = fmt.Errorf("creating rate limiter stores on cache provider %q: %w", provider, err)
 			return
 		}
-		l.Warn("Rate limiting is disabled because its cache-backed stores could not be created",
+		l.Warn(ctx, "Rate limiting is disabled because its cache-backed stores could not be created",
 			logger_domain.Error(err))
 		c.rateLimiter = newNoopRateLimiter()
 		return
@@ -95,7 +95,7 @@ func (c *Container) createRateLimiter() {
 	c.rateLimiter = limiter
 	shutdown.Register(ctx, "RateLimiterStores", closeStores)
 
-	l.Internal("Rate limiter created using cache-backed stores",
+	l.Internal(ctx, "Rate limiter created using cache-backed stores",
 		logger_domain.String(fieldProvider, provider))
 }
 

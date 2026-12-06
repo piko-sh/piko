@@ -147,29 +147,26 @@ func TestVdomConditional_isChainContinuation(t *testing.T) {
 	}{
 		{
 			name: "node with DirElseIf is a chain continuation",
-			node: &ast_domain.TemplateNode{
-				NodeType:  ast_domain.NodeElement,
-				TagName:   "div",
-				DirElseIf: makeDirective("other"),
-			},
+			node: (&ast_domain.TemplateNode{
+				NodeType: ast_domain.NodeElement,
+				TagName:  "div",
+			}).SetDirective(ast_domain.DirectiveElseIf, makeDirective("other")),
 			expected: true,
 		},
 		{
 			name: "node with DirElse is a chain continuation",
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeElement,
 				TagName:  "div",
-				DirElse:  makeElseDirective(),
-			},
+			}).SetDirective(ast_domain.DirectiveElse, makeElseDirective()),
 			expected: true,
 		},
 		{
 			name: "node with DirIf is not a chain continuation",
-			node: &ast_domain.TemplateNode{
+			node: (&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeElement,
 				TagName:  "div",
-				DirIf:    makeDirective("show"),
-			},
+			}).SetDirective(ast_domain.DirectiveIf, makeDirective("show")),
 			expected: false,
 		},
 		{
@@ -179,12 +176,10 @@ func TestVdomConditional_isChainContinuation(t *testing.T) {
 		},
 		{
 			name: "node with both DirElseIf and DirElse returns true",
-			node: &ast_domain.TemplateNode{
-				NodeType:  ast_domain.NodeElement,
-				TagName:   "div",
-				DirElseIf: makeDirective("x"),
-				DirElse:   makeElseDirective(),
-			},
+			node: (&ast_domain.TemplateNode{
+				NodeType: ast_domain.NodeElement,
+				TagName:  "div",
+			}).SetDirective(ast_domain.DirectiveElseIf, makeDirective("x")).SetDirective(ast_domain.DirectiveElse, makeElseDirective()),
 			expected: true,
 		},
 	}
@@ -200,7 +195,7 @@ func TestVdomConditional_isChainContinuation(t *testing.T) {
 func TestVdomConditional_collectConditionalChain(t *testing.T) {
 	t.Run("single if node with no following siblings", func(t *testing.T) {
 		ifNode := makeElementNode("div", "0")
-		ifNode.DirIf = makeDirective("show")
+		ifNode.SetDirective(ast_domain.DirectiveIf, makeDirective("show"))
 
 		children := []*ast_domain.TemplateNode{ifNode}
 
@@ -213,13 +208,13 @@ func TestVdomConditional_collectConditionalChain(t *testing.T) {
 
 	t.Run("if with else-if and else collects all three", func(t *testing.T) {
 		ifNode := makeElementNode("div", "0")
-		ifNode.DirIf = makeDirective("a")
+		ifNode.SetDirective(ast_domain.DirectiveIf, makeDirective("a"))
 
 		elseIfNode := makeElementNode("span", "1")
-		elseIfNode.DirElseIf = makeDirective("b")
+		elseIfNode.SetDirective(ast_domain.DirectiveElseIf, makeDirective("b"))
 
 		elseNode := makeElementNode("p", "2")
-		elseNode.DirElse = makeElseDirective()
+		elseNode.SetDirective(ast_domain.DirectiveElse, makeElseDirective())
 
 		children := []*ast_domain.TemplateNode{ifNode, elseIfNode, elseNode}
 
@@ -234,13 +229,13 @@ func TestVdomConditional_collectConditionalChain(t *testing.T) {
 
 	t.Run("skips insignificant nodes between chain members", func(t *testing.T) {
 		ifNode := makeElementNode("div", "0")
-		ifNode.DirIf = makeDirective("a")
+		ifNode.SetDirective(ast_domain.DirectiveIf, makeDirective("a"))
 
 		whitespace := makeTextNode("   ", "ws")
 		comment := makeCommentNode("separator")
 
 		elseNode := makeElementNode("p", "2")
-		elseNode.DirElse = makeElseDirective()
+		elseNode.SetDirective(ast_domain.DirectiveElse, makeElseDirective())
 
 		children := []*ast_domain.TemplateNode{ifNode, whitespace, comment, elseNode}
 
@@ -254,12 +249,12 @@ func TestVdomConditional_collectConditionalChain(t *testing.T) {
 
 	t.Run("stops at significant non-chain node", func(t *testing.T) {
 		ifNode := makeElementNode("div", "0")
-		ifNode.DirIf = makeDirective("a")
+		ifNode.SetDirective(ast_domain.DirectiveIf, makeDirective("a"))
 
 		plainNode := makeElementNode("span", "1")
 
 		elseNode := makeElementNode("p", "2")
-		elseNode.DirElse = makeElseDirective()
+		elseNode.SetDirective(ast_domain.DirectiveElse, makeElseDirective())
 
 		children := []*ast_domain.TemplateNode{ifNode, plainNode, elseNode}
 
@@ -272,12 +267,12 @@ func TestVdomConditional_collectConditionalChain(t *testing.T) {
 
 	t.Run("stops at significant text node", func(t *testing.T) {
 		ifNode := makeElementNode("div", "0")
-		ifNode.DirIf = makeDirective("a")
+		ifNode.SetDirective(ast_domain.DirectiveIf, makeDirective("a"))
 
 		textNode := makeTextNode("visible text", "t")
 
 		elseNode := makeElementNode("p", "2")
-		elseNode.DirElse = makeElseDirective()
+		elseNode.SetDirective(ast_domain.DirectiveElse, makeElseDirective())
 
 		children := []*ast_domain.TemplateNode{ifNode, textNode, elseNode}
 
@@ -292,10 +287,10 @@ func TestVdomConditional_collectConditionalChain(t *testing.T) {
 		leadingNode := makeElementNode("header", "h")
 
 		ifNode := makeElementNode("div", "0")
-		ifNode.DirIf = makeDirective("a")
+		ifNode.SetDirective(ast_domain.DirectiveIf, makeDirective("a"))
 
 		elseNode := makeElementNode("p", "2")
-		elseNode.DirElse = makeElseDirective()
+		elseNode.SetDirective(ast_domain.DirectiveElse, makeElseDirective())
 
 		children := []*ast_domain.TemplateNode{leadingNode, ifNode, elseNode}
 
@@ -309,16 +304,16 @@ func TestVdomConditional_collectConditionalChain(t *testing.T) {
 
 	t.Run("multiple else-if nodes collected", func(t *testing.T) {
 		ifNode := makeElementNode("div", "0")
-		ifNode.DirIf = makeDirective("a")
+		ifNode.SetDirective(ast_domain.DirectiveIf, makeDirective("a"))
 
 		elseIf1 := makeElementNode("span", "1")
-		elseIf1.DirElseIf = makeDirective("b")
+		elseIf1.SetDirective(ast_domain.DirectiveElseIf, makeDirective("b"))
 
 		elseIf2 := makeElementNode("em", "2")
-		elseIf2.DirElseIf = makeDirective("c")
+		elseIf2.SetDirective(ast_domain.DirectiveElseIf, makeDirective("c"))
 
 		elseNode := makeElementNode("p", "3")
-		elseNode.DirElse = makeElseDirective()
+		elseNode.SetDirective(ast_domain.DirectiveElse, makeElseDirective())
 
 		children := []*ast_domain.TemplateNode{ifNode, elseIf1, elseIf2, elseNode}
 
@@ -346,7 +341,7 @@ func TestVdomConditional_buildConditionalChainAST(t *testing.T) {
 		events := newTestEvents()
 
 		ifNode := makeElementNode("div", "0")
-		ifNode.DirIf = makeDirective("show")
+		ifNode.SetDirective(ast_domain.DirectiveIf, makeDirective("show"))
 
 		chain := []*ast_domain.TemplateNode{ifNode}
 
@@ -366,10 +361,10 @@ func TestVdomConditional_buildConditionalChainAST(t *testing.T) {
 		events := newTestEvents()
 
 		ifNode := makeElementNode("div", "0")
-		ifNode.DirIf = makeDirective("show")
+		ifNode.SetDirective(ast_domain.DirectiveIf, makeDirective("show"))
 
 		elseNode := makeElementNode("span", "1")
-		elseNode.DirElse = makeElseDirective()
+		elseNode.SetDirective(ast_domain.DirectiveElse, makeElseDirective())
 
 		chain := []*ast_domain.TemplateNode{ifNode, elseNode}
 
@@ -389,13 +384,13 @@ func TestVdomConditional_buildConditionalChainAST(t *testing.T) {
 		events := newTestEvents()
 
 		ifNode := makeElementNode("div", "0")
-		ifNode.DirIf = makeDirective("a")
+		ifNode.SetDirective(ast_domain.DirectiveIf, makeDirective("a"))
 
 		elseIfNode := makeElementNode("span", "1")
-		elseIfNode.DirElseIf = makeDirective("b")
+		elseIfNode.SetDirective(ast_domain.DirectiveElseIf, makeDirective("b"))
 
 		elseNode := makeElementNode("p", "2")
-		elseNode.DirElse = makeElseDirective()
+		elseNode.SetDirective(ast_domain.DirectiveElse, makeElseDirective())
 
 		chain := []*ast_domain.TemplateNode{ifNode, elseIfNode, elseNode}
 
@@ -432,7 +427,7 @@ func TestVdomConditional_buildSingleConditional(t *testing.T) {
 		events := newTestEvents()
 
 		node := makeElementNode("div", "0")
-		node.DirIf = makeDirective("show")
+		node.SetDirective(ast_domain.DirectiveIf, makeDirective("show"))
 
 		result, err := buildSingleConditional(ctx, node, &nodeBuildContext{events: events})
 
@@ -450,7 +445,7 @@ func TestVdomConditional_buildSingleConditional(t *testing.T) {
 		events := newTestEvents()
 
 		node := makeElementNode("div", "0")
-		node.DirIf = makeDirective("active")
+		node.SetDirective(ast_domain.DirectiveIf, makeDirective("active"))
 
 		loopVars := map[string]bool{"item": true}
 
@@ -471,10 +466,10 @@ func TestVdomConditional_buildChainedConditional(t *testing.T) {
 		events := newTestEvents()
 
 		ifNode := makeElementNode("div", "0")
-		ifNode.DirIf = makeDirective("a")
+		ifNode.SetDirective(ast_domain.DirectiveIf, makeDirective("a"))
 
 		elseNode := makeElementNode("span", "1")
-		elseNode.DirElse = makeElseDirective()
+		elseNode.SetDirective(ast_domain.DirectiveElse, makeElseDirective())
 
 		chain := []*ast_domain.TemplateNode{ifNode, elseNode}
 
@@ -492,10 +487,10 @@ func TestVdomConditional_buildChainedConditional(t *testing.T) {
 		events := newTestEvents()
 
 		ifNode := makeElementNode("div", "0")
-		ifNode.DirIf = makeDirective("a")
+		ifNode.SetDirective(ast_domain.DirectiveIf, makeDirective("a"))
 
 		elseIfNode := makeElementNode("span", "1")
-		elseIfNode.DirElseIf = makeDirective("b")
+		elseIfNode.SetDirective(ast_domain.DirectiveElseIf, makeDirective("b"))
 
 		chain := []*ast_domain.TemplateNode{ifNode, elseIfNode}
 
@@ -513,16 +508,16 @@ func TestVdomConditional_buildChainedConditional(t *testing.T) {
 		events := newTestEvents()
 
 		ifNode := makeElementNode("div", "0")
-		ifNode.DirIf = makeDirective("a")
+		ifNode.SetDirective(ast_domain.DirectiveIf, makeDirective("a"))
 
 		elseIf1 := makeElementNode("span", "1")
-		elseIf1.DirElseIf = makeDirective("b")
+		elseIf1.SetDirective(ast_domain.DirectiveElseIf, makeDirective("b"))
 
 		elseIf2 := makeElementNode("em", "2")
-		elseIf2.DirElseIf = makeDirective("c")
+		elseIf2.SetDirective(ast_domain.DirectiveElseIf, makeDirective("c"))
 
 		elseNode := makeElementNode("p", "3")
-		elseNode.DirElse = makeElseDirective()
+		elseNode.SetDirective(ast_domain.DirectiveElse, makeElseDirective())
 
 		chain := []*ast_domain.TemplateNode{ifNode, elseIf1, elseIf2, elseNode}
 
@@ -551,7 +546,7 @@ func TestVdomConditional_wrapNodeInTernary(t *testing.T) {
 		alternate := newNullLiteral()
 
 		node := makeElementNode("div", "0")
-		node.DirIf = makeDirective("show")
+		node.SetDirective(ast_domain.DirectiveIf, makeDirective("show"))
 
 		result, err := wrapNodeInTernary(ctx, node, alternate, &nodeBuildContext{events: events})
 
@@ -570,7 +565,7 @@ func TestVdomConditional_wrapNodeInTernary(t *testing.T) {
 		alternate := newNullLiteral()
 
 		node := makeElementNode("span", "1")
-		node.DirElseIf = makeDirective("other")
+		node.SetDirective(ast_domain.DirectiveElseIf, makeDirective("other"))
 
 		result, err := wrapNodeInTernary(ctx, node, alternate, &nodeBuildContext{events: events})
 
@@ -602,7 +597,7 @@ func TestVdomConditional_wrapNodeInTernary(t *testing.T) {
 		require.NoError(t, err)
 
 		node := makeElementNode("div", "0")
-		node.DirIf = makeDirective("show")
+		node.SetDirective(ast_domain.DirectiveIf, makeDirective("show"))
 
 		result, err := wrapNodeInTernary(ctx, node, alternateExpr, &nodeBuildContext{events: events})
 
@@ -618,7 +613,7 @@ func TestVdomConditional_wrapNodeInTernary(t *testing.T) {
 		alternate := newNullLiteral()
 
 		node := makeElementNode("div", "0")
-		node.DirElse = makeElseDirective()
+		node.SetDirective(ast_domain.DirectiveElse, makeElseDirective())
 
 		result, err := wrapNodeInTernary(ctx, node, alternate, &nodeBuildContext{events: events})
 
@@ -664,10 +659,10 @@ func TestVdomConditional_processChainAwareChildren(t *testing.T) {
 		events := newTestEvents()
 
 		ifNode := makeElementNode("div", "0")
-		ifNode.DirIf = makeDirective("show")
+		ifNode.SetDirective(ast_domain.DirectiveIf, makeDirective("show"))
 
 		elseNode := makeElementNode("span", "1")
-		elseNode.DirElse = makeElseDirective()
+		elseNode.SetDirective(ast_domain.DirectiveElse, makeElseDirective())
 
 		children := []*ast_domain.TemplateNode{ifNode, elseNode}
 
@@ -684,7 +679,7 @@ func TestVdomConditional_processChainAwareChildren(t *testing.T) {
 		events := newTestEvents()
 
 		orphanElseIf := makeElementNode("div", "0")
-		orphanElseIf.DirElseIf = makeDirective("x")
+		orphanElseIf.SetDirective(ast_domain.DirectiveElseIf, makeDirective("x"))
 
 		children := []*ast_domain.TemplateNode{orphanElseIf}
 
@@ -698,7 +693,7 @@ func TestVdomConditional_processChainAwareChildren(t *testing.T) {
 		events := newTestEvents()
 
 		orphanElse := makeElementNode("div", "0")
-		orphanElse.DirElse = makeElseDirective()
+		orphanElse.SetDirective(ast_domain.DirectiveElse, makeElseDirective())
 
 		children := []*ast_domain.TemplateNode{orphanElse}
 
@@ -714,10 +709,10 @@ func TestVdomConditional_processChainAwareChildren(t *testing.T) {
 		leading := makeElementNode("header", "h")
 
 		ifNode := makeElementNode("div", "0")
-		ifNode.DirIf = makeDirective("show")
+		ifNode.SetDirective(ast_domain.DirectiveIf, makeDirective("show"))
 
 		elseNode := makeElementNode("span", "1")
-		elseNode.DirElse = makeElseDirective()
+		elseNode.SetDirective(ast_domain.DirectiveElse, makeElseDirective())
 
 		trailing := makeElementNode("footer", "f")
 
@@ -748,15 +743,15 @@ func TestVdomConditional_processChainAwareChildren(t *testing.T) {
 		events := newTestEvents()
 
 		if1 := makeElementNode("div", "0")
-		if1.DirIf = makeDirective("a")
+		if1.SetDirective(ast_domain.DirectiveIf, makeDirective("a"))
 
 		else1 := makeElementNode("span", "1")
-		else1.DirElse = makeElseDirective()
+		else1.SetDirective(ast_domain.DirectiveElse, makeElseDirective())
 
 		separator := makeElementNode("hr", "s")
 
 		if2 := makeElementNode("em", "2")
-		if2.DirIf = makeDirective("b")
+		if2.SetDirective(ast_domain.DirectiveIf, makeDirective("b"))
 
 		children := []*ast_domain.TemplateNode{if1, else1, separator, if2}
 
@@ -785,10 +780,10 @@ func TestVdomConditional_processChildNode(t *testing.T) {
 		events := newTestEvents()
 
 		ifNode := makeElementNode("div", "0")
-		ifNode.DirIf = makeDirective("show")
+		ifNode.SetDirective(ast_domain.DirectiveIf, makeDirective("show"))
 
 		elseNode := makeElementNode("span", "1")
-		elseNode.DirElse = makeElseDirective()
+		elseNode.SetDirective(ast_domain.DirectiveElse, makeElseDirective())
 
 		children := []*ast_domain.TemplateNode{ifNode, elseNode}
 		index := 0
@@ -807,7 +802,7 @@ func TestVdomConditional_processChildNode(t *testing.T) {
 	t.Run("orphan DirElseIf node is skipped", func(t *testing.T) {
 		events := newTestEvents()
 		node := makeElementNode("div", "0")
-		node.DirElseIf = makeDirective("x")
+		node.SetDirective(ast_domain.DirectiveElseIf, makeDirective("x"))
 		children := []*ast_domain.TemplateNode{node}
 		expression, skip, err := processChildNode(ctx, node, children, new(int), &nodeBuildContext{events: events})
 
@@ -819,7 +814,7 @@ func TestVdomConditional_processChildNode(t *testing.T) {
 	t.Run("orphan DirElse node is skipped", func(t *testing.T) {
 		events := newTestEvents()
 		node := makeElementNode("div", "0")
-		node.DirElse = makeElseDirective()
+		node.SetDirective(ast_domain.DirectiveElse, makeElseDirective())
 		children := []*ast_domain.TemplateNode{node}
 		expression, skip, err := processChildNode(ctx, node, children, new(int), &nodeBuildContext{events: events})
 
@@ -855,10 +850,10 @@ func TestVdomConditional_ChainLeavesTrailingSiblingsForTheCaller(t *testing.T) {
 	t.Parallel()
 
 	ifNode := makeElementNode("span", "if")
-	ifNode.DirIf = makeDirective("state.flag")
+	ifNode.SetDirective(ast_domain.DirectiveIf, makeDirective("state.flag"))
 
 	elseNode := makeElementNode("span", "else")
-	elseNode.DirElse = makeElseDirective()
+	elseNode.SetDirective(ast_domain.DirectiveElse, makeElseDirective())
 
 	tests := []struct {
 		name         string
@@ -973,7 +968,7 @@ func TestVdomConditional_ChainContinuationRejectsANewChainHead(t *testing.T) {
 			name: "p-else continues a chain",
 			node: func() *ast_domain.TemplateNode {
 				n := makeElementNode("p", "k")
-				n.DirElse = makeElseDirective()
+				n.SetDirective(ast_domain.DirectiveElse, makeElseDirective())
 				return n
 			}(),
 			want: true,
@@ -982,7 +977,7 @@ func TestVdomConditional_ChainContinuationRejectsANewChainHead(t *testing.T) {
 			name: "p-else-if continues a chain",
 			node: func() *ast_domain.TemplateNode {
 				n := makeElementNode("p", "k")
-				n.DirElseIf = makeDirective("state.other")
+				n.SetDirective(ast_domain.DirectiveElseIf, makeDirective("state.other"))
 				return n
 			}(),
 			want: true,
@@ -991,8 +986,8 @@ func TestVdomConditional_ChainContinuationRejectsANewChainHead(t *testing.T) {
 			name: "p-if alongside p-else starts a new chain instead",
 			node: func() *ast_domain.TemplateNode {
 				n := makeElementNode("p", "k")
-				n.DirIf = makeDirective("state.b")
-				n.DirElse = makeElseDirective()
+				n.SetDirective(ast_domain.DirectiveIf, makeDirective("state.b"))
+				n.SetDirective(ast_domain.DirectiveElse, makeElseDirective())
 				return n
 			}(),
 			want: false,
@@ -1001,8 +996,8 @@ func TestVdomConditional_ChainContinuationRejectsANewChainHead(t *testing.T) {
 			name: "p-if alongside p-else-if starts a new chain instead",
 			node: func() *ast_domain.TemplateNode {
 				n := makeElementNode("p", "k")
-				n.DirIf = makeDirective("state.b")
-				n.DirElseIf = makeDirective("state.c")
+				n.SetDirective(ast_domain.DirectiveIf, makeDirective("state.b"))
+				n.SetDirective(ast_domain.DirectiveElseIf, makeDirective("state.c"))
 				return n
 			}(),
 			want: false,

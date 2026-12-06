@@ -21,6 +21,7 @@
 package logger_domain_test
 
 import (
+	"context"
 	"log/slog"
 	"sync"
 	"testing"
@@ -139,7 +140,6 @@ func TestGetLogger_CreatesLoggerWithName(t *testing.T) {
 
 			if tc.expectNonNil {
 				require.NotNil(t, logger)
-				assert.NotNil(t, logger.GetContext())
 			}
 		})
 	}
@@ -162,7 +162,7 @@ func TestGetLogger_UsesFactoryConfiguration(t *testing.T) {
 	logger := logger_domain.GetLogger("test-package")
 	require.NotNil(t, logger)
 
-	logger.Info("test message", logger_domain.String("key", "value"))
+	logger.Info(context.Background(), "test message", logger_domain.String("key", "value"))
 
 	records := handler.GetRecords()
 	require.Len(t, records, 1)
@@ -201,9 +201,8 @@ func TestGetLoggerForPackage(t *testing.T) {
 			logger := logger_domain.GetLoggerForPackage(factory, tc.packageName)
 
 			require.NotNil(t, logger)
-			assert.NotNil(t, logger.GetContext())
 
-			logger.Info("test")
+			logger.Info(context.Background(), "test")
 			assert.Positive(t, handler.Count())
 		})
 	}
@@ -253,7 +252,7 @@ func TestGetLogger_ThreadSafety(t *testing.T) {
 		logger := logger_domain.GetLogger(packageName)
 
 		for i := range logsPerGoroutine {
-			logger.Info("concurrent test",
+			logger.Info(context.Background(), "concurrent test",
 				logger_domain.Int("goroutine_id", id),
 				logger_domain.Int("log_num", i),
 			)
@@ -305,7 +304,7 @@ func TestGetLogger_AfterFactoryReconfiguration(t *testing.T) {
 	slog.SetDefault(baseLogger1)
 
 	logger1 := logger_domain.GetLogger("test-package")
-	logger1.Info("message from handler1")
+	logger1.Info(context.Background(), "message from handler1")
 
 	handler2 := NewRecordingHandler()
 	baseLogger2 := slog.New(handler2)
@@ -313,7 +312,7 @@ func TestGetLogger_AfterFactoryReconfiguration(t *testing.T) {
 	slog.SetDefault(baseLogger2)
 
 	logger2 := logger_domain.GetLogger("test-package")
-	logger2.Info("message from handler2")
+	logger2.Info(context.Background(), "message from handler2")
 
 	assert.Equal(t, 1, handler1.Count())
 
@@ -343,6 +342,6 @@ func TestLogFactory_DirectInstantiation(t *testing.T) {
 	logger := logger_domain.GetLoggerForPackage(factory, "test")
 	require.NotNil(t, logger)
 
-	logger.Info("test message")
+	logger.Info(context.Background(), "test message")
 	assert.Equal(t, 1, handler.Count())
 }

@@ -27,18 +27,6 @@ import (
 	pipitmodule "pipit.sh/pipit/sdk/module"
 )
 
-// This file converts between piko's module vocabulary and pipit's.
-//
-// The two are structurally identical, because pipit's copy was lifted from piko's, and it
-// is tempting to make piko's an alias of pipit's and delete these functions. Do not.
-// piko's wdk/modules and its three provider packages live in piko's ROOT module, so
-// aliasing would put a requirement on pipit into piko.sh/piko's go.mod, and a piko user
-// who never enables interpreted mode would start downloading and linking an interpreter.
-// This module is the only place allowed to know both vocabularies, which is what keeps
-// that requirement out.
-//
-// TestPikoRootDoesNotRequirePipit in the root module guards the invariant.
-
 var (
 	// moduleSentinelPairs maps each pipit module sentinel to piko's equivalent.
 	//

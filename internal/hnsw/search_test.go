@@ -19,12 +19,17 @@
 package hnsw
 
 import (
+	"bytes"
+	"context"
+	"errors"
 	"fmt"
+	"log/slog"
 	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"piko.sh/piko/internal/logger/logger_domain"
 
 	"piko.sh/vectormaths"
 )
@@ -159,7 +164,7 @@ func TestGraph_RejectsNonFiniteVectors(t *testing.T) {
 		{3e38, 3e38},
 	} {
 		require.ErrorIs(t, g.Insert("bad", vector), ErrNonFiniteVector)
-		_, err := g.Search(vector, 1, 0)
+		_, err := g.Search(t.Context(), vector, 1, 0)
 		require.ErrorIs(t, err, ErrNonFiniteVector)
 	}
 	assert.Equal(t, 1, g.Len())
@@ -302,7 +307,7 @@ func TestGraph_SearchRejectsAnInvalidQuery(t *testing.T) {
 			g := New[string](3, testCase.metric, WithRandomSeed(42))
 			require.NoError(t, g.Insert("a", []float32{1, 0, 0}))
 
-			results, err := g.Search(testCase.query, 1, 0)
+			results, err := g.Search(t.Context(), testCase.query, 1, 0)
 
 			require.ErrorIs(t, err, testCase.wantErr)
 			assert.Nil(t, results)
@@ -321,7 +326,7 @@ func TestGraph_SearchAcceptsAZeroQueryWhereTheMetricDefinesIt(t *testing.T) {
 			require.NoError(t, g.Insert("origin", []float32{0, 0, 0}))
 			require.NoError(t, g.Insert("a", []float32{1, 0, 0}))
 
-			results, err := g.Search([]float32{0, 0, 0}, 2, 0)
+			results, err := g.Search(t.Context(), []float32{0, 0, 0}, 2, 0)
 
 			require.NoError(t, err)
 			assert.Len(t, results, 2)
@@ -332,7 +337,7 @@ func TestGraph_SearchAcceptsAZeroQueryWhereTheMetricDefinesIt(t *testing.T) {
 func mustSearch[K comparable](t *testing.T, g *Graph[K], query []float32, topK, efSearch int) []Result[K] {
 	t.Helper()
 
-	results, err := g.Search(query, topK, efSearch)
+	results, err := g.Search(t.Context(), query, topK, efSearch)
 	require.NoError(t, err)
 	return results
 }
@@ -344,7 +349,8 @@ func TestGraph_SearchAllKeepsTheNearestNodesInOrder(t *testing.T) {
 	}
 
 	for _, limit := range []int{1, 3, 7, 40, 100} {
-		got := g.searchAll([]float32{0, 0}, limit)
+		got, err := g.searchAll(t.Context(), []float32{0, 0}, limit)
+		require.NoError(t, err)
 		require.Len(t, got, min(limit, 40))
 		for index := 1; index < len(got); index++ {
 			previous, current := got[index-1], got[index]
@@ -355,5 +361,63 @@ func TestGraph_SearchAllKeepsTheNearestNodesInOrder(t *testing.T) {
 		}
 		assert.Equal(t, float32(0), got[0].Distance)
 	}
-	assert.Equal(t, []Result[string]{{Key: "node-00", Distance: 0}, {Key: "node-20", Distance: 0}, {Key: "node-01", Distance: 1}}, g.searchAll([]float32{0, 0}, 3))
+	nearestThree, err := g.searchAll(t.Context(), []float32{0, 0}, 3)
+	require.NoError(t, err)
+	assert.Equal(t, []Result[string]{{Key: "node-00", Distance: 0}, {Key: "node-20", Distance: 0}, {Key: "node-01", Distance: 1}}, nearestThree)
+}
+
+func TestGraph_SearchStopsWhenTheContextEnds(t *testing.T) {
+	t.Parallel()
+
+	cause := errors.New("query abandoned")
+	testCases := []struct {
+		name    string
+		topK    int
+		wantErr bool
+	}{
+		{name: "a search ranking every node stops with the cause", topK: 40, wantErr: true},
+		{name: "a zero topK returns before searching", topK: 0, wantErr: false},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			g := New[string](2, vectormaths.Euclidean, WithRandomSeed(42))
+			for index := range 40 {
+				require.NoError(t, g.Insert(fmt.Sprintf("node-%02d", index), []float32{float32(index), 1}))
+			}
+			ctx, cancel := context.WithCancelCause(t.Context())
+			cancel(cause)
+
+			results, err := g.Search(ctx, []float32{0, 1}, tc.topK, 0)
+
+			assert.Nil(t, results)
+			if tc.wantErr {
+				require.ErrorIs(t, err, cause)
+				return
+			}
+			require.NoError(t, err)
+		})
+	}
+}
+
+func TestGraph_SearchLogsTheExhaustiveFallbackThroughTheContextLogger(t *testing.T) {
+	t.Parallel()
+
+	var buffer bytes.Buffer
+	ctx := logger_domain.WithLogger(t.Context(), logger_domain.New(slog.New(slog.NewJSONHandler(&buffer, &slog.HandlerOptions{Level: slog.LevelDebug})), "test"))
+	g := New[string](2, vectormaths.Euclidean, WithRandomSeed(42))
+	for index := range 4 {
+		require.NoError(t, g.Insert(fmt.Sprintf("node-%02d", index), []float32{float32(index), 1}))
+	}
+	for _, node := range g.nodes {
+		clear(node.neighbours)
+	}
+
+	results, err := g.Search(ctx, []float32{0, 1}, 3, 1)
+
+	require.NoError(t, err)
+	assert.Len(t, results, 3)
+	assert.Contains(t, buffer.String(), "HNSW search fell back to an exhaustive scan")
 }

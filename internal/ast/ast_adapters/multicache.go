@@ -103,7 +103,7 @@ func (c *multiLevelCache) Get(ctx context.Context, key string) (*ast_domain.Temp
 //
 // Returns error when the disk cache write fails.
 func (c *multiLevelCache) Set(ctx context.Context, key string, ast *ast_domain.TemplateAST) error {
-	return log.RunInSpan(ctx, "multilevel_cache.set", func(spanCtx context.Context, _ logger_domain.Logger) error {
+	return log.RunInSpan(ctx, "multilevel_cache.set", func(spanCtx context.Context) error {
 		stored := withExpiry(ast, nil)
 		c.l1Cache.Set(key, stored)
 
@@ -128,7 +128,7 @@ func (c *multiLevelCache) Set(ctx context.Context, key string, ast *ast_domain.T
 //
 // Returns error when the disk cache write fails.
 func (c *multiLevelCache) SetWithTTL(ctx context.Context, key string, ast *ast_domain.TemplateAST, ttl time.Duration) error {
-	return log.RunInSpan(ctx, "multilevel_cache.set_with_ttl", func(spanCtx context.Context, _ logger_domain.Logger) error {
+	return log.RunInSpan(ctx, "multilevel_cache.set_with_ttl", func(spanCtx context.Context) error {
 		stored := withExpiry(ast, new(c.clock.Now().Add(ttl).UnixNano()))
 		c.l1Cache.Set(key, stored)
 		c.l1Cache.SetExpiresAfter(key, ttl)
@@ -147,7 +147,7 @@ func (c *multiLevelCache) SetWithTTL(ctx context.Context, key string, ast *ast_d
 //
 // Returns error when the operation fails.
 func (c *multiLevelCache) Delete(ctx context.Context, key string) error {
-	return log.RunInSpan(ctx, "multilevel_cache.delete", func(spanCtx context.Context, _ logger_domain.Logger) error {
+	return log.RunInSpan(ctx, "multilevel_cache.delete", func(spanCtx context.Context) error {
 		c.l1Cache.Invalidate(key)
 		_ = c.l2Cache.Delete(spanCtx, key)
 
@@ -164,7 +164,7 @@ func (c *multiLevelCache) Shutdown(ctx context.Context) {
 	if shutdowner, ok := c.l2Cache.(interface {
 		Shutdown(context.Context)
 	}); ok {
-		l.Internal("Shutting down L2 cache...")
+		l.Internal(ctx, "Shutting down L2 cache...")
 		shutdowner.Shutdown(ctx)
 	}
 }

@@ -90,9 +90,9 @@ func (c *Container) SetEmailDeadLetterAdapter(dlq email_domain.DeadLetterPort) {
 // Returns error when the default email service cannot be created.
 func (c *Container) GetEmailService() (email_domain.Service, error) {
 	c.emailOnce.Do(func() {
-		_, l := logger_domain.From(c.GetAppContext(), log)
+		ctx, l := logger_domain.From(c.GetAppContext(), log)
 		if c.emailServiceOverride != nil {
-			l.Internal("Using provided EmailService override.")
+			l.Internal(ctx, "Using provided EmailService override.")
 			c.emailService = c.emailServiceOverride
 			return
 		}
@@ -105,7 +105,7 @@ func (c *Container) GetEmailService() (email_domain.Service, error) {
 func (c *Container) createDefaultEmailService() {
 	ctx := c.GetAppContext()
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("Creating default EmailService...")
+	l.Internal(ctx, "Creating default EmailService...")
 
 	emailTemplater := c.GetEmailTemplateService()
 	if emailTemplater == nil {
@@ -162,7 +162,7 @@ func (c *Container) selectEmailBaseProvider(ctx context.Context) (baseName strin
 	if err != nil {
 		return "", nil, fmt.Errorf("failed to initialise default stdout email provider: %w", err)
 	}
-	l.Internal("Using default stdout email provider (no custom providers registered)")
+	l.Internal(ctx, "Using default stdout email provider (no custom providers registered)")
 	return email_dto.EmailNameDefault, baseProvider, nil
 }
 

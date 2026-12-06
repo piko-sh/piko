@@ -32,7 +32,8 @@ import (
 	"piko.sh/piko/internal/inspector/inspector_dto"
 )
 
-func runAndMeasureBuild(t *testing.T, manager *inspector_domain.TypeBuilder, sources map[string][]byte) (time.Duration, error) {
+func runAndMeasureBuild(t *testing.T, manager *projectManager, sources map[string][]byte) (time.Duration, error) {
+	t.Helper()
 	start := time.Now()
 	err := manager.Build(context.Background(), sources, map[string]string{})
 	duration := time.Since(start)
@@ -51,7 +52,7 @@ func TestTypeBuilder_Caching(t *testing.T) {
 	t.Run("HappyPath_CacheHit_WithCorrectnessCheck", func(t *testing.T) {
 		t.Log("Performing cold run (no cache)...")
 		coldRunProvider := inspector_adapters.NewInMemoryProvider(nil)
-		coldRunManager := inspector_domain.NewTypeBuilder(
+		coldRunManager := newProjectManager(
 			inspector_dto.Config{BaseDir: projectDir, ModuleName: moduleName},
 			inspector_domain.WithProvider(coldRunProvider),
 		)
@@ -67,13 +68,9 @@ func TestTypeBuilder_Caching(t *testing.T) {
 		require.NotNil(t, cachedData)
 
 		t.Log("Performing warm run (with pre-populated cache)...")
-		warmRunProvider := inspector_adapters.NewInMemoryProvider(map[string]*inspector_dto.TypeData{
-			cacheKey: cachedData,
-		})
-
-		warmRunManager := inspector_domain.NewTypeBuilder(
+		warmRunManager := newProjectManager(
 			inspector_dto.Config{BaseDir: projectDir, ModuleName: moduleName},
-			inspector_domain.WithProvider(warmRunProvider),
+			inspector_domain.WithProvider(coldRunProvider),
 		)
 
 		warmDuration, err := runAndMeasureBuild(t, warmRunManager, originalSources)
@@ -96,7 +93,7 @@ func TestTypeBuilder_Caching(t *testing.T) {
 		mainFilePath := findMainFilePath(t, projectDir, originalSources)
 		servicesFilePath := findAnyFileInPackage(t, originalSources, "services")
 
-		fieldTypeCollision := inspector.FindFieldType(responseType, "CurrentUser", mainPackagePath, mainFilePath)
+		fieldTypeCollision := inspector.FindFieldType(t.Context(), responseType, "CurrentUser", mainPackagePath, mainFilePath)
 		require.NotNil(t, fieldTypeCollision)
 		selectorCollision, ok := fieldTypeCollision.(*goast.SelectorExpr)
 		require.True(t, ok)
@@ -105,7 +102,7 @@ func TestTypeBuilder_Caching(t *testing.T) {
 		assert.Equal(t, "api", selectorCollisionX.Name, "Warm inspector should resolve to 'api.User', not 'db.User'")
 		assert.Equal(t, "User", selectorCollision.Sel.Name)
 
-		fieldTypeAlias := inspector.FindFieldType(responseType, "Span", mainPackagePath, mainFilePath)
+		fieldTypeAlias := inspector.FindFieldType(t.Context(), responseType, "Span", mainPackagePath, mainFilePath)
 		require.NotNil(t, fieldTypeAlias)
 		selectorAlias, ok := fieldTypeAlias.(*goast.SelectorExpr)
 		require.True(t, ok)
@@ -115,7 +112,7 @@ func TestTypeBuilder_Caching(t *testing.T) {
 		assert.Equal(t, "Span", selectorAlias.Sel.Name)
 
 		loginEventType := &goast.SelectorExpr{X: goast.NewIdent("services"), Sel: goast.NewIdent("LoginEvent")}
-		fieldTypeEmbedded := inspector.FindFieldType(loginEventType, "Timestamp", servicesPackagePath, servicesFilePath)
+		fieldTypeEmbedded := inspector.FindFieldType(t.Context(), loginEventType, "Timestamp", servicesPackagePath, servicesFilePath)
 		require.NotNil(t, fieldTypeEmbedded)
 		selectorEmbedded, ok := fieldTypeEmbedded.(*goast.SelectorExpr)
 		require.True(t, ok)
@@ -128,7 +125,7 @@ func TestTypeBuilder_Caching(t *testing.T) {
 	t.Run("CacheInvalidation_OnSourceChange", func(t *testing.T) {
 		t.Log("Performing initial run to establish baseline cache...")
 		initialProvider := inspector_adapters.NewInMemoryProvider(nil)
-		initialManager := inspector_domain.NewTypeBuilder(
+		initialManager := newProjectManager(
 			inspector_dto.Config{BaseDir: projectDir, ModuleName: moduleName},
 			inspector_domain.WithProvider(initialProvider),
 		)
@@ -152,10 +149,10 @@ func TestTypeBuilder_Caching(t *testing.T) {
 		modifiedSources[mainGoPath] = append(modifiedSources[mainGoPath], []byte("\n// A change to invalidate the cache")...)
 
 		t.Log("Performing rebuild run with old cache data...")
-		rebuildProvider := inspector_adapters.NewInMemoryProvider(map[string]*inspector_dto.TypeData{
-			initialCacheKey: initialCachedData,
+		rebuildProvider := inspector_adapters.NewInMemoryProvider(map[string]inspector_dto.TypeCacheEntry{
+			initialCacheKey: *initialCachedData,
 		})
-		rebuildManager := inspector_domain.NewTypeBuilder(
+		rebuildManager := newProjectManager(
 			inspector_dto.Config{BaseDir: projectDir, ModuleName: moduleName},
 			inspector_domain.WithProvider(rebuildProvider),
 		)

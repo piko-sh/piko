@@ -329,7 +329,7 @@ func TestDriverHTTPServerAdapter_CreateListener(t *testing.T) {
 func reserveLoopbackAddress(t *testing.T) string {
 	t.Helper()
 
-	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	address := listener.Addr().String()
 	require.NoError(t, listener.Close())
@@ -442,7 +442,7 @@ func TestDriverHTTPServerAdapter_StopsWhenTheContextIsCancelled(t *testing.T) {
 func TestDriverHTTPServerAdapter_ReportsABindFailure(t *testing.T) {
 	t.Parallel()
 
-	occupied, err := net.Listen("tcp", "127.0.0.1:0")
+	occupied, err := new(net.ListenConfig).Listen(t.Context(), "tcp", "127.0.0.1:0")
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = occupied.Close() })
 

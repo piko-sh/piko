@@ -180,13 +180,13 @@ func sendEmail(t *testing.T, cfg *emailConfig, tc testCase, spec TopLevelTestSpe
 	}
 
 	var rendered bytes.Buffer
-	req, reqErr := http.NewRequest("GET", "/test", nil)
+	req, reqErr := http.NewRequestWithContext(t.Context(), "GET", "/test", nil)
 	if reqErr != nil {
 		t.Logf("Failed to create request for send: %v", reqErr)
 		return
 	}
 
-	err = orchestrator.RenderEmail(ctx, &rendered, req, render_domain.RenderEmailOptions{
+	assetRequests, err := orchestrator.RenderEmail(ctx, &rendered, req, render_domain.RenderEmailOptions{
 		PageID:           "test-email",
 		Template:         templateAST,
 		Metadata:         &emailMetadata,
@@ -199,7 +199,6 @@ func sendEmail(t *testing.T, cfg *emailConfig, tc testCase, spec TopLevelTestSpe
 	}
 
 	srcDir := filepath.Join(tc.Path, "src")
-	assetRequests := orchestrator.GetLastEmailAssetRequests()
 	var attachments []email_dto.Attachment
 
 	for _, asset := range assetRequests {
@@ -261,6 +260,7 @@ func subject(spec TopLevelTestSpec) string {
 }
 
 func runTestCase(t *testing.T, tc testCase) {
+	t.Helper()
 	ctx := context.Background()
 
 	srcDir := filepath.Join(tc.Path, "src")
@@ -339,10 +339,10 @@ func runTestCase(t *testing.T, tc testCase) {
 	}
 
 	var rendered bytes.Buffer
-	req, err := http.NewRequest("GET", "/test", nil)
+	req, err := http.NewRequestWithContext(t.Context(), "GET", "/test", nil)
 	require.NoError(t, err)
 
-	err = orchestrator.RenderEmail(
+	_, err = orchestrator.RenderEmail(
 		ctx,
 		&rendered,
 		req,

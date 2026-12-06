@@ -31,7 +31,7 @@ func TestStartCapture_CreatesAllProfileFiles(t *testing.T) {
 
 	outputDirectory := t.TempDir()
 
-	cleanup, err := StartCapture(Config{
+	cleanup, err := StartCapture(t.Context(), Config{
 		OutputDir: outputDirectory,
 	})
 	require.NoError(t, err)
@@ -68,7 +68,7 @@ func TestStartCapture_CreatesAllProfileFiles(t *testing.T) {
 func TestStartCapture_FailsWithEmptyOutputDir(t *testing.T) {
 	t.Parallel()
 
-	cleanup, err := StartCapture(Config{})
+	cleanup, err := StartCapture(t.Context(), Config{})
 
 	assert.Error(t, err)
 	assert.Nil(t, cleanup)
@@ -77,7 +77,7 @@ func TestStartCapture_FailsWithEmptyOutputDir(t *testing.T) {
 func TestStartCapture_FailsWithNonExistentDirectory(t *testing.T) {
 	t.Parallel()
 
-	cleanup, err := StartCapture(Config{
+	cleanup, err := StartCapture(t.Context(), Config{
 		OutputDir: "/nonexistent/path/that/does/not/exist",
 	})
 

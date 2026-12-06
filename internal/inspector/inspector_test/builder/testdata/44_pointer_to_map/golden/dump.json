@@ -11,6 +11,8 @@
           "defined_in_file_path": "44_pointer_to_map/src/main.go",
           "type_string": "main.Response",
           "underlying_type_string": "struct{Headers *map[string][]string}",
+          "canonical_type_string": "testcase_44_pointer_to_map.Response",
+          "canonical_underlying_type_string": "struct{Headers *map[string][]string}",
           "fields": [
             {
               "definition_file_path": "44_pointer_to_map/src/main.go",
@@ -20,11 +22,13 @@
               "declaring_type_name": "Response",
               "name": "Headers",
               "type_string": "*map[string][]string",
+              "canonical_type_string": "*map[string][]string",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "element",
                   "type_string": "map[string][]string",
+                  "canonical_type_string": "map[string][]string",
                   "role": "element",
                   "underlying_type_string": "map[string][]string",
                   "pkg_path": "",
@@ -32,6 +36,7 @@
                     {
                       "type": "key",
                       "type_string": "string",
+                      "canonical_type_string": "string",
                       "role": "key",
                       "underlying_type_string": "string",
                       "pkg_path": "",
@@ -43,6 +48,7 @@
                     {
                       "type": "value",
                       "type_string": "[]string",
+                      "canonical_type_string": "[]string",
                       "role": "value",
                       "underlying_type_string": "[]string",
                       "pkg_path": "",
@@ -50,6 +56,7 @@
                         {
                           "type": "element",
                           "type_string": "string",
+                          "canonical_type_string": "string",
                           "role": "element",
                           "underlying_type_string": "string",
                           "pkg_path": "",

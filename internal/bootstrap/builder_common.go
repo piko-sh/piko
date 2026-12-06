@@ -38,6 +38,7 @@ import (
 	"piko.sh/piko/internal/pdfwriter/pdfwriter_adapters/driven_svgwriter"
 	"piko.sh/piko/internal/pdfwriter/pdfwriter_domain"
 	"piko.sh/piko/internal/render/render_domain"
+	"piko.sh/piko/internal/sourceset/sourceset_domain"
 	"piko.sh/piko/internal/templater/templater_domain"
 	"piko.sh/piko/internal/typegen/typegen_adapters"
 	"piko.sh/piko/wdk/goroutine"
@@ -59,7 +60,7 @@ func runInitialTasksInBackground(appCtx context.Context, lifecycleService lifecy
 		defer goroutine.RecoverPanic(appCtx, "bootstrap.runInitialTasks")
 		if err := lifecycleService.RunInitialTasks(appCtx); err != nil && appCtx.Err() == nil {
 			_, l := logger_domain.From(appCtx, log)
-			l.Error("Initial tasks failed", logger_domain.Error(err))
+			l.Error(appCtx, "Initial tasks failed", logger_domain.Error(err))
 		}
 	}()
 	return done
@@ -72,7 +73,7 @@ func runInitialTasksInBackground(appCtx context.Context, lifecycleService lifecy
 // Takes renderRegistry (render_domain.RegistryPort) which may implement the render cache
 // stats provider interface.
 func wireMonitoringInspectors(c *Container, renderRegistry render_domain.RegistryPort) {
-	_, l := logger_domain.From(c.GetAppContext(), log)
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
 
 	monitoringService := c.GetMonitoringService()
 	if monitoringService != nil {
@@ -92,7 +93,7 @@ func wireMonitoringInspectors(c *Container, renderRegistry render_domain.Registr
 			monitoringService.SetRenderCacheStatsProvider(cacheStats)
 		}
 
-		l.Internal("Wired monitoring inspectors")
+		l.Internal(ctx, "Wired monitoring inspectors")
 
 		c.StartMonitoringService()
 	}
@@ -110,12 +111,15 @@ func enableDevProfilingPortFallback(c *Container) {
 	}
 }
 
-// buildDaemonWithWatcher is a common helper for building a daemon that requires a
-// filesystem watcher, typically for development modes.
+// buildDaemonWithWatcher builds a development daemon with a filesystem watcher.
 //
 // Takes modeName (string) which describes the mode for error messages.
 // Takes sandboxFactory (safedisk.Factory) which creates sandboxes for filesystem access
 // within the watcher.
+// Takes sourceIndex (*sourceset_domain.SourceIndex) which the watcher's events maintain.
+// Nil leaves the watcher unwrapped.
+// Takes replaceClosure (*lifecycle_adapters.ReplaceClosureWatch) which the watcher
+// serves, or nil.
 // Takes buildDependencies (func(lifecycle_domain.FileSystemWatcher)
 // (*daemon_domain.DaemonServiceDependencies, error)) which constructs the daemon's
 // dependencies for the watcher.
@@ -126,9 +130,11 @@ func buildDaemonWithWatcher(
 	ctx context.Context,
 	modeName string,
 	sandboxFactory safedisk.Factory,
+	sourceIndex *sourceset_domain.SourceIndex,
+	replaceClosure *lifecycle_adapters.ReplaceClosureWatch,
 	buildDependencies func(lifecycle_domain.FileSystemWatcher) (*daemon_domain.DaemonServiceDependencies, error),
 ) (daemon_domain.DaemonService, error) {
-	fsWatcher, err := lifecycle_adapters.NewFSNotifyWatcher(sandboxFactory)
+	fsWatcher, err := newDevWatcher(sandboxFactory, sourceIndex, replaceClosure)
 	if err != nil {
 		return nil, fmt.Errorf("failed to initialise file system watcher for %s: %w", modeName, err)
 	}
@@ -139,7 +145,7 @@ func buildDaemonWithWatcher(
 	defer func() {
 		if !success {
 			if closeErr := fsWatcher.Close(); closeErr != nil {
-				l.Warn("Failed to close file watcher during cleanup", logger_domain.Error(closeErr))
+				l.Warn(ctx, "Failed to close file watcher during cleanup", logger_domain.Error(closeErr))
 			}
 		}
 	}()
@@ -175,7 +181,7 @@ func wireDevAPIOptionalDependencies(
 		devAPIHandler.SetHealthProbeService(adapter)
 		devEventBroadcaster.SetHealthProbeService(adapter)
 	} else {
-		l.Trace("Health probe service not available for dev widget", logger_domain.Error(err))
+		l.Trace(ctx, "Health probe service not available for dev widget", logger_domain.Error(err))
 	}
 
 	resourceCollector := monitoring_domain.NewResourceCollector()
@@ -202,14 +208,14 @@ func ensureTypeDefinitions(ctx context.Context, c *Container) {
 	distTsDir := filepath.Join(baseDir, "dist", "ts")
 
 	if err := typegenService.EnsureTypeDefinitions(appCtx, distTsDir); err != nil {
-		l.Warn("Failed to write TypeScript type definitions",
+		l.Warn(ctx, "Failed to write TypeScript type definitions",
 			logger_domain.Error(err),
 			logger_domain.String("dist_ts_dir", distTsDir),
 		)
 		return
 	}
 
-	l.Internal("TypeScript type definitions written to dist/ts/")
+	l.Internal(ctx, "TypeScript type definitions written to dist/ts/")
 }
 
 // setupPdfWriterService creates the PDF writer service with the bundled Noto Sans fonts
@@ -270,4 +276,32 @@ func newDefaultPdfFontEntries() []layouter_dto.FontEntry {
 			IsVariable: false,
 		},
 	}
+}
+
+// newDevWatcher creates the development watcher, reporting its events and any event loss
+// to the source index when there is one.
+//
+// Takes sandboxFactory (safedisk.Factory) which creates sandboxes for the watcher.
+// Takes sourceIndex (*sourceset_domain.SourceIndex) which the events maintain, or nil.
+// Takes replaceClosure (*lifecycle_adapters.ReplaceClosureWatch) which the watcher serves
+// with flat watches of replace-target directories, or nil.
+//
+// Returns lifecycle_domain.FileSystemWatcher which is the watcher.
+// Returns error when the watcher cannot be created.
+func newDevWatcher(
+	sandboxFactory safedisk.Factory,
+	sourceIndex *sourceset_domain.SourceIndex,
+	replaceClosure *lifecycle_adapters.ReplaceClosureWatch,
+) (lifecycle_domain.FileSystemWatcher, error) {
+	if sourceIndex == nil {
+		return lifecycle_adapters.NewFSNotifyWatcher(sandboxFactory)
+	}
+	watcher, err := lifecycle_adapters.NewFSNotifyWatcher(sandboxFactory, lifecycle_adapters.WithOverflowHandler(sourceIndex.Reindex))
+	if err != nil {
+		return nil, err
+	}
+	if replaceClosure == nil {
+		return lifecycle_adapters.NewSourceIndexingWatcher(watcher, sourceIndex, 0), nil
+	}
+	return lifecycle_adapters.NewSourceIndexingWatcher(watcher, sourceIndex, 0, lifecycle_adapters.WithReplaceClosureWatch(replaceClosure)), nil
 }

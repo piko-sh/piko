@@ -20,22 +20,10 @@
 
 package ast_domain
 
-// Provides object pooling for runtime annotation instances to reduce allocations during
-// template rendering. Implements sync.Pool-based recycling for RuntimeAnnotation objects
-// used in request handling and CSRF protection.
-//
-// Each pool is held behind an atomic.Pointer[sync.Pool] so the Reset* helpers can swap in
-// a fresh pool without racing concurrent Get/Put callers. A direct `pool =
-// sync.Pool{...}` reassignment performs a non-atomic struct copy that tears reads of the
-// (local, localSize) pair under the race detector and can crash with a checkptr violation
-// in sync.indexLocal.
-
 import (
 	"sync"
 	"sync/atomic"
 )
-
-//nolint:revive // pool thresholds
 
 var (
 	// runtimeAnnotationPool provides RuntimeAnnotation values, eliminating allocations for

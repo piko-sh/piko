@@ -142,7 +142,7 @@ func (s *ASTCacheService) Get(ctx context.Context, key string) (*ast_domain.Cach
 	var astEntry *ast_domain.CachedASTEntry
 	var ast *ast_domain.TemplateAST
 
-	err := log.RunInSpan(ctx, "cache_service.get", func(spanCtx context.Context, _ logger_domain.Logger) error {
+	err := log.RunInSpan(ctx, "cache_service.get", func(spanCtx context.Context) error {
 		var getErr error
 		ast, getErr = s.cache.Get(spanCtx, key)
 
@@ -180,7 +180,7 @@ func (s *ASTCacheService) Get(ctx context.Context, key string) (*ast_domain.Cach
 // Returns error when the cache operation fails.
 func (s *ASTCacheService) Set(ctx context.Context, key string, astEntry *ast_domain.CachedASTEntry) error {
 	startTime := time.Now()
-	err := log.RunInSpan(ctx, "cache_service.set", func(spanCtx context.Context, _ logger_domain.Logger) error {
+	err := log.RunInSpan(ctx, "cache_service.set", func(spanCtx context.Context) error {
 		ast := astEntry.AST
 		ast.Metadata = &astEntry.Metadata
 		return s.cache.Set(spanCtx, key, ast)
@@ -199,7 +199,7 @@ func (s *ASTCacheService) Set(ctx context.Context, key string, astEntry *ast_dom
 // Returns error when the cache operation fails.
 func (s *ASTCacheService) SetWithTTL(ctx context.Context, key string, astEntry *ast_domain.CachedASTEntry, ttl time.Duration) error {
 	startTime := time.Now()
-	err := log.RunInSpan(ctx, "cache_service.set_with_ttl", func(spanCtx context.Context, _ logger_domain.Logger) error {
+	err := log.RunInSpan(ctx, "cache_service.set_with_ttl", func(spanCtx context.Context) error {
 		ast := astEntry.AST
 		ast.Metadata = &astEntry.Metadata
 		return s.cache.SetWithTTL(spanCtx, key, ast, ttl)
@@ -219,7 +219,7 @@ func (s *ASTCacheService) SetWithTTL(ctx context.Context, key string, astEntry *
 // Returns error when the cache deletion fails.
 func (s *ASTCacheService) Delete(ctx context.Context, key string) error {
 	startTime := time.Now()
-	err := log.RunInSpan(ctx, "cache_service.delete", func(spanCtx context.Context, _ logger_domain.Logger) error {
+	err := log.RunInSpan(ctx, "cache_service.delete", func(spanCtx context.Context) error {
 		return s.cache.Delete(spanCtx, key)
 	}, logger_domain.String(cacheKeyAttr, key))
 
@@ -235,7 +235,7 @@ func (s *ASTCacheService) Shutdown(ctx context.Context) {
 	if shutdowner, ok := s.cache.(interface {
 		Shutdown(context.Context)
 	}); ok {
-		l.Internal("Shutting down underlying AST cache...")
+		l.Internal(ctx, "Shutting down underlying AST cache...")
 		shutdowner.Shutdown(ctx)
 	}
 }

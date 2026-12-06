@@ -21,6 +21,7 @@ package testutil
 import (
 	"os"
 	"strconv"
+	"strings"
 )
 
 const (
@@ -29,15 +30,33 @@ const (
 	toolchainBuildProcs = 2
 )
 
-// ToolchainEnv builds the environment for a Go toolchain subprocess spawned by a test.
+// ToolchainEnv builds the environment for a Go subprocess in a test.
 //
-// Takes extra (...string) which provides "KEY=VALUE" entries appended after the cap, so
-// callers can add settings such as "GOWORK=off", or deliberately override the cap by
-// setting GOMAXPROCS themselves, since a later entry wins over an earlier one.
+// It disables VCS stamping unless GOFLAGS already sets it, so generated projects can
+// build outside a repository.
 //
-// Returns []string which holds the current environment, the GOMAXPROCS cap, then extra.
+// Takes extra (...string) which appends KEY=VALUE settings after the defaults, including
+// any override for GOMAXPROCS.
+//
+// Returns []string which holds the current environment, the GOMAXPROCS cap and the
+// GOFLAGS without VCS stamping, then extra.
 func ToolchainEnv(extra ...string) []string {
-	environment := os.Environ()
-	environment = append(environment, "GOMAXPROCS="+strconv.Itoa(toolchainBuildProcs))
+	environment := append(os.Environ(),
+		"GOMAXPROCS="+strconv.Itoa(toolchainBuildProcs),
+		"GOFLAGS="+withoutVCSStamping(os.Getenv("GOFLAGS")),
+	)
 	return append(environment, extra...)
+}
+
+// withoutVCSStamping adds -buildvcs=false to a GOFLAGS value that does not already set a
+// buildvcs flag.
+//
+// Takes goFlags (string) which is the current GOFLAGS value.
+//
+// Returns string which is the GOFLAGS value to use.
+func withoutVCSStamping(goFlags string) string {
+	if strings.Contains(goFlags, "-buildvcs") {
+		return goFlags
+	}
+	return strings.TrimSpace(goFlags + " -buildvcs=false")
 }

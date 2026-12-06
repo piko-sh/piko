@@ -22,6 +22,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	goast "go/ast"
 	"runtime/debug"
 	"sync"
 
@@ -31,6 +32,12 @@ import (
 	"piko.sh/piko/internal/ast/ast_schema/ast_schema_gen"
 	"piko.sh/piko/internal/fbs"
 	"piko.sh/piko/internal/logger/logger_domain"
+)
+
+const (
+	// maxDecodeDepth bounds decoder recursion so a cycle in a corrupt FlatBuffer cannot
+	// exhaust the stack.
+	maxDecodeDepth = 20000
 )
 
 var (
@@ -56,6 +63,12 @@ var (
 type encoder struct {
 	// builder holds the FlatBuffers builder used to encode data.
 	builder *flatbuffers.Builder
+
+	// annotationOffsets maps shared annotations to their encoded tables.
+	annotationOffsets map[*ast_domain.GoGeneratorAnnotation]flatbuffers.UOffsetT
+
+	// complete rejects annotations with fields the format cannot store.
+	complete bool
 }
 
 // decoder holds state for converting FlatBuffers data to Go types.
@@ -65,6 +78,16 @@ type encoder struct {
 // overwrites two fields (Bytes, Pos) and the unpacker reads values immediately into
 // stack-allocated value types, making reuse safe.
 type decoder struct {
+	// typeExpressions caches immutable Go type expressions by their text for one decode.
+	typeExpressions map[string]goast.Expr
+
+	// annotations preserves sharing when multiple slots reference the same annotation table.
+	annotations map[flatbuffers.UOffsetT]*ast_domain.GoGeneratorAnnotation
+
+	// depthErr holds the first nesting error so callers can return it without repeated
+	// wrapping.
+	depthErr error
+
 	// locFB is a reusable wrapper for decoding LocationFB accessors.
 	locFB ast_schema_gen.LocationFB
 
@@ -113,6 +136,13 @@ type decoder struct {
 	// payload cannot exceed len(payload)/uoffsetTSize.
 	remainingElements int
 
+	// depth is how many template nodes, expressions and annotations enclose the table being
+	// decoded.
+	depth int
+
+	// maxDepth is the deepest nesting the decoder accepts before reporting corrupt data.
+	maxDepth int
+
 	// skipRanges when true omits location and range fields during decoding.
 	skipRanges bool
 }
@@ -145,6 +175,27 @@ func (d *decoder) reserveElements(length int) error {
 	return nil
 }
 
+// descend enters one more level of node, expression or annotation nesting.
+//
+// Returns error which wraps errCorruptAST at the nesting limit. Later calls return the
+// same error.
+func (d *decoder) descend() error {
+	if d.depthErr != nil {
+		return d.depthErr
+	}
+	if d.depth >= d.maxDepth {
+		d.depthErr = fmt.Errorf("%w: nesting exceeds the maximum decode depth of %d", errCorruptAST, d.maxDepth)
+		return d.depthErr
+	}
+	d.depth++
+	return nil
+}
+
+// ascend leaves a level entered by descend.
+func (d *decoder) ascend() {
+	d.depth--
+}
+
 // EncodeAST converts an in-memory TemplateAST to its versioned FlatBuffers byte
 // representation. The output includes a 32-byte schema hash prefix for automatic cache
 // invalidation when the schema changes between Piko versions.
@@ -159,7 +210,7 @@ func EncodeAST(ast *ast_domain.TemplateAST) ([]byte, error) {
 		return nil, errors.New("failed to get builder from pool: unexpected type")
 	}
 
-	s := &encoder{builder: builder}
+	s := &encoder{builder: builder, annotationOffsets: nil, complete: false}
 	rootOffset, err := s.buildTemplateAST(ast)
 	if err != nil {
 		builder.Reset()
@@ -266,7 +317,7 @@ func decodeASTPayload(ctx context.Context, payload []byte, skipRanges bool) (ast
 		if recovered := recover(); recovered != nil {
 			ast = nil
 			_, l := logger_domain.From(ctx, log)
-			l.Warn("Recovered from panic while decoding corrupt AST data",
+			l.Warn(ctx, "Recovered from panic while decoding corrupt AST data",
 				logger_domain.String("recovered", fmt.Sprintf("%v", recovered)),
 				logger_domain.String("stack", string(debug.Stack())),
 			)
@@ -287,7 +338,10 @@ func decodeASTPayload(ctx context.Context, payload []byte, skipRanges bool) (ast
 // Returns *decoder which is ready to unpack the payload.
 func newDecoder(payloadLength int, skipRanges bool) *decoder {
 	d := &decoder{}
+	d.typeExpressions = make(map[string]goast.Expr)
+	d.annotations = make(map[flatbuffers.UOffsetT]*ast_domain.GoGeneratorAnnotation)
 	d.remainingElements = payloadLength / uoffsetTSize
+	d.maxDepth = maxDecodeDepth
 	d.skipRanges = skipRanges
 	return d
 }

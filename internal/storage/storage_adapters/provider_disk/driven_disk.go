@@ -30,6 +30,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"go.opentelemetry.io/otel/attribute"
@@ -111,14 +112,24 @@ const (
 // atomic writes to prevent data corruption and sandboxes all file operations using
 // safedisk for security.
 type DiskProvider struct {
-	// rateLimiter controls how often emails can be sent.
+	// rateLimiter limits how often the provider is called.
 	rateLimiter *storage_domain.ProviderRateLimiter
 
 	// sandbox provides file system operations for safe disk access.
 	sandbox safedisk.Sandbox
 
+	// filesystemSyncer syncs the filesystem holding an open file when deferred writes are
+	// flushed.
+	filesystemSyncer func(fd uintptr) error
+
+	// closeErr is the result of the first Close, which every later Close returns.
+	closeErr error
+
 	// durability selects whether writes are synced before Put returns or at Flush.
 	durability Durability
+
+	// closeOnce makes Close flush and release the sandbox exactly once.
+	closeOnce sync.Once
 }
 
 var (
@@ -511,14 +522,24 @@ func (*DiskProvider) PresignDownloadURL(_ context.Context, _ storage_dto.Presign
 	return "", errors.New("presigned download URLs are not supported by the disk provider")
 }
 
-// Close releases the resources held by the sandbox.
+// Close flushes deferred writes and closes the disk sandbox.
 //
-// Returns error when the sandbox fails to close.
-func (d *DiskProvider) Close(_ context.Context) error {
-	if err := d.sandbox.Close(); err != nil {
-		return fmt.Errorf("closing disk provider sandbox: %w", err)
-	}
-	return nil
+// The sandbox closes even when flushing fails. Concurrent and later calls wait for the
+// first call to finish and share its result.
+//
+// Returns error which combines any flush and close failures.
+func (d *DiskProvider) Close(ctx context.Context) error {
+	d.closeOnce.Do(func() {
+		flushErr := d.Flush(ctx)
+		if flushErr != nil {
+			flushErr = fmt.Errorf("flushing disk provider before close: %w", flushErr)
+		}
+		d.closeErr = flushErr
+		if err := d.sandbox.Close(); err != nil {
+			d.closeErr = errors.Join(flushErr, fmt.Errorf("closing disk provider sandbox: %w", err))
+		}
+	})
+	return d.closeErr
 }
 
 // SupportsMultipart reports whether multipart uploads are supported. The disk provider
@@ -609,7 +630,7 @@ func (d *DiskProvider) RemoveMany(ctx context.Context, params storage_dto.Remove
 	}
 
 	result.ProcessingTime = time.Since(startTime)
-	l.Trace("Batch delete completed",
+	l.Trace(ctx, "Batch delete completed",
 		logger_domain.String("provider", "disk"),
 		logger_domain.Int("total", result.TotalRequested),
 		logger_domain.Int("successful", result.TotalSuccessful),
@@ -668,7 +689,7 @@ func (d *DiskProvider) PutMany(ctx context.Context, params *storage_dto.PutManyP
 	}
 
 	result.ProcessingTime = time.Since(startTime)
-	l.Trace("Batch upload completed",
+	l.Trace(ctx, "Batch upload completed",
 		logger_domain.String("provider", "disk"),
 		logger_domain.Int("total", result.TotalRequested),
 		logger_domain.Int("successful", result.TotalSuccessful),
@@ -783,13 +804,13 @@ func (*DiskProvider) handleRangeRequest(ctx context.Context, file safedisk.FileH
 	if byteRange.End != -1 {
 		bytesToRead := byteRange.End - byteRange.Start + 1
 		reader = io.LimitReader(file, bytesToRead)
-		l.Trace("Disk range request",
+		l.Trace(ctx, "Disk range request",
 			logger_domain.String("key", key),
 			logger_domain.Int64("start", byteRange.Start),
 			logger_domain.Int64("end", byteRange.End),
 			logger_domain.Int64("bytes_to_read", bytesToRead))
 	} else {
-		l.Trace("Disk range request (to end)", logger_domain.String("key", key), logger_domain.Int64("start", byteRange.Start))
+		l.Trace(ctx, "Disk range request (to end)", logger_domain.String("key", key), logger_domain.Int64("start", byteRange.Start))
 	}
 
 	return &rangeReadCloser{
@@ -858,7 +879,7 @@ func (d *DiskProvider) readAndValidateCache(ctx context.Context, objectPath, sid
 	}
 
 	if objectInfo.ModTime().After(sidecarInfo.ModTime()) {
-		l.Trace("MD5 cache is stale, recomputing hash", logger_domain.String(logFieldPath, objectPath))
+		l.Trace(ctx, "MD5 cache is stale, recomputing hash", logger_domain.String(logFieldPath, objectPath))
 		return "", errors.New("stale cache: object file modified after cache was written")
 	}
 
@@ -880,7 +901,7 @@ func (d *DiskProvider) readAndValidateCache(ctx context.Context, objectPath, sid
 		return "", fmt.Errorf("invalid hash format in cache file: len is %d", len(hash))
 	}
 
-	l.Trace("MD5 cache hit", logger_domain.String(logFieldPath, objectPath))
+	l.Trace(ctx, "MD5 cache hit", logger_domain.String(logFieldPath, objectPath))
 	return hash, nil
 }
 
@@ -934,7 +955,7 @@ func (d *DiskProvider) computeAndCacheHash(ctx context.Context, objectPath, side
 	hash := hex.EncodeToString(hasher.Sum(nil))
 
 	if err := d.sandbox.WriteFile(sidecarPath, []byte(hash), filePermissions); err != nil {
-		l.Warn("Failed to write hash sidecar cache file", logger_domain.String(logFieldPath, sidecarPath), logger_domain.Error(err))
+		l.Warn(ctx, "Failed to write hash sidecar cache file", logger_domain.String(logFieldPath, sidecarPath), logger_domain.Error(err))
 	}
 
 	return hash, nil
@@ -952,11 +973,11 @@ func (d *DiskProvider) writeMetadataSidecar(ctx context.Context, objectPath stri
 	metadataPath := objectPath + metadataSidecarSuffix
 	metadataJSON, err := json.Marshal(metadata)
 	if err != nil {
-		l.Warn("Failed to encode metadata for sidecar file", logger_domain.String(logFieldPath, metadataPath), logger_domain.Error(err))
+		l.Warn(ctx, "Failed to encode metadata for sidecar file", logger_domain.String(logFieldPath, metadataPath), logger_domain.Error(err))
 		return
 	}
 	if err := d.sandbox.WriteFile(metadataPath, metadataJSON, filePermissions); err != nil {
-		l.Warn("Failed to write metadata sidecar file", logger_domain.String(logFieldPath, metadataPath), logger_domain.Error(err))
+		l.Warn(ctx, "Failed to write metadata sidecar file", logger_domain.String(logFieldPath, metadataPath), logger_domain.Error(err))
 	}
 }
 
@@ -983,7 +1004,7 @@ func (d *DiskProvider) readMetadataSidecar(ctx context.Context, objectPath strin
 
 	var metadata map[string]string
 	if err := json.Unmarshal(metadataData, &metadata); err != nil {
-		l.Warn("Failed to parse metadata sidecar file", logger_domain.String(logFieldPath, metadataPath), logger_domain.Error(err))
+		l.Warn(ctx, "Failed to parse metadata sidecar file", logger_domain.String(logFieldPath, metadataPath), logger_domain.Error(err))
 		return nil, fmt.Errorf("unmarshalling metadata sidecar %q: %w", metadataPath, err)
 	}
 	return metadata, nil
@@ -1086,9 +1107,12 @@ func NewDiskProvider(config Config, opts ...storage_domain.ProviderOption) (stor
 		durability = DurabilityImmediate
 	}
 	d := &DiskProvider{
-		sandbox:     sandbox,
-		rateLimiter: rateLimiter,
-		durability:  durability,
+		sandbox:          sandbox,
+		rateLimiter:      rateLimiter,
+		filesystemSyncer: syncFilesystem,
+		closeErr:         nil,
+		durability:       durability,
+		closeOnce:        sync.Once{},
 	}
 
 	return d, nil
@@ -1107,20 +1131,20 @@ func (d *DiskProvider) syncDirectoryAfterRename(ctx context.Context, directory s
 	dirHandle, err := d.sandbox.OpenFile(directory, os.O_RDONLY, 0)
 	if err != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Trace("opening directory for fsync skipped",
+		l.Trace(ctx, "opening directory for fsync skipped",
 			logger_domain.String(logFieldPath, directory),
 			logger_domain.Error(err))
 		return
 	}
 	if syncErr := dirHandle.Sync(); syncErr != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Trace("fsync of directory failed",
+		l.Trace(ctx, "fsync of directory failed",
 			logger_domain.String(logFieldPath, directory),
 			logger_domain.Error(syncErr))
 	}
 	if closeErr := dirHandle.Close(); closeErr != nil {
 		_, l := logger_domain.From(ctx, log)
-		l.Trace("closing directory handle failed",
+		l.Trace(ctx, "closing directory handle failed",
 			logger_domain.String(logFieldPath, directory),
 			logger_domain.Error(closeErr))
 	}

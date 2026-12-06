@@ -118,7 +118,10 @@ func (k *KeyInfo) CanDecrypt() bool {
 	return k.Status == KeyStatusActive || k.Status == KeyStatusDeprecated
 }
 
-// KeyRotationPolicy defines when and how cryptographic keys should be rotated.
+// KeyRotationPolicy describes when and how cryptographic keys should be rotated.
+//
+// Callers implement scheduled rotation by provisioning a key at the provider and calling
+// RotateKey.
 type KeyRotationPolicy struct {
 	// RotationInterval specifies how often keys are rotated (e.g. 90 days).
 	RotationInterval time.Duration
@@ -134,8 +137,7 @@ type KeyRotationPolicy struct {
 	// Enabled indicates whether key rotation is active.
 	Enabled bool
 
-	// AutoRotate indicates whether rotation happens automatically. If false, rotation must
-	// be triggered manually.
+	// AutoRotate reports whether the caller schedules rotation through RotateKey.
 	AutoRotate bool
 }
 

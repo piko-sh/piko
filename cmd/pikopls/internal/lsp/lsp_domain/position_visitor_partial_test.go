@@ -19,7 +19,6 @@
 package lsp_domain
 
 import (
-	"context"
 	"testing"
 
 	protocol "github.com/politepixels/golang-language-server"
@@ -186,17 +185,15 @@ func TestHasAttributeAtPosition(t *testing.T) {
 		},
 		{
 			name: "position in dynamic attribute",
-			node: &ast_domain.TemplateNode{
-				DynamicAttributes: []ast_domain.DynamicAttribute{
-					{
-						Name: "server.badge_colour",
-						AttributeRange: ast_domain.Range{
-							Start: ast_domain.Location{Line: 3, Column: 3},
-							End:   ast_domain.Location{Line: 3, Column: 45},
-						},
+			node: (&ast_domain.TemplateNode{}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+				{
+					Name: "server.badge_colour",
+					AttributeRange: ast_domain.Range{
+						Start: ast_domain.Location{Line: 3, Column: 3},
+						End:   ast_domain.Location{Line: 3, Column: 45},
 					},
 				},
-			},
+			}),
 			position: protocol.Position{Line: 2, Character: 20},
 			expected: true,
 		},
@@ -228,7 +225,7 @@ func TestHasAttributeAtPosition(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			result := hasAttributeAtPosition(context.Background(), tc.node, tc.position)
+			result := hasAttributeAtPosition(t.Context(), tc.node, tc.position)
 			if result != tc.expected {
 				t.Errorf("expected %v, got %v", tc.expected, result)
 			}
@@ -281,7 +278,7 @@ func TestFindNodeAtPartialInvocationSite(t *testing.T) {
 			name: "finds partial invocation by dynamic attribute position",
 			tree: &ast_domain.TemplateAST{
 				RootNodes: []*ast_domain.TemplateNode{
-					{
+					(&ast_domain.TemplateNode{
 						TagName: "div",
 						GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 							OriginalSourcePath: &partialPath,
@@ -289,16 +286,15 @@ func TestFindNodeAtPartialInvocationSite(t *testing.T) {
 								PartialAlias: "status_badge",
 							},
 						},
-						DynamicAttributes: []ast_domain.DynamicAttribute{
-							{
-								Name: "server.badge_colour",
-								AttributeRange: ast_domain.Range{
-									Start: ast_domain.Location{Line: 3, Column: 3},
-									End:   ast_domain.Location{Line: 3, Column: 45},
-								},
+					}).SetDynamicAttributes([]ast_domain.DynamicAttribute{
+						{
+							Name: "server.badge_colour",
+							AttributeRange: ast_domain.Range{
+								Start: ast_domain.Location{Line: 3, Column: 3},
+								End:   ast_domain.Location{Line: 3, Column: 45},
 							},
 						},
-					},
+					}),
 				},
 			},
 			position:      protocol.Position{Line: 2, Character: 20},
@@ -410,7 +406,7 @@ func TestFindNodeAtPartialInvocationSite(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			result := findNodeAtPartialInvocationSite(context.Background(), tc.tree, tc.position)
+			result := findNodeAtPartialInvocationSite(t.Context(), tc.tree, tc.position)
 
 			if tc.expectFound {
 				if result == nil {

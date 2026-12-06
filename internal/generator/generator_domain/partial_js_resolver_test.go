@@ -33,7 +33,7 @@ func TestNewPartialJSDependencyResolver(t *testing.T) {
 	t.Run("creates resolver with empty maps from empty artefacts", func(t *testing.T) {
 		t.Parallel()
 
-		resolver := newPartialJSDependencyResolver([]*generator_dto.GeneratedArtefact{})
+		resolver := newPartialJSDependencyResolver([]*EmittedComponent{})
 
 		require.NotNil(t, resolver)
 		assert.Empty(t, resolver.artefactsByHashedName)
@@ -44,10 +44,12 @@ func TestNewPartialJSDependencyResolver(t *testing.T) {
 	t.Run("skips artefacts without component", func(t *testing.T) {
 		t.Parallel()
 
-		artefacts := []*generator_dto.GeneratedArtefact{
+		artefacts := []*EmittedComponent{
 			{
-				SuggestedPath: "/output/orphan.go",
-				Component:     nil,
+				Component: nil,
+				GeneratedArtefact: generator_dto.GeneratedArtefact{
+					SuggestedPath: "/output/orphan.go",
+				},
 			},
 		}
 
@@ -59,7 +61,7 @@ func TestNewPartialJSDependencyResolver(t *testing.T) {
 	t.Run("indexes artefact by hashed name", func(t *testing.T) {
 		t.Parallel()
 
-		artefacts := []*generator_dto.GeneratedArtefact{
+		artefacts := []*EmittedComponent{
 			{
 				Component: &annotator_dto.VirtualComponent{
 					HashedName: "page_abc123",
@@ -80,7 +82,7 @@ func TestNewPartialJSDependencyResolver(t *testing.T) {
 	t.Run("maps module import path to hashed name", func(t *testing.T) {
 		t.Parallel()
 
-		artefacts := []*generator_dto.GeneratedArtefact{
+		artefacts := []*EmittedComponent{
 			{
 				Component: &annotator_dto.VirtualComponent{
 					HashedName: "card_hash",
@@ -99,9 +101,8 @@ func TestNewPartialJSDependencyResolver(t *testing.T) {
 	t.Run("adds partial with JS to lookup", func(t *testing.T) {
 		t.Parallel()
 
-		artefacts := []*generator_dto.GeneratedArtefact{
+		artefacts := []*EmittedComponent{
 			{
-				JSArtefactID: "pk-js/components/card.js",
 				Component: &annotator_dto.VirtualComponent{
 					HashedName:  "card_hash",
 					PartialName: "card_hash",
@@ -109,6 +110,9 @@ func TestNewPartialJSDependencyResolver(t *testing.T) {
 						ComponentType:    "partial",
 						ModuleImportPath: "github.com/example/components/card",
 					},
+				},
+				GeneratedArtefact: generator_dto.GeneratedArtefact{
+					JSArtefactID: "pk-js/components/card.js",
 				},
 			},
 		}
@@ -121,9 +125,8 @@ func TestNewPartialJSDependencyResolver(t *testing.T) {
 	t.Run("adds partial outside the partials directory to lookup", func(t *testing.T) {
 		t.Parallel()
 
-		artefacts := []*generator_dto.GeneratedArtefact{
+		artefacts := []*EmittedComponent{
 			{
-				JSArtefactID: "pk-js/layouts/layout.js",
 				Component: &annotator_dto.VirtualComponent{
 					HashedName:  "layout_hash",
 					PartialName: "layout",
@@ -131,6 +134,9 @@ func TestNewPartialJSDependencyResolver(t *testing.T) {
 						ComponentType:    "component",
 						ModuleImportPath: "example.com/site/layouts/layout.pk",
 					},
+				},
+				GeneratedArtefact: generator_dto.GeneratedArtefact{
+					JSArtefactID: "pk-js/layouts/layout.js",
 				},
 			},
 		}
@@ -143,12 +149,14 @@ func TestNewPartialJSDependencyResolver(t *testing.T) {
 	t.Run("skips component of unknown kind from lookup", func(t *testing.T) {
 		t.Parallel()
 
-		artefacts := []*generator_dto.GeneratedArtefact{
+		artefacts := []*EmittedComponent{
 			{
-				JSArtefactID: "pk-js/odd.js",
 				Component: &annotator_dto.VirtualComponent{
 					HashedName: "odd_hash",
 					Source:     &annotator_dto.ParsedComponent{ComponentType: "component"},
+				},
+				GeneratedArtefact: generator_dto.GeneratedArtefact{
+					JSArtefactID: "pk-js/odd.js",
 				},
 			},
 		}
@@ -161,15 +169,17 @@ func TestNewPartialJSDependencyResolver(t *testing.T) {
 	t.Run("skips partial without JS from lookup", func(t *testing.T) {
 		t.Parallel()
 
-		artefacts := []*generator_dto.GeneratedArtefact{
+		artefacts := []*EmittedComponent{
 			{
-				JSArtefactID: "",
 				Component: &annotator_dto.VirtualComponent{
 					HashedName:  "static_partial",
 					PartialName: "static_partial",
 					Source: &annotator_dto.ParsedComponent{
 						ComponentType: "partial",
 					},
+				},
+				GeneratedArtefact: generator_dto.GeneratedArtefact{
+					JSArtefactID: "",
 				},
 			},
 		}
@@ -182,15 +192,17 @@ func TestNewPartialJSDependencyResolver(t *testing.T) {
 	t.Run("skips non-partial from JS lookup even with JS artefact ID", func(t *testing.T) {
 		t.Parallel()
 
-		artefacts := []*generator_dto.GeneratedArtefact{
+		artefacts := []*EmittedComponent{
 			{
-				JSArtefactID: "pk-js/pages/home.js",
 				Component: &annotator_dto.VirtualComponent{
 					HashedName: "page_hash",
 					IsPage:     true,
 					Source: &annotator_dto.ParsedComponent{
 						ComponentType: "page",
 					},
+				},
+				GeneratedArtefact: generator_dto.GeneratedArtefact{
+					JSArtefactID: "pk-js/pages/home.js",
 				},
 			},
 		}
@@ -207,7 +219,7 @@ func TestResolveForPage(t *testing.T) {
 	t.Run("returns nil for page with no dependencies", func(t *testing.T) {
 		t.Parallel()
 
-		artefacts := []*generator_dto.GeneratedArtefact{
+		artefacts := []*EmittedComponent{
 			{
 				Component: &annotator_dto.VirtualComponent{
 					HashedName: "page_hash",
@@ -229,7 +241,7 @@ func TestResolveForPage(t *testing.T) {
 	t.Run("returns nil for unknown page", func(t *testing.T) {
 		t.Parallel()
 
-		resolver := newPartialJSDependencyResolver([]*generator_dto.GeneratedArtefact{})
+		resolver := newPartialJSDependencyResolver([]*EmittedComponent{})
 		result := resolver.ResolveForPage("nonexistent_page")
 
 		assert.Nil(t, result)
@@ -238,7 +250,7 @@ func TestResolveForPage(t *testing.T) {
 	t.Run("returns JS artefact ID for direct partial dependency", func(t *testing.T) {
 		t.Parallel()
 
-		artefacts := []*generator_dto.GeneratedArtefact{
+		artefacts := []*EmittedComponent{
 			{
 				Component: &annotator_dto.VirtualComponent{
 					HashedName: "page_hash",
@@ -252,7 +264,6 @@ func TestResolveForPage(t *testing.T) {
 				},
 			},
 			{
-				JSArtefactID: "pk-js/partials/card.js",
 				Component: &annotator_dto.VirtualComponent{
 					HashedName:  "card_hash",
 					PartialName: "card_hash",
@@ -260,6 +271,9 @@ func TestResolveForPage(t *testing.T) {
 						ComponentType:    "partial",
 						ModuleImportPath: "example.com/partials/card",
 					},
+				},
+				GeneratedArtefact: generator_dto.GeneratedArtefact{
+					JSArtefactID: "pk-js/partials/card.js",
 				},
 			},
 		}
@@ -274,7 +288,7 @@ func TestResolveForPage(t *testing.T) {
 	t.Run("excludes partial without JS", func(t *testing.T) {
 		t.Parallel()
 
-		artefacts := []*generator_dto.GeneratedArtefact{
+		artefacts := []*EmittedComponent{
 			{
 				Component: &annotator_dto.VirtualComponent{
 					HashedName: "page_hash",
@@ -288,7 +302,6 @@ func TestResolveForPage(t *testing.T) {
 				},
 			},
 			{
-				JSArtefactID: "",
 				Component: &annotator_dto.VirtualComponent{
 					HashedName:  "static_hash",
 					PartialName: "static_hash",
@@ -296,6 +309,9 @@ func TestResolveForPage(t *testing.T) {
 						ComponentType:    "partial",
 						ModuleImportPath: "example.com/partials/static",
 					},
+				},
+				GeneratedArtefact: generator_dto.GeneratedArtefact{
+					JSArtefactID: "",
 				},
 			},
 		}
@@ -309,7 +325,7 @@ func TestResolveForPage(t *testing.T) {
 	t.Run("resolves nested dependencies", func(t *testing.T) {
 		t.Parallel()
 
-		artefacts := []*generator_dto.GeneratedArtefact{
+		artefacts := []*EmittedComponent{
 			{
 				Component: &annotator_dto.VirtualComponent{
 					HashedName: "page_hash",
@@ -323,7 +339,6 @@ func TestResolveForPage(t *testing.T) {
 				},
 			},
 			{
-				JSArtefactID: "pk-js/partials/a.js",
 				Component: &annotator_dto.VirtualComponent{
 					HashedName:  "partial_a_hash",
 					PartialName: "partial_a_hash",
@@ -335,9 +350,11 @@ func TestResolveForPage(t *testing.T) {
 						},
 					},
 				},
+				GeneratedArtefact: generator_dto.GeneratedArtefact{
+					JSArtefactID: "pk-js/partials/a.js",
+				},
 			},
 			{
-				JSArtefactID: "pk-js/partials/b.js",
 				Component: &annotator_dto.VirtualComponent{
 					HashedName:  "partial_b_hash",
 					PartialName: "partial_b_hash",
@@ -345,6 +362,9 @@ func TestResolveForPage(t *testing.T) {
 						ComponentType:    "partial",
 						ModuleImportPath: "example.com/partials/b",
 					},
+				},
+				GeneratedArtefact: generator_dto.GeneratedArtefact{
+					JSArtefactID: "pk-js/partials/b.js",
 				},
 			},
 		}
@@ -360,7 +380,7 @@ func TestResolveForPage(t *testing.T) {
 	t.Run("handles circular dependencies without infinite loop", func(t *testing.T) {
 		t.Parallel()
 
-		artefacts := []*generator_dto.GeneratedArtefact{
+		artefacts := []*EmittedComponent{
 			{
 				Component: &annotator_dto.VirtualComponent{
 					HashedName: "page_hash",
@@ -374,7 +394,6 @@ func TestResolveForPage(t *testing.T) {
 				},
 			},
 			{
-				JSArtefactID: "pk-js/partials/a.js",
 				Component: &annotator_dto.VirtualComponent{
 					HashedName:  "partial_a_hash",
 					PartialName: "partial_a_hash",
@@ -386,9 +405,11 @@ func TestResolveForPage(t *testing.T) {
 						},
 					},
 				},
+				GeneratedArtefact: generator_dto.GeneratedArtefact{
+					JSArtefactID: "pk-js/partials/a.js",
+				},
 			},
 			{
-				JSArtefactID: "pk-js/partials/b.js",
 				Component: &annotator_dto.VirtualComponent{
 					HashedName:  "partial_b_hash",
 					PartialName: "partial_b_hash",
@@ -399,6 +420,9 @@ func TestResolveForPage(t *testing.T) {
 							{Path: "example.com/partials/a"},
 						},
 					},
+				},
+				GeneratedArtefact: generator_dto.GeneratedArtefact{
+					JSArtefactID: "pk-js/partials/b.js",
 				},
 			},
 		}
@@ -414,7 +438,7 @@ func TestResolveForPage(t *testing.T) {
 	t.Run("deduplicates dependencies used multiple times", func(t *testing.T) {
 		t.Parallel()
 
-		artefacts := []*generator_dto.GeneratedArtefact{
+		artefacts := []*EmittedComponent{
 			{
 				Component: &annotator_dto.VirtualComponent{
 					HashedName: "page_hash",
@@ -429,7 +453,6 @@ func TestResolveForPage(t *testing.T) {
 				},
 			},
 			{
-				JSArtefactID: "pk-js/partials/a.js",
 				Component: &annotator_dto.VirtualComponent{
 					HashedName:  "partial_a_hash",
 					PartialName: "partial_a_hash",
@@ -441,9 +464,11 @@ func TestResolveForPage(t *testing.T) {
 						},
 					},
 				},
+				GeneratedArtefact: generator_dto.GeneratedArtefact{
+					JSArtefactID: "pk-js/partials/a.js",
+				},
 			},
 			{
-				JSArtefactID: "pk-js/partials/b.js",
 				Component: &annotator_dto.VirtualComponent{
 					HashedName:  "partial_b_hash",
 					PartialName: "partial_b_hash",
@@ -455,9 +480,11 @@ func TestResolveForPage(t *testing.T) {
 						},
 					},
 				},
+				GeneratedArtefact: generator_dto.GeneratedArtefact{
+					JSArtefactID: "pk-js/partials/b.js",
+				},
 			},
 			{
-				JSArtefactID: "pk-js/partials/shared.js",
 				Component: &annotator_dto.VirtualComponent{
 					HashedName:  "shared_hash",
 					PartialName: "shared_hash",
@@ -465,6 +492,9 @@ func TestResolveForPage(t *testing.T) {
 						ComponentType:    "partial",
 						ModuleImportPath: "example.com/partials/shared",
 					},
+				},
+				GeneratedArtefact: generator_dto.GeneratedArtefact{
+					JSArtefactID: "pk-js/partials/shared.js",
 				},
 			},
 		}
@@ -481,7 +511,7 @@ func TestResolveForPage(t *testing.T) {
 	t.Run("handles import path that does not match any artefact", func(t *testing.T) {
 		t.Parallel()
 
-		artefacts := []*generator_dto.GeneratedArtefact{
+		artefacts := []*EmittedComponent{
 			{
 				Component: &annotator_dto.VirtualComponent{
 					HashedName: "page_hash",
@@ -505,7 +535,7 @@ func TestResolveForPage(t *testing.T) {
 	t.Run("handles mixed dependencies with some having JS and some not", func(t *testing.T) {
 		t.Parallel()
 
-		artefacts := []*generator_dto.GeneratedArtefact{
+		artefacts := []*EmittedComponent{
 			{
 				Component: &annotator_dto.VirtualComponent{
 					HashedName: "page_hash",
@@ -520,7 +550,6 @@ func TestResolveForPage(t *testing.T) {
 				},
 			},
 			{
-				JSArtefactID: "pk-js/partials/with-js.js",
 				Component: &annotator_dto.VirtualComponent{
 					HashedName:  "with_js_hash",
 					PartialName: "with_js_hash",
@@ -529,9 +558,11 @@ func TestResolveForPage(t *testing.T) {
 						ModuleImportPath: "example.com/partials/with-js",
 					},
 				},
+				GeneratedArtefact: generator_dto.GeneratedArtefact{
+					JSArtefactID: "pk-js/partials/with-js.js",
+				},
 			},
 			{
-				JSArtefactID: "",
 				Component: &annotator_dto.VirtualComponent{
 					HashedName:  "no_js_hash",
 					PartialName: "no_js_hash",
@@ -539,6 +570,9 @@ func TestResolveForPage(t *testing.T) {
 						ComponentType:    "partial",
 						ModuleImportPath: "example.com/partials/no-js",
 					},
+				},
+				GeneratedArtefact: generator_dto.GeneratedArtefact{
+					JSArtefactID: "",
 				},
 			},
 		}
@@ -553,7 +587,7 @@ func TestResolveForPage(t *testing.T) {
 	t.Run("handles artefact with nil source", func(t *testing.T) {
 		t.Parallel()
 
-		artefacts := []*generator_dto.GeneratedArtefact{
+		artefacts := []*EmittedComponent{
 			{
 				Component: &annotator_dto.VirtualComponent{
 					HashedName: "page_hash",

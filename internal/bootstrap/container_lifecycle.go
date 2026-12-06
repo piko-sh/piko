@@ -77,8 +77,8 @@ type lifecycleServiceConfig struct {
 // Returns lifecycle_domain.LifecycleService which manages the build-to-runtime lifecycle.
 // Returns error when required services cannot be resolved.
 func (c *Container) createLifecycleService(role lifecycleRole, config *lifecycleServiceConfig) (lifecycle_domain.LifecycleService, error) {
-	_, l := logger_domain.From(c.GetAppContext(), log)
-	l.Internal("Creating LifecycleService...")
+	ctx, l := logger_domain.From(c.GetAppContext(), log)
+	l.Internal(ctx, "Creating LifecycleService...")
 
 	registryService, err := c.GetRegistryService()
 	if err != nil {
@@ -98,7 +98,7 @@ func (c *Container) createLifecycleService(role lifecycleRole, config *lifecycle
 	if captchaService, captchaErr := c.GetCaptchaService(); captchaErr == nil {
 		dependencies.CaptchaService = captchaService
 	} else {
-		l.Internal("Captcha service not available for lifecycle", logger_domain.Error(captchaErr))
+		l.Internal(ctx, "Captcha service not available for lifecycle", logger_domain.Error(captchaErr))
 	}
 
 	service := lifecycle_domain.NewLifecycleService(dependencies)
@@ -107,7 +107,7 @@ func (c *Container) createLifecycleService(role lifecycleRole, config *lifecycle
 		return service.Stop(ctx)
 	})
 
-	l.Internal("LifecycleService created and registered for shutdown")
+	l.Internal(ctx, "LifecycleService created and registered for shutdown")
 	return service, nil
 }
 

@@ -178,8 +178,8 @@ func TestParse_Structure_VoidElementsWithAttributes(t *testing.T) {
 		assert.Equal(t, "button", divNode.Children[1].TagName)
 
 		inputNode := divNode.Children[0]
-		require.Len(t, inputNode.DynamicAttributes, 1)
-		assert.Equal(t, "readonly", inputNode.DynamicAttributes[0].Name)
+		require.Len(t, inputNode.DynamicAttributes(), 1)
+		assert.Equal(t, "readonly", inputNode.DynamicAttributes()[0].Name)
 	})
 
 	t.Run("void element with self-closing slash and dynamic attribute is parsed correctly", func(t *testing.T) {
@@ -219,11 +219,11 @@ func TestParse_Structure_VoidElementsWithAttributes(t *testing.T) {
 		assert.Equal(t, "p", divNode.Children[2].TagName)
 
 		hrNode := divNode.Children[1]
-		require.NotNil(t, hrNode.DirIf)
-		assert.Equal(t, "showLine", hrNode.DirIf.RawExpression)
-		require.Len(t, hrNode.DynamicAttributes, 1)
-		assert.Equal(t, "class", hrNode.DynamicAttributes[0].Name)
-		assert.Equal(t, "lineClass", hrNode.DynamicAttributes[0].RawExpression)
+		require.NotNil(t, hrNode.GetDirective(DirectiveIf))
+		assert.Equal(t, "showLine", hrNode.GetDirective(DirectiveIf).RawExpression)
+		require.Len(t, hrNode.DynamicAttributes(), 1)
+		assert.Equal(t, "class", hrNode.DynamicAttributes()[0].Name)
+		assert.Equal(t, "lineClass", hrNode.DynamicAttributes()[0].RawExpression)
 	})
 }
 
@@ -261,24 +261,24 @@ func TestParse_Structure_ExactFailingCase(t *testing.T) {
 
 		child1 := elementChildren[0]
 		assert.Equal(t, "button", child1.TagName, "First child should be the disabled button")
-		require.Len(t, child1.DynamicAttributes, 1, "First button should have one dynamic attribute")
-		assert.Equal(t, "disabled", child1.DynamicAttributes[0].Name)
+		require.Len(t, child1.DynamicAttributes(), 1, "First button should have one dynamic attribute")
+		assert.Equal(t, "disabled", child1.DynamicAttributes()[0].Name)
 
 		child2 := elementChildren[1]
 		assert.Equal(t, "input", child2.TagName, "Second child should be the input")
 		require.Len(t, child2.Attributes, 1, "Input should have a static 'type' attribute")
 		assert.Equal(t, "type", child2.Attributes[0].Name)
-		require.Len(t, child2.DynamicAttributes, 1, "Input should have one dynamic attribute")
-		assert.Equal(t, "readonly", child2.DynamicAttributes[0].Name)
+		require.Len(t, child2.DynamicAttributes(), 1, "Input should have one dynamic attribute")
+		assert.Equal(t, "readonly", child2.DynamicAttributes()[0].Name)
 
 		child3 := elementChildren[2]
 		assert.Equal(t, "button", child3.TagName, "Third child should be the toggle button")
 
-		require.Empty(t, child3.Directives, "The raw Directives slice should be empty after distribution")
-		require.Contains(t, child3.OnEvents, "click", "Toggle button should have a click event handler in its OnEvents map")
-		require.Len(t, child3.OnEvents["click"], 1, "Toggle button should have exactly one click handler")
+		require.Empty(t, child3.Directives(), "The raw Directives slice should be empty after distribution")
+		require.Contains(t, child3.OnEvents(), "click", "Toggle button should have a click event handler in its OnEvents map")
+		require.Len(t, child3.OnEvents()["click"], 1, "Toggle button should have exactly one click handler")
 
-		clickDirective := child3.OnEvents["click"][0]
+		clickDirective := child3.OnEvents()["click"][0]
 		assert.Equal(t, DirectiveOn, clickDirective.Type)
 		assert.Equal(t, "toggle", clickDirective.RawExpression)
 		require.NotNil(t, clickDirective.Expression, "The directive's expression should have been parsed")

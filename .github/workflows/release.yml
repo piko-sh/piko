@@ -339,6 +339,27 @@ jobs:
           find release-artefacts/idea-plugin -type f -name '*.zip' -exec cp -t release/ {} + 2>/dev/null || true
           ls -la release/
 
+      - name: Check artefacts against the published checksums
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          mkdir -p published
+          gh release download "${{ github.ref_name }}" \
+            --repo "${{ github.repository }}" \
+            --pattern checksums-sha256.txt \
+            --dir published
+          # On a rerun, the published list includes SBOMs that have not been rebuilt.
+          # Require a checksum for every local artefact.
+          (cd release && sha256sum --check --strict --ignore-missing ../published/checksums-sha256.txt)
+          for file in release/*; do
+            name=$(basename "$file")
+            if ! awk -v name="$name" '$2 == name || $2 == "*" name { found = 1 } END { exit !found }' \
+              published/checksums-sha256.txt; then
+              echo "::error::${name} has no entry in the published checksums"
+              exit 1
+            fi
+          done
+
       - name: Generate SBOMs
         run: |
           mkdir -p sbom-tmp
@@ -368,7 +389,15 @@ jobs:
           done
           rm -rf sbom-tmp
 
-      - name: Sign artefacts with cosign (keyless)
+      - name: Regenerate checksums including SBOMs
+        working-directory: release
+        run: |
+          find . -maxdepth 1 -type f ! -name checksums-sha256.txt -printf '%f\n' \
+            | LC_ALL=C sort \
+            | xargs -d '\n' sha256sum > checksums-sha256.txt
+          cat checksums-sha256.txt
+
+      - name: Sign artefacts and checksums with cosign (keyless)
         run: |
           for file in release/*; do
             [ -f "$file" ] || continue
@@ -378,11 +407,12 @@ jobs:
               "$file"
           done
 
-      - name: Upload signatures and SBOMs to release
+      - name: Upload checksums, signatures and SBOMs to release
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           gh release upload "${{ github.ref_name }}" \
+            release/checksums-sha256.txt \
             release/*.sig \
             release/*.cert \
             release/*.sbom.cdx.json \

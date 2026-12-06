@@ -28,6 +28,7 @@ import (
 	"piko.sh/piko/internal/daemon/daemon_dto"
 	"piko.sh/piko/internal/email/email_dto"
 	"piko.sh/piko/internal/i18n/i18n_domain"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 	"piko.sh/piko/internal/premailer"
 	"piko.sh/piko/internal/render/render_dto"
 	"piko.sh/piko/internal/templater/templater_dto"
@@ -232,8 +233,10 @@ type RendererPort interface {
 	//
 	// Takes params (RenderEmailParams) which holds the email template settings.
 	//
+	// Returns []*email_dto.EmailAssetRequest which lists the assets this render needs
+	// embedded by Content-ID.
 	// Returns error when the email cannot be created.
-	RenderEmail(ctx context.Context, params RenderEmailParams) error
+	RenderEmail(ctx context.Context, params RenderEmailParams) ([]*email_dto.EmailAssetRequest, error)
 
 	// RenderASTToPlainText converts a template AST into plain text.
 	//
@@ -242,11 +245,6 @@ type RendererPort interface {
 	// Returns string which is the rendered plain text output.
 	// Returns error when rendering fails.
 	RenderASTToPlainText(ctx context.Context, templateAST *ast_domain.TemplateAST) (string, error)
-
-	// GetLastEmailAssetRequests returns the most recent email asset requests.
-	//
-	// Returns []*EmailAssetRequest which contains the last batch of asset requests.
-	GetLastEmailAssetRequests() []*email_dto.EmailAssetRequest
 }
 
 // RenderRequest holds all values needed to render a page or partial via TemplaterService.
@@ -469,8 +467,8 @@ type PageEntryView interface {
 
 	// GetAssetRefs returns the asset references associated with this entity.
 	//
-	// Returns []templater_dto.AssetRef which contains the asset references.
-	GetAssetRefs() []templater_dto.AssetRef
+	// Returns []pagecontract_dto.AssetRef which contains the asset references.
+	GetAssetRefs() []pagecontract_dto.AssetRef
 
 	// GetCustomTags returns the list of custom tags that may appear in documentation
 	// comments.

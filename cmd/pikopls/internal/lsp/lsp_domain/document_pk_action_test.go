@@ -549,11 +549,11 @@ func TestGetActionNamespaceCompletions_Hierarchical(t *testing.T) {
 	})
 
 	document := &document{
-		ProjectResult: &annotator_dto.ProjectAnnotationResult{
+		module: testModuleSnapshot(&annotator_dto.ProjectAnnotationResult{
 			VirtualModule: &annotator_dto.VirtualModule{
 				ActionManifest: manifest,
 			},
-		},
+		}),
 	}
 
 	t.Run("empty prefix shows namespace groups", func(t *testing.T) {
@@ -650,11 +650,11 @@ func TestLookupAction(t *testing.T) {
 	})
 
 	testDocument := &document{
-		ProjectResult: &annotator_dto.ProjectAnnotationResult{
+		module: testModuleSnapshot(&annotator_dto.ProjectAnnotationResult{
 			VirtualModule: &annotator_dto.VirtualModule{
 				ActionManifest: manifest,
 			},
-		},
+		}),
 	}
 
 	t.Run("exact match", func(t *testing.T) {
@@ -723,11 +723,11 @@ func TestGetActionHover_ActionName(t *testing.T) {
 	})
 
 	document := &document{
-		ProjectResult: &annotator_dto.ProjectAnnotationResult{
+		module: testModuleSnapshot(&annotator_dto.ProjectAnnotationResult{
 			VirtualModule: &annotator_dto.VirtualModule{
 				ActionManifest: manifest,
 			},
-		},
+		}),
 		Resolver: &resolver_domain.MockResolver{},
 	}
 
@@ -807,11 +807,11 @@ func TestGetActionHover_Namespace(t *testing.T) {
 	})
 
 	document := &document{
-		ProjectResult: &annotator_dto.ProjectAnnotationResult{
+		module: testModuleSnapshot(&annotator_dto.ProjectAnnotationResult{
 			VirtualModule: &annotator_dto.VirtualModule{
 				ActionManifest: manifest,
 			},
-		},
+		}),
 	}
 
 	ctx := &PKHoverContext{
@@ -850,11 +850,11 @@ func TestFindActionDefinition(t *testing.T) {
 	})
 
 	testDocument := &document{
-		ProjectResult: &annotator_dto.ProjectAnnotationResult{
+		module: testModuleSnapshot(&annotator_dto.ProjectAnnotationResult{
 			VirtualModule: &annotator_dto.VirtualModule{
 				ActionManifest: manifest,
 			},
-		},
+		}),
 		Resolver: &resolver_domain.MockResolver{},
 	}
 
@@ -893,11 +893,11 @@ func TestFindActionDefinition(t *testing.T) {
 			StructLine: 0,
 		})
 		doc2 := &document{
-			ProjectResult: &annotator_dto.ProjectAnnotationResult{
+			module: testModuleSnapshot(&annotator_dto.ProjectAnnotationResult{
 				VirtualModule: &annotator_dto.VirtualModule{
 					ActionManifest: manifest2,
 				},
-			},
+			}),
 			Resolver: &resolver_domain.MockResolver{},
 		}
 		locs, err := doc2.findActionDefinition("email.Old")
@@ -1176,11 +1176,11 @@ func TestGetActionParamKeyHover(t *testing.T) {
 	})
 
 	document := &document{
-		ProjectResult: &annotator_dto.ProjectAnnotationResult{
+		module: testModuleSnapshot(&annotator_dto.ProjectAnnotationResult{
 			VirtualModule: &annotator_dto.VirtualModule{
 				ActionManifest: manifest,
 			},
-		},
+		}),
 	}
 
 	t.Run("shows field type and validation", func(t *testing.T) {

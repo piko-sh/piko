@@ -204,10 +204,10 @@ func (s *coordinatorService) publish(ctx context.Context, notification BuildNoti
 	}
 
 	_, pl := logger_domain.From(ctx, log)
-	pl.Trace("Publishing new build result to subscribers.", logger_domain.Int("subscriber_count", len(s.subscribers)))
+	pl.Trace(ctx, "Publishing new build result to subscribers.", logger_domain.Int("subscriber_count", len(s.subscribers)))
 	for id, sub := range s.subscribers {
 		if sub.pump.push(notification) {
-			pl.Warn("Subscriber is not keeping up with build notifications; dropped the oldest queued one.",
+			pl.Warn(ctx, "Subscriber is not keeping up with build notifications; dropped the oldest queued one.",
 				logger_domain.String("subscriber_name", sub.name),
 				logger_domain.Uint64("subscriber_id", id),
 			)

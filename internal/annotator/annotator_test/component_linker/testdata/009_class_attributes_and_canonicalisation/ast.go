@@ -61,12 +61,9 @@ func CreateExpansionResult(t *testing.T, vm *annotator_dto.VirtualModule) *annot
 					},
 				},
 			},
-			{
+			(&ast_domain.TemplateNode{
 				NodeType: ast_domain.NodeElement, TagName: "div", Attributes: []ast_domain.HTMLAttribute{
 					{Name: "id", Value: "card2"},
-				},
-				Directives: []ast_domain.Directive{
-					{Type: ast_domain.DirectiveClass, Expression: &ast_domain.ObjectLiteral{}},
 				},
 				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
 					OriginalPackageAlias: &cardHash,
@@ -79,7 +76,9 @@ func CreateExpansionResult(t *testing.T, vm *annotator_dto.VirtualModule) *annot
 						PassedProps:         map[string]ast_domain.PropValue{"title": {Expression: &ast_domain.StringLiteral{Value: "Same Title"}}},
 					},
 				},
-			},
+			}).SetDirectives([]ast_domain.Directive{
+				{Type: ast_domain.DirectiveClass, Expression: &ast_domain.ObjectLiteral{}},
+			}),
 		},
 	}
 

@@ -67,6 +67,51 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 		return nil, pikoruntime.InternalMetadata{RenderError: renderErr}, diagnostics
 	}
 	mainCachePolicy := CachePolicy()
+	props_card_content_state_revenue_title_revenue_type_revenue_5f965740 := partials_card_bfc4a3cf.Props{Content: pageData.Revenue, Title: "Revenue", Type: "revenue"}
+	partials_card_bfc4a3cfData_card_content_state_revenue_title_revenue_type_revenue_5f965740, partials_card_bfc4a3cfMeta_card_content_state_revenue_title_revenue_type_revenue_5f965740, partials_card_bfc4a3cfErr_card_content_state_revenue_title_revenue_type_revenue_5f965740 := partials_card_bfc4a3cf.Render(r, props_card_content_state_revenue_title_revenue_type_revenue_5f965740)
+	if partials_card_bfc4a3cfErr_card_content_state_revenue_title_revenue_type_revenue_5f965740 != nil {
+		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_card_bfc4a3cfErr_card_content_state_revenue_title_revenue_type_revenue_5f965740.Error(), "R002", "", "Partial Render() error for partials_card_bfc4a3cf", 0, 0)
+		return nil, pikoruntime.InternalMetadata{}, diagnostics
+	}
+	_ = partials_card_bfc4a3cfData_card_content_state_revenue_title_revenue_type_revenue_5f965740
+	_ = partials_card_bfc4a3cfMeta_card_content_state_revenue_title_revenue_type_revenue_5f965740
+	_ = partials_card_bfc4a3cfErr_card_content_state_revenue_title_revenue_type_revenue_5f965740
+	props_card_content_state_totalorders_title_total_orders_type_orders_6509b1b8 := partials_card_bfc4a3cf.Props{Content: pageData.TotalOrders, Title: "Total Orders", Type: "orders"}
+	partials_card_bfc4a3cfData_card_content_state_totalorders_title_total_orders_type_orders_6509b1b8, partials_card_bfc4a3cfMeta_card_content_state_totalorders_title_total_orders_type_orders_6509b1b8, partials_card_bfc4a3cfErr_card_content_state_totalorders_title_total_orders_type_orders_6509b1b8 := partials_card_bfc4a3cf.Render(r, props_card_content_state_totalorders_title_total_orders_type_orders_6509b1b8)
+	if partials_card_bfc4a3cfErr_card_content_state_totalorders_title_total_orders_type_orders_6509b1b8 != nil {
+		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_card_bfc4a3cfErr_card_content_state_totalorders_title_total_orders_type_orders_6509b1b8.Error(), "R002", "", "Partial Render() error for partials_card_bfc4a3cf", 0, 0)
+		return nil, pikoruntime.InternalMetadata{}, diagnostics
+	}
+	_ = partials_card_bfc4a3cfData_card_content_state_totalorders_title_total_orders_type_orders_6509b1b8
+	_ = partials_card_bfc4a3cfMeta_card_content_state_totalorders_title_total_orders_type_orders_6509b1b8
+	_ = partials_card_bfc4a3cfErr_card_content_state_totalorders_title_total_orders_type_orders_6509b1b8
+	props_card_content_state_totalusers_title_total_users_type_users_88f17465 := partials_card_bfc4a3cf.Props{Content: pageData.TotalUsers, Title: "Total Users", Type: "users"}
+	partials_card_bfc4a3cfData_card_content_state_totalusers_title_total_users_type_users_88f17465, partials_card_bfc4a3cfMeta_card_content_state_totalusers_title_total_users_type_users_88f17465, partials_card_bfc4a3cfErr_card_content_state_totalusers_title_total_users_type_users_88f17465 := partials_card_bfc4a3cf.Render(r, props_card_content_state_totalusers_title_total_users_type_users_88f17465)
+	if partials_card_bfc4a3cfErr_card_content_state_totalusers_title_total_users_type_users_88f17465 != nil {
+		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_card_bfc4a3cfErr_card_content_state_totalusers_title_total_users_type_users_88f17465.Error(), "R002", "", "Partial Render() error for partials_card_bfc4a3cf", 0, 0)
+		return nil, pikoruntime.InternalMetadata{}, diagnostics
+	}
+	_ = partials_card_bfc4a3cfData_card_content_state_totalusers_title_total_users_type_users_88f17465
+	_ = partials_card_bfc4a3cfMeta_card_content_state_totalusers_title_total_users_type_users_88f17465
+	_ = partials_card_bfc4a3cfErr_card_content_state_totalusers_title_total_users_type_users_88f17465
+	props_footer_company_acme_corp_year_2024_d988a8c5 := partials_footer_c534b615.Props{Company: "Acme Corp", Year: 2024}
+	partials_footer_c534b615Data_footer_company_acme_corp_year_2024_d988a8c5, partials_footer_c534b615Meta_footer_company_acme_corp_year_2024_d988a8c5, partials_footer_c534b615Err_footer_company_acme_corp_year_2024_d988a8c5 := partials_footer_c534b615.Render(r, props_footer_company_acme_corp_year_2024_d988a8c5)
+	if partials_footer_c534b615Err_footer_company_acme_corp_year_2024_d988a8c5 != nil {
+		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_footer_c534b615Err_footer_company_acme_corp_year_2024_d988a8c5.Error(), "R002", "", "Partial Render() error for partials_footer_c534b615", 0, 0)
+		return nil, pikoruntime.InternalMetadata{}, diagnostics
+	}
+	_ = partials_footer_c534b615Data_footer_company_acme_corp_year_2024_d988a8c5
+	_ = partials_footer_c534b615Meta_footer_company_acme_corp_year_2024_d988a8c5
+	_ = partials_footer_c534b615Err_footer_company_acme_corp_year_2024_d988a8c5
+	props_header_subtitle_welcome_back_state_username_title_admin_dashboard_122c4922 := partials_header_fc5f4ceb.Props{Subtitle: "Welcome back, " + pageData.Username, Title: "Admin Dashboard"}
+	partials_header_fc5f4cebData_header_subtitle_welcome_back_state_username_title_admin_dashboard_122c4922, partials_header_fc5f4cebMeta_header_subtitle_welcome_back_state_username_title_admin_dashboard_122c4922, partials_header_fc5f4cebErr_header_subtitle_welcome_back_state_username_title_admin_dashboard_122c4922 := partials_header_fc5f4ceb.Render(r, props_header_subtitle_welcome_back_state_username_title_admin_dashboard_122c4922)
+	if partials_header_fc5f4cebErr_header_subtitle_welcome_back_state_username_title_admin_dashboard_122c4922 != nil {
+		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_header_fc5f4cebErr_header_subtitle_welcome_back_state_username_title_admin_dashboard_122c4922.Error(), "R002", "", "Partial Render() error for partials_header_fc5f4ceb", 0, 0)
+		return nil, pikoruntime.InternalMetadata{}, diagnostics
+	}
+	_ = partials_header_fc5f4cebData_header_subtitle_welcome_back_state_username_title_admin_dashboard_122c4922
+	_ = partials_header_fc5f4cebMeta_header_subtitle_welcome_back_state_username_title_admin_dashboard_122c4922
+	_ = partials_header_fc5f4cebErr_header_subtitle_welcome_back_state_username_title_admin_dashboard_122c4922
 	if pageMeta.ServerRedirect != "" || pageMeta.ClientRedirect != "" {
 		return nil, pikoruntime.InternalMetadata{Metadata: pageMeta, CachePolicy: mainCachePolicy, AssetRefs: nil, CustomTags: nil}, diagnostics
 	}
@@ -84,119 +129,301 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar1.Attributes = staticAttrs_1
 	_, tempVar2Slice := arena.GetChildSlice(4)
 	tempVar1.Children = tempVar2Slice
-	// line pages/dashboard.pk:54
+	// line partials/header.pk:30
 	tempVar3 := arena.GetNode()
 	tempVar3.NodeType = pikoruntime.NodeElement
-	tempVar3.TagName = "div"
+	tempVar3.TagName = "header"
 	tempVar3.Attributes = staticAttrs_2
 	_, tempVar4Slice := arena.GetAttrWriterSlice(2)
 	tempVar3.AttributeWriters = tempVar4Slice
-	tempVar5 := arena.GetDirectWriter()
-	tempVar5.SetName("title")
-	tempVar5.AppendString("Admin Dashboard")
-	tempVar3.AttributeWriters = append(tempVar3.AttributeWriters, tempVar5)
+	_, tempVar5Slice := arena.GetChildSlice(2)
+	tempVar3.Children = tempVar5Slice
 	tempVar6 := arena.GetDirectWriter()
 	tempVar6.SetName("subtitle")
 	tempVar6.AppendString("Welcome back, ")
 	tempVar6.AppendEscapeString(pageData.Username)
 	tempVar3.AttributeWriters = append(tempVar3.AttributeWriters, tempVar6)
+	tempVar7 := arena.GetDirectWriter()
+	tempVar7.SetName("title")
+	tempVar7.AppendString("Admin Dashboard")
+	tempVar3.AttributeWriters = append(tempVar3.AttributeWriters, tempVar7)
+	// line partials/header.pk:31
+	tempVar8 := arena.GetNode()
+	tempVar8.NodeType = pikoruntime.NodeElement
+	tempVar8.TagName = "div"
+	tempVar8.Attributes = staticAttrs_3
+	_, tempVar9Slice := arena.GetChildSlice(2)
+	tempVar8.Children = tempVar9Slice
+	// line partials/header.pk:32
+	tempVar10 := arena.GetNode()
+	tempVar10.NodeType = pikoruntime.NodeElement
+	tempVar10.TagName = "h1"
+	tempVar10.Attributes = staticAttrs_4
+	_, tempVar11Slice := arena.GetChildSlice(1)
+	tempVar10.Children = tempVar11Slice
+	// line partials/header.pk:32
+	tempVar12 := arena.GetNode()
+	tempVar12.NodeType = pikoruntime.NodeText
+	tempVar13 := arena.GetDirectWriter()
+	tempVar13.AppendEscapeString(props_header_subtitle_welcome_back_state_username_title_admin_dashboard_122c4922.Title)
+	tempVar12.TextContentWriter = tempVar13
+	tempVar10.Children = append(tempVar10.Children, tempVar12)
+	tempVar8.Children = append(tempVar8.Children, tempVar10)
+	// line partials/header.pk:33:7
+	if props_header_subtitle_welcome_back_state_username_title_admin_dashboard_122c4922.Subtitle != "" {
+		// line partials/header.pk:33
+		tempVar14 := arena.GetNode()
+		tempVar14.NodeType = pikoruntime.NodeElement
+		tempVar14.TagName = "p"
+		tempVar14.Attributes = staticAttrs_5
+		_, tempVar15Slice := arena.GetChildSlice(1)
+		tempVar14.Children = tempVar15Slice
+		// line partials/header.pk:33
+		tempVar16 := arena.GetNode()
+		tempVar16.NodeType = pikoruntime.NodeText
+		tempVar17 := arena.GetDirectWriter()
+		tempVar17.AppendEscapeString(props_header_subtitle_welcome_back_state_username_title_admin_dashboard_122c4922.Subtitle)
+		tempVar16.TextContentWriter = tempVar17
+		tempVar14.Children = append(tempVar14.Children, tempVar16)
+		tempVar8.Children = append(tempVar8.Children, tempVar14)
+	}
+	tempVar3.Children = append(tempVar3.Children, tempVar8)
+	tempVar3.Children = append(tempVar3.Children, staticNode_1)
 	tempVar1.Children = append(tempVar1.Children, tempVar3)
 	// line pages/dashboard.pk:56
-	tempVar7 := arena.GetNode()
-	tempVar7.NodeType = pikoruntime.NodeElement
-	tempVar7.TagName = "main"
-	tempVar7.Attributes = staticAttrs_3
-	_, tempVar8Slice := arena.GetChildSlice(3)
-	tempVar7.Children = tempVar8Slice
-	tempVar7.Children = append(tempVar7.Children, staticNode_1)
+	tempVar18 := arena.GetNode()
+	tempVar18.NodeType = pikoruntime.NodeElement
+	tempVar18.TagName = "main"
+	tempVar18.Attributes = staticAttrs_6
+	_, tempVar19Slice := arena.GetChildSlice(3)
+	tempVar18.Children = tempVar19Slice
+	tempVar18.Children = append(tempVar18.Children, staticNode_2)
 	// line pages/dashboard.pk:58
-	tempVar9 := arena.GetNode()
-	tempVar9.NodeType = pikoruntime.NodeElement
-	tempVar9.TagName = "div"
-	tempVar9.Attributes = staticAttrs_4
-	_, tempVar10Slice := arena.GetChildSlice(3)
-	tempVar9.Children = tempVar10Slice
-	// line pages/dashboard.pk:59
-	tempVar11 := arena.GetNode()
-	tempVar11.NodeType = pikoruntime.NodeElement
-	tempVar11.TagName = "div"
-	tempVar11.Attributes = staticAttrs_5
-	_, tempVar12Slice := arena.GetAttrWriterSlice(3)
-	tempVar11.AttributeWriters = tempVar12Slice
-	_, tempVar13Slice := arena.GetChildSlice(1)
-	tempVar11.Children = tempVar13Slice
-	tempVar14 := arena.GetDirectWriter()
-	tempVar14.SetName("title")
-	tempVar14.AppendString("Total Users")
-	tempVar11.AttributeWriters = append(tempVar11.AttributeWriters, tempVar14)
-	tempVar15 := arena.GetDirectWriter()
-	tempVar15.SetName("content")
-	tempVar15.AppendEscapeString(pageData.TotalUsers)
-	tempVar11.AttributeWriters = append(tempVar11.AttributeWriters, tempVar15)
-	tempVar16 := arena.GetDirectWriter()
-	tempVar16.SetName("type")
-	tempVar16.AppendString("users")
-	tempVar11.AttributeWriters = append(tempVar11.AttributeWriters, tempVar16)
-	tempVar11.Children = append(tempVar11.Children, staticNode_2)
-	tempVar9.Children = append(tempVar9.Children, tempVar11)
-	// line pages/dashboard.pk:62
-	tempVar17 := arena.GetNode()
-	tempVar17.NodeType = pikoruntime.NodeElement
-	tempVar17.TagName = "div"
-	tempVar17.Attributes = staticAttrs_6
-	_, tempVar18Slice := arena.GetAttrWriterSlice(3)
-	tempVar17.AttributeWriters = tempVar18Slice
-	_, tempVar19Slice := arena.GetChildSlice(1)
-	tempVar17.Children = tempVar19Slice
-	tempVar20 := arena.GetDirectWriter()
-	tempVar20.SetName("title")
-	tempVar20.AppendString("Total Orders")
-	tempVar17.AttributeWriters = append(tempVar17.AttributeWriters, tempVar20)
-	tempVar21 := arena.GetDirectWriter()
-	tempVar21.SetName("content")
-	tempVar21.AppendEscapeString(pageData.TotalOrders)
-	tempVar17.AttributeWriters = append(tempVar17.AttributeWriters, tempVar21)
-	tempVar22 := arena.GetDirectWriter()
-	tempVar22.SetName("type")
-	tempVar22.AppendString("orders")
-	tempVar17.AttributeWriters = append(tempVar17.AttributeWriters, tempVar22)
-	tempVar17.Children = append(tempVar17.Children, staticNode_3)
-	tempVar9.Children = append(tempVar9.Children, tempVar17)
-	// line pages/dashboard.pk:65
-	tempVar23 := arena.GetNode()
-	tempVar23.NodeType = pikoruntime.NodeElement
-	tempVar23.TagName = "div"
-	tempVar23.Attributes = staticAttrs_7
-	_, tempVar24Slice := arena.GetAttrWriterSlice(3)
-	tempVar23.AttributeWriters = tempVar24Slice
-	_, tempVar25Slice := arena.GetChildSlice(1)
-	tempVar23.Children = tempVar25Slice
+	tempVar20 := arena.GetNode()
+	tempVar20.NodeType = pikoruntime.NodeElement
+	tempVar20.TagName = "div"
+	tempVar20.Attributes = staticAttrs_7
+	_, tempVar21Slice := arena.GetChildSlice(3)
+	tempVar20.Children = tempVar21Slice
+	// line partials/card.pk:31
+	tempVar22 := arena.GetNode()
+	tempVar22.NodeType = pikoruntime.NodeElement
+	tempVar22.TagName = "div"
+	tempVar22.Attributes = staticAttrs_8
+	_, tempVar23Slice := arena.GetAttrWriterSlice(3)
+	tempVar22.AttributeWriters = tempVar23Slice
+	_, tempVar24Slice := arena.GetChildSlice(3)
+	tempVar22.Children = tempVar24Slice
+	tempVar25 := arena.GetDirectWriter()
+	tempVar25.SetName("content")
+	tempVar25.AppendEscapeString(pageData.TotalUsers)
+	tempVar22.AttributeWriters = append(tempVar22.AttributeWriters, tempVar25)
 	tempVar26 := arena.GetDirectWriter()
 	tempVar26.SetName("title")
-	tempVar26.AppendString("Revenue")
-	tempVar23.AttributeWriters = append(tempVar23.AttributeWriters, tempVar26)
+	tempVar26.AppendString("Total Users")
+	tempVar22.AttributeWriters = append(tempVar22.AttributeWriters, tempVar26)
 	tempVar27 := arena.GetDirectWriter()
-	tempVar27.SetName("content")
-	tempVar27.AppendEscapeString(pageData.Revenue)
-	tempVar23.AttributeWriters = append(tempVar23.AttributeWriters, tempVar27)
-	tempVar28 := arena.GetDirectWriter()
-	tempVar28.SetName("type")
-	tempVar28.AppendString("revenue")
-	tempVar23.AttributeWriters = append(tempVar23.AttributeWriters, tempVar28)
-	tempVar23.Children = append(tempVar23.Children, staticNode_4)
-	tempVar9.Children = append(tempVar9.Children, tempVar23)
-	tempVar7.Children = append(tempVar7.Children, tempVar9)
-	tempVar7.Children = append(tempVar7.Children, staticNode_5)
-	tempVar1.Children = append(tempVar1.Children, tempVar7)
+	tempVar27.SetName("type")
+	tempVar27.AppendString("users")
+	tempVar22.AttributeWriters = append(tempVar22.AttributeWriters, tempVar27)
+	// line partials/card.pk:32
+	tempVar28 := arena.GetNode()
+	tempVar28.NodeType = pikoruntime.NodeElement
+	tempVar28.TagName = "div"
+	tempVar28.Attributes = staticAttrs_9
+	_, tempVar29Slice := arena.GetChildSlice(1)
+	tempVar28.Children = tempVar29Slice
+	// line partials/card.pk:33
+	tempVar30 := arena.GetNode()
+	tempVar30.NodeType = pikoruntime.NodeElement
+	tempVar30.TagName = "h3"
+	tempVar30.Attributes = staticAttrs_10
+	_, tempVar31Slice := arena.GetChildSlice(1)
+	tempVar30.Children = tempVar31Slice
+	// line partials/card.pk:33
+	tempVar32 := arena.GetNode()
+	tempVar32.NodeType = pikoruntime.NodeText
+	tempVar33 := arena.GetDirectWriter()
+	tempVar33.AppendEscapeString(props_card_content_state_totalusers_title_total_users_type_users_88f17465.Title)
+	tempVar32.TextContentWriter = tempVar33
+	tempVar30.Children = append(tempVar30.Children, tempVar32)
+	tempVar28.Children = append(tempVar28.Children, tempVar30)
+	tempVar22.Children = append(tempVar22.Children, tempVar28)
+	// line partials/card.pk:35
+	tempVar34 := arena.GetNode()
+	tempVar34.NodeType = pikoruntime.NodeElement
+	tempVar34.TagName = "div"
+	tempVar34.Attributes = staticAttrs_11
+	_, tempVar35Slice := arena.GetChildSlice(1)
+	tempVar34.Children = tempVar35Slice
+	// line partials/card.pk:36
+	tempVar36 := arena.GetNode()
+	tempVar36.NodeType = pikoruntime.NodeElement
+	tempVar36.TagName = "p"
+	tempVar36.Attributes = staticAttrs_12
+	_, tempVar37Slice := arena.GetChildSlice(1)
+	tempVar36.Children = tempVar37Slice
+	// line partials/card.pk:36
+	tempVar38 := arena.GetNode()
+	tempVar38.NodeType = pikoruntime.NodeText
+	tempVar39 := arena.GetDirectWriter()
+	tempVar39.AppendEscapeString(props_card_content_state_totalusers_title_total_users_type_users_88f17465.Content)
+	tempVar38.TextContentWriter = tempVar39
+	tempVar36.Children = append(tempVar36.Children, tempVar38)
+	tempVar34.Children = append(tempVar34.Children, tempVar36)
+	tempVar22.Children = append(tempVar22.Children, tempVar34)
+	tempVar22.Children = append(tempVar22.Children, staticNode_3)
+	tempVar20.Children = append(tempVar20.Children, tempVar22)
+	// line partials/card.pk:31
+	tempVar40 := arena.GetNode()
+	tempVar40.NodeType = pikoruntime.NodeElement
+	tempVar40.TagName = "div"
+	tempVar40.Attributes = staticAttrs_13
+	_, tempVar41Slice := arena.GetAttrWriterSlice(3)
+	tempVar40.AttributeWriters = tempVar41Slice
+	_, tempVar42Slice := arena.GetChildSlice(3)
+	tempVar40.Children = tempVar42Slice
+	tempVar43 := arena.GetDirectWriter()
+	tempVar43.SetName("content")
+	tempVar43.AppendEscapeString(pageData.TotalOrders)
+	tempVar40.AttributeWriters = append(tempVar40.AttributeWriters, tempVar43)
+	tempVar44 := arena.GetDirectWriter()
+	tempVar44.SetName("title")
+	tempVar44.AppendString("Total Orders")
+	tempVar40.AttributeWriters = append(tempVar40.AttributeWriters, tempVar44)
+	tempVar45 := arena.GetDirectWriter()
+	tempVar45.SetName("type")
+	tempVar45.AppendString("orders")
+	tempVar40.AttributeWriters = append(tempVar40.AttributeWriters, tempVar45)
+	// line partials/card.pk:32
+	tempVar46 := arena.GetNode()
+	tempVar46.NodeType = pikoruntime.NodeElement
+	tempVar46.TagName = "div"
+	tempVar46.Attributes = staticAttrs_14
+	_, tempVar47Slice := arena.GetChildSlice(1)
+	tempVar46.Children = tempVar47Slice
+	// line partials/card.pk:33
+	tempVar48 := arena.GetNode()
+	tempVar48.NodeType = pikoruntime.NodeElement
+	tempVar48.TagName = "h3"
+	tempVar48.Attributes = staticAttrs_15
+	_, tempVar49Slice := arena.GetChildSlice(1)
+	tempVar48.Children = tempVar49Slice
+	// line partials/card.pk:33
+	tempVar50 := arena.GetNode()
+	tempVar50.NodeType = pikoruntime.NodeText
+	tempVar51 := arena.GetDirectWriter()
+	tempVar51.AppendEscapeString(props_card_content_state_totalorders_title_total_orders_type_orders_6509b1b8.Title)
+	tempVar50.TextContentWriter = tempVar51
+	tempVar48.Children = append(tempVar48.Children, tempVar50)
+	tempVar46.Children = append(tempVar46.Children, tempVar48)
+	tempVar40.Children = append(tempVar40.Children, tempVar46)
+	// line partials/card.pk:35
+	tempVar52 := arena.GetNode()
+	tempVar52.NodeType = pikoruntime.NodeElement
+	tempVar52.TagName = "div"
+	tempVar52.Attributes = staticAttrs_16
+	_, tempVar53Slice := arena.GetChildSlice(1)
+	tempVar52.Children = tempVar53Slice
+	// line partials/card.pk:36
+	tempVar54 := arena.GetNode()
+	tempVar54.NodeType = pikoruntime.NodeElement
+	tempVar54.TagName = "p"
+	tempVar54.Attributes = staticAttrs_17
+	_, tempVar55Slice := arena.GetChildSlice(1)
+	tempVar54.Children = tempVar55Slice
+	// line partials/card.pk:36
+	tempVar56 := arena.GetNode()
+	tempVar56.NodeType = pikoruntime.NodeText
+	tempVar57 := arena.GetDirectWriter()
+	tempVar57.AppendEscapeString(props_card_content_state_totalorders_title_total_orders_type_orders_6509b1b8.Content)
+	tempVar56.TextContentWriter = tempVar57
+	tempVar54.Children = append(tempVar54.Children, tempVar56)
+	tempVar52.Children = append(tempVar52.Children, tempVar54)
+	tempVar40.Children = append(tempVar40.Children, tempVar52)
+	tempVar40.Children = append(tempVar40.Children, staticNode_4)
+	tempVar20.Children = append(tempVar20.Children, tempVar40)
+	// line partials/card.pk:31
+	tempVar58 := arena.GetNode()
+	tempVar58.NodeType = pikoruntime.NodeElement
+	tempVar58.TagName = "div"
+	tempVar58.Attributes = staticAttrs_18
+	_, tempVar59Slice := arena.GetAttrWriterSlice(3)
+	tempVar58.AttributeWriters = tempVar59Slice
+	_, tempVar60Slice := arena.GetChildSlice(3)
+	tempVar58.Children = tempVar60Slice
+	tempVar61 := arena.GetDirectWriter()
+	tempVar61.SetName("content")
+	tempVar61.AppendEscapeString(pageData.Revenue)
+	tempVar58.AttributeWriters = append(tempVar58.AttributeWriters, tempVar61)
+	tempVar62 := arena.GetDirectWriter()
+	tempVar62.SetName("title")
+	tempVar62.AppendString("Revenue")
+	tempVar58.AttributeWriters = append(tempVar58.AttributeWriters, tempVar62)
+	tempVar63 := arena.GetDirectWriter()
+	tempVar63.SetName("type")
+	tempVar63.AppendString("revenue")
+	tempVar58.AttributeWriters = append(tempVar58.AttributeWriters, tempVar63)
+	// line partials/card.pk:32
+	tempVar64 := arena.GetNode()
+	tempVar64.NodeType = pikoruntime.NodeElement
+	tempVar64.TagName = "div"
+	tempVar64.Attributes = staticAttrs_19
+	_, tempVar65Slice := arena.GetChildSlice(1)
+	tempVar64.Children = tempVar65Slice
+	// line partials/card.pk:33
+	tempVar66 := arena.GetNode()
+	tempVar66.NodeType = pikoruntime.NodeElement
+	tempVar66.TagName = "h3"
+	tempVar66.Attributes = staticAttrs_20
+	_, tempVar67Slice := arena.GetChildSlice(1)
+	tempVar66.Children = tempVar67Slice
+	// line partials/card.pk:33
+	tempVar68 := arena.GetNode()
+	tempVar68.NodeType = pikoruntime.NodeText
+	tempVar69 := arena.GetDirectWriter()
+	tempVar69.AppendEscapeString(props_card_content_state_revenue_title_revenue_type_revenue_5f965740.Title)
+	tempVar68.TextContentWriter = tempVar69
+	tempVar66.Children = append(tempVar66.Children, tempVar68)
+	tempVar64.Children = append(tempVar64.Children, tempVar66)
+	tempVar58.Children = append(tempVar58.Children, tempVar64)
+	// line partials/card.pk:35
+	tempVar70 := arena.GetNode()
+	tempVar70.NodeType = pikoruntime.NodeElement
+	tempVar70.TagName = "div"
+	tempVar70.Attributes = staticAttrs_21
+	_, tempVar71Slice := arena.GetChildSlice(1)
+	tempVar70.Children = tempVar71Slice
+	// line partials/card.pk:36
+	tempVar72 := arena.GetNode()
+	tempVar72.NodeType = pikoruntime.NodeElement
+	tempVar72.TagName = "p"
+	tempVar72.Attributes = staticAttrs_22
+	_, tempVar73Slice := arena.GetChildSlice(1)
+	tempVar72.Children = tempVar73Slice
+	// line partials/card.pk:36
+	tempVar74 := arena.GetNode()
+	tempVar74.NodeType = pikoruntime.NodeText
+	tempVar75 := arena.GetDirectWriter()
+	tempVar75.AppendEscapeString(props_card_content_state_revenue_title_revenue_type_revenue_5f965740.Content)
+	tempVar74.TextContentWriter = tempVar75
+	tempVar72.Children = append(tempVar72.Children, tempVar74)
+	tempVar70.Children = append(tempVar70.Children, tempVar72)
+	tempVar58.Children = append(tempVar58.Children, tempVar70)
+	tempVar58.Children = append(tempVar58.Children, staticNode_5)
+	tempVar20.Children = append(tempVar20.Children, tempVar58)
+	tempVar18.Children = append(tempVar18.Children, tempVar20)
+	tempVar18.Children = append(tempVar18.Children, staticNode_6)
+	tempVar1.Children = append(tempVar1.Children, tempVar18)
 	// line pages/dashboard.pk:80:8
 	if int64(pageData.PageCount) > 1 {
 		// line pages/dashboard.pk:80
-		tempVar29 := arena.GetNode()
-		tempVar29.NodeType = pikoruntime.NodeElement
-		tempVar29.TagName = "div"
-		tempVar29.Attributes = staticAttrs_8
-		_, tempVar30Slice := arena.GetChildSlice(1)
-		tempVar29.Children = tempVar30Slice
+		tempVar76 := arena.GetNode()
+		tempVar76.NodeType = pikoruntime.NodeElement
+		tempVar76.TagName = "div"
+		tempVar76.Attributes = staticAttrs_23
+		_, tempVar77Slice := arena.GetChildSlice(1)
+		tempVar76.Children = tempVar77Slice
 		props_pager_total_pages_state_pagecount_6ebf48a9 := partials_pager_66521b00.Props{TotalPages: pageData.PageCount}
 		partials_pager_66521b00Data_pager_total_pages_state_pagecount_6ebf48a9, partials_pager_66521b00Meta_pager_total_pages_state_pagecount_6ebf48a9, partials_pager_66521b00Err_pager_total_pages_state_pagecount_6ebf48a9 := partials_pager_66521b00.Render(r, props_pager_total_pages_state_pagecount_6ebf48a9)
 		if partials_pager_66521b00Err_pager_total_pages_state_pagecount_6ebf48a9 != nil {
@@ -209,47 +436,76 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 		// line partials/pager.pk:39:7
 		if int64(partials_pager_66521b00Data_pager_total_pages_state_pagecount_6ebf48a9.TotalPages) > 1 {
 			// line partials/pager.pk:39
-			tempVar31 := arena.GetNode()
-			tempVar31.NodeType = pikoruntime.NodeElement
-			tempVar31.TagName = "nav"
-			tempVar31.Attributes = staticAttrs_9
-			_, tempVar32Slice := arena.GetAttrWriterSlice(1)
-			tempVar31.AttributeWriters = tempVar32Slice
-			_, tempVar33Slice := arena.GetChildSlice(1)
-			tempVar31.Children = tempVar33Slice
-			tempVar34 := arena.GetDirectWriter()
-			tempVar34.SetName("total_pages")
-			tempVar34.AppendInt(int64(pageData.PageCount))
-			tempVar31.AttributeWriters = append(tempVar31.AttributeWriters, tempVar34)
+			tempVar78 := arena.GetNode()
+			tempVar78.NodeType = pikoruntime.NodeElement
+			tempVar78.TagName = "nav"
+			tempVar78.Attributes = staticAttrs_24
+			_, tempVar79Slice := arena.GetAttrWriterSlice(1)
+			tempVar78.AttributeWriters = tempVar79Slice
+			_, tempVar80Slice := arena.GetChildSlice(1)
+			tempVar78.Children = tempVar80Slice
+			tempVar81 := arena.GetDirectWriter()
+			tempVar81.SetName("total_pages")
+			tempVar81.AppendInt(int64(pageData.PageCount))
+			tempVar78.AttributeWriters = append(tempVar78.AttributeWriters, tempVar81)
 			// line partials/pager.pk:40
-			tempVar35 := arena.GetNode()
-			tempVar35.NodeType = pikoruntime.NodeElement
-			tempVar35.TagName = "span"
-			tempVar35.Attributes = staticAttrs_10
-			tempVar36 := arena.GetDirectWriter()
-			tempVar36.AppendString(strconv.FormatInt(int64(partials_pager_66521b00Data_pager_total_pages_state_pagecount_6ebf48a9.TotalPages), 10))
-			tempVar35.TextContentWriter = tempVar36
-			tempVar31.Children = append(tempVar31.Children, tempVar35)
-			tempVar29.Children = append(tempVar29.Children, tempVar31)
+			tempVar82 := arena.GetNode()
+			tempVar82.NodeType = pikoruntime.NodeElement
+			tempVar82.TagName = "span"
+			tempVar82.Attributes = staticAttrs_25
+			tempVar83 := arena.GetDirectWriter()
+			tempVar83.AppendInt(int64(partials_pager_66521b00Data_pager_total_pages_state_pagecount_6ebf48a9.TotalPages))
+			tempVar82.TextContentWriter = tempVar83
+			tempVar78.Children = append(tempVar78.Children, tempVar82)
+			tempVar76.Children = append(tempVar76.Children, tempVar78)
 		}
-		tempVar1.Children = append(tempVar1.Children, tempVar29)
+		tempVar1.Children = append(tempVar1.Children, tempVar76)
 	}
-	// line pages/dashboard.pk:84
-	tempVar37 := arena.GetNode()
-	tempVar37.NodeType = pikoruntime.NodeElement
-	tempVar37.TagName = "div"
-	tempVar37.Attributes = staticAttrs_11
-	_, tempVar38Slice := arena.GetAttrWriterSlice(2)
-	tempVar37.AttributeWriters = tempVar38Slice
-	tempVar39 := arena.GetDirectWriter()
-	tempVar39.SetName("year")
-	tempVar39.AppendInt(2024)
-	tempVar37.AttributeWriters = append(tempVar37.AttributeWriters, tempVar39)
-	tempVar40 := arena.GetDirectWriter()
-	tempVar40.SetName("company")
-	tempVar40.AppendString("Acme Corp")
-	tempVar37.AttributeWriters = append(tempVar37.AttributeWriters, tempVar40)
-	tempVar1.Children = append(tempVar1.Children, tempVar37)
+	// line partials/footer.pk:30
+	tempVar84 := arena.GetNode()
+	tempVar84.NodeType = pikoruntime.NodeElement
+	tempVar84.TagName = "footer"
+	tempVar84.Attributes = staticAttrs_26
+	_, tempVar85Slice := arena.GetAttrWriterSlice(2)
+	tempVar84.AttributeWriters = tempVar85Slice
+	_, tempVar86Slice := arena.GetChildSlice(1)
+	tempVar84.Children = tempVar86Slice
+	tempVar87 := arena.GetDirectWriter()
+	tempVar87.SetName("company")
+	tempVar87.AppendString("Acme Corp")
+	tempVar84.AttributeWriters = append(tempVar84.AttributeWriters, tempVar87)
+	tempVar88 := arena.GetDirectWriter()
+	tempVar88.SetName("year")
+	tempVar88.AppendInt(2024)
+	tempVar84.AttributeWriters = append(tempVar84.AttributeWriters, tempVar88)
+	// line partials/footer.pk:31
+	tempVar89 := arena.GetNode()
+	tempVar89.NodeType = pikoruntime.NodeElement
+	tempVar89.TagName = "div"
+	tempVar89.Attributes = staticAttrs_27
+	_, tempVar90Slice := arena.GetChildSlice(2)
+	tempVar89.Children = tempVar90Slice
+	// line partials/footer.pk:32
+	tempVar91 := arena.GetNode()
+	tempVar91.NodeType = pikoruntime.NodeElement
+	tempVar91.TagName = "p"
+	tempVar91.Attributes = staticAttrs_28
+	_, tempVar92Slice := arena.GetChildSlice(1)
+	tempVar91.Children = tempVar92Slice
+	// line partials/footer.pk:32
+	tempVar93 := arena.GetNode()
+	tempVar93.NodeType = pikoruntime.NodeText
+	tempVar94 := arena.GetDirectWriter()
+	tempVar94.AppendString("Copyright ")
+	tempVar94.AppendInt(int64(props_footer_company_acme_corp_year_2024_d988a8c5.Year))
+	tempVar94.AppendString(" ")
+	tempVar94.AppendEscapeString(props_footer_company_acme_corp_year_2024_d988a8c5.Company)
+	tempVar93.TextContentWriter = tempVar94
+	tempVar91.Children = append(tempVar91.Children, tempVar93)
+	tempVar89.Children = append(tempVar89.Children, tempVar91)
+	tempVar89.Children = append(tempVar89.Children, staticNode_7)
+	tempVar84.Children = append(tempVar84.Children, tempVar89)
+	tempVar1.Children = append(tempVar1.Children, tempVar84)
 	rootAST.RootNodes = append(rootAST.RootNodes, tempVar1)
 	_ = pageData
 	_ = pageMeta
@@ -260,165 +516,343 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 
 var (
 	staticAttrs_1                        []pikoruntime.HTMLAttribute // SOURCE: pages/dashboard.pk, LINE: 53
-	staticAttrs_10                       []pikoruntime.HTMLAttribute // SOURCE: partials/pager.pk, LINE: 40
-	staticAttrs_11                       []pikoruntime.HTMLAttribute // SOURCE: pages/dashboard.pk, LINE: 84
-	staticAttrs_2                        []pikoruntime.HTMLAttribute // SOURCE: pages/dashboard.pk, LINE: 54
-	staticAttrs_3                        []pikoruntime.HTMLAttribute // SOURCE: pages/dashboard.pk, LINE: 56
-	staticAttrs_4                        []pikoruntime.HTMLAttribute // SOURCE: pages/dashboard.pk, LINE: 58
-	staticAttrs_5                        []pikoruntime.HTMLAttribute // SOURCE: pages/dashboard.pk, LINE: 59
-	staticAttrs_6                        []pikoruntime.HTMLAttribute // SOURCE: pages/dashboard.pk, LINE: 62
-	staticAttrs_7                        []pikoruntime.HTMLAttribute // SOURCE: pages/dashboard.pk, LINE: 65
-	staticAttrs_8                        []pikoruntime.HTMLAttribute // SOURCE: pages/dashboard.pk, LINE: 80
-	staticAttrs_9                        []pikoruntime.HTMLAttribute // SOURCE: partials/pager.pk, LINE: 39
-	staticNode_1                         *pikoruntime.TemplateNode   // SOURCE: pages/dashboard.pk, LINE: 57
-	staticNode_1_child_0                 *pikoruntime.TemplateNode   // SOURCE: pages/dashboard.pk, LINE: 57
-	staticNode_2                         *pikoruntime.TemplateNode   // SOURCE: pages/dashboard.pk, LINE: 60
-	staticNode_2_child_0                 *pikoruntime.TemplateNode   // SOURCE: pages/dashboard.pk, LINE: 60
-	staticNode_3                         *pikoruntime.TemplateNode   // SOURCE: pages/dashboard.pk, LINE: 63
-	staticNode_3_child_0                 *pikoruntime.TemplateNode   // SOURCE: pages/dashboard.pk, LINE: 63
-	staticNode_4                         *pikoruntime.TemplateNode   // SOURCE: pages/dashboard.pk, LINE: 66
-	staticNode_4_child_0                 *pikoruntime.TemplateNode   // SOURCE: pages/dashboard.pk, LINE: 66
-	staticNode_5                         *pikoruntime.TemplateNode   // SOURCE: pages/dashboard.pk, LINE: 70
-	staticNode_5_child_0                 *pikoruntime.TemplateNode   // SOURCE: pages/dashboard.pk, LINE: 71
-	staticNode_5_child_0_child_0         *pikoruntime.TemplateNode   // SOURCE: pages/dashboard.pk, LINE: 71
-	staticNode_5_child_1                 *pikoruntime.TemplateNode   // SOURCE: pages/dashboard.pk, LINE: 72
-	staticNode_5_child_1_child_0         *pikoruntime.TemplateNode   // SOURCE: pages/dashboard.pk, LINE: 73
-	staticNode_5_child_1_child_0_child_0 *pikoruntime.TemplateNode   // SOURCE: pages/dashboard.pk, LINE: 73
-	staticNode_5_child_1_child_1         *pikoruntime.TemplateNode   // SOURCE: pages/dashboard.pk, LINE: 74
-	staticNode_5_child_1_child_1_child_0 *pikoruntime.TemplateNode   // SOURCE: pages/dashboard.pk, LINE: 74
-	staticNode_5_child_1_child_2         *pikoruntime.TemplateNode   // SOURCE: pages/dashboard.pk, LINE: 75
-	staticNode_5_child_1_child_2_child_0 *pikoruntime.TemplateNode   // SOURCE: pages/dashboard.pk, LINE: 75
+	staticAttrs_10                       []pikoruntime.HTMLAttribute // SOURCE: partials/card.pk, LINE: 33
+	staticAttrs_11                       []pikoruntime.HTMLAttribute // SOURCE: partials/card.pk, LINE: 35
+	staticAttrs_12                       []pikoruntime.HTMLAttribute // SOURCE: partials/card.pk, LINE: 36
+	staticAttrs_13                       []pikoruntime.HTMLAttribute // SOURCE: partials/card.pk, LINE: 31
+	staticAttrs_14                       []pikoruntime.HTMLAttribute // SOURCE: partials/card.pk, LINE: 32
+	staticAttrs_15                       []pikoruntime.HTMLAttribute // SOURCE: partials/card.pk, LINE: 33
+	staticAttrs_16                       []pikoruntime.HTMLAttribute // SOURCE: partials/card.pk, LINE: 35
+	staticAttrs_17                       []pikoruntime.HTMLAttribute // SOURCE: partials/card.pk, LINE: 36
+	staticAttrs_18                       []pikoruntime.HTMLAttribute // SOURCE: partials/card.pk, LINE: 31
+	staticAttrs_19                       []pikoruntime.HTMLAttribute // SOURCE: partials/card.pk, LINE: 32
+	staticAttrs_2                        []pikoruntime.HTMLAttribute // SOURCE: partials/header.pk, LINE: 30
+	staticAttrs_20                       []pikoruntime.HTMLAttribute // SOURCE: partials/card.pk, LINE: 33
+	staticAttrs_21                       []pikoruntime.HTMLAttribute // SOURCE: partials/card.pk, LINE: 35
+	staticAttrs_22                       []pikoruntime.HTMLAttribute // SOURCE: partials/card.pk, LINE: 36
+	staticAttrs_23                       []pikoruntime.HTMLAttribute // SOURCE: pages/dashboard.pk, LINE: 80
+	staticAttrs_24                       []pikoruntime.HTMLAttribute // SOURCE: partials/pager.pk, LINE: 39
+	staticAttrs_25                       []pikoruntime.HTMLAttribute // SOURCE: partials/pager.pk, LINE: 40
+	staticAttrs_26                       []pikoruntime.HTMLAttribute // SOURCE: partials/footer.pk, LINE: 30
+	staticAttrs_27                       []pikoruntime.HTMLAttribute // SOURCE: partials/footer.pk, LINE: 31
+	staticAttrs_28                       []pikoruntime.HTMLAttribute // SOURCE: partials/footer.pk, LINE: 32
+	staticAttrs_3                        []pikoruntime.HTMLAttribute // SOURCE: partials/header.pk, LINE: 31
+	staticAttrs_4                        []pikoruntime.HTMLAttribute // SOURCE: partials/header.pk, LINE: 32
+	staticAttrs_5                        []pikoruntime.HTMLAttribute // SOURCE: partials/header.pk, LINE: 33
+	staticAttrs_6                        []pikoruntime.HTMLAttribute // SOURCE: pages/dashboard.pk, LINE: 56
+	staticAttrs_7                        []pikoruntime.HTMLAttribute // SOURCE: pages/dashboard.pk, LINE: 58
+	staticAttrs_8                        []pikoruntime.HTMLAttribute // SOURCE: partials/card.pk, LINE: 31
+	staticAttrs_9                        []pikoruntime.HTMLAttribute // SOURCE: partials/card.pk, LINE: 32
+	staticNode_1                         *pikoruntime.TemplateNode   // SOURCE: partials/header.pk, LINE: 35
+	staticNode_1_child_0                 *pikoruntime.TemplateNode   // SOURCE: partials/header.pk, LINE: 36
+	staticNode_1_child_0_child_0         *pikoruntime.TemplateNode   // SOURCE: partials/header.pk, LINE: 36
+	staticNode_1_child_1                 *pikoruntime.TemplateNode   // SOURCE: partials/header.pk, LINE: 37
+	staticNode_1_child_1_child_0         *pikoruntime.TemplateNode   // SOURCE: partials/header.pk, LINE: 37
+	staticNode_1_child_2                 *pikoruntime.TemplateNode   // SOURCE: partials/header.pk, LINE: 38
+	staticNode_1_child_2_child_0         *pikoruntime.TemplateNode   // SOURCE: partials/header.pk, LINE: 38
+	staticNode_2                         *pikoruntime.TemplateNode   // SOURCE: pages/dashboard.pk, LINE: 57
+	staticNode_2_child_0                 *pikoruntime.TemplateNode   // SOURCE: pages/dashboard.pk, LINE: 57
+	staticNode_3                         *pikoruntime.TemplateNode   // SOURCE: partials/card.pk, LINE: 38
+	staticNode_3_child_0                 *pikoruntime.TemplateNode   // SOURCE: pages/dashboard.pk, LINE: 60
+	staticNode_3_child_0_child_0         *pikoruntime.TemplateNode   // SOURCE: pages/dashboard.pk, LINE: 60
+	staticNode_4                         *pikoruntime.TemplateNode   // SOURCE: partials/card.pk, LINE: 38
+	staticNode_4_child_0                 *pikoruntime.TemplateNode   // SOURCE: pages/dashboard.pk, LINE: 63
+	staticNode_4_child_0_child_0         *pikoruntime.TemplateNode   // SOURCE: pages/dashboard.pk, LINE: 63
+	staticNode_5                         *pikoruntime.TemplateNode   // SOURCE: partials/card.pk, LINE: 38
+	staticNode_5_child_0                 *pikoruntime.TemplateNode   // SOURCE: pages/dashboard.pk, LINE: 66
+	staticNode_5_child_0_child_0         *pikoruntime.TemplateNode   // SOURCE: pages/dashboard.pk, LINE: 66
+	staticNode_6                         *pikoruntime.TemplateNode   // SOURCE: pages/dashboard.pk, LINE: 70
+	staticNode_6_child_0                 *pikoruntime.TemplateNode   // SOURCE: pages/dashboard.pk, LINE: 71
+	staticNode_6_child_0_child_0         *pikoruntime.TemplateNode   // SOURCE: pages/dashboard.pk, LINE: 71
+	staticNode_6_child_1                 *pikoruntime.TemplateNode   // SOURCE: pages/dashboard.pk, LINE: 72
+	staticNode_6_child_1_child_0         *pikoruntime.TemplateNode   // SOURCE: pages/dashboard.pk, LINE: 73
+	staticNode_6_child_1_child_0_child_0 *pikoruntime.TemplateNode   // SOURCE: pages/dashboard.pk, LINE: 73
+	staticNode_6_child_1_child_1         *pikoruntime.TemplateNode   // SOURCE: pages/dashboard.pk, LINE: 74
+	staticNode_6_child_1_child_1_child_0 *pikoruntime.TemplateNode   // SOURCE: pages/dashboard.pk, LINE: 74
+	staticNode_6_child_1_child_2         *pikoruntime.TemplateNode   // SOURCE: pages/dashboard.pk, LINE: 75
+	staticNode_6_child_1_child_2_child_0 *pikoruntime.TemplateNode   // SOURCE: pages/dashboard.pk, LINE: 75
+	staticNode_7                         *pikoruntime.TemplateNode   // SOURCE: partials/footer.pk, LINE: 33
+	staticNode_7_child_0                 *pikoruntime.TemplateNode   // SOURCE: partials/footer.pk, LINE: 34
+	staticNode_7_child_0_child_0         *pikoruntime.TemplateNode   // SOURCE: partials/footer.pk, LINE: 34
+	staticNode_7_child_1                 *pikoruntime.TemplateNode   // SOURCE: partials/footer.pk, LINE: 35
+	staticNode_7_child_1_child_0         *pikoruntime.TemplateNode   // SOURCE: partials/footer.pk, LINE: 35
+	staticNode_7_child_2                 *pikoruntime.TemplateNode   // SOURCE: partials/footer.pk, LINE: 36
+	staticNode_7_child_2_child_0         *pikoruntime.TemplateNode   // SOURCE: partials/footer.pk, LINE: 36
 )
 
 func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_dashboard_f17c0b60"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "dashboard-page"}}
-	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_dashboard_f17c0b60"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0"}, pikoruntime.HTMLAttribute{Name: "is", Value: "header"}}
-	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_dashboard_f17c0b60"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "dashboard-main"}}
+	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_header_fc5f4ceb"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "header"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "site-header"}}
+	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_header_fc5f4ceb"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0:0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "header-content"}}
+	staticAttrs_4 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_header_fc5f4ceb"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0:0:0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "header-title"}}
+	staticAttrs_5 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_header_fc5f4ceb"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0:0:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "header-subtitle"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
-	staticNode_1.TagName = "h2"
+	staticNode_1.TagName = "nav"
 	staticNode_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_dashboard_f17c0b60"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:0"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "section-title"})
-	staticNode_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
+	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_header_fc5f4ceb"})
+	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0:1"})
+	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "header-nav"})
+	staticNode_1.Children = make([]*pikoruntime.TemplateNode, 0, 3)
 	staticNode_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_0.TextContent = "Overview"
+	staticNode_1_child_0.NodeType = pikoruntime.NodeElement
+	staticNode_1_child_0.TagName = "a"
+	staticNode_1_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 4)
+	staticNode_1_child_0.Attributes = append(staticNode_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_header_fc5f4ceb"})
+	staticNode_1_child_0.Attributes = append(staticNode_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0:1:0"})
+	staticNode_1_child_0.Attributes = append(staticNode_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "href", Value: "/"})
+	staticNode_1_child_0.Attributes = append(staticNode_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "nav-link"})
+	staticNode_1_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
+	staticNode_1_child_0_child_0 = &pikoruntime.TemplateNode{}
+	staticNode_1_child_0_child_0.NodeType = pikoruntime.NodeText
+	staticNode_1_child_0_child_0.TextContent = "Home"
+	staticNode_1_child_0.Children = append(staticNode_1_child_0.Children, staticNode_1_child_0_child_0)
 	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_0)
-	staticAttrs_4 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_dashboard_f17c0b60"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "cards-grid"}}
-	staticAttrs_5 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_dashboard_f17c0b60"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1:0"}, pikoruntime.HTMLAttribute{Name: "is", Value: "card"}}
+	staticNode_1_child_1 = &pikoruntime.TemplateNode{}
+	staticNode_1_child_1.NodeType = pikoruntime.NodeElement
+	staticNode_1_child_1.TagName = "a"
+	staticNode_1_child_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 4)
+	staticNode_1_child_1.Attributes = append(staticNode_1_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_header_fc5f4ceb"})
+	staticNode_1_child_1.Attributes = append(staticNode_1_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0:1:1"})
+	staticNode_1_child_1.Attributes = append(staticNode_1_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "href", Value: "/dashboard"})
+	staticNode_1_child_1.Attributes = append(staticNode_1_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "nav-link active"})
+	staticNode_1_child_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
+	staticNode_1_child_1_child_0 = &pikoruntime.TemplateNode{}
+	staticNode_1_child_1_child_0.NodeType = pikoruntime.NodeText
+	staticNode_1_child_1_child_0.TextContent = "Dashboard"
+	staticNode_1_child_1.Children = append(staticNode_1_child_1.Children, staticNode_1_child_1_child_0)
+	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_1)
+	staticNode_1_child_2 = &pikoruntime.TemplateNode{}
+	staticNode_1_child_2.NodeType = pikoruntime.NodeElement
+	staticNode_1_child_2.TagName = "a"
+	staticNode_1_child_2.Attributes = make([]pikoruntime.HTMLAttribute, 0, 4)
+	staticNode_1_child_2.Attributes = append(staticNode_1_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_header_fc5f4ceb"})
+	staticNode_1_child_2.Attributes = append(staticNode_1_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0:1:2"})
+	staticNode_1_child_2.Attributes = append(staticNode_1_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "href", Value: "/settings"})
+	staticNode_1_child_2.Attributes = append(staticNode_1_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "nav-link"})
+	staticNode_1_child_2.Children = make([]*pikoruntime.TemplateNode, 0, 1)
+	staticNode_1_child_2_child_0 = &pikoruntime.TemplateNode{}
+	staticNode_1_child_2_child_0.NodeType = pikoruntime.NodeText
+	staticNode_1_child_2_child_0.TextContent = "Settings"
+	staticNode_1_child_2.Children = append(staticNode_1_child_2.Children, staticNode_1_child_2_child_0)
+	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_2)
+	staticAttrs_6 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_dashboard_f17c0b60"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "dashboard-main"}}
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
-	staticNode_2.TagName = "button"
+	staticNode_2.TagName = "h2"
 	staticNode_2.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
 	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_dashboard_f17c0b60"})
-	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1:0:0"})
-	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "btn-view"})
+	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:0"})
+	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "section-title"})
 	staticNode_2.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_2_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_2_child_0.NodeType = pikoruntime.NodeText
-	staticNode_2_child_0.TextContent = "View All Users"
+	staticNode_2_child_0.TextContent = "Overview"
 	staticNode_2.Children = append(staticNode_2.Children, staticNode_2_child_0)
-	staticAttrs_6 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_dashboard_f17c0b60"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1:1"}, pikoruntime.HTMLAttribute{Name: "is", Value: "card"}}
+	staticAttrs_7 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_dashboard_f17c0b60"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "cards-grid"}}
+	staticAttrs_8 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_card_bfc4a3cf"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "card"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1:0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "card"}, pikoruntime.HTMLAttribute{Name: "data-type", Value: "{{ props.Type }}"}}
+	staticAttrs_9 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_card_bfc4a3cf"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1:0:0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "card-header"}}
+	staticAttrs_10 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_card_bfc4a3cf"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1:0:0:0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "card-title"}}
+	staticAttrs_11 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_card_bfc4a3cf"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1:0:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "card-body"}}
+	staticAttrs_12 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_card_bfc4a3cf"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1:0:1:0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "card-content"}}
 	staticNode_3 = &pikoruntime.TemplateNode{}
 	staticNode_3.NodeType = pikoruntime.NodeElement
-	staticNode_3.TagName = "button"
+	staticNode_3.TagName = "div"
 	staticNode_3.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
-	staticNode_3.Attributes = append(staticNode_3.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_dashboard_f17c0b60"})
-	staticNode_3.Attributes = append(staticNode_3.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1:1:0"})
-	staticNode_3.Attributes = append(staticNode_3.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "btn-view"})
+	staticNode_3.Attributes = append(staticNode_3.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_card_bfc4a3cf"})
+	staticNode_3.Attributes = append(staticNode_3.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1:0:2"})
+	staticNode_3.Attributes = append(staticNode_3.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "card-footer"})
 	staticNode_3.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_3_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_3_child_0.NodeType = pikoruntime.NodeText
-	staticNode_3_child_0.TextContent = "View All Orders"
+	staticNode_3_child_0.NodeType = pikoruntime.NodeElement
+	staticNode_3_child_0.TagName = "button"
+	staticNode_3_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
+	staticNode_3_child_0.Attributes = append(staticNode_3_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_card_bfc4a3cf pages_dashboard_f17c0b60"})
+	staticNode_3_child_0.Attributes = append(staticNode_3_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1:0:2:0"})
+	staticNode_3_child_0.Attributes = append(staticNode_3_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "btn-view"})
+	staticNode_3_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
+	staticNode_3_child_0_child_0 = &pikoruntime.TemplateNode{}
+	staticNode_3_child_0_child_0.NodeType = pikoruntime.NodeText
+	staticNode_3_child_0_child_0.TextContent = "View All Users"
+	staticNode_3_child_0.Children = append(staticNode_3_child_0.Children, staticNode_3_child_0_child_0)
 	staticNode_3.Children = append(staticNode_3.Children, staticNode_3_child_0)
-	staticAttrs_7 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_dashboard_f17c0b60"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1:2"}, pikoruntime.HTMLAttribute{Name: "is", Value: "card"}}
+	staticAttrs_13 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_card_bfc4a3cf"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "card"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "card"}, pikoruntime.HTMLAttribute{Name: "data-type", Value: "{{ props.Type }}"}}
+	staticAttrs_14 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_card_bfc4a3cf"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1:1:0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "card-header"}}
+	staticAttrs_15 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_card_bfc4a3cf"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1:1:0:0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "card-title"}}
+	staticAttrs_16 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_card_bfc4a3cf"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1:1:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "card-body"}}
+	staticAttrs_17 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_card_bfc4a3cf"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1:1:1:0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "card-content"}}
 	staticNode_4 = &pikoruntime.TemplateNode{}
 	staticNode_4.NodeType = pikoruntime.NodeElement
-	staticNode_4.TagName = "button"
+	staticNode_4.TagName = "div"
 	staticNode_4.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
-	staticNode_4.Attributes = append(staticNode_4.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_dashboard_f17c0b60"})
-	staticNode_4.Attributes = append(staticNode_4.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1:2:0"})
-	staticNode_4.Attributes = append(staticNode_4.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "btn-view"})
+	staticNode_4.Attributes = append(staticNode_4.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_card_bfc4a3cf"})
+	staticNode_4.Attributes = append(staticNode_4.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1:1:2"})
+	staticNode_4.Attributes = append(staticNode_4.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "card-footer"})
 	staticNode_4.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_4_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_4_child_0.NodeType = pikoruntime.NodeText
-	staticNode_4_child_0.TextContent = "View Report"
+	staticNode_4_child_0.NodeType = pikoruntime.NodeElement
+	staticNode_4_child_0.TagName = "button"
+	staticNode_4_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
+	staticNode_4_child_0.Attributes = append(staticNode_4_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_card_bfc4a3cf pages_dashboard_f17c0b60"})
+	staticNode_4_child_0.Attributes = append(staticNode_4_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1:1:2:0"})
+	staticNode_4_child_0.Attributes = append(staticNode_4_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "btn-view"})
+	staticNode_4_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
+	staticNode_4_child_0_child_0 = &pikoruntime.TemplateNode{}
+	staticNode_4_child_0_child_0.NodeType = pikoruntime.NodeText
+	staticNode_4_child_0_child_0.TextContent = "View All Orders"
+	staticNode_4_child_0.Children = append(staticNode_4_child_0.Children, staticNode_4_child_0_child_0)
 	staticNode_4.Children = append(staticNode_4.Children, staticNode_4_child_0)
+	staticAttrs_18 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_card_bfc4a3cf"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "card"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1:2"}, pikoruntime.HTMLAttribute{Name: "class", Value: "card"}, pikoruntime.HTMLAttribute{Name: "data-type", Value: "{{ props.Type }}"}}
+	staticAttrs_19 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_card_bfc4a3cf"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1:2:0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "card-header"}}
+	staticAttrs_20 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_card_bfc4a3cf"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1:2:0:0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "card-title"}}
+	staticAttrs_21 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_card_bfc4a3cf"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1:2:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "card-body"}}
+	staticAttrs_22 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_card_bfc4a3cf"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1:2:1:0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "card-content"}}
 	staticNode_5 = &pikoruntime.TemplateNode{}
 	staticNode_5.NodeType = pikoruntime.NodeElement
-	staticNode_5.TagName = "section"
+	staticNode_5.TagName = "div"
 	staticNode_5.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
-	staticNode_5.Attributes = append(staticNode_5.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_dashboard_f17c0b60"})
-	staticNode_5.Attributes = append(staticNode_5.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:2"})
-	staticNode_5.Attributes = append(staticNode_5.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "recent-activity"})
-	staticNode_5.Children = make([]*pikoruntime.TemplateNode, 0, 2)
+	staticNode_5.Attributes = append(staticNode_5.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_card_bfc4a3cf"})
+	staticNode_5.Attributes = append(staticNode_5.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1:2:2"})
+	staticNode_5.Attributes = append(staticNode_5.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "card-footer"})
+	staticNode_5.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_5_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_5_child_0.NodeType = pikoruntime.NodeElement
-	staticNode_5_child_0.TagName = "h3"
+	staticNode_5_child_0.TagName = "button"
 	staticNode_5_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
-	staticNode_5_child_0.Attributes = append(staticNode_5_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_dashboard_f17c0b60"})
-	staticNode_5_child_0.Attributes = append(staticNode_5_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:2:0"})
-	staticNode_5_child_0.Attributes = append(staticNode_5_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "activity-title"})
+	staticNode_5_child_0.Attributes = append(staticNode_5_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_card_bfc4a3cf pages_dashboard_f17c0b60"})
+	staticNode_5_child_0.Attributes = append(staticNode_5_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1:2:2:0"})
+	staticNode_5_child_0.Attributes = append(staticNode_5_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "btn-view"})
 	staticNode_5_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_5_child_0_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_5_child_0_child_0.NodeType = pikoruntime.NodeText
-	staticNode_5_child_0_child_0.TextContent = "Recent Activity"
+	staticNode_5_child_0_child_0.TextContent = "View Report"
 	staticNode_5_child_0.Children = append(staticNode_5_child_0.Children, staticNode_5_child_0_child_0)
 	staticNode_5.Children = append(staticNode_5.Children, staticNode_5_child_0)
-	staticNode_5_child_1 = &pikoruntime.TemplateNode{}
-	staticNode_5_child_1.NodeType = pikoruntime.NodeElement
-	staticNode_5_child_1.TagName = "ul"
-	staticNode_5_child_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
-	staticNode_5_child_1.Attributes = append(staticNode_5_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_dashboard_f17c0b60"})
-	staticNode_5_child_1.Attributes = append(staticNode_5_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:2:1"})
-	staticNode_5_child_1.Attributes = append(staticNode_5_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "activity-list"})
-	staticNode_5_child_1.Children = make([]*pikoruntime.TemplateNode, 0, 3)
-	staticNode_5_child_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_5_child_1_child_0.NodeType = pikoruntime.NodeElement
-	staticNode_5_child_1_child_0.TagName = "li"
-	staticNode_5_child_1_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
-	staticNode_5_child_1_child_0.Attributes = append(staticNode_5_child_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_dashboard_f17c0b60"})
-	staticNode_5_child_1_child_0.Attributes = append(staticNode_5_child_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:2:1:0"})
-	staticNode_5_child_1_child_0.Attributes = append(staticNode_5_child_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "activity-item"})
-	staticNode_5_child_1_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_5_child_1_child_0_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_5_child_1_child_0_child_0.NodeType = pikoruntime.NodeText
-	staticNode_5_child_1_child_0_child_0.TextContent = "New user registered"
-	staticNode_5_child_1_child_0.Children = append(staticNode_5_child_1_child_0.Children, staticNode_5_child_1_child_0_child_0)
-	staticNode_5_child_1.Children = append(staticNode_5_child_1.Children, staticNode_5_child_1_child_0)
-	staticNode_5_child_1_child_1 = &pikoruntime.TemplateNode{}
-	staticNode_5_child_1_child_1.NodeType = pikoruntime.NodeElement
-	staticNode_5_child_1_child_1.TagName = "li"
-	staticNode_5_child_1_child_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
-	staticNode_5_child_1_child_1.Attributes = append(staticNode_5_child_1_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_dashboard_f17c0b60"})
-	staticNode_5_child_1_child_1.Attributes = append(staticNode_5_child_1_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:2:1:1"})
-	staticNode_5_child_1_child_1.Attributes = append(staticNode_5_child_1_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "activity-item"})
-	staticNode_5_child_1_child_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_5_child_1_child_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_5_child_1_child_1_child_0.NodeType = pikoruntime.NodeText
-	staticNode_5_child_1_child_1_child_0.TextContent = "Order #1234 completed"
-	staticNode_5_child_1_child_1.Children = append(staticNode_5_child_1_child_1.Children, staticNode_5_child_1_child_1_child_0)
-	staticNode_5_child_1.Children = append(staticNode_5_child_1.Children, staticNode_5_child_1_child_1)
-	staticNode_5_child_1_child_2 = &pikoruntime.TemplateNode{}
-	staticNode_5_child_1_child_2.NodeType = pikoruntime.NodeElement
-	staticNode_5_child_1_child_2.TagName = "li"
-	staticNode_5_child_1_child_2.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
-	staticNode_5_child_1_child_2.Attributes = append(staticNode_5_child_1_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_dashboard_f17c0b60"})
-	staticNode_5_child_1_child_2.Attributes = append(staticNode_5_child_1_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:2:1:2"})
-	staticNode_5_child_1_child_2.Attributes = append(staticNode_5_child_1_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "activity-item"})
-	staticNode_5_child_1_child_2.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_5_child_1_child_2_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_5_child_1_child_2_child_0.NodeType = pikoruntime.NodeText
-	staticNode_5_child_1_child_2_child_0.TextContent = "Payment received"
-	staticNode_5_child_1_child_2.Children = append(staticNode_5_child_1_child_2.Children, staticNode_5_child_1_child_2_child_0)
-	staticNode_5_child_1.Children = append(staticNode_5_child_1.Children, staticNode_5_child_1_child_2)
-	staticNode_5.Children = append(staticNode_5.Children, staticNode_5_child_1)
-	staticAttrs_8 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_dashboard_f17c0b60"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2"}, pikoruntime.HTMLAttribute{Name: "class", Value: "pager-container"}}
-	staticAttrs_9 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_pager_66521b00"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "pager"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2:0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "pager"}}
-	staticAttrs_10 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_pager_66521b00"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2:0:0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "pager-count"}}
-	staticAttrs_11 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_dashboard_f17c0b60"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:3"}, pikoruntime.HTMLAttribute{Name: "is", Value: "footer"}}
+	staticNode_6 = &pikoruntime.TemplateNode{}
+	staticNode_6.NodeType = pikoruntime.NodeElement
+	staticNode_6.TagName = "section"
+	staticNode_6.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
+	staticNode_6.Attributes = append(staticNode_6.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_dashboard_f17c0b60"})
+	staticNode_6.Attributes = append(staticNode_6.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:2"})
+	staticNode_6.Attributes = append(staticNode_6.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "recent-activity"})
+	staticNode_6.Children = make([]*pikoruntime.TemplateNode, 0, 2)
+	staticNode_6_child_0 = &pikoruntime.TemplateNode{}
+	staticNode_6_child_0.NodeType = pikoruntime.NodeElement
+	staticNode_6_child_0.TagName = "h3"
+	staticNode_6_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
+	staticNode_6_child_0.Attributes = append(staticNode_6_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_dashboard_f17c0b60"})
+	staticNode_6_child_0.Attributes = append(staticNode_6_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:2:0"})
+	staticNode_6_child_0.Attributes = append(staticNode_6_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "activity-title"})
+	staticNode_6_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
+	staticNode_6_child_0_child_0 = &pikoruntime.TemplateNode{}
+	staticNode_6_child_0_child_0.NodeType = pikoruntime.NodeText
+	staticNode_6_child_0_child_0.TextContent = "Recent Activity"
+	staticNode_6_child_0.Children = append(staticNode_6_child_0.Children, staticNode_6_child_0_child_0)
+	staticNode_6.Children = append(staticNode_6.Children, staticNode_6_child_0)
+	staticNode_6_child_1 = &pikoruntime.TemplateNode{}
+	staticNode_6_child_1.NodeType = pikoruntime.NodeElement
+	staticNode_6_child_1.TagName = "ul"
+	staticNode_6_child_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
+	staticNode_6_child_1.Attributes = append(staticNode_6_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_dashboard_f17c0b60"})
+	staticNode_6_child_1.Attributes = append(staticNode_6_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:2:1"})
+	staticNode_6_child_1.Attributes = append(staticNode_6_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "activity-list"})
+	staticNode_6_child_1.Children = make([]*pikoruntime.TemplateNode, 0, 3)
+	staticNode_6_child_1_child_0 = &pikoruntime.TemplateNode{}
+	staticNode_6_child_1_child_0.NodeType = pikoruntime.NodeElement
+	staticNode_6_child_1_child_0.TagName = "li"
+	staticNode_6_child_1_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
+	staticNode_6_child_1_child_0.Attributes = append(staticNode_6_child_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_dashboard_f17c0b60"})
+	staticNode_6_child_1_child_0.Attributes = append(staticNode_6_child_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:2:1:0"})
+	staticNode_6_child_1_child_0.Attributes = append(staticNode_6_child_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "activity-item"})
+	staticNode_6_child_1_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
+	staticNode_6_child_1_child_0_child_0 = &pikoruntime.TemplateNode{}
+	staticNode_6_child_1_child_0_child_0.NodeType = pikoruntime.NodeText
+	staticNode_6_child_1_child_0_child_0.TextContent = "New user registered"
+	staticNode_6_child_1_child_0.Children = append(staticNode_6_child_1_child_0.Children, staticNode_6_child_1_child_0_child_0)
+	staticNode_6_child_1.Children = append(staticNode_6_child_1.Children, staticNode_6_child_1_child_0)
+	staticNode_6_child_1_child_1 = &pikoruntime.TemplateNode{}
+	staticNode_6_child_1_child_1.NodeType = pikoruntime.NodeElement
+	staticNode_6_child_1_child_1.TagName = "li"
+	staticNode_6_child_1_child_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
+	staticNode_6_child_1_child_1.Attributes = append(staticNode_6_child_1_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_dashboard_f17c0b60"})
+	staticNode_6_child_1_child_1.Attributes = append(staticNode_6_child_1_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:2:1:1"})
+	staticNode_6_child_1_child_1.Attributes = append(staticNode_6_child_1_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "activity-item"})
+	staticNode_6_child_1_child_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
+	staticNode_6_child_1_child_1_child_0 = &pikoruntime.TemplateNode{}
+	staticNode_6_child_1_child_1_child_0.NodeType = pikoruntime.NodeText
+	staticNode_6_child_1_child_1_child_0.TextContent = "Order #1234 completed"
+	staticNode_6_child_1_child_1.Children = append(staticNode_6_child_1_child_1.Children, staticNode_6_child_1_child_1_child_0)
+	staticNode_6_child_1.Children = append(staticNode_6_child_1.Children, staticNode_6_child_1_child_1)
+	staticNode_6_child_1_child_2 = &pikoruntime.TemplateNode{}
+	staticNode_6_child_1_child_2.NodeType = pikoruntime.NodeElement
+	staticNode_6_child_1_child_2.TagName = "li"
+	staticNode_6_child_1_child_2.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
+	staticNode_6_child_1_child_2.Attributes = append(staticNode_6_child_1_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_dashboard_f17c0b60"})
+	staticNode_6_child_1_child_2.Attributes = append(staticNode_6_child_1_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:2:1:2"})
+	staticNode_6_child_1_child_2.Attributes = append(staticNode_6_child_1_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "activity-item"})
+	staticNode_6_child_1_child_2.Children = make([]*pikoruntime.TemplateNode, 0, 1)
+	staticNode_6_child_1_child_2_child_0 = &pikoruntime.TemplateNode{}
+	staticNode_6_child_1_child_2_child_0.NodeType = pikoruntime.NodeText
+	staticNode_6_child_1_child_2_child_0.TextContent = "Payment received"
+	staticNode_6_child_1_child_2.Children = append(staticNode_6_child_1_child_2.Children, staticNode_6_child_1_child_2_child_0)
+	staticNode_6_child_1.Children = append(staticNode_6_child_1.Children, staticNode_6_child_1_child_2)
+	staticNode_6.Children = append(staticNode_6.Children, staticNode_6_child_1)
+	staticAttrs_23 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_dashboard_f17c0b60"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2"}, pikoruntime.HTMLAttribute{Name: "class", Value: "pager-container"}}
+	staticAttrs_24 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_pager_66521b00"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "pager"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2:0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "pager"}}
+	staticAttrs_25 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_pager_66521b00"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2:0:0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "pager-count"}}
+	staticAttrs_26 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_footer_c534b615"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "footer"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:3"}, pikoruntime.HTMLAttribute{Name: "class", Value: "site-footer"}}
+	staticAttrs_27 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_footer_c534b615"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:3:0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "footer-content"}}
+	staticAttrs_28 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_footer_c534b615"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:3:0:0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "copyright"}}
+	staticNode_7 = &pikoruntime.TemplateNode{}
+	staticNode_7.NodeType = pikoruntime.NodeElement
+	staticNode_7.TagName = "nav"
+	staticNode_7.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
+	staticNode_7.Attributes = append(staticNode_7.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_footer_c534b615"})
+	staticNode_7.Attributes = append(staticNode_7.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:3:0:1"})
+	staticNode_7.Attributes = append(staticNode_7.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "footer-links"})
+	staticNode_7.Children = make([]*pikoruntime.TemplateNode, 0, 3)
+	staticNode_7_child_0 = &pikoruntime.TemplateNode{}
+	staticNode_7_child_0.NodeType = pikoruntime.NodeElement
+	staticNode_7_child_0.TagName = "a"
+	staticNode_7_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 4)
+	staticNode_7_child_0.Attributes = append(staticNode_7_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_footer_c534b615"})
+	staticNode_7_child_0.Attributes = append(staticNode_7_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:3:0:1:0"})
+	staticNode_7_child_0.Attributes = append(staticNode_7_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "href", Value: "/privacy"})
+	staticNode_7_child_0.Attributes = append(staticNode_7_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "footer-link"})
+	staticNode_7_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
+	staticNode_7_child_0_child_0 = &pikoruntime.TemplateNode{}
+	staticNode_7_child_0_child_0.NodeType = pikoruntime.NodeText
+	staticNode_7_child_0_child_0.TextContent = "Privacy Policy"
+	staticNode_7_child_0.Children = append(staticNode_7_child_0.Children, staticNode_7_child_0_child_0)
+	staticNode_7.Children = append(staticNode_7.Children, staticNode_7_child_0)
+	staticNode_7_child_1 = &pikoruntime.TemplateNode{}
+	staticNode_7_child_1.NodeType = pikoruntime.NodeElement
+	staticNode_7_child_1.TagName = "a"
+	staticNode_7_child_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 4)
+	staticNode_7_child_1.Attributes = append(staticNode_7_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_footer_c534b615"})
+	staticNode_7_child_1.Attributes = append(staticNode_7_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:3:0:1:1"})
+	staticNode_7_child_1.Attributes = append(staticNode_7_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "href", Value: "/terms"})
+	staticNode_7_child_1.Attributes = append(staticNode_7_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "footer-link"})
+	staticNode_7_child_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
+	staticNode_7_child_1_child_0 = &pikoruntime.TemplateNode{}
+	staticNode_7_child_1_child_0.NodeType = pikoruntime.NodeText
+	staticNode_7_child_1_child_0.TextContent = "Terms of Service"
+	staticNode_7_child_1.Children = append(staticNode_7_child_1.Children, staticNode_7_child_1_child_0)
+	staticNode_7.Children = append(staticNode_7.Children, staticNode_7_child_1)
+	staticNode_7_child_2 = &pikoruntime.TemplateNode{}
+	staticNode_7_child_2.NodeType = pikoruntime.NodeElement
+	staticNode_7_child_2.TagName = "a"
+	staticNode_7_child_2.Attributes = make([]pikoruntime.HTMLAttribute, 0, 4)
+	staticNode_7_child_2.Attributes = append(staticNode_7_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_footer_c534b615"})
+	staticNode_7_child_2.Attributes = append(staticNode_7_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:3:0:1:2"})
+	staticNode_7_child_2.Attributes = append(staticNode_7_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "href", Value: "/contact"})
+	staticNode_7_child_2.Attributes = append(staticNode_7_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "footer-link"})
+	staticNode_7_child_2.Children = make([]*pikoruntime.TemplateNode, 0, 1)
+	staticNode_7_child_2_child_0 = &pikoruntime.TemplateNode{}
+	staticNode_7_child_2_child_0.NodeType = pikoruntime.NodeText
+	staticNode_7_child_2_child_0.TextContent = "Contact Us"
+	staticNode_7_child_2.Children = append(staticNode_7_child_2.Children, staticNode_7_child_2_child_0)
+	staticNode_7.Children = append(staticNode_7.Children, staticNode_7_child_2)
 }
 func init() {
 	pikoruntime.RegisterASTFunc("testcase_26_partials/dist/pages/pages_dashboard_f17c0b60", BuildAST)

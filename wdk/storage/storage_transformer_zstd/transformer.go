@@ -23,6 +23,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 
 	"github.com/klauspost/compress/zstd"
 	"piko.sh/piko/wdk/contextaware"
@@ -49,7 +50,13 @@ var (
 	// errors.Is to distinguish this from a normal io.EOF.
 	ErrDecompressedTooLarge = errors.New("storage_transformer_zstd: decompressed payload exceeds maximum allowed size")
 
+	// errInvalidLevel is returned when a configured or per-call compression level is outside
+	// SpeedFastest to SpeedBestCompression or is not a whole number.
+	errInvalidLevel = errors.New("storage_transformer_zstd: invalid level")
+
 	_ io.ReadCloser = (*decoderReadCloser)(nil)
+
+	_ storage.StreamTransformerPort = (*ZstdTransformer)(nil)
 )
 
 // ZstdTransformer implements StreamTransformerPort for Zstandard compression. Zstandard
@@ -69,10 +76,6 @@ type ZstdTransformer struct {
 	maxDecompressedBytes int64
 }
 
-var (
-	_ storage.StreamTransformerPort = (*ZstdTransformer)(nil)
-)
-
 // Config holds settings for the zstd transformer.
 type Config struct {
 	// Name is the identifier for this transformer instance. Default: "zstd".
@@ -82,9 +85,11 @@ type Config struct {
 	// range is 100-199 for compression transformers; defaults to 100.
 	Priority int
 
-	// Level sets the compression level, ranging from SpeedFastest (1) through SpeedDefault
-	// (3) and SpeedBetterCompression (5) to SpeedBestCompression (11), defaulting to
-	// SpeedDefault (3).
+	// Level sets the compression level, and zero selects zstd.SpeedDefault.
+	//
+	// Valid values are zstd.SpeedFastest (1), zstd.SpeedDefault (2),
+	// zstd.SpeedBetterCompression (3) and zstd.SpeedBestCompression (4). To start from a
+	// standard zstd level (1-22), use zstd.EncoderLevelFromZstd.
 	Level zstd.EncoderLevel
 
 	// MaxDecompressedBytes caps the decompressed output size in bytes.
@@ -120,7 +125,8 @@ func WithMaxDecompressedBytes(maxBytes int64) Option {
 // WithMaxDecompressedBytes).
 //
 // Returns *ZstdTransformer which is the configured transformer ready for use.
-// Returns error when the configuration is not valid.
+// Returns error when the configuration is not valid, such as a Level outside SpeedFastest
+// to SpeedBestCompression.
 func NewZstdTransformer(config Config, options ...Option) (*ZstdTransformer, error) {
 	if config.Name == "" {
 		config.Name = "zstd"
@@ -130,6 +136,10 @@ func NewZstdTransformer(config Config, options ...Option) (*ZstdTransformer, err
 	}
 	if config.Level == 0 {
 		config.Level = zstd.SpeedDefault
+	}
+	if !isValidLevel(int64(config.Level)) {
+		return nil, fmt.Errorf("%w %d, want %d-%d",
+			errInvalidLevel, config.Level, zstd.SpeedFastest, zstd.SpeedBestCompression)
 	}
 	if config.MaxDecompressedBytes == 0 {
 		config.MaxDecompressedBytes = DefaultMaxDecompressedBytes
@@ -170,31 +180,29 @@ func (z *ZstdTransformer) Priority() int {
 	return z.priority
 }
 
-// Transform compresses the input stream using zstd.
+// Transform compresses a stream with Zstandard.
 //
-// Takes input (io.Reader) which provides the data to compress.
-// Takes options (any) which can optionally override the default compression level as
-// map[string]any{"level": int}.
+// Supply a map[string]any with a "level" key to override the configured level. The
+// override accepts zstd.EncoderLevel, int, int64 or a whole float64 from 1 to 4.
 //
-// Returns io.Reader which provides compressed data as the input is read.
-// Returns error when the transformer cannot be initialised.
+// Takes input (io.Reader) which supplies the data to compress.
+// Takes options (any) which can supply the level override.
 //
-// Safe for concurrent use. Spawns a goroutine that compresses data into a pipe; errors
-// propagate through the returned reader.
+// Returns io.Reader which streams compressed bytes and reports read or compression
+// errors.
+// Returns error when the level override has an unsupported type or value.
+//
+// Concurrency: Transform is safe for concurrent calls. Each call reads its input in a
+// goroutine.
 func (z *ZstdTransformer) Transform(ctx context.Context, input io.Reader, options any) (io.Reader, error) {
 	ctx, l := logger.From(ctx, log)
 
-	level := z.level
-
-	if opts, ok := options.(map[string]any); ok {
-		if lvl, exists := opts["level"]; exists {
-			if levelInt, ok := lvl.(int); ok {
-				level = zstd.EncoderLevel(levelInt)
-			}
-		}
+	level, err := resolveLevel(z.level, options)
+	if err != nil {
+		return nil, err
 	}
 
-	l.Trace("Applying zstd compression",
+	l.Trace(ctx, "Applying zstd compression",
 		logger.String("transformer", z.name),
 		logger.Int("level", int(level)))
 
@@ -235,7 +243,7 @@ func (z *ZstdTransformer) Transform(ctx context.Context, input io.Reader, option
 func (z *ZstdTransformer) Reverse(ctx context.Context, input io.Reader, _ any) (io.Reader, error) {
 	_, l := logger.From(ctx, log)
 
-	l.Trace("Reversing zstd compression (decompressing)",
+	l.Trace(ctx, "Reversing zstd compression (decompressing)",
 		logger.String("transformer", z.name),
 		logger.Int64("maxDecompressedBytes", z.maxDecompressedBytes))
 
@@ -326,4 +334,57 @@ func DefaultConfig() Config {
 		Level:                zstd.SpeedDefault,
 		MaxDecompressedBytes: DefaultMaxDecompressedBytes,
 	}
+}
+
+// resolveLevel picks the compression level for one Transform call, applying the "level"
+// override from options when one is given.
+//
+// Takes defaultLevel (zstd.EncoderLevel) which is the transformer's configured level.
+// Takes options (any) which may be a map[string]any holding a "level" override.
+//
+// Returns zstd.EncoderLevel which is the level to compress with.
+// Returns error when the override has an unsupported type, is not a whole number or is
+// out of range.
+func resolveLevel(defaultLevel zstd.EncoderLevel, options any) (zstd.EncoderLevel, error) {
+	opts, ok := options.(map[string]any)
+	if !ok {
+		return defaultLevel, nil
+	}
+	raw, exists := opts["level"]
+	if !exists {
+		return defaultLevel, nil
+	}
+
+	var level int64
+	switch value := raw.(type) {
+	case zstd.EncoderLevel:
+		level = int64(value)
+	case int:
+		level = int64(value)
+	case int64:
+		level = value
+	case float64:
+		if value != math.Trunc(value) || math.Abs(value) > float64(zstd.SpeedBestCompression) {
+			return 0, fmt.Errorf("%w option %v, want a whole number from %d-%d",
+				errInvalidLevel, value, zstd.SpeedFastest, zstd.SpeedBestCompression)
+		}
+		level = int64(value)
+	default:
+		return 0, fmt.Errorf("%w option of type %T, want an integer", errInvalidLevel, raw)
+	}
+
+	if !isValidLevel(level) {
+		return 0, fmt.Errorf("%w option %d, want %d-%d",
+			errInvalidLevel, level, zstd.SpeedFastest, zstd.SpeedBestCompression)
+	}
+	return zstd.EncoderLevel(level), nil
+}
+
+// isValidLevel reports whether level is a zstd.EncoderLevel the encoder accepts.
+//
+// Takes level (int64) which is the candidate encoder level.
+//
+// Returns bool which is true for SpeedFastest to SpeedBestCompression inclusive.
+func isValidLevel(level int64) bool {
+	return level >= int64(zstd.SpeedFastest) && level <= int64(zstd.SpeedBestCompression)
 }

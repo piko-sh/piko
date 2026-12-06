@@ -13,17 +13,45 @@ type pikoListMark struct {
 	Start    int
 	End      int
 }
+type pikoListExpansion struct {
+	mark  pikoListMark
+	first int
+	count int
+}
 
-func pikoList(mark pikoListMark, first, count int) []pikoEdit {
-	const decimalBase = 10
-	if count == 0 {
-		return []pikoEdit{{Text: mark.Empty, Start: mark.Operator, End: mark.End}}
+func pikoList(mark pikoListMark, first, count int) pikoListExpansion {
+	return pikoListExpansion{mark: mark, first: first, count: count}
+}
+func pikoSplice(query string, lists ...pikoListExpansion) string {
+	if len(lists) == 0 {
+		return query
 	}
-	var builder strings.Builder
+	size := len(query)
+	for _, list := range lists {
+		if list.count == 0 {
+			size += len(list.mark.Empty) - (list.mark.End - list.mark.Operator)
+		} else {
+			size += pikoListSize(list.first, list.count) - (list.mark.End - list.mark.Start)
+		}
+	}
+	var statement pikoStatement
+	statement.query = query
+	statement.builder.Grow(size)
+	for _, list := range lists {
+		pikoExpandAt(&statement, list.mark, list.first, list.count)
+	}
+	statement.copyTo(len(query))
+	return statement.builder.String()
+}
+func pikoListSize(first, count int) int {
+	const decimalBase = 10
 	width := len("?") + len("") + 1
 	var digits [20]byte
 	width += len(strconv.AppendInt(digits[:0], int64(first+count-1), decimalBase))
-	builder.Grow(2 + count*width)
+	return 2 + count*width
+}
+func pikoWriteList(builder *strings.Builder, first, count int) {
+	const decimalBase = 10
 	builder.WriteByte('(')
 	for index := range count {
 		if index > 0 {
@@ -34,5 +62,13 @@ func pikoList(mark pikoListMark, first, count int) []pikoEdit {
 		builder.Write(strconv.AppendInt(digits[:0], int64(first+index), decimalBase))
 	}
 	builder.WriteByte(')')
-	return []pikoEdit{{Text: builder.String(), Start: mark.Start, End: mark.End}}
+}
+func pikoExpandAt(statement *pikoStatement, mark pikoListMark, first, count int) {
+	if count == 0 {
+		statement.replace(mark.Operator, mark.End, mark.Empty)
+		return
+	}
+	statement.copyTo(mark.Start)
+	pikoWriteList(&statement.builder, first, count)
+	statement.cursor = mark.End
 }

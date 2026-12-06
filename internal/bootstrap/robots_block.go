@@ -50,14 +50,14 @@ func robotsTxtBlock(ctx context.Context, seoConfigOverride *config.SEOConfig) []
 	}
 
 	ctx, l := logger_domain.From(ctx, log)
-	l.Notice("SEO: this deploy withholds itself from search - /robots.txt serves a site-wide block and every response carries X-Robots-Tag: noindex, nofollow",
+	l.Notice(ctx, "SEO: this deploy withholds itself from search - /robots.txt serves a site-wide block and every response carries X-Robots-Tag: noindex, nofollow",
 		logger_domain.Bool("neverIndex", robotsConfig.NeverIndex),
 		logger_domain.Bool("previewDeployment", robotsConfig.PreviewDeployment),
 		logger_domain.String("hostname", seoConfigOverride.Sitemap.Hostname))
 
 	content, err := seo_domain.RenderBlockedRobotsTxt(ctx, *seoConfigOverride)
 	if err != nil {
-		l.Error("SEO: could not render the blocking robots.txt; serving a bare site-wide block",
+		l.Error(ctx, "SEO: could not render the blocking robots.txt; serving a bare site-wide block",
 			logger_domain.Error(err))
 		return []byte(fallbackRobotsTxtBlock)
 	}

@@ -4,7 +4,7 @@ package generated
 
 import "context"
 
-const createcomment = `INSERT INTO comments (post_id, author_name, body, created_at)
+const createComment = `INSERT INTO comments (post_id, author_name, body, created_at)
 VALUES (?, ?, ?, ?);`
 
 type CreateCommentParams struct {
@@ -15,11 +15,11 @@ type CreateCommentParams struct {
 }
 
 func (queries *Queries) CreateComment(ctx context.Context, params CreateCommentParams) error {
-	_, err := queries.writer.ExecContext(ctx, createcomment, params.PostID, params.AuthorName, params.Body, params.CreatedAt)
+	_, err := queries.writer.ExecContext(ctx, createComment, int64(params.PostID), params.AuthorName, params.Body, params.CreatedAt)
 	return err
 }
 
-const getcommentcount = `SELECT COUNT(*) as total FROM comments WHERE post_id = ?;`
+const getCommentCount = `SELECT COUNT(*) as total FROM comments WHERE post_id = ?;`
 
 type GetCommentCountRow struct {
 	Total int64 `json:"total"`
@@ -27,14 +27,14 @@ type GetCommentCountRow struct {
 
 func (queries *Queries) GetCommentCount(ctx context.Context, postID int32) (GetCommentCountRow, error) {
 	var row GetCommentCountRow
-	err := queries.reader.QueryRowContext(ctx, getcommentcount, postID).Scan(&row.Total)
+	err := queries.reader.QueryRowContext(ctx, getCommentCount, int64(postID)).Scan(&row.Total)
 	if err != nil {
 		return GetCommentCountRow{}, err
 	}
 	return row, nil
 }
 
-const getcommentsforpost = `SELECT id, author_name, body, created_at
+const getCommentsForPost = `SELECT id, author_name, body, created_at
 FROM comments
 WHERE post_id = ?
 ORDER BY created_at ASC;`
@@ -47,18 +47,22 @@ type GetCommentsForPostRow struct {
 }
 
 func (queries *Queries) GetCommentsForPost(ctx context.Context, postID int32) ([]GetCommentsForPostRow, error) {
-	rows, err := queries.reader.QueryContext(ctx, getcommentsforpost, postID)
+	rows, err := queries.reader.QueryContext(ctx, getCommentsForPost, int64(postID))
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var results []GetCommentsForPostRow
-	for rows.Next() {
+	if rows.Next() {
 		var row GetCommentsForPostRow
-		if err := rows.Scan(&row.ID, &row.AuthorName, &row.Body, &row.CreatedAt); err != nil {
-			return nil, err
+		scanArgs := []any{pikoScanNumber(&row.ID), &row.AuthorName, &row.Body, &row.CreatedAt}
+		for more := true; more; more = rows.Next() {
+			row = GetCommentsForPostRow{}
+			if err := rows.Scan(scanArgs...); err != nil {
+				return nil, err
+			}
+			results = append(results, row)
 		}
-		results = append(results, row)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

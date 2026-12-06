@@ -10,36 +10,15 @@ nav:
 
 # How to transform images
 
-This guide covers resizing, re-encoding, building responsive variant sets, and generating Low-Quality Image Placeholder with Piko's media service. See the [media reference](../reference/media-api.md) for the full API.
+This guide covers resizing and re-encoding images, building responsive variant sets, and generating low-quality image placeholders (LQIP) with Piko's media service.
 
-## Register a backend
+## Register an image provider
 
-```go
-package main
-
-import (
-    "piko.sh/piko"
-    "piko.sh/piko/wdk/media/image_provider_vips"
-)
-
-func main() {
-    vipsProvider, err := image_provider_vips.NewProvider(image_provider_vips.Config{})
-    if err != nil {
-        panic(err)
-    }
-    ssr := piko.New(
-        piko.WithImageProvider("vips", vipsProvider),
-        piko.WithDefaultImageProvider("vips"),
-    )
-    if err := ssr.Run(piko.RunModeProd); err != nil {
-        panic(err)
-    }
-}
-```
-
-For a pure-Go backend when libvips is unavailable, use `image_provider_imaging.NewProvider(image_provider_imaging.Config{})` from `piko.sh/piko/wdk/media/image_provider_imaging`.
+The media service needs an image provider, which is the library that does the image work, so register one before you transform anything. [How to configure asset transformations](assets.md#register-an-image-provider) shows how to register the libvips provider, or the pure-Go `image_provider_imaging` provider when libvips is not available. The first provider you add to the builder becomes the default unless you call `DefaultProvider`, and the functions below use that default.
 
 ## Resize a single image
+
+Create a transform builder from the default service, set the size and format, and run it:
 
 ```go
 import "piko.sh/piko/wdk/media"
@@ -53,11 +32,11 @@ func resize(ctx context.Context, in io.Reader) (*media.TransformedImageResult, e
 }
 ```
 
-A zero dimension preserves aspect ratio. `FitInside` keeps the image within the box.
+A height of zero keeps the aspect ratio, and `FitInside` keeps the image within the 1200-pixel box.
 
 ## Build a responsive set
 
-The service produces responsive variants, not the transform builder. Pass a `TransformationSpec` with the `Responsive` field set.
+To build a responsive set, call `GenerateResponsiveVariants` on the media service with a `TransformationSpec` whose `Responsive` field is set, because the transform builder produces one image at a time:
 
 ```go
 func responsive(ctx context.Context, in io.Reader) ([]media.ResponsiveVariant, error) {
@@ -78,11 +57,11 @@ func responsive(ctx context.Context, in io.Reader) ([]media.ResponsiveVariant, e
 }
 ```
 
-`Screens` maps breakpoint names to pixel widths, `Sizes` is a viewport-style descriptor, and `Densities` lists the pixel-density multipliers to emit. Pair the outputs with a `<picture>` element or a `srcset` attribute (each variant exposes a ready-made `SrcsetEntry`).
+`Screens` maps breakpoint names to pixel widths, `Sizes` describes how wide the image is at each breakpoint, and `Densities` lists the pixel-density multipliers to produce. Use the outputs in a `<picture>` element or a `srcset` attribute, which is easy because each variant carries a ready-made `SrcsetEntry`.
 
 ## Emit a low-quality placeholder
 
-The placeholder builder is also service-level. Set `Placeholder.Enabled = true` and tune the size, quality, and blur:
+Placeholders also come from the media service. Set `Placeholder.Enabled = true` on the spec and tune the size, quality and blur:
 
 ```go
 spec := media.DefaultTransformationSpec()
@@ -101,9 +80,11 @@ if err != nil {
 dataURL, err := service.GeneratePlaceholder(ctx, in, spec)
 ```
 
-`GeneratePlaceholder` returns a base64 data URL ready to drop into a `src` attribute. Render it inline and let the full-size image load over the top.
+`GeneratePlaceholder` returns a base64 data URL that you can put straight into a `src` attribute. Render it inline and let the full-size image load over the top.
 
 ## Use predefined variants
+
+A predefined variant is a named transformation spec that the media service keeps, and you can list the registered ones by ranging over `media.GetPredefinedVariants()`:
 
 ```go
 for name := range media.GetPredefinedVariants() {
@@ -111,10 +92,10 @@ for name := range media.GetPredefinedVariants() {
 }
 ```
 
-Reference a named variant with `.UseVariant(name)` on a transform builder to reuse a transformation spec across pages.
+To reuse one of these specs across pages, call `.UseVariant(name)` on a transform builder.
 
 ## See also
 
 - [Media API reference](../reference/media-api.md) for the full API.
-- [How to assets](assets.md) for integrating transformations into the asset pipeline.
-- [How to file storage](file-storage.md) for storing the transformed outputs.
+- [How to configure asset transformations](assets.md) for integrating transformations into the asset pipeline.
+- [How to upload and serve files](file-storage.md) for storing the transformed outputs.

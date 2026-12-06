@@ -18,18 +18,18 @@
 
 package annotator_domain
 
-// Pure validation functions for type checking in expressions. These functions are
-// stateless and return validation results that can be unit tested without requiring full
-// analysis context or TypeResolver infrastructure.
-
 import (
 	"fmt"
 
 	"piko.sh/goastutil"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/typefacts"
 )
 
 // ValidationResult holds the outcome of a type validation check.
+//
+// The Validate functions that return it are stateless, so they can be unit tested without
+// a full analysis context or TypeResolver.
 type ValidationResult struct {
 	// Message contains the error or warning message when Valid is false.
 	Message string
@@ -189,7 +189,7 @@ func ValidateUnaryNot(operand *ast_domain.ResolvedTypeInfo) ValidationResult {
 //
 // Returns ValidationResult which indicates whether the negation operation is valid.
 func ValidateUnaryNeg(operand *ast_domain.ResolvedTypeInfo) ValidationResult {
-	if getNumericFamily(operand) != familyNone {
+	if getNumericFamily(operand) != typefacts.FamilyNone {
 		return ValidationResult{Valid: true, Message: ""}
 	}
 	operandString := goastutil.ASTToTypeString(operand.TypeExpression, operand.PackageAlias)
@@ -253,8 +253,8 @@ func ValidateTernaryBranches(consequent, alternate *ast_domain.ResolvedTypeInfo)
 //
 // Returns ValidationResult which indicates whether the operation is valid.
 func ValidateMoneyAddSub(left, right *ast_domain.ResolvedTypeInfo, isLeftMoney, isRightMoney bool) ValidationResult {
-	isLeftDecimal := getNumericFamily(left) == familyDecimal
-	isRightDecimal := getNumericFamily(right) == familyDecimal
+	isLeftDecimal := getNumericFamily(left) == typefacts.FamilyDecimal
+	isRightDecimal := getNumericFamily(right) == typefacts.FamilyDecimal
 
 	if (isLeftMoney && isRightMoney) || (isLeftMoney && isRightDecimal) || (isLeftDecimal && isRightMoney) {
 		return ValidationResult{Valid: true, Message: ""}

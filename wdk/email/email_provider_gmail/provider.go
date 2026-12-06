@@ -124,7 +124,7 @@ func NewGmailProvider(ctx context.Context, arguments GmailProviderArgs, opts ...
 
 	_, l := logger.From(ctx, log)
 	contextLog := l.With(logger.String("method", "NewGmailProvider"))
-	contextLog.Internal("Creating Gmail provider")
+	contextLog.Internal(ctx, "Creating Gmail provider")
 
 	defaultConfig := email_domain.ProviderRateLimitConfig{
 		CallsPerSecond: defaultCallsPerSecond,
@@ -171,7 +171,7 @@ func (p *GmailProvider) Send(ctx context.Context, params *email_dto.SendParams) 
 	startTime := time.Now()
 
 	contextLog := l.With(logger.String("method", "Gmail.Send"))
-	contextLog.Trace("Sending email via Gmail SMTP",
+	contextLog.Trace(ctx, "Sending email via Gmail SMTP",
 		logger.Strings("to", params.To),
 		logger.String("subject", params.Subject),
 	)
@@ -204,7 +204,7 @@ func (p *GmailProvider) Send(ctx context.Context, params *email_dto.SendParams) 
 	duration := float64(time.Since(startTime).Milliseconds())
 	recordSendMetrics(ctx, duration, metricStatusSuccess, metricSendTypeSingle)
 
-	contextLog.Trace("Email sent successfully via Gmail SMTP")
+	contextLog.Trace(ctx, "Email sent successfully via Gmail SMTP")
 	return nil
 }
 
@@ -237,12 +237,12 @@ func (p *GmailProvider) SendBulk(ctx context.Context, emails []*email_dto.SendPa
 
 	ctx, l := logger.From(ctx, log)
 	contextLog := l.With(logger.String("method", "Gmail.SendBulk"))
-	contextLog.Trace("Sending emails via Gmail SMTP (individual sends)", logger.Int("count", len(emails)))
+	contextLog.Trace(ctx, "Sending emails via Gmail SMTP (individual sends)", logger.Int("count", len(emails)))
 
 	var multiError *email_domain.MultiError
 	for i, email := range emails {
 		if err := p.Send(ctx, email); err != nil {
-			contextLog.ReportError(nil, err, "Failed to send email in bulk operation",
+			contextLog.ReportError(ctx, nil, err, "Failed to send email in bulk operation",
 				logger.Int("email_index", i),
 				logger.String("subject", email.Subject))
 
@@ -283,34 +283,32 @@ func (*GmailProvider) Name() string {
 	return "EmailProvider (Gmail)"
 }
 
-// Check performs a health probe and implements healthprobe_domain.Probe.
+// Check reports whether Gmail credentials are configured without contacting Gmail. Both
+// liveness and readiness report unhealthy when the username or password is empty.
 //
-// When checkType is liveness, reports healthy since Gmail is a managed service. When
-// checkType is readiness, verifies that credentials are configured.
+// Takes checkType (healthprobe_dto.CheckType) which selects the liveness or readiness
+// probe.
 //
-// Takes checkType (healthprobe_dto.CheckType) which specifies whether to perform a
-// liveness or readiness check.
-//
-// Returns healthprobe_dto.Status which contains the health state and details.
+// Returns healthprobe_dto.Status which contains the health state and message.
 func (p *GmailProvider) Check(_ context.Context, checkType healthprobe_dto.CheckType) healthprobe_dto.Status {
 	startTime := time.Now()
-
-	if checkType == healthprobe_dto.CheckTypeLiveness {
-		return healthprobe_dto.Status{
-			Name:         p.Name(),
-			State:        healthprobe_dto.StateHealthy,
-			Message:      "Gmail provider operational",
-			Timestamp:    time.Now(),
-			Duration:     time.Since(startTime).String(),
-			Dependencies: nil,
-		}
-	}
 
 	if p.username == "" || p.password == "" {
 		return healthprobe_dto.Status{
 			Name:         p.Name(),
 			State:        healthprobe_dto.StateUnhealthy,
 			Message:      "Gmail credentials not configured",
+			Timestamp:    time.Now(),
+			Duration:     time.Since(startTime).String(),
+			Dependencies: nil,
+		}
+	}
+
+	if checkType == healthprobe_dto.CheckTypeLiveness {
+		return healthprobe_dto.Status{
+			Name:         p.Name(),
+			State:        healthprobe_dto.StateHealthy,
+			Message:      "Gmail provider operational",
 			Timestamp:    time.Now(),
 			Duration:     time.Since(startTime).String(),
 			Dependencies: nil,

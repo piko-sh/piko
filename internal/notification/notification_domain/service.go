@@ -70,8 +70,9 @@ var (
 // notifications.
 func (s *service) NewNotification() *NotificationBuilder {
 	return &NotificationBuilder{
-		service: s,
-		params:  &notification_dto.SendParams{},
+		service:       s,
+		params:        &notification_dto.SendParams{},
+		immediateSend: false,
 	}
 }
 
@@ -123,6 +124,10 @@ func (s *service) SendBulkWithProvider(ctx context.Context, providerName string,
 // SendToProviders sends a single notification to multiple providers simultaneously
 // (multi-cast).
 //
+// When the service has a dispatcher, the notification is queued so each provider gets the
+// dispatcher's retry, backoff and dead-letter handling. Otherwise it is sent to each
+// provider straight away.
+//
 // Takes params (*notification_dto.SendParams) which contains the notification details.
 // Takes providers ([]string) which specifies the provider names to send to.
 //
@@ -132,44 +137,11 @@ func (s *service) SendToProviders(ctx context.Context, params *notification_dto.
 		return nil
 	}
 
-	multiCastCount.Add(ctx, 1)
-
-	var providerErrors []error
-	successCount := 0
-
-	for _, providerName := range providers {
-		provider, err := s.getProvider(providerName)
-		if err != nil {
-			providerErrors = append(providerErrors, &ProviderError{
-				Provider:   providerName,
-				Err:        err,
-				StatusCode: 0,
-				RetryAfter: 0,
-			})
-			continue
-		}
-
-		if err := goroutine.SafeCall(ctx, "notification.Send", func() error { return provider.Send(ctx, params) }); err != nil {
-			providerErrors = append(providerErrors, &ProviderError{
-				Provider:   providerName,
-				Err:        err,
-				StatusCode: 0,
-				RetryAfter: 0,
-			})
-		} else {
-			successCount++
-		}
+	if dispatcher := s.getDispatcher(); dispatcher != nil {
+		return s.queueToProviders(ctx, dispatcher, params, providers)
 	}
 
-	if len(providerErrors) > 0 && successCount > 0 {
-		partialFailureCount.Add(ctx, 1)
-	}
-
-	if len(providerErrors) > 0 {
-		return &MultiError{Errors: providerErrors}
-	}
-
-	return nil
+	return s.sendToProvidersNow(ctx, params, providers)
 }
 
 // RegisterProvider adds a notification provider to the registry.
@@ -324,6 +296,109 @@ func (s *service) Close(ctx context.Context) error {
 	return nil
 }
 
+// queueToProviders checks that every target provider is registered and then queues a deep
+// copy of the notification on the dispatcher for delivery to those providers.
+//
+// The copy shares no maps with the caller, so the caller may keep changing its parameters
+// while the dispatcher delivers asynchronously.
+//
+// Takes dispatcher (NotificationDispatcherPort) which queues the notification.
+// Takes params (*notification_dto.SendParams) which contains the notification details.
+// Takes providers ([]string) which names the target providers. An empty list targets the
+// default provider.
+//
+// Returns error when a provider is not registered or the dispatcher rejects the
+// notification.
+func (s *service) queueToProviders(
+	ctx context.Context,
+	dispatcher NotificationDispatcherPort,
+	params *notification_dto.SendParams,
+	providers []string,
+) error {
+	if len(providers) == 0 {
+		if _, err := s.getProvider(""); err != nil {
+			return fmt.Errorf("resolving default notification provider: %w", err)
+		}
+	}
+	for _, providerName := range providers {
+		if _, err := s.getProvider(providerName); err != nil {
+			return fmt.Errorf("resolving notification provider %q: %w", providerName, err)
+		}
+	}
+
+	queued := params.Clone()
+	queued.Providers = slices.Clone(providers)
+
+	if err := dispatcher.Queue(ctx, queued); err != nil {
+		return fmt.Errorf("queueing notification: %w", err)
+	}
+	return nil
+}
+
+// sendToProvidersNow sends a single notification to each named provider straight away,
+// without the dispatcher.
+//
+// Takes params (*notification_dto.SendParams) which contains the notification details.
+// Takes providers ([]string) which specifies the provider names to send to.
+//
+// Returns error when sending fails. Partial failures are reported via MultiError.
+func (s *service) sendToProvidersNow(ctx context.Context, params *notification_dto.SendParams, providers []string) error {
+	if len(providers) == 0 {
+		return nil
+	}
+
+	multiCastCount.Add(ctx, 1)
+
+	var providerErrors []error
+	successCount := 0
+
+	for _, providerName := range providers {
+		provider, err := s.getProvider(providerName)
+		if err != nil {
+			providerErrors = append(providerErrors, &ProviderError{
+				Provider:   providerName,
+				Err:        err,
+				StatusCode: 0,
+				RetryAfter: 0,
+			})
+			continue
+		}
+
+		if err := goroutine.SafeCall(ctx, "notification.Send", func() error { return provider.Send(ctx, params) }); err != nil {
+			providerErrors = append(providerErrors, &ProviderError{
+				Provider:   providerName,
+				Err:        err,
+				StatusCode: 0,
+				RetryAfter: 0,
+			})
+		} else {
+			successCount++
+		}
+	}
+
+	if len(providerErrors) > 0 && successCount > 0 {
+		partialFailureCount.Add(ctx, 1)
+	}
+
+	if len(providerErrors) > 0 {
+		return &MultiError{Errors: providerErrors}
+	}
+
+	return nil
+}
+
+// getDispatcher returns the registered dispatcher, or nil when notifications are sent
+// synchronously.
+//
+// Returns NotificationDispatcherPort which is the dispatcher, or nil.
+//
+// Concurrency: Safe for concurrent use.
+func (s *service) getDispatcher() NotificationDispatcherPort {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.dispatcher
+}
+
 // getProvider returns a notification provider by name. If the name is empty, it returns
 // the default provider.
 //
@@ -382,26 +457,20 @@ func NewServiceWithProvider(provider NotificationProviderPort) Service {
 	return s
 }
 
-// NewServiceWithDispatcher creates a new notification service with a dispatcher.
+// NewServiceWithDispatcher creates a service and starts the supplied dispatcher.
 //
 // Takes dispatcher (NotificationDispatcherPort) which manages async notification
-// delivery.
+// delivery, or nil for a service without one.
 //
 // Returns Service which is the configured notification service ready for use.
-func NewServiceWithDispatcher(dispatcher NotificationDispatcherPort) Service {
-	s := &service{
-		providers:       make(map[string]NotificationProviderPort),
-		dispatcher:      dispatcher,
-		defaultProvider: "",
-		mu:              sync.RWMutex{},
+// Returns error when the dispatcher cannot be started.
+func NewServiceWithDispatcher(dispatcher NotificationDispatcherPort) (Service, error) {
+	s := NewService()
+	if dispatcher == nil {
+		return s, nil
 	}
-
-	if dispatcher != nil {
-		ctx := context.Background()
-		if err := dispatcher.Start(ctx); err != nil {
-			log.ReportError(nil, err, "Failed to start notification dispatcher")
-		}
+	if err := s.RegisterDispatcher(dispatcher); err != nil {
+		return nil, err
 	}
-
-	return s
+	return s, nil
 }

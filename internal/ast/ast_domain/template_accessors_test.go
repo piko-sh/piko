@@ -54,18 +54,16 @@ func TestTemplateNode_OwnText(t *testing.T) {
 		},
 		{
 			name: "rich text contributes literals only",
-			node: &TemplateNode{
+			node: (&TemplateNode{
 				NodeType: NodeText,
-				RichText: []TextPart{literalPart("Count: "), expressionPart("state.n"), literalPart("!")},
-			},
+			}).SetRichText([]TextPart{literalPart("Count: "), expressionPart("state.n"), literalPart("!")}),
 			want: "Count: !",
 		},
 		{
 			name: "rich text of only expressions yields empty",
-			node: &TemplateNode{
+			node: (&TemplateNode{
 				NodeType: NodeText,
-				RichText: []TextPart{expressionPart("state.n")},
-			},
+			}).SetRichText([]TextPart{expressionPart("state.n")}),
 			want: "",
 		},
 		{
@@ -104,12 +102,11 @@ func TestTemplateNode_OwnText(t *testing.T) {
 		},
 		{
 			name: "rich text wins over both other carriers",
-			node: &TemplateNode{
+			node: (&TemplateNode{
 				NodeType:          NodeText,
 				TextContent:       "static",
-				RichText:          []TextPart{literalPart("rich")},
 				TextContentWriter: writerWith(func(dw *DirectWriter) { dw.AppendString("written") }),
-			},
+			}).SetRichText([]TextPart{literalPart("rich")}),
 			want: "rich",
 		},
 		{
@@ -151,18 +148,16 @@ func TestTemplateNode_OwnRawText(t *testing.T) {
 		},
 		{
 			name: "interpolation is rebuilt with its braces",
-			node: &TemplateNode{
+			node: (&TemplateNode{
 				NodeType: NodeText,
-				RichText: []TextPart{literalPart("Count: "), expressionPart("state.n"), literalPart("!")},
-			},
+			}).SetRichText([]TextPart{literalPart("Count: "), expressionPart("state.n"), literalPart("!")}),
 			want: "Count: {{ state.n }}!",
 		},
 		{
 			name: "empty expression still round-trips as braces",
-			node: &TemplateNode{
+			node: (&TemplateNode{
 				NodeType: NodeText,
-				RichText: []TextPart{expressionPart("")},
-			},
+			}).SetRichText([]TextPart{expressionPart("")}),
 			want: "{{  }}",
 		},
 		{
@@ -227,34 +222,30 @@ func TestTemplateNode_IsWhitespaceOnlyText(t *testing.T) {
 		},
 		{
 			name: "interpolation is never whitespace",
-			node: &TemplateNode{
+			node: (&TemplateNode{
 				NodeType: NodeText,
-				RichText: []TextPart{expressionPart("state.value")},
-			},
+			}).SetRichText([]TextPart{expressionPart("state.value")}),
 			want: false,
 		},
 		{
 			name: "rich text of blank literals is whitespace",
-			node: &TemplateNode{
+			node: (&TemplateNode{
 				NodeType: NodeText,
-				RichText: []TextPart{literalPart(" "), literalPart("\n")},
-			},
+			}).SetRichText([]TextPart{literalPart(" "), literalPart("\n")}),
 			want: true,
 		},
 		{
 			name: "rich text with a visible literal is not whitespace",
-			node: &TemplateNode{
+			node: (&TemplateNode{
 				NodeType: NodeText,
-				RichText: []TextPart{literalPart(" "), literalPart("x")},
-			},
+			}).SetRichText([]TextPart{literalPart(" "), literalPart("x")}),
 			want: false,
 		},
 		{
 			name: "a blank literal beside an expression is not whitespace",
-			node: &TemplateNode{
+			node: (&TemplateNode{
 				NodeType: NodeText,
-				RichText: []TextPart{literalPart(" "), expressionPart("state.value")},
-			},
+			}).SetRichText([]TextPart{literalPart(" "), expressionPart("state.value")}),
 			want: false,
 		},
 	}
@@ -283,7 +274,7 @@ func TestTemplateNode_TextCarrier(t *testing.T) {
 			node: &TemplateNode{TextContentWriter: writerWith(func(dw *DirectWriter) { dw.AppendString("a") })},
 			want: carrierWriter,
 		},
-		{name: "rich only", node: &TemplateNode{RichText: []TextPart{literalPart("a")}}, want: carrierRich},
+		{name: "rich only", node: (&TemplateNode{}).SetRichText([]TextPart{literalPart("a")}), want: carrierRich},
 		{
 			name: "writer beats static",
 			node: &TemplateNode{
@@ -294,19 +285,17 @@ func TestTemplateNode_TextCarrier(t *testing.T) {
 		},
 		{
 			name: "rich beats writer",
-			node: &TemplateNode{
-				RichText:          []TextPart{literalPart("a")},
+			node: (&TemplateNode{
 				TextContentWriter: writerWith(func(dw *DirectWriter) { dw.AppendString("b") }),
-			},
+			}).SetRichText([]TextPart{literalPart("a")}),
 			want: carrierRich,
 		},
 		{
 			name: "rich beats everything",
-			node: &TemplateNode{
+			node: (&TemplateNode{
 				TextContent:       "a",
-				RichText:          []TextPart{literalPart("b")},
 				TextContentWriter: writerWith(func(dw *DirectWriter) { dw.AppendString("c") }),
-			},
+			}).SetRichText([]TextPart{literalPart("b")}),
 			want: carrierRich,
 		},
 	}

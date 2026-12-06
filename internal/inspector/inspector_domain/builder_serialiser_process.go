@@ -18,9 +18,6 @@
 
 package inspector_domain
 
-// This file contains the core logic for encoding Go type information from the `go/types`
-// representation into a portable DTO format.
-
 import (
 	"cmp"
 	goast "go/ast"
@@ -63,6 +60,9 @@ type encoder struct {
 	// primitiveGuard is a reusable recursion guard map for typecheck.IsPrimitiveRecursive
 	// calls. Cleared between uses to avoid allocating a new map per call.
 	primitiveGuard map[types.Type]bool
+
+	// sources reads the source lines that recover declaration columns export data lacks.
+	sources declarationSources
 }
 
 // cachedMethodSet returns the method set for typ, computing and caching it on first
@@ -388,6 +388,8 @@ func (s *encoder) processAliasType(
 	cachedType.DefinedInFilePath = defFilePath
 	cachedType.TypeString = encodeTypeName(resolveAliasesDeep(aliasedType), qualifier)
 	cachedType.UnderlyingTypeString = encodeTypeName(resolveUnderlyingType(aliasedType), qualifier)
+	cachedType.CanonicalTypeString = encodeCanonicalTypeName(resolveAliasesDeep(aliasedType))
+	cachedType.CanonicalUnderlyingTypeString = encodeCanonicalTypeName(resolveUnderlyingType(aliasedType))
 	cachedType.Fields = emptyFields
 	cachedType.Methods = methods
 	cachedType.TypeParams = typeParamNames
@@ -436,6 +438,8 @@ func (s *encoder) processNamedType(typeName *types.TypeName, cachedPackage *insp
 	cachedType.DefinitionColumn = defCol
 	cachedType.TypeString = encodeTypeName(resolveType(named), qualifier)
 	cachedType.UnderlyingTypeString = encodeTypeName(resolveUnderlyingType(named), qualifier)
+	cachedType.CanonicalTypeString = encodeCanonicalTypeName(resolveType(named))
+	cachedType.CanonicalUnderlyingTypeString = encodeCanonicalTypeName(resolveUnderlyingType(named))
 	cachedType.Fields = s.extractFields(named, qualifier)
 	cachedType.Methods = s.extractMethods(named, qualifier, cleaningCtx)
 	cachedType.Stringability = determineStringability(named)
@@ -494,6 +498,7 @@ func (s *encoder) processPackageVariable(v *types.Var, cachedPackage *inspector_
 	va := s.arena.Variable()
 	va.Name = v.Name()
 	va.TypeString = typeString
+	va.CanonicalTypeString = encodeCanonicalTypeName(varType)
 	va.UnderlyingTypeString = underlyingTypeString
 	va.DefinedInFilePath = defFilePath
 	va.DefinitionLine = defLine
@@ -519,6 +524,7 @@ func (s *encoder) processPackageConst(c *types.Const, cachedPackage *inspector_d
 	co := s.arena.Variable()
 	co.Name = c.Name()
 	co.TypeString = typeString
+	co.CanonicalTypeString = encodeCanonicalTypeName(constType)
 	co.UnderlyingTypeString = underlyingTypeString
 	co.DefinedInFilePath = defFilePath
 	co.DefinitionLine = defLine
@@ -565,7 +571,7 @@ func (s *encoder) extractPositionInfo(typeObject types.Object) (filePath string,
 		if p, ok := s.allPackages[pkg.Path()]; ok && p.Fset != nil {
 			if f := p.Fset.File(typeObject.Pos()); f != nil {
 				position := f.Position(typeObject.Pos())
-				return position.Filename, position.Line, position.Column
+				return position.Filename, position.Line, s.declarationColumn(position.Filename, position.Line, position.Column, typeObject.Name())
 			}
 		}
 	}

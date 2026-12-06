@@ -143,51 +143,35 @@ type ga4Event struct {
 // Option configures a Collector.
 type Option func(*Collector)
 
-// WithBatchSize sets the maximum number of events buffered before triggering a flush. The
-// value is clamped to the GA4 maximum of 25 events per request.
+// WithBatchSize sets the number of buffered events that triggers a flush.
 //
-// Takes size (int) which is the batch capacity.
+// Takes size (int) which must be positive. Values above 25 use 25.
 //
-// Returns Option which configures the batch size.
+// Returns Option which sets the flush threshold.
 func WithBatchSize(size int) Option {
 	return func(c *Collector) {
-		if size <= 0 {
-			log.Warn("WithBatchSize ignored non-positive value",
-				logger_domain.Int("size", size))
-			return
-		}
 		c.batchSize = min(size, maxEventsPerRequest)
 	}
 }
 
-// WithFlushInterval sets the time between automatic batch flushes. Defaults to 5 seconds.
+// WithFlushInterval sets the time between automatic batch flushes.
 //
-// Takes d (time.Duration) which is the flush interval.
+// Takes d (time.Duration) which must be positive. The default is five seconds.
 //
 // Returns Option which configures the interval.
 func WithFlushInterval(d time.Duration) Option {
 	return func(c *Collector) {
-		if d <= 0 {
-			log.Warn("WithFlushInterval ignored non-positive value",
-				logger_domain.String("duration", d.String()))
-			return
-		}
 		c.flushInterval = d
 	}
 }
 
-// WithTimeout sets the HTTP client timeout for GA4 POSTs. Defaults to 10 seconds.
+// WithTimeout sets the HTTP timeout for sending a batch.
 //
-// Takes d (time.Duration) which is the client timeout.
+// Takes d (time.Duration) which must be positive. The default is ten seconds.
 //
 // Returns Option which configures the timeout.
 func WithTimeout(d time.Duration) Option {
 	return func(c *Collector) {
-		if d <= 0 {
-			log.Warn("WithTimeout ignored non-positive value",
-				logger_domain.String("duration", d.String()))
-			return
-		}
 		c.client.Timeout = d
 	}
 }
@@ -305,8 +289,9 @@ type Collector struct {
 // Takes opts (...Option) which configure the collector.
 //
 // Returns analytics.Collector which sends events to GA4.
-// Returns error when measurementID or apiSecret is empty, or when the batcher cannot be
-// created.
+// Returns error when either credential is empty or the configuration is invalid.
+// Nonpositive settings wrap analytics.ErrNonPositiveBatchSize,
+// ErrNonPositiveFlushInterval or ErrNonPositiveTimeout.
 func NewCollector(measurementID, apiSecret string, opts ...Option) (analytics.Collector, error) {
 	if measurementID == "" {
 		return nil, errors.New("analytics: GA4 measurementID must not be empty")
@@ -330,6 +315,9 @@ func NewCollector(measurementID, apiSecret string, opts ...Option) (analytics.Co
 	}
 	for _, opt := range opts {
 		opt(c)
+	}
+	if c.client.Timeout <= 0 {
+		return nil, fmt.Errorf("analytics: GA4 collector: %w: %s", analytics.ErrNonPositiveTimeout, c.client.Timeout)
 	}
 
 	baseURL := productionEndpoint
@@ -375,7 +363,7 @@ func (c *Collector) Start(ctx context.Context) {
 // Takes event (*analytics_dto.Event) which carries the event data.
 //
 // Returns error which is always nil.
-func (c *Collector) Collect(_ context.Context, event *analytics_dto.Event) error {
+func (c *Collector) Collect(ctx context.Context, event *analytics_dto.Event) error {
 	snap := eventSnapshot{
 		clientID:  c.clientIDFunc(event.ClientIP, event.UserAgent),
 		userID:    event.UserID,
@@ -385,7 +373,7 @@ func (c *Collector) Collect(_ context.Context, event *analytics_dto.Event) error
 	}
 
 	snap.name = resolveEventName(event)
-	mapParams(snap.params, event)
+	mapParams(ctx, snap.params, event)
 
 	snap.params["timestamp_micros"] = event.Timestamp.UnixMicro()
 
@@ -423,7 +411,7 @@ func resolveEventName(event *analytics_dto.Event) string {
 //
 // Takes params (map[string]any) which is the target parameter map.
 // Takes event (*analytics_dto.Event) which provides the source data.
-func mapParams(params map[string]any, event *analytics_dto.Event) {
+func mapParams(ctx context.Context, params map[string]any, event *analytics_dto.Event) {
 	switch {
 	case event.URL != "" && strings.HasPrefix(event.URL, "http"):
 		params[paramPageLocation] = event.URL
@@ -451,7 +439,7 @@ func mapParams(params map[string]any, event *analytics_dto.Event) {
 	}
 
 	if event.Revenue != nil {
-		mapRevenue(params, event.Revenue)
+		mapRevenue(ctx, params, event.Revenue)
 	}
 }
 
@@ -460,23 +448,24 @@ func mapParams(params map[string]any, event *analytics_dto.Event) {
 //
 // Takes params (map[string]any) which is the target parameter map.
 // Takes revenue (*maths.Money) which provides the monetary data.
-func mapRevenue(params map[string]any, revenue *maths.Money) {
+func mapRevenue(ctx context.Context, params map[string]any, revenue *maths.Money) {
+	ctx, l := logger_domain.From(ctx, log)
 	revenueValue := *revenue
 	if currencyCode, currencyError := revenueValue.CurrencyCode(); currencyError == nil {
 		params["currency"] = currencyCode
 	} else {
-		log.Warn("Analytics GA4 revenue currency code extraction failed",
+		l.Warn(ctx, "Analytics GA4 revenue currency code extraction failed",
 			logger_domain.Error(currencyError))
 	}
 	if amount, amountError := revenueValue.Amount(); amountError == nil {
 		if floatValue, floatError := amount.Float64(); floatError == nil {
 			params["value"] = floatValue
 		} else {
-			log.Warn("Analytics GA4 revenue float conversion failed",
+			l.Warn(ctx, "Analytics GA4 revenue float conversion failed",
 				logger_domain.Error(floatError))
 		}
 	} else {
-		log.Warn("Analytics GA4 revenue amount extraction failed",
+		l.Warn(ctx, "Analytics GA4 revenue amount extraction failed",
 			logger_domain.Error(amountError))
 	}
 }

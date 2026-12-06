@@ -69,65 +69,13 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 }
 
 var (
-	staticNode_1                 *pikoruntime.TemplateNode // SOURCE: partials/modal-b.pk, LINE: 22
-	staticNode_1_child_0         *pikoruntime.TemplateNode // SOURCE: partials/modal-b.pk, LINE: 23
-	staticNode_1_child_0_child_0 *pikoruntime.TemplateNode // SOURCE: partials/modal-b.pk, LINE: 23
-	staticNode_1_child_1         *pikoruntime.TemplateNode // SOURCE: partials/modal-b.pk, LINE: 24
-	staticNode_1_child_1_child_0 *pikoruntime.TemplateNode // SOURCE: partials/modal-b.pk, LINE: 24
-	staticNode_1_child_2         *pikoruntime.TemplateNode // SOURCE: partials/modal-b.pk, LINE: 27
-	staticNode_1_child_2_child_0 *pikoruntime.TemplateNode // SOURCE: partials/modal-b.pk, LINE: 27
+	staticNode_1 *pikoruntime.TemplateNode // SOURCE: partials/modal-b.pk, LINE: 22
 )
 
 func init() {
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
-	staticNode_1.TagName = "div"
-	staticNode_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 4)
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "modal-b-wrapper"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_modal_b_d21b688d"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "modal-b"})
-	staticNode_1.Children = make([]*pikoruntime.TemplateNode, 0, 3)
-	staticNode_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_0.NodeType = pikoruntime.NodeElement
-	staticNode_1_child_0.TagName = "p"
-	staticNode_1_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
-	staticNode_1_child_0.Attributes = append(staticNode_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_modal_b_d21b688d"})
-	staticNode_1_child_0.Attributes = append(staticNode_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0"})
-	staticNode_1_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_0_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_0_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_0_child_0.TextContent = "Modal B content. This partial also has its own open() function."
-	staticNode_1_child_0.Children = append(staticNode_1_child_0.Children, staticNode_1_child_0_child_0)
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_0)
-	staticNode_1_child_1 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_1.NodeType = pikoruntime.NodeElement
-	staticNode_1_child_1.TagName = "button"
-	staticNode_1_child_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 4)
-	staticNode_1_child_1.Attributes = append(staticNode_1_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_modal_b_d21b688d"})
-	staticNode_1_child_1.Attributes = append(staticNode_1_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"})
-	staticNode_1_child_1.Attributes = append(staticNode_1_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "open-b-btn"})
-	staticNode_1_child_1.Attributes = append(staticNode_1_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-on:click", Value: "eyJmIjoib3BlbiIsImEiOltdfQ"})
-	staticNode_1_child_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_1_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_1_child_0.TextContent = " Open Modal B (local call) "
-	staticNode_1_child_1.Children = append(staticNode_1_child_1.Children, staticNode_1_child_1_child_0)
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_1)
-	staticNode_1_child_2 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_2.NodeType = pikoruntime.NodeElement
-	staticNode_1_child_2.TagName = "div"
-	staticNode_1_child_2.Attributes = make([]pikoruntime.HTMLAttribute, 0, 4)
-	staticNode_1_child_2.Attributes = append(staticNode_1_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_modal_b_d21b688d"})
-	staticNode_1_child_2.Attributes = append(staticNode_1_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2"})
-	staticNode_1_child_2.Attributes = append(staticNode_1_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "modal-b-status"})
-	staticNode_1_child_2.Attributes = append(staticNode_1_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "id", Value: "modal-b-status"})
-	staticNode_1_child_2.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_2_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_2_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_2_child_0.TextContent = "Closed"
-	staticNode_1_child_2.Children = append(staticNode_1_child_2.Children, staticNode_1_child_2_child_0)
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_2)
+	staticNode_1.PrerenderedHTML = []byte("<div p-key=\"r.0\" class=\"modal-b-wrapper\" partial=\"partials_modal_b_d21b688d\" partial_name=\"modal-b\"><p partial=\"partials_modal_b_d21b688d\" p-key=\"r.0:0\">Modal B content. This partial also has its own open() function.</p><button partial=\"partials_modal_b_d21b688d\" p-key=\"r.0:1\" class=\"open-b-btn\" p-on:click=\"eyJmIjoib3BlbiIsImEiOltdfQ\"> Open Modal B (local call) </button><div partial=\"partials_modal_b_d21b688d\" p-key=\"r.0:2\" class=\"modal-b-status\" id=\"modal-b-status\">Closed</div></div>")
 }
 func init() {
 	pikoruntime.RegisterASTFunc("testcase_089_partial_js_scoped_functions/dist/partials/partials_modal_b_d21b688d", BuildAST)

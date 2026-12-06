@@ -19,21 +19,52 @@
 package bootstrap
 
 import (
+	"bytes"
+	"context"
 	"encoding/hex"
 	"errors"
+	"log/slog"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"piko.sh/safedisk"
+
+	"piko.sh/piko/internal/logger/logger_domain"
 )
 
 func TestDoResolveCaptchaSecret_UsesConfigWhenProvided(t *testing.T) {
 	configSecret := "my-explicit-captcha-secret"
 
-	result := doResolveCaptchaSecret(configSecret)
+	result := doResolveCaptchaSecret(t.Context(), configSecret)
 
 	assert.Equal(t, []byte(configSecret), result)
+}
+
+func TestSecretResolution_LogsThroughTheContextLogger(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		resolve     func(ctx context.Context, configSecret string) []byte
+		name        string
+		wantMessage string
+	}{
+		{name: "the captcha secret source is logged on the caller's context", resolve: doResolveCaptchaSecret, wantMessage: "Using captcha secret from configuration"},
+		{name: "the CSRF secret source is logged on the caller's context", resolve: doResolveCSRFSecret, wantMessage: "Using CSRF secret from configuration"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var buffer bytes.Buffer
+			ctx := logger_domain.WithLogger(t.Context(), logger_domain.New(
+				slog.New(slog.NewJSONHandler(&buffer, &slog.HandlerOptions{Level: slog.LevelDebug})), "test"))
+
+			assert.Equal(t, []byte("configured"), tc.resolve(ctx, "configured"))
+			assert.Contains(t, buffer.String(), tc.wantMessage)
+		})
+	}
 }
 
 func TestDoResolveCaptchaSecret_WithTestCaptchaSandboxCreator(t *testing.T) {
@@ -50,7 +81,7 @@ func TestDoResolveCaptchaSecret_WithTestCaptchaSandboxCreator(t *testing.T) {
 		}
 		defer func() { testCaptchaSandboxCreator = oldCreator }()
 
-		result := doResolveCaptchaSecret("")
+		result := doResolveCaptchaSecret(t.Context(), "")
 
 		assert.Equal(t, expectedSecret, result)
 	})
@@ -64,7 +95,7 @@ func TestDoResolveCaptchaSecret_WithTestCaptchaSandboxCreator(t *testing.T) {
 		}
 		defer func() { testCaptchaSandboxCreator = oldCreator }()
 
-		result := doResolveCaptchaSecret("")
+		result := doResolveCaptchaSecret(t.Context(), "")
 
 		assert.Len(t, result, captchaSecretLength)
 
@@ -80,7 +111,7 @@ func TestDoResolveCaptchaSecret_WithTestCaptchaSandboxCreator(t *testing.T) {
 		}
 		defer func() { testCaptchaSandboxCreator = oldCreator }()
 
-		result := doResolveCaptchaSecret("")
+		result := doResolveCaptchaSecret(t.Context(), "")
 
 		assert.Len(t, result, captchaSecretLength)
 	})
@@ -96,7 +127,7 @@ func TestDoResolveCaptchaSecret_WithTestCaptchaSandboxCreator(t *testing.T) {
 		}
 		defer func() { testCaptchaSandboxCreator = oldCreator }()
 
-		result := doResolveCaptchaSecret("")
+		result := doResolveCaptchaSecret(t.Context(), "")
 
 		assert.Len(t, result, captchaSecretLength)
 	})

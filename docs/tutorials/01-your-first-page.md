@@ -4,13 +4,13 @@ description: Build an About page with dynamic data, styling, and conditional ren
 nav:
   sidebar:
     section: "tutorials"
-    subsection: "getting-started"
+    subsection: "learning-path"
     order: 10
 ---
 
 # Your first page
 
-In this tutorial we build an "About" page that pulls data from a Go struct and styles itself with scoped CSS. The page swaps content on a boolean and slots into a shared layout partial.
+Build an About page with data from a Go struct, scoped styles, a hiring banner and a list of team members. Then add the page to a shared navigation layout.
 
 <p align="center">
   <img src="../diagrams/tutorial-01-preview.svg"
@@ -20,10 +20,10 @@ In this tutorial we build an "About" page that pulls data from a Go struct and s
 
 ## Prerequisites
 
-Make sure you have:
-- Read [Concepts](../get-started/concepts.md) for the Piko vocabulary
-- Installed the Piko CLI and scaffolded a project (see [Install and run](../get-started/install.md))
-- Started the dev server with `air` or `go run ./cmd/main/main.go dev`
+Before you start, make sure you have:
+
+- Installed the Piko CLI and scaffolded a project (see [Install and run](../get-started/install.md)).
+- Started the dev server with `air`, which regenerates and reloads the page each time you save.
 
 ## Step 1: Create your first page
 
@@ -50,13 +50,13 @@ func Render(r *piko.RequestData, props piko.NoProps) (piko.NoResponse, piko.Meta
 </script>
 ```
 
-Visit `http://localhost:8080/about`. The heading and welcome text appear. The dev server reloads on save.
+Open `http://localhost:8080/about` to see the heading and welcome text.
 
-For the file format and the `Render` signature see [pk-file format reference](../reference/pk-file-format.md).
+For the file format and the `Render` signature, see the [PK file format reference](../reference/pk-file-format.md).
 
 ## Step 2: Add dynamic data
 
-Define a `Response` struct so the template can read fields from it. Update the `<script>` section:
+A page gets its data from the struct that `Render` returns, so we define a `Response` struct whose fields the template can read. Update the `<script>` section:
 
 ```piko
 <script type="application/x-go">
@@ -104,11 +104,11 @@ Update the `<template>` to use this data:
 </template>
 ```
 
-Reload `/about`. The page renders the company name, mission, founding year, and team size. For the full `{{ ... }}` expression grammar see [template syntax reference](../reference/template-syntax.md).
+Reload `/about`, and the page now shows the company name, mission, founding year and team size. For the full `{{ ... }}` expression grammar, see the [template syntax reference](../reference/template-syntax.md).
 
 ## Step 3: Add scoped styles
 
-Add a `<style>` section to style your page:
+Add a `<style>` section at the end of the file.
 
 ```html
 <style>
@@ -146,23 +146,17 @@ Add a `<style>` section to style your page:
                 letter-spacing: 0.05em;
                 margin-bottom: 0.5rem;
             }
-            span {
-                display: block;
-                color: #1f2937;
-                font-size: 1.5rem;
-                font-weight: 600;
-            }
         }
     }
 }
 </style>
 ```
 
-Reload `/about`. The heading turns purple and the stat blocks gain padding and rounded corners. Piko scopes styles to this page automatically. For the full scoping model see [how to scope and bridge component CSS](../how-to/templates/scoped-css.md).
+Reload `/about`. The heading turns purple and the stat blocks gain padding and rounded corners. Piko scopes these styles to this page automatically, so they cannot leak into other pages. For the full scoping model, see [how to scope and bridge component CSS](../how-to/templates/scoped-css.md).
 
 ## Step 4: Add conditional rendering
 
-Add an `IsHiring` field and a banner that shows only when it is `true`. Update your Response:
+Next we add an `IsHiring` field and a banner that shows only when it is `true`. Update your `Response` and `Render`:
 
 ```go
 type Response struct {
@@ -186,7 +180,7 @@ func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, e
 }
 ```
 
-Update the template:
+Update the template. Besides the banner, this version moves each stat value into a `<span>` so that it can have its own style:
 
 ```piko
 <template>
@@ -217,9 +211,15 @@ Update the template:
 </template>
 ```
 
-Add styles for the banner:
+Add these rules inside the `<style>` section for the banner and the new stat values:
 
 ```css
+.about-page .stats .stat span {
+    display: block;
+    color: #1f2937;
+    font-size: 1.5rem;
+    font-weight: 600;
+}
 .hiring-banner {
     background: linear-gradient(135deg, #6F47EB 0%, #8B5CF6 100%);
     color: white;
@@ -259,13 +259,13 @@ Add styles for the banner:
 }
 ```
 
-Change `IsHiring: true` to `false` and reload. The hiring banner disappears and the "not hiring" block takes its place.
+Reload `/about` to see the purple hiring banner. Then change `IsHiring: true` to `false` and reload again, and the banner disappears while the "not hiring" block takes its place. Change the value back to `true` before you continue.
 
-For `p-if`, `p-else`, and the `<piko:a>` meta-element see [directives reference](../reference/directives.md).
+For `p-if`, `p-else` and the `<piko:a>` element, see the [directives reference](../reference/directives.md).
 
 ## Step 5: Render a list
 
-Add a `Leaders` slice and loop over it. Update your Response:
+Add a `Leaders` slice to `Response` and populate it in `Render`.
 
 ```go
 type TeamMember struct {
@@ -300,13 +300,13 @@ func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, e
 }
 ```
 
-Add this section below the `.stats` block in your template:
+Add this section below the `.stats` block in your template. The `p-key` attribute gives each repeated card a stable identity:
 
 ```piko
 <div class="team-section">
   <h2>Leadership Team</h2>
   <div class="team-grid">
-    <div p-for="member in state.Leaders" class="team-member">
+    <div p-for="member in state.Leaders" p-key="member.Name" class="team-member">
       <h3>{{ member.Name }}</h3>
       <p>{{ member.Role }}</p>
     </div>
@@ -314,7 +314,7 @@ Add this section below the `.stats` block in your template:
 </div>
 ```
 
-Add styles:
+Add these styles to the `<style>` section:
 
 ```css
 .team-section {
@@ -349,11 +349,11 @@ Add styles:
 }
 ```
 
-Reload `/about`. Three leadership cards appear. For the `(index, item) in collection` form see [directives reference](../reference/directives.md#p-for).
+Reload `/about`, and three leadership cards appear. For the `(index, item) in collection` form, see the [directives reference](../reference/directives.md#p-for).
 
 ## Step 6: Use a layout partial
 
-Most pages share a header and footer. Create `partials/layout.pk`:
+Most pages share a header and footer, and the scaffold already contains a layout partial for them at `partials/layout.pk`. Replace the contents of that file with the following. The scaffolded home page also uses this layout, so it picks up the new header and footer too:
 
 ```piko
 <template>
@@ -433,7 +433,7 @@ func Render(r *piko.RequestData, props Props) (piko.NoResponse, piko.Metadata, e
 </style>
 ```
 
-Wrap your about page with the layout:
+Now wrap your about page with the layout by changing its template and its imports:
 
 ```piko
 <template>
@@ -461,15 +461,15 @@ import (
 </script>
 ```
 
-Replace `myapp` with your module name from `go.mod`. Reload `/about`. The page now has the dark header and grey footer.
+Replace `myapp` with your module name from `go.mod`, then reload `/about`. The page now has the dark header and grey footer.
 
-The layout's template reads `{{ props.CompanyName }}` directly because `Render` returns `piko.NoResponse{}` and the partial has nothing of its own to expose. Pages that build a `Response` keep using `state.X` for the rendered values.
+The layout reads `{{ props.CompanyName }}` from the props supplied by the page. Since its `Render` returns `piko.NoResponse{}`, the layout has no state fields of its own.
 
-For partial imports, props, and the `server.` prefix see [how to passing props to partials](../how-to/partials/passing-props.md).
+For partial imports, props and the `server.` prefix, see [how to pass props to partials](../how-to/partials/passing-props.md).
 
 ## Step 7: Mark the active navigation link
 
-Add a `CurrentPage` prop so the layout marks the current entry with an `active` class. Update `partials/layout.pk`:
+A visitor should be able to see which page they are on, so we add a `CurrentPage` prop that lets the layout mark the current link with an `active` class. Update `partials/layout.pk`:
 
 ```piko
 <template>
@@ -520,7 +520,7 @@ func Render(r *piko.RequestData, props Props) (piko.NoResponse, piko.Metadata, e
 </style>
 ```
 
-Pass `current_page` from the about page:
+Then pass `current_page` from the about page:
 
 ```html
 <piko:partial
@@ -533,11 +533,11 @@ Pass `current_page` from the about page:
 </piko:partial>
 ```
 
-Reload `/about`. The "About" link in the nav has a purple underline.
+Reload `/about`, and the "About" link in the navigation has a purple underline.
 
 ## Complete example
 
-Here is the full `pages/about.pk`:
+Here is the full `pages/about.pk`, so you can compare it with your own file:
 
 ```piko
 <template>
@@ -575,7 +575,7 @@ Here is the full `pages/about.pk`:
       <div class="team-section">
         <h2>Leadership Team</h2>
         <div class="team-grid">
-          <div p-for="member in state.Leaders" class="team-member">
+          <div p-for="member in state.Leaders" p-key="member.Name" class="team-member">
             <h3>{{ member.Name }}</h3>
             <p>{{ member.Role }}</p>
           </div>
@@ -746,8 +746,11 @@ body {
 
 ## Where to next
 
+When you are ready, continue with one of these:
+
 - Next tutorial: [Adding interactivity](02-adding-interactivity.md) adds a client-side counter and a todo list.
-- Reference: [PK file format reference](../reference/pk-file-format.md) for every field on `RequestData` and `Metadata`, [directives reference](../reference/directives.md) for `p-if`, `p-else`, `p-for`, and [template syntax reference](../reference/template-syntax.md) for `{{ ... }}` expressions.
+- Concepts: [Concepts](../get-started/concepts.md) names the other pieces of Piko you will meet in later tutorials.
+- Reference: [PK file format reference](../reference/pk-file-format.md) for every field on `RequestData` and `Metadata`, [directives reference](../reference/directives.md) for `p-if`, `p-else` and `p-for`, and [template syntax reference](../reference/template-syntax.md) for `{{ ... }}` expressions.
 - Explanation: [About PK files](../explanation/about-pk-files.md) and [About SSR](../explanation/about-ssr.md) cover the rendering model.
-- How-to: [Pass props to partials](../how-to/partials/passing-props.md) to reuse the layout across other pages, [scoped CSS](../how-to/templates/scoped-css.md), and [conditional rendering](../how-to/templates/conditionals.md).
+- How-to: [Pass props to partials](../how-to/partials/passing-props.md) to reuse the layout across other pages, [scoped CSS](../how-to/templates/scoped-css.md) and [conditional rendering](../how-to/templates/conditionals.md).
 - Runnable source: [`examples/scenarios/001_hello_world/`](../../examples/scenarios/001_hello_world/) and [`examples/scenarios/005_blog_with_layout/`](../../examples/scenarios/005_blog_with_layout/).

@@ -24,7 +24,6 @@ import (
 	"fmt"
 	"os"
 
-	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/config/config_domain"
 	"piko.sh/piko/internal/daemon/daemon_domain"
 	"piko.sh/piko/internal/logger/logger_adapters/driver_handlers"
@@ -67,6 +66,10 @@ const (
 type daemonBuilderFunc func(ctx context.Context, c *Container, dependencies *Dependencies) (daemon_domain.DaemonService, error)
 
 var (
+	// errAppRouterNil is returned when the bootstrap dependencies have no application
+	// router.
+	errAppRouterNil = errors.New("appRouter dependency cannot be nil")
+
 	// builders maps run mode strings to their builder functions using the Strategy pattern.
 	// New run modes are added by inserting a single entry.
 	builders = map[string]daemonBuilderFunc{
@@ -88,59 +91,89 @@ var (
 // cannot be resolved.
 func ConfigAndContainer(ctx context.Context, dependencies *Dependencies, opts ...Option) (*Container, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("Bootstrap Phase 1: Initialising container and resolving configuration...")
+	l.Internal(ctx, "Bootstrap Phase 1: Initialising container and resolving configuration...")
 
 	if dependencies.AppRouter == nil {
-		err := errors.New("appRouter dependency cannot be nil")
-		l.Error("Bootstrap validation failed", logger_domain.Error(err))
-		return nil, fmt.Errorf("validating bootstrap dependencies: %w", err)
+		return nil, fmt.Errorf("validating bootstrap dependencies: %w", errAppRouterNil)
 	}
 
 	container := NewContainer(opts...)
 
 	container.applyAutoMemoryLimit(ctx)
 
-	l.Internal("Validating provider configuration...")
+	l.Internal(ctx, "Validating provider configuration...")
 	if err := container.ValidateProviderConfiguration(); err != nil {
-		l.Error("Provider configuration validation failed", logger_domain.Error(err))
 		return nil, fmt.Errorf("validating provider configuration: %w", err)
 	}
 
-	l.Internal("Resolving server configuration from programmatic options...")
+	if err := registerConfigResolvers(container.configResolvers); err != nil {
+		return nil, fmt.Errorf("registering configuration resolvers: %w", err)
+	}
+
+	l.Internal(ctx, "Resolving server configuration from programmatic options...")
 	loadCtx, err := resolveServerConfig(&container.serverConfig, container.configServerOverrides, container.configResolvers)
 	if err != nil {
 		return nil, fmt.Errorf("failed to resolve server configuration: %w", err)
 	}
-	summary, _ := config_domain.Summarise(loadCtx)
-	l.Internal(summary)
-
-	if container.websiteConfigOverride != nil {
-		l.Internal("Using programmatic website configuration (WithWebsiteConfig)")
-		container.websiteConfig = *container.websiteConfigOverride
+	if summary, summaryErr := config_domain.Summarise(loadCtx); summaryErr != nil {
+		l.Internal(ctx, "Configuration summary unavailable", logger_domain.Error(summaryErr))
 	} else {
-		l.Internal("No website configuration supplied; using defaults. Pass WithWebsiteConfig to set theme, fonts, locales, and favicons.")
-		container.websiteConfig = config.WebsiteConfig{}
+		l.Internal(ctx, summary)
+	}
+
+	if err := container.applyWebsiteConfig(ctx); err != nil {
+		return nil, err
 	}
 
 	applyCanonicalBaseURL(container)
 
 	resolveFaviconSources(container)
 
-	l.Internal("Initialising logger from configuration...")
-	otelOpts := buildOtelSetupOptions(ctx, container)
-	_, loggerShutdown, err := logger.Initialise(ctx, container.serverConfig.Logger, NewOtelSetupConfig(&container.serverConfig), otelOpts)
-	if err != nil {
-		l.Error("Failed to initialise logger from configuration, continuing with default logger", logger_domain.Error(err))
-	} else {
-		l.Internal("Logger initialised from configuration")
-		if loggerShutdown != nil {
-			shutdown.Register(ctx, "Logger", loggerShutdown)
-		}
-	}
+	initialiseConfiguredLogger(ctx, container)
 
 	initialiseGlobalServices(container)
 
 	return container, nil
+}
+
+// applyWebsiteConfig resolves the website configuration and stores it on the container.
+//
+// Returns error when the website configuration cannot be resolved.
+func (c *Container) applyWebsiteConfig(ctx context.Context) error {
+	ctx, l := logger_domain.From(ctx, log)
+
+	websiteConfig, websiteConfigFingerprint, err := c.resolveWebsiteConfig(ctx)
+	if err != nil {
+		return fmt.Errorf("resolving website configuration: %w", err)
+	}
+	c.websiteConfig = websiteConfig
+	c.websiteConfigFingerprint = websiteConfigFingerprint
+	if c.websiteConfigOverride != nil {
+		l.Internal(ctx, "Using programmatic website configuration (WithWebsiteConfig)")
+	} else {
+		l.Internal(ctx, "No programmatic website configuration; using config.json at the project root when present.")
+	}
+	return nil
+}
+
+// initialiseConfiguredLogger replaces the default logger with one built from the resolved
+// server configuration, keeping the default logger when that fails.
+//
+// Takes container (*Container) which provides the resolved configuration.
+func initialiseConfiguredLogger(ctx context.Context, container *Container) {
+	ctx, l := logger_domain.From(ctx, log)
+	l.Internal(ctx, "Initialising logger from configuration...")
+
+	otelOpts := buildOtelSetupOptions(ctx, container)
+	_, loggerShutdown, err := logger.Initialise(ctx, container.serverConfig.Logger, NewOtelSetupConfig(&container.serverConfig), otelOpts)
+	if err != nil {
+		l.Error(ctx, "Failed to initialise logger from configuration, continuing with default logger", logger_domain.Error(err))
+		return
+	}
+	l.Internal(ctx, "Logger initialised from configuration")
+	if loggerShutdown != nil {
+		shutdown.Register(ctx, "Logger", loggerShutdown)
+	}
 }
 
 // Daemon performs the second phase of initialisation. It takes a fully configured
@@ -154,25 +187,25 @@ func ConfigAndContainer(ctx context.Context, dependencies *Dependencies, opts ..
 // Returns error when the run mode is unknown or daemon assembly fails.
 func Daemon(ctx context.Context, runMode string, container *Container, dependencies *Dependencies) (daemon_domain.DaemonService, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("Bootstrap Phase 2: Assembling daemon services...", logger_domain.String(logKeyRunMode, runMode))
+	l.Internal(ctx, "Bootstrap Phase 2: Assembling daemon services...", logger_domain.String(logKeyRunMode, runMode))
 
 	builder, ok := builders[runMode]
 	if !ok {
 		err := fmt.Errorf("invalid or unknown run mode: %q", runMode)
-		l.Error("Could not find a builder for the run mode", logger_domain.Error(err), logger_domain.String(logKeyRunMode, runMode))
+		l.Error(ctx, "Could not find a builder for the run mode", logger_domain.Error(err), logger_domain.String(logKeyRunMode, runMode))
 		return nil, fmt.Errorf("selecting daemon builder: %w", err)
 	}
 
 	container.SetSEOProductionMode(runMode == runModeProd)
 
-	l.Internal("Selected builder, assembling daemon...", logger_domain.String(logKeyRunMode, runMode))
+	l.Internal(ctx, "Selected builder, assembling daemon...", logger_domain.String(logKeyRunMode, runMode))
 	daemon, err := builder(ctx, container, dependencies)
 	if err != nil {
-		l.Error("Daemon assembly failed", logger_domain.Error(err), logger_domain.String(logKeyRunMode, runMode))
+		l.Error(ctx, "Daemon assembly failed", logger_domain.Error(err), logger_domain.String(logKeyRunMode, runMode))
 		return nil, fmt.Errorf("failed to build daemon for mode %s: %w", runMode, err)
 	}
 
-	l.Notice("Daemon successfully bootstrapped and ready to run.")
+	l.Notice(ctx, "Daemon successfully bootstrapped and ready to run.")
 	return daemon, nil
 }
 
@@ -180,7 +213,9 @@ func Daemon(ctx context.Context, runMode string, container *Container, dependenc
 // overrides and resolver placeholders.
 //
 // piko itself reads no files, env vars, or CLI flags. Only the Defaults, Programmatic,
-// Resolvers, ProgrammaticOverrides and Validation passes from config_domain run here.
+// ProgrammaticOverrides, Resolvers and Validation passes from config_domain run here. The
+// Resolvers pass runs after the overrides so that placeholder strings passed to With*
+// options (for example "env:DB_PASSWORD") are expanded.
 //
 // Takes target (*ServerConfig) which is populated in place.
 // Takes overrides (*ServerConfig) which carries the user's With* option values. May be
@@ -198,8 +233,8 @@ func resolveServerConfig(target *ServerConfig, overrides *ServerConfig, resolver
 		PassOrder: []config_domain.Pass{
 			config_domain.PassDefaults,
 			config_domain.PassProgrammatic,
-			config_domain.PassResolvers,
 			config_domain.PassProgrammaticOverrides,
+			config_domain.PassResolvers,
 			config_domain.PassValidation,
 		},
 		FileReader:           nil,
@@ -223,6 +258,23 @@ func resolveServerConfig(target *ServerConfig, overrides *ServerConfig, resolver
 		return nil, fmt.Errorf("validating server paths: %w", err)
 	}
 	return ctx, nil
+}
+
+// registerConfigResolvers adds the resolvers supplied through WithConfigResolvers to the
+// global resolver registry, so that Secret[T] fields resolved at request time can use
+// them as well as the server configuration loader.
+//
+// Takes resolvers ([]config_domain.Resolver) which are the user-supplied resolvers.
+//
+// Returns error when a resolver is nil or has an empty prefix.
+func registerConfigResolvers(resolvers []config_domain.Resolver) error {
+	registry := config_domain.GetGlobalResolverRegistry()
+	for _, resolver := range resolvers {
+		if err := registry.Register(resolver); err != nil {
+			return fmt.Errorf("registering config resolver: %w", err)
+		}
+	}
+	return nil
 }
 
 // validateBaseDir checks that the configured base directory exists and is a directory.
@@ -273,17 +325,17 @@ func buildOtelSetupOptions(ctx context.Context, container *Container) *driver_ha
 	if monitoringService != nil {
 		opts.AdditionalSpanProcessors = append(opts.AdditionalSpanProcessors, monitoringService.SpanProcessor())
 		opts.AdditionalMetricReaders = append(opts.AdditionalMetricReaders, monitoringService.MetricsReader())
-		l.Internal("Monitoring service OTEL components registered")
+		l.Internal(ctx, "Monitoring service OTEL components registered")
 	}
 
 	for _, p := range extraSpanProcessors {
 		opts.AdditionalSpanProcessors = append(opts.AdditionalSpanProcessors, p)
-		l.Internal("Additional span processor registered for OTEL setup")
+		l.Internal(ctx, "Additional span processor registered for OTEL setup")
 	}
 
 	if metricsExporter != nil {
 		opts.AdditionalMetricReaders = append(opts.AdditionalMetricReaders, metricsExporter.Reader())
-		l.Internal("Metrics exporter reader registered")
+		l.Internal(ctx, "Metrics exporter reader registered")
 	}
 
 	return &opts

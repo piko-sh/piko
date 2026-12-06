@@ -334,9 +334,9 @@ func (m *rateLimitMiddleware) resolveClientIdentity(r *http.Request) string {
 func (m *rateLimitMiddleware) resolveClientAddress(r *http.Request) string {
 	if security_dto.ClientIPFromRequest(r) == "" {
 		m.missingClientIPOnce.Do(func() {
-			_, l := logger_domain.From(r.Context(), log)
+			ctx, l := logger_domain.From(r.Context(), log)
 
-			l.Warn("Rate limiting could not resolve a client IP, so it is keying on the peer address "+
+			l.Warn(ctx, "Rate limiting could not resolve a client IP, so it is keying on the peer address "+
 				"and refusing requests that have none",
 				logger_domain.String(logFieldPath, r.URL.Path))
 		})

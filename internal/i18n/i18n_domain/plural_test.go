@@ -216,6 +216,62 @@ func TestSelectPluralForm_UnknownLocale(t *testing.T) {
 	assert.Equal(t, "plural", result)
 }
 
+func TestSelectPluralForm_ThreeForms(t *testing.T) {
+	forms := []string{"first", "second", "third"}
+
+	tests := []struct {
+		name     string
+		locale   string
+		expected string
+		count    int
+	}{
+		{name: "en zero", locale: "en", count: 0, expected: "first"},
+		{name: "en one", locale: "en", count: 1, expected: "second"},
+		{name: "en two", locale: "en", count: 2, expected: "third"},
+		{name: "en many", locale: "en", count: 21, expected: "third"},
+		{name: "en negative one", locale: "en", count: -1, expected: "third"},
+		{name: "en-GB zero", locale: "en-GB", count: 0, expected: "first"},
+		{name: "en-GB one", locale: "en-GB", count: 1, expected: "second"},
+		{name: "en-GB other", locale: "en-GB", count: 7, expected: "third"},
+		{name: "de zero", locale: "de", count: 0, expected: "first"},
+		{name: "de one", locale: "de", count: 1, expected: "second"},
+		{name: "de other", locale: "de", count: 3, expected: "third"},
+		{name: "empty locale zero", locale: "", count: 0, expected: "first"},
+		{name: "empty locale one", locale: "", count: 1, expected: "second"},
+		{name: "empty locale other", locale: "", count: 4, expected: "third"},
+		{name: "fr zero", locale: "fr", count: 0, expected: "first"},
+		{name: "fr one", locale: "fr", count: 1, expected: "second"},
+		{name: "fr other", locale: "fr", count: 2, expected: "third"},
+		{name: "ja zero", locale: "ja", count: 0, expected: "first"},
+		{name: "ja one", locale: "ja", count: 1, expected: "third"},
+		{name: "ja other", locale: "ja", count: 5, expected: "third"},
+		{name: "ru one", locale: "ru", count: 1, expected: "first"},
+		{name: "ru few", locale: "ru", count: 3, expected: "second"},
+		{name: "ru many", locale: "ru", count: 0, expected: "third"},
+		{name: "uk-UA few", locale: "uk-UA", count: 22, expected: "second"},
+		{name: "pl one", locale: "pl", count: 1, expected: "first"},
+		{name: "pl few", locale: "pl", count: 4, expected: "second"},
+		{name: "pl many", locale: "pl", count: 12, expected: "third"},
+		{name: "ar zero", locale: "ar", count: 0, expected: "first"},
+		{name: "ar few", locale: "ar", count: 5, expected: "second"},
+		{name: "ar many", locale: "ar", count: 11, expected: "third"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			assert.Equal(t, tc.expected, SelectPluralForm(tc.count, tc.locale, forms))
+		})
+	}
+}
+
+func TestSelectPluralForm_EnglishZeroOneOtherSentence(t *testing.T) {
+	forms := SplitPluralForms("no items|one item|${count} items")
+
+	assert.Equal(t, "no items", SelectPluralForm(0, "en", forms))
+	assert.Equal(t, "one item", SelectPluralForm(1, "en", forms))
+	assert.Equal(t, "${count} items", SelectPluralForm(2, "en", forms))
+}
+
 func TestGetPluralCategory_NegativeNumbers(t *testing.T) {
 	category := getPluralCategory(-1, "en")
 	assert.Equal(t, pluralOther, category)
@@ -251,4 +307,35 @@ func BenchmarkSelectPluralForm(b *testing.B) {
 		_ = SelectPluralForm(i%100, "en", forms)
 		i++
 	}
+}
+
+func TestBaseLanguage(t *testing.T) {
+	assert.Equal(t, "en", BaseLanguage("en-GB"))
+	assert.Equal(t, "en", BaseLanguage("en"))
+	assert.Equal(t, "zh", BaseLanguage("zh-Hant-TW"))
+	assert.Empty(t, BaseLanguage(""))
+}
+
+func TestLocaleHasFewCategory_AgreesWithPluralCategory(t *testing.T) {
+	locales := []string{"en", "en-GB", "fr", "de", "ru", "uk-UA", "be", "sr", "hr", "bs", "pl", "pl-PL", "ar", "zh", "ja", "ko", "vi", "th", "id", "ms"}
+
+	for _, locale := range locales {
+		t.Run(locale, func(t *testing.T) {
+			producesFew := false
+			for count := range 200 {
+				if getPluralCategory(count, locale) == pluralFew {
+					producesFew = true
+					break
+				}
+			}
+			assert.Equal(t, producesFew, localeHasFewCategory(locale),
+				"a locale reads three forms as one|few|other exactly when its rules produce few")
+		})
+	}
+}
+
+func TestGetPluralCategory_UnlistedLanguageUsesOneOther(t *testing.T) {
+	assert.Equal(t, pluralOne, getPluralCategory(1, "xx-YY"))
+	assert.Equal(t, pluralOther, getPluralCategory(0, "xx-YY"))
+	assert.Equal(t, pluralOther, getPluralCategory(2, "xx-YY"))
 }

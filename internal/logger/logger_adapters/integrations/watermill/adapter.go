@@ -19,6 +19,8 @@
 package watermill
 
 import (
+	"context"
+
 	"github.com/ThreeDotsLabs/watermill"
 	"piko.sh/piko/internal/logger/logger_domain"
 )
@@ -27,7 +29,7 @@ import (
 // Watermill components to use Piko's logging system.
 type Adapter struct {
 	// logger provides structured logging for the Watermill adapter.
-	logger logger_domain.Logger
+	logger *logger_domain.Logger
 }
 
 // Error logs an error-level message with fields.
@@ -36,7 +38,7 @@ type Adapter struct {
 // Takes err (error) which is the error to include in the log entry.
 // Takes fields (watermill.LogFields) which provides additional context.
 func (a *Adapter) Error(message string, err error, fields watermill.LogFields) {
-	a.logger.Error(message, a.convertFields(fields, logger_domain.Error(err))...)
+	a.logger.Error(context.Background(), message, a.convertFields(fields, logger_domain.Error(err))...)
 }
 
 // Info logs an info-level message with fields. Watermill's internal logs are framework
@@ -45,7 +47,7 @@ func (a *Adapter) Error(message string, err error, fields watermill.LogFields) {
 // Takes message (string) which is the message to log.
 // Takes fields (watermill.LogFields) which provides structured context.
 func (a *Adapter) Info(message string, fields watermill.LogFields) {
-	a.logger.Internal(message, a.convertFields(fields)...)
+	a.logger.Internal(context.Background(), message, a.convertFields(fields)...)
 }
 
 // Debug logs a debug-level message with fields. Watermill's debug logs are framework
@@ -54,7 +56,7 @@ func (a *Adapter) Info(message string, fields watermill.LogFields) {
 // Takes message (string) which is the message to log.
 // Takes fields (watermill.LogFields) which contains structured data for the log entry.
 func (a *Adapter) Debug(message string, fields watermill.LogFields) {
-	a.logger.Internal(message, a.convertFields(fields)...)
+	a.logger.Internal(context.Background(), message, a.convertFields(fields)...)
 }
 
 // Trace logs a trace-level message with fields. Watermill's trace logs are deep framework
@@ -63,7 +65,7 @@ func (a *Adapter) Debug(message string, fields watermill.LogFields) {
 // Takes message (string) which is the message to log.
 // Takes fields (watermill.LogFields) which contains structured data for the log entry.
 func (a *Adapter) Trace(message string, fields watermill.LogFields) {
-	a.logger.Trace(message, a.convertFields(fields)...)
+	a.logger.Trace(context.Background(), message, a.convertFields(fields)...)
 }
 
 // With returns a new logger with the given fields added to all subsequent log calls.
@@ -110,14 +112,12 @@ func (*Adapter) convertFields(fields watermill.LogFields, extraFields ...logger_
 	return pikoFields
 }
 
-// NewAdapter creates a new Watermill logger adapter that wraps a Piko logger. Watermill's
-// LoggerAdapter interface has no context.Context, so the adapter must hold a concrete
-// logger instance.
+// NewAdapter routes Watermill log records through a Piko logger.
 //
-// Takes logger (logger_domain.Logger) which is the Piko logger to adapt.
+// Takes logger (*logger_domain.Logger) which is the Piko logger to adapt.
 //
 // Returns watermill.LoggerAdapter which wraps the Piko logger for use with Watermill
 // event handling.
-func NewAdapter(logger logger_domain.Logger) watermill.LoggerAdapter {
+func NewAdapter(logger *logger_domain.Logger) watermill.LoggerAdapter {
 	return &Adapter{logger: logger}
 }

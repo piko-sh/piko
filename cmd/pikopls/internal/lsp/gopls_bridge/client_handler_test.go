@@ -56,7 +56,7 @@ func TestClientHandlerProgress(t *testing.T) {
 		t.Parallel()
 
 		handler := newClientHandler(t.TempDir())
-		require.NoError(t, handler.Progress(context.Background(), &protocol.ProgressParams{
+		require.NoError(t, handler.Progress(t.Context(), &protocol.ProgressParams{
 			Value: map[string]any{"kind": "end"},
 		}))
 		assert.True(t, isClosed(handler.ready))
@@ -66,7 +66,7 @@ func TestClientHandlerProgress(t *testing.T) {
 		t.Parallel()
 
 		handler := newClientHandler(t.TempDir())
-		require.NoError(t, handler.Progress(context.Background(), &protocol.ProgressParams{
+		require.NoError(t, handler.Progress(t.Context(), &protocol.ProgressParams{
 			Value: map[string]any{"kind": "begin"},
 		}))
 		assert.False(t, isClosed(handler.ready))
@@ -76,7 +76,7 @@ func TestClientHandlerProgress(t *testing.T) {
 		t.Parallel()
 
 		handler := newClientHandler(t.TempDir())
-		require.NoError(t, handler.Progress(context.Background(), &protocol.ProgressParams{Value: "not-a-map"}))
+		require.NoError(t, handler.Progress(t.Context(), &protocol.ProgressParams{Value: "not-a-map"}))
 		assert.False(t, isClosed(handler.ready))
 	})
 
@@ -84,7 +84,7 @@ func TestClientHandlerProgress(t *testing.T) {
 		t.Parallel()
 
 		handler := newClientHandler(t.TempDir())
-		require.NoError(t, handler.Progress(context.Background(), &protocol.ProgressParams{
+		require.NoError(t, handler.Progress(t.Context(), &protocol.ProgressParams{
 			Value: map[string]any{"kind": 42},
 		}))
 		assert.False(t, isClosed(handler.ready))
@@ -109,7 +109,7 @@ func TestClientHandlerPublishDiagnostics(t *testing.T) {
 		})
 
 		params := &protocol.PublishDiagnosticsParams{URI: "file:///x.pk.go"}
-		require.NoError(t, handler.PublishDiagnostics(context.Background(), params))
+		require.NoError(t, handler.PublishDiagnostics(t.Context(), params))
 
 		mu.Lock()
 		defer mu.Unlock()
@@ -121,7 +121,7 @@ func TestClientHandlerPublishDiagnostics(t *testing.T) {
 		t.Parallel()
 
 		handler := newClientHandler(t.TempDir())
-		require.NoError(t, handler.PublishDiagnostics(context.Background(), &protocol.PublishDiagnosticsParams{}))
+		require.NoError(t, handler.PublishDiagnostics(t.Context(), &protocol.PublishDiagnosticsParams{}))
 	})
 }
 
@@ -131,7 +131,7 @@ func TestClientHandlerWorkspaceFolders(t *testing.T) {
 	root := t.TempDir()
 	handler := newClientHandler(root)
 
-	folders, err := handler.WorkspaceFolders(context.Background())
+	folders, err := handler.WorkspaceFolders(t.Context())
 	require.NoError(t, err)
 	require.Len(t, folders, 1)
 	assert.Equal(t, string(fileURI(root)), folders[0].URI)
@@ -142,7 +142,7 @@ func TestClientHandlerConfiguration(t *testing.T) {
 	t.Parallel()
 
 	handler := newClientHandler(t.TempDir())
-	result, err := handler.Configuration(context.Background(), &protocol.ConfigurationParams{
+	result, err := handler.Configuration(t.Context(), &protocol.ConfigurationParams{
 		Items: []protocol.ConfigurationItem{{}, {}, {}},
 	})
 	require.NoError(t, err)
@@ -156,7 +156,7 @@ func TestClientHandlerApplyEditRefused(t *testing.T) {
 	t.Parallel()
 
 	handler := newClientHandler(t.TempDir())
-	response, err := handler.ApplyEdit(context.Background(), &protocol.ApplyWorkspaceEditParams{})
+	response, err := handler.ApplyEdit(t.Context(), &protocol.ApplyWorkspaceEditParams{})
 	require.NoError(t, err)
 	require.NotNil(t, response)
 	assert.False(t, response.Applied, "gopls-originated edits are never applied to .pk files")
@@ -166,7 +166,7 @@ func TestClientHandlerShowMessageRequestDeclines(t *testing.T) {
 	t.Parallel()
 
 	handler := newClientHandler(t.TempDir())
-	action, err := handler.ShowMessageRequest(context.Background(), &protocol.ShowMessageRequestParams{})
+	action, err := handler.ShowMessageRequest(t.Context(), &protocol.ShowMessageRequestParams{})
 	require.NoError(t, err)
 	assert.Nil(t, action, "declining a prompt is represented by a nil action")
 }
@@ -175,7 +175,7 @@ func TestClientHandlerInertCallbacks(t *testing.T) {
 	t.Parallel()
 
 	handler := newClientHandler(t.TempDir())
-	ctx := context.Background()
+	ctx := t.Context()
 
 	require.NoError(t, handler.WorkDoneProgressCreate(ctx, &protocol.WorkDoneProgressCreateParams{}))
 	require.NoError(t, handler.LogMessage(ctx, &protocol.LogMessageParams{Message: "hello"}))

@@ -164,7 +164,8 @@ func TestRouterManager_CommittedRoutesInstallTheRequestPathServices(t *testing.T
 		},
 	}
 	collector := &recordingCollector{}
-	analyticsService := analytics_domain.NewService([]analytics_domain.Collector{collector})
+	analyticsService, err := analytics_domain.NewService([]analytics_domain.Collector{collector})
+	require.NoError(t, err)
 	analyticsService.Start(t.Context())
 
 	manager, store := newParityRouterManager(rateLimitService, analyticsService)
@@ -203,7 +204,7 @@ func TestRouterManager_CommittedRoutesInstallTheRequestPathServices(t *testing.T
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			request := httptest.NewRequest(http.MethodGet, tc.path, nil)
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, tc.path, nil)
 			if tc.user != "" {
 				request.Header.Set(testUserHeader, tc.user)
 			}
@@ -234,7 +235,7 @@ func TestRouterManager_PrepareRoutesRefusesRateLimitingWithoutAService(t *testin
 	err := reloadRoutes(t.Context(), manager, store)
 
 	require.ErrorIs(t, err, errRateLimitServiceMissing)
-	response := serveThroughCarrier(manager, httptest.NewRequest(http.MethodGet, "/members", nil))
+	response := serveThroughCarrier(manager, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/members", nil))
 	assert.Equal(t, http.StatusServiceUnavailable, response.Code, "no router is installed after a failed build")
 }
 
@@ -306,9 +307,9 @@ func TestRouterManagerReloadPreservesApplicationRoutes(t *testing.T) {
 		reloaded, _ := manager.buildReloadedAppRouter(t.Context(), store)
 		for _, test := range cases {
 			original := httptest.NewRecorder()
-			managerConfig.AppRouter.ServeHTTP(original, httptest.NewRequest(test.method, test.path, nil))
+			managerConfig.AppRouter.ServeHTTP(original, httptest.NewRequestWithContext(t.Context(), test.method, test.path, nil))
 			actual := httptest.NewRecorder()
-			reloaded.ServeHTTP(actual, httptest.NewRequest(test.method, test.path, nil))
+			reloaded.ServeHTTP(actual, httptest.NewRequestWithContext(t.Context(), test.method, test.path, nil))
 			require.Equal(t, original.Code, actual.Code, "%s %s", test.method, test.path)
 			require.Equal(t, original.Body.String(), actual.Body.String(), "%s %s", test.method, test.path)
 			require.Equal(t, original.Header(), actual.Header(), "%s %s", test.method, test.path)
@@ -327,7 +328,7 @@ func TestRouterManagerReloadProtectsCustomRoutesWithTheAuthGuard(t *testing.T) {
 	t.Cleanup(manager.Close)
 	for range 2 {
 		require.NoError(t, reloadRoutes(t.Context(), manager, store))
-		request := httptest.NewRequest(http.MethodGet, "/custom/value", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/custom/value", nil)
 		response := serveThroughCarrier(manager, request)
 		require.Equal(t, http.StatusSeeOther, response.Code)
 		require.Contains(t, response.Header().Get("Location"), "/login")
@@ -359,7 +360,7 @@ func TestRouterManagerReloadKeepsGeneratedRoutersIndependent(t *testing.T) {
 		{managerConfig.AppRouter, "/before", http.StatusNotFound},
 		{managerConfig.AppRouter, "/after", http.StatusNotFound},
 	} {
-		recorder := serveThroughCarrier(test.router, httptest.NewRequest(http.MethodGet, test.path, nil))
+		recorder := serveThroughCarrier(test.router, httptest.NewRequestWithContext(t.Context(), http.MethodGet, test.path, nil))
 		require.Equal(t, test.status, recorder.Code, test.path)
 		require.Equal(t, []string{"root"}, recorder.Header().Values("X-Trace"))
 	}
@@ -374,11 +375,11 @@ func TestRouterManagerReloadKeepsApplicationMethodsAtGeneratedPaths(t *testing.T
 	manager := NewRouterManager(managerConfig)
 	t.Cleanup(manager.Close)
 	reloaded, _ := manager.buildReloadedAppRouter(t.Context(), store)
-	response := serveThroughCarrier(reloaded, httptest.NewRequest(http.MethodGet, "/override", nil))
+	response := serveThroughCarrier(reloaded, httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/override", nil))
 	require.Equal(t, http.StatusOK, response.Code)
 	require.Equal(t, "generated", response.Body.String())
 	require.Equal(t, []string{"root"}, response.Header().Values("X-Trace"))
-	response = serveThroughCarrier(reloaded, httptest.NewRequest(http.MethodPut, "/override", nil))
+	response = serveThroughCarrier(reloaded, httptest.NewRequestWithContext(t.Context(), http.MethodPut, "/override", nil))
 	require.Equal(t, http.StatusNoContent, response.Code)
 	require.Equal(t, []string{"root"}, response.Header().Values("X-Trace"))
 }
@@ -400,7 +401,7 @@ func TestRouterManagerReloadPreservesConcurrentApplicationRequests(t *testing.T)
 	for range workers {
 		group.Go(func() {
 			for range requests {
-				request := httptest.NewRequest(http.MethodGet, "/custom/value?q=query", nil)
+				request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/custom/value?q=query", nil)
 				request.Header.Set(testUserHeader, "user")
 				responses <- serveThroughCarrier(manager, request)
 			}
@@ -442,7 +443,7 @@ func TestRouterManagerReloadPreservesChiRoutePrecedence(t *testing.T) {
 			manager := NewRouterManager(managerConfig)
 			t.Cleanup(manager.Close)
 			router, _ := manager.buildReloadedAppRouter(t.Context(), store)
-			response := serveThroughCarrier(router, httptest.NewRequest(http.MethodGet, test.path, nil))
+			response := serveThroughCarrier(router, httptest.NewRequestWithContext(t.Context(), http.MethodGet, test.path, nil))
 			require.Equal(t, http.StatusOK, response.Code)
 			require.Equal(t, test.body, response.Body.String())
 		})
@@ -479,7 +480,7 @@ func TestRouterManagerConcurrentReloadsServeACompleteRouter(t *testing.T) {
 	for range requestWorkers {
 		group.Go(func() {
 			for range requests {
-				request := httptest.NewRequest(http.MethodGet, "/custom/value?q=query", nil)
+				request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/custom/value?q=query", nil)
 				request.Header.Set(testUserHeader, "user")
 				responses <- serveThroughCarrier(manager, request)
 			}
@@ -505,7 +506,7 @@ func TestRouterManagerConcurrentReloadsServeACompleteRouter(t *testing.T) {
 func BenchmarkRouterManager_ServeHTTPParallel(b *testing.B) {
 	manager, _ := newParityRouterManager(nil, nil)
 	installRouterForTest(manager, http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
-	request := httptest.NewRequest(http.MethodGet, "/", nil)
+	request := httptest.NewRequestWithContext(b.Context(), http.MethodGet, "/", nil)
 
 	b.ReportAllocs()
 	b.RunParallel(func(pb *testing.PB) {

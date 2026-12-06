@@ -84,19 +84,17 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 			tempVar3 := arena.GetNode()
 			tempVar3.NodeType = pikoruntime.NodeElement
 			tempVar3.TagName = "li"
-			_, tempVar4Slice := arena.GetAttrSlice(1)
-			tempVar3.Attributes = tempVar4Slice
-			_, tempVar5Slice := arena.GetAttrWriterSlice(1)
-			tempVar3.AttributeWriters = tempVar5Slice
-			tempVar3.Attributes = append(tempVar3.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
+			tempVar3.Attributes = staticAttrs_2
+			_, tempVar4Slice := arena.GetAttrWriterSlice(1)
+			tempVar3.AttributeWriters = tempVar4Slice
+			tempVar5 := arena.GetDirectWriter()
+			tempVar5.SetName("p-key")
+			tempVar5.AppendString("r.0:0.")
+			tempVar5.AppendInt(int64(user.ID))
+			tempVar3.AttributeWriters = append(tempVar3.AttributeWriters, tempVar5)
 			tempVar6 := arena.GetDirectWriter()
-			tempVar6.SetName("p-key")
-			tempVar6.AppendString("r.0:0.")
-			tempVar6.AppendInt(int64(user.ID))
-			tempVar3.AttributeWriters = append(tempVar3.AttributeWriters, tempVar6)
-			tempVar7 := arena.GetDirectWriter()
-			tempVar7.AppendEscapeString(user.Name)
-			tempVar3.TextContentWriter = tempVar7
+			tempVar6.AppendEscapeString(user.Name)
+			tempVar3.TextContentWriter = tempVar6
 			tempVar1.Children = append(tempVar1.Children, tempVar3)
 		}
 	}
@@ -110,10 +108,12 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 
 var (
 	staticAttrs_1 []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 22
+	staticAttrs_2 []pikoruntime.HTMLAttribute // SOURCE: pages/main.pk, LINE: 23
 )
 
 func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}}
+	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}}
 }
 func init() {
 	pikoruntime.RegisterASTFunc("testcase_041_for_loop_value_only/dist/pages/pages_main_594861c5", BuildAST)

@@ -25,15 +25,15 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/generator/generator_domain"
 )
 
 const (
 	resolverTestModule = "example.org/shop/catalog/v2"
 )
 
-func newResolverTestArtefacts(projectRoot string, relativePaths ...string) []*generator_dto.GeneratedArtefact {
-	artefacts := make([]*generator_dto.GeneratedArtefact, 0, len(relativePaths))
+func newResolverTestArtefacts(projectRoot string, relativePaths ...string) []*generator_domain.EmittedComponent {
+	artefacts := make([]*generator_domain.EmittedComponent, 0, len(relativePaths))
 	for _, relativePath := range relativePaths {
 		artefacts = append(artefacts, newTestArtefact(projectRoot, resolverTestModule, relativePath, "package x\n"))
 	}
@@ -43,7 +43,7 @@ func newResolverTestArtefacts(projectRoot string, relativePaths ...string) []*ge
 func TestImportResolverImportRelativePath(t *testing.T) {
 	t.Parallel()
 
-	resolver := newImportResolver(t.TempDir(), resolverTestModule, slices.Values([]*generator_dto.GeneratedArtefact(nil)))
+	resolver := newImportResolver(t.TempDir(), resolverTestModule, slices.Values([]*generator_domain.EmittedComponent(nil)))
 
 	testCases := []struct {
 		name       string
@@ -132,7 +132,7 @@ func TestCollectDependenciesUsesTheSharedResolver(t *testing.T) {
 	card := newTestArtefact(projectRoot, resolverTestModule, "partials/card.pk", "package card\n")
 	myCard := newTestArtefact(projectRoot, resolverTestModule, "partials/mycard.pk", "package mycard\n")
 	page := withPikoImports(newTestArtefact(projectRoot, resolverTestModule, "pages/home.pk", "package home\n"), "other/card.pk")
-	o.artefactByPackagePath = o.buildArtefactLookupMap([]*generator_dto.GeneratedArtefact{myCard, card, page})
+	o.artefactByPackagePath = o.buildArtefactLookupMap([]*generator_domain.EmittedComponent{myCard, card, page})
 
 	collected, err := o.collectDependencies("pages/home.pk")
 	require.NoError(t, err)
@@ -141,7 +141,7 @@ func TestCollectDependenciesUsesTheSharedResolver(t *testing.T) {
 	assert.Same(t, page, collected[1])
 
 	ambiguous := newTestArtefact(projectRoot, resolverTestModule, "shop/card.pk", "package shopcard\n")
-	o.artefactByPackagePath = o.buildArtefactLookupMap([]*generator_dto.GeneratedArtefact{card, ambiguous, page})
+	o.artefactByPackagePath = o.buildArtefactLookupMap([]*generator_domain.EmittedComponent{card, ambiguous, page})
 	_, err = o.collectDependencies("pages/home.pk")
 	require.ErrorIs(t, err, errAmbiguousImport)
 
@@ -160,7 +160,7 @@ func TestBuildReverseDependencyMapKeysByResolvedComponent(t *testing.T) {
 		resolverTestModule+"/partials/mycard.pk", "other/card.pk", "other/unknown.pk")
 	self := withPikoImports(newTestArtefact(projectRoot, resolverTestModule, "pages/self.pk", "package self\n"), resolverTestModule+"/pages/self.pk")
 
-	reverse := o.buildReverseDependencyMap([]*generator_dto.GeneratedArtefact{card, myCard, shopCard, page, self})
+	reverse := o.buildReverseDependencyMap([]*generator_domain.EmittedComponent{card, myCard, shopCard, page, self})
 
 	assert.Equal(t, map[string][]string{
 		"partials/mycard.pk": {"pages/home.pk"},

@@ -26,21 +26,7 @@ import (
 	"go/token"
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
-)
-
-const (
-	// goTypeInt is the Go type name for int, used in switch cases and safeconv dispatch.
-	goTypeInt = "int"
-
-	// goTypeInt64 is the Go type name for int64, used in switch cases and safeconv dispatch.
-	goTypeInt64 = "int64"
-
-	// goTypeUint is the Go type name for uint, used in switch cases and safeconv dispatch.
-	goTypeUint = "uint"
-
-	// goTypeFloat32 is the Go type name for float32, used in switch cases and safeconv
-	// dispatch.
-	goTypeFloat32 = "float32"
+	"piko.sh/piko/internal/typefacts"
 )
 
 // queryPropInfo holds details about a struct field that binds to a URL query parameter.
@@ -218,29 +204,28 @@ func buildQueryFallbackStatement(prop queryPropInfo) goast.Stmt {
 	}
 
 	baseType := getBaseTypeName(prop.TypeExpr)
-
-	switch baseType {
-	case "string":
+	if !typefacts.IsParsablePrimitive(baseType) {
+		return nil
+	}
+	if typefacts.BasicKind(baseType) == typefacts.KindString {
 		return buildStringQueryFallback(fieldAccess, queryCall)
-	case goTypeInt, "int8", "int16", "int32", goTypeInt64:
-		if prop.ShouldCoerce {
-			return buildIntQueryFallback(fieldAccess, queryCall, baseType)
-		}
-	case goTypeUint, "uint8", "uint16", "uint32", "uint64":
-		if prop.ShouldCoerce {
-			return buildUintQueryFallback(fieldAccess, queryCall, baseType)
-		}
-	case goTypeFloat32, "float64":
-		if prop.ShouldCoerce {
-			return buildFloatQueryFallback(fieldAccess, queryCall, baseType)
-		}
-	case "bool":
-		if prop.ShouldCoerce {
-			return buildBoolQueryFallback(fieldAccess, queryCall)
-		}
+	}
+	if !prop.ShouldCoerce {
+		return nil
 	}
 
-	return nil
+	switch typefacts.BasicKind(baseType) {
+	case typefacts.KindSignedInteger:
+		return buildIntQueryFallback(fieldAccess, queryCall, baseType)
+	case typefacts.KindUnsignedInteger:
+		return buildUintQueryFallback(fieldAccess, queryCall, baseType)
+	case typefacts.KindFloat:
+		return buildFloatQueryFallback(fieldAccess, queryCall, baseType)
+	case typefacts.KindBool:
+		return buildBoolQueryFallback(fieldAccess, queryCall)
+	default:
+		return nil
+	}
 }
 
 // getBaseTypeName extracts the base type name from a type expression.
@@ -320,16 +305,19 @@ func buildPointerQueryFallback(prop queryPropInfo, fieldAccess *goast.SelectorEx
 // Returns []goast.Stmt for the inner body, or nil if type is unsupported.
 func buildPointerInnerBody(prop queryPropInfo, fieldAccess *goast.SelectorExpr) []goast.Stmt {
 	baseType := getBaseTypeName(prop.TypeExpr)
+	if !typefacts.IsParsablePrimitive(baseType) {
+		return nil
+	}
 
-	switch baseType {
-	case "string":
+	switch typefacts.BasicKind(baseType) {
+	case typefacts.KindString:
 		return buildPointerStringAssignment(fieldAccess)
-	case goTypeInt, "int8", "int16", "int32", goTypeInt64:
+	case typefacts.KindSignedInteger:
 		if !prop.ShouldCoerce {
 			return nil
 		}
 		return buildPointerIntParseAssignment(fieldAccess, baseType)
-	case "bool":
+	case typefacts.KindBool:
 		if !prop.ShouldCoerce {
 			return nil
 		}
@@ -370,7 +358,7 @@ func buildPointerIntParseAssignment(fieldAccess *goast.SelectorExpr, baseType st
 		Args: []goast.Expr{cachedIdent(varNameQP)},
 	}
 
-	if baseType == goTypeInt {
+	if baseType == IntTypeName {
 		return []goast.Stmt{buildParseAndAssignPointer(parseCall, fieldAccess)}
 	}
 
@@ -557,11 +545,11 @@ func buildIntQueryFallback(fieldAccess *goast.SelectorExpr, queryCall *goast.Cal
 // Returns goast.Expr which is either the bare identifier v or a safeconv call.
 func safeconvIntExpr(baseType string) goast.Expr {
 	switch baseType {
-	case goTypeInt:
+	case IntTypeName:
 		return cachedIdent(varNameV)
-	case goTypeInt64:
+	case Int64TypeName:
 		return &goast.CallExpr{
-			Fun:  cachedIdent(goTypeInt64),
+			Fun:  cachedIdent(Int64TypeName),
 			Args: []goast.Expr{cachedIdent(varNameV)},
 		}
 	default:
@@ -616,11 +604,11 @@ func buildUintQueryFallback(fieldAccess *goast.SelectorExpr, queryCall *goast.Ca
 // Returns goast.Expr which is either a simple cast or a safeconv call.
 func safeconvUintExpr(baseType string) goast.Expr {
 	switch baseType {
-	case "uint64":
+	case Uint64TypeName:
 		return cachedIdent(varNameV)
-	case goTypeUint:
+	case UintTypeName:
 		return &goast.CallExpr{
-			Fun:  cachedIdent(goTypeUint),
+			Fun:  cachedIdent(UintTypeName),
 			Args: []goast.Expr{cachedIdent(varNameV)},
 		}
 	default:
@@ -644,7 +632,7 @@ func safeconvUintExpr(baseType string) goast.Expr {
 // when the field is zero.
 func buildFloatQueryFallback(fieldAccess *goast.SelectorExpr, queryCall *goast.CallExpr, baseType string) goast.Stmt {
 	bitSize := bitSize64
-	if baseType == goTypeFloat32 {
+	if baseType == Float32TypeName {
 		bitSize = bitSize32
 	}
 
@@ -657,9 +645,9 @@ func buildFloatQueryFallback(fieldAccess *goast.SelectorExpr, queryCall *goast.C
 	}
 
 	var assignExpr goast.Expr = cachedIdent(varNameV)
-	if baseType == goTypeFloat32 {
+	if baseType == Float32TypeName {
 		assignExpr = &goast.CallExpr{
-			Fun:  cachedIdent(goTypeFloat32),
+			Fun:  cachedIdent(Float32TypeName),
 			Args: []goast.Expr{cachedIdent(varNameV)},
 		}
 	}
@@ -818,24 +806,6 @@ func cloneSelectorExpr(expression *goast.SelectorExpr) *goast.SelectorExpr {
 	}
 }
 
-// isPrimitiveQueryType checks whether a base type name is a primitive that can be
-// serialised to a query parameter string.
-//
-// Takes baseType (string) which is the Go type name to check.
-//
-// Returns bool which is true when the type is a serialisable primitive.
-func isPrimitiveQueryType(baseType string) bool {
-	switch baseType {
-	case "string",
-		goTypeInt, "int8", "int16", "int32", goTypeInt64,
-		goTypeUint, "uint8", "uint16", "uint32", "uint64",
-		goTypeFloat32, "float64",
-		"bool":
-		return true
-	}
-	return false
-}
-
 // extractPrimitiveQueryPropsFromComponent returns query-tagged props from a
 // VirtualComponent's script AST that have primitive, non-pointer types. Used to determine
 // whether a public partial needs a partial_props attribute and which fields to include in
@@ -860,7 +830,7 @@ func extractPrimitiveQueryPropsFromComponent(component *annotator_dto.VirtualCom
 			continue
 		}
 		baseType := getBaseTypeName(prop.TypeExpr)
-		if baseType != "" && isPrimitiveQueryType(baseType) {
+		if baseType != "" && typefacts.IsParsablePrimitive(baseType) {
 			primitiveProps = append(primitiveProps, prop)
 		}
 	}

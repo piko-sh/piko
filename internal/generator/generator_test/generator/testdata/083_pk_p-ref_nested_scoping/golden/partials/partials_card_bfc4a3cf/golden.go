@@ -116,18 +116,11 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 }
 
 var (
-	staticAttrs_1                []pikoruntime.HTMLAttribute // SOURCE: partials/card.pk, LINE: 22
-	staticAttrs_2                []pikoruntime.HTMLAttribute // SOURCE: partials/card.pk, LINE: 23
-	staticAttrs_3                []pikoruntime.HTMLAttribute // SOURCE: partials/card.pk, LINE: 25
-	staticNode_1                 *pikoruntime.TemplateNode   // SOURCE: partials/card.pk, LINE: 31
-	staticNode_1_child_0         *pikoruntime.TemplateNode   // SOURCE: partials/card.pk, LINE: 32
-	staticNode_1_child_0_child_0 *pikoruntime.TemplateNode   // SOURCE: partials/card.pk, LINE: 32
-	staticNode_1_child_1         *pikoruntime.TemplateNode   // SOURCE: partials/card.pk, LINE: 33
-	staticNode_1_child_1_child_0 *pikoruntime.TemplateNode   // SOURCE: partials/card.pk, LINE: 33
-	staticNode_1_child_2         *pikoruntime.TemplateNode   // SOURCE: partials/card.pk, LINE: 34
-	staticNode_1_child_2_child_0 *pikoruntime.TemplateNode   // SOURCE: partials/card.pk, LINE: 34
-	staticNode_2                 *pikoruntime.TemplateNode   // SOURCE: partials/card.pk, LINE: 37
-	staticNode_2_child_0         *pikoruntime.TemplateNode   // SOURCE: partials/card.pk, LINE: 37
+	staticAttrs_1 []pikoruntime.HTMLAttribute // SOURCE: partials/card.pk, LINE: 22
+	staticAttrs_2 []pikoruntime.HTMLAttribute // SOURCE: partials/card.pk, LINE: 23
+	staticAttrs_3 []pikoruntime.HTMLAttribute // SOURCE: partials/card.pk, LINE: 25
+	staticNode_1  *pikoruntime.TemplateNode   // SOURCE: partials/card.pk, LINE: 31
+	staticNode_2  *pikoruntime.TemplateNode   // SOURCE: partials/card.pk, LINE: 37
 )
 
 func init() {
@@ -136,64 +129,10 @@ func init() {
 	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_card_bfc4a3cf"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"}, pikoruntime.HTMLAttribute{Name: "p-ref", Value: "inputField"}, pikoruntime.HTMLAttribute{Name: "data-pk-partial", Value: "partials_card_bfc4a3cf"}, pikoruntime.HTMLAttribute{Name: "type", Value: "text"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
-	staticNode_1.TagName = "div"
-	staticNode_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_card_bfc4a3cf"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2"})
-	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "counter"})
-	staticNode_1.Children = make([]*pikoruntime.TemplateNode, 0, 3)
-	staticNode_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_0.NodeType = pikoruntime.NodeElement
-	staticNode_1_child_0.TagName = "span"
-	staticNode_1_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 4)
-	staticNode_1_child_0.Attributes = append(staticNode_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_card_bfc4a3cf"})
-	staticNode_1_child_0.Attributes = append(staticNode_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2:0"})
-	staticNode_1_child_0.Attributes = append(staticNode_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "p-ref", Value: "counterValue"})
-	staticNode_1_child_0.Attributes = append(staticNode_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "data-pk-partial", Value: "partials_card_bfc4a3cf"})
-	staticNode_1_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_0_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_0_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_0_child_0.TextContent = "0"
-	staticNode_1_child_0.Children = append(staticNode_1_child_0.Children, staticNode_1_child_0_child_0)
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_0)
-	staticNode_1_child_1 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_1.NodeType = pikoruntime.NodeElement
-	staticNode_1_child_1.TagName = "button"
-	staticNode_1_child_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
-	staticNode_1_child_1.Attributes = append(staticNode_1_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_card_bfc4a3cf"})
-	staticNode_1_child_1.Attributes = append(staticNode_1_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2:1"})
-	staticNode_1_child_1.Attributes = append(staticNode_1_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-on:click", Value: "eyJmIjoiaW5jcmVtZW50IiwiYSI6W119"})
-	staticNode_1_child_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_1_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_1_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_1_child_0.TextContent = "+"
-	staticNode_1_child_1.Children = append(staticNode_1_child_1.Children, staticNode_1_child_1_child_0)
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_1)
-	staticNode_1_child_2 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_2.NodeType = pikoruntime.NodeElement
-	staticNode_1_child_2.TagName = "button"
-	staticNode_1_child_2.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
-	staticNode_1_child_2.Attributes = append(staticNode_1_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_card_bfc4a3cf"})
-	staticNode_1_child_2.Attributes = append(staticNode_1_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2:2"})
-	staticNode_1_child_2.Attributes = append(staticNode_1_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "p-on:click", Value: "eyJmIjoiZGVjcmVtZW50IiwiYSI6W119"})
-	staticNode_1_child_2.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_1_child_2_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_1_child_2_child_0.NodeType = pikoruntime.NodeText
-	staticNode_1_child_2_child_0.TextContent = "-"
-	staticNode_1_child_2.Children = append(staticNode_1_child_2.Children, staticNode_1_child_2_child_0)
-	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_2)
+	staticNode_1.PrerenderedHTML = []byte("<div partial=\"partials_card_bfc4a3cf\" p-key=\"r.0:2\" class=\"counter\"><span partial=\"partials_card_bfc4a3cf\" p-key=\"r.0:2:0\" p-ref=\"counterValue\" data-pk-partial=\"partials_card_bfc4a3cf\">0</span><button partial=\"partials_card_bfc4a3cf\" p-key=\"r.0:2:1\" p-on:click=\"eyJmIjoiaW5jcmVtZW50IiwiYSI6W119\">+</button><button partial=\"partials_card_bfc4a3cf\" p-key=\"r.0:2:2\" p-on:click=\"eyJmIjoiZGVjcmVtZW50IiwiYSI6W119\">-</button></div>")
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
-	staticNode_2.TagName = "button"
-	staticNode_2.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
-	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_card_bfc4a3cf"})
-	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:3"})
-	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "p-on:click", Value: "eyJmIjoiZm9jdXNDYXJkSW5wdXQiLCJhIjpbXX0"})
-	staticNode_2.Children = make([]*pikoruntime.TemplateNode, 0, 1)
-	staticNode_2_child_0 = &pikoruntime.TemplateNode{}
-	staticNode_2_child_0.NodeType = pikoruntime.NodeText
-	staticNode_2_child_0.TextContent = "Focus This Card&#39;s Input"
-	staticNode_2.Children = append(staticNode_2.Children, staticNode_2_child_0)
+	staticNode_2.PrerenderedHTML = []byte("<button partial=\"partials_card_bfc4a3cf\" p-key=\"r.0:3\" p-on:click=\"eyJmIjoiZm9jdXNDYXJkSW5wdXQiLCJhIjpbXX0\">Focus This Card&#39;s Input</button>")
 }
 func init() {
 	pikoruntime.RegisterASTFunc("testcase_083_pk_p_ref_nested_scoping/dist/partials/partials_card_bfc4a3cf", BuildAST)

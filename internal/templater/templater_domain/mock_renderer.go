@@ -47,13 +47,10 @@ type MockRendererPort struct {
 	RenderPartialFunc func(ctx context.Context, params RenderPageParams) error
 
 	// RenderEmailFunc is the function called by RenderEmail.
-	RenderEmailFunc func(ctx context.Context, params RenderEmailParams) error
+	RenderEmailFunc func(ctx context.Context, params RenderEmailParams) ([]*email_dto.EmailAssetRequest, error)
 
 	// RenderASTToPlainTextFunc is the function called by RenderASTToPlainText.
 	RenderASTToPlainTextFunc func(ctx context.Context, templateAST *ast_domain.TemplateAST) (string, error)
-
-	// GetLastEmailAssetRequestsFunc is the function called by GetLastEmailAssetRequests.
-	GetLastEmailAssetRequestsFunc func() []*email_dto.EmailAssetRequest
 
 	// CollectMetadataCallCount tracks how many times CollectMetadata was called.
 	CollectMetadataCallCount atomic.Int64
@@ -69,10 +66,6 @@ type MockRendererPort struct {
 
 	// RenderASTToPlainTextCallCount tracks how many times RenderASTToPlainText was called.
 	RenderASTToPlainTextCallCount atomic.Int64
-
-	// GetLastEmailAssetRequestsCallCount tracks how many times GetLastEmailAssetRequests was
-	// called.
-	GetLastEmailAssetRequestsCallCount atomic.Int64
 }
 
 var (
@@ -125,17 +118,19 @@ func (m *MockRendererPort) RenderPartial(ctx context.Context, params RenderPageP
 	return nil
 }
 
-// RenderEmail creates an email from the given template and data.
+// RenderEmail delegates email rendering to RenderEmailFunc when set.
 //
 // Takes params (RenderEmailParams) which contains the email rendering parameters.
 //
-// Returns error, or nil if RenderEmailFunc is nil.
-func (m *MockRendererPort) RenderEmail(ctx context.Context, params RenderEmailParams) error {
+// Returns []*email_dto.EmailAssetRequest which contains the callback result or an empty,
+// non-nil slice if the callback is unset.
+// Returns error which is the callback error, or nil when no callback is set.
+func (m *MockRendererPort) RenderEmail(ctx context.Context, params RenderEmailParams) ([]*email_dto.EmailAssetRequest, error) {
 	m.RenderEmailCallCount.Add(1)
 	if m.RenderEmailFunc != nil {
 		return m.RenderEmailFunc(ctx, params)
 	}
-	return nil
+	return []*email_dto.EmailAssetRequest{}, nil
 }
 
 // RenderASTToPlainText converts a template AST into plain text.
@@ -149,15 +144,4 @@ func (m *MockRendererPort) RenderASTToPlainText(ctx context.Context, templateAST
 		return m.RenderASTToPlainTextFunc(ctx, templateAST)
 	}
 	return "", nil
-}
-
-// GetLastEmailAssetRequests returns the most recent email asset requests.
-//
-// Returns []*EmailAssetRequest, or nil if GetLastEmailAssetRequestsFunc is nil.
-func (m *MockRendererPort) GetLastEmailAssetRequests() []*email_dto.EmailAssetRequest {
-	m.GetLastEmailAssetRequestsCallCount.Add(1)
-	if m.GetLastEmailAssetRequestsFunc != nil {
-		return m.GetLastEmailAssetRequestsFunc()
-	}
-	return nil
 }

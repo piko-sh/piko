@@ -18,15 +18,12 @@
 
 package driven_code_emitter_go_literal
 
-// Provides code emission for coercion built-in functions (string, int, float, etc.).
-// Generates optimised Go code based on source type, falling back to runtime helpers for
-// any/interface{}.
-
 import (
 	goast "go/ast"
 	"go/token"
 
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/typefacts"
 )
 
 const (
@@ -34,7 +31,9 @@ const (
 	coercionRuntimePackagePath = "piko.sh/piko/wdk/runtime"
 )
 
-// CoercionEmitter handles code output for type conversion functions.
+// CoercionEmitter handles code output for the coercion built-in functions (string, int,
+// float and the rest). It generates Go code suited to the source type and falls back to
+// the runtime helpers when the source type is any.
 type CoercionEmitter struct {
 	// ee provides access to the expression emitter for adding imports.
 	ee *expressionEmitter
@@ -104,19 +103,16 @@ func (*CoercionEmitter) getSourceType(ann *ast_domain.GoGeneratorAnnotation) str
 
 	switch t := ann.ResolvedType.TypeExpression.(type) {
 	case *goast.Ident:
-		if isCoercibleUnderlyingPrimitive(t.Name) {
+		if typefacts.IsCoerciblePrimitive(t.Name) {
 			return t.Name
 		}
 	case *goast.SelectorExpr:
-		if x, ok := t.X.(*goast.Ident); ok {
-			qualifiedName := x.Name + "." + t.Sel.Name
-			if qualifiedName == mathsDecimalTypeName || qualifiedName == mathsBigIntTypeName {
-				return qualifiedName
-			}
+		if name := mathsCoercionTypeName(ann.ResolvedType); name != "" {
+			return name
 		}
 	}
 
-	if underlying := ann.ResolvedType.UnderlyingTypeString; isCoercibleUnderlyingPrimitive(underlying) {
+	if underlying := ann.ResolvedType.UnderlyingTypeString; typefacts.IsCoerciblePrimitive(underlying) {
 		return underlying
 	}
 
@@ -139,12 +135,12 @@ func namedPrimitiveUnderlying(ann *ast_domain.GoGeneratorAnnotation) (string, bo
 		return "", false
 	}
 
-	if !isNamedNonPrimitiveType(ann.ResolvedType.TypeExpression) {
+	if !isNamedNonPrimitiveType(ann.ResolvedType) {
 		return "", false
 	}
 
 	underlying := ann.ResolvedType.UnderlyingTypeString
-	if !isCoercibleUnderlyingPrimitive(underlying) {
+	if !typefacts.IsCoerciblePrimitive(underlying) {
 		return "", false
 	}
 
@@ -156,38 +152,18 @@ func namedPrimitiveUnderlying(ann *ast_domain.GoGeneratorAnnotation) (string, bo
 // package-qualified named types (a selector). The maths value types are excluded because
 // coercion handles them through dedicated conversions.
 //
-// Takes typeExpr (goast.Expr) which is the resolved type expression to inspect.
+// Takes typeInfo (*ast_domain.ResolvedTypeInfo) which is the resolved type to inspect.
 //
 // Returns bool which is true when the expression is a named non-primitive type.
-func isNamedNonPrimitiveType(typeExpr goast.Expr) bool {
-	switch t := typeExpr.(type) {
+func isNamedNonPrimitiveType(typeInfo *ast_domain.ResolvedTypeInfo) bool {
+	switch t := typeInfo.TypeExpression.(type) {
 	case *goast.Ident:
-		return !isCoercibleUnderlyingPrimitive(t.Name)
+		return !typefacts.IsCoerciblePrimitive(t.Name)
 	case *goast.SelectorExpr:
-		x, ok := t.X.(*goast.Ident)
-		if !ok {
+		if _, ok := t.X.(*goast.Ident); !ok {
 			return false
 		}
-		qualifiedName := x.Name + "." + t.Sel.Name
-		return qualifiedName != mathsDecimalTypeName && qualifiedName != mathsBigIntTypeName
-	default:
-		return false
-	}
-}
-
-// isCoercibleUnderlyingPrimitive reports whether the given underlying type name is a
-// primitive that coercion can convert with a direct native cast.
-//
-// Takes underlyingType (string) which is the underlying type name to check.
-//
-// Returns bool which is true when the name is a coercible primitive.
-func isCoercibleUnderlyingPrimitive(underlyingType string) bool {
-	switch underlyingType {
-	case IntTypeName, Int8TypeName, Int16TypeName, Int32TypeName, Int64TypeName,
-		UintTypeName, Uint8TypeName, Uint16TypeName, Uint32TypeName, Uint64TypeName, "uintptr",
-		Float32TypeName, Float64TypeName, "rune", ByteTypeName,
-		StringTypeName, BoolTypeName:
-		return true
+		return mathsCoercionTypeName(typeInfo) == ""
 	default:
 		return false
 	}

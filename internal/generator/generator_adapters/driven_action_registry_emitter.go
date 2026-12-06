@@ -418,7 +418,8 @@ func (*ActionRegistryEmitter) collectPretouchTypes(specs []annotator_dto.ActionS
 // all specified types.
 func (*ActionRegistryEmitter) buildPretouchStatements(naming *actionNaming, types []annotator_dto.TypeSpec) []ast.Stmt {
 	typeElts := make([]ast.Expr, 0, len(types))
-	for _, t := range types {
+	for index := range types {
+		t := &types[index]
 		typeElts = append(typeElts, goastutil.CallExpr(
 			&ast.IndexExpr{
 				X:     goastutil.SelectorExpr(actionReflectPackageAlias, "TypeFor"),

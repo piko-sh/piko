@@ -31,8 +31,9 @@ import (
 )
 
 const (
-	// componentCacheMaximumSize is the most parsed components the cache holds.
-	componentCacheMaximumSize = 2000
+	// defaultComponentCacheMaximumSize limits the number of parsed components kept by
+	// default.
+	defaultComponentCacheMaximumSize = 2000
 
 	// componentCacheInitialCapacity is the number of entries the cache reserves up front.
 	componentCacheInitialCapacity = 100
@@ -45,6 +46,15 @@ type otterComponentCache struct {
 	// cache stores parsed components, keyed by their identifier string.
 	cache *otter.Cache[string, *annotator_dto.ParsedComponent]
 }
+
+// componentCacheOptions holds the settings of a component cache.
+type componentCacheOptions struct {
+	// maximumSize limits the number of cached components.
+	maximumSize int
+}
+
+// ComponentCacheOption configures a component cache when it is created.
+type ComponentCacheOption func(*componentCacheOptions)
 
 var (
 	_ annotator_domain.ComponentCachePort = (*otterComponentCache)(nil)
@@ -69,7 +79,7 @@ func (c *otterComponentCache) GetOrSet(
 
 	otterLoader := otter.LoaderFunc[string, *annotator_dto.ParsedComponent](
 		func(ctx context.Context, key string) (*annotator_dto.ParsedComponent, error) {
-			l.Internal("Component parse cache MISS. Executing loader function.", logger_domain.String("key", key))
+			l.Internal(ctx, "Component parse cache MISS. Executing loader function.", logger_domain.String("key", key))
 			span.SetAttributes(attribute.String("cache.status", "MISS"))
 			return loader(ctx)
 		},
@@ -77,11 +87,11 @@ func (c *otterComponentCache) GetOrSet(
 
 	component, err := c.cache.Get(ctx, key, otterLoader)
 	if err != nil {
-		l.ReportError(span, err, "Loader function returned an error.", logger_domain.String("key", key))
+		l.ReportError(ctx, span, err, "Loader function returned an error.", logger_domain.String("key", key))
 		return nil, fmt.Errorf("loading component cache entry for key %q: %w", key, err)
 	}
 
-	l.Internal("Successfully retrieved component from cache.", logger_domain.String("key", key))
+	l.Internal(ctx, "Successfully retrieved component from cache.", logger_domain.String("key", key))
 	return component, nil
 }
 
@@ -91,20 +101,75 @@ func (c *otterComponentCache) Clear(ctx context.Context) {
 	defer span.End()
 
 	c.cache.InvalidateAll()
-	l.Internal("Component parse cache cleared.")
+	l.Internal(ctx, "Component parse cache cleared.")
 }
 
-// NewComponentCache creates a new component cache with default settings.
+// Sweep replaces each cached component with the result of sweep and removes the entry if
+// sweep returns nil.
+//
+// The callback runs outside the cache locks. Its result applies only if the entry still
+// holds the component passed to it.
+//
+// Takes sweep (func(key string, component *annotator_dto.ParsedComponent)
+// *annotator_dto.ParsedComponent) which receives each entry's key and component.
+func (c *otterComponentCache) Sweep(ctx context.Context, sweep func(key string, component *annotator_dto.ParsedComponent) *annotator_dto.ParsedComponent) {
+	removed, replaced := 0, 0
+	for key, seen := range c.cache.All() {
+		kept := sweep(key, seen)
+		if kept == seen {
+			continue
+		}
+		c.cache.Compute(key, func(current *annotator_dto.ParsedComponent, found bool) (*annotator_dto.ParsedComponent, otter.ComputeOp) {
+			switch {
+			case !found || current != seen:
+				return current, otter.CancelOp
+			case kept == nil:
+				removed++
+				return nil, otter.InvalidateOp
+			default:
+				replaced++
+				return kept, otter.WriteOp
+			}
+		})
+	}
+	if removed > 0 || replaced > 0 {
+		_, l := logger_domain.From(ctx, log)
+		l.Internal(ctx, "Swept the component cache",
+			logger_domain.Int("removed_count", removed),
+			logger_domain.Int("replaced_count", replaced))
+	}
+}
+
+// NewComponentCache creates a new component cache.
+//
+// Takes opts (...ComponentCacheOption) which change the default settings.
 //
 // Returns annotator_domain.ComponentCachePort which is ready for use.
-func NewComponentCache() annotator_domain.ComponentCachePort {
+func NewComponentCache(opts ...ComponentCacheOption) annotator_domain.ComponentCachePort {
+	options := componentCacheOptions{maximumSize: defaultComponentCacheMaximumSize}
+	for _, opt := range opts {
+		opt(&options)
+	}
 	cache := otter.Must(&otter.Options[string, *annotator_dto.ParsedComponent]{
-		MaximumSize:     componentCacheMaximumSize,
-		InitialCapacity: componentCacheInitialCapacity,
+		MaximumSize:     options.maximumSize,
+		InitialCapacity: min(componentCacheInitialCapacity, options.maximumSize),
 		StatsRecorder:   stats.NewCounter(),
 	})
 
 	return &otterComponentCache{
 		cache: cache,
+	}
+}
+
+// WithComponentCacheMaximumSize bounds how many parsed components the cache holds.
+//
+// Takes size (int) which sets the entry limit when positive.
+//
+// Returns ComponentCacheOption which sets the bound.
+func WithComponentCacheMaximumSize(size int) ComponentCacheOption {
+	return func(opts *componentCacheOptions) {
+		if size > 0 {
+			opts.maximumSize = size
+		}
 	}
 }

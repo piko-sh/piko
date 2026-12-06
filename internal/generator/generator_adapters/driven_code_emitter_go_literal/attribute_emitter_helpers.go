@@ -26,7 +26,9 @@ import (
 
 	"piko.sh/goastutil"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 	"piko.sh/piko/internal/inspector/inspector_dto"
+	"piko.sh/piko/internal/typefacts"
 )
 
 // getSourcePath extracts the source path from an annotation for use in diagnostic
@@ -235,7 +237,7 @@ func isSafeStrconvFunction(property ast_domain.Expression) bool {
 //
 // Returns bool which is true if the expression is a safe primitive type.
 func isSafePrimitiveIdentifier(expression ast_domain.Expression) bool {
-	ann := getAnnotationFromExpression(expression)
+	ann := optimisation.AnnotationFromExpression(expression)
 	if ann == nil || ann.ResolvedType == nil {
 		return false
 	}
@@ -249,7 +251,7 @@ func isSafePrimitiveIdentifier(expression ast_domain.Expression) bool {
 		return false
 	}
 
-	return typeIdent.Name != "string" && typeIdent.Name != "rune"
+	return typeIdent.Name != StringTypeName && typeIdent.Name != typefacts.NameRune
 }
 
 // isSafeTemplateLiteral checks whether a template literal contains only safe embedded

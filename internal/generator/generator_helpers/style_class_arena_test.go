@@ -32,7 +32,7 @@ func TestBuildClassBytes2Arena(t *testing.T) {
 	arena := ast_domain.GetArena()
 	defer ast_domain.PutArena(arena)
 
-	result := BuildClassBytes2Arena(arena, "btn", "btn-primary")
+	result := BuildClassBytes2Arena(arena, "btn", " btn-primary")
 	require.NotNil(t, result)
 	assert.Equal(t, "btn btn-primary", string(*result))
 }
@@ -43,7 +43,7 @@ func TestBuildClassBytes4Arena(t *testing.T) {
 	arena := ast_domain.GetArena()
 	defer ast_domain.PutArena(arena)
 
-	result := BuildClassBytes4Arena(arena, "a", "b", "c", "d")
+	result := BuildClassBytes4Arena(arena, "a", " b", " c", " d")
 	require.NotNil(t, result)
 	assert.Equal(t, "a b c d", string(*result))
 }
@@ -54,7 +54,7 @@ func TestBuildClassBytes6Arena(t *testing.T) {
 	arena := ast_domain.GetArena()
 	defer ast_domain.PutArena(arena)
 
-	result := BuildClassBytes6Arena(arena, "a", "b", "c", "d", "e", "f")
+	result := BuildClassBytes6Arena(arena, "a", " b", " c", " d", " e", " f")
 	require.NotNil(t, result)
 	assert.Equal(t, "a b c d e f", string(*result))
 }
@@ -65,7 +65,7 @@ func TestBuildClassBytes8Arena(t *testing.T) {
 	arena := ast_domain.GetArena()
 	defer ast_domain.PutArena(arena)
 
-	result := BuildClassBytes8Arena(arena, "a", "b", "c", "d", "e", "f", "g", "h")
+	result := BuildClassBytes8Arena(arena, "a", " b", " c", " d", " e", " f", " g", " h")
 	require.NotNil(t, result)
 	assert.Equal(t, "a b c d e f g h", string(*result))
 }
@@ -79,7 +79,7 @@ func TestBuildClassBytesVArena(t *testing.T) {
 		arena := ast_domain.GetArena()
 		defer ast_domain.PutArena(arena)
 
-		result := BuildClassBytesVArena(arena, "x", "y", "z")
+		result := BuildClassBytesVArena(arena, "x", " y", " z")
 		require.NotNil(t, result)
 		assert.Equal(t, "x y z", string(*result))
 	})
@@ -100,7 +100,7 @@ func TestBuildClassBytesVArena(t *testing.T) {
 		arena := ast_domain.GetArena()
 		defer ast_domain.PutArena(arena)
 
-		result := BuildClassBytesVArena(arena, "a b", "b c")
+		result := BuildClassBytesVArena(arena, "a b", " b c")
 		require.NotNil(t, result)
 		assert.Equal(t, "a b c", string(*result))
 	})
@@ -122,7 +122,7 @@ func TestBuildClassBytes2Arena_Deduplication(t *testing.T) {
 	arena := ast_domain.GetArena()
 	defer ast_domain.PutArena(arena)
 
-	result := BuildClassBytes2Arena(arena, "a b", "b c")
+	result := BuildClassBytes2Arena(arena, "a b", " b c")
 	require.NotNil(t, result)
 	assert.Equal(t, "a b c", string(*result))
 }
@@ -523,7 +523,7 @@ func TestBuildClassBytesV(t *testing.T) {
 	warmupStylePool()
 
 	t.Run("multiple parts", func(t *testing.T) {
-		result := BuildClassBytesV("x", "y", "z")
+		result := BuildClassBytesV("x", " y", " z")
 		require.NotNil(t, result)
 		defer ast_domain.PutByteBuf(result)
 		assert.Equal(t, "x y z", string(*result))

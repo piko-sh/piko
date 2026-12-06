@@ -10,7 +10,7 @@ nav:
 
 # How to format dates and times for a locale
 
-Two paths render dates and times in the active locale. Use `TimeVar` to embed a `time.Time` inside a translation string. Use `LF` (the locale-aware format builder) for standalone formatting outside a translation. Both honour the four standard styles. The styles are short, medium, long, and full. For binding non-temporal values see [how to bind typed variables to translations](variable-binding.md).
+Piko gives you two ways to render dates and times in the active locale. Use `TimeVar` to embed a `time.Time` inside a translation string, and use `LF` (the locale-aware format builder) to format a value on its own, outside a translation. Both honour the four standard styles, which are short, medium, long and full. To bind values that are not dates or times, see [how to bind typed variables to translations](variable-binding.md).
 
 ## Embed a time in a translation
 
@@ -20,7 +20,7 @@ For a sentence like "Event starts at ${date}", bind a `time.Time` with `TimeVar`
 {{ T("event.starts").TimeVar("date", state.EventAt) }}
 ```
 
-`TimeVar` formats with the locale's medium style by default. For other styles, format outside the translation with `LF` and pass the result as a string:
+`TimeVar` formats with the locale's medium style. For any other style, format the value with `LF` first and pass the result in as a string:
 
 ```piko
 {{ T("event.starts").StringVar("date", LF(state.EventAt).Long().DateOnly()) }}
@@ -30,7 +30,7 @@ For a sentence like "Event starts at ${date}", bind a `time.Time` with `TimeVar`
 
 ## Format a date or time standalone
 
-When the locale-aware string is not embedded in a translation, use `LF` directly. From templates:
+When the formatted value does not sit inside a translation, call `LF` directly. In a template, write:
 
 ```piko
 <time :datetime="state.EventAt.Format(time.RFC3339)">
@@ -38,7 +38,7 @@ When the locale-aware string is not embedded in a translation, use `LF` directly
 </time>
 ```
 
-From Go:
+In Go, call the same builder on the request data:
 
 ```go
 formatted := r.LF(record.CreatedAt).Short().String()
@@ -46,7 +46,7 @@ formatted := r.LF(record.CreatedAt).Short().String()
 
 ## Pick a formatting style
 
-Each style produces a progressively more verbose rendering. The methods chain on the `FormatBuilder`:
+Each style produces a more verbose rendering than the one before it, and you select one by chaining its method on the `FormatBuilder`:
 
 | Method | Effect | Date example (`en-GB`) | Time example |
 |---|---|---|---|
@@ -55,9 +55,9 @@ Each style produces a progressively more verbose rendering. The methods chain on
 | `Long()` | Explicit | `2 January 2026` | `15:04:05 GMT` (in winter) or `15:04:05 BST` (in summer) |
 | `Full()` | Most verbose | `Monday, 2 January 2026` | `15:04:05 GMT` (in winter) or `15:04:05 BST` (in summer) |
 
-The Long and Full styles render the time-zone abbreviation taken from the underlying `time.Time` value at render time. For UK times that resolves to `GMT` outside daylight-saving and `BST` during it. The abbreviation tracks the request, not the locale. Pin the rendering to UTC with `UTC()` if a stable suffix matters, or stick to Short or Medium where the abbreviation does not appear.
+The Long and Full styles render the time-zone abbreviation of the underlying `time.Time` value. For UK times that is `GMT` outside daylight saving and `BST` during it, because the abbreviation follows the value's time zone rather than the locale. If you need a stable suffix, convert to UTC with `UTC()`, or use Short or Medium, which do not show the abbreviation.
 
-Filter the output to date or time only with `DateOnly()` and `TimeOnly()`. Convert to UTC before formatting with `UTC()`:
+To show only the date or only the time, add `DateOnly()` or `TimeOnly()`, and to convert to UTC before formatting, add `UTC()`:
 
 ```go
 r.LF(t).Short()              // "02/01/2026 15:04"
@@ -68,15 +68,15 @@ r.LF(t).UTC().Medium()       // converts to UTC, then medium style
 
 ## Compare locale-specific patterns
 
-The same `time.Time` renders differently per locale without changes to the call site:
+The same `time.Time` renders differently in each locale, with no change to the call site:
 
 | Locale | Short date | Time format |
 |---|---|---|
-| en-GB | DD/MM/YYYY | 24-hour |
+| `en-GB` | DD/MM/YYYY | 24-hour |
 | `en-US` | MM/DD/YYYY | 12-hour AM/PM |
-| de-DE | DD.MM.YYYY | 24-hour |
-| ja-JP | YYYY/MM/DD | 24-hour |
-| zh-CN | YYYY/MM/DD | 24-hour |
+| `de-DE` | DD.MM.YYYY | 24-hour |
+| `ja-JP` | YYYY/MM/DD | 24-hour |
+| `zh-CN` | YYYY/MM/DD | 24-hour |
 
 A single `LF(t).Short()` call renders the right format for whichever locale the request resolves to.
 

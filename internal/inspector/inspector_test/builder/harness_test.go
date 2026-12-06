@@ -60,6 +60,7 @@ type JSONAssertion struct {
 }
 
 func runBuilderTestCase(t *testing.T, tc testCase) {
+	t.Helper()
 
 	specPath := filepath.Join(tc.Path, "testspec.json")
 	specBytes, err := os.ReadFile(specPath)
@@ -78,7 +79,7 @@ func runBuilderTestCase(t *testing.T, tc testCase) {
 		ModuleName: spec.ModuleName,
 	}
 
-	builder := inspector_domain.NewTypeBuilder(config)
+	builder := newProjectManager(config)
 
 	err = builder.Build(context.Background(), sourceContents, map[string]string{})
 
@@ -108,16 +109,16 @@ func runBuilderTestCase(t *testing.T, tc testCase) {
 	}
 
 	dumpOpts.Format = inspector_domain.DumpFormatReadable
-	readableDump, err := builder.DumpTypeData(dumpOpts)
+	readableDump, err := inspector_domain.DumpTypeData(builder.last, dumpOpts)
 	require.NoError(t, err)
 	checkGoldenFile(t, tc.Name, filepath.Join(goldenDir, "dump.txt"), readableDump)
 
 	dumpOpts.Format = inspector_domain.DumpFormatJSON
-	jsonDump, err := builder.DumpTypeData(dumpOpts)
+	jsonDump, err := inspector_domain.DumpTypeData(builder.last, dumpOpts)
 	require.NoError(t, err)
 	checkGoldenFile(t, tc.Name, filepath.Join(goldenDir, "dump.json"), jsonDump)
 
-	fullSanitisedJSON, err := builder.DumpTypeData(inspector_domain.DumpOptions{
+	fullSanitisedJSON, err := inspector_domain.DumpTypeData(builder.last, inspector_domain.DumpOptions{
 		Format:                 inspector_domain.DumpFormatJSON,
 		SanitisePathPrefix:     testdataRoot,
 		SanitiseModCachePrefix: modCache,
@@ -136,6 +137,7 @@ func runBuilderTestCase(t *testing.T, tc testCase) {
 }
 
 func checkGoldenFile(t *testing.T, testName, goldenPath, actualContent string) {
+	t.Helper()
 
 	if !strings.HasSuffix(actualContent, "\n") {
 		actualContent += "\n"
@@ -156,7 +158,7 @@ func checkGoldenFile(t *testing.T, testName, goldenPath, actualContent string) {
 }
 
 func resolveGorootPath() string {
-	out, err := exec.Command("go", "env", "GOROOT").Output()
+	out, err := exec.CommandContext(context.Background(), "go", "env", "GOROOT").Output()
 	if err != nil {
 		return ""
 	}
@@ -179,6 +181,7 @@ func resolveModCachePath() string {
 }
 
 func getAllGoSource(t *testing.T, srcDir string) map[string][]byte {
+	t.Helper()
 	sources := make(map[string][]byte)
 	absSrcDir, err := filepath.Abs(srcDir)
 	require.NoError(t, err)

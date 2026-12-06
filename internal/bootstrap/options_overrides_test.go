@@ -59,7 +59,7 @@ func TestOverrideOptions_PopulateServerConfigOverrides(t *testing.T) {
 		WithRateLimit(rateLimit),
 		WithSandbox(sandbox),
 		WithReporting(reporting),
-		WithCaptcha(CaptchaOptions{SiteKey: "site", SecretKey: "secret", ScoreThreshold: 0.7}),
+		WithCaptcha(CaptchaOptions{SecretKey: "secret", ScoreThreshold: 0.7}),
 		WithAWSKMS(awsKMS),
 		WithGCPKMS(gcpKMS),
 		WithDeprecatedKeyIDs("old-1", "old-2"),
@@ -116,6 +116,22 @@ func TestOverrideOptions_PopulateServerConfigOverrides(t *testing.T) {
 		WithI18nDefaultLocale("en-GB"),
 		WithCSSImportMaxDepth(4),
 		WithCSSImportMaxBytes(4096),
+		WithPageOutputMaxRecords(12),
+		WithGenerationCommitMaxFiles(34),
+		WithClientScriptCompileMemoBytes(56),
+		WithCoordinatorShutdownTimeout(7*time.Second),
+		WithManifestMaxBytes(8192),
+		WithTypeCacheMaxBytes(16384),
+		WithTypeCacheMaxEntriesPerModule(3),
+		WithGenerationCommitMaxJournalBytes(4096),
+		WithGenerationMaxStagedBytes(8192),
+		WithPageOutputMaxFileBytes(2048),
+		WithTypeCacheMaxFileBytes(1024),
+		WithTypeExportCacheMaxBytes(32768),
+		WithTypeLoadGoListTimeout(9*time.Second),
+		WithTypeLoadMaxGoListOutputBytes(65536),
+		WithTypeLoadWorkers(5),
+		WithTypeLoadDisableListingCache(true),
 	)
 
 	overrides := c.configServerOverrides
@@ -143,7 +159,6 @@ func TestOverrideOptions_PopulateServerConfigOverrides(t *testing.T) {
 	assert.Equal(t, rateLimit, security.RateLimit)
 	assert.Equal(t, sandbox, security.Sandbox)
 	assert.Equal(t, reporting, security.Reporting)
-	assert.Equal(t, "site", *security.CaptchaSiteKey)
 	assert.Equal(t, "secret", *security.CaptchaSecretKey)
 	assert.InDelta(t, 0.7, *security.CaptchaScoreThreshold, 0.0001)
 	assert.Equal(t, awsKMS, security.AWSKMS)
@@ -201,6 +216,22 @@ func TestOverrideOptions_PopulateServerConfigOverrides(t *testing.T) {
 	assert.Equal(t, "render", *overrides.Build.DefaultServeMode)
 	assert.Equal(t, 4, *overrides.Build.CSSImportMaxDepth)
 	assert.Equal(t, 4096, *overrides.Build.CSSImportMaxBytes)
+	assert.Equal(t, 12, *overrides.Build.PageOutputMaxRecords)
+	assert.Equal(t, 34, *overrides.Build.GenerationCommitMaxFiles)
+	assert.Equal(t, 56, *overrides.Build.ClientScriptCompileMemoBytes)
+	assert.Equal(t, 7, *overrides.Build.CoordinatorShutdownTimeout)
+	assert.Equal(t, 8192, *overrides.Build.ManifestMaxBytes)
+	assert.Equal(t, 16384, *overrides.Build.TypeCacheMaxBytes)
+	assert.Equal(t, 3, *overrides.Build.TypeCacheMaxEntriesPerModule)
+	assert.Equal(t, int64(4096), *overrides.Build.GenerationCommitMaxJournalBytes)
+	assert.Equal(t, int64(8192), *overrides.Build.GenerationMaxStagedBytes)
+	assert.Equal(t, int64(2048), *overrides.Build.PageOutputMaxFileBytes)
+	assert.Equal(t, int64(1024), *overrides.Build.TypeCacheMaxFileBytes)
+	assert.Equal(t, int64(32768), *overrides.Build.TypeExportCacheMaxBytes)
+	assert.Equal(t, 9, *overrides.Build.TypeLoadGoListTimeout)
+	assert.Equal(t, 65536, *overrides.Build.TypeLoadMaxGoListOutputBytes)
+	assert.Equal(t, 5, *overrides.Build.TypeLoadWorkers)
+	assert.True(t, *overrides.Build.TypeLoadDisableListingCache)
 
 	presign := overrides.Storage.Presign
 	assert.Equal(t, "presign-secret", *presign.Secret)
@@ -216,9 +247,53 @@ func TestOverrideOptions_PopulateServerConfigOverrides(t *testing.T) {
 func TestWithCaptcha_ZeroScoreThresholdKeepsDefault(t *testing.T) {
 	t.Parallel()
 
-	c := NewContainer(WithCaptcha(CaptchaOptions{SiteKey: "site", SecretKey: "secret"}))
+	c := NewContainer(WithCaptcha(CaptchaOptions{SecretKey: "secret"}))
 
 	require.NotNil(t, c.configServerOverrides)
-	assert.Equal(t, "site", *c.configServerOverrides.Security.CaptchaSiteKey)
+	assert.Equal(t, "secret", *c.configServerOverrides.Security.CaptchaSecretKey)
 	assert.Nil(t, c.configServerOverrides.Security.CaptchaScoreThreshold)
+}
+
+func TestWithCaptcha_NegativeScoreThresholdFailsValidation(t *testing.T) {
+	t.Parallel()
+
+	c := NewContainer(WithCaptcha(CaptchaOptions{ScoreThreshold: -0.5}))
+
+	err := c.ValidateProviderConfiguration()
+
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "captcha score threshold")
+}
+
+func TestWithActiveKeyID_SetsTheActiveKey(t *testing.T) {
+	t.Parallel()
+
+	keyID := "alias/piko-data"
+	c := NewContainer(WithActiveKeyID(keyID))
+
+	require.NotNil(t, c.configServerOverrides.Security.ActiveKeyID)
+	assert.Equal(t, "alias/piko-data", *c.configServerOverrides.Security.ActiveKeyID)
+}
+
+func TestWithMaxActionQueryArguments(t *testing.T) {
+	t.Parallel()
+
+	c := NewContainer(WithMaxActionQueryArguments(250))
+
+	require.NotNil(t, c.configServerOverrides.Network.MaxActionQueryArguments)
+	assert.Equal(t, 250, *c.configServerOverrides.Network.MaxActionQueryArguments)
+	require.NoError(t, c.ValidateProviderConfiguration())
+}
+
+func TestWithMaxActionQueryArguments_RejectsANonPositiveLimit(t *testing.T) {
+	t.Parallel()
+
+	for _, limit := range []int{0, -1} {
+		c := NewContainer(WithMaxActionQueryArguments(limit))
+
+		err := c.ValidateProviderConfiguration()
+
+		require.Error(t, err, "limit %d must be rejected", limit)
+		assert.Contains(t, err.Error(), "max action query arguments")
+	}
 }

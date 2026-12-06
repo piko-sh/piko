@@ -101,7 +101,7 @@ func logContentWarnings(ctx context.Context, relativePath string, diagnostics []
 		messages = append(messages, diagnostic.Error())
 	}
 	_, l := logger_domain.From(ctx, log)
-	l.Warn("Markdown file has warnings",
+	l.Warn(ctx, "Markdown file has warnings",
 		logger_domain.String(keyPath, relativePath),
 		logger_domain.Int("warning_count", len(diagnostics)),
 		logger_domain.Strings("warnings", messages))

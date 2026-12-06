@@ -20,6 +20,7 @@ package gopls_bridge
 
 import (
 	"context"
+	"errors"
 	"sync"
 	"testing"
 	"time"
@@ -119,7 +120,7 @@ func TestSyncOverlay_EnforcesPerChildLimit(t *testing.T) {
 	server := &recordingServer{}
 	child := newTestChild(server)
 	child.maxOverlays = 2
-	ctx := context.Background()
+	ctx := t.Context()
 
 	require.NoError(t, child.SyncOverlay(ctx, testOwner, "file:///m/pikopls/a/source.pk.go", []byte("a")))
 	require.NoError(t, child.SyncOverlay(ctx, testOwner, "file:///m/pikopls/b/source.pk.go", []byte("b")))
@@ -136,7 +137,7 @@ func TestSyncOverlayLifecycle(t *testing.T) {
 
 	server := &recordingServer{}
 	child := newTestChild(server)
-	ctx := context.Background()
+	ctx := t.Context()
 	uri := protocol.DocumentURI("file:///m/pikopls/abc/source.pk.go")
 
 	require.NoError(t, child.SyncOverlay(ctx, testOwner, uri, []byte("package main")))
@@ -166,7 +167,7 @@ func TestCloseOverlay(t *testing.T) {
 
 	server := &recordingServer{}
 	child := newTestChild(server)
-	ctx := context.Background()
+	ctx := t.Context()
 	uri := protocol.DocumentURI("file:///m/pikopls/abc/source.pk.go")
 
 	require.NoError(t, child.CloseOverlay(ctx, testOwner, uri))
@@ -189,7 +190,7 @@ func TestCloseOverlayRefcountedAcrossOwners(t *testing.T) {
 	)
 	server := &recordingServer{}
 	child := newTestChild(server)
-	ctx := context.Background()
+	ctx := t.Context()
 	uri := protocol.DocumentURI("file:///m/pikopls/abc/source.pk.go")
 
 	require.NoError(t, child.SyncOverlay(ctx, ownerA, uri, []byte("package main")))
@@ -213,7 +214,7 @@ func TestOverlayAnalysedSignal(t *testing.T) {
 
 	server := &recordingServer{}
 	child := newTestChild(server)
-	ctx := context.Background()
+	ctx := t.Context()
 	uri := protocol.DocumentURI("file:///m/pikopls/abc/source.pk.go")
 
 	assert.False(t, child.IsOverlayAnalysed(uri), "unknown overlay is not analysed")
@@ -235,7 +236,7 @@ func TestWaitOverlayAnalysed(t *testing.T) {
 		t.Parallel()
 
 		child := newTestChild(&recordingServer{})
-		assert.False(t, child.WaitOverlayAnalysed(context.Background(), "file:///unknown", time.Second))
+		assert.False(t, child.WaitOverlayAnalysed(t.Context(), "file:///unknown", time.Second))
 	})
 
 	t.Run("returns true once analysed", func(t *testing.T) {
@@ -243,7 +244,7 @@ func TestWaitOverlayAnalysed(t *testing.T) {
 
 		server := &recordingServer{}
 		child := newTestChild(server)
-		ctx := context.Background()
+		ctx := t.Context()
 		uri := protocol.DocumentURI("file:///m/pikopls/abc/source.pk.go")
 		require.NoError(t, child.SyncOverlay(ctx, testOwner, uri, []byte("package main")))
 
@@ -256,7 +257,7 @@ func TestWaitOverlayAnalysed(t *testing.T) {
 
 		server := &recordingServer{}
 		child := newTestChild(server)
-		ctx := context.Background()
+		ctx := t.Context()
 		uri := protocol.DocumentURI("file:///m/pikopls/abc/source.pk.go")
 		require.NoError(t, child.SyncOverlay(ctx, testOwner, uri, []byte("package main")))
 
@@ -270,10 +271,10 @@ func TestWaitOverlayAnalysed(t *testing.T) {
 		server := &recordingServer{}
 		child := newTestChild(server)
 		uri := protocol.DocumentURI("file:///m/pikopls/abc/source.pk.go")
-		require.NoError(t, child.SyncOverlay(context.Background(), testOwner, uri, []byte("package main")))
+		require.NoError(t, child.SyncOverlay(t.Context(), testOwner, uri, []byte("package main")))
 
-		ctx, cancel := context.WithCancel(context.Background())
-		cancel()
+		ctx, cancel := context.WithCancelCause(t.Context())
+		cancel(errors.New("the caller gave up waiting"))
 		assert.False(t, child.WaitOverlayAnalysed(ctx, uri, 2*time.Second))
 	})
 
@@ -283,8 +284,8 @@ func TestWaitOverlayAnalysed(t *testing.T) {
 		server := &recordingServer{}
 		child := newTestChild(server)
 		uri := protocol.DocumentURI("file:///m/pikopls/abc/source.pk.go")
-		require.NoError(t, child.SyncOverlay(context.Background(), testOwner, uri, []byte("package main")))
+		require.NoError(t, child.SyncOverlay(t.Context(), testOwner, uri, []byte("package main")))
 
-		assert.True(t, child.WaitOverlayAnalysed(context.Background(), uri, time.Millisecond))
+		assert.True(t, child.WaitOverlayAnalysed(t.Context(), uri, time.Millisecond))
 	})
 }

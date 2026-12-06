@@ -20,79 +20,53 @@ package annotator_domain
 
 import (
 	"context"
+	"fmt"
 
+	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/inspector/inspector_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
 )
 
-// TypeInspectorBuilderAdapter adapts inspector_domain.TypeBuilder to implement
-// TypeInspectorBuilderPort. The AnnotatorService can then depend on an interface rather
-// than a concrete type, improving testability.
+// TypePrepareFunc prepares type facts for a build, development server, editor or
+// lightweight inspector.
+type TypePrepareFunc func(ctx context.Context, request inspector_dto.TypeBuildRequest) (*inspector_domain.PreparedTypes, error)
+
+// TypeInspectorBuilderAdapter adapts a type builder's named operation to the
+// TypeInspectorBuilderPort.
 type TypeInspectorBuilderAdapter struct {
-	// builder provides the underlying type inspection implementation.
-	builder *inspector_domain.TypeBuilder
+	// prepare is the origin's named type operation.
+	prepare TypePrepareFunc
 }
 
 var (
 	_ TypeInspectorBuilderPort = (*TypeInspectorBuilderAdapter)(nil)
 )
 
-// NewTypeInspectorBuilderAdapter creates a new adapter wrapping the given TypeBuilder.
+// NewTypeInspectorBuilderAdapter binds the port to one named type operation.
 //
-// Takes builder (*inspector_domain.TypeBuilder) which is the builder to wrap.
+// Takes prepare (TypePrepareFunc) which is the origin's operation, such as
+// builder.PrepareForDev.
 //
 // Returns *TypeInspectorBuilderAdapter which implements TypeInspectorBuilderPort.
-func NewTypeInspectorBuilderAdapter(builder *inspector_domain.TypeBuilder) *TypeInspectorBuilderAdapter {
-	return &TypeInspectorBuilderAdapter{builder: builder}
+func NewTypeInspectorBuilderAdapter(prepare TypePrepareFunc) *TypeInspectorBuilderAdapter {
+	return &TypeInspectorBuilderAdapter{prepare: prepare}
 }
 
-// SetConfig configures the type inspector with base directory and module info.
+// PrepareTypes builds or reuses the type facts for a request.
 //
-// Takes config (inspector_dto.Config) which specifies the base directory and module
-// information.
-func (a *TypeInspectorBuilderAdapter) SetConfig(config inspector_dto.Config) {
-	a.builder.SetConfig(config)
-}
-
-// Build processes Go source files to build type information.
+// Takes request (inspector_dto.TypeBuildRequest) which carries the configuration,
+// universe key and overlay.
 //
-// Takes sourceOverlay (map[string][]byte) which provides in-memory file contents that
-// override files on disk.
-// Takes scriptHashes (map[string]string) which maps script paths to their content hashes
-// for cache invalidation.
-//
-// Returns error when the underlying builder fails to process the sources.
-func (a *TypeInspectorBuilderAdapter) Build(ctx context.Context, sourceOverlay map[string][]byte, scriptHashes map[string]string) error {
-	return a.builder.Build(ctx, sourceOverlay, scriptHashes)
-}
-
-// GetQuerier returns the type querier after Build completes successfully. The returned
-// TypeInspectorPort is the underlying *TypeQuerier which implements the interface.
-//
-// Returns TypeInspectorPort which provides type inspection capabilities.
-// Returns bool which indicates whether a valid querier is available.
-func (a *TypeInspectorBuilderAdapter) GetQuerier() (TypeInspectorPort, bool) {
-	querier, ok := a.builder.GetQuerier()
-	if !ok {
-		return nil, false
-	}
-	return querier, true
-}
-
-// BuildAndGetQuerier builds type information and returns the querier for that build while
-// the builder's lock is held, so a concurrent build cannot replace it in between.
-//
-// Takes sourceOverlay (map[string][]byte) which provides in-memory file contents that
-// override files on disk.
-// Takes scriptHashes (map[string]string) which maps script paths to their content hashes
-// for cache invalidation.
-//
-// Returns TypeInspectorPort which provides type inspection for this build.
-// Returns error when the build fails or no querier is available.
-func (a *TypeInspectorBuilderAdapter) BuildAndGetQuerier(ctx context.Context, sourceOverlay map[string][]byte, scriptHashes map[string]string) (TypeInspectorPort, error) {
-	querier, err := a.builder.BuildAndGetQuerier(ctx, sourceOverlay, scriptHashes)
+// Returns TypeInspectorPort which queries the request's own type facts.
+// Returns annotator_dto.TypeFacts which is the handle results carry.
+// Returns error when the build fails.
+func (a *TypeInspectorBuilderAdapter) PrepareTypes(
+	ctx context.Context,
+	request inspector_dto.TypeBuildRequest,
+) (TypeInspectorPort, annotator_dto.TypeFacts, error) {
+	prepared, err := a.prepare(ctx, request)
 	if err != nil {
-		return nil, err
+		return nil, nil, fmt.Errorf("preparing type facts: %w", err)
 	}
-	return querier, nil
+	return prepared.Querier(), newPreparedTypeFacts(prepared), nil
 }

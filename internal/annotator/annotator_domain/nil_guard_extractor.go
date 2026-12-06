@@ -18,9 +18,6 @@
 
 package annotator_domain
 
-// Extracts nil guards from p-if condition expressions to enable compile-time tracking of
-// known non-nil values within guarded blocks, suppressing false positive warnings.
-
 import (
 	goast "go/ast"
 

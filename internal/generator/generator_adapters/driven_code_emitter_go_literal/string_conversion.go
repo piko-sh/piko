@@ -26,6 +26,7 @@ import (
 	"piko.sh/goastutil"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
+	"piko.sh/piko/internal/typefacts"
 )
 
 // stringConverter turns values into Go string literals.
@@ -146,11 +147,64 @@ func (sc *stringConverter) emitPointerToStringerIIFE(goExpr goast.Expr, ann *ast
 // Returns goast.Expr which is the conversion call expression.
 func (*stringConverter) convertPrimitiveToString(expression goast.Expr, typeInfo *ast_domain.ResolvedTypeInfo) goast.Expr {
 	typeString := goastutil.ASTToTypeString(typeInfo.TypeExpression)
-	if converter, ok := primitiveStringerMap[typeString]; ok {
-		return converter(expression)
+	if converted, ok := primitiveToString(expression, typeString); ok {
+		return converted
 	}
 
 	return callHelper(helperValueToString, expression)
+}
+
+// primitiveToString builds the direct conversion of a predeclared value to a string,
+// choosing the strconv function from the type's typefacts stringer kind.
+//
+// Takes expression (goast.Expr) which is the value to convert.
+// Takes typeName (string) which is the predeclared type name of the value.
+//
+// Returns goast.Expr which is the conversion expression.
+// Returns bool which is false when the type has no direct conversion.
+func primitiveToString(expression goast.Expr, typeName string) (goast.Expr, bool) {
+	switch typefacts.StringerKindOf(typeName) {
+	case typefacts.StringerIdentity:
+		return expression, true
+	case typefacts.StringerSignedInteger:
+		return callStrconv(strconvFormatInt, widenedTo(expression, typeName, Int64TypeName), intLit(numericBaseDecimal)), true
+	case typefacts.StringerUnsignedInteger:
+		return callStrconv(strconvFormatUint, widenedTo(expression, typeName, Uint64TypeName), intLit(numericBaseDecimal)), true
+	case typefacts.StringerFloat32:
+		return formatFloat(&goast.CallExpr{Fun: cachedIdent(Float64TypeName), Args: []goast.Expr{expression}}, bitSize32), true
+	case typefacts.StringerFloat64:
+		return formatFloat(expression, bitSize64), true
+	case typefacts.StringerBool:
+		return callStrconv(strconvFormatBool, expression), true
+	case typefacts.StringerRune:
+		return &goast.CallExpr{Fun: cachedIdent(StringTypeName), Args: []goast.Expr{expression}}, true
+	default:
+		return nil, false
+	}
+}
+
+// formatFloat builds a strconv.FormatFloat call in the shortest 'f' format.
+//
+// Takes expression (goast.Expr) which is the float64 value.
+// Takes bitSize (int) which is the precision of the original type, 32 or 64.
+//
+// Returns goast.Expr which is the call expression.
+func formatFloat(expression goast.Expr, bitSize int) goast.Expr {
+	return callStrconv(strconvFormatFloat, expression, &goast.BasicLit{Kind: token.CHAR, Value: "'f'"}, intLit(-1), intLit(bitSize))
+}
+
+// widenedTo converts an integer expression to its 64-bit type unless it already has it.
+//
+// Takes expression (goast.Expr) which is the integer value.
+// Takes typeName (string) which is the value's type name.
+// Takes wideTypeName (string) which is the 64-bit type to convert to.
+//
+// Returns goast.Expr which is the expression itself or its conversion.
+func widenedTo(expression goast.Expr, typeName string, wideTypeName string) goast.Expr {
+	if typeName == wideTypeName {
+		return expression
+	}
+	return &goast.CallExpr{Fun: cachedIdent(wideTypeName), Args: []goast.Expr{expression}}
 }
 
 // emitTextMarshalerIIFE generates a self-executing anonymous function (IIFE) to safely
@@ -240,63 +294,6 @@ func (*stringConverter) emitJSONMarshalIIFE(goExpr goast.Expr, fallbackValue str
 		},
 	}
 }
-
-var (
-	// primitiveStringerMap is a dispatch table that maps a primitive Go type name to a
-	// function that generates the optimal go/ast expression for converting it to a string.
-	// This applies the Replace Conditional with Dispatch Table pattern.
-	primitiveStringerMap = map[string]func(goast.Expr) goast.Expr{
-		"string": func(e goast.Expr) goast.Expr { return e },
-		"int": func(e goast.Expr) goast.Expr {
-			return callStrconv("FormatInt", &goast.CallExpr{Fun: cachedIdent(Int64TypeName), Args: []goast.Expr{e}}, intLit(10))
-		},
-		"int8": func(e goast.Expr) goast.Expr {
-			return callStrconv("FormatInt", &goast.CallExpr{Fun: cachedIdent(Int64TypeName), Args: []goast.Expr{e}}, intLit(10))
-		},
-		"int16": func(e goast.Expr) goast.Expr {
-			return callStrconv("FormatInt", &goast.CallExpr{Fun: cachedIdent(Int64TypeName), Args: []goast.Expr{e}}, intLit(10))
-		},
-		"int32": func(e goast.Expr) goast.Expr {
-			return callStrconv("FormatInt", &goast.CallExpr{Fun: cachedIdent(Int64TypeName), Args: []goast.Expr{e}}, intLit(10))
-		},
-		"int64": func(e goast.Expr) goast.Expr {
-			return callStrconv("FormatInt", e, intLit(10))
-		},
-		"uint": func(e goast.Expr) goast.Expr {
-			return callStrconv("FormatUint", &goast.CallExpr{Fun: cachedIdent("uint64"), Args: []goast.Expr{e}}, intLit(10))
-		},
-		"uint8": func(e goast.Expr) goast.Expr {
-			return callStrconv("FormatUint", &goast.CallExpr{Fun: cachedIdent("uint64"), Args: []goast.Expr{e}}, intLit(10))
-		},
-		"byte": func(e goast.Expr) goast.Expr {
-			return callStrconv("FormatUint", &goast.CallExpr{Fun: cachedIdent("uint64"), Args: []goast.Expr{e}}, intLit(10))
-		},
-		"uint16": func(e goast.Expr) goast.Expr {
-			return callStrconv("FormatUint", &goast.CallExpr{Fun: cachedIdent("uint64"), Args: []goast.Expr{e}}, intLit(10))
-		},
-		"uint32": func(e goast.Expr) goast.Expr {
-			return callStrconv("FormatUint", &goast.CallExpr{Fun: cachedIdent("uint64"), Args: []goast.Expr{e}}, intLit(10))
-		},
-		"uint64": func(e goast.Expr) goast.Expr {
-			return callStrconv("FormatUint", e, intLit(10))
-		},
-		"uintptr": func(e goast.Expr) goast.Expr {
-			return callStrconv("FormatUint", &goast.CallExpr{Fun: cachedIdent("uint64"), Args: []goast.Expr{e}}, intLit(10))
-		},
-		"float32": func(e goast.Expr) goast.Expr {
-			return callStrconv("FormatFloat", &goast.CallExpr{Fun: cachedIdent("float64"), Args: []goast.Expr{e}}, &goast.BasicLit{Kind: token.CHAR, Value: "'f'"}, intLit(-1), intLit(32))
-		},
-		"float64": func(e goast.Expr) goast.Expr {
-			return callStrconv("FormatFloat", e, &goast.BasicLit{Kind: token.CHAR, Value: "'f'"}, intLit(-1), intLit(64))
-		},
-		"bool": func(e goast.Expr) goast.Expr {
-			return callStrconv("FormatBool", e)
-		},
-		"rune": func(e goast.Expr) goast.Expr {
-			return &goast.CallExpr{Fun: cachedIdent(StringTypeName), Args: []goast.Expr{e}}
-		},
-	}
-)
 
 // newStringConverter creates a new string converter.
 //

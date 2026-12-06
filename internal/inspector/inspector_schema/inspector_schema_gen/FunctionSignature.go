@@ -126,8 +126,54 @@ func (rcv *FunctionSignature) TypeParamConstraintsLength() int {
 	return 0
 }
 
+func (rcv *FunctionSignature) CanonicalParams(j int) []byte {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(14))
+	if o != 0 {
+		a := rcv._tab.Vector(o)
+		return rcv._tab.ByteVector(a + flatbuffers.UOffsetT(j*4))
+	}
+	return nil
+}
+
+func (rcv *FunctionSignature) CanonicalParamsLength() int {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(14))
+	if o != 0 {
+		return rcv._tab.VectorLen(o)
+	}
+	return 0
+}
+
+func (rcv *FunctionSignature) CanonicalResults(j int) []byte {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(16))
+	if o != 0 {
+		a := rcv._tab.Vector(o)
+		return rcv._tab.ByteVector(a + flatbuffers.UOffsetT(j*4))
+	}
+	return nil
+}
+
+func (rcv *FunctionSignature) CanonicalResultsLength() int {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(16))
+	if o != 0 {
+		return rcv._tab.VectorLen(o)
+	}
+	return 0
+}
+
+func (rcv *FunctionSignature) CanonicalMissing() bool {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(18))
+	if o != 0 {
+		return rcv._tab.GetBool(o + rcv._tab.Pos)
+	}
+	return false
+}
+
+func (rcv *FunctionSignature) MutateCanonicalMissing(n bool) bool {
+	return rcv._tab.MutateBoolSlot(18, n)
+}
+
 func FunctionSignatureStart(builder *flatbuffers.Builder) {
-	builder.StartObject(5)
+	builder.StartObject(8)
 }
 func FunctionSignatureAddParams(builder *flatbuffers.Builder, params flatbuffers.UOffsetT) {
 	builder.PrependUOffsetTSlot(0, flatbuffers.UOffsetT(params), 0)
@@ -158,6 +204,21 @@ func FunctionSignatureAddTypeParamConstraints(builder *flatbuffers.Builder, type
 }
 func FunctionSignatureStartTypeParamConstraintsVector(builder *flatbuffers.Builder, numElems int) flatbuffers.UOffsetT {
 	return builder.StartVector(4, numElems, 4)
+}
+func FunctionSignatureAddCanonicalParams(builder *flatbuffers.Builder, canonicalParams flatbuffers.UOffsetT) {
+	builder.PrependUOffsetTSlot(5, flatbuffers.UOffsetT(canonicalParams), 0)
+}
+func FunctionSignatureStartCanonicalParamsVector(builder *flatbuffers.Builder, numElems int) flatbuffers.UOffsetT {
+	return builder.StartVector(4, numElems, 4)
+}
+func FunctionSignatureAddCanonicalResults(builder *flatbuffers.Builder, canonicalResults flatbuffers.UOffsetT) {
+	builder.PrependUOffsetTSlot(6, flatbuffers.UOffsetT(canonicalResults), 0)
+}
+func FunctionSignatureStartCanonicalResultsVector(builder *flatbuffers.Builder, numElems int) flatbuffers.UOffsetT {
+	return builder.StartVector(4, numElems, 4)
+}
+func FunctionSignatureAddCanonicalMissing(builder *flatbuffers.Builder, canonicalMissing bool) {
+	builder.PrependBoolSlot(7, canonicalMissing, false)
 }
 func FunctionSignatureEnd(builder *flatbuffers.Builder) flatbuffers.UOffsetT {
 	return builder.EndObject()

@@ -8,7 +8,7 @@ import (
 	"errors"
 )
 
-const claimtask = `UPDATE orchestrator_tasks
+const claimTask = `UPDATE orchestrator_tasks
 SET status = 'PROCESSING', attempt = attempt + 1, updated_at = $1, owner_instance = $2
 WHERE id = $3 AND attempt = $4
   AND (status = 'PENDING' OR (status IN ('RETRYING', 'SCHEDULED') AND execute_at <= $5))
@@ -54,7 +54,7 @@ type ClaimTaskRow struct {
 
 func (queries *Queries) ClaimTask(ctx context.Context, params ClaimTaskParams) (ClaimTaskRow, bool, error) {
 	var row ClaimTaskRow
-	err := queries.writer.QueryRowContext(ctx, claimtask, params.UpdatedAt, params.OwnerInstance, params.ID, params.Attempt, params.ExecuteAt).Scan(&row.ID, &row.WorkflowID, &row.Executor, pikoScanNumber(&row.Priority), &row.Payload, &row.Config, &row.Result, &row.Status, &row.ExecuteAt, pikoScanNumber(&row.Attempt), &row.LastError, &row.CreatedAt, &row.UpdatedAt, &row.DeduplicationKey, &row.BuildTag, &row.IsFatal, &row.ScheduledExecuteAt, &row.Background, &row.OwnerInstance, &row.LastPublishedAt, &row.RerunID, &row.RerunPayload, &row.RerunConfig)
+	err := queries.writer.QueryRowContext(ctx, claimTask, params.UpdatedAt, params.OwnerInstance, params.ID, params.Attempt, params.ExecuteAt).Scan(&row.ID, &row.WorkflowID, &row.Executor, pikoScanNumber(&row.Priority), &row.Payload, &row.Config, &row.Result, &row.Status, &row.ExecuteAt, pikoScanNumber(&row.Attempt), &row.LastError, &row.CreatedAt, &row.UpdatedAt, &row.DeduplicationKey, &row.BuildTag, &row.IsFatal, &row.ScheduledExecuteAt, &row.Background, &row.OwnerInstance, &row.LastPublishedAt, &row.RerunID, &row.RerunPayload, &row.RerunConfig)
 	if errors.Is(err, sql.ErrNoRows) {
 		return ClaimTaskRow{}, false, nil
 	}
@@ -64,16 +64,16 @@ func (queries *Queries) ClaimTask(ctx context.Context, params ClaimTaskParams) (
 	return row, true, nil
 }
 
-const clearrerun = `UPDATE orchestrator_tasks
+const clearRerun = `UPDATE orchestrator_tasks
 SET rerun_id = NULL, rerun_payload = NULL, rerun_config = NULL
 WHERE id = $1;`
 
 func (queries *Queries) ClearRerun(ctx context.Context, id string) error {
-	_, err := queries.writer.ExecContext(ctx, clearrerun, id)
+	_, err := queries.writer.ExecContext(ctx, clearRerun, id)
 	return err
 }
 
-const requestrerun = `UPDATE orchestrator_tasks
+const requestRerun = `UPDATE orchestrator_tasks
 SET rerun_id = $1, rerun_payload = $2, rerun_config = $3
 WHERE deduplication_key = $4 AND status IN ('SCHEDULED', 'PENDING', 'PROCESSING', 'RETRYING');`
 
@@ -85,14 +85,14 @@ type RequestRerunParams struct {
 }
 
 func (queries *Queries) RequestRerun(ctx context.Context, params RequestRerunParams) (int64, error) {
-	results, err := queries.writer.ExecContext(ctx, requestrerun, params.RerunID, params.RerunPayload, params.RerunConfig, params.DeduplicationKey)
+	results, err := queries.writer.ExecContext(ctx, requestRerun, params.RerunID, params.RerunPayload, params.RerunConfig, params.DeduplicationKey)
 	if err != nil {
 		return 0, err
 	}
 	return results.RowsAffected()
 }
 
-const settletask = `UPDATE orchestrator_tasks
+const settleTask = `UPDATE orchestrator_tasks
 SET status = $1, execute_at = $2, last_error = $3, result = $4, is_fatal = $5,
     scheduled_execute_at = $6, updated_at = $7, owner_instance = ''
 WHERE id = $8 AND attempt = $9 AND status = 'PROCESSING'
@@ -142,7 +142,7 @@ type SettleTaskRow struct {
 
 func (queries *Queries) SettleTask(ctx context.Context, params SettleTaskParams) (SettleTaskRow, bool, error) {
 	var row SettleTaskRow
-	err := queries.writer.QueryRowContext(ctx, settletask, params.Status, params.ExecuteAt, params.LastError, params.Result, params.IsFatal, params.ScheduledExecuteAt, params.UpdatedAt, params.ID, params.Attempt).Scan(&row.ID, &row.WorkflowID, &row.Executor, pikoScanNumber(&row.Priority), &row.Payload, &row.Config, &row.Result, &row.Status, &row.ExecuteAt, pikoScanNumber(&row.Attempt), &row.LastError, &row.CreatedAt, &row.UpdatedAt, &row.DeduplicationKey, &row.BuildTag, &row.IsFatal, &row.ScheduledExecuteAt, &row.Background, &row.OwnerInstance, &row.LastPublishedAt, &row.RerunID, &row.RerunPayload, &row.RerunConfig)
+	err := queries.writer.QueryRowContext(ctx, settleTask, params.Status, params.ExecuteAt, params.LastError, params.Result, params.IsFatal, params.ScheduledExecuteAt, params.UpdatedAt, params.ID, params.Attempt).Scan(&row.ID, &row.WorkflowID, &row.Executor, pikoScanNumber(&row.Priority), &row.Payload, &row.Config, &row.Result, &row.Status, &row.ExecuteAt, pikoScanNumber(&row.Attempt), &row.LastError, &row.CreatedAt, &row.UpdatedAt, &row.DeduplicationKey, &row.BuildTag, &row.IsFatal, &row.ScheduledExecuteAt, &row.Background, &row.OwnerInstance, &row.LastPublishedAt, &row.RerunID, &row.RerunPayload, &row.RerunConfig)
 	if errors.Is(err, sql.ErrNoRows) {
 		return SettleTaskRow{}, false, nil
 	}
@@ -152,7 +152,7 @@ func (queries *Queries) SettleTask(ctx context.Context, params SettleTaskParams)
 	return row, true, nil
 }
 
-const transitiontask = `UPDATE orchestrator_tasks
+const transitionTask = `UPDATE orchestrator_tasks
 SET status = $1, execute_at = $2, last_error = $3, result = $4, is_fatal = $5,
     scheduled_execute_at = $6, updated_at = $7, owner_instance = $8
 WHERE id = $9 AND attempt = $10 AND status = ANY($11)
@@ -204,7 +204,7 @@ type TransitionTaskRow struct {
 
 func (queries *Queries) TransitionTask(ctx context.Context, params TransitionTaskParams) (TransitionTaskRow, bool, error) {
 	var row TransitionTaskRow
-	err := queries.writer.QueryRowContext(ctx, transitiontask, params.Status, params.ExecuteAt, params.LastError, params.Result, params.IsFatal, params.ScheduledExecuteAt, params.UpdatedAt, params.OwnerInstance, params.ID, params.Attempt, pikoArrayLiteral(params.FromStatuses)).Scan(&row.ID, &row.WorkflowID, &row.Executor, pikoScanNumber(&row.Priority), &row.Payload, &row.Config, &row.Result, &row.Status, &row.ExecuteAt, pikoScanNumber(&row.Attempt), &row.LastError, &row.CreatedAt, &row.UpdatedAt, &row.DeduplicationKey, &row.BuildTag, &row.IsFatal, &row.ScheduledExecuteAt, &row.Background, &row.OwnerInstance, &row.LastPublishedAt, &row.RerunID, &row.RerunPayload, &row.RerunConfig)
+	err := queries.writer.QueryRowContext(ctx, transitionTask, params.Status, params.ExecuteAt, params.LastError, params.Result, params.IsFatal, params.ScheduledExecuteAt, params.UpdatedAt, params.OwnerInstance, params.ID, params.Attempt, pikoArrayLiteral(params.FromStatuses)).Scan(&row.ID, &row.WorkflowID, &row.Executor, pikoScanNumber(&row.Priority), &row.Payload, &row.Config, &row.Result, &row.Status, &row.ExecuteAt, pikoScanNumber(&row.Attempt), &row.LastError, &row.CreatedAt, &row.UpdatedAt, &row.DeduplicationKey, &row.BuildTag, &row.IsFatal, &row.ScheduledExecuteAt, &row.Background, &row.OwnerInstance, &row.LastPublishedAt, &row.RerunID, &row.RerunPayload, &row.RerunConfig)
 	if errors.Is(err, sql.ErrNoRows) {
 		return TransitionTaskRow{}, false, nil
 	}

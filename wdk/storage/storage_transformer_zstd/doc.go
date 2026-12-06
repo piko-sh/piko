@@ -16,13 +16,9 @@
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
 
-// Package storage_transformer_zstd implements Zstandard compression for storage streams.
+// Package storage_transformer_zstd compresses uploads and decompresses downloads with
+// Zstandard. Compression levels range from zstd.SpeedFastest (1) to
+// zstd.SpeedBestCompression (4).
 //
-// It applies transparent compression on uploads and decompression on downloads. Zstd
-// typically achieves better compression than gzip with faster decompression, reducing
-// storage costs whilst maintaining read performance. The compression level is
-// configurable from SpeedFastest (1) through SpeedBestCompression (11).
-//
-// All methods are safe for concurrent use. Each Transform and Reverse call creates
-// independent encoder/decoder instances.
+// Concurrency: All methods are safe for concurrent use.
 package storage_transformer_zstd

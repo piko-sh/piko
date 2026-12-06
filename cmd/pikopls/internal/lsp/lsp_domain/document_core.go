@@ -30,9 +30,7 @@ import (
 	"piko.sh/safeconv"
 )
 
-// document represents a single, fully analysed .pk file. It is an immutable snapshot of a
-// file at a specific version, containing the full semantic analysis results including the
-// AST and analysis context map.
+// document holds one version of a .pk file and refers to its module's current analysis.
 type document struct {
 	// Resolver provides path resolution for finding partial components and asset files in
 	// the document; nil turns off path resolution.
@@ -42,17 +40,12 @@ type document struct {
 	// access completions, signature help, and go-to-definition.
 	TypeInspector TypeInspectorPort
 
-	// AnalysisMap links each TemplateNode to its AnalysisContext, which holds the symbol
-	// table. This map enables code intelligence features such as completions and identifier
-	// resolution.
-	AnalysisMap map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext
+	// module points to the module's shared editor snapshot, or is nil before analysis.
+	module *editorModuleSnapshot
 
-	// ProjectResult holds the full project analysis from the coordinator; nil while analysis
-	// is in progress.
-	ProjectResult *annotator_dto.ProjectAnnotationResult
-
-	// AnnotationResult holds the parsed AST and style blocks for this document.
-	AnnotationResult *annotator_dto.AnnotationResult
+	// component holds the document's last analysed annotation and styles, or nil when no
+	// component was produced. Dirty documents retain it for completion during analysis.
+	component *annotator_dto.EditorComponent
 
 	// SFCResult caches the parsed SFC structure (template, scripts, styles, i18n blocks).
 	// This avoids re-parsing the file for each LSP operation.
@@ -60,6 +53,15 @@ type document struct {
 
 	// pkcMeta caches the extracted PKC metadata for this document snapshot.
 	pkcMeta *pkcMetadata
+
+	// scriptErr records a failure to parse the Go script block.
+	scriptErr error
+
+	// script caches the parsed Go script block.
+	script *scriptParseResult
+
+	// orderedFallbackScopes caches the component's analysis contexts in fallback order.
+	orderedFallbackScopes []fallbackScope
 
 	// URI is the unique identifier for this document in the language server protocol.
 	URI protocol.DocumentURI
@@ -71,11 +73,66 @@ type document struct {
 	// goroutines at the same time.
 	sfcOnce sync.Once
 
+	// scriptOnce guards the single parse of the Go script block.
+	scriptOnce sync.Once
+
 	// pkcOnce guards single execution of getPKCMetadata.
 	pkcOnce sync.Once
 
+	// fallbackScopesOnce guards the single computation of orderedFallbackScopes.
+	fallbackScopesOnce sync.Once
+
 	// dirty indicates whether the document needs to be analysed again.
 	dirty bool
+}
+
+// snapshot returns the document's module snapshot.
+//
+// Returns *annotator_dto.EditorAnalysis which is the module's current snapshot, or nil
+// before the document's module has an analysis.
+func (d *document) snapshot() *annotator_dto.EditorAnalysis {
+	return d.module.Load()
+}
+
+// annotation returns the annotation of the document's own component.
+//
+// Returns *annotator_dto.AnnotationResult which holds the annotated AST, editor scope
+// frames and style blocks, or nil before the document has been analysed.
+func (d *document) annotation() *annotator_dto.AnnotationResult {
+	if d.component == nil {
+		return nil
+	}
+	return d.component.Annotation
+}
+
+// hasScopes reports whether the document's own component records editor scopes.
+//
+// Returns bool which is false without an annotation or when the analysis recorded none.
+func (d *document) hasScopes() bool {
+	annotation := d.annotation()
+	return annotation != nil && annotation.EditorScopes != nil
+}
+
+// scopeAt computes the editor scope of a node of the document's own component from its
+// annotated tree.
+//
+// Takes node (*ast_domain.TemplateNode) which is a node of the component's tree, or nil.
+//
+// Returns *annotator_dto.EditorScope which is the node's scope.
+// Returns bool which is false when the component records no scopes or the node is not in
+// its tree.
+func (d *document) scopeAt(node *ast_domain.TemplateNode) (*annotator_dto.EditorScope, bool) {
+	return annotator_domain.EditorScopeOf(d.annotation(), node)
+}
+
+// virtualModule returns the virtual module of the document's module snapshot.
+//
+// Returns *annotator_dto.VirtualModule which is nil without a snapshot.
+func (d *document) virtualModule() *annotator_dto.VirtualModule {
+	if snapshot := d.snapshot(); snapshot != nil {
+		return snapshot.VirtualModule
+	}
+	return nil
 }
 
 // getSFCResult returns the cached SFC parse result, parsing on first access.

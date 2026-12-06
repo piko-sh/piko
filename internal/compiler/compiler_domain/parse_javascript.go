@@ -61,7 +61,7 @@ func ParseUserScript(
 	defer span.End()
 
 	if scriptCode == "" {
-		l.Trace("Empty script code, returning empty AST")
+		l.Trace(ctx, "Empty script code, returning empty AST")
 		return &ParseJSResult{
 			AST:            &js_ast.AST{},
 			TypeAssertions: nil,
@@ -77,7 +77,7 @@ func ParseUserScript(
 		return nil, fmt.Errorf("typescript parse error: %w", err)
 	}
 
-	l.Trace("TypeScript parsing completed successfully",
+	l.Trace(ctx, "TypeScript parsing completed successfully",
 		logger_domain.Int("typeAssertions", len(typeAssertions)),
 	)
 
@@ -97,7 +97,7 @@ func extractTypeAssertionsWithSpan(ctx context.Context, script string) map[strin
 	ctx, l := logger_domain.From(ctx, log)
 	_ = ctx
 	typeAssertions := ExtractTypeAssertions(script)
-	l.Trace("Type assertions extracted", logger_domain.Int("count", len(typeAssertions)))
+	l.Trace(ctx, "Type assertions extracted", logger_domain.Int("count", len(typeAssertions)))
 	return typeAssertions
 }
 
@@ -117,7 +117,7 @@ func parseTypeScriptWithMetrics(ctx context.Context, script, filename string) (*
 	JSParsingDuration.Record(ctx, float64(time.Since(startTime).Milliseconds()))
 
 	if err != nil {
-		l.Trace("TypeScript parsing failed", logger_domain.Error(err), logger_domain.Int("codeLength", len(script)))
+		l.Trace(ctx, "TypeScript parsing failed", logger_domain.Error(err), logger_domain.Int("codeLength", len(script)))
 		JSParsingErrorCount.Add(ctx, 1)
 		return nil, fmt.Errorf("parsing TypeScript: %w", err)
 	}

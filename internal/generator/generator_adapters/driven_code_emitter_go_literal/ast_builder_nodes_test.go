@@ -19,482 +19,192 @@
 package driven_code_emitter_go_literal
 
 import (
+	"context"
+	goast "go/ast"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/generator/generator_domain/optimisation"
+	"piko.sh/piko/internal/generator/generator_dto"
 )
-
-func TestNodeContainsPikoContent(t *testing.T) {
-	t.Parallel()
-
-	builder := createTestAstBuilder()
-
-	testCases := []struct {
-		node *ast_domain.TemplateNode
-		name string
-		want bool
-	}{
-		{
-			name: "nil_node_returns_false",
-			node: nil,
-			want: false,
-		},
-		{
-			name: "piko_content_tag_returns_true",
-			node: &ast_domain.TemplateNode{
-				TagName: "piko:content",
-			},
-			want: true,
-		},
-		{
-			name: "regular_div_returns_false",
-			node: &ast_domain.TemplateNode{
-				TagName: "div",
-			},
-			want: false,
-		},
-		{
-			name: "child_with_piko_content_returns_true",
-			node: &ast_domain.TemplateNode{
-				TagName: "div",
-				Children: []*ast_domain.TemplateNode{
-					{TagName: "span"},
-					{TagName: "piko:content"},
-				},
-			},
-			want: true,
-		},
-		{
-			name: "deeply_nested_piko_content_returns_true",
-			node: &ast_domain.TemplateNode{
-				TagName: "section",
-				Children: []*ast_domain.TemplateNode{
-					{
-						TagName: "article",
-						Children: []*ast_domain.TemplateNode{
-							{
-								TagName: "div",
-								Children: []*ast_domain.TemplateNode{
-									{TagName: "piko:content"},
-								},
-							},
-						},
-					},
-				},
-			},
-			want: true,
-		},
-		{
-			name: "no_piko_content_in_deep_tree_returns_false",
-			node: &ast_domain.TemplateNode{
-				TagName: "section",
-				Children: []*ast_domain.TemplateNode{
-					{
-						TagName: "article",
-						Children: []*ast_domain.TemplateNode{
-							{TagName: "div"},
-							{TagName: "p"},
-						},
-					},
-					{TagName: "aside"},
-				},
-			},
-			want: false,
-		},
-		{
-			name: "empty_children_returns_false",
-			node: &ast_domain.TemplateNode{
-				TagName:  "div",
-				Children: []*ast_domain.TemplateNode{},
-			},
-			want: false,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			got := builder.nodeContainsPikoContent(tc.node)
-
-			assert.Equal(t, tc.want, got)
-		})
-	}
-}
-
-func TestNodeContainsRichText(t *testing.T) {
-	t.Parallel()
-
-	builder := createTestAstBuilder()
-
-	testCases := []struct {
-		node *ast_domain.TemplateNode
-		name string
-		want bool
-	}{
-		{
-			name: "nil_node_returns_false",
-			node: nil,
-			want: false,
-		},
-		{
-			name: "node_with_rich_text_returns_true",
-			node: &ast_domain.TemplateNode{
-				TagName: "span",
-				RichText: []ast_domain.TextPart{
-					{IsLiteral: true, Literal: "Hello "},
-				},
-			},
-			want: true,
-		},
-		{
-			name: "node_without_rich_text_returns_false",
-			node: &ast_domain.TemplateNode{
-				TagName:  "div",
-				RichText: []ast_domain.TextPart{},
-			},
-			want: false,
-		},
-		{
-			name: "child_with_rich_text_returns_true",
-			node: &ast_domain.TemplateNode{
-				TagName: "div",
-				Children: []*ast_domain.TemplateNode{
-					{
-						TagName: "span",
-						RichText: []ast_domain.TextPart{
-							{IsLiteral: false, Expression: &ast_domain.Identifier{Name: "x"}},
-						},
-					},
-				},
-			},
-			want: true,
-		},
-		{
-			name: "deeply_nested_rich_text_returns_true",
-			node: &ast_domain.TemplateNode{
-				TagName: "section",
-				Children: []*ast_domain.TemplateNode{
-					{
-						TagName: "article",
-						Children: []*ast_domain.TemplateNode{
-							{
-								TagName: "p",
-								RichText: []ast_domain.TextPart{
-									{IsLiteral: true, Literal: "text"},
-								},
-							},
-						},
-					},
-				},
-			},
-			want: true,
-		},
-		{
-			name: "no_rich_text_in_deep_tree_returns_false",
-			node: &ast_domain.TemplateNode{
-				TagName: "section",
-				Children: []*ast_domain.TemplateNode{
-					{
-						TagName:  "article",
-						RichText: []ast_domain.TextPart{},
-						Children: []*ast_domain.TemplateNode{
-							{TagName: "div", RichText: []ast_domain.TextPart{}},
-						},
-					},
-				},
-			},
-			want: false,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			got := builder.nodeContainsRichText(tc.node)
-
-			assert.Equal(t, tc.want, got)
-		})
-	}
-}
-
-func TestValidateNodeForEmission(t *testing.T) {
-	t.Parallel()
-
-	builder := createTestAstBuilder()
-
-	testCases := []struct {
-		originalNode *ast_domain.TemplateNode
-		preparedNode *ast_domain.TemplateNode
-		name         string
-		wantDiag     bool
-	}{
-		{
-			name: "same_node_returns_nil",
-			originalNode: &ast_domain.TemplateNode{
-				TagName: "div",
-			},
-			preparedNode: nil,
-			wantDiag:     false,
-		},
-		{
-			name: "different_nodes_with_valid_main_component_returns_nil",
-			originalNode: &ast_domain.TemplateNode{
-				TagName: "div",
-			},
-			preparedNode: &ast_domain.TemplateNode{
-				TagName: "span",
-			},
-			wantDiag: true,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			preparedNode := tc.preparedNode
-			if tc.name == "same_node_returns_nil" {
-				preparedNode = tc.originalNode
-			}
-
-			diagnostic := builder.validateNodeForEmission(tc.originalNode, preparedNode)
-
-			if tc.wantDiag {
-				assert.NotNil(t, diagnostic)
-			} else {
-				assert.Nil(t, diagnostic)
-			}
-		})
-	}
-}
 
 func TestIsElseClauseNode(t *testing.T) {
 	t.Parallel()
 
-	builder := createTestAstBuilder()
-
-	testCases := []struct {
-		original *ast_domain.TemplateNode
-		prepared *ast_domain.TemplateNode
-		name     string
-		want     bool
-	}{
-		{
-			name:     "neither_has_else_returns_false",
-			original: &ast_domain.TemplateNode{TagName: "div"},
-			prepared: &ast_domain.TemplateNode{TagName: "div"},
-			want:     false,
-		},
-		{
-			name:     "original_has_else_returns_true",
-			original: &ast_domain.TemplateNode{TagName: "div", DirElse: &ast_domain.Directive{}},
-			prepared: &ast_domain.TemplateNode{TagName: "div"},
-			want:     true,
-		},
-		{
-			name:     "prepared_has_else_returns_true",
-			original: &ast_domain.TemplateNode{TagName: "div"},
-			prepared: &ast_domain.TemplateNode{TagName: "div", DirElse: &ast_domain.Directive{}},
-			want:     true,
-		},
-		{
-			name:     "original_has_else_if_returns_true",
-			original: &ast_domain.TemplateNode{TagName: "div", DirElseIf: &ast_domain.Directive{}},
-			prepared: &ast_domain.TemplateNode{TagName: "div"},
-			want:     true,
-		},
-		{
-			name:     "prepared_has_else_if_returns_true",
-			original: &ast_domain.TemplateNode{TagName: "div"},
-			prepared: &ast_domain.TemplateNode{TagName: "div", DirElseIf: &ast_domain.Directive{}},
-			want:     true,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			got := builder.isElseClauseNode(tc.original, tc.prepared)
-
-			assert.Equal(t, tc.want, got)
-		})
-	}
-}
-
-func TestFragmentHasDynamicFeatures(t *testing.T) {
-	t.Parallel()
-
-	builder := createTestAstBuilder()
-
 	testCases := []struct {
 		node *ast_domain.TemplateNode
 		name string
 		want bool
 	}{
-		{
-			name: "plain_node_is_not_dynamic",
-			node: &ast_domain.TemplateNode{
-				TagName: "div",
-			},
-			want: false,
-		},
-		{
-			name: "node_with_partial_info_is_dynamic",
-			node: &ast_domain.TemplateNode{
-				TagName: "div",
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					PartialInfo: &ast_domain.PartialInvocationInfo{},
-				},
-			},
-			want: true,
-		},
-		{
-			name: "node_with_dynamic_attributes_is_dynamic",
-			node: &ast_domain.TemplateNode{
-				TagName: "div",
-				DynamicAttributes: []ast_domain.DynamicAttribute{
-					{Name: "class"},
-				},
-			},
-			want: true,
-		},
-		{
-			name: "node_with_nil_go_annotations_is_not_dynamic",
-			node: &ast_domain.TemplateNode{
-				TagName:       "div",
-				GoAnnotations: nil,
-			},
-			want: false,
-		},
-		{
-			name: "node_with_empty_dynamic_attributes_is_not_dynamic",
-			node: &ast_domain.TemplateNode{
-				TagName:           "div",
-				DynamicAttributes: []ast_domain.DynamicAttribute{},
-			},
-			want: false,
-		},
+		{name: "a node without a branch directive", node: &ast_domain.TemplateNode{TagName: "div"}, want: false},
+		{name: "a p-else branch", node: (&ast_domain.TemplateNode{TagName: "div"}).SetDirective(ast_domain.DirectiveElse, &ast_domain.Directive{}), want: true},
+		{name: "a p-else-if branch", node: (&ast_domain.TemplateNode{TagName: "div"}).SetDirective(ast_domain.DirectiveElseIf, &ast_domain.Directive{}), want: true},
+		{name: "a p-if branch", node: (&ast_domain.TemplateNode{TagName: "div"}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{}), want: false},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			got := builder.fragmentHasDynamicFeatures(tc.node)
-
-			assert.Equal(t, tc.want, got)
+			assert.Equal(t, tc.want, isElseClauseNode(tc.node))
 		})
 	}
 }
 
-func TestAstBuilder_AddPartialMetadataToNode(t *testing.T) {
+func staticChild(tagName string) *ast_domain.TemplateNode {
+	return &ast_domain.TemplateNode{
+		NodeType: ast_domain.NodeElement,
+		TagName:  tagName,
+		GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+			IsStatic:             true,
+			IsStructurallyStatic: true,
+		},
+		Children: []*ast_domain.TemplateNode{
+			{
+				NodeType:      ast_domain.NodeText,
+				TextContent:   "text",
+				GoAnnotations: &ast_domain.GoGeneratorAnnotation{IsStatic: true, IsStructurallyStatic: true},
+			},
+		},
+	}
+}
+
+func hoistableBodyRoot(children []*ast_domain.TemplateNode) *ast_domain.TemplateNode {
+	return &ast_domain.TemplateNode{
+		NodeType: ast_domain.NodeElement,
+		TagName:  "section",
+		Key:      &ast_domain.StringLiteral{Value: "r.0"},
+		GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+			IsStatic:             false,
+			IsStructurallyStatic: true,
+		},
+		Children: children,
+	}
+}
+
+func statementsAppendHoistedNode(statements []goast.Stmt) bool {
+	if len(statements) != 1 {
+		return false
+	}
+	assignment, ok := statements[0].(*goast.AssignStmt)
+	if !ok || len(assignment.Rhs) != 1 {
+		return false
+	}
+	call, ok := assignment.Rhs[0].(*goast.CallExpr)
+	if !ok || len(call.Args) != 2 {
+		return false
+	}
+	identifier, ok := call.Args[1].(*goast.Ident)
+	return ok && strings.HasPrefix(identifier.Name, staticNodeNamePrefix)
+}
+
+func optimisedRoots(t *testing.T, hoisting bool, roots ...*ast_domain.TemplateNode) []*ast_domain.TemplateNode {
+	t.Helper()
+	result, err := optimisation.Run(context.Background(), nil, optimisation.Input{
+		Template:      &ast_domain.TemplateAST{RootNodes: roots},
+		MainComponent: &annotator_dto.VirtualComponent{IsPage: true},
+		Passes:        passesFor(t, generator_dto.EmissionSettings{StaticHoisting: hoisting}),
+	})
+	require.NoError(t, err)
+	return result.Template.RootNodes
+}
+
+func hoistingEmitter(t *testing.T, hoisting bool) *emitter {
+	t.Helper()
+	em := requireEmitter(t)
+	em.ctx = NewEmitterContext()
+	return em
+}
+
+func TestHoistedBody_ABranchBodyTheStageHoistedAppendsTheSharedStaticNode(t *testing.T) {
 	t.Parallel()
 
-	const sourcePath = "partials/card.pk"
-
-	newResult := func(isPublic bool, nested *annotator_dto.VirtualComponent) *annotator_dto.AnnotationResult {
-		path := sourcePath
-		components := map[string]*annotator_dto.VirtualComponent{
-			"partials_card_1111": {
-				HashedName:  "partials_card_1111",
-				PartialName: "partials-card",
-				PartialSrc:  "/_piko/partial/partials-card",
-				IsPublic:    isPublic,
-			},
-		}
-		if nested != nil {
-			components[nested.HashedName] = nested
-		}
-		return &annotator_dto.AnnotationResult{
-			AnnotatedAST: &ast_domain.TemplateAST{SourcePath: &path},
-			VirtualModule: &annotator_dto.VirtualModule{
-				ComponentsByHash: components,
-				Graph: &annotator_dto.ComponentGraph{
-					PathToHashedName: map[string]string{sourcePath: "partials_card_1111"},
-				},
-			},
-		}
-	}
-
-	nestedComponent := &annotator_dto.VirtualComponent{
-		HashedName:  "partials_inner_2222",
-		PartialName: "partials-inner",
-		PartialSrc:  "/_piko/partial/partials-inner",
-		IsPublic:    true,
-	}
-
 	testCases := []struct {
-		result    *annotator_dto.AnnotationResult
-		node      *ast_domain.TemplateNode
-		wantAttrs map[string]string
-		name      string
+		name       string
+		structural ast_domain.DirectiveType
+		hoisting   bool
 	}{
-		{
-			name:   "public partial adds name, scope and source",
-			result: newResult(true, nil),
-			node:   &ast_domain.TemplateNode{TagName: "div", NodeType: ast_domain.NodeElement},
-			wantAttrs: map[string]string{
-				"partial":      "partials_card_1111",
-				"partial_name": "partials-card",
-				"partial_src":  "/_piko/partial/partials-card",
-			},
-		},
-		{
-			name:   "private partial omits the source",
-			result: newResult(false, nil),
-			node:   &ast_domain.TemplateNode{TagName: "div", NodeType: ast_domain.NodeElement},
-			wantAttrs: map[string]string{
-				"partial":      "partials_card_1111",
-				"partial_name": "partials-card",
-			},
-		},
-		{
-			name:   "nested partial root accumulates both partials",
-			result: newResult(true, nestedComponent),
-			node: &ast_domain.TemplateNode{
-				TagName:  "div",
-				NodeType: ast_domain.NodeElement,
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					PartialInfo: &ast_domain.PartialInvocationInfo{PartialPackageName: "partials_inner_2222"},
-				},
-			},
-			wantAttrs: map[string]string{
-				"partial":      "partials_card_1111 partials_inner_2222",
-				"partial_name": "partials-card partials-inner",
-				"partial_src":  "/_piko/partial/partials-card /_piko/partial/partials-inner",
-			},
-		},
-		{
-			name:      "missing main component leaves the clone unchanged",
-			result:    &annotator_dto.AnnotationResult{},
-			node:      &ast_domain.TemplateNode{TagName: "div", NodeType: ast_domain.NodeElement},
-			wantAttrs: map[string]string{},
-		},
+		{name: "a hoisted p-if body", structural: ast_domain.DirectiveIf, hoisting: true},
+		{name: "a hoisted p-else body", structural: ast_domain.DirectiveElse, hoisting: true},
+		{name: "a p-if body the stage left alone is emitted dynamically", structural: ast_domain.DirectiveIf, hoisting: false},
 	}
 
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			em := requireEmitter(t)
-			em.AnnotationResult = tc.result
+			root := hoistableBodyRoot([]*ast_domain.TemplateNode{staticChild("p"), staticChild("span")})
+			root.SetDirective(testCase.structural, &ast_domain.Directive{Type: testCase.structural, Expression: &ast_domain.Identifier{Name: "state"}})
+			branch := optimisedRoots(t, testCase.hoisting, root)[0]
+			em := hoistingEmitter(t, testCase.hoisting)
+			conditionalEmitter := newIfEmitter(em, em.astBuilder.expressionEmitter, em.astBuilder)
 
-			prepared := em.astBuilder.addPartialMetadataToNode(tc.node)
+			_, body, diagnostics := conditionalEmitter.buildConditionalBody(t.Context(), branch, cachedIdent("children"), func(node *ast_domain.TemplateNode) { node.SetDirective(testCase.structural, nil) })
 
-			require.NotSame(t, tc.node, prepared)
-			assert.Empty(t, tc.node.Attributes, "the original node must not be modified")
-			gotAttrs := make(map[string]string, len(prepared.Attributes))
-			for _, attribute := range prepared.Attributes {
-				assert.Equal(t, ast_domain.Location{}, attribute.Location)
-				gotAttrs[attribute.Name] = attribute.Value
-			}
-			assert.Equal(t, tc.wantAttrs, gotAttrs)
+			require.Empty(t, diagnostics)
+			assert.Equal(t, testCase.hoisting, statementsAppendHoistedNode(body))
+			assert.NotNil(t, branch.GetDirective(testCase.structural), "lowering never writes the stage tree")
 		})
+	}
+}
+
+func TestHoistedBody_ALoopBodyTheStageHoistedAppendsTheSharedStaticNode(t *testing.T) {
+	t.Parallel()
+
+	for _, hoisting := range []bool{true, false} {
+		root := hoistableBodyRoot([]*ast_domain.TemplateNode{staticChild("p")})
+		root.SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{Type: ast_domain.DirectiveFor, Expression: &ast_domain.ForInExpression{
+			ItemVariable: &ast_domain.Identifier{Name: "item"},
+			Collection:   &ast_domain.Identifier{Name: "items"},
+		}})
+		loop := optimisedRoots(t, hoisting, root)[0]
+		em := hoistingEmitter(t, hoisting)
+		loopEmitter := newForEmitter(em, em.astBuilder.expressionEmitter, em.astBuilder)
+
+		body, diagnostics := loopEmitter.generateLoopItemCode(t.Context(), loop, cachedIdent("children"))
+
+		require.Empty(t, diagnostics)
+		assert.Equal(t, hoisting, statementsAppendHoistedNode(body), "hoisting %v", hoisting)
+		assert.NotNil(t, loop.GetDirective(ast_domain.DirectiveFor), "lowering never writes the stage tree")
+	}
+}
+
+func TestHoistedBody_AChainOfWrappersLowersAsOneChain(t *testing.T) {
+	t.Parallel()
+
+	key := &ast_domain.StringLiteral{Value: "r.0"}
+	branch := func(structural ast_domain.DirectiveType, expression ast_domain.Expression) *ast_domain.TemplateNode {
+		node := hoistableBodyRoot([]*ast_domain.TemplateNode{staticChild("p")})
+		node.Key = key
+		directive := &ast_domain.Directive{Type: structural, Expression: expression}
+		if structural != ast_domain.DirectiveIf {
+			directive.ChainKey = key
+		}
+		return node.SetDirective(structural, directive)
+	}
+	roots := optimisedRoots(t, true,
+		branch(ast_domain.DirectiveIf, &ast_domain.BooleanLiteral{Value: true}),
+		branch(ast_domain.DirectiveElseIf, &ast_domain.BooleanLiteral{Value: false}),
+		branch(ast_domain.DirectiveElse, nil),
+	)
+	em := hoistingEmitter(t, true)
+	conditionalEmitter := newIfEmitter(em, em.astBuilder.expressionEmitter, em.astBuilder)
+
+	statements, consumed, diagnostics := conditionalEmitter.emitChain(t.Context(), roots[0], roots, 0, cachedIdent("children"), "", "")
+
+	require.Empty(t, diagnostics)
+	assert.Equal(t, 3, consumed, "the p-else-if and p-else wrappers join the chain")
+	ifStatement, ok := statements[len(statements)-1].(*goast.IfStmt)
+	require.True(t, ok)
+	elseIf, ok := ifStatement.Else.(*goast.IfStmt)
+	require.True(t, ok)
+	elseBlock, ok := elseIf.Else.(*goast.BlockStmt)
+	require.True(t, ok)
+	for _, body := range [][]goast.Stmt{ifStatement.Body.List, elseIf.Body.List, elseBlock.List} {
+		assert.True(t, statementsAppendHoistedNode(body))
 	}
 }

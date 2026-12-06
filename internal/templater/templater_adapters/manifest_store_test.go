@@ -19,23 +19,27 @@
 package templater_adapters
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
+	"piko.sh/piko/internal/templater/templater_domain"
 	"piko.sh/piko/internal/templater/templater_dto"
 )
 
 type staticManifestProvider struct {
-	manifest *generator_dto.Manifest
+	manifest *pagecontract_dto.Manifest
 }
 
-func (provider staticManifestProvider) Load(context.Context) (*generator_dto.Manifest, error) {
+func (provider staticManifestProvider) Load(context.Context) (*pagecontract_dto.Manifest, error) {
 	return provider.manifest, nil
 }
 
@@ -60,30 +64,6 @@ func TestNormaliseServerRedirectPath(t *testing.T) {
 			t.Parallel()
 
 			result := normaliseServerRedirectPath(tt.urlPath)
-			assert.Equal(t, tt.want, result)
-		})
-	}
-}
-
-func TestNormaliseServerRedirectPathInterpreted(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name    string
-		urlPath string
-		want    string
-	}{
-		{name: "root path", urlPath: "/", want: "pages/index.pk"},
-		{name: "about page", urlPath: "/about", want: "pages/about.pk"},
-		{name: "nested path", urlPath: "/docs/guide", want: "pages/docs/guide.pk"},
-		{name: "empty string", urlPath: "", want: "pages/index.pk"},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-
-			result := normaliseServerRedirectPathInterpreted(tt.urlPath)
 			assert.Equal(t, tt.want, result)
 		})
 	}
@@ -185,7 +165,7 @@ func TestBuildErrorAST(t *testing.T) {
 	})
 }
 
-func buildErrorPageStore(t *testing.T, errorPages map[string]generator_dto.ManifestErrorPageEntry) *ManifestStore {
+func buildErrorPageStore(t *testing.T, errorPages map[string]pagecontract_dto.ManifestErrorPageEntry) *ManifestStore {
 	t.Helper()
 
 	store := &ManifestStore{
@@ -214,7 +194,7 @@ func TestFindErrorPage(t *testing.T) {
 	t.Run("exact status code match at root", func(t *testing.T) {
 		t.Parallel()
 
-		store := buildErrorPageStore(t, map[string]generator_dto.ManifestErrorPageEntry{
+		store := buildErrorPageStore(t, map[string]pagecontract_dto.ManifestErrorPageEntry{
 			"pages/!404.pk": {
 				StatusCode:         404,
 				ScopePath:          "/",
@@ -231,7 +211,7 @@ func TestFindErrorPage(t *testing.T) {
 	t.Run("wrong status code returns false", func(t *testing.T) {
 		t.Parallel()
 
-		store := buildErrorPageStore(t, map[string]generator_dto.ManifestErrorPageEntry{
+		store := buildErrorPageStore(t, map[string]pagecontract_dto.ManifestErrorPageEntry{
 			"pages/!404.pk": {
 				StatusCode:         404,
 				ScopePath:          "/",
@@ -247,7 +227,7 @@ func TestFindErrorPage(t *testing.T) {
 	t.Run("nested scope takes priority over root", func(t *testing.T) {
 		t.Parallel()
 
-		store := buildErrorPageStore(t, map[string]generator_dto.ManifestErrorPageEntry{
+		store := buildErrorPageStore(t, map[string]pagecontract_dto.ManifestErrorPageEntry{
 			"pages/!404.pk": {
 				StatusCode:         404,
 				ScopePath:          "/",
@@ -270,7 +250,7 @@ func TestFindErrorPage(t *testing.T) {
 	t.Run("deeply nested scope takes priority", func(t *testing.T) {
 		t.Parallel()
 
-		store := buildErrorPageStore(t, map[string]generator_dto.ManifestErrorPageEntry{
+		store := buildErrorPageStore(t, map[string]pagecontract_dto.ManifestErrorPageEntry{
 			"pages/!404.pk": {
 				StatusCode:         404,
 				ScopePath:          "/",
@@ -299,7 +279,7 @@ func TestFindErrorPage(t *testing.T) {
 	t.Run("falls back to root when nested scope does not match", func(t *testing.T) {
 		t.Parallel()
 
-		store := buildErrorPageStore(t, map[string]generator_dto.ManifestErrorPageEntry{
+		store := buildErrorPageStore(t, map[string]pagecontract_dto.ManifestErrorPageEntry{
 			"pages/!404.pk": {
 				StatusCode:         404,
 				ScopePath:          "/",
@@ -322,7 +302,7 @@ func TestFindErrorPage(t *testing.T) {
 	t.Run("different status codes are independent", func(t *testing.T) {
 		t.Parallel()
 
-		store := buildErrorPageStore(t, map[string]generator_dto.ManifestErrorPageEntry{
+		store := buildErrorPageStore(t, map[string]pagecontract_dto.ManifestErrorPageEntry{
 			"pages/!404.pk": {
 				StatusCode:         404,
 				ScopePath:          "/",
@@ -352,7 +332,7 @@ func TestFindErrorPage(t *testing.T) {
 	t.Run("root scope matches any path", func(t *testing.T) {
 		t.Parallel()
 
-		store := buildErrorPageStore(t, map[string]generator_dto.ManifestErrorPageEntry{
+		store := buildErrorPageStore(t, map[string]pagecontract_dto.ManifestErrorPageEntry{
 			"pages/!404.pk": {
 				StatusCode:         404,
 				ScopePath:          "/",
@@ -371,7 +351,7 @@ func TestFindErrorPage(t *testing.T) {
 	t.Run("catch-all matches any status code", func(t *testing.T) {
 		t.Parallel()
 
-		store := buildErrorPageStore(t, map[string]generator_dto.ManifestErrorPageEntry{
+		store := buildErrorPageStore(t, map[string]pagecontract_dto.ManifestErrorPageEntry{
 			"pages/!error.pk": {
 				IsCatchAll:         true,
 				ScopePath:          "/",
@@ -391,7 +371,7 @@ func TestFindErrorPage(t *testing.T) {
 	t.Run("range matches codes within bounds", func(t *testing.T) {
 		t.Parallel()
 
-		store := buildErrorPageStore(t, map[string]generator_dto.ManifestErrorPageEntry{
+		store := buildErrorPageStore(t, map[string]pagecontract_dto.ManifestErrorPageEntry{
 			"pages/!400-499.pk": {
 				StatusCodeMin:      400,
 				StatusCodeMax:      499,
@@ -416,7 +396,7 @@ func TestFindErrorPage(t *testing.T) {
 	t.Run("exact beats range beats catch-all", func(t *testing.T) {
 		t.Parallel()
 
-		store := buildErrorPageStore(t, map[string]generator_dto.ManifestErrorPageEntry{
+		store := buildErrorPageStore(t, map[string]pagecontract_dto.ManifestErrorPageEntry{
 			"pages/!404.pk": {
 				StatusCode:         404,
 				ScopePath:          "/",
@@ -454,7 +434,7 @@ func TestFindErrorPage(t *testing.T) {
 	t.Run("range respects scope specificity", func(t *testing.T) {
 		t.Parallel()
 
-		store := buildErrorPageStore(t, map[string]generator_dto.ManifestErrorPageEntry{
+		store := buildErrorPageStore(t, map[string]pagecontract_dto.ManifestErrorPageEntry{
 			"pages/!400-499.pk": {
 				StatusCodeMin:      400,
 				StatusCodeMax:      499,
@@ -483,7 +463,7 @@ func TestFindErrorPage(t *testing.T) {
 	t.Run("catch-all respects scope specificity", func(t *testing.T) {
 		t.Parallel()
 
-		store := buildErrorPageStore(t, map[string]generator_dto.ManifestErrorPageEntry{
+		store := buildErrorPageStore(t, map[string]pagecontract_dto.ManifestErrorPageEntry{
 			"pages/!error.pk": {
 				IsCatchAll:         true,
 				ScopePath:          "/",
@@ -510,7 +490,7 @@ func TestFindErrorPage(t *testing.T) {
 	t.Run("narrower range takes priority over wider range", func(t *testing.T) {
 		t.Parallel()
 
-		store := buildErrorPageStore(t, map[string]generator_dto.ManifestErrorPageEntry{
+		store := buildErrorPageStore(t, map[string]pagecontract_dto.ManifestErrorPageEntry{
 			"pages/!400-499.pk": {
 				StatusCodeMin:      400,
 				StatusCodeMax:      499,
@@ -575,8 +555,8 @@ func TestNewManifestStore_NamesThePartialOfEachPageScript(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 
-			manifest := &generator_dto.Manifest{
-				Pages: map[string]generator_dto.ManifestPageEntry{
+			manifest := &pagecontract_dto.Manifest{
+				Pages: map[string]pagecontract_dto.ManifestPageEntry{
 					"pages/home.pk": {
 						PackagePath:        "project/dist/pages/home",
 						OriginalSourcePath: "pages/home.pk",
@@ -593,6 +573,49 @@ func TestNewManifestStore_NamesThePartialOfEachPageScript(t *testing.T) {
 			entry, found := store.GetPageEntry("pages/home.pk")
 			require.True(t, found)
 			assert.Equal(t, tt.want, entry.GetJSScriptMetas())
+		})
+	}
+}
+
+func TestWarnUnlinkedPages_WarnsThroughTheContextLogger(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name             string
+		wantMessage      string
+		registerFunction bool
+		linked           bool
+	}{
+		{name: "every page linked logs nothing", linked: true, registerFunction: true, wantMessage: ""},
+		{name: "an empty registry points at the missing dist import", linked: false, registerFunction: false, wantMessage: "No component functions are registered"},
+		{name: "a stale page points at the generator", linked: false, registerFunction: true, wantMessage: "Some pages could not be linked"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var buffer bytes.Buffer
+			ctx := logger_domain.WithLogger(t.Context(), logger_domain.New(slog.New(slog.NewJSONHandler(&buffer, &slog.HandlerOptions{Level: slog.LevelDebug})), "test"))
+			registry := templater_domain.NewIsolatedRegistry()
+			if tc.registerFunction {
+				registry.RegisterASTFunc("test/pages/other", nil)
+			}
+			entry := &PageEntry{}
+			if tc.linked {
+				entry.astFunc = func(*templater_dto.RequestData, any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
+					return nil, templater_dto.InternalMetadata{}, nil
+				}
+			}
+			store := &ManifestStore{registry: registry, pages: map[string]*PageEntry{"pages/index.pk": entry}}
+
+			warnUnlinkedPages(ctx, store)
+
+			if tc.wantMessage == "" {
+				assert.Empty(t, buffer.String())
+				return
+			}
+			assert.Contains(t, buffer.String(), tc.wantMessage)
 		})
 	}
 }

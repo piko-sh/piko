@@ -19,6 +19,8 @@
 package provider_otter
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"sync"
 	"testing"
@@ -91,7 +93,7 @@ func TestVectorIndex_DimensionMismatch(t *testing.T) {
 	assert.Nil(t, hits)
 
 	require.NoError(t, index.Add("ok", []float32{1, 0, 0}))
-	hits, err := index.Search([]float32{1, 0}, 1, nil)
+	hits, err := index.Search(t.Context(), []float32{1, 0}, 1, nil)
 	require.ErrorIs(t, err, cache_domain.ErrInvalidQueryVector)
 	require.ErrorIs(t, err, hnsw.ErrVectorDimensionMismatch)
 	assert.Nil(t, hits)
@@ -293,7 +295,7 @@ func TestVectorIndex_SearchRejectsAZeroQueryUnderCosine(t *testing.T) {
 	index := NewVectorIndex[string](3, vectormaths.Cosine)
 	require.NoError(t, index.Add("a", []float32{1, 0, 0}))
 
-	hits, err := index.Search([]float32{0, 0, 0}, 1, nil)
+	hits, err := index.Search(t.Context(), []float32{0, 0, 0}, 1, nil)
 
 	require.ErrorIs(t, err, cache_domain.ErrInvalidQueryVector)
 	require.ErrorIs(t, err, hnsw.ErrZeroVector)
@@ -305,7 +307,7 @@ func TestVectorIndex_SearchBeforeAnythingIsIndexedFindsNothing(t *testing.T) {
 
 	index := NewVectorIndex[string](0, vectormaths.Cosine)
 
-	hits, err := index.Search([]float32{0, 0, 0}, 1, nil)
+	hits, err := index.Search(t.Context(), []float32{0, 0, 0}, 1, nil)
 
 	require.NoError(t, err, "an index that has not seen a vector has no dimension to check against")
 	assert.Nil(t, hits)
@@ -367,7 +369,7 @@ func TestVectorIndex_ConcurrentFirstWriteAndSearch(t *testing.T) {
 			index.Replace(fmt.Sprintf("key-%d", writer), []float32{1, float32(writer), 0})
 		})
 		group.Go(func() {
-			_, err := index.Search([]float32{1, 0, 0}, 1, nil)
+			_, err := index.Search(t.Context(), []float32{1, 0, 0}, 1, nil)
 			assert.NoError(t, err)
 		})
 	}
@@ -379,7 +381,40 @@ func TestVectorIndex_ConcurrentFirstWriteAndSearch(t *testing.T) {
 func mustSearchIndex(t *testing.T, index *VectorIndex[string], query []float32, topK int, minScore *float32) []VectorHit[string] {
 	t.Helper()
 
-	hits, err := index.Search(query, topK, minScore)
+	hits, err := index.Search(t.Context(), query, topK, minScore)
 	require.NoError(t, err)
 	return hits
+}
+
+func TestVectorIndex_SearchReportsAnEndedContext(t *testing.T) {
+	t.Parallel()
+
+	cause := errors.New("request abandoned")
+	testCases := []struct {
+		name             string
+		query            []float32
+		wantErr          error
+		wantInvalidQuery bool
+	}{
+		{name: "a valid query returns the context's cause", query: []float32{1, 0, 0}, wantErr: cause, wantInvalidQuery: false},
+		{name: "an invalid query is still reported as invalid", query: []float32{0, 0, 0}, wantErr: hnsw.ErrZeroVector, wantInvalidQuery: true},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			index := NewVectorIndex[string](3, vectormaths.Cosine)
+			require.NoError(t, index.Add("a", []float32{1, 0, 0}))
+			require.NoError(t, index.Add("b", []float32{0, 1, 0}))
+			ctx, cancel := context.WithCancelCause(t.Context())
+			cancel(cause)
+
+			hits, err := index.Search(ctx, tc.query, 2, nil)
+
+			require.ErrorIs(t, err, tc.wantErr)
+			assert.Equal(t, tc.wantInvalidQuery, errors.Is(err, cache_domain.ErrInvalidQueryVector))
+			assert.Nil(t, hits)
+		})
+	}
 }

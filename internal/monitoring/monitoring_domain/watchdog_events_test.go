@@ -195,7 +195,7 @@ func TestWatchdog_StopClosesActiveSubscribers(t *testing.T) {
 
 	ch, _ := watchdog.SubscribeEvents(context.Background(), time.Time{})
 
-	watchdog.Stop()
+	watchdog.Stop(t.Context())
 
 	select {
 	case _, open := <-ch:

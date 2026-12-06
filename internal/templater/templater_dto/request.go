@@ -24,7 +24,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strings"
 	"sync"
 
 	"piko.sh/piko/internal/daemon/daemon_dto"
@@ -795,7 +794,7 @@ func (r *RequestData) T(keyAndFallbacks ...string) *i18n_domain.Translation {
 		return t
 	}
 
-	return i18n_domain.NewTranslationFromString(key, fallback, r.strBufPool)
+	return i18n_domain.NewTranslationFromString(key, fallback, r.strBufPool).WithLocale(r.locale)
 }
 
 // LT returns a Translation object for the given key from local (component-scoped)
@@ -819,7 +818,7 @@ func (r *RequestData) LT(keyAndFallbacks ...string) *i18n_domain.Translation {
 		return t
 	}
 
-	return i18n_domain.NewTranslationFromString(key, fallback, r.strBufPool)
+	return i18n_domain.NewTranslationFromString(key, fallback, r.strBufPool).WithLocale(r.locale)
 }
 
 // LF returns a FormatBuilder with the current request locale pre-applied. Use this in
@@ -852,12 +851,9 @@ func (r *RequestData) SetLocalStore(store *i18n_domain.Store) {
 	r.localStore = store
 }
 
-// SetLocalStoreFromMap builds a local translation Store from a raw map and sets it on
-// this request. This is used by generated BuildAST code where the internal i18n_domain
-// package cannot be imported directly.
+// SetLocalStoreFromMap installs translations for this request.
 //
-// This runs on the render path, so templates that cannot be parsed render as literal text
-// without logging; they are reported as warnings when the component is compiled.
+// Invalid templates render as literal text. The compiler reports them as warnings.
 //
 // Takes translations (map[string]map[string]string) which provides the translation
 // strings keyed by locale and then by translation key.
@@ -865,7 +861,9 @@ func (r *RequestData) SetLocalStoreFromMap(translations map[string]map[string]st
 	if len(translations) == 0 {
 		return
 	}
-	r.localStore = i18n_domain.NewStoreFromTranslations(translations, r.defaultLocale)
+	store := i18n_domain.NewStore(r.defaultLocale)
+	store.AddAllTranslations(r.ctx, translations)
+	r.localStore = store
 }
 
 // SetStrBufPool sets the string buffer pool for zero-allocation rendering.
@@ -941,23 +939,47 @@ func (*RequestData) parseKeyAndFallback(keyAndFallbacks []string) (key, fallback
 	return key, fallback
 }
 
-// lookupInStore searches for a translation key in the given store.
+// lookupInStore finds the first translation that matches the request's locale fallback
+// order.
 //
-// Takes store (*i18n_domain.Store) which is the translation store to search.
-// Takes key (string) which is the translation key to find.
+// The translation uses the full request locale for plural rules and formatting when the
+// languages match. A fallback to a different language uses the matched locale.
 //
-// Returns *i18n_domain.Translation which is the found translation, or nil if the store is
-// nil or the key is not found in any fallback locale.
+// Takes store (*i18n_domain.Store) which holds translations by locale.
+// Takes key (string) which identifies the message.
+//
+// Returns *i18n_domain.Translation which holds the matched message, or nil for a nil
+// store or a missing key.
 func (r *RequestData) lookupInStore(store *i18n_domain.Store, key string) *i18n_domain.Translation {
 	if store == nil {
 		return nil
 	}
 	for _, locale := range r.getLocaleFallbackOrder() {
-		if entry, found := store.Get(locale, key); found {
-			return i18n_domain.NewTranslation(key, entry, r.strBufPool)
+		if entry, matchedLocale, found := store.GetWithLocale(locale, key); found {
+			return i18n_domain.NewTranslationWithLocale(key, entry, r.strBufPool, r.translationLocale(matchedLocale))
 		}
 	}
 	return nil
+}
+
+// translationLocale chooses the locale a found translation renders with.
+//
+// When the entry was found under the request locale or its base language, the full
+// request locale is used so that regional formatting (for example en-GB money) is kept.
+// When the lookup fell back to another language, that language's locale is used so that
+// plural rules match the language the entry is written in.
+//
+// Takes matchedLocale (string) which is the locale the entry was found under.
+//
+// Returns string which is the locale to render the translation with.
+func (r *RequestData) translationLocale(matchedLocale string) string {
+	if r.locale == "" {
+		return matchedLocale
+	}
+	if i18n_domain.BaseLanguage(r.locale) == i18n_domain.BaseLanguage(matchedLocale) {
+		return r.locale
+	}
+	return matchedLocale
 }
 
 // getLocaleFallbackOrder returns the list of locales to try in order.
@@ -995,14 +1017,9 @@ func (r *RequestData) getLocaleFallbackOrder() []string {
 	}
 
 	add(r.locale)
-	if base, _, ok := strings.Cut(r.locale, "-"); ok {
-		add(base)
-	}
-
+	add(i18n_domain.BaseLanguage(r.locale))
 	add(r.defaultLocale)
-	if base, _, ok := strings.Cut(r.defaultLocale, "-"); ok {
-		add(base)
-	}
+	add(i18n_domain.BaseLanguage(r.defaultLocale))
 
 	localeSeenPool.Put(seen)
 

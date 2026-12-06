@@ -274,8 +274,9 @@ func emitterFor(driver sqldb_dto.GeneratedDriver) (emit.EmitterPort, error) {
 
 // migrationBackend selects a backend with Piko's table and lock names.
 //
-// MySQL uses server-wide lock keys and honours multiStatements for seeds. TimescaleDB
-// uses its dedicated backend for nontransactional continuous-aggregate operations.
+// MySQL scopes lock keys to the current database and honours multiStatements for seeds.
+// TimescaleDB uses its dedicated backend for nontransactional continuous-aggregate
+// operations.
 //
 // Takes dialectConfig (sqldb_dto.DialectConfig) which names the backend.
 // Takes builtin (string) which is the toolchain's built-in dialect name, or empty.
@@ -295,7 +296,6 @@ func migrationBackend(dialectConfig sqldb_dto.DialectConfig, builtin string) (mi
 		return migrate_backend_cockroachdb.New(options...), nil
 	case sqldb_dto.DialectFamilyMySQL:
 		return migrate_backend_mysql.New(append(options,
-			migrate_backend_mysql.WithServerWideLockKey(),
 			migrate.WithDriverMultiStatements(dsnEnablesMultiStatements(dialectConfig.DSN)),
 		)...), nil
 	case sqldb_dto.DialectFamilySQLite:

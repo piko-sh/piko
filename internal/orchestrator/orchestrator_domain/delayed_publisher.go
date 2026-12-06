@@ -114,7 +114,7 @@ func (p *DelayedTaskPublisher) Start(parentCtx context.Context) {
 	p.loopDone = loopDone
 
 	_, l := logger_domain.From(parentCtx, log)
-	l.Internal("Starting delayed task publisher")
+	l.Internal(parentCtx, "Starting delayed task publisher")
 	go func() {
 		defer close(loopDone)
 		p.loop()
@@ -252,16 +252,16 @@ func (p *DelayedTaskPublisher) dispatchDue() {
 		return
 	}
 
-	_, l := logger_domain.From(p.ctx, log)
+	ctx, l := logger_domain.From(p.ctx, log)
 	if isPermanentDispatchError(err) {
-		l.Warn("Dropping due task that can never be dispatched",
+		l.Warn(ctx, "Dropping due task that can never be dispatched",
 			logger_domain.Error(err),
 			logger_domain.String(attributeKeyTaskID, entry.ref.ID))
 		DelayedTaskDroppedCount.Add(p.ctx, 1)
 		return
 	}
 
-	l.Warn("Failed to dispatch due task",
+	l.Warn(ctx, "Failed to dispatch due task",
 		logger_domain.Error(err),
 		logger_domain.String(attributeKeyTaskID, entry.ref.ID))
 	entry.due = p.clock.Now().Add(dispatchFailureRetryDelay)

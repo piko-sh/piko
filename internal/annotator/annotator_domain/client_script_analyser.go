@@ -18,10 +18,6 @@
 
 package annotator_domain
 
-// Parses JavaScript and TypeScript client scripts to extract exported function metadata.
-// Enables compile-time validation of event handlers by identifying available functions
-// and their async status.
-
 import (
 	"piko.sh/piko/internal/esbuild/ast"
 	"piko.sh/piko/internal/esbuild/config"

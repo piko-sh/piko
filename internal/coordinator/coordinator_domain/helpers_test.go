@@ -21,7 +21,6 @@ package coordinator_domain
 import (
 	"context"
 	"errors"
-	"io/fs"
 	"log/slog"
 	"path/filepath"
 	"strings"
@@ -229,15 +228,15 @@ func TestNewCoordinatorService(t *testing.T) {
 	assert.NotNil(t, service.clock)
 	assert.NotNil(t, service.shutdown)
 	assert.NotNil(t, service.subscribers)
-	assert.NotNil(t, service.rebuildSignal)
-	assert.NotNil(t, service.pendingBuilds)
+	assert.NotNil(t, service.lanes.primary.rebuildSignal)
+	assert.NotNil(t, service.lanes.primary.pendingBuilds)
 	assert.Equal(t, stateIdle, service.status.State)
 	assert.Nil(t, service.status.Result)
 	assert.Nil(t, service.status.LastBuildError)
 	assert.True(t, service.status.LastBuildTime.IsZero())
 	assert.Equal(t, uint64(0), service.nextSubID)
-	assert.Nil(t, service.debounceTimer)
-	assert.True(t, service.lastTriggerTime.IsZero())
+	assert.Nil(t, service.lanes.primary.debounceTimer)
+	assert.True(t, service.lanes.primary.lastTriggerTime.IsZero())
 	assert.Equal(t, defaultDebounceDuration, service.debounceDuration)
 	assert.Nil(t, service.diagnosticOutput)
 	assert.Nil(t, service.fileHashCache)
@@ -815,12 +814,12 @@ func TestTriggerBuild(t *testing.T) {
 		service.triggerBuild(t.Context(), request)
 
 		select {
-		case <-service.rebuildSignal:
+		case <-service.lanes.primary.rebuildSignal:
 		case <-time.After(time.Second):
 			t.Fatal("timed out waiting for the build loop to be signalled")
 		}
 
-		queued, _, found := service.takeNextPendingBuild()
+		queued, _, found := service.lanes.primary.takeNextPendingBuild()
 		require.True(t, found, "expected a queued build request")
 		assert.Same(t, request, queued)
 	})
@@ -867,7 +866,7 @@ func TestTriggerBuild(t *testing.T) {
 
 		queued := map[string]*coordinator_dto.BuildRequest{}
 		for {
-			request, _, found := service.takeNextPendingBuild()
+			request, _, found := service.lanes.primary.takeNextPendingBuild()
 			if !found {
 				break
 			}
@@ -908,7 +907,7 @@ func TestNotifyWaiters(t *testing.T) {
 		)
 
 		waiter := &buildWaiter{done: make(chan struct{}), signature: "hash-1"}
-		service.waiters.Store("hash-1", waiter)
+		storeWaiter(service, "hash-1", waiter)
 
 		expected := &annotator_dto.ProjectAnnotationResult{}
 		service.notifyWaiters(t.Context(), "hash-1", expected, coordinator_dto.BuildGeneration{}, nil)
@@ -946,7 +945,7 @@ func TestNotifyWaiters(t *testing.T) {
 		)
 
 		waiter := &buildWaiter{done: make(chan struct{}), signature: "hash-2"}
-		service.waiters.Store("hash-2", waiter)
+		storeWaiter(service, "hash-2", waiter)
 
 		expectedErr := errors.New("build failed")
 		service.notifyWaiters(t.Context(), "hash-2", nil, coordinator_dto.BuildGeneration{}, expectedErr)
@@ -1012,11 +1011,11 @@ func TestNotifyWaiters(t *testing.T) {
 		)
 
 		waiter := &buildWaiter{done: make(chan struct{}), signature: "hash-3"}
-		service.waiters.Store("hash-3", waiter)
+		storeWaiter(service, "hash-3", waiter)
 
 		service.notifyWaiters(t.Context(), "hash-3", &annotator_dto.ProjectAnnotationResult{}, coordinator_dto.BuildGeneration{}, nil)
 
-		_, loaded := service.waiters.Load("hash-3")
+		_, loaded := loadWaiter(service, "hash-3")
 		assert.False(t, loaded, "waiter should be removed after notification")
 	})
 
@@ -1044,7 +1043,7 @@ func TestNotifyWaiters(t *testing.T) {
 		)
 
 		waiter := &buildWaiter{done: make(chan struct{}), signature: "hash-4"}
-		service.waiters.Store("hash-4", waiter)
+		storeWaiter(service, "hash-4", waiter)
 
 		service.notifyWaiters(t.Context(), "hash-4", nil, coordinator_dto.BuildGeneration{}, errTestBuildFailed)
 
@@ -1055,36 +1054,6 @@ func TestNotifyWaiters(t *testing.T) {
 		case <-time.After(time.Second):
 			t.Fatal("timed out")
 		}
-	})
-
-	t.Run("handles wrong type in waiters map", func(t *testing.T) {
-		t.Parallel()
-		service := newCoordinatorService(
-			&mockAnnotator{},
-			newMockCache(),
-			newMockIntrospectionCache(),
-			&mockFSReader{Files: make(map[string][]byte)},
-			&resolver_domain.MockResolver{
-				GetBaseDirFunc:    func() string { return "/project" },
-				GetModuleNameFunc: func() string { return "test-module" },
-				ResolvePKPathFunc: func(_ context.Context, importPath string, _ string) (string, error) {
-					const moduleName = "test-module"
-					if after, ok := strings.CutPrefix(importPath, moduleName+"/"); ok {
-						relPath := after
-						return filepath.Join("/project", relPath), nil
-					}
-					return importPath, nil
-				},
-				ConvertEntryPointPathToManifestKeyFunc: func(path string) string { return path },
-			},
-			applyCoordinatorOptions(),
-		)
-
-		service.waiters.Store("hash-5", "wrong type")
-
-		assert.NotPanics(t, func() {
-			service.notifyWaiters(t.Context(), "hash-5", nil, coordinator_dto.BuildGeneration{}, nil)
-		})
 	})
 }
 
@@ -1098,9 +1067,9 @@ func TestNotifyWaiters_FansOutToEverySameTargetWaiter(t *testing.T) {
 	newer := &buildWaiter{done: make(chan struct{}), signature: targetSignature}
 	unrelated := &buildWaiter{done: make(chan struct{}), signature: "pages/about.pk"}
 
-	service.waiters.Store("home-content-1", older)
-	service.waiters.Store("home-content-2", newer)
-	service.waiters.Store("about-content-1", unrelated)
+	storeWaiter(service, "home-content-1", older)
+	storeWaiter(service, "home-content-2", newer)
+	storeWaiter(service, "about-content-1", unrelated)
 
 	result := &annotator_dto.ProjectAnnotationResult{}
 	service.notifyWaiters(t.Context(), targetSignature, result, coordinator_dto.BuildGeneration{}, nil)
@@ -1120,9 +1089,9 @@ func TestNotifyWaiters_FansOutToEverySameTargetWaiter(t *testing.T) {
 	default:
 	}
 
-	_, olderPresent := service.waiters.Load("home-content-1")
-	_, newerPresent := service.waiters.Load("home-content-2")
-	_, unrelatedPresent := service.waiters.Load("about-content-1")
+	_, olderPresent := loadWaiter(service, "home-content-1")
+	_, newerPresent := loadWaiter(service, "home-content-2")
+	_, unrelatedPresent := loadWaiter(service, "about-content-1")
 	assert.False(t, olderPresent, "notified waiter must be removed")
 	assert.False(t, newerPresent, "notified waiter must be removed")
 	assert.True(t, unrelatedPresent, "untouched waiter must remain")
@@ -1131,14 +1100,12 @@ func TestNotifyWaiters_FansOutToEverySameTargetWaiter(t *testing.T) {
 func TestDrainRebuildTrigger_FailsDiscardedWaiters(t *testing.T) {
 	t.Parallel()
 
-	service := &coordinatorService{
-		pendingBuilds: map[string]*coordinator_dto.BuildRequest{},
-	}
+	service := newTargetedTestService(&mockAnnotator{})
 	const targetSignature = "pages/discarded.pk"
-	service.pendingBuilds[targetSignature] = &coordinator_dto.BuildRequest{CausationID: "discarded"}
+	service.lanes.primary.pendingBuilds[targetSignature] = &coordinator_dto.BuildRequest{CausationID: "discarded"}
 
 	waiter := &buildWaiter{done: make(chan struct{}), signature: targetSignature}
-	service.waiters.Store("discarded-content-hash", waiter)
+	storeWaiter(service, "discarded-content-hash", waiter)
 
 	service.drainRebuildTrigger(t.Context())
 
@@ -1148,7 +1115,7 @@ func TestDrainRebuildTrigger_FailsDiscardedWaiters(t *testing.T) {
 	case <-time.After(time.Second):
 		t.Fatal("a waiter on a discarded build was not failed by drainRebuildTrigger")
 	}
-	assert.Empty(t, service.pendingBuilds, "pending builds must be cleared")
+	assert.Empty(t, service.lanes.primary.pendingBuilds, "pending builds must be cleared")
 }
 
 func TestInvalidate(t *testing.T) {
@@ -1453,14 +1420,12 @@ func TestTier1CacheResultStruct(t *testing.T) {
 		var r tier1CacheResult
 		assert.False(t, r.useFastPath)
 		assert.Nil(t, r.entry)
-		assert.Nil(t, r.scriptHashes)
 		assert.Empty(t, r.introspectionHash)
 	})
 
 	t.Run("fields with complete cache miss info", func(t *testing.T) {
 		t.Parallel()
 		r := tier1CacheResult{
-			scriptHashes:      map[string]string{"a.pk": "hash1"},
 			entry:             nil,
 			introspectionHash: "hash-abc",
 			useFastPath:       false,
@@ -1468,7 +1433,6 @@ func TestTier1CacheResultStruct(t *testing.T) {
 		assert.False(t, r.useFastPath)
 		assert.Nil(t, r.entry)
 		assert.Equal(t, "hash-abc", r.introspectionHash)
-		assert.Equal(t, "hash1", r.scriptHashes["a.pk"])
 	})
 }
 
@@ -1616,7 +1580,6 @@ func TestCacheIntrospectionResults_VirtualModuleNil(t *testing.T) {
 
 	tier1Result := tier1CacheResult{
 		introspectionHash: "hash123",
-		scriptHashes:      map[string]string{"file.pk": "hash"},
 	}
 
 	service.cacheIntrospectionResults(
@@ -1638,7 +1601,6 @@ func TestCacheIntrospectionResults_TypeResolverNil(t *testing.T) {
 
 	tier1Result := tier1CacheResult{
 		introspectionHash: "hash123",
-		scriptHashes:      map[string]string{"file.pk": "hash"},
 	}
 
 	service.cacheIntrospectionResults(
@@ -1660,7 +1622,6 @@ func TestCacheIntrospectionResults_CacheSetError(t *testing.T) {
 
 	tier1Result := tier1CacheResult{
 		introspectionHash: "hash123",
-		scriptHashes:      map[string]string{"file.pk": "hash"},
 	}
 
 	assert.NotPanics(t, func() {
@@ -1951,61 +1912,6 @@ package components
 	})
 }
 
-func TestIsRelevantGoFile_EdgeCases(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name     string
-		filename string
-		expected bool
-	}{
-		{name: "just .go extension", filename: ".go", expected: true},
-		{name: "_test.go only", filename: "_test.go", expected: false},
-		{name: "double .go.go", filename: "file.go.go", expected: true},
-		{name: "with directory separator", filename: "pkg/file.go", expected: true},
-		{name: "uppercase extension", filename: "file.GO", expected: false},
-		{name: "mixed case", filename: "file.Go", expected: false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			assert.Equal(t, tt.expected, isRelevantGoFile(tt.filename))
-		})
-	}
-}
-
-func TestHandleDirEntry_EdgeCases(t *testing.T) {
-	t.Parallel()
-
-	s := &coordinatorService{}
-
-	tests := []struct {
-		name       string
-		dirname    string
-		expectSkip bool
-	}{
-		{name: "single dot", dirname: ".", expectSkip: false},
-		{name: "double dot", dirname: "..", expectSkip: true},
-		{name: "actions directory (not skipped)", dirname: "actions", expectSkip: false},
-		{name: "internal directory (not skipped)", dirname: "internal", expectSkip: false},
-		{name: "Vendor with capital (not skipped)", dirname: "Vendor", expectSkip: false},
-		{name: "DIST uppercase (not skipped)", dirname: "DIST", expectSkip: false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			err := s.handleDirEntry(tt.dirname)
-			if tt.expectSkip {
-				assert.ErrorIs(t, err, fs.SkipDir)
-			} else {
-				assert.NoError(t, err)
-			}
-		})
-	}
-}
-
 func TestGetEntrypointPaths_EdgeCases(t *testing.T) {
 	t.Parallel()
 
@@ -2159,4 +2065,16 @@ func (s *coordinatorService) calculateInputHash(
 		return "", nil, err
 	}
 	return prepared.inputHash, contents, nil
+}
+
+func storeWaiter(service *coordinatorService, inputHash string, waiter *buildWaiter) {
+	service.waitersMu.Lock()
+	defer service.waitersMu.Unlock()
+	service.waiters.add(inputHash, waiter)
+}
+
+func loadWaiter(service *coordinatorService, inputHash string) (*buildWaiter, bool) {
+	service.waitersMu.Lock()
+	defer service.waitersMu.Unlock()
+	return service.waiters.get(inputHash)
 }

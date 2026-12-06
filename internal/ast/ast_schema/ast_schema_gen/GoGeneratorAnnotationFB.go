@@ -331,8 +331,20 @@ func (rcv *GoGeneratorAnnotationFB) MutateIsFullyPrerenderable(n bool) bool {
 	return rcv._tab.MutateBoolSlot(50, n)
 }
 
+func (rcv *GoGeneratorAnnotationFB) IsTypeInstantiation() bool {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(52))
+	if o != 0 {
+		return rcv._tab.GetBool(o + rcv._tab.Pos)
+	}
+	return false
+}
+
+func (rcv *GoGeneratorAnnotationFB) MutateIsTypeInstantiation(n bool) bool {
+	return rcv._tab.MutateBoolSlot(52, n)
+}
+
 func GoGeneratorAnnotationFBStart(builder *flatbuffers.Builder) {
-	builder.StartObject(24)
+	builder.StartObject(25)
 }
 func GoGeneratorAnnotationFBAddResolvedType(builder *flatbuffers.Builder, resolvedType flatbuffers.UOffsetT) {
 	builder.PrependUOffsetTSlot(0, flatbuffers.UOffsetT(resolvedType), 0)
@@ -411,6 +423,9 @@ func GoGeneratorAnnotationFBAddIsMapAccess(builder *flatbuffers.Builder, isMapAc
 }
 func GoGeneratorAnnotationFBAddIsFullyPrerenderable(builder *flatbuffers.Builder, isFullyPrerenderable bool) {
 	builder.PrependBoolSlot(23, isFullyPrerenderable, false)
+}
+func GoGeneratorAnnotationFBAddIsTypeInstantiation(builder *flatbuffers.Builder, isTypeInstantiation bool) {
+	builder.PrependBoolSlot(24, isTypeInstantiation, false)
 }
 func GoGeneratorAnnotationFBEnd(builder *flatbuffers.Builder) flatbuffers.UOffsetT {
 	return builder.EndObject()

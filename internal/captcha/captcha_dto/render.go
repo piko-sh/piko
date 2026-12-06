@@ -18,6 +18,14 @@
 
 package captcha_dto
 
+const (
+	// FieldMarkerName is the hidden form field that names the captcha token field when a
+	// <piko:captcha name="..."> element replaces the default name. The renderer writes it
+	// and the action handler reads the token from the field it names, then removes both
+	// before argument binding.
+	FieldMarkerName = "_captcha_field"
+)
+
 // RenderRequirements describes what a captcha provider needs rendered on the page for the
 // frontend widget to function. The renderer uses these to assemble the correct HTML,
 // script tags, and CSP directives.

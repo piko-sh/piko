@@ -27,11 +27,11 @@ import (
 	"testing"
 
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/templater/templater_dto"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 )
 
 func BenchmarkEncodeActionPayloadBytes_Simple(b *testing.B) {
-	payload := templater_dto.ActionPayload{
+	payload := pagecontract_dto.ActionPayload{
 		Function: "handleClick",
 		Args:     nil,
 	}
@@ -46,9 +46,9 @@ func BenchmarkEncodeActionPayloadBytes_Simple(b *testing.B) {
 }
 
 func BenchmarkEncodeActionPayloadBytes_WithArgs(b *testing.B) {
-	payload := templater_dto.ActionPayload{
+	payload := pagecontract_dto.ActionPayload{
 		Function: "handleSubmit",
-		Args: []templater_dto.ActionArgument{
+		Args: []pagecontract_dto.ActionArgument{
 			{Type: "string", Value: "test-value"},
 			{Type: "int", Value: 42},
 			{Type: "bool", Value: true},
@@ -65,9 +65,9 @@ func BenchmarkEncodeActionPayloadBytes_WithArgs(b *testing.B) {
 }
 
 func BenchmarkEncodeActionPayloadBytes_LargePayload(b *testing.B) {
-	payload := templater_dto.ActionPayload{
+	payload := pagecontract_dto.ActionPayload{
 		Function: "handleComplexAction",
-		Args: []templater_dto.ActionArgument{
+		Args: []pagecontract_dto.ActionArgument{
 			{Type: "string", Value: "this is a longer string value that might be typical in real usage"},
 			{Type: "string", Value: "another-string-value-with-dashes"},
 			{Type: "int", Value: 12345},
@@ -86,9 +86,9 @@ func BenchmarkEncodeActionPayloadBytes_LargePayload(b *testing.B) {
 }
 
 func BenchmarkEncodeActionPayloadBytes_Parallel(b *testing.B) {
-	payload := templater_dto.ActionPayload{
+	payload := pagecontract_dto.ActionPayload{
 		Function: "handleClick",
-		Args: []templater_dto.ActionArgument{
+		Args: []pagecontract_dto.ActionArgument{
 			{Type: "string", Value: "value"},
 		},
 	}
@@ -105,7 +105,7 @@ func BenchmarkEncodeActionPayloadBytes_Parallel(b *testing.B) {
 }
 
 func BenchmarkEncodeActionPayload_StdLib(b *testing.B) {
-	payload := templater_dto.ActionPayload{
+	payload := pagecontract_dto.ActionPayload{
 		Function: "handleClick",
 		Args:     nil,
 	}
@@ -122,7 +122,7 @@ func BenchmarkEncodeActionPayload_StdLib(b *testing.B) {
 }
 
 func BenchmarkEncodeActionPayload_HandRolled(b *testing.B) {
-	payload := templater_dto.ActionPayload{
+	payload := pagecontract_dto.ActionPayload{
 		Function: "handleClick",
 		Args:     nil,
 	}
@@ -224,9 +224,9 @@ func appendEscapedString(buffer []byte, s string) []byte {
 }
 
 func BenchmarkEncodeActionPayload_HandRolled_WithArgs(b *testing.B) {
-	payload := templater_dto.ActionPayload{
+	payload := pagecontract_dto.ActionPayload{
 		Function: "handleSubmit",
-		Args: []templater_dto.ActionArgument{
+		Args: []pagecontract_dto.ActionArgument{
 			{Type: "s", Value: "test-value"},
 			{Type: "s", Value: 42},
 			{Type: "s", Value: true},

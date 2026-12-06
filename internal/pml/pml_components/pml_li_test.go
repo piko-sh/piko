@@ -40,8 +40,15 @@ func TestListItem_AllowedParents(t *testing.T) {
 	li := NewListItem()
 	parents := li.AllowedParents()
 
-	require.Len(t, parents, 1)
+	require.Len(t, parents, 2)
 	assert.Contains(t, parents, "pml-ol")
+	assert.Contains(t, parents, "pml-ul")
+}
+
+func TestIsNestedListNode_RecognisesBothListTags(t *testing.T) {
+	assert.True(t, isNestedListNode(&ast_domain.TemplateNode{NodeType: ast_domain.NodeElement, TagName: "pml-ol"}))
+	assert.True(t, isNestedListNode(&ast_domain.TemplateNode{NodeType: ast_domain.NodeElement, TagName: "pml-ul"}))
+	assert.False(t, isNestedListNode(&ast_domain.TemplateNode{NodeType: ast_domain.NodeElement, TagName: "pml-p"}))
 }
 
 func TestListItem_AllowedAttributes(t *testing.T) {
@@ -369,9 +376,9 @@ func TestListItem_Transform_PreservesPikoDirectives(t *testing.T) {
 		WithChildren(textNode).
 		Build()
 
-	node.DirFor = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
 		Expression: &ast_domain.Identifier{Name: "item in items"},
-	}
+	})
 
 	ctx := NewTestContext().Build(node, li)
 
@@ -379,10 +386,10 @@ func TestListItem_Transform_PreservesPikoDirectives(t *testing.T) {
 
 	require.Nil(t, errs)
 
-	assert.NotNil(t, result.DirFor)
-	assert.Equal(t, "item in items", result.DirFor.Expression.(*ast_domain.Identifier).Name)
+	assert.NotNil(t, result.GetDirective(ast_domain.DirectiveFor))
+	assert.Equal(t, "item in items", result.GetDirective(ast_domain.DirectiveFor).Expression.(*ast_domain.Identifier).Name)
 
-	assert.Nil(t, node.DirFor)
+	assert.Nil(t, node.GetDirective(ast_domain.DirectiveFor))
 }
 
 func TestListItem_Transform_NoTextStyles_NoSpanWrapper(t *testing.T) {

@@ -44,38 +44,31 @@ var (
 	errInteractiveBudgetExceeded = errors.New("interactive analysis budget exceeded")
 )
 
-// RunAnalysisForInteractiveRequest returns the best available document for a read-only
-// request.
+// RunAnalysisForInteractiveRequest finds a document for a read-only request within
+// interactiveAnalysisBudget.
 //
-// A read-only intelligence request never freezes the jsonrpc pipe. A clean cached result
-// is returned immediately. If a background analysis is already running for the URI it
-// awaits completion of that analysis only within interactiveAnalysisBudget rather than
-// starting a competing build that would supersede (and strand) the authoritative one.
-// Otherwise it runs a strictly time-bounded analysis. On any budget exhaustion or
-// cancellation it falls back to the last analysed document so a feature degrades to
-// slightly-stale data instead of a hang; the background analysis from the originating
-// edit remains responsible for committing fresh results and publishing diagnostics.
+// A clean document is returned immediately. Otherwise the request releases message
+// ordering before joining a running analysis or starting one, allowing overlapping
+// requests. On timeout or cancellation it can use the last analysed version.
 //
 // Takes uri (protocol.DocumentURI) which identifies the document to analyse.
 //
-// Returns the best available document and any non-fallback error.
-//
-// Safe for concurrent use.
+// Returns *document which is the analysed document, a cached fallback, or nil when
+// neither is available.
+// Returns error when analysis fails or a wait ends without a fallback.
 func (w *workspace) RunAnalysisForInteractiveRequest(ctx context.Context, uri protocol.DocumentURI) (*document, error) {
 	if document := w.getCachedCleanDocument(ctx, uri); document != nil {
 		return document, nil
 	}
 
+	request := w.beginRequest(ctx, uri)
+
 	boundedCtx, cancel := context.WithTimeoutCause(ctx, interactiveAnalysisBudget, errInteractiveBudgetExceeded)
 	defer cancel()
 
-	w.mu.RLock()
-	doneChan, inFlight := w.analysisDone[uri]
-	w.mu.RUnlock()
-
-	if inFlight {
+	if request.inFlight {
 		select {
-		case <-doneChan:
+		case <-request.done:
 		case <-boundedCtx.Done():
 		}
 		if document := w.getCachedCleanDocument(ctx, uri); document != nil {
@@ -84,10 +77,10 @@ func (w *workspace) RunAnalysisForInteractiveRequest(ctx context.Context, uri pr
 		if last := w.lastAnalysedDocument(uri); last != nil {
 			return last, nil
 		}
-		return nil, boundedCtx.Err()
+		return nil, context.Cause(boundedCtx)
 	}
 
-	document, err := w.runAnalysisForGeneration(boundedCtx, uri, w.currentGeneration(uri))
+	document, err := w.runAnalysisForGeneration(boundedCtx, uri, analysisRequest{generation: request.generation, forced: false})
 	if document != nil {
 		return document, err
 	}

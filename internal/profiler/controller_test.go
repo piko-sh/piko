@@ -34,7 +34,7 @@ import (
 func freeLoopbackPort(t *testing.T) int {
 	t.Helper()
 
-	listener, err := net.Listen("tcp", controllerBindAddress+":0")
+	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp", controllerBindAddress+":0")
 	require.NoError(t, err)
 	address, ok := listener.Addr().(*net.TCPAddr)
 	require.True(t, ok)

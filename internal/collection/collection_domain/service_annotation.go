@@ -47,7 +47,7 @@ func (s *collectionService) generateStaticCollectionAnnotation(
 	options *collection_dto.FetchOptions,
 ) (*ast_domain.GoGeneratorAnnotation, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("Generating static collection annotation",
+	l.Internal(ctx, "Generating static collection annotation",
 		logger_domain.String(logKeyProvider, provider.Name()),
 		logger_domain.String(logKeyCollection, collectionName))
 
@@ -58,7 +58,7 @@ func (s *collectionService) generateStaticCollectionAnnotation(
 	}
 
 	processedItems := s.applyQueryOptions(items, options)
-	l.Internal("Applied query options",
+	l.Internal(ctx, "Applied query options",
 		logger_domain.Int("original_count", len(items)),
 		logger_domain.Int("filtered_count", len(processedItems)))
 
@@ -91,7 +91,7 @@ func (s *collectionService) fetchOrCacheStaticContent(
 ) ([]collection_dto.ContentItem, error) {
 	ctx, l := logger_domain.From(ctx, log)
 	if cachedItems, ok := s.getCachedContent(provider.Name(), collectionName); ok {
-		l.Trace("Using cached static content",
+		l.Trace(ctx, "Using cached static content",
 			logger_domain.String(logKeyProvider, provider.Name()),
 			logger_domain.String(logKeyCollection, collectionName),
 			logger_domain.Int(logKeyItemCount, len(cachedItems)))
@@ -105,7 +105,7 @@ func (s *collectionService) fetchOrCacheStaticContent(
 
 	s.setCachedContent(provider.Name(), collectionName, items)
 
-	l.Internal("Fetched and cached static content",
+	l.Internal(ctx, "Fetched and cached static content",
 		logger_domain.String(logKeyProvider, provider.Name()),
 		logger_domain.String(logKeyCollection, collectionName),
 		logger_domain.Int(logKeyItemCount, len(items)))
@@ -145,11 +145,11 @@ func (*collectionService) logStaticAnnotationDiagnostics(
 	processedItems []collection_dto.ContentItem,
 ) {
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("Collection annotation created successfully",
+	l.Internal(ctx, "Collection annotation created successfully",
 		logger_domain.Int(logKeyItemCount, len(processedItems)),
 		logger_domain.Bool("has_literal", annotation.StaticCollectionLiteral != nil))
 
-	l.Trace("Collection annotation diagnostics",
+	l.Trace(ctx, "Collection annotation diagnostics",
 		logger_domain.Bool("is_collection_call", annotation.IsCollectionCall),
 		logger_domain.Bool("has_literal", annotation.StaticCollectionLiteral != nil),
 		logger_domain.Bool("has_data", len(annotation.StaticCollectionData) > 0),
@@ -162,7 +162,7 @@ func (*collectionService) logStaticAnnotationDiagnostics(
 		if len(astString) > maxASTPreviewLength {
 			astString = astString[:maxASTPreviewLength] + "..."
 		}
-		l.Trace("Collection AST preview", logger_domain.String("ast", astString))
+		l.Trace(ctx, "Collection AST preview", logger_domain.String("ast", astString))
 	}
 }
 
@@ -205,7 +205,7 @@ func (s *collectionService) generateDynamicAnnotation(
 	options *collection_dto.FetchOptions,
 ) (*ast_domain.GoGeneratorAnnotation, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("Generating dynamic collection annotation",
+	l.Internal(ctx, "Generating dynamic collection annotation",
 		logger_domain.String(logKeyProvider, provider.Name()),
 		logger_domain.String(logKeyCollection, collectionName))
 
@@ -258,12 +258,12 @@ func (*collectionService) logDynamicAnnotationDiagnostics(
 	fetcherCode *collection_dto.RuntimeFetcherCode,
 ) {
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("Dynamic collection annotation created successfully",
+	l.Internal(ctx, "Dynamic collection annotation created successfully",
 		logger_domain.String(logKeyProvider, providerName),
 		logger_domain.String(logKeyCollection, collectionName),
 		logger_domain.Bool("has_fetcher_code", fetcherCode != nil))
 
-	l.Trace("Dynamic collection annotation diagnostics",
+	l.Trace(ctx, "Dynamic collection annotation diagnostics",
 		logger_domain.Bool("is_collection_call", annotation.IsCollectionCall),
 		logger_domain.Bool("has_fetcher_code", dynamicInfo.FetcherCode != nil),
 		logger_domain.Bool("has_fetcher_func", dynamicInfo.FetcherCode.FetcherFunc != nil),

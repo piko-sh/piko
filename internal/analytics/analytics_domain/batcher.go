@@ -49,6 +49,21 @@ const (
 )
 
 var (
+	// ErrNonPositiveBatchSize reports a zero or negative batch size.
+	ErrNonPositiveBatchSize = errors.New("analytics: batch size must be positive")
+
+	// ErrNonPositiveFlushInterval reports a zero or negative flush interval.
+	ErrNonPositiveFlushInterval = errors.New("analytics: flush interval must be positive")
+
+	// ErrNonPositiveTimeout reports a zero or negative HTTP timeout.
+	ErrNonPositiveTimeout = errors.New("analytics: timeout must be positive")
+
+	// ErrNonPositiveChannelBufferSize reports a zero or negative event channel capacity.
+	ErrNonPositiveChannelBufferSize = errors.New("analytics: channel buffer size must be positive")
+
+	// ErrNonPositiveWorkerCount reports a zero or negative worker count.
+	ErrNonPositiveWorkerCount = errors.New("analytics: worker count must be positive")
+
 	// analyticsErrorClassifier determines whether a batch send error is retryable. The
 	// default classifier handles network failures and server errors; the added pattern
 	// retries circuit breaker rejections.
@@ -203,21 +218,21 @@ type Batcher[T any] struct {
 	started atomic.Bool
 }
 
-// NewBatcher creates a Batcher with the given configuration and send function. The
-// Batcher is not running until Start is called.
+// NewBatcher creates a batcher that sends events in groups.
 //
 // Takes config (BatcherConfig) which provides batch size, flush interval, and optional
 // retry and circuit breaker settings.
 // Takes sendFunc (BatchSendFunc[T]) which is called with each batch.
 //
-// Returns *Batcher[T] which must be started via Start.
-// Returns error when the configuration is invalid.
+// Returns *Batcher[T] which starts processing events when Start is called.
+// Returns error which wraps ErrNonPositiveBatchSize or ErrNonPositiveFlushInterval when
+// the configuration is invalid.
 func NewBatcher[T any](config BatcherConfig, sendFunc BatchSendFunc[T]) (*Batcher[T], error) {
 	if config.BatchSize <= 0 {
-		return nil, errors.New("analytics: BatchSize must be > 0")
+		return nil, fmt.Errorf("%w: %d", ErrNonPositiveBatchSize, config.BatchSize)
 	}
 	if config.FlushInterval <= 0 {
-		return nil, errors.New("analytics: FlushInterval must be > 0")
+		return nil, fmt.Errorf("%w: %s", ErrNonPositiveFlushInterval, config.FlushInterval)
 	}
 
 	batchSize := config.BatchSize
@@ -425,7 +440,7 @@ func (b *Batcher[T]) flushLoop(backgroundCtx context.Context) {
 			err := b.flushLocked(backgroundCtx)
 			b.flushMu.Unlock()
 			if err != nil {
-				l.Warn("Analytics batcher periodic flush failed",
+				l.Warn(backgroundCtx, "Analytics batcher periodic flush failed",
 					logger_domain.String(logFieldBatcher, b.name),
 					logger_domain.Error(err))
 			}
@@ -434,7 +449,7 @@ func (b *Batcher[T]) flushLoop(backgroundCtx context.Context) {
 			err := b.flushLocked(backgroundCtx)
 			b.flushMu.Unlock()
 			if err != nil {
-				l.Warn("Analytics batcher signal flush failed",
+				l.Warn(backgroundCtx, "Analytics batcher signal flush failed",
 					logger_domain.String(logFieldBatcher, b.name),
 					logger_domain.Error(err))
 			}
@@ -529,7 +544,7 @@ func (b *Batcher[T]) executeWithRetry(ctx context.Context, operation func() erro
 		if attempt < b.retryConfig.MaxRetries {
 			batcherRetriesCount.Add(ctx, 1)
 
-			l.Warn("Analytics batch send failed, retrying",
+			l.Warn(ctx, "Analytics batch send failed, retrying",
 				logger_domain.String(logFieldBatcher, b.name),
 				logger_domain.Int("attempt", attempt+1),
 				logger_domain.Int("max_retries", b.retryConfig.MaxRetries),
@@ -574,7 +589,7 @@ func newBatcherCircuitBreaker(ctx context.Context, name string, config *CircuitB
 			return counts.ConsecutiveFailures >= safeconv.IntToUint32(config.MaxConsecutiveFailures)
 		},
 		OnStateChange: func(breakerName string, from gobreaker.State, to gobreaker.State) {
-			l.Warn("Analytics batcher circuit breaker state changed",
+			l.Warn(ctx, "Analytics batcher circuit breaker state changed",
 				logger_domain.String(logFieldBatcher, breakerName),
 				logger_domain.String("from_state", from.String()),
 				logger_domain.String("to_state", to.String()))

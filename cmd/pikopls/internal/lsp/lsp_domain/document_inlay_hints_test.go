@@ -19,7 +19,6 @@
 package lsp_domain
 
 import (
-	"context"
 	goast "go/ast"
 	"testing"
 
@@ -306,7 +305,7 @@ func TestGetInlayHints_GuardClauses(t *testing.T) {
 				Build(),
 		},
 		{
-			name: "nil AnalysisMap",
+			name: "no scopes",
 			document: newTestDocumentBuilder().
 				WithAnnotationResult(&annotator_dto.AnnotationResult{
 					AnnotatedAST: newTestAnnotatedAST(),
@@ -317,7 +316,7 @@ func TestGetInlayHints_GuardClauses(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			hints, err := tc.document.GetInlayHints(context.Background(), fullRange)
+			hints, err := tc.document.GetInlayHints(t.Context(), fullRange)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -336,33 +335,33 @@ func TestCollectForLoopTypeHints(t *testing.T) {
 
 	testCases := []struct {
 		node    *ast_domain.TemplateNode
-		ctx     *annotator_domain.AnalysisContext
+		ctx     *annotator_dto.EditorScope
 		name    string
 		wantLen int
 	}{
 		{
 			name:    "nil node",
 			node:    nil,
-			ctx:     &annotator_domain.AnalysisContext{},
+			ctx:     &annotator_dto.EditorScope{},
 			wantLen: 0,
 		},
 		{
 			name:    "node without DirFor",
 			node:    newTestNode("div", 1, 1),
-			ctx:     &annotator_domain.AnalysisContext{},
+			ctx:     &annotator_dto.EditorScope{},
 			wantLen: 0,
 		},
 		{
 			name: "node with DirFor and matching symbol",
 			node: func() *ast_domain.TemplateNode {
 				n := newTestNode("div", 3, 1)
-				n.DirFor = &ast_domain.Directive{
+				n.SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
 					RawExpression: "item := range items",
 					Location:      ast_domain.Location{Line: 3, Column: 10},
-				}
+				})
 				return n
 			}(),
-			ctx: func() *annotator_domain.AnalysisContext {
+			ctx: func() *annotator_dto.EditorScope {
 				st := annotator_domain.NewSymbolTable(nil)
 				st.Define(annotator_domain.Symbol{
 					Name: "item",
@@ -370,7 +369,7 @@ func TestCollectForLoopTypeHints(t *testing.T) {
 						TypeExpression: &goast.Ident{Name: "string"},
 					},
 				})
-				return &annotator_domain.AnalysisContext{Symbols: st}
+				return &annotator_dto.EditorScope{Symbols: st}
 			}(),
 			wantLen: 1,
 		},
@@ -378,18 +377,18 @@ func TestCollectForLoopTypeHints(t *testing.T) {
 			name: "symbol without type info produces no hint",
 			node: func() *ast_domain.TemplateNode {
 				n := newTestNode("div", 3, 1)
-				n.DirFor = &ast_domain.Directive{
+				n.SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
 					RawExpression: "item := range items",
 					Location:      ast_domain.Location{Line: 3, Column: 10},
-				}
+				})
 				return n
 			}(),
-			ctx: func() *annotator_domain.AnalysisContext {
+			ctx: func() *annotator_dto.EditorScope {
 				st := annotator_domain.NewSymbolTable(nil)
 				st.Define(annotator_domain.Symbol{
 					Name: "item",
 				})
-				return &annotator_domain.AnalysisContext{Symbols: st}
+				return &annotator_dto.EditorScope{Symbols: st}
 			}(),
 			wantLen: 0,
 		},
@@ -411,10 +410,10 @@ func TestCollectForLoopTypeHints(t *testing.T) {
 
 func TestGetInlayHints_WithForLoop(t *testing.T) {
 	node := newTestNode("div", 3, 1)
-	node.DirFor = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{
 		RawExpression: "item := range items",
 		Location:      ast_domain.Location{Line: 3, Column: 10},
-	}
+	})
 
 	st := annotator_domain.NewSymbolTable(nil)
 	st.Define(annotator_domain.Symbol{
@@ -424,16 +423,12 @@ func TestGetInlayHints_WithForLoop(t *testing.T) {
 		},
 	})
 
-	analysisMap := map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{
-		node: {Symbols: st},
-	}
-
 	document := newTestDocumentBuilder().
 		WithURI("file:///test.pk").
 		WithAnnotationResult(&annotator_dto.AnnotationResult{
 			AnnotatedAST: newTestAnnotatedAST(node),
 		}).
-		WithAnalysisMap(analysisMap).
+		WithScope(&annotator_dto.EditorScope{Symbols: st}).
 		Build()
 
 	fullRange := protocol.Range{
@@ -441,7 +436,7 @@ func TestGetInlayHints_WithForLoop(t *testing.T) {
 		End:   protocol.Position{Line: 100, Character: 100},
 	}
 
-	hints, err := document.GetInlayHints(context.Background(), fullRange)
+	hints, err := document.GetInlayHints(t.Context(), fullRange)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

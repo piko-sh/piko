@@ -112,7 +112,7 @@ func (r *refreshOrchestrator) refreshResourceProviders(ctx context.Context) {
 
 	for _, provider := range r.service.resourceProviders {
 		if err := provider.Refresh(ctx); err != nil {
-			l.Warn("Resource provider refresh failed",
+			l.Warn(ctx, "Resource provider refresh failed",
 				logger.String(logKeyProvider, provider.Name()),
 				logger.Error(err))
 
@@ -124,7 +124,7 @@ func (r *refreshOrchestrator) refreshResourceProviders(ctx context.Context) {
 
 		summary, err := provider.Summary(ctx)
 		if err != nil {
-			l.Debug("Failed to get provider summary",
+			l.Debug(ctx, "Failed to get provider summary",
 				logger.String(logKeyProvider, provider.Name()),
 				logger.Error(err))
 			continue
@@ -173,7 +173,7 @@ func collectResources(
 	for _, kind := range provider.Kinds() {
 		list, err := provider.List(ctx, kind)
 		if err != nil {
-			l.Debug("Failed to list resources",
+			l.Debug(ctx, "Failed to list resources",
 				logger.String(logKeyProvider, provider.Name()),
 				logger.String("kind", kind),
 				logger.Error(err))
@@ -189,7 +189,7 @@ func (r *refreshOrchestrator) refreshMetricsProviders(ctx context.Context) {
 
 	for _, provider := range r.service.metricsProviders {
 		if err := provider.Refresh(ctx); err != nil {
-			l.Debug("Metrics provider refresh failed",
+			l.Debug(ctx, "Metrics provider refresh failed",
 				logger.String(logKeyProvider, provider.Name()),
 				logger.Error(err))
 
@@ -207,7 +207,7 @@ func (r *refreshOrchestrator) refreshTracesProviders(ctx context.Context) {
 
 	for _, provider := range r.service.tracesProviders {
 		if err := provider.Refresh(ctx); err != nil {
-			l.Debug("Traces provider refresh failed",
+			l.Debug(ctx, "Traces provider refresh failed",
 				logger.String(logKeyProvider, provider.Name()),
 				logger.Error(err))
 
@@ -225,7 +225,7 @@ func (r *refreshOrchestrator) refreshHealthProviders(ctx context.Context) {
 
 	for _, provider := range r.service.healthProviders {
 		if err := provider.Refresh(ctx); err != nil {
-			l.Debug("Health provider refresh failed",
+			l.Debug(ctx, "Health provider refresh failed",
 				logger.String(logKeyProvider, provider.Name()),
 				logger.Error(err))
 
@@ -243,7 +243,7 @@ func (r *refreshOrchestrator) refreshSystemProviders(ctx context.Context) {
 
 	for _, provider := range r.service.systemProviders {
 		if err := provider.Refresh(ctx); err != nil {
-			l.Debug("System provider refresh failed",
+			l.Debug(ctx, "System provider refresh failed",
 				logger.String(logKeyProvider, provider.Name()),
 				logger.Error(err))
 
@@ -261,7 +261,7 @@ func (r *refreshOrchestrator) refreshFDsProviders(ctx context.Context) {
 
 	for _, provider := range r.service.fdsProviders {
 		if err := provider.Refresh(ctx); err != nil {
-			l.Debug("FDs provider refresh failed",
+			l.Debug(ctx, "FDs provider refresh failed",
 				logger.String(logKeyProvider, provider.Name()),
 				logger.Error(err))
 

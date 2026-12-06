@@ -24,9 +24,6 @@ import (
 	"piko.sh/piko/internal/logger/logger_domain"
 )
 
-// This file sets up all observability (logging, metrics, tracing) for the coordinator
-// domain.
-
 var (
 	// log is the package-level logger for the coordinator_domain package.
 	log = logger_domain.GetLogger("piko/internal/coordinator/coordinator_domain")

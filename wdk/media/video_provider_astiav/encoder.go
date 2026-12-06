@@ -51,13 +51,13 @@ func (p *Provider) createEncoder(
 
 	encoderCtx, encoder, err := p.allocateEncoderContext(ctx, spec)
 	if err != nil {
-		l.ReportError(span, err, "Failed to allocate encoder context")
+		l.ReportError(ctx, span, err, "Failed to allocate encoder context")
 		return nil, err
 	}
 
 	if err := p.configureAndOpenEncoder(ctx, encoderCtx, encoder, spec, decoderCtx); err != nil {
 		encoderCtx.Free()
-		l.ReportError(span, err, "Failed to configure and open encoder")
+		l.ReportError(ctx, span, err, "Failed to configure and open encoder")
 		return nil, err
 	}
 
@@ -245,7 +245,7 @@ func (*Provider) encodeFrame(
 
 	if err := encoderCtx.SendFrame(frame); err != nil {
 		if !errors.Is(err, astiav.ErrEof) && !errors.Is(err, astiav.ErrEagain) {
-			l.ReportError(span, err, "Failed to send frame to encoder")
+			l.ReportError(ctx, span, err, "Failed to send frame to encoder")
 			FrameErrors.Add(ctx, 1)
 			return fmt.Errorf("sending frame to encoder: %w", err)
 		}
@@ -260,7 +260,7 @@ func (*Provider) encodeFrame(
 			if errors.Is(err, astiav.ErrEagain) || errors.Is(err, astiav.ErrEof) {
 				break
 			}
-			l.ReportError(span, err, "Failed to receive packet from encoder")
+			l.ReportError(ctx, span, err, "Failed to receive packet from encoder")
 			PacketErrors.Add(ctx, 1)
 			return fmt.Errorf("receiving packet from encoder: %w", err)
 		}
@@ -297,7 +297,7 @@ func (*Provider) flushEncoder(
 
 	if err := encoderCtx.SendFrame(nil); err != nil {
 		if !errors.Is(err, astiav.ErrEof) {
-			l.ReportError(span, err, "Failed to flush encoder")
+			l.ReportError(ctx, span, err, "Failed to flush encoder")
 			return fmt.Errorf("flushing encoder: %w", err)
 		}
 	}
@@ -314,7 +314,7 @@ func (*Provider) flushEncoder(
 			if errors.Is(err, astiav.ErrEagain) {
 				break
 			}
-			l.ReportError(span, err, "Error receiving packet during flush")
+			l.ReportError(ctx, span, err, "Error receiving packet during flush")
 			return fmt.Errorf("receiving packet during flush: %w", err)
 		}
 
@@ -364,7 +364,7 @@ func (*Provider) scaleFrameForEncoder(
 		astiav.NewSoftwareScaleContextFlags(astiav.SoftwareScaleContextFlagBilinear),
 	)
 	if err != nil {
-		l.ReportError(span, err, "Failed to create scaler")
+		l.ReportError(ctx, span, err, "Failed to create scaler")
 		return nil, fmt.Errorf("creating software scale context: %w", err)
 	}
 	defer swsCtx.Free()
@@ -376,13 +376,13 @@ func (*Provider) scaleFrameForEncoder(
 
 	if err := dstFrame.AllocBuffer(0); err != nil {
 		dstFrame.Free()
-		l.ReportError(span, err, "Failed to allocate frame buffer")
+		l.ReportError(ctx, span, err, "Failed to allocate frame buffer")
 		return nil, fmt.Errorf("allocating frame buffer: %w", err)
 	}
 
 	if err := swsCtx.ScaleFrame(srcFrame, dstFrame); err != nil {
 		dstFrame.Free()
-		l.ReportError(span, err, "Failed to scale frame")
+		l.ReportError(ctx, span, err, "Failed to scale frame")
 		return nil, fmt.Errorf("scaling frame: %w", err)
 	}
 

@@ -11,6 +11,8 @@
           "defined_in_file_path": "02_same_package_struct_field/src/main.go",
           "type_string": "main.Address",
           "underlying_type_string": "struct{Street string}",
+          "canonical_type_string": "testcase_02_same_package_struct_field.Address",
+          "canonical_underlying_type_string": "struct{Street string}",
           "fields": [
             {
               "definition_file_path": "02_same_package_struct_field/src/main.go",
@@ -20,6 +22,7 @@
               "declaring_type_name": "Address",
               "name": "Street",
               "type_string": "string",
+              "canonical_type_string": "string",
               "raw_tag": "",
               "definition_line": 22,
               "definition_column": 2,
@@ -42,6 +45,8 @@
           "defined_in_file_path": "02_same_package_struct_field/src/main.go",
           "type_string": "main.User",
           "underlying_type_string": "struct{HomeAddress main.Address}",
+          "canonical_type_string": "testcase_02_same_package_struct_field.User",
+          "canonical_underlying_type_string": "struct{HomeAddress testcase_02_same_package_struct_field.Address}",
           "fields": [
             {
               "definition_file_path": "02_same_package_struct_field/src/main.go",
@@ -51,6 +56,7 @@
               "declaring_type_name": "User",
               "name": "HomeAddress",
               "type_string": "main.Address",
+              "canonical_type_string": "testcase_02_same_package_struct_field.Address",
               "raw_tag": "",
               "definition_line": 26,
               "definition_column": 2,

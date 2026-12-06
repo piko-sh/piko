@@ -4,7 +4,7 @@ Use this guide when configuring a Piko application: bootstrap options, secret re
 
 ## Configuration model
 
-Piko configures itself through Go code (the scaffold keeps it in `internal/piko.go`). No config files or env vars are read except `PIKO_LOG_LEVEL` (consulted once in `piko.New` to raise the bootstrap logger without rebuilding). Every other knob is a `With*` functional option to `piko.New`.
+Pass framework options to `piko.New` in the scaffold’s `internal/piko.go`. For website settings, Piko reads `config.json` at the project root unless you supply `WithWebsiteConfig`.
 
 ```go
 ssr := piko.New(
@@ -17,15 +17,17 @@ ssr := piko.New(
 
 This matches Nuxt, Next.js, Astro, SvelteKit, Remix etc. - code-based config, not YAML.
 
-## The single environment-variable carve-out
+## Environment variables
 
-`PIKO_LOG_LEVEL` raises the bootstrap logger before options apply. `piko.WithLogLevel(...)` always overrides it.
+`PIKO_LOG_LEVEL` sets the bootstrap log level, `PIKO_PORT` sets the HTTP port and `PIKO_DWARF_LINE_DIRECTIVES=1` enables debugger line directives. Explicit `WithLogLevel`, `WithPort` and `WithExperimentalDwarfLineDirectives` options override these defaults.
+
+`PIKO_SERVICE_NAME`, `PIKO_SERVICE_VERSION` and `PIKO_ENVIRONMENT` identify logs and telemetry. `PIKO_DISABLE_CONSOLE_LOG=true` disables the default console handler. `PIKO_ENV=production` enables production advisories.
 
 ```bash
-PIKO_LOG_LEVEL=debug ./my-app prod
+PIKO_LOG_LEVEL=debug PIKO_PORT=3000 ./my-app prod
 ```
 
-Everything else - port, secrets, DB URL, OTLP endpoint - is your `func main`'s problem. Read from any source (env vars, secret managers, mounted files, koanf, viper) and pass to the relevant `With*` option.
+Read application settings such as database URLs and secrets in `main`, then pass them to the corresponding `With*` options.
 
 ## Common option groups
 
@@ -229,7 +231,7 @@ piko.New(
 )
 ```
 
-If designers need to edit these without Go, unmarshal your own JSON file in `func main` and feed it into `WithWebsiteConfig`. Piko never auto-loads any file.
+Supply website settings with `WithWebsiteConfig` to override the project’s `config.json`.
 
 ### i18n strategies
 
@@ -363,8 +365,8 @@ ssr.RegisterLifecycle(workerComponent)    // stopped first
 
 ## LLM mistake checklist
 
-- Putting configuration in YAML or JSON files (Piko reads neither)
-- Reading `PIKO_PORT`, `PIKO_DATABASE_URL`, etc. (these env vars do not exist; only `PIKO_LOG_LEVEL` does)
+- Putting configuration in YAML or JSON files (Piko reads only the website `config.json`)
+- Expecting Piko to read application variables such as `PIKO_DATABASE_URL`. Read these in your startup code.
 - Forgetting that secrets must reach Piko via your own `func main` and pass through `With*` options
 - Setting health probe `bindAddress` to `127.0.0.1` in Docker/Kubernetes (use `0.0.0.0`)
 - Forgetting to run `go run ./cmd/generator/main.go all` after changing pages/partials

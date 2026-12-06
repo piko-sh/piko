@@ -1,0 +1,5 @@
+{
+  "description": "Named numeric types are numeric through their underlying type: arithmetic, ordering, equality and truthiness emit native Go with conversions to the promoted type; error and named slices compare with nil natively.",
+  "packageName": "testcase_186_typefacts_named_numerics",
+  "isPage": true
+}

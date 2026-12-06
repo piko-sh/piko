@@ -312,32 +312,32 @@ func TestMethodSearcher(t *testing.T) {
 
 		t.Run("should find value receiver method on value type", func(t *testing.T) {
 			t.Parallel()
-			sig := inspector.FindMethodSignature(astExpr(t, "Controller"), "GetValue", importerPackagePath, importerFilePath)
+			sig := inspector.FindMethodSignature(t.Context(), astExpr(t, "Controller"), "GetValue", importerPackagePath, importerFilePath)
 			assert.NotNil(t, sig)
 		})
 
 		t.Run("should find value receiver method on pointer type", func(t *testing.T) {
 			t.Parallel()
-			sig := inspector.FindMethodSignature(astExpr(t, "*Controller"), "GetValue", importerPackagePath, importerFilePath)
+			sig := inspector.FindMethodSignature(t.Context(), astExpr(t, "*Controller"), "GetValue", importerPackagePath, importerFilePath)
 			assert.NotNil(t, sig)
 		})
 
 		t.Run("should NOT find pointer receiver method on value type in same package", func(t *testing.T) {
 			t.Parallel()
-			sig := inspector.FindMethodSignature(astExpr(t, "Controller"), "SetValue", importerPackagePath, importerFilePath)
+			sig := inspector.FindMethodSignature(t.Context(), astExpr(t, "Controller"), "SetValue", importerPackagePath, importerFilePath)
 			assert.Nil(t, sig, "A value type does not have pointer receiver methods in its method set")
 		})
 
 		t.Run("should find pointer receiver method on pointer type", func(t *testing.T) {
 			t.Parallel()
-			sig := inspector.FindMethodSignature(astExpr(t, "*Controller"), "SetValue", importerPackagePath, importerFilePath)
+			sig := inspector.FindMethodSignature(t.Context(), astExpr(t, "*Controller"), "SetValue", importerPackagePath, importerFilePath)
 			assert.NotNil(t, sig)
 		})
 
 		t.Run("should find pointer receiver method on addressable value type from another package", func(t *testing.T) {
 			t.Parallel()
 
-			sig := inspector.FindMethodSignature(astExpr(t, "models.Repo"), "Find", importerPackagePath, importerFilePath)
+			sig := inspector.FindMethodSignature(t.Context(), astExpr(t, "models.Repo"), "Find", importerPackagePath, importerFilePath)
 			assert.NotNil(t, sig, "Should find pointer method on addressable value from another package")
 		})
 	})
@@ -370,13 +370,13 @@ func TestMethodSearcher(t *testing.T) {
 
 		t.Run("should find promoted pointer receiver method", func(t *testing.T) {
 			t.Parallel()
-			sig := inspector.FindMethodSignature(astExpr(t, "*Service"), "Query", importerPackagePath, importerFilePath)
+			sig := inspector.FindMethodSignature(t.Context(), astExpr(t, "*Service"), "Query", importerPackagePath, importerFilePath)
 			require.NotNil(t, sig)
 		})
 
 		t.Run("should find shadowing method, not promoted one", func(t *testing.T) {
 			t.Parallel()
-			sig := inspector.FindMethodSignature(astExpr(t, "Service"), "Log", importerPackagePath, importerFilePath)
+			sig := inspector.FindMethodSignature(t.Context(), astExpr(t, "Service"), "Log", importerPackagePath, importerFilePath)
 			require.NotNil(t, sig)
 			require.Len(t, sig.Params, 1, "Should find the shadowing Log(int) method")
 			assert.Equal(t, "int", sig.Params[0])
@@ -406,7 +406,7 @@ func TestMethodSearcher(t *testing.T) {
 
 		t.Run("should find method through diamond embedding without error", func(t *testing.T) {
 			t.Parallel()
-			sig := inspector.FindMethodSignature(astExpr(t, "A"), "Exec", importerPackagePath, importerFilePath)
+			sig := inspector.FindMethodSignature(t.Context(), astExpr(t, "A"), "Exec", importerPackagePath, importerFilePath)
 			require.NotNil(t, sig, "The walker should successfully find the promoted method through the diamond path")
 		})
 	})

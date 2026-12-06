@@ -28,10 +28,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"go.lsp.dev/uri"
-	"piko.sh/piko/internal/annotator/annotator_domain"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
+	"piko.sh/safeconv"
 )
 
 func TestExtractMemberName(t *testing.T) {
@@ -488,7 +488,7 @@ func TestTryStateDefinition(t *testing.T) {
 				WithURI("file:///project/page.go").
 				Build()
 
-			result := document.tryStateDefinition(context.Background(), tc.expression)
+			result := document.tryStateDefinition(t.Context(), tc.expression)
 			if tc.wantNil && result != nil {
 				t.Errorf("expected nil, got %v", result)
 			}
@@ -529,7 +529,7 @@ func TestTryLocalFunctionDefinition(t *testing.T) {
 				WithURI("file:///project/page.go").
 				Build()
 
-			result := document.tryLocalFunctionDefinition(context.Background(), tc.expression)
+			result := document.tryLocalFunctionDefinition(t.Context(), tc.expression)
 			if tc.wantNil && result != nil {
 				t.Errorf("expected nil, got %v", result)
 			}
@@ -550,7 +550,7 @@ func TestTryExternalFunctionDefinition(t *testing.T) {
 		}
 
 		result := document.tryExternalFunctionDefinition(
-			context.Background(),
+			t.Context(),
 			&ast_domain.Identifier{Name: "helper"},
 			ann,
 			protocol.Position{Line: 5, Character: 10},
@@ -561,7 +561,7 @@ func TestTryExternalFunctionDefinition(t *testing.T) {
 		}
 	})
 
-	t.Run("nil AnalysisMap returns nil via getAnalysisContextAtPosition", func(t *testing.T) {
+	t.Run("no scopes returns nil via getAnalysisContextAtPosition", func(t *testing.T) {
 		document := newTestDocumentBuilder().
 			WithURI("file:///project/page.pk").
 			WithTypeInspector(&mockTypeInspector{}).
@@ -577,14 +577,14 @@ func TestTryExternalFunctionDefinition(t *testing.T) {
 		}
 
 		result := document.tryExternalFunctionDefinition(
-			context.Background(),
+			t.Context(),
 			&ast_domain.Identifier{Name: "helper"},
 			ann,
 			protocol.Position{Line: 5, Character: 10},
 			nil,
 		)
 		if result != nil {
-			t.Errorf("expected nil for nil AnalysisMap, got %v", result)
+			t.Errorf("expected nil without scopes, got %v", result)
 		}
 	})
 }
@@ -601,12 +601,12 @@ func TestTryMethodDefinition(t *testing.T) {
 			Property: &ast_domain.Identifier{Name: "Method"},
 		}
 
-		analysisCtx := &annotator_domain.AnalysisContext{
+		analysisCtx := &annotator_dto.EditorScope{
 			CurrentGoFullPackagePath: "pkg/types",
 			CurrentGoSourcePath:      "/project/types.go",
 		}
 
-		result := document.tryMethodDefinition(context.Background(), memberExpr, analysisCtx)
+		result := document.tryMethodDefinition(t.Context(), memberExpr, analysisCtx)
 		if result != nil {
 			t.Errorf("expected nil for nil base annotation, got %v", result)
 		}
@@ -629,12 +629,12 @@ func TestTryMethodDefinition(t *testing.T) {
 			Property: &ast_domain.StringLiteral{Value: "notAnIdent"},
 		}
 
-		analysisCtx := &annotator_domain.AnalysisContext{
+		analysisCtx := &annotator_dto.EditorScope{
 			CurrentGoFullPackagePath: "pkg/types",
 			CurrentGoSourcePath:      "/project/types.go",
 		}
 
-		result := document.tryMethodDefinition(context.Background(), memberExpr, analysisCtx)
+		result := document.tryMethodDefinition(t.Context(), memberExpr, analysisCtx)
 		if result != nil {
 			t.Errorf("expected nil for empty method name, got %v", result)
 		}
@@ -649,7 +649,7 @@ func TestTryPartialDefinition(t *testing.T) {
 
 		ann := &ast_domain.GoGeneratorAnnotation{}
 
-		result := document.tryPartialDefinition(context.Background(), ann)
+		result := document.tryPartialDefinition(t.Context(), ann)
 		if result != nil {
 			t.Errorf("expected nil for nil PartialInfo, got %v", result)
 		}
@@ -677,7 +677,7 @@ func TestTryPartialDefinition(t *testing.T) {
 			},
 		}
 
-		result := document.tryPartialDefinition(context.Background(), ann)
+		result := document.tryPartialDefinition(t.Context(), ann)
 		if result == nil {
 			t.Fatal("expected non-nil result")
 		}
@@ -705,7 +705,7 @@ func TestTryPartialDefinition(t *testing.T) {
 			},
 		}
 
-		result := document.tryPartialDefinition(context.Background(), ann)
+		result := document.tryPartialDefinition(t.Context(), ann)
 		if result != nil {
 			t.Errorf("expected nil for nonexistent hash, got %v", result)
 		}
@@ -720,7 +720,7 @@ func TestTrySymbolDefinition(t *testing.T) {
 
 		ann := &ast_domain.GoGeneratorAnnotation{}
 
-		result := document.trySymbolDefinition(context.Background(), ann)
+		result := document.trySymbolDefinition(t.Context(), ann)
 		if result != nil {
 			t.Errorf("expected nil for nil symbol, got %v", result)
 		}
@@ -738,7 +738,7 @@ func TestTrySymbolDefinition(t *testing.T) {
 			},
 		}
 
-		result := document.trySymbolDefinition(context.Background(), ann)
+		result := document.trySymbolDefinition(t.Context(), ann)
 		if result != nil {
 			t.Errorf("expected nil for nil OriginalSourcePath, got %v", result)
 		}
@@ -757,7 +757,7 @@ func TestTrySymbolDefinition(t *testing.T) {
 			OriginalSourcePath: new("/project/types.go"),
 		}
 
-		result := document.trySymbolDefinition(context.Background(), ann)
+		result := document.trySymbolDefinition(t.Context(), ann)
 		if result != nil {
 			t.Errorf("expected nil for synthetic DeclarationLocation, got %v", result)
 		}
@@ -776,7 +776,7 @@ func TestTrySymbolDefinition(t *testing.T) {
 			OriginalSourcePath: new("/project/types.go"),
 		}
 
-		result := document.trySymbolDefinition(context.Background(), ann)
+		result := document.trySymbolDefinition(t.Context(), ann)
 		if result == nil {
 			t.Fatal("expected non-nil result for external definition")
 		}
@@ -841,7 +841,7 @@ func TestTrySymbolDefinition_DeclaringFile(t *testing.T) {
 			ann := &ast_domain.GoGeneratorAnnotation{
 				Symbol: &ast_domain.ResolvedSymbol{
 					Name:                testCase.symbolName,
-					DeclarationLocation: ast_domain.Location{Line: testCase.line, Column: testCase.column},
+					DeclarationLocation: ast_domain.Location{Line: safeconv.IntToInt32(testCase.line), Column: safeconv.IntToInt32(testCase.column)},
 				},
 				OriginalSourcePath:  new("/project/pages/about.pk"),
 				GeneratedSourcePath: new(testCase.generatedPath),
@@ -863,7 +863,7 @@ func TestTryLocalSymbolDefinition(t *testing.T) {
 			WithURI("file:///project/page.go").
 			Build()
 
-		result := document.tryLocalSymbolDefinition(context.Background(), "myVar")
+		result := document.tryLocalSymbolDefinition(t.Context(), "myVar")
 		if result != nil {
 			t.Errorf("expected nil for non-pk file, got %v", result)
 		}
@@ -883,13 +883,13 @@ func TestTryPackageFunctionDefinition(t *testing.T) {
 			},
 		}
 
-		analysisCtx := &annotator_domain.AnalysisContext{
+		analysisCtx := &annotator_dto.EditorScope{
 			CurrentGoFullPackagePath: "pkg/types",
 			CurrentGoSourcePath:      "/project/types.go",
 		}
 
 		result := document.tryPackageFunctionDefinition(
-			context.Background(),
+			t.Context(),
 			&ast_domain.StringLiteral{Value: "notAnExpr"},
 			ann,
 			analysisCtx,
@@ -911,13 +911,13 @@ func TestTryPackageFunctionDefinition(t *testing.T) {
 			},
 		}
 
-		analysisCtx := &annotator_domain.AnalysisContext{
+		analysisCtx := &annotator_dto.EditorScope{
 			CurrentGoFullPackagePath: "pkg/types",
 			CurrentGoSourcePath:      "/project/types.go",
 		}
 
 		result := document.tryPackageFunctionDefinition(
-			context.Background(),
+			t.Context(),
 			&ast_domain.Identifier{Name: "Helper"},
 			ann,
 			analysisCtx,
@@ -939,7 +939,7 @@ func TestTryPackageFunctionDefinition(t *testing.T) {
 			},
 		}
 
-		analysisCtx := &annotator_domain.AnalysisContext{
+		analysisCtx := &annotator_dto.EditorScope{
 			CurrentGoFullPackagePath: "pkg/types",
 			CurrentGoSourcePath:      "/project/types.go",
 		}
@@ -949,7 +949,7 @@ func TestTryPackageFunctionDefinition(t *testing.T) {
 			Property: &ast_domain.Identifier{Name: "FormatDate"},
 		}
 
-		result := document.tryPackageFunctionDefinition(context.Background(), memberExpr, ann, analysisCtx)
+		result := document.tryPackageFunctionDefinition(t.Context(), memberExpr, ann, analysisCtx)
 		if result != nil {
 			t.Errorf("expected nil when func not found, got %v", result)
 		}
@@ -966,13 +966,13 @@ func TestLogFallbackToType(t *testing.T) {
 				ReferenceLocation: ast_domain.Location{Line: 5, Column: 3},
 			},
 		}
-		document.logFallbackToType(context.Background(), ann)
+		document.logFallbackToType(t.Context(), ann)
 	})
 
 	t.Run("without symbol does not panic", func(t *testing.T) {
 		document := &document{}
 		ann := &ast_domain.GoGeneratorAnnotation{}
-		document.logFallbackToType(context.Background(), ann)
+		document.logFallbackToType(t.Context(), ann)
 	})
 
 	t.Run("synthetic reference location does not panic", func(t *testing.T) {
@@ -983,7 +983,7 @@ func TestLogFallbackToType(t *testing.T) {
 				ReferenceLocation: ast_domain.Location{},
 			},
 		}
-		document.logFallbackToType(context.Background(), ann)
+		document.logFallbackToType(t.Context(), ann)
 	})
 }
 
@@ -992,7 +992,7 @@ func TestGetTypeDefinition_NilAnnotationResult(t *testing.T) {
 		WithURI("file:///project/page.pk").
 		Build()
 
-	result, err := document.GetTypeDefinition(context.Background(), protocol.Position{})
+	result, err := document.GetTypeDefinition(t.Context(), protocol.Position{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -1007,7 +1007,7 @@ func TestResolveTypeInfoAtPosition(t *testing.T) {
 			WithURI("file:///project/page.pk").
 			Build()
 
-		typeInfo, ctx := document.resolveTypeInfoAtPosition(context.Background(), protocol.Position{})
+		typeInfo, ctx := document.resolveTypeInfoAtPosition(t.Context(), protocol.Position{})
 		if typeInfo != nil {
 			t.Errorf("expected nil typeInfo, got %v", typeInfo)
 		}
@@ -1022,7 +1022,7 @@ func TestResolveTypeInfoAtPosition(t *testing.T) {
 			WithAnnotationResult(&annotator_dto.AnnotationResult{}).
 			Build()
 
-		typeInfo, ctx := document.resolveTypeInfoAtPosition(context.Background(), protocol.Position{})
+		typeInfo, ctx := document.resolveTypeInfoAtPosition(t.Context(), protocol.Position{})
 		if typeInfo != nil {
 			t.Errorf("expected nil typeInfo, got %v", typeInfo)
 		}
@@ -1043,22 +1043,18 @@ func TestGetAnalysisContextAtPosition(t *testing.T) {
 			}).
 			Build()
 
-		result := document.getAnalysisContextAtPosition(context.Background(), protocol.Position{Line: 0, Character: 3})
+		result := document.getAnalysisContextAtPosition(t.Context(), protocol.Position{Line: 0, Character: 3})
 		if result != nil {
-			t.Errorf("expected nil for nil AnalysisMap, got %v", result)
+			t.Errorf("expected nil without scopes, got %v", result)
 		}
 	})
 
 	t.Run("node with matching context returns the context", func(t *testing.T) {
 		node := newTestNode("div", 1, 1)
 
-		analysisCtx := &annotator_domain.AnalysisContext{
+		analysisCtx := &annotator_dto.EditorScope{
 			CurrentGoFullPackagePath: "pkg/main",
 			CurrentGoSourcePath:      "/project/main.go",
-		}
-
-		analysisMap := map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{
-			node: analysisCtx,
 		}
 
 		document := newTestDocumentBuilder().
@@ -1066,10 +1062,10 @@ func TestGetAnalysisContextAtPosition(t *testing.T) {
 			WithAnnotationResult(&annotator_dto.AnnotationResult{
 				AnnotatedAST: newTestAnnotatedAST(node),
 			}).
-			WithAnalysisMap(analysisMap).
+			WithScope(analysisCtx).
 			Build()
 
-		result := document.getAnalysisContextAtPosition(context.Background(), protocol.Position{Line: 0, Character: 3})
+		result := document.getAnalysisContextAtPosition(t.Context(), protocol.Position{Line: 0, Character: 3})
 		if result == nil {
 			t.Fatal("expected non-nil context")
 		}
@@ -1085,7 +1081,7 @@ func TestUnmapVirtualPosition(t *testing.T) {
 			WithURI("file:///project/page.pk").
 			Build()
 
-		path, line, column := document.unmapVirtualPosition(context.Background(), "/some/path.go", 10, 5)
+		path, line, column := document.unmapVirtualPosition(t.Context(), "/some/path.go", 10, 5)
 		if path != "/some/path.go" {
 			t.Errorf("path = %q, want %q", path, "/some/path.go")
 		}
@@ -1103,7 +1099,7 @@ func TestUnmapVirtualPosition(t *testing.T) {
 			WithAnnotationResult(&annotator_dto.AnnotationResult{}).
 			Build()
 
-		path, line, column := document.unmapVirtualPosition(context.Background(), "/some/path.go", 10, 5)
+		path, line, column := document.unmapVirtualPosition(t.Context(), "/some/path.go", 10, 5)
 		if path != "/some/path.go" {
 			t.Errorf("path = %q, want %q", path, "/some/path.go")
 		}
@@ -1132,7 +1128,7 @@ func TestUnmapVirtualPosition(t *testing.T) {
 			}).
 			Build()
 
-		path, line, column := document.unmapVirtualPosition(context.Background(), "/some/path.go", 10, 5)
+		path, line, column := document.unmapVirtualPosition(t.Context(), "/some/path.go", 10, 5)
 		if path != "/some/path.go" {
 			t.Errorf("path = %q, want %q", path, "/some/path.go")
 		}
@@ -1164,7 +1160,7 @@ func TestUnmapVirtualPosition(t *testing.T) {
 			}).
 			Build()
 
-		path, line, column := document.unmapVirtualPosition(context.Background(), "/virtual/page_abc.go", 10, 3)
+		path, line, column := document.unmapVirtualPosition(t.Context(), "/virtual/page_abc.go", 10, 3)
 
 		if path != "/project/page.pk" {
 			t.Errorf("path = %q, want %q", path, "/project/page.pk")
@@ -1194,7 +1190,7 @@ func TestUnmapVirtualPosition(t *testing.T) {
 			}).
 			Build()
 
-		path, line, column := document.unmapVirtualPosition(context.Background(), "/virtual/page_abc.go", 10, 3)
+		path, line, column := document.unmapVirtualPosition(t.Context(), "/virtual/page_abc.go", 10, 3)
 		if path != "/virtual/page_abc.go" {
 			t.Errorf("path = %q, want input path", path)
 		}
@@ -1224,7 +1220,7 @@ func TestUnmapVirtualPosition(t *testing.T) {
 			}).
 			Build()
 
-		path, line, column := document.unmapVirtualPosition(context.Background(), "/virtual/page_abc.go", 10, 3)
+		path, line, column := document.unmapVirtualPosition(t.Context(), "/virtual/page_abc.go", 10, 3)
 		if path != "/virtual/page_abc.go" {
 			t.Errorf("path = %q, want input path", path)
 		}
@@ -1290,7 +1286,7 @@ func TestGetDefinition_NilAnnotationResult(t *testing.T) {
 		WithURI("file:///project/page.pk").
 		Build()
 
-	result, err := document.GetDefinition(context.Background(), protocol.Position{})
+	result, err := document.GetDefinition(t.Context(), protocol.Position{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -1305,7 +1301,7 @@ func TestGetReferences_NilAnnotationResult(t *testing.T) {
 		WithURI("file:///project/page.pk").
 		Build()
 
-	result, err := document.GetReferences(context.Background(), protocol.Position{})
+	result, err := document.GetReferences(t.Context(), protocol.Position{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -1327,7 +1323,7 @@ func TestBuildTypeDefinitionLocation(t *testing.T) {
 			DefinitionColumn:  6,
 		}
 
-		result, err := document.buildTypeDefinitionLocation(context.Background(), typeInfo, nil)
+		result, err := document.buildTypeDefinitionLocation(t.Context(), typeInfo, nil)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -1365,7 +1361,7 @@ func TestTryMethodDefinition_PositivePath(t *testing.T) {
 		document := newTestDocumentBuilder().
 			WithURI("file:///project/page.pk").
 			WithTypeInspector(&mockTypeInspector{
-				FindMethodInfoFunc: func(baseType goast.Expr, methodName, importerPackagePath, importerFilePath string) *inspector_dto.Method {
+				FindMethodInfoFunc: func(_ context.Context, baseType goast.Expr, methodName, importerPackagePath, importerFilePath string) *inspector_dto.Method {
 					if methodName == "GetName" {
 						return &inspector_dto.Method{
 							Name:               "GetName",
@@ -1379,12 +1375,12 @@ func TestTryMethodDefinition_PositivePath(t *testing.T) {
 			}).
 			Build()
 
-		analysisCtx := &annotator_domain.AnalysisContext{
+		analysisCtx := &annotator_dto.EditorScope{
 			CurrentGoFullPackagePath: "example.com/project",
 			CurrentGoSourcePath:      "/project/main.go",
 		}
 
-		result := document.tryMethodDefinition(context.Background(), memberExpr, analysisCtx)
+		result := document.tryMethodDefinition(t.Context(), memberExpr, analysisCtx)
 		if result == nil {
 			t.Fatal("expected non-nil result")
 		}
@@ -1416,7 +1412,7 @@ func TestTryMethodDefinition_PositivePath(t *testing.T) {
 		document := newTestDocumentBuilder().
 			WithURI("file:///project/page.pk").
 			WithTypeInspector(&mockTypeInspector{
-				FindMethodInfoFunc: func(_ goast.Expr, _ string, _, _ string) *inspector_dto.Method {
+				FindMethodInfoFunc: func(_ context.Context, _ goast.Expr, _ string, _, _ string) *inspector_dto.Method {
 					return &inspector_dto.Method{
 						Name:               "NoFilePath",
 						DefinitionFilePath: "",
@@ -1426,12 +1422,12 @@ func TestTryMethodDefinition_PositivePath(t *testing.T) {
 			}).
 			Build()
 
-		analysisCtx := &annotator_domain.AnalysisContext{
+		analysisCtx := &annotator_dto.EditorScope{
 			CurrentGoFullPackagePath: "example.com/project",
 			CurrentGoSourcePath:      "/project/main.go",
 		}
 
-		result := document.tryMethodDefinition(context.Background(), memberExpr, analysisCtx)
+		result := document.tryMethodDefinition(t.Context(), memberExpr, analysisCtx)
 		if result != nil {
 			t.Errorf("expected nil for empty file path, got %v", result)
 		}
@@ -1465,7 +1461,7 @@ type MyState struct {
 			OriginalSourcePath: new("/project/page.pk"),
 		}
 
-		result := document.trySymbolDefinition(context.Background(), ann)
+		result := document.trySymbolDefinition(t.Context(), ann)
 		if result == nil {
 			t.Fatal("expected non-nil result for local symbol")
 		}
@@ -1500,7 +1496,7 @@ func TestGetReferences_WithMatchingSymbols(t *testing.T) {
 		},
 		OriginalSourcePath: &sourcePath,
 	}
-	node.DirIf = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 		Expression: identifier,
 		Location:   ast_domain.Location{Line: 2, Column: 1},
 
@@ -1508,7 +1504,7 @@ func TestGetReferences_WithMatchingSymbols(t *testing.T) {
 			Start: ast_domain.Location{Line: 2, Column: 1},
 			End:   ast_domain.Location{Line: 2, Column: 20},
 		},
-	}
+	})
 
 	document := newTestDocumentBuilder().
 		WithURI("file:///project/page.pk").
@@ -1537,17 +1533,13 @@ func TestResolveTypeInfoAtPosition_PositivePath(t *testing.T) {
 			CanonicalPackagePath: "example.com/project",
 		},
 	}
-	node.DirIf = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 		Expression: identifier,
-	}
+	})
 
-	analysisCtx := &annotator_domain.AnalysisContext{
+	analysisCtx := &annotator_dto.EditorScope{
 		CurrentGoFullPackagePath: "example.com/project",
 		CurrentGoSourcePath:      "/project/main.go",
-	}
-
-	analysisMap := map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{
-		node: analysisCtx,
 	}
 
 	document := newTestDocumentBuilder().
@@ -1555,11 +1547,11 @@ func TestResolveTypeInfoAtPosition_PositivePath(t *testing.T) {
 		WithAnnotationResult(&annotator_dto.AnnotationResult{
 			AnnotatedAST: newTestAnnotatedAST(node),
 		}).
-		WithAnalysisMap(analysisMap).
+		WithScope(analysisCtx).
 		WithTypeInspector(&mockTypeInspector{}).
 		Build()
 
-	typeInfo, ctx := document.resolveTypeInfoAtPosition(context.Background(), protocol.Position{Line: 0, Character: 2})
+	typeInfo, ctx := document.resolveTypeInfoAtPosition(t.Context(), protocol.Position{Line: 0, Character: 2})
 
 	if typeInfo != nil {
 		t.Logf("typeInfo resolved: %+v", typeInfo)
@@ -1580,9 +1572,9 @@ func TestResolveTypeInfoAtPosition_NoTypeInspector(t *testing.T) {
 			TypeExpression: goast.NewIdent("User"),
 		},
 	}
-	node.DirIf = &ast_domain.Directive{
+	node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
 		Expression: identifier,
-	}
+	})
 
 	document := newTestDocumentBuilder().
 		WithURI("file:///project/page.pk").
@@ -1591,7 +1583,7 @@ func TestResolveTypeInfoAtPosition_NoTypeInspector(t *testing.T) {
 		}).
 		Build()
 
-	typeInfo, ctx := document.resolveTypeInfoAtPosition(context.Background(), protocol.Position{Line: 0, Character: 2})
+	typeInfo, ctx := document.resolveTypeInfoAtPosition(t.Context(), protocol.Position{Line: 0, Character: 2})
 	if typeInfo != nil {
 		t.Errorf("expected nil typeInfo without TypeInspector, got %v", typeInfo)
 	}
@@ -1603,14 +1595,10 @@ func TestResolveTypeInfoAtPosition_NoTypeInspector(t *testing.T) {
 func TestTryExternalFunctionDefinition_MethodFound(t *testing.T) {
 	node := newTestNodeMultiLine("div", 1, 1, 3, 10)
 
-	analysisCtx := &annotator_domain.AnalysisContext{
+	analysisCtx := &annotator_dto.EditorScope{
 		CurrentGoFullPackagePath: "example.com/project",
 		CurrentGoSourcePath:      "/project/main.go",
 	}
-	analysisMap := map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{
-		node: analysisCtx,
-	}
-
 	baseIdent := &ast_domain.Identifier{Name: "user"}
 	baseIdent.GoAnnotations = &ast_domain.GoGeneratorAnnotation{
 		ResolvedType: &ast_domain.ResolvedTypeInfo{
@@ -1628,9 +1616,9 @@ func TestTryExternalFunctionDefinition_MethodFound(t *testing.T) {
 		WithAnnotationResult(&annotator_dto.AnnotationResult{
 			AnnotatedAST: newTestAnnotatedAST(node),
 		}).
-		WithAnalysisMap(analysisMap).
+		WithScope(analysisCtx).
 		WithTypeInspector(&mockTypeInspector{
-			FindMethodInfoFunc: func(_ goast.Expr, methodName, _, _ string) *inspector_dto.Method {
+			FindMethodInfoFunc: func(_ context.Context, _ goast.Expr, methodName, _, _ string) *inspector_dto.Method {
 				if methodName == "Save" {
 					return &inspector_dto.Method{
 						Name:               "Save",
@@ -1649,7 +1637,7 @@ func TestTryExternalFunctionDefinition_MethodFound(t *testing.T) {
 	}
 
 	result := document.tryExternalFunctionDefinition(
-		context.Background(),
+		t.Context(),
 		memberExpr,
 		ann,
 		protocol.Position{Line: 0, Character: 2},
@@ -1671,14 +1659,10 @@ func TestTryExternalFunctionDefinition_MemberContextFallback(t *testing.T) {
 
 	node := newTestNodeMultiLine("div", 1, 1, 3, 10)
 
-	analysisCtx := &annotator_domain.AnalysisContext{
+	analysisCtx := &annotator_dto.EditorScope{
 		CurrentGoFullPackagePath: "example.com/project",
 		CurrentGoSourcePath:      "/project/main.go",
 	}
-	analysisMap := map[*ast_domain.TemplateNode]*annotator_domain.AnalysisContext{
-		node: analysisCtx,
-	}
-
 	baseIdent := &ast_domain.Identifier{Name: "obj"}
 	baseIdent.GoAnnotations = &ast_domain.GoGeneratorAnnotation{
 		ResolvedType: &ast_domain.ResolvedTypeInfo{
@@ -1696,9 +1680,9 @@ func TestTryExternalFunctionDefinition_MemberContextFallback(t *testing.T) {
 		WithAnnotationResult(&annotator_dto.AnnotationResult{
 			AnnotatedAST: newTestAnnotatedAST(node),
 		}).
-		WithAnalysisMap(analysisMap).
+		WithScope(analysisCtx).
 		WithTypeInspector(&mockTypeInspector{
-			FindMethodInfoFunc: func(_ goast.Expr, methodName, _, _ string) *inspector_dto.Method {
+			FindMethodInfoFunc: func(_ context.Context, _ goast.Expr, methodName, _, _ string) *inspector_dto.Method {
 				if methodName == "DoWork" {
 					return &inspector_dto.Method{
 						Name:               "DoWork",
@@ -1715,7 +1699,7 @@ func TestTryExternalFunctionDefinition_MemberContextFallback(t *testing.T) {
 	ann := &ast_domain.GoGeneratorAnnotation{}
 
 	result := document.tryExternalFunctionDefinition(
-		context.Background(),
+		t.Context(),
 		&ast_domain.Identifier{Name: "DoWork"},
 		ann,
 		protocol.Position{Line: 0, Character: 2},
@@ -1727,5 +1711,94 @@ func TestTryExternalFunctionDefinition_MemberContextFallback(t *testing.T) {
 	}
 	if len(result) != 1 {
 		t.Fatalf("expected 1 location, got %d", len(result))
+	}
+}
+
+func TestDefinitionsFollowDeclarationMoves(t *testing.T) {
+	t.Parallel()
+
+	const (
+		cardVirtual = "/project/dist/partials/card_abc/generated.go"
+		cardSource  = "/project/partials/card.pk"
+	)
+
+	testCases := []struct {
+		name       string
+		method     *inspector_dto.Method
+		wantURI    protocol.DocumentURI
+		wantLine   uint32
+		wantColumn uint32
+	}{
+		{
+			name:     "a method a body edit moved is found where it is now",
+			method:   &inspector_dto.Method{Name: "Title", DeclaringTypeName: "Response", DefinitionFilePath: cardVirtual, DefinitionLine: 14, DefinitionColumn: 19},
+			wantURI:  documentURIForPath(cardSource),
+			wantLine: 19, wantColumn: 18,
+		},
+		{
+			name:     "the same method on a second receiver follows its own move",
+			method:   &inspector_dto.Method{Name: "Title", DeclaringTypeName: "Banner", DefinitionFilePath: cardVirtual, DefinitionLine: 18, DefinitionColumn: 17},
+			wantURI:  documentURIForPath(cardSource),
+			wantLine: 23, wantColumn: 16,
+		},
+		{
+			name:     "a method declared above the edit stays where introspection put it",
+			method:   &inspector_dto.Method{Name: "Body", DeclaringTypeName: "Response", DefinitionFilePath: cardVirtual, DefinitionLine: 10, DefinitionColumn: 19},
+			wantURI:  documentURIForPath(cardSource),
+			wantLine: 11, wantColumn: 18,
+		},
+		{
+			name:     "a method of an ordinary Go file at a moved position is not moved",
+			method:   &inspector_dto.Method{Name: "Title", DeclaringTypeName: "Other", DefinitionFilePath: "/project/util/util.go", DefinitionLine: 14, DefinitionColumn: 19},
+			wantURI:  documentURIForPath("/project/util/util.go"),
+			wantLine: 13, wantColumn: 18,
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			document := newTestDocumentBuilder().
+				WithURI("file:///project/pages/index.pk").
+				WithTypeInspector(&mockTypeInspector{
+					FindMethodInfoFunc: func(context.Context, goast.Expr, string, string, string) *inspector_dto.Method {
+						return testCase.method
+					},
+				}).
+				WithAnnotationResult(&annotator_dto.AnnotationResult{
+					VirtualModule: &annotator_dto.VirtualModule{
+						ComponentsByHash: map[string]*annotator_dto.VirtualComponent{
+							"card_abc": {
+								VirtualGoFilePath: cardVirtual,
+								Source: &annotator_dto.ParsedComponent{
+									SourcePath: cardSource,
+									Script:     &annotator_dto.ParsedScript{ScriptStartLocation: ast_domain.Location{Line: 3, Column: 1}},
+								},
+							},
+						},
+						DeclarationMoves: map[string]annotator_dto.DeclarationMoves{
+							cardVirtual: {
+								{Line: 14, Column: 19}: {Line: 18, Column: 19},
+								{Line: 18, Column: 17}: {Line: 22, Column: 17},
+							},
+						},
+					},
+				}).
+				Build()
+			base := &ast_domain.Identifier{Name: "card"}
+			base.GoAnnotations = &ast_domain.GoGeneratorAnnotation{
+				ResolvedType: &ast_domain.ResolvedTypeInfo{TypeExpression: goast.NewIdent(testCase.method.DeclaringTypeName)},
+			}
+
+			locations := document.tryMethodDefinition(
+				t.Context(),
+				&ast_domain.MemberExpression{Base: base, Property: &ast_domain.Identifier{Name: testCase.method.Name}},
+				&annotator_dto.EditorScope{CurrentGoFullPackagePath: "my-module/pages", CurrentGoSourcePath: "/project/pages/index.pk"})
+
+			require.Len(t, locations, 1)
+			assert.Equal(t, testCase.wantURI, locations[0].URI)
+			assert.Equal(t, testCase.wantLine, locations[0].Range.Start.Line)
+			assert.Equal(t, testCase.wantColumn, locations[0].Range.Start.Character)
+		})
 	}
 }

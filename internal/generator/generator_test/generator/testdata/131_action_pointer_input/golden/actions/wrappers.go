@@ -8,10 +8,14 @@ import (
 )
 
 func invokeDataProcess(ctx context.Context, action any, argsMap map[string]any) (any, error) {
-	var input data_8063f3ae.ProcessInput
-	if err := pikobinder.BindMap(ctx, &input, pikobinder.ActionInputSource(argsMap, "input"), pikobinder.IgnoreUnknownKeys(true), pikobinder.WithDocumentScaleLimits(), pikobinder.WithValidation(true)); err != nil {
-		return nil, err
+	var input *data_8063f3ae.ProcessInput
+	if len(pikobinder.ActionInputSource(argsMap, "input")) > 0 {
+		var inputValue data_8063f3ae.ProcessInput
+		if err := pikobinder.BindMap(ctx, &inputValue, pikobinder.ActionInputSource(argsMap, "input"), pikobinder.IgnoreUnknownKeys(true), pikobinder.WithDocumentScaleLimits(), pikobinder.WithValidation(true)); err != nil {
+			return nil, err
+		}
+		input = &inputValue
 	}
 	a := action.(*data_8063f3ae.ProcessAction)
-	return a.Call(&input)
+	return a.Call(input)
 }

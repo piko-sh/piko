@@ -437,7 +437,7 @@ func TestPayloadTime_ParsesRFC3339String(t *testing.T) {
 		"executeAt": now.Format(time.RFC3339Nano),
 	}
 
-	got := payloadTime(payload, "executeAt")
+	got := payloadTime(t.Context(), payload, "executeAt")
 
 	require.True(t, got.Equal(now), "expected parsed RFC3339Nano time to equal original; got %s", got)
 }
@@ -450,7 +450,7 @@ func TestPayloadTime_ParsesRFC3339SecondsString(t *testing.T) {
 		"executeAt": now.Format(time.RFC3339),
 	}
 
-	got := payloadTime(payload, "executeAt")
+	got := payloadTime(t.Context(), payload, "executeAt")
 
 	require.True(t, got.Equal(now), "expected parsed RFC3339 time to equal original; got %s", got)
 }
@@ -463,7 +463,7 @@ func TestPayloadTime_AcceptsNativeTimeTime(t *testing.T) {
 		"executeAt": now,
 	}
 
-	got := payloadTime(payload, "executeAt")
+	got := payloadTime(t.Context(), payload, "executeAt")
 
 	require.True(t, got.Equal(now))
 }
@@ -475,7 +475,7 @@ func TestPayloadTime_UnparseableStringReturnsZero(t *testing.T) {
 		"executeAt": "not a date",
 	}
 
-	got := payloadTime(payload, "executeAt")
+	got := payloadTime(t.Context(), payload, "executeAt")
 
 	require.True(t, got.IsZero())
 }
@@ -483,7 +483,7 @@ func TestPayloadTime_UnparseableStringReturnsZero(t *testing.T) {
 func TestPayloadTime_MissingKeyReturnsZero(t *testing.T) {
 	t.Parallel()
 
-	got := payloadTime(map[string]any{}, "executeAt")
+	got := payloadTime(t.Context(), map[string]any{}, "executeAt")
 
 	require.True(t, got.IsZero())
 }

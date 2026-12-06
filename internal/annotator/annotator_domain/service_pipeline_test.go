@@ -73,7 +73,7 @@ func TestHandleStageError(t *testing.T) {
 		assert.Contains(t, pipeline.diagnostics[0].Message, "stage failed")
 		assert.Equal(t, ast_domain.Error, pipeline.diagnostics[0].Severity)
 		assert.Equal(t, "/test/component.piko", pipeline.diagnostics[0].SourcePath)
-		assert.Equal(t, 1, pipeline.diagnostics[0].Location.Line)
+		assert.Equal(t, int32(1), pipeline.diagnostics[0].Location.Line)
 	})
 
 	t.Run("includes stage name in diagnostic message", func(t *testing.T) {
@@ -120,7 +120,7 @@ func TestEarlyResult(t *testing.T) {
 		require.NotNil(t, result)
 		assert.Same(t, ast, result.AnnotatedAST)
 		assert.Same(t, vm, result.VirtualModule)
-		assert.Nil(t, result.AnalysisMap)
+		assert.Nil(t, result.EditorScopes)
 		assert.Empty(t, result.StyleBlock)
 		assert.Empty(t, result.ClientScript)
 		assert.Nil(t, result.UniqueInvocations)
@@ -319,9 +319,8 @@ func TestHandleStageError_FaultTolerant_DiagnosticLocation(t *testing.T) {
 
 	require.Len(t, pipeline.diagnostics, 1)
 	diagnostic := pipeline.diagnostics[0]
-	assert.Equal(t, 1, diagnostic.Location.Line)
-	assert.Equal(t, 1, diagnostic.Location.Column)
-	assert.Equal(t, 0, diagnostic.Location.Offset)
+	assert.Equal(t, int32(1), diagnostic.Location.Line)
+	assert.Equal(t, int32(1), diagnostic.Location.Column)
 	assert.Equal(t, "/my/component.piko", diagnostic.SourcePath)
 	assert.Equal(t, ast_domain.Error, diagnostic.Severity)
 }
@@ -345,7 +344,7 @@ func TestEarlyResult_PreservesVirtualModule(t *testing.T) {
 
 	require.NotNil(t, result)
 	assert.Same(t, vm, result.VirtualModule)
-	assert.Nil(t, result.AnalysisMap)
+	assert.Nil(t, result.EditorScopes)
 	assert.Nil(t, result.EntryPointStyleBlocks)
 	assert.Nil(t, result.AssetRefs)
 	assert.Nil(t, result.CustomTags)
@@ -385,7 +384,7 @@ func TestEarlyResultFromLink_AllFieldsAreNil(t *testing.T) {
 	assert.Same(t, vm, result.VirtualModule)
 	assert.Empty(t, result.StyleBlock)
 	assert.Empty(t, result.ClientScript)
-	assert.Nil(t, result.AnalysisMap)
+	assert.Nil(t, result.EditorScopes)
 	assert.Nil(t, result.EntryPointStyleBlocks)
 	assert.Nil(t, result.AssetRefs)
 	assert.Nil(t, result.CustomTags)
@@ -400,7 +399,7 @@ func TestEarlyResultFromAnnotation_ReturnsAnalysisResultWithAllFields(t *testing
 		StyleBlock:   "body { color: blue; }",
 		ClientScript: "export function init() {}",
 		AnnotatedAST: &ast_domain.TemplateAST{},
-		AnalysisMap:  make(map[*ast_domain.TemplateNode]*AnalysisContext),
+		EditorScopes: annotator_dto.NewEditorScopeFrames(annotator_dto.EditorScopeFrameKey{}, &annotator_dto.EditorScope{}),
 	}
 	linkedAST := &ast_domain.TemplateAST{}
 
@@ -416,7 +415,7 @@ func TestEarlyResultFromAnnotation_ReturnsAnalysisResultWithAllFields(t *testing
 	assert.Same(t, analysisResult, result)
 	assert.Equal(t, "body { color: blue; }", result.StyleBlock)
 	assert.Equal(t, "export function init() {}", result.ClientScript)
-	assert.NotNil(t, result.AnalysisMap)
+	assert.NotNil(t, result.EditorScopes)
 }
 
 func TestEarlyResultFromAnnotation_NilAnalysisResult_AllFieldsPopulated(t *testing.T) {
@@ -441,7 +440,7 @@ func TestEarlyResultFromAnnotation_NilAnalysisResult_AllFieldsPopulated(t *testi
 	assert.Same(t, vm, result.VirtualModule)
 	assert.Empty(t, result.StyleBlock)
 	assert.Empty(t, result.ClientScript)
-	assert.Nil(t, result.AnalysisMap)
+	assert.Nil(t, result.EditorScopes)
 	assert.Nil(t, result.EntryPointStyleBlocks)
 	assert.Nil(t, result.AssetRefs)
 	assert.Nil(t, result.CustomTags)

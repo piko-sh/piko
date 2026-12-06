@@ -19,7 +19,6 @@
 package lsp_test
 
 import (
-	"context"
 	"io"
 	"log/slog"
 	"os"
@@ -59,7 +58,7 @@ func setupBenchmarkEnv(b *testing.B, testCaseName string) *benchmarkEnv {
 	}
 	harness.setupServices(absSrcDir)
 
-	ctx := context.Background()
+	ctx := b.Context()
 
 	clientReader, serverWriter, err := os.Pipe()
 	if err != nil {
@@ -145,7 +144,7 @@ func BenchmarkLSP(b *testing.B) {
 	env := setupBenchmarkEnv(b, "06_comprehensive_features")
 	b.Cleanup(env.cleanup)
 
-	ctx := context.Background()
+	ctx := b.Context()
 
 	b.Run("Hover", func(b *testing.B) {
 		position := protocol.Position{Line: 23, Character: 15}

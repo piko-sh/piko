@@ -23,17 +23,17 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/require"
-	"piko.sh/piko/internal/templater/templater_dto"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 )
 
 const (
 	actionEncoderDeterminismRuns = 32
 )
 
-func newMapArgumentPayload(value any) templater_dto.ActionPayload {
-	return templater_dto.ActionPayload{
+func newMapArgumentPayload(value any) pagecontract_dto.ActionPayload {
+	return pagecontract_dto.ActionPayload{
 		Function: "save",
-		Args:     []templater_dto.ActionArgument{{Type: "s", Value: value}},
+		Args:     []pagecontract_dto.ActionArgument{{Type: "s", Value: value}},
 	}
 }
 

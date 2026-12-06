@@ -265,7 +265,10 @@ export interface ModalsModuleConfig {
 export interface ToastsModuleConfig {
     /** Default display duration in milliseconds (default: 5000). */
     defaultDuration?: number;
-    /** Toast position: "top-right", "top-left", "bottom-right", "bottom-left", "top-center", "bottom-center". */
+    /**
+     * position selects the top or bottom edge and left, right or centre alignment. Both
+     * "center" and "centre" are accepted. The default is "bottom-right".
+     */
     position?: string;
     /** Maximum number of visible toasts (default: 5). */
     maxVisible?: number;

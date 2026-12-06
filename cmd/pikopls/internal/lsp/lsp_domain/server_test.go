@@ -79,12 +79,7 @@ func TestServer_SetClient(t *testing.T) {
 }
 
 func TestServer_SetClient_UpdatesWorkspace(t *testing.T) {
-	ws := &workspace{
-		documents:    make(map[protocol.DocumentURI]*document),
-		docCache:     NewDocumentCache(),
-		cancelFuncs:  make(map[protocol.DocumentURI]context.CancelCauseFunc),
-		analysisDone: make(map[protocol.DocumentURI]chan struct{}),
-	}
+	ws := newTestWorkspace(nil)
 	server := &Server{workspace: ws}
 	client := &mockClient{}
 
@@ -96,21 +91,20 @@ func TestServer_SetClient_UpdatesWorkspace(t *testing.T) {
 }
 
 func TestServer_RunBoundedAnalysis_RecoversWorkerPanic(t *testing.T) {
-
-	ws := &workspace{
-		documents:           make(map[protocol.DocumentURI]*document),
-		docCache:            NewDocumentCache(),
-		analysisDone:        make(map[protocol.DocumentURI]chan struct{}),
-		requestedGeneration: make(map[protocol.DocumentURI]uint64),
-		client:              &mockClient{},
-	}
+	panickingURIs := []protocol.DocumentURI{"file:///panic-a.pk", "file:///panic-b.pk", "file:///panic-c.pk"}
+	ws := newTestWorkspace(func(testWorkspace *workspace) {
+		testWorkspace.client = &mockClient{}
+		for _, uri := range panickingURIs {
+			testWorkspace.documents[uri] = nil
+		}
+	})
 	server := &Server{
 		workspace:         ws,
 		analysisSemaphore: make(chan struct{}, maxConcurrentAnalysis),
 	}
 
-	server.runBoundedAnalysis(context.Background(), []protocol.DocumentURI{"file:///panic-a.pk", "file:///panic-b.pk"}, "panic-recovery-1")
-	server.runBoundedAnalysis(context.Background(), []protocol.DocumentURI{"file:///panic-c.pk"}, "panic-recovery-2")
+	server.runBoundedAnalysis(t.Context(), []protocol.DocumentURI{"file:///panic-a.pk", "file:///panic-b.pk"}, "panic-recovery-1")
+	server.runBoundedAnalysis(t.Context(), []protocol.DocumentURI{"file:///panic-c.pk"}, "panic-recovery-2")
 
 	if len(ws.inFlight) != 0 {
 		t.Errorf("expected no leaked in-flight analyses after recovered panics, got %d", len(ws.inFlight))
@@ -139,7 +133,7 @@ func TestGoBackground_NoAddRaceWithTeardownWait(t *testing.T) {
 	for range 100 {
 		server := &Server{}
 		server.mu.Lock()
-		server.serverCtx, server.serverCancel = context.WithCancelCause(context.Background())
+		server.serverCtx, server.serverCancel = context.WithCancelCause(t.Context())
 		server.mu.Unlock()
 
 		var spawners sync.WaitGroup
@@ -149,7 +143,7 @@ func TestGoBackground_NoAddRaceWithTeardownWait(t *testing.T) {
 			}
 		})
 
-		server.teardownConnection(context.Background())
+		server.teardownConnection(t.Context())
 		spawners.Wait()
 	}
 }
@@ -157,7 +151,7 @@ func TestGoBackground_NoAddRaceWithTeardownWait(t *testing.T) {
 func TestServer_Initialized_NoError(t *testing.T) {
 	server := &Server{}
 
-	err := server.Initialized(context.Background(), &protocol.InitializedParams{})
+	err := server.Initialized(t.Context(), &protocol.InitializedParams{})
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -171,7 +165,7 @@ func TestServer_SetTrace_NoError(t *testing.T) {
 		Value: "messages",
 	}
 
-	err := server.SetTrace(context.Background(), params)
+	err := server.SetTrace(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -186,7 +180,7 @@ func TestServer_LogTrace_NoError(t *testing.T) {
 		Verbose: "verbose info",
 	}
 
-	err := server.LogTrace(context.Background(), params)
+	err := server.LogTrace(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -200,7 +194,7 @@ func TestServer_WorkDoneProgressCancel_NoError(t *testing.T) {
 		Token: *protocol.NewProgressToken("token123"),
 	}
 
-	err := server.WorkDoneProgressCancel(context.Background(), params)
+	err := server.WorkDoneProgressCancel(t.Context(), params)
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -210,7 +204,7 @@ func TestServer_WorkDoneProgressCancel_NoError(t *testing.T) {
 func TestServer_Shutdown_NoError(t *testing.T) {
 	server := &Server{}
 
-	err := server.Shutdown(context.Background())
+	err := server.Shutdown(t.Context())
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -220,7 +214,7 @@ func TestServer_Shutdown_NoError(t *testing.T) {
 func TestServer_Exit_NoError(t *testing.T) {
 	server := &Server{}
 
-	err := server.Exit(context.Background())
+	err := server.Exit(t.Context())
 
 	if err != nil {
 		t.Errorf("expected no error, got %v", err)
@@ -230,7 +224,7 @@ func TestServer_Exit_NoError(t *testing.T) {
 func TestServer_Request_MethodNotFound(t *testing.T) {
 	server := &Server{}
 
-	result, err := server.Request(context.Background(), "custom/method", nil)
+	result, err := server.Request(t.Context(), "custom/method", nil)
 
 	if err == nil {
 		t.Error("expected error for unknown method")
@@ -275,7 +269,7 @@ func TestServer_ExtractRootURI_FallbackToRootURI(t *testing.T) {
 func TestServer_GoBackground_TracksGoroutines(t *testing.T) {
 	server := &Server{}
 
-	server.serverCtx, server.serverCancel = context.WithCancelCause(context.Background())
+	server.serverCtx, server.serverCancel = context.WithCancelCause(t.Context())
 
 	var completed atomic.Bool
 
@@ -286,7 +280,7 @@ func TestServer_GoBackground_TracksGoroutines(t *testing.T) {
 
 	time.Sleep(5 * time.Millisecond)
 
-	err := server.Shutdown(context.Background())
+	err := server.Shutdown(t.Context())
 	if err != nil {
 		t.Errorf("unexpected error: %v", err)
 	}
@@ -299,7 +293,7 @@ func TestServer_GoBackground_TracksGoroutines(t *testing.T) {
 func TestServer_GoBackground_ContextCancelledOnShutdown(t *testing.T) {
 	server := &Server{}
 
-	server.serverCtx, server.serverCancel = context.WithCancelCause(context.Background())
+	server.serverCtx, server.serverCancel = context.WithCancelCause(t.Context())
 
 	var contextWasCancelled atomic.Bool
 
@@ -310,7 +304,7 @@ func TestServer_GoBackground_ContextCancelledOnShutdown(t *testing.T) {
 
 	time.Sleep(5 * time.Millisecond)
 
-	err := server.Shutdown(context.Background())
+	err := server.Shutdown(t.Context())
 	if err != nil {
 		t.Errorf("unexpected error: %v", err)
 	}
@@ -322,7 +316,7 @@ func TestServer_GoBackground_ContextCancelledOnShutdown(t *testing.T) {
 
 func TestServer_Shutdown_WaitsForBackgroundGoroutines(t *testing.T) {
 	server := &Server{}
-	server.serverCtx, server.serverCancel = context.WithCancelCause(context.Background())
+	server.serverCtx, server.serverCancel = context.WithCancelCause(t.Context())
 
 	var counter atomic.Int32
 
@@ -333,7 +327,7 @@ func TestServer_Shutdown_WaitsForBackgroundGoroutines(t *testing.T) {
 		})
 	}
 
-	err := server.Shutdown(context.Background())
+	err := server.Shutdown(t.Context())
 	if err != nil {
 		t.Errorf("unexpected error: %v", err)
 	}
@@ -385,7 +379,7 @@ func TestServer_Initialized_RegistersWatchedFilesWhenSupported(t *testing.T) {
 	for _, watcher := range options.Watchers {
 		globs = append(globs, watcher.GlobPattern)
 	}
-	assert.Equal(t, []string{"**/*.{pk,pkc,go}", "**/go.mod", "**/go.work"}, globs)
+	assert.Equal(t, []string{"**/*.{pk,pkc,go}", "**/go.mod", "**/go.sum", "**/vendor/modules.txt", "**/go.work"}, globs)
 }
 
 func TestServer_Initialized_SkipsRegistrationWithoutDynamicSupport(t *testing.T) {
@@ -424,4 +418,65 @@ func TestServer_Initialized_SkipsRegistrationWithoutClient(t *testing.T) {
 func TestNewServer_ServerVersion(t *testing.T) {
 	assert.Equal(t, defaultServerVersion, NewServer(ServerDependencies{}).serverVersion)
 	assert.Equal(t, "1.2.3", NewServer(ServerDependencies{ServerVersion: "1.2.3"}).serverVersion)
+}
+
+func TestServer_InitializeAfterCloseIsRefused(t *testing.T) {
+	t.Parallel()
+
+	server := NewServer(ServerDependencies{DocCache: NewDocumentCache()})
+	require.NoError(t, server.Close(t.Context()))
+
+	result, err := server.Initialize(t.Context(), &protocol.InitializeParams{})
+
+	require.ErrorIs(t, err, errServerClosed)
+	assert.Nil(t, result)
+	server.mu.Lock()
+	defer server.mu.Unlock()
+	assert.Nil(t, server.serverCtx, "no session starts after the connection ended")
+	assert.Nil(t, server.memoryBudget)
+}
+
+func TestServer_ShutdownWhileASessionIsReleasedDoesNotRace(t *testing.T) {
+	t.Parallel()
+
+	server := NewServer(ServerDependencies{DocCache: NewDocumentCache()})
+	server.mu.Lock()
+	server.serverCtx, server.serverCancel = context.WithCancelCause(t.Context())
+	server.mu.Unlock()
+
+	var callers sync.WaitGroup
+	callers.Go(func() {
+		for range 50 {
+			assert.NoError(t, server.Shutdown(t.Context()))
+		}
+	})
+	callers.Go(func() {
+		for range 50 {
+			server.releasePriorGoplsSession(t.Context())
+		}
+	})
+	callers.Wait()
+}
+
+func TestServer_ConcurrentShutdownsWaitForOneTeardown(t *testing.T) {
+	t.Parallel()
+
+	server := NewServer(ServerDependencies{DocCache: NewDocumentCache()})
+	var callers sync.WaitGroup
+	for range 4 {
+		callers.Go(func() {
+			assert.NoError(t, server.Shutdown(t.Context()))
+		})
+	}
+	callers.Wait()
+
+	server.mu.Lock()
+	teardownDone := server.teardownDone
+	server.mu.Unlock()
+	require.NotNil(t, teardownDone)
+	select {
+	case <-teardownDone:
+	default:
+		t.Fatal("a caller returned before the teardown finished")
+	}
 }

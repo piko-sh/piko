@@ -19,6 +19,8 @@
 package inspector_domain
 
 import (
+	"cmp"
+	"slices"
 	"strings"
 	"sync"
 
@@ -104,32 +106,19 @@ func (idx *ImplementationIndex) buildFromTypeData(typeData *inspector_dto.TypeDa
 	if typeData == nil || typeData.Packages == nil {
 		return
 	}
-
-	interfaces := idx.collectInterfaces(typeData)
-
-	for packagePath, pkg := range typeData.Packages {
-		if pkg == nil || pkg.NamedTypes == nil {
-			continue
-		}
-		for typeName, typeInfo := range pkg.NamedTypes {
-			if typeInfo == nil || isInterfaceType(typeInfo) {
-				continue
-			}
-			idx.checkImplementations(packagePath, typeName, typeInfo, interfaces)
-		}
-	}
+	collectImplementors(idx.interfaceToImplementors, typeData.Packages, collectInterfaceSpecs(typeData.Packages))
+	sortImplementorLists(idx.interfaceToImplementors)
 }
 
-// collectInterfaces gathers all interface types from TypeData.
+// collectInterfaceSpecs gathers the interface types of a set of packages.
 //
-// Takes typeData (*inspector_dto.TypeData) which provides the parsed type information to
-// scan for interfaces.
+// Takes packages (map[string]*inspector_dto.Package) which holds the packages to scan.
 //
 // Returns map[string]*interfaceSpec which maps qualified names (package path plus type
 // name) to their interface specifications.
-func (*ImplementationIndex) collectInterfaces(typeData *inspector_dto.TypeData) map[string]*interfaceSpec {
+func collectInterfaceSpecs(packages map[string]*inspector_dto.Package) map[string]*interfaceSpec {
 	interfaces := make(map[string]*interfaceSpec)
-	for packagePath, pkg := range typeData.Packages {
+	for packagePath, pkg := range packages {
 		if pkg == nil || pkg.NamedTypes == nil {
 			continue
 		}
@@ -147,14 +136,46 @@ func (*ImplementationIndex) collectInterfaces(typeData *inspector_dto.TypeData) 
 	return interfaces
 }
 
+// collectImplementors records, for every non-interface type of a set of packages, each of
+// the given interfaces it implements.
+//
+// Takes into (map[string][]ImplementorInfo) which receives the implementors by interface
+// key.
+// Takes packages (map[string]*inspector_dto.Package) which holds the types to check.
+// Takes interfaces (map[string]*interfaceSpec) which holds the interfaces to check
+// against.
+func collectImplementors(
+	into map[string][]ImplementorInfo,
+	packages map[string]*inspector_dto.Package,
+	interfaces map[string]*interfaceSpec,
+) {
+	if len(interfaces) == 0 {
+		return
+	}
+	for packagePath, pkg := range packages {
+		if pkg == nil || pkg.NamedTypes == nil {
+			continue
+		}
+		for typeName, typeInfo := range pkg.NamedTypes {
+			if typeInfo == nil || isInterfaceType(typeInfo) {
+				continue
+			}
+			checkImplementations(into, packagePath, typeName, typeInfo, interfaces)
+		}
+	}
+}
+
 // checkImplementations tests if a type implements any of the known interfaces.
 //
+// Takes into (map[string][]ImplementorInfo) which receives the implementors by interface
+// key.
 // Takes packagePath (string) which is the package path of the type being checked.
 // Takes typeName (string) which is the name of the type being checked.
 // Takes typeInfo (*inspector_dto.Type) which provides the type's method set.
 // Takes interfaces (map[string]*interfaceSpec) which contains the interfaces to check
 // against.
-func (idx *ImplementationIndex) checkImplementations(
+func checkImplementations(
+	into map[string][]ImplementorInfo,
 	packagePath, typeName string,
 	typeInfo *inspector_dto.Type,
 	interfaces map[string]*interfaceSpec,
@@ -163,18 +184,35 @@ func (idx *ImplementationIndex) checkImplementations(
 
 	for ifaceKey, iface := range interfaces {
 		if implementsInterface(typeMethods, iface.methods) {
-			idx.interfaceToImplementors[ifaceKey] = append(
-				idx.interfaceToImplementors[ifaceKey],
-				ImplementorInfo{
-					TypeName:       typeName,
-					PackagePath:    packagePath,
-					DefinitionFile: typeInfo.DefinedInFilePath,
-					DefinitionLine: typeInfo.DefinitionLine,
-					DefinitionCol:  typeInfo.DefinitionColumn,
-				},
-			)
+			into[ifaceKey] = append(into[ifaceKey], ImplementorInfo{
+				TypeName:       typeName,
+				PackagePath:    packagePath,
+				DefinitionFile: typeInfo.DefinedInFilePath,
+				DefinitionLine: typeInfo.DefinitionLine,
+				DefinitionCol:  typeInfo.DefinitionColumn,
+			})
 		}
 	}
+}
+
+// sortImplementorLists orders every interface's implementors by package path and type
+// name, so the index does not depend on map iteration order.
+//
+// Takes implementors (map[string][]ImplementorInfo) which is sorted in place.
+func sortImplementorLists(implementors map[string][]ImplementorInfo) {
+	for _, list := range implementors {
+		slices.SortFunc(list, compareImplementors)
+	}
+}
+
+// compareImplementors orders implementors by package path, then type name.
+//
+// Takes a (ImplementorInfo) which is the first implementor.
+// Takes b (ImplementorInfo) which is the second implementor.
+//
+// Returns int which is negative, zero or positive as a sorts before, with or after b.
+func compareImplementors(a, b ImplementorInfo) int {
+	return cmp.Or(cmp.Compare(a.PackagePath, b.PackagePath), cmp.Compare(a.TypeName, b.TypeName))
 }
 
 // isInterfaceType checks if a type is an interface based on its UnderlyingTypeString.
@@ -198,7 +236,7 @@ func extractMethodSigs(methods []*inspector_dto.Method) map[string]string {
 		if m == nil || m.Name == "" || len(m.Signature.TypeParamNames) > 0 {
 			continue
 		}
-		result[m.Name] = m.Signature.ToSignatureString()
+		result[m.Name] = canonicalSignatureString(m.Signature)
 	}
 	return result
 }
@@ -223,4 +261,19 @@ func implementsInterface(typeMethods, ifaceMethods map[string]string) bool {
 		}
 	}
 	return true
+}
+
+// canonicalSignatureString renders method signatures with full package paths for
+// alias-independent comparison. A signature without canonical type strings uses its plain
+// strings.
+//
+// Takes signature (inspector_dto.FunctionSignature) which is the signature to render.
+//
+// Returns string which is the rendered signature.
+func canonicalSignatureString(signature inspector_dto.FunctionSignature) string {
+	if len(signature.CanonicalParams) == len(signature.Params) && len(signature.CanonicalResults) == len(signature.Results) {
+		signature.Params = signature.CanonicalParams
+		signature.Results = signature.CanonicalResults
+	}
+	return signature.ToSignatureString()
 }

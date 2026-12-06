@@ -1,0 +1,5 @@
+{
+  "description": "Loop-variable use is scope aware: an outer loop variable read only by a nested p-for collection is bound, a loop variable whose name only appears as a member property is not, and a shadowed outer loop variable is not.",
+  "packageName": "testcase_190_loop_variable_scope",
+  "isPage": true
+}

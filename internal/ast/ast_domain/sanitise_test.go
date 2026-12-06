@@ -61,11 +61,10 @@ func TestSanitiseForEncoding(t *testing.T) {
 
 		tree := &TemplateAST{
 			RootNodes: []*TemplateNode{
-				{
-					NodeType:    NodeElement,
-					TagName:     "div",
-					Diagnostics: []*Diagnostic{{Message: "node diagnostic"}},
-				},
+				(&TemplateNode{
+					NodeType: NodeElement,
+					TagName:  "div",
+				}).SetDiagnostics([]*Diagnostic{{Message: "node diagnostic"}}),
 			},
 			Diagnostics: []*Diagnostic{{Message: "ast diagnostic"}},
 		}
@@ -74,7 +73,7 @@ func TestSanitiseForEncoding(t *testing.T) {
 
 		require.NotNil(t, result)
 		assert.Nil(t, result.Diagnostics)
-		assert.Nil(t, result.RootNodes[0].Diagnostics)
+		assert.Nil(t, result.RootNodes[0].Diagnostics())
 	})
 
 	t.Run("sanitises absolute paths to relative", func(t *testing.T) {
@@ -115,22 +114,21 @@ func TestSanitiseForEncoding(t *testing.T) {
 		}
 		tree := &TemplateAST{
 			RootNodes: []*TemplateNode{
-				{
+				(&TemplateNode{
 					NodeType: NodeElement,
 					TagName:  "div",
-					DirIf: &Directive{
-						Expression: expression,
-					},
-				},
+				}).SetDirective(DirectiveIf, &Directive{
+					Expression: expression,
+				}),
 			},
 		}
 
 		result := SanitiseForEncoding(tree, "/home/user/project")
 
 		require.NotNil(t, result)
-		require.NotNil(t, result.RootNodes[0].DirIf)
-		require.NotNil(t, result.RootNodes[0].DirIf.Expression)
-		identifier, ok := result.RootNodes[0].DirIf.Expression.(*Identifier)
+		require.NotNil(t, result.RootNodes[0].GetDirective(DirectiveIf))
+		require.NotNil(t, result.RootNodes[0].GetDirective(DirectiveIf).Expression)
+		identifier, ok := result.RootNodes[0].GetDirective(DirectiveIf).Expression.(*Identifier)
 		require.True(t, ok)
 		require.NotNil(t, identifier.GoAnnotations)
 		require.NotNil(t, identifier.GoAnnotations.OriginalSourcePath)
@@ -145,28 +143,27 @@ func TestSanitiseForEncoding(t *testing.T) {
 		}
 		tree := &TemplateAST{
 			RootNodes: []*TemplateNode{
-				{
+				(&TemplateNode{
 					NodeType: NodeElement,
 					TagName:  "div",
-					DynamicAttributes: []DynamicAttribute{
-						{
-							Name:          "class",
-							RawExpression: "className",
-							Expression:    &Identifier{Name: "className"},
-							GoAnnotations: annotation,
-						},
+				}).SetDynamicAttributes([]DynamicAttribute{
+					{
+						Name:          "class",
+						RawExpression: "className",
+						Expression:    &Identifier{Name: "className"},
+						GoAnnotations: annotation,
 					},
-				},
+				}),
 			},
 		}
 
 		result := SanitiseForEncoding(tree, "/workspace/src")
 
 		require.NotNil(t, result)
-		require.Len(t, result.RootNodes[0].DynamicAttributes, 1)
-		require.NotNil(t, result.RootNodes[0].DynamicAttributes[0].GoAnnotations)
-		require.NotNil(t, result.RootNodes[0].DynamicAttributes[0].GoAnnotations.OriginalSourcePath)
-		assert.Equal(t, "template.pkc", *result.RootNodes[0].DynamicAttributes[0].GoAnnotations.OriginalSourcePath)
+		require.Len(t, result.RootNodes[0].DynamicAttributes(), 1)
+		require.NotNil(t, result.RootNodes[0].DynamicAttributes()[0].GoAnnotations)
+		require.NotNil(t, result.RootNodes[0].DynamicAttributes()[0].GoAnnotations.OriginalSourcePath)
+		assert.Equal(t, "template.pkc", *result.RootNodes[0].DynamicAttributes()[0].GoAnnotations.OriginalSourcePath)
 	})
 
 	t.Run("sanitises rich text parts", func(t *testing.T) {
@@ -177,26 +174,25 @@ func TestSanitiseForEncoding(t *testing.T) {
 		}
 		tree := &TemplateAST{
 			RootNodes: []*TemplateNode{
-				{
+				(&TemplateNode{
 					NodeType: NodeText,
-					RichText: []TextPart{
-						{
-							IsLiteral:     false,
-							Expression:    &Identifier{Name: "name"},
-							GoAnnotations: annotation,
-						},
+				}).SetRichText([]TextPart{
+					{
+						IsLiteral:     false,
+						Expression:    &Identifier{Name: "name"},
+						GoAnnotations: annotation,
 					},
-				},
+				}),
 			},
 		}
 
 		result := SanitiseForEncoding(tree, "/app/views")
 
 		require.NotNil(t, result)
-		require.Len(t, result.RootNodes[0].RichText, 1)
-		require.NotNil(t, result.RootNodes[0].RichText[0].GoAnnotations)
-		require.NotNil(t, result.RootNodes[0].RichText[0].GoAnnotations.OriginalSourcePath)
-		assert.Equal(t, "page.pkc", *result.RootNodes[0].RichText[0].GoAnnotations.OriginalSourcePath)
+		require.Len(t, result.RootNodes[0].RichText(), 1)
+		require.NotNil(t, result.RootNodes[0].RichText()[0].GoAnnotations)
+		require.NotNil(t, result.RootNodes[0].RichText()[0].GoAnnotations.OriginalSourcePath)
+		assert.Equal(t, "page.pkc", *result.RootNodes[0].RichText()[0].GoAnnotations.OriginalSourcePath)
 	})
 
 	t.Run("sanitises events", func(t *testing.T) {
@@ -207,29 +203,28 @@ func TestSanitiseForEncoding(t *testing.T) {
 		}
 		tree := &TemplateAST{
 			RootNodes: []*TemplateNode{
-				{
+				(&TemplateNode{
 					NodeType: NodeElement,
 					TagName:  "button",
-					OnEvents: map[string][]Directive{
-						"click": {
-							{
-								Expression:    &Identifier{Name: "handleClick"},
-								GoAnnotations: annotation,
-							},
+				}).SetOnEvents(map[string][]Directive{
+					"click": {
+						{
+							Expression:    &Identifier{Name: "handleClick"},
+							GoAnnotations: annotation,
 						},
 					},
-				},
+				}),
 			},
 		}
 
 		result := SanitiseForEncoding(tree, "/project/components")
 
 		require.NotNil(t, result)
-		require.Contains(t, result.RootNodes[0].OnEvents, "click")
-		require.Len(t, result.RootNodes[0].OnEvents["click"], 1)
-		require.NotNil(t, result.RootNodes[0].OnEvents["click"][0].GoAnnotations)
-		require.NotNil(t, result.RootNodes[0].OnEvents["click"][0].GoAnnotations.OriginalSourcePath)
-		assert.Equal(t, "button.pkc", *result.RootNodes[0].OnEvents["click"][0].GoAnnotations.OriginalSourcePath)
+		require.Contains(t, result.RootNodes[0].OnEvents(), "click")
+		require.Len(t, result.RootNodes[0].OnEvents()["click"], 1)
+		require.NotNil(t, result.RootNodes[0].OnEvents()["click"][0].GoAnnotations)
+		require.NotNil(t, result.RootNodes[0].OnEvents()["click"][0].GoAnnotations.OriginalSourcePath)
+		assert.Equal(t, "button.pkc", *result.RootNodes[0].OnEvents()["click"][0].GoAnnotations.OriginalSourcePath)
 	})
 
 	t.Run("sanitises binds", func(t *testing.T) {
@@ -240,26 +235,25 @@ func TestSanitiseForEncoding(t *testing.T) {
 		}
 		tree := &TemplateAST{
 			RootNodes: []*TemplateNode{
-				{
+				(&TemplateNode{
 					NodeType: NodeElement,
 					TagName:  "input",
-					Binds: map[string]*Directive{
-						"value": {
-							Expression:    &Identifier{Name: "inputValue"},
-							GoAnnotations: annotation,
-						},
+				}).SetBinds(map[string]*Directive{
+					"value": {
+						Expression:    &Identifier{Name: "inputValue"},
+						GoAnnotations: annotation,
 					},
-				},
+				}),
 			},
 		}
 
 		result := SanitiseForEncoding(tree, "/root/templates")
 
 		require.NotNil(t, result)
-		require.Contains(t, result.RootNodes[0].Binds, "value")
-		require.NotNil(t, result.RootNodes[0].Binds["value"].GoAnnotations)
-		require.NotNil(t, result.RootNodes[0].Binds["value"].GoAnnotations.OriginalSourcePath)
-		assert.Equal(t, "input.pkc", *result.RootNodes[0].Binds["value"].GoAnnotations.OriginalSourcePath)
+		require.Contains(t, result.RootNodes[0].Binds(), "value")
+		require.NotNil(t, result.RootNodes[0].Binds()["value"].GoAnnotations)
+		require.NotNil(t, result.RootNodes[0].Binds()["value"].GoAnnotations.OriginalSourcePath)
+		assert.Equal(t, "input.pkc", *result.RootNodes[0].Binds()["value"].GoAnnotations.OriginalSourcePath)
 	})
 
 	t.Run("sanitises partial info props", func(t *testing.T) {

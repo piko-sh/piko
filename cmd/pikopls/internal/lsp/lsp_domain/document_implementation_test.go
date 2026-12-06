@@ -19,7 +19,6 @@
 package lsp_domain
 
 import (
-	"context"
 	"testing"
 
 	protocol "github.com/politepixels/golang-language-server"
@@ -207,7 +206,7 @@ func TestGetImplementations_GuardClauses(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			got, err := tc.document.GetImplementations(context.Background(), tc.position)
+			got, err := tc.document.GetImplementations(t.Context(), tc.position)
 
 			if tc.wantErr && err == nil {
 				t.Fatal("expected error, got nil")
@@ -237,7 +236,7 @@ func TestGetImplementations_WithTypeInspector(t *testing.T) {
 		WithTypeInspector(mockTI).
 		Build()
 
-	locations, err := document.GetImplementations(context.Background(), protocol.Position{})
+	locations, err := document.GetImplementations(t.Context(), protocol.Position{})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

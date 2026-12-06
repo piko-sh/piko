@@ -18,10 +18,6 @@
 
 package ast_domain
 
-// Provides streaming iteration over AST nodes with event-based traversal for
-// memory-efficient processing. Implements iterator patterns with pooled event objects for
-// element open/close, text nodes, and raw HTML content.
-
 import (
 	"sync"
 	"sync/atomic"

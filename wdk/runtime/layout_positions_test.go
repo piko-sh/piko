@@ -20,14 +20,14 @@ package runtime
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"piko.sh/piko/internal/generator/generator_adapters"
-	"piko.sh/piko/internal/generator/generator_dto"
-	"piko.sh/safedisk"
+	"piko.sh/piko/internal/pagecontract/pagecontract_adapters"
+	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 )
 
 func TestExtractLayoutPositions_ReportsManifestProblems(t *testing.T) {
@@ -82,12 +82,9 @@ func TestExtractLayoutPositions_ReportsManifestProblems(t *testing.T) {
 func writeEmptyManifest(t *testing.T, directory string) {
 	t.Helper()
 
-	sandbox, err := safedisk.NewSandbox(directory, safedisk.ModeReadWrite)
-	require.NoError(t, err)
-	t.Cleanup(func() { _ = sandbox.Close() })
-	manifest := &generator_dto.Manifest{}
-	manifest.Pages = map[string]generator_dto.ManifestPageEntry{}
-	manifest.Partials = map[string]generator_dto.ManifestPartialEntry{}
-	manifest.Emails = map[string]generator_dto.ManifestEmailEntry{}
-	require.NoError(t, generator_adapters.NewFlatBufferManifestEmitter(sandbox).EmitCode(context.Background(), manifest, "manifest.bin"))
+	manifest := &pagecontract_dto.Manifest{}
+	manifest.Pages = map[string]pagecontract_dto.ManifestPageEntry{}
+	manifest.Partials = map[string]pagecontract_dto.ManifestPartialEntry{}
+	manifest.Emails = map[string]pagecontract_dto.ManifestEmailEntry{}
+	require.NoError(t, os.WriteFile(filepath.Join(directory, "manifest.bin"), pagecontract_adapters.EncodeFlatBufferManifest(manifest), 0o600))
 }

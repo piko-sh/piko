@@ -10,7 +10,7 @@ nav:
 
 # How to control partial refresh behaviour
 
-`piko.partials.reload('name')` refreshes a partial via DOM morphing. Most reloads need no configuration - the default `merge` mode does the right thing for the common case. Reach for the controls below when JS-mutated root attributes, parent CSS scope chains, or runtime initialisation flags need explicit handling. For the directive surface see [directives](../../reference/directives.md).
+`piko.partials.reload('name')` refreshes a partial by morphing the existing DOM into the new server response. Most reloads need no configuration, because the default `merge` mode updates the attributes the server sends and keeps any it does not. Use the controls below when root attributes changed by scripts, parent CSS scope chains or runtime initialisation flags need explicit handling.
 
 Pass the partial's `partial_name`, which is its path inside the partials folder without `.pk`, such as `cart` or `admin/table`. Do not pass its import alias. A literal name that matches no partial gets the build warning [`T157`](../../reference/diagnostics.md#t157).
 
@@ -22,14 +22,16 @@ Pass the partial's `partial_name`, which is its path inside the partials folder 
 
 ## Pick a reload mode
 
+Choose the mode according to what owns the partial's root element:
+
 | Scenario | `mode` |
 |---|---|
-| Server controls root attrs; JS-set classes/data-* should survive | `'merge'` (default) |
-| Server fully owns the root, including removing stale attrs | `'replace'` |
-| Stable container with no root attribute churn | `'children-only'` |
+| Server controls root attributes, but classes and `data-*` attributes set by scripts should survive | `'merge'` (default) |
+| Server fully owns the root, including removing stale attributes | `'replace'` |
+| Stable container whose root attributes never change | `'children-only'` |
 | Periodic attribute-only refresh (for example, a status badge) | `'attrs-only'` |
 
-The default fits stable containers whose root attributes the server has opinions about. Anything you `setAttribute()`'d at runtime that the server does not re-emit survives the reload.
+The default suits stable containers whose root attributes the server sets. Any attribute you set at runtime with `setAttribute()` survives the reload, as long as the server does not send it:
 
 ```ts
 piko.partials.reload('cart');
@@ -37,17 +39,17 @@ piko.partials.reload('cart');
 
 ## Give the server full authority over the root
 
-When you want the server response to be the complete picture - including removing any attributes that are not in the response:
+When the server response should replace the root completely, including removing attributes it does not send, use `replace`:
 
 ```ts
 piko.partials.reload('header-status', { mode: 'replace' });
 ```
 
-Use this for partials whose root attributes are 100% server-driven and where lingering client-side attributes would be a bug.
+Use this for partials whose root attributes come entirely from the server and where leftover client-side attributes would be a bug.
 
-## Keep the container; only morph children
+## Keep the container and morph only its children
 
-For partials where the root element is purely a stable mount point and its attributes never change:
+When the root element is only a stable mount point and its attributes never change, use `children-only`:
 
 ```ts
 piko.partials.reload('feed', { mode: 'children-only' });
@@ -55,7 +57,7 @@ piko.partials.reload('feed', { mode: 'children-only' });
 
 ## Refresh root attributes without touching children
 
-For polling badges that update a count attribute on the host but should not re-render their subtree:
+For polling badges that update a count attribute on the root but should not re-render their contents, use `attrs-only`:
 
 ```ts
 piko.partials.reload('notification-badge', {
@@ -66,7 +68,7 @@ piko.partials.reload('notification-badge', {
 
 ## Tell the server which attributes it owns
 
-When most of the root is JS-mutated and only specific attributes are server-driven:
+When scripts change most of the root and the server owns only specific attributes, list those attributes in `ownedAttrs`:
 
 ```ts
 piko.partials.reload('cart', {
@@ -78,7 +80,7 @@ Piko copies only `data-count` and `class` from the response and keeps every othe
 
 ## Preserve specific attributes through a refresh
 
-When most of the root refreshes but a small set of runtime flags must survive:
+When most of the root refreshes but a small set of runtime flags must survive, list them in `preserveAttrs`:
 
 ```ts
 piko.partials.reload('cart', {
@@ -108,7 +110,7 @@ To opt a descendant back into morphing inside a `pk-no-refresh` subtree, add `pk
 </div>
 ```
 
-To preserve only specific attributes on a single element (not the whole element), use `pk-no-refresh-attrs` on that element:
+To preserve only specific attributes on a single element, instead of the whole element, use `pk-no-refresh-attrs` on that element:
 
 ```html
 <div pk-no-refresh-attrs="data-toggled">
@@ -116,17 +118,17 @@ To preserve only specific attributes on a single element (not the whole element)
 </div>
 ```
 
-These three element-level decorators apply inside the morph. They work in every mode, independent of the partial-root reload mode.
+These three element-level attributes apply inside the morph, so they work in every mode, whatever the reload mode of the partial's root.
 
 ## Drive a refresh from JavaScript
 
-Pass query params to the partial during a reload:
+To pass query parameters to the partial during a reload, use `args`:
 
 ```ts
 piko.partials.reload('cart', { args: { highlight: 'new-item' } });
 ```
 
-Combine mode and args:
+You can combine `args` with a mode and the other options:
 
 ```ts
 piko.partials.reload('cart', {
@@ -149,10 +151,10 @@ Piko adds the `pk-loading` class to the partial element while the refresh runs, 
 
 ## Opt a form out of dirty tracking
 
-Search and filter forms do not benefit from the unsaved-changes warning. To opt out, add `pk-no-track`:
+Search and filter forms gain nothing from the unsaved-changes warning, so add `pk-no-track` to opt them out:
 
 ```html
-<form pk-no-track p-on:submit.prevent="action.search()">
+<form pk-no-track p-on:submit.prevent="action.products.Search($form)">
     <input type="text" name="query" />
     <button type="submit">Search</button>
 </form>
@@ -160,7 +162,9 @@ Search and filter forms do not benefit from the unsaved-changes warning. To opt 
 
 ## See also
 
+These pages cover related material:
+
 - [Directives reference](../../reference/directives.md) for the directive list and the full set of internal `pk-*` attributes.
 - [Template syntax reference](../../reference/template-syntax.md) for the expression grammar.
 - [How to scope and bridge component CSS](scoped-css.md) for how scope chains travel through the refresh.
-- [How to passing props to partials](../partials/passing-props.md) for the prop-binding side of partial composition.
+- [How to pass props to partials](../partials/passing-props.md) for the prop-binding side of partial composition.

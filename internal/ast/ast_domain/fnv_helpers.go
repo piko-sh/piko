@@ -18,11 +18,6 @@
 
 package ast_domain
 
-// Provides FNV-1a 32-bit hashing utilities for generating stable, HTML-safe keys from
-// strings, floats, and arbitrary values. Uses pooled hashers and fast hex encoding to
-// produce consistent 8-character identifiers for p-key values without allocation
-// overhead.
-
 import (
 	"encoding/binary"
 	"fmt"

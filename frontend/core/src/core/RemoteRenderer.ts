@@ -527,7 +527,7 @@ export function createRemoteRenderer(deps: RemoteRendererDependencies): RemoteRe
             return;
         }
 
-        let htmlContent: string | null = null;
+        let htmlContent: string | null;
         try {
             htmlContent = await fetchFragment(fullUrl, options, fetchCtx);
         } catch (error) {

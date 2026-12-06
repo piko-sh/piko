@@ -391,7 +391,8 @@ declare type HookEventType =
     | 'network:online'
     | 'network:offline'
     | 'error'
-    | 'analytics:track';
+    | 'analytics:track'
+    | 'diagnostic';
 
 /** Payload emitted when custom analytics tracking is requested via piko.analytics.track(). */
 declare interface AnalyticsTrackPayload {
@@ -535,6 +536,94 @@ declare interface ErrorHookPayload {
     stack?: string;
 }
 
+/**
+ * PPHelper handles a template event or an invocation from a server action response.
+ * @param element - The element that triggered the helper.
+ * @param event - The DOM event that triggered the helper.
+ * @param args - The string arguments supplied to the helper.
+ */
+declare type PPHelper = (element: HTMLElement, event: Event, ...args: string[]) => void | Promise<void>;
+
+/** ModalRequestOptions configures the dialog opened by piko.modal.open. */
+declare interface ModalRequestOptions {
+    /** selector identifies the modal in the document. */
+    selector: string;
+    /** params supplies named values to the modal's request method. */
+    params?: Map<string, string>;
+    /** title sets the modal header text. */
+    title?: string;
+    /** message sets the modal body text. */
+    message?: string;
+    /** cancelLabel sets the cancel button text. */
+    cancelLabel?: string;
+    /** confirmLabel sets the confirm button text. */
+    confirmLabel?: string;
+    /** confirmAction names the confirmation action passed to the modal. */
+    confirmAction?: string;
+    /** triggerElement receives the confirmation, cancellation or fallback event. */
+    triggerElement: HTMLElement;
+    /**
+     * fallbackEventName names the event dispatched when the selector matches no modal.
+     * The default is "modal-not-found".
+     */
+    fallbackEventName?: string;
+}
+
+/** PatchTarget associates fetched HTML with a destination element. */
+declare interface PatchTarget {
+    /**
+     * querySelector selects a descendant of the fetched root. A missing match uses the
+     * root.
+     */
+    querySelector?: string;
+    /** patchLocation receives the patch. Targets without a destination are skipped. */
+    patchLocation?: HTMLElement;
+    /** childrenOnly limits morphing to the children of the target element. */
+    childrenOnly?: boolean;
+    /** patchMethod selects whether to replace the children or morph the target. */
+    patchMethod?: 'replace' | 'morph';
+    /**
+     * patchAttributes lists the attributes to copy from the source element to the
+     * destination.
+     */
+    patchAttributes?: string[];
+    /** preservePartialScopes keeps parent CSS scopes during a morph. */
+    preservePartialScopes?: boolean;
+    /**
+     * ownedAttributes limits attribute changes during morphing when the list is nonempty.
+     */
+    ownedAttributes?: string[];
+}
+
+/** RemoteRenderOptions describes the HTML to fetch and the elements to update. */
+declare interface RemoteRenderOptions {
+    /** src identifies the same-origin HTML to fetch. */
+    src: string;
+    /** args supplies query parameters for the request. */
+    args?: Record<string, string | number>;
+    /** formData supplies the body of a POST request. */
+    formData?: FormData | URLSearchParams | Map<string, unknown> | Record<string, unknown>;
+    /** patchMethod sets the default patch method for targets without one. */
+    patchMethod?: 'replace' | 'morph';
+    /** patchAttributes lists the source attributes to copy to the single target. */
+    patchAttributes?: string[];
+    /** childrenOnly limits a single-target morph to the destination's children. */
+    childrenOnly?: boolean;
+    /** targets lists the destinations for the fetched content. */
+    targets?: PatchTarget[];
+    /** querySelector selects the source element for a single target. */
+    querySelector?: string;
+    /** patchLocation sets the destination for a single target. */
+    patchLocation?: HTMLElement;
+    /** preservePartialScopes keeps parent CSS scopes during a single-target morph. */
+    preservePartialScopes?: boolean;
+    /**
+     * ownedAttributes limits attribute changes during a single-target morph when
+     * nonempty.
+     */
+    ownedAttributes?: string[];
+}
+
 declare global {
     namespace piko {
         /**
@@ -621,6 +710,13 @@ declare global {
              * @returns Parameter map, or null if no match.
              */
             const extractParams: (pattern: string) => Record<string, string> | null;
+
+            /**
+             * navigateTo navigates to a URL through the client router.
+             * @param url - The destination URL.
+             * @param event - The originating DOM event, if any.
+             */
+            const navigateTo: (url: string, event?: Event) => void;
         }
 
         /** Form data access and client-side validation. */
@@ -746,6 +842,13 @@ declare global {
              * @returns Stop function.
              */
             const autoRefresh: (name: string, options: AutoRefreshOptions) => () => void;
+
+            /**
+             * render fetches same-origin HTML and patches the requested targets.
+             * @param options - The fragment URL and patch targets.
+             * @returns A promise that resolves after the targets are patched or skipped.
+             */
+            const render: (options: RemoteRenderOptions) => Promise<void>;
         }
 
         /** Server-Sent Events for real-time server push updates. */
@@ -961,6 +1064,27 @@ declare global {
              * @param event - Hook event to clear. Omit to clear all events.
              */
             const clear: (event?: HookEventType) => void;
+
+            /** events maps hook names to their event strings. */
+            const events: {
+                readonly FRAMEWORK_READY: 'framework:ready';
+                readonly PAGE_VIEW: 'page:view';
+                readonly NAVIGATION_START: 'navigation:start';
+                readonly NAVIGATION_COMPLETE: 'navigation:complete';
+                readonly NAVIGATION_ERROR: 'navigation:error';
+                readonly ACTION_START: 'action:start';
+                readonly ACTION_COMPLETE: 'action:complete';
+                readonly MODAL_OPEN: 'modal:open';
+                readonly MODAL_CLOSE: 'modal:close';
+                readonly PARTIAL_RENDER: 'partial:render';
+                readonly FORM_DIRTY: 'form:dirty';
+                readonly FORM_CLEAN: 'form:clean';
+                readonly NETWORK_ONLINE: 'network:online';
+                readonly NETWORK_OFFLINE: 'network:offline';
+                readonly ERROR: 'error';
+                readonly ANALYTICS_TRACK: 'analytics:track';
+                readonly DIAGNOSTIC: 'diagnostic';
+            };
         }
 
         /** Custom analytics event tracking. */
@@ -980,6 +1104,111 @@ declare global {
              * });
              */
             const track: (eventName: string, params?: Record<string, string | number | boolean>) => void;
+        }
+
+        /**
+         * registerHelper makes a helper available to template events and server action
+         * responses.
+         * @param name - The name used to call the helper.
+         * @param helper - The function to run.
+         */
+        const registerHelper: (name: string, helper: PPHelper) => void;
+
+        /**
+         * getModuleConfig reads the configuration passed to piko.WithFrontendModule.
+         * @param moduleName - The registered frontend module name.
+         * @returns The module configuration, or null when none was supplied.
+         */
+        const getModuleConfig: <T = unknown>(moduleName: string) => T | null;
+
+        /** loader controls the loading indicator and error display. */
+        export namespace loader {
+            /**
+             * toggle shows or hides the loading indicator.
+             * @param visible - Whether to show the indicator.
+             */
+            const toggle: (visible: boolean) => void;
+
+            /**
+             * progress advances the loading bar without moving it backwards.
+             * @param percent - The requested percentage, clamped to the range 0 to 100.
+             */
+            const progress: (percent: number) => void;
+
+            /**
+             * error displays a loading error.
+             * @param message - The message to display.
+             */
+            const error: (message: string) => void;
+
+            /**
+             * create sets up a loading indicator with the requested colour.
+             * @param color - The CSS colour for the indicator.
+             */
+            const create: (color: string) => void;
+        }
+
+        /** modal opens dialogs. */
+        export namespace modal {
+            /**
+             * open requests a modal by selector or dispatches a fallback event when none
+             * matches.
+             * @param options - The selector, trigger and dialog settings.
+             * @returns A promise that settles after the modal request or fallback
+             * dispatch.
+             */
+            const open: (options: ModalRequestOptions) => Promise<void>;
+        }
+
+        /** network reports the browser's connection status. */
+        export namespace network {
+            /** isOnline reports whether the browser considers itself online. */
+            const isOnline: () => boolean;
+        }
+
+        /**
+         * patchPartial replaces a matching element's children with content from supplied
+         * HTML.
+         * @param html - The HTML containing the source element.
+         * @param selector - The selector used to find an element in both the HTML and the
+         * page.
+         */
+        const patchPartial: (html: string, selector: string) => void;
+
+        /** actions dispatches server actions from compiled templates. */
+        export namespace actions {
+            /**
+             * dispatch calls a server action with data from the nearest form.
+             * @param actionName - The registered action name.
+             * @param element - The element that triggered the action.
+             * @param domEvent - The original DOM event, if any.
+             */
+            const dispatch: (actionName: string, element: HTMLElement, domEvent?: Event) => void;
+        }
+
+        /** helpers invokes registered helpers. */
+        export namespace helpers {
+            /**
+             * execute invokes the helper named in a template event handler.
+             * @param domEvent - The originating DOM event.
+             * @param actionString - The helper name and arguments, such as
+             * "showToast(Hello)".
+             * @param element - The element that triggered the event.
+             */
+            const execute: (domEvent: Event, actionString: string, element: HTMLElement) => void;
+        }
+
+        /** assets resolves asset URLs. */
+        export namespace assets {
+            /**
+             * resolve builds an asset URL for a relative source path. Empty strings, HTTP
+             * and HTTPS URLs, data URLs and paths beginning with / pass through
+             * unchanged.
+             * @param src - The source path or URL.
+             * @param moduleName - The module used to expand an @/ alias, if supplied.
+             * @returns The asset URL.
+             */
+            const resolve: (src: string, moduleName?: string) => string;
         }
     }
 }

@@ -19,12 +19,19 @@
 package tui
 
 import (
+	"bytes"
+	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"piko.sh/piko/cmd/piko/internal/tui/tui_domain"
+	"piko.sh/piko/cmd/piko/internal/tui/tui_dto"
+	"piko.sh/piko/internal/logger/logger_domain"
 )
 
 func writeTempYAML(t *testing.T, dir, name, body string) string {
@@ -87,4 +94,74 @@ func TestLoadConfig(t *testing.T) {
 		assert.Equal(t, "http://env:4444", cfg.Endpoint)
 		assert.Equal(t, "retro", cfg.Theme)
 	})
+}
+
+func TestInitialiseProviders_ReportsWhyNoProvidersWereAttached(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name     string
+		endpoint string
+		wantErr  error
+	}{
+		{name: "an empty endpoint is reported as missing", endpoint: "", wantErr: errNoMonitoringEndpoint},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			config := tui_dto.DefaultConfig()
+			config.MonitoringEndpoint = tc.endpoint
+			providers := &tui_domain.Providers{}
+
+			err := initialiseProviders(config, providers)
+
+			require.ErrorIs(t, err, tc.wantErr)
+			assert.Empty(t, providers.Metrics)
+		})
+	}
+}
+
+func TestTUI_ReportProvidersLogsThroughTheContextLogger(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name        string
+		providerErr error
+		endpoint    string
+		wantMessage string
+		wantLevel   string
+	}{
+		{
+			name:        "a missing provider set-up is a warning naming the cause",
+			providerErr: errors.New("connection refused"),
+			wantMessage: "connection refused",
+			wantLevel:   `"level":"WARN"`,
+		},
+		{
+			name:        "attached providers name their endpoint",
+			endpoint:    "localhost:9091",
+			wantMessage: "localhost:9091",
+			wantLevel:   `"level":"DEBUG"`,
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var buffer bytes.Buffer
+			ctx := logger_domain.WithLogger(t.Context(), logger_domain.New(
+				slog.New(slog.NewJSONHandler(&buffer, &slog.HandlerOptions{Level: slog.LevelDebug})), "test"))
+			config := tui_dto.DefaultConfig()
+			config.MonitoringEndpoint = tc.endpoint
+			instance := &TUI{config: config, providerErr: tc.providerErr}
+
+			instance.reportProviders(ctx)
+
+			assert.Contains(t, buffer.String(), tc.wantMessage)
+			assert.Contains(t, buffer.String(), tc.wantLevel)
+		})
+	}
 }

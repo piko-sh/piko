@@ -10,79 +10,87 @@ nav:
 
 # Captcha API
 
-Piko's captcha service verifies tokens from Cloudflare Turnstile, Google reCAPTCHA v3, hCaptcha, and a built-in HMAC challenge useful for development. The service normalises provider scores onto a 0.0-1.0 scale so downstream policy code does not have to know which provider produced a token. For the design rationale see [about captcha](../explanation/about-captcha.md). For task recipes see [how to captcha](../how-to/captcha.md) and [how to security](../how-to/security.md). Source file: [`wdk/captcha/facade.go`](https://github.com/piko-sh/piko/blob/master/wdk/captcha/facade.go).
+Piko's captcha service verifies tokens from Cloudflare Turnstile, Google reCAPTCHA v3, hCaptcha and a built-in HMAC challenge for development. The service normalises provider scores onto a scale from 0.0 to 1.0, so policy code does not need to know which provider produced a token. For the design rationale, see [About captcha](../explanation/about-captcha.md). For task recipes, see [How to protect an action with a captcha](../how-to/captcha.md) and [How to harden a Piko site for production](../how-to/security.md).
 
 ## Entry points
+
+The package has two entry points:
 
 ```go
 func Verify(ctx context.Context, token, remoteIP, action string) error
 func GetDefaultService() (ServicePort, error)
 ```
 
-`Verify` is the usual call site. It looks up the default service, verifies the token, and returns a typed error. Piko passes the action label through to providers that support action-based fraud detection (reCAPTCHA v3, Turnstile).
+`Verify` is the usual call site. It looks up the default service, verifies the token and returns a typed error. Piko passes the action label through to providers that support action-based fraud detection, which are reCAPTCHA v3 and Turnstile.
 
 ## Types
 
 | Type | Purpose |
 |---|---|
-| `ServicePort` | Service interface. Wraps provider selection, rate limiting, and score enforcement. |
-| `Provider` | Provider interface. Implemented by each backend adapter. |
+| `ServicePort` | Service interface that covers provider selection, rate limiting and score enforcement. |
+| `Provider` | Provider interface that each backend adapter implements. |
 | `ProviderType` | Enum identifying a provider kind. |
-| `VerifyRequest` | Full verification request. See fields below. |
-| `VerifyResponse` | Provider response including normalised score. See fields below. |
-| `ServiceConfig` | Service configuration. See fields below. |
-| `CaptchaError` | Typed error. Pairs with the error constants listed below. |
+| `VerifyRequest` | Full verification request. The fields are listed below. |
+| `VerifyResponse` | Provider response, including the normalised score. The fields are listed below. |
+| `ServiceConfig` | Service configuration. The fields are listed below. |
+| `CaptchaError` | Typed error that pairs with the error values listed below. |
 
 ### Verify-request fields
+
+A `VerifyRequest` holds these fields:
 
 | Field | Type | Purpose |
 |---|---|---|
 | `Token` | `string` | Captcha response token from the client widget. |
-| `RemoteIP` | `string` | Client IP, forwarded to the provider for extra validation. |
-| `Action` | `string` | Optional action name (reCAPTCHA v3, Turnstile). Identifies the form or flow the token guards. |
+| `RemoteIP` | `string` | Client IP, which Piko forwards to the provider for extra validation. |
+| `Action` | `string` | Optional action name for reCAPTCHA v3 and Turnstile, which identifies the form or flow that the token guards. |
 
 ### Verify-response fields
+
+A `VerifyResponse` holds these fields:
 
 | Field | Type | Purpose |
 |---|---|---|
 | `Timestamp` | `time.Time` | When the user solved the challenge. |
-| `Score` | `*float64` | Normalised confidence score. `0.0` indicates a likely bot, `1.0` a likely human. The pointer is always non-nil; binary providers fill in `1.0` on success and `0.0` on failure. |
-| `Action` | `string` | Action echoed back by the provider. Confirms the token matches the expected action. |
+| `Score` | `*float64` | Normalised confidence score. `0.0` indicates a likely bot, `1.0` a likely human. The pointer is never nil, because binary providers fill in `1.0` on success and `0.0` on failure. |
+| `Action` | `string` | Action that the provider echoes back, which confirms that the token matches the expected action. |
 | `Hostname` | `string` | Hostname the provider issued the token for, as the provider reports it. |
-| `ErrorCodes` | `[]string` | Provider-specific error codes when verification fails. Diagnostic only; do not show to users. |
+| `ErrorCodes` | `[]string` | Provider-specific error codes when verification fails. They are for diagnostics only and are not meant for users. |
 | `Success` | `bool` | Whether verification passed. |
 
 ### ServiceConfig fields
 
+A `ServiceConfig` holds these fields:
+
 | Field | Type | Default | Purpose |
 |---|---|---|---|
-| `DefaultScoreThreshold` | `float64` | `0.5` | Minimum score required for score-based providers. Individual actions may override. |
-| `VerifyRateLimit` | `int` | `20` / IP / min | Verification calls per IP per minute. Zero disables. |
-| `ChallengeRateLimit` | `int` | `30` / IP / min | Challenge-token generation calls per IP per minute. Zero disables. |
+| `DefaultScoreThreshold` | `float64` | `0.5` | Minimum score required for score-based providers. Individual actions may override it. |
+| `VerifyRateLimit` | `int` | `20` / IP / min | Verification calls per IP per minute. Zero turns the limit off. |
+| `ChallengeRateLimit` | `int` | `30` / IP / min | Challenge-token generation calls per IP per minute. Zero turns the limit off. |
 
-`captcha_dto.DefaultServiceConfig()` returns a `*ServiceConfig` populated with the defaults above. The helper lives on the data transfer object (DTO) package `captcha_dto`. The `wdk/captcha` facade does not re-export it.
+The defaults above are Piko's built-in values. `wdk/captcha` does not export a constructor that returns them.
 
 ## Provider constants
 
 | Constant | Meaning |
 |---|---|
-| `ProviderTypeHMACChallenge` | Built-in HMAC challenge. Development only. |
+| `ProviderTypeHMACChallenge` | Built-in HMAC challenge, for development only. |
 | `ProviderTypeTurnstile` | Cloudflare Turnstile. |
 | `ProviderTypeRecaptchaV3` | Google reCAPTCHA v3. |
 | `ProviderTypeHCaptcha` | hCaptcha. |
 
 ## Score normalisation
 
-Providers report confidence in different ways. Piko maps them into a single `0.0-1.0` scale. `VerifyResponse.Score` is a `*float64` and is always populated by every provider (the binary providers fill in `1.0` on success and `0.0` on failure instead of leaving the pointer nil).
+Providers report confidence in different ways, so Piko maps them onto a single scale from `0.0` to `1.0`. `VerifyResponse.Score` is a `*float64` that every provider fills in, because the pass-or-fail providers set `1.0` on success and `0.0` on failure instead of leaving the pointer nil. The table shows each provider's mapping:
 
 | Provider | Native signal | Normalised to |
 |---|---|---|
-| Turnstile | Pass/fail (no score) | `1.0` on success, `0.0` on failure. |
+| Turnstile | Pass or fail, with no score | `1.0` on success, `0.0` on failure. |
 | reCAPTCHA v3 | `0.0-1.0` score | Passed through unchanged. |
-| hCaptcha | Pass/fail | `1.0` on success, `0.0` on failure. |
-| HMAC challenge | Pass/fail | `1.0` on success, `0.0` on failure. |
+| hCaptcha | Pass or fail | `1.0` on success, `0.0` on failure. |
+| HMAC challenge | Pass or fail | `1.0` on success, `0.0` on failure. |
 
-Actions consume the score through the same `VerifyResponse.Score` field regardless of provider. Score-based policies (reCAPTCHA v3) compare against `DefaultScoreThreshold` or an action-specific override.
+Actions read the score through the same `VerifyResponse.Score` field whatever the provider. Score-based policies, which apply to reCAPTCHA v3, compare it against `DefaultScoreThreshold` or an action-specific override.
 
 ## Errors
 
@@ -92,10 +100,10 @@ Verification can return `ErrCaptchaDisabled`, `ErrVerificationFailed`,
 
 ## Providers
 
-Each provider sub-package exposes a `NewProvider` constructor returning `(captcha_domain.CaptchaProvider, error)`.
+Each provider sub-package exposes a `NewProvider` constructor that returns `(captcha.Provider, error)`.
 
 Turnstile, reCAPTCHA v3 and hCaptcha accept these options through
-`NewProvider(config Config, options ...Option)`.
+`NewProvider(config Config, options ...Option)`:
 
 | Option | Purpose |
 |---|---|
@@ -103,10 +111,12 @@ Turnstile, reCAPTCHA v3 and hCaptcha accept these options through
 | `WithMaxResponseBytes(limit int64)` | Caps the verification response body. Defaults to 64 KiB. A larger response fails with an error wrapping `ErrProviderUnavailable` without truncating the response. |
 | `WithTransport(transport http.RoundTripper)` | Sends verification requests through `transport`, for example an egress proxy. Defaults to the standard transport. |
 
-A nonpositive timeout or body limit keeps its default. A nil transport uses the
+A timeout or body limit of zero or less keeps its default. A nil transport uses the
 standard HTTP transport.
 
 ### `captcha_provider_turnstile`
+
+The Turnstile provider takes this configuration:
 
 ```go
 type Config struct {
@@ -115,9 +125,11 @@ type Config struct {
 }
 ```
 
-Constructor: `captcha_provider_turnstile.NewProvider(Config, ...Option)`.
+The constructor is `captcha_provider_turnstile.NewProvider(Config, ...Option)`.
 
 ### `captcha_provider_recaptcha_v3`
+
+The reCAPTCHA v3 provider takes this configuration:
 
 ```go
 type Config struct {
@@ -127,10 +139,10 @@ type Config struct {
 }
 ```
 
-Constructor: `captcha_provider_recaptcha_v3.NewProvider(Config, ...Option)`.
+The constructor is `captcha_provider_recaptcha_v3.NewProvider(Config, ...Option)`.
 
-Piko preserves scores from `0.0` to `1.0`, including zero. Set `TestKeyScore` to
-supply the score omitted by Google's test keys. The fallback applies only to
+Piko preserves scores from `0.0` to `1.0`, including zero. `TestKeyScore` supplies
+the score that Google's test keys leave out. The fallback applies only to
 responses from Google's test key hostname. With no applicable fallback, a
 successful response without a score returns an error wrapping `ErrScoreMissing`
 and `ErrProviderMisconfigured`. `NewProvider` rejects a fallback outside the
@@ -139,6 +151,8 @@ inclusive range `0.0` to `1.0` or a fallback of NaN with
 
 ### `captcha_provider_hcaptcha`
 
+The hCaptcha provider takes this configuration:
+
 ```go
 type Config struct {
     SiteKey   string
@@ -146,9 +160,11 @@ type Config struct {
 }
 ```
 
-Constructor: `captcha_provider_hcaptcha.NewProvider(Config, ...Option)`.
+The constructor is `captcha_provider_hcaptcha.NewProvider(Config, ...Option)`.
 
 ### `captcha_provider_hmac_challenge`
+
+The HMAC challenge provider takes this configuration:
 
 ```go
 type Config struct {
@@ -158,7 +174,7 @@ type Config struct {
 }
 ```
 
-Constructor: `captcha_provider_hmac_challenge.NewProvider(Config)`. Deterministic, no external calls, useful in tests and local development. Never ship to production.
+The constructor is `captcha_provider_hmac_challenge.NewProvider(Config)`. The provider is deterministic and makes no external calls, so it suits tests and local development, but it is not safe for production.
 
 ## Bootstrap options
 
@@ -169,8 +185,8 @@ Constructor: `captcha_provider_hmac_challenge.NewProvider(Config)`. Deterministi
 
 ## See also
 
-- [How to captcha](../how-to/captcha.md) for wiring Turnstile, integrating with an action, and swapping providers.
-- [How to security](../how-to/security.md) for the wider rate-limit and CSRF context.
-- [About captcha](../explanation/about-captcha.md) for the score-normalisation rationale and composition with other security layers.
+- [How to protect an action with a captcha](../how-to/captcha.md) for wiring Turnstile, integrating with an action, and swapping providers.
+- [How to harden a Piko site for production](../how-to/security.md) for the wider rate-limit and CSRF context.
+- [About captcha](../explanation/about-captcha.md) for why scores are normalised and how captcha works with other security layers.
 - [Scenario 030: CAPTCHA-protected action](../../examples/scenarios/030_captcha/) for a runnable example.
-- Source: [`wdk/captcha/`](https://github.com/piko-sh/piko/tree/master/wdk/captcha).
+- The source is [`wdk/captcha/`](https://github.com/piko-sh/piko/tree/master/wdk/captcha).

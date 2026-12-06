@@ -131,7 +131,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar12.TagName = "span"
 	tempVar12.Attributes = staticAttrs_4
 	tempVar13 := arena.GetDirectWriter()
-	tempVar13.AppendString(strconv.FormatInt(int64(props_child_parent_from_grandparent_state_data_valueforparent_e958c52a_from_grandparent_state_props_fromgrandparent_from_parent_state_state_data_valueforchild_35e9e235.FromParentState), 10))
+	tempVar13.AppendInt(int64(props_child_parent_from_grandparent_state_data_valueforparent_e958c52a_from_grandparent_state_props_fromgrandparent_from_parent_state_state_data_valueforchild_35e9e235.FromParentState))
 	tempVar12.TextContentWriter = tempVar13
 	tempVar10.Children = append(tempVar10.Children, tempVar12)
 	tempVar5.Children = append(tempVar5.Children, tempVar10)
@@ -179,12 +179,12 @@ func init() {
 	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_child_d247007e"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0:0"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeText
-	staticNode_1.TextContent = "Received from parent state: "
+	staticNode_1.PrerenderedHTML = []byte("Received from parent state: ")
 	staticAttrs_4 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_child_d247007e"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0:0:1"}}
 	staticAttrs_5 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_child_d247007e"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0:1"}}
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeText
-	staticNode_2.TextContent = "Forwarded from grandparent state: "
+	staticNode_2.PrerenderedHTML = []byte("Forwarded from grandparent state: ")
 	staticAttrs_6 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_child_d247007e"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0:1:1"}}
 }
 func init() {

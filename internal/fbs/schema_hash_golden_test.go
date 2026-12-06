@@ -26,9 +26,9 @@ import (
 	"piko.sh/piko/internal/ast/ast_schema"
 	"piko.sh/piko/internal/collection/collection_schema"
 	"piko.sh/piko/internal/fbs"
-	"piko.sh/piko/internal/generator/generator_schema"
 	"piko.sh/piko/internal/i18n/i18n_schema"
 	"piko.sh/piko/internal/inspector/inspector_schema"
+	"piko.sh/piko/internal/pagecontract/pagecontract_schema"
 	"piko.sh/piko/internal/registry/registry_schema"
 	"piko.sh/piko/internal/search/search_schema"
 	"piko.sh/piko/internal/typegen/typegen_schema"
@@ -45,7 +45,7 @@ func TestSchemaHashesAreNonEmpty(t *testing.T) {
 	}{
 		{"ast", ast_schema.SchemaHash},
 		{"collection", collection_schema.SchemaHash},
-		{"generator", generator_schema.SchemaHash},
+		{"pagecontract", pagecontract_schema.SchemaHash},
 		{"i18n", i18n_schema.SchemaHash},
 		{"inspector", inspector_schema.SchemaHash},
 		{"registry", registry_schema.SchemaHash},

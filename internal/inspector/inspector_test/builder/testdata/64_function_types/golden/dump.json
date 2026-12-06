@@ -11,6 +11,8 @@
           "defined_in_file_path": "64_function_types/src/main.go",
           "type_string": "main.FunctionHolder",
           "underlying_type_string": "struct{SimpleFunc func(); HigherOrderFunc func(fn func()); ArrayOfFuncs [0]func(); MapOfFuncs map[string]func()}",
+          "canonical_type_string": "testcase_64_function_types.FunctionHolder",
+          "canonical_underlying_type_string": "struct{SimpleFunc func(); HigherOrderFunc func(fn func()); ArrayOfFuncs [0]func(); MapOfFuncs map[string]func()}",
           "fields": [
             {
               "definition_file_path": "64_function_types/src/main.go",
@@ -20,6 +22,7 @@
               "declaring_type_name": "FunctionHolder",
               "name": "SimpleFunc",
               "type_string": "func()",
+              "canonical_type_string": "func()",
               "raw_tag": "",
               "composite_type": 6,
               "definition_line": 22,
@@ -37,11 +40,13 @@
               "declaring_type_name": "FunctionHolder",
               "name": "HigherOrderFunc",
               "type_string": "func(fn func())",
+              "canonical_type_string": "func(fn func())",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "param",
                   "type_string": "func()",
+                  "canonical_type_string": "func()",
                   "role": "param_0",
                   "underlying_type_string": "func()",
                   "pkg_path": "",
@@ -68,11 +73,13 @@
               "declaring_type_name": "FunctionHolder",
               "name": "ArrayOfFuncs",
               "type_string": "[0]func()",
+              "canonical_type_string": "[0]func()",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "element",
                   "type_string": "func()",
+                  "canonical_type_string": "func()",
                   "role": "element",
                   "underlying_type_string": "func()",
                   "pkg_path": "",
@@ -99,11 +106,13 @@
               "declaring_type_name": "FunctionHolder",
               "name": "MapOfFuncs",
               "type_string": "map[string]func()",
+              "canonical_type_string": "map[string]func()",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "key",
                   "type_string": "string",
+                  "canonical_type_string": "string",
                   "role": "key",
                   "underlying_type_string": "string",
                   "pkg_path": "",
@@ -115,6 +124,7 @@
                 {
                   "type": "value",
                   "type_string": "func()",
+                  "canonical_type_string": "func()",
                   "role": "value",
                   "underlying_type_string": "func()",
                   "pkg_path": "",

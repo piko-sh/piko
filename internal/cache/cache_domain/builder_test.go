@@ -1075,6 +1075,42 @@ func TestCacheBuilder_BuildFromBlueprint_TypeMismatch(t *testing.T) {
 	}
 }
 
+func TestCacheBuilder_BuildFromBlueprint_RejectsTransformersAndEncoders(t *testing.T) {
+	isolateProviderFactoryRegistry(t)
+
+	blueprintName := "test-blueprint-wrap-" + t.Name()
+	called := false
+	RegisterProviderFactory(blueprintName, func(service Service, namespace string, options any) (any, error) {
+		called = true
+		return &mockCache[string, string]{data: make(map[string]string)}, nil
+	})
+
+	testCases := []struct {
+		configure func(builder *CacheBuilder[string, string])
+		name      string
+	}{
+		{name: "compression", configure: func(builder *CacheBuilder[string, string]) { builder.Compression() }},
+		{name: "encryption", configure: func(builder *CacheBuilder[string, string]) { builder.Encryption() }},
+		{name: "default encoder", configure: func(builder *CacheBuilder[string, string]) {
+			builder.DefaultEncoder(newMockEncoder[string]())
+		}},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			builder := NewCacheBuilder[string, string](NewService("mock")).FactoryBlueprint(blueprintName)
+			tc.configure(builder)
+
+			cache, err := builder.Build(context.Background())
+
+			require.ErrorIs(t, err, errInvalidConfiguration)
+			assert.Contains(t, err.Error(), "FactoryBlueprint")
+			assert.Nil(t, cache)
+		})
+	}
+	assert.False(t, called, "the blueprint must not run when its settings would be dropped")
+}
+
 func TestCacheBuilder_BuildWrappedCache_WithEncoder(t *testing.T) {
 	service := NewService("mock")
 	provider := newMockTestProvider("mock")
@@ -1174,6 +1210,17 @@ func TestCacheBuilder_BuildMultiLevel_NoConstructor(t *testing.T) {
 	if !contains(err.Error(), "not registered") {
 		t.Errorf("unexpected error: %v", err)
 	}
+	assert.Contains(t, err.Error(), "piko.sh/piko/wdk/cache/cache_provider_multilevel",
+		"the error must name the public package users can import")
+	assert.NotContains(t, err.Error(), "internal/")
+}
+
+func TestTransformerImportHint(t *testing.T) {
+	t.Parallel()
+
+	assert.Contains(t, transformerImportHint("zstd"), "piko.sh/piko/wdk/cache/cache_transformer_zstd")
+	assert.Contains(t, transformerImportHint("crypto-service"), "piko.sh/piko/wdk/cache/cache_transformer_crypto")
+	assert.NotContains(t, transformerImportHint("custom"), "wdk/cache")
 }
 
 func TestGetMultiLevelAdapterConstructor_NotRegistered(t *testing.T) {

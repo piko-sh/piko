@@ -27,6 +27,7 @@ import (
 	"piko.sh/goastutil"
 	"piko.sh/goastutil/goimports"
 	"piko.sh/piko/internal/annotator/annotator_dto"
+	"piko.sh/piko/internal/typefacts"
 )
 
 const (
@@ -52,13 +53,13 @@ const (
 	wrapperIdentFileHeader = "fh"
 
 	// goTypeInt is the Go type name for int.
-	goTypeInt = "int"
+	goTypeInt = typefacts.NameInt
 
 	// goTypeInt64 is the Go type name for int64.
-	goTypeInt64 = "int64"
+	goTypeInt64 = typefacts.NameInt64
 
 	// goTypeFloat64 is the Go type name for float64.
-	goTypeFloat64 = "float64"
+	goTypeFloat64 = typefacts.NameFloat64
 
 	// goTypeBool is the Go type name for bool.
 	goTypeBool = "bool"
@@ -356,13 +357,14 @@ func (e *ActionWrapperEmitter) buildBindStatements(
 	style bindReturnStyle,
 ) []ast.Stmt {
 	statements := make([]ast.Stmt, 0, len(spec.CallParams))
+	soleParam := boundParamCount(spec) == 1
 
 	for index := range spec.CallParams {
 		if spec.CallParams[index].Name == blankParamName {
 			continue
 		}
 		statements = append(statements,
-			e.buildParamExtraction(naming, &spec.CallParams[index], locals[index], style)...)
+			e.buildParamExtraction(naming, &spec.CallParams[index], locals[index], soleParam, style)...)
 	}
 
 	return statements
@@ -385,12 +387,7 @@ func (*ActionWrapperEmitter) buildSetInputStmt(spec *annotator_dto.ActionSpec, l
 		if param.Name == blankParamName {
 			continue
 		}
-		argExpr := goastutil.CachedIdent(locals[index])
-		if param.Optional {
-			arguments = append(arguments, goastutil.AddressExpr(argExpr))
-			continue
-		}
-		arguments = append(arguments, argExpr)
+		arguments = append(arguments, goastutil.CachedIdent(locals[index]))
 	}
 
 	return goastutil.ExprStmt(goastutil.CallExpr(
@@ -408,6 +405,8 @@ func (*ActionWrapperEmitter) buildSetInputStmt(spec *annotator_dto.ActionSpec, l
 // Takes varName (string) which is the local variable the value is extracted into. It is
 // claimed against the names the wrapper body already uses, so it is not always the name
 // the user gave the parameter.
+// Takes soleParam (bool) which is true when the parameter is the only one the action
+// binds, so the client sends its fields flat.
 // Takes style (bindReturnStyle) which selects the result shape of any bind failure
 // return.
 //
@@ -417,6 +416,146 @@ func (e *ActionWrapperEmitter) buildParamExtraction(
 	naming *actionNaming,
 	param *annotator_dto.ParamSpec,
 	varName string,
+	soleParam bool,
+	style bindReturnStyle,
+) []ast.Stmt {
+	if param.Optional {
+		return e.buildOptionalParamExtraction(naming, param, varName, soleParam, style)
+	}
+	return e.buildValueParamExtraction(naming, param, varName, soleParam, style)
+}
+
+// buildOptionalParamExtraction builds statements for a pointer parameter, which stays nil
+// unless the request carries a value for it.
+//
+// The value is extracted into a block-scoped local named after varName, and varName is
+// declared as a pointer that is set to that local's address only when the value is
+// present. The generated code has the form:
+//
+//	var id *int64
+//	if argsMap["id"] != nil {
+//		idValueRaw, _ := argsMap["id"].(float64)
+//		idValue := int64(idValueRaw)
+//		id = &idValue
+//	}
+//
+// Takes naming (*actionNaming) which provides the alias a struct parameter's package is
+// qualified by.
+// Takes param (*annotator_dto.ParamSpec) which specifies the pointer parameter.
+// Takes varName (string) which is the local the pointer is declared under.
+// Takes soleParam (bool) which is true when the parameter is the only one the action
+// binds.
+// Takes style (bindReturnStyle) which selects the result shape of any bind failure
+// return.
+//
+// Returns []ast.Stmt which declares the pointer and fills it when the value is present.
+func (e *ActionWrapperEmitter) buildOptionalParamExtraction(
+	naming *actionNaming,
+	param *annotator_dto.ParamSpec,
+	varName string,
+	soleParam bool,
+	style bindReturnStyle,
+) []ast.Stmt {
+	valueName := varName + "Value"
+
+	inner := e.buildValueParamExtraction(naming, param, valueName, soleParam, style)
+	inner = append(inner, goastutil.AssignStmt(
+		goastutil.CachedIdent(varName),
+		goastutil.AddressExpr(goastutil.CachedIdent(valueName)),
+	))
+
+	return []ast.Stmt{
+		goastutil.VarDecl(varName, goastutil.StarExpr(paramValueTypeExpr(naming, param))),
+		&ast.IfStmt{
+			Cond: paramPresentExpr(param, soleParam),
+			Body: goastutil.BlockStmt(inner...),
+		},
+	}
+}
+
+// paramValueTypeExpr builds the type expression of a parameter's value, without the
+// pointer an optional parameter adds.
+//
+// Takes naming (*actionNaming) which provides the alias a struct parameter's package is
+// qualified by.
+// Takes param (*annotator_dto.ParamSpec) which describes the parameter.
+//
+// Returns ast.Expr which is the value type.
+func paramValueTypeExpr(naming *actionNaming, param *annotator_dto.ParamSpec) ast.Expr {
+	switch {
+	case param.IsFileUpload:
+		return goastutil.SelectorExpr(wrapperIdentPiko, "FileUpload")
+	case param.IsRawBody:
+		return goastutil.SelectorExpr(wrapperIdentPiko, "RawBody")
+	case param.Struct != nil:
+		return parseTypeExpr(wrapperQualifiedTypeName(naming, param.Struct))
+	default:
+		return parseTypeExpr(param.GoType)
+	}
+}
+
+// paramPresentExpr builds the condition that is true when the request carries a value for
+// a parameter.
+//
+// A struct parameter that is the action's only parameter is present when its input
+// source, the nested object under its key or the flat arguments, has any field. Any other
+// parameter is present only when its own key holds a non-null value, so fields that
+// belong to a sibling parameter never make it present.
+//
+// Takes param (*annotator_dto.ParamSpec) which describes the parameter.
+// Takes soleParam (bool) which is true when the parameter is the only one the action
+// binds.
+//
+// Returns ast.Expr which is the presence condition.
+func paramPresentExpr(param *annotator_dto.ParamSpec, soleParam bool) ast.Expr {
+	argsMap := goastutil.CachedIdent(wrapperIdentArgsMap)
+
+	if soleParam && param.Struct != nil && !param.IsFileUpload && !param.IsRawBody {
+		var source ast.Expr = argsMap
+		if !structSpecHasFileUpload(param.Struct) {
+			source = goastutil.CallExpr(
+				goastutil.SelectorExpr(actionBinderPackageAlias, "ActionInputSource"),
+				argsMap,
+				goastutil.StrLit(param.JSONName),
+			)
+		}
+		return &ast.BinaryExpr{
+			X:  goastutil.CallExpr(goastutil.CachedIdent("len"), source),
+			Op: token.GTR,
+			Y:  goastutil.IntLit(0),
+		}
+	}
+
+	key := param.JSONName
+	if param.IsRawBody {
+		key = "_rawBody"
+	}
+	return &ast.BinaryExpr{
+		X:  goastutil.IndexExpr(argsMap, goastutil.StrLit(key)),
+		Op: token.NEQ,
+		Y:  goastutil.NilIdent(),
+	}
+}
+
+// buildValueParamExtraction builds statements that extract a parameter's value into a
+// local of the value type.
+//
+// Takes naming (*actionNaming) which provides the alias a struct parameter's package is
+// qualified by.
+// Takes param (*annotator_dto.ParamSpec) which specifies the parameter to extract.
+// Takes varName (string) which is the local variable the value is extracted into.
+// Takes soleParam (bool) which is true when the parameter is the only one the action
+// binds, so a struct parameter may bind from the flat arguments.
+// Takes style (bindReturnStyle) which selects the result shape of any bind failure
+// return.
+//
+// Returns []ast.Stmt which contains the AST statements for extracting and converting the
+// parameter value.
+func (e *ActionWrapperEmitter) buildValueParamExtraction(
+	naming *actionNaming,
+	param *annotator_dto.ParamSpec,
+	varName string,
+	soleParam bool,
 	style bindReturnStyle,
 ) []ast.Stmt {
 	jsonKey := param.JSONName
@@ -432,7 +571,7 @@ func (e *ActionWrapperEmitter) buildParamExtraction(
 	}
 
 	if param.Struct != nil {
-		return e.buildStructParamExtraction(naming, varName, jsonKey, param.Struct, style)
+		return e.buildStructParamExtraction(naming, varName, jsonKey, param.Struct, soleParam, style)
 	}
 
 	switch param.GoType {
@@ -458,16 +597,24 @@ func (e *ActionWrapperEmitter) buildParamExtraction(
 // Takes varName (string) which specifies the variable name for the extracted value.
 // Takes jsonKey (string) which specifies the JSON key to extract from.
 // Takes typeSpec (*annotator_dto.TypeSpec) which describes the struct type to extract.
+// Takes soleParam (bool) which is true when the struct is the only parameter the action
+// binds.
 // Takes style (bindReturnStyle) which selects the result shape of any bind failure
 // return.
 //
 // Returns []ast.Stmt which contains the AST statements for JSON unmarshalling.
-func (e *ActionWrapperEmitter) buildStructParamExtraction(naming *actionNaming, varName, jsonKey string, typeSpec *annotator_dto.TypeSpec, style bindReturnStyle) []ast.Stmt {
+func (e *ActionWrapperEmitter) buildStructParamExtraction(
+	naming *actionNaming,
+	varName, jsonKey string,
+	typeSpec *annotator_dto.TypeSpec,
+	soleParam bool,
+	style bindReturnStyle,
+) []ast.Stmt {
 	if structSpecHasFileUpload(typeSpec) {
 		return e.buildStructParamWithFileUploads(naming, varName, typeSpec, style)
 	}
 	qualifiedType := wrapperQualifiedTypeName(naming, typeSpec)
-	return e.buildStructBindExtraction(varName, jsonKey, qualifiedType, style)
+	return e.buildStructBindExtraction(varName, jsonKey, qualifiedType, soleParam, style)
 }
 
 // buildStructParamWithFileUploads extracts a struct parameter that contains
@@ -674,23 +821,27 @@ func (*ActionWrapperEmitter) buildRawBodyExtraction(varName string) []ast.Stmt {
 	}
 }
 
-// buildStructBindExtraction builds binder-based extraction for a struct parameter. It
-// generates a single pikobinder.BindMap call whose source comes from
-// pikobinder.ActionInputSource, which resolves nested JSON ({"input": {...}}) and flat
-// form data ({...}) alike.
+// buildStructBindExtraction generates code that binds request arguments to a struct.
 //
-// Takes varName (string) which specifies the variable name to store the result.
-// Takes jsonKey (string) which specifies the JSON key to extract.
-// Takes typeName (string) which specifies the Go type for binding.
-// Takes style (bindReturnStyle) which selects the result shape of any bind failure
-// return.
+// A sole parameter accepts a nested object or flat form data. When the action has other
+// parameters, the struct binds only from the object under its own key.
 //
-// Returns []ast.Stmt which contains the generated AST statements.
-func (*ActionWrapperEmitter) buildStructBindExtraction(varName, jsonKey, typeName string, style bindReturnStyle) []ast.Stmt {
+// Takes varName (string) which names the destination variable.
+// Takes jsonKey (string) which identifies the nested object.
+// Takes typeName (string) which names the Go type to bind.
+// Takes soleParam (bool) which reports whether the struct is the only bound parameter.
+// Takes style (bindReturnStyle) which selects how the generated code returns bind errors.
+//
+// Returns []ast.Stmt which declares and populates the destination variable.
+func (*ActionWrapperEmitter) buildStructBindExtraction(varName, jsonKey, typeName string, soleParam bool, style bindReturnStyle) []ast.Stmt {
 	typeExpr := parseTypeExpr(typeName)
 
+	sourceFunction := "ActionNestedInputSource"
+	if soleParam {
+		sourceFunction = "ActionInputSource"
+	}
 	source := goastutil.CallExpr(
-		goastutil.SelectorExpr(actionBinderPackageAlias, "ActionInputSource"),
+		goastutil.SelectorExpr(actionBinderPackageAlias, sourceFunction),
 		goastutil.CachedIdent(wrapperIdentArgsMap),
 		goastutil.StrLit(jsonKey),
 	)
@@ -774,12 +925,7 @@ func (*ActionWrapperEmitter) buildCallInvocation(
 			arguments = append(arguments, buildZeroValueExpr(naming, param))
 			continue
 		}
-		argExpr := goastutil.CachedIdent(locals[index])
-		if param.Optional {
-			arguments = append(arguments, goastutil.AddressExpr(argExpr))
-		} else {
-			arguments = append(arguments, argExpr)
-		}
+		arguments = append(arguments, goastutil.CachedIdent(locals[index]))
 	}
 
 	callExpr := goastutil.CallExpr(
@@ -896,6 +1042,22 @@ func wrapperQualifiedTypeName(naming *actionNaming, typeSpec *annotator_dto.Type
 		return ""
 	}
 	return naming.qualifier(typeSpec.PackagePath, typeSpec.PackageName) + actionNameSeparator + typeSpec.Name
+}
+
+// boundParamCount counts the parameters an action binds from the request, which leaves
+// out blank parameters.
+//
+// Takes spec (*annotator_dto.ActionSpec) which is the action to count.
+//
+// Returns int which is the number of bound parameters.
+func boundParamCount(spec *annotator_dto.ActionSpec) int {
+	count := 0
+	for index := range spec.CallParams {
+		if spec.CallParams[index].Name != blankParamName {
+			count++
+		}
+	}
+	return count
 }
 
 // structSpecHasFileUpload reports whether a struct parameter has any piko.FileUpload

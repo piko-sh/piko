@@ -18,10 +18,6 @@
 
 package annotator_domain
 
-// Manages the expansion context during partial component inlining, tracking state and
-// recursively expanding nested partials. Handles slot content, maintains invocation keys,
-// and maintains proper scoping during the recursive expansion process.
-
 import (
 	"context"
 	"fmt"
@@ -310,6 +306,9 @@ func newExpansionContext(
 	if !ok {
 		return nil, nil, nil, fmt.Errorf("entry point component with hash '%s' not found in component graph", entryPointHashedName)
 	}
+	if mainComponent.ReleasedTemplate != nil {
+		return nil, nil, nil, fmt.Errorf("entry point component '%s': %w", mainComponent.SourcePath, errTemplateReleased)
+	}
 	if mainComponent.Template == nil {
 		return nil, mainComponent, nil, nil
 	}
@@ -372,8 +371,8 @@ func validatePikoPartialElement(node *ast_domain.TemplateNode, sourcePath string
 		return nil
 	}
 
-	for i := range node.DynamicAttributes {
-		attr := &node.DynamicAttributes[i]
+	for i := range node.DynamicAttributes() {
+		attr := &node.DynamicAttributes()[i]
 		if strings.EqualFold(attr.Name, attributeIs) {
 			return ast_domain.NewDiagnosticWithCode(
 				ast_domain.Error,
@@ -422,9 +421,8 @@ func validatePikoElementNode(node *ast_domain.TemplateNode, sourcePath string) *
 		return nil
 	}
 
-	for i := range node.DynamicAttributes {
-		attr := &node.DynamicAttributes[i]
-		if strings.EqualFold(attr.Name, attributeIs) {
+	for i := range node.DynamicAttributes() {
+		if strings.EqualFold(node.DynamicAttributes()[i].Name, attributeIs) {
 			return nil
 		}
 	}
@@ -471,8 +469,8 @@ func resolvePikoElementStaticIs(node *ast_domain.TemplateNode) bool {
 		return false
 	}
 
-	for i := range node.DynamicAttributes {
-		if strings.EqualFold(node.DynamicAttributes[i].Name, attributeIs) {
+	for i := range node.DynamicAttributes() {
+		if strings.EqualFold(node.DynamicAttributes()[i].Name, attributeIs) {
 			return false
 		}
 	}
@@ -530,8 +528,8 @@ func extractPropsForLinking(ctx context.Context, node *ast_domain.TemplateNode, 
 	requestOverrides = make(map[string]ast_domain.PropValue, initialOverridesCapacity)
 	passedProps = make(map[string]ast_domain.PropValue, initialPropsCapacity)
 
-	for i := range node.DynamicAttributes {
-		attr := &node.DynamicAttributes[i]
+	for i := range node.DynamicAttributes() {
+		attr := &node.DynamicAttributes()[i]
 		if fieldName, found := strings.CutPrefix(attr.Name, prefixRequest); found {
 			requestOverrides[fieldName] = ast_domain.PropValue{
 				Expression:        attr.Expression,

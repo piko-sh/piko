@@ -65,9 +65,14 @@ func NewComponentTester(tb testing.TB, buildAST pikotest_dto.BuildASTFunc, opts 
 		opt(&config)
 	}
 
+	renderer := config.Renderer
+	if renderer == nil {
+		renderer = newDefaultRenderer()
+	}
+
 	return &ComponentTester{
 		tb:         tb,
-		renderer:   config.Renderer,
+		renderer:   renderer,
 		buildAST:   buildAST,
 		httpServer: nil,
 		pageID:     config.PageID,
@@ -147,10 +152,12 @@ func (ct *ComponentTester) Benchmark(request *templater_dto.RequestData, props a
 // convert.
 //
 // Returns *http.Request which is the built request ready for rendering.
-func (*ComponentTester) makeHTTPRequest(reqData *templater_dto.RequestData) *http.Request {
+func (ct *ComponentTester) makeHTTPRequest(reqData *templater_dto.RequestData) *http.Request {
+	ct.tb.Helper()
+
 	method := reqData.Method()
 	if method == "" {
-		method = "GET"
+		method = http.MethodGet
 	}
 
 	path := "/"
@@ -158,12 +165,26 @@ func (*ComponentTester) makeHTTPRequest(reqData *templater_dto.RequestData) *htt
 		path = reqURL.String()
 	}
 
-	httpReq := httptest.NewRequest(method, path, nil)
-	httpReq = httpReq.WithContext(reqData.Context())
+	httpReq, err := http.NewRequestWithContext(reqData.Context(), method, path, nil)
+	if err != nil {
+		ct.tb.Fatalf("building render request for %s %s: %v", method, path, err)
+	}
 
 	if reqData.Host() != "" {
 		httpReq.Host = reqData.Host()
 	}
 
 	return httpReq
+}
+
+// newDefaultRenderer builds the standalone render orchestrator used when a test does not
+// attach its own renderer.
+//
+// The orchestrator has no PML engine, component registry or CSRF service, so pages render
+// without asset registration, CSRF tokens or registry-backed component preloading. That
+// is enough for HTML(), HTMLString() and MatchSnapshot() in unit tests.
+//
+// Returns render_domain.RenderService which renders template ASTs to HTML.
+func newDefaultRenderer() render_domain.RenderService {
+	return render_domain.NewRenderOrchestrator(nil, nil, nil, nil)
 }

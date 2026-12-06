@@ -19,19 +19,21 @@
 package inspector_domain
 
 import (
-	"cmp"
 	"context"
 	"errors"
 	"fmt"
 	goast "go/ast"
+	"path/filepath"
 	"runtime/debug"
 	"slices"
 	"sync"
 	"time"
 
+	"golang.org/x/sync/singleflight"
 	"golang.org/x/tools/go/packages"
 	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/workbudget"
 	"piko.sh/safedisk"
 )
 
@@ -55,26 +57,36 @@ const (
 
 	// cacheKeyLogPrefixLength is the number of leading cache key characters written to logs.
 	cacheKeyLogPrefixLength = 8
+
+	// noCacheKey names a build whose cache key could not be generated. Such builds are never
+	// shared or persisted.
+	noCacheKey = "__no_cache_key__"
 )
 
 var (
-	// ErrQuerierUnavailable is returned by BuildAndGetQuerier when a build succeeds but no
-	// querier is held for it.
-	ErrQuerierUnavailable = errors.New("type querier is not available after build")
+	// errMissingLoaderConfig reports a type build request without a loader configuration,
+	// which would otherwise load packages from the working directory.
+	errMissingLoaderConfig = errors.New("type build request has no loader configuration (empty BaseDir)")
+
+	// errLiteStandardLibraryMissing reports lite mode enabled without the standard library
+	// type data it composes every build over.
+	errLiteStandardLibraryMissing = errors.New("lite mode needs standard library type data")
+
+	// errLiteModeDisabled reports a lite build requested of a builder created without lite
+	// mode.
+	errLiteModeDisabled = errors.New("lite mode is not enabled")
 )
 
 // builderCacheKeyGenerator defines how to create a stable cache key.
 type builderCacheKeyGenerator interface {
-	// Generate creates a cache key for the inspection inputs.
+	// Generate creates a cache key for a type build request.
 	//
-	// Takes config (inspector_dto.Config) which specifies the inspection settings.
-	// Takes sourceContents (map[string][]byte) which provides the source file contents keyed
-	// by file path.
-	// Takes scriptHashes (map[string]string) which maps file paths to their content hashes.
+	// Takes request (inspector_dto.TypeBuildRequest) which carries the configuration,
+	// universe key and overlay.
 	//
 	// Returns string which is the generated cache key.
 	// Returns error when key generation fails.
-	Generate(ctx context.Context, config inspector_dto.Config, sourceContents map[string][]byte, scriptHashes map[string]string) (string, error)
+	Generate(ctx context.Context, request inspector_dto.TypeBuildRequest) (string, error)
 }
 
 // builderSourceParser defines the contract for parsing Go source files into ASTs.
@@ -105,13 +117,15 @@ type builderPackageLoader interface {
 type builderEncoder interface {
 	// Encode converts the given packages into a type data representation.
 	//
+	// The context carries the build's work budget priority and held slot.
+	//
 	// Takes pkgs ([]*packages.Package) which contains the packages to encode.
 	// Takes moduleName (string) which is the user's module path for filtering internal
 	// packages from external dependencies.
 	//
 	// Returns *inspector_dto.TypeData which holds the encoded type information.
 	// Returns error when encoding fails.
-	Encode(pkgs []*packages.Package, moduleName string) (*inspector_dto.TypeData, error)
+	Encode(ctx context.Context, pkgs []*packages.Package, moduleName string) (*inspector_dto.TypeData, error)
 }
 
 // TypeBuilder orchestrates the building and caching of Go source code type information.
@@ -133,39 +147,68 @@ type TypeBuilder struct {
 	// keyGen generates cache keys for type building results.
 	keyGen builderCacheKeyGenerator
 
-	// sandboxFactory creates sandboxes with validated paths. Passed to the default key
-	// generator when no custom keyGen is provided.
+	// sandboxFactory creates sandboxes with validated paths. Passed to the default
+	// fingerprinter when none is supplied.
 	sandboxFactory safedisk.Factory
 
-	// fingerprintOptions configures the type universe fingerprint in the cache key.
-	fingerprintOptions []FingerprintOption
+	// fingerprinter computes the type universe key, shared with the coordinator.
+	fingerprinter *UniverseFingerprinter
 
-	// querierByKey stores TypeQuerier instances by their cache key.
-	querierByKey map[string]*TypeQuerier
-
-	// typeDataByKey stores type data for each module, keyed by cache key.
-	typeDataByKey map[string]*inspector_dto.TypeData
+	// preparedByKey holds the prepared types of recent builds by cache key.
+	preparedByKey map[string]*PreparedTypes
 
 	// cachedKeyOrder lists cached build keys from least to most recently used.
 	cachedKeyOrder []string
 
-	// liteBuilder handles type building in lite mode; nil when lite mode is off.
+	// liteBuilder handles lite builds when enabled and successfully initialised.
 	liteBuilder *LiteBuilder
 
-	// currentCacheKey holds the cache key for the current or last build.
-	currentCacheKey string
+	// liteBuilderErr records the initialisation error returned by PrepareLite.
+	liteBuilderErr error
 
-	// config holds the inspector settings for the current module.
+	// store is the external type store shared by every layered build.
+	store *typeStore
+
+	// views keeps recent base views over the store.
+	views *typeViewCache
+
+	// moduleMemo keeps module-layer package encodings for reuse.
+	moduleMemo *moduleEncodeMemo
+
+	// layerCounters counts the layered store's work.
+	layerCounters *typeLayerCounters
+
+	// sessions retains package-loading sessions for long-lived builders when set.
+	sessions *typeSessionCache
+
+	// flights shares one running build per cache key.
+	flights *preparedFlights
+
+	// storeLoads shares one read of a store's persisted segments among concurrent builds.
+	storeLoads singleflight.Group
+
+	// config holds the immutable defaults used by lite builds. Other builds use the settings
+	// in their request.
 	config inspector_dto.Config
 
-	// maxCachedBuilds bounds how many builds are kept in querierByKey and typeDataByKey.
+	// maxCachedBuilds bounds how many builds preparedByKey keeps.
 	maxCachedBuilds int
 
-	// mu guards access to the per-module caches during concurrent use.
+	// mu guards preparedByKey and cachedKeyOrder. It is never held across a build.
 	mu sync.RWMutex
+
+	// layerMu protects the type store, view cache and module encoding memo. Encoding and
+	// persistence run outside the lock.
+	layerMu sync.Mutex
+
+	// liteMu serialises lite builds, which share one lite builder.
+	liteMu sync.Mutex
 
 	// liteMode enables a lightweight parsing mode that skips go/packages.
 	liteMode bool
+
+	// layeringDisabled makes every build encode and persist its whole closure.
+	layeringDisabled bool
 }
 
 // NewTypeBuilder creates a type builder with default loaders and applies the supplied
@@ -183,26 +226,37 @@ func NewTypeBuilder(config inspector_dto.Config, opts ...TypeBuilderOption) *Typ
 	}
 
 	m := &TypeBuilder{}
-	m.typeDataByKey = make(map[string]*inspector_dto.TypeData)
-	m.querierByKey = make(map[string]*TypeQuerier)
+	m.preparedByKey = make(map[string]*PreparedTypes)
 	m.config = config
 	m.maxCachedBuilds = defaultMaxCachedBuilds
+	m.layerCounters = &typeLayerCounters{}
+	m.moduleMemo = newModuleEncodeMemo(defaultModuleEncodeMemoEntries)
+	m.store = newTypeStore(m.layerCounters, m.moduleMemo)
+	m.sessions = newTypeSessionCache()
+	m.flights = newPreparedFlights()
 
 	for _, opt := range opts {
 		opt(m)
 	}
 
+	if m.fingerprinter == nil {
+		m.fingerprinter = NewUniverseFingerprinter(m.sandboxFactory)
+	}
 	if m.keyGen == nil {
-		m.keyGen = &defaultKeyGenerator{sandboxFactory: m.sandboxFactory, fingerprintOptions: m.fingerprintOptions}
+		m.keyGen = &defaultKeyGenerator{fingerprinter: m.fingerprinter}
 	}
 	if m.parser == nil {
 		m.parser = &defaultParser{}
 	}
 	if m.loader == nil {
-		m.loader = &defaultLoader{}
+		m.loader = &defaultLoader{budget: nil}
 	}
 	if m.encoder == nil {
-		m.encoder = &defaultEncoder{}
+		m.encoder = &defaultEncoder{budget: nil}
+	}
+	m.views = newTypeViewCache(m.maxCachedBuilds)
+	if storeProvider, ok := m.provider.(TypeStoreProvider); ok {
+		m.store.provider = storeProvider
 	}
 
 	return m
@@ -213,24 +267,19 @@ type TypeBuilderOption func(*TypeBuilder)
 
 // defaultKeyGenerator implements builderCacheKeyGenerator with default behaviour.
 type defaultKeyGenerator struct {
-	// sandboxFactory creates sandboxes with validated paths. When set, the factory is
-	// preferred over NewNoOpSandbox for fallback sandbox creation.
-	sandboxFactory safedisk.Factory
-
-	// fingerprintOptions configures the type universe fingerprint in the key.
-	fingerprintOptions []FingerprintOption
+	// fingerprinter computes the type universe key the cache key starts with.
+	fingerprinter *UniverseFingerprinter
 }
 
-// Generate generates a cache key from the given configuration and sources.
+// Generate generates a cache key for a type build request.
 //
-// Takes config (inspector_dto.Config) which specifies the inspection settings.
-// Takes sources (map[string][]byte) which contains the source files to hash.
-// Takes scriptHashes (map[string]string) which provides pre-computed hashes for scripts.
+// Takes request (inspector_dto.TypeBuildRequest) which carries the configuration,
+// universe key and overlay.
 //
 // Returns string which is the generated cache key.
 // Returns error when key generation fails.
-func (g *defaultKeyGenerator) Generate(ctx context.Context, config inspector_dto.Config, sources map[string][]byte, scriptHashes map[string]string) (string, error) {
-	return generateCacheKey(ctx, config, sources, scriptHashes, g.sandboxFactory, g.fingerprintOptions...)
+func (g *defaultKeyGenerator) Generate(ctx context.Context, request inspector_dto.TypeBuildRequest) (string, error) {
+	return generateCacheKey(ctx, request, g.fingerprinter)
 }
 
 // defaultParser implements builderSourceParser using the standard Go parser.
@@ -248,7 +297,10 @@ func (*defaultParser) Parse(_ context.Context, sources map[string][]byte, maxWor
 }
 
 // defaultLoader implements builderPackageLoader using the standard loader.
-type defaultLoader struct{}
+type defaultLoader struct {
+	// budget supplies type-check slots, or nil to keep the loader's GOMAXPROCS limit.
+	budget *workbudget.Budget
+}
 
 // Load uses the Go packages library to load and type-check packages from source.
 //
@@ -258,12 +310,15 @@ type defaultLoader struct{}
 //
 // Returns []*packages.Package which contains the loaded and type-checked packages.
 // Returns error when package loading or type-checking fails.
-func (*defaultLoader) Load(ctx context.Context, config inspector_dto.Config, overlay map[string][]byte) ([]*packages.Package, error) {
-	return loadPackagesFromSource(ctx, config, overlay)
+func (l *defaultLoader) Load(ctx context.Context, config inspector_dto.Config, overlay map[string][]byte) ([]*packages.Package, error) {
+	return loadPackagesFromSource(ctx, config, overlay, l.budget)
 }
 
 // defaultEncoder implements builderEncoder with standard formatting.
-type defaultEncoder struct{}
+type defaultEncoder struct {
+	// budget supplies encoding slots, or nil to keep a GOMAXPROCS limit.
+	budget *workbudget.Budget
+}
 
 // Encode converts loaded packages into a portable TypeData DTO.
 //
@@ -273,139 +328,8 @@ type defaultEncoder struct{}
 //
 // Returns *inspector_dto.TypeData which holds the encoded type information.
 // Returns error when extraction or encoding fails.
-func (*defaultEncoder) Encode(pkgs []*packages.Package, moduleName string) (*inspector_dto.TypeData, error) {
-	return extractAndEncode(pkgs, moduleName)
-}
-
-// SetConfig updates the builder's configuration. This is used by the LSP to reconfigure
-// the builder for different modules without recreating it.
-//
-// The builder keeps per-module caches, so changing the configuration does not clear
-// existing cached data. Each module's data is stored by its unique cache key (based on
-// BaseDir, ModuleName, and source contents).
-//
-// Takes config (inspector_dto.Config) which provides the new configuration.
-//
-// Safe for concurrent use. Acquires the internal mutex.
-func (m *TypeBuilder) SetConfig(config inspector_dto.Config) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	if config.MaxParseWorkers == nil {
-		config.MaxParseWorkers = new(defaultMaxWorkers)
-	}
-
-	config.UseStandardLoader = m.config.UseStandardLoader
-
-	configChanged := m.config.BaseDir != config.BaseDir || m.config.ModuleName != config.ModuleName
-	m.config = config
-
-	if configChanged {
-		_, l := logger_domain.From(context.Background(), log)
-		l.Internal("TypeBuilder config updated",
-			logger_domain.String("baseDir", config.BaseDir),
-			logger_domain.String("moduleName", config.ModuleName),
-			logger_domain.Int("cached_modules", len(m.querierByKey)))
-	}
-}
-
-// Build performs the main analysis and type-building process. It is idempotent per module
-// (cache key).
-//
-// Takes sourceContents (map[string][]byte) which provides virtual Go source files from
-// ModuleVirtualiser.
-// Takes scriptHashes (map[string]string) which maps .pk file paths to SHA1 hashes of
-// their script block content. This is critical for cache invalidation when scripts
-// change, as sourceContents only contains stub files that do not reflect script changes.
-// In lite mode, scriptHashes is ignored and caching is disabled.
-//
-// Returns error when the build process fails.
-//
-// Not safe for concurrent use. Acquires the internal mutex for the duration of the build.
-func (m *TypeBuilder) Build(ctx context.Context, sourceContents map[string][]byte, scriptHashes map[string]string) error {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	return m.buildLocked(ctx, sourceContents, scriptHashes)
-}
-
-// BuildAndGetQuerier builds the given sources and returns their querier while holding the
-// internal mutex.
-//
-// Takes sourceContents (map[string][]byte) which provides virtual Go source files from
-// ModuleVirtualiser.
-// Takes scriptHashes (map[string]string) which maps .pk file paths to hashes of their
-// script block content.
-//
-// Returns *TypeQuerier which is the query engine for this build.
-// Returns error when the build fails, or ErrQuerierUnavailable when the build succeeds
-// without leaving a querier.
-//
-// Safe for concurrent use. Acquires the internal mutex for the duration of the build.
-func (m *TypeBuilder) BuildAndGetQuerier(ctx context.Context, sourceContents map[string][]byte, scriptHashes map[string]string) (*TypeQuerier, error) {
-	m.mu.Lock()
-	defer m.mu.Unlock()
-
-	if err := m.buildLocked(ctx, sourceContents, scriptHashes); err != nil {
-		return nil, err
-	}
-	querier, exists := m.querierByKey[m.currentCacheKey]
-	if !exists || querier == nil {
-		return nil, ErrQuerierUnavailable
-	}
-	return querier, nil
-}
-
-// GetTypeData returns the serialised type data for the current module. Build must be
-// called first.
-//
-// Returns *inspector_dto.TypeData which contains the serialised type data.
-// Returns error when Build has not been called or no data exists for the current cache
-// key.
-//
-// Safe for concurrent use.
-func (m *TypeBuilder) GetTypeData() (*inspector_dto.TypeData, error) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	if m.currentCacheKey == "" {
-		return nil, errors.New("typeBuilder has not been built yet")
-	}
-	td, exists := m.typeDataByKey[m.currentCacheKey]
-	if !exists {
-		return nil, errors.New("typeBuilder has not been built yet")
-	}
-	return td, nil
-}
-
-// GetQuerier returns the query engine for inspecting types in the current module.
-//
-// Returns *TypeQuerier which is the query engine, or nil if not built.
-// Returns bool which is true when the querier is available.
-//
-// Safe for concurrent use. Build must be called first.
-func (m *TypeBuilder) GetQuerier() (*TypeQuerier, bool) {
-	m.mu.RLock()
-	defer m.mu.RUnlock()
-	if m.currentCacheKey == "" {
-		return nil, false
-	}
-	querier, exists := m.querierByKey[m.currentCacheKey]
-	if !exists || querier == nil {
-		return nil, false
-	}
-	return querier, true
-}
-
-// GenerateCacheKeyForTest is a test-only helper to expose the cache key generation logic.
-//
-// Takes sourceContents (map[string][]byte) which provides the source file contents keyed
-// by path.
-// Takes scriptHashes (map[string]string) which provides precomputed hashes for scripts.
-//
-// Returns string which is the generated cache key.
-// Returns error when key generation fails.
-func (m *TypeBuilder) GenerateCacheKeyForTest(ctx context.Context, sourceContents map[string][]byte, scriptHashes map[string]string) (string, error) {
-	return m.keyGen.Generate(ctx, m.config, sourceContents, scriptHashes)
+func (e *defaultEncoder) Encode(ctx context.Context, pkgs []*packages.Package, moduleName string) (*inspector_dto.TypeData, error) {
+	return extractAndEncode(ctx, e.budget, pkgs, moduleName)
 }
 
 // IsLiteMode returns true if the builder is configured to use lite mode.
@@ -415,134 +339,216 @@ func (m *TypeBuilder) IsLiteMode() bool {
 	return m.liteMode
 }
 
-// buildLocked performs the build for Build and BuildAndGetQuerier and records the build's
-// cache key as the current one.
+// prepare builds or reuses the type facts for a request.
 //
-// Takes sourceContents (map[string][]byte) which provides the virtual Go source files.
-// Takes scriptHashes (map[string]string) which maps .pk file paths to script hashes.
+// Requests for the same key share a build. Different keys can build concurrently, but
+// only one build at a time uses a module's session.
 //
-// Returns error when the build process fails.
+// Takes request (inspector_dto.TypeBuildRequest) which carries the configuration,
+// universe key and overlay.
+// Takes origin (loadOrigin) which says whether the build may reload a session.
 //
-// Must be called with mu held for writing.
-func (m *TypeBuilder) buildLocked(ctx context.Context, sourceContents map[string][]byte, scriptHashes map[string]string) error {
+// Returns *PreparedTypes which holds the request's type facts.
+// Returns error when the build fails. The builder's visible state is then unchanged,
+// apart from a module session, which tracks the latest sources it was asked to load.
+func (m *TypeBuilder) prepare(ctx context.Context, request inspector_dto.TypeBuildRequest, origin loadOrigin) (*PreparedTypes, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	ctx, span, l := l.Span(ctx, "Build", logger_domain.Int("source_file_count", len(sourceContents)))
+	ctx, span, l := l.Span(ctx, "Build", logger_domain.Int("source_file_count", len(request.Overlay)))
 	defer span.End()
 
 	BuilderBuildCount.Add(ctx, 1)
 	startTime := time.Now()
 	defer func() { BuilderBuildDuration.Record(ctx, float64(time.Since(startTime).Milliseconds())) }()
 
-	l.Internal("--- [INSPECTOR MANAGER START] --- Starting Build Process ---")
-	defer l.Internal("--- [INSPECTOR MANAGER END] --- Build Process Finished ---")
-
-	if m.liteMode {
-		return m.buildLite(ctx, sourceContents)
+	if request.Config.BaseDir == "" {
+		return nil, errMissingLoaderConfig
 	}
+	request.Config = withDefaultParseWorkers(request.Config)
+	request = m.withSessionUniverse(ctx, origin, request)
+	cacheKey := m.generateCacheKeyForBuild(ctx, request)
 
-	cacheKey := m.generateCacheKeyForBuild(ctx, sourceContents, scriptHashes)
+	var prepared *PreparedTypes
+	var err error
+	if cacheKey == "" {
+		prepared, err = m.prepareKey(ctx, noCacheKey, request, origin)
+	} else {
+		prepared, err = m.flights.do(ctx, cacheKey, func(ctx context.Context) (*PreparedTypes, error) {
+			return m.prepareKey(ctx, cacheKey, request, origin)
+		})
+	}
+	if err != nil {
+		l.ReportError(ctx, span, err, "Failed to prepare types")
+		return nil, err
+	}
+	return prepared, nil
+}
 
-	if cacheKey != "" {
-		if _, exists := m.querierByKey[cacheKey]; exists {
-			m.touchLocked(cacheKey)
-			m.currentCacheKey = cacheKey
-			l.Internal("[INSPECTOR] Build skipped: module already cached in memory.",
+// prepareKey serves one cache key from memory, the persisted cache or a build from
+// source, and records the result in the LRU.
+//
+// Takes cacheKey (string) which identifies a cached build. The noCacheKey sentinel forces
+// a fresh build.
+// Takes request (inspector_dto.TypeBuildRequest) which carries the configuration,
+// universe key and overlay.
+// Takes origin (loadOrigin) which says whether the build may reload a session.
+//
+// Returns *PreparedTypes which holds the request's type facts.
+// Returns error when the build from source fails.
+func (m *TypeBuilder) prepareKey(ctx context.Context, cacheKey string, request inspector_dto.TypeBuildRequest, origin loadOrigin) (*PreparedTypes, error) {
+	ctx, l := logger_domain.From(ctx, log)
+	if cacheKey != noCacheKey {
+		if prepared, exists := m.recall(cacheKey); exists {
+			l.Internal(ctx, "[INSPECTOR] Build skipped: module already cached in memory.",
 				logger_domain.String(logKeyCacheKey, cacheKey[:min(cacheKeyLogPrefixLength, len(cacheKey))]))
-			return nil
+			return prepared, nil
+		}
+		if prepared := m.buildFromCache(ctx, cacheKey, request); prepared != nil {
+			m.remember(ctx, prepared)
+			return prepared, nil
 		}
 	}
 
-	if cacheKey != "" && m.buildFromCache(ctx, cacheKey, sourceContents) {
-		m.currentCacheKey = cacheKey
-		return nil
-	}
-
-	if err := m.buildFromSource(ctx, cacheKey, sourceContents); err != nil {
+	prepared, err := m.buildFromSource(ctx, cacheKey, request, origin)
+	if err != nil {
 		BuilderBuildErrorCount.Add(ctx, 1)
-		l.ReportError(span, err, "Failed to build from source")
-		return fmt.Errorf("building type data from source: %w", err)
+		return nil, fmt.Errorf("building type data from source: %w", err)
 	}
-
-	effectiveKey := cmp.Or(cacheKey, "__no_cache_key__")
-	m.currentCacheKey = effectiveKey
-
-	if cacheKey != "" {
-		m.saveToCache(ctx, cacheKey, m.typeDataByKey[cacheKey])
-	}
-
-	return nil
+	m.keep(ctx, cacheKey, request, prepared)
+	return prepared, nil
 }
 
-// generateCacheKeyForBuild generates a cache key for the current build configuration.
+// keep records a build from source in the LRU and the persisted cache, unless the loader
+// read user Go files other than the ones the cache key covers.
 //
-// Takes sourceContents (map[string][]byte) which provides the source file contents for
-// cache key generation.
-// Takes scriptHashes (map[string]string) which provides script hashes for cache
-// validation.
+// Takes cacheKey (string) which identifies the build. A noCacheKey build is neither
+// remembered nor persisted, because no request can recall it.
+// Takes request (inspector_dto.TypeBuildRequest) which identifies the module root.
+// Takes prepared (*PreparedTypes) which is the build.
+func (m *TypeBuilder) keep(ctx context.Context, cacheKey string, request inspector_dto.TypeBuildRequest, prepared *PreparedTypes) {
+	ctx, l := logger_domain.From(ctx, log)
+	if cacheKey == noCacheKey {
+		return
+	}
+	if prepared.sourcesDiverged {
+		l.Internal(ctx, "[INSPECTOR] A Go source file changed while the build read it; the build is not cached.")
+		return
+	}
+	m.remember(ctx, prepared)
+	m.saveToCache(ctx, cacheKey, m.cacheEntryFor(request, prepared))
+}
+
+// recall returns a build held in the LRU and marks it most recently used.
+//
+// Takes cacheKey (string) which identifies the build.
+//
+// Returns *PreparedTypes which is the held build.
+// Returns bool which is false when the LRU does not hold it.
+//
+// Concurrency: Holds the small LRU lock only.
+func (m *TypeBuilder) recall(cacheKey string) (*PreparedTypes, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	prepared, exists := m.preparedByKey[cacheKey]
+	if exists {
+		m.touchLocked(cacheKey)
+	}
+	return prepared, exists
+}
+
+// remember records a build in the LRU.
+//
+// Takes prepared (*PreparedTypes) which is the build to keep.
+//
+// Concurrency: Holds the small LRU lock only.
+func (m *TypeBuilder) remember(ctx context.Context, prepared *PreparedTypes) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	m.storeLocked(ctx, prepared)
+}
+
+// withDefaultParseWorkers fills in the parse worker limit when the configuration leaves
+// it unset.
+//
+// Takes config (inspector_dto.Config) which is the request's configuration.
+//
+// Returns inspector_dto.Config which has MaxParseWorkers set.
+func withDefaultParseWorkers(config inspector_dto.Config) inspector_dto.Config {
+	if config.MaxParseWorkers == nil {
+		config.MaxParseWorkers = new(defaultMaxWorkers)
+	}
+	return config
+}
+
+// generateCacheKeyForBuild generates the cache key for a request.
+//
+// Takes request (inspector_dto.TypeBuildRequest) which identifies the build.
 //
 // Returns string which is the generated cache key, or empty if generation fails.
-func (m *TypeBuilder) generateCacheKeyForBuild(ctx context.Context, sourceContents map[string][]byte, scriptHashes map[string]string) string {
+func (m *TypeBuilder) generateCacheKeyForBuild(ctx context.Context, request inspector_dto.TypeBuildRequest) string {
 	ctx, l := logger_domain.From(ctx, log)
-	cacheKey, err := m.keyGen.Generate(ctx, m.config, sourceContents, scriptHashes)
+	cacheKey, err := m.keyGen.Generate(ctx, request)
 	if err != nil {
-		l.Warn("Failed to generate cache key, proceeding with live build.", logger_domain.Error(err))
+		l.Warn(ctx, "Failed to generate cache key, proceeding with live build.", logger_domain.Error(err))
 		return ""
 	}
 	return cacheKey
 }
 
-// buildFromCache tries to load type data from the cache and set up the querier.
+// buildFromCache loads cached type data and prepares its querier.
 //
 // Takes cacheKey (string) which identifies the cached type data to load.
-// Takes sourceContents (map[string][]byte) which provides the source files to parse.
+// Takes request (inspector_dto.TypeBuildRequest) which provides the overlay to parse and
+// the configuration.
 //
-// Returns bool which is true when loading succeeds, or false when the cache has no data
-// or parsing fails.
-func (m *TypeBuilder) buildFromCache(ctx context.Context, cacheKey string, sourceContents map[string][]byte) bool {
+// Returns *PreparedTypes which holds the cached build, or nil when the cache has no data
+// or the persisted entry is not admitted (see admitFromCache).
+func (m *TypeBuilder) buildFromCache(ctx context.Context, cacheKey string, request inspector_dto.TypeBuildRequest) *PreparedTypes {
 	ctx, l := logger_domain.From(ctx, log)
 	if m.provider == nil {
-		l.Internal("[INSPECTOR] Skipping cache load (no provider).")
-		return false
+		l.Internal(ctx, "[INSPECTOR] Skipping cache load (no provider).")
+		return nil
 	}
 
-	l.Internal("[INSPECTOR] Attempting to load from cache provider...", logger_domain.String(logKeyCacheKey, cacheKey))
-	cachedData, err := m.loadCachedTypeData(ctx, cacheKey)
-	if err != nil || cachedData == nil {
-		l.Internal("[INSPECTOR] CACHE MISS or error.", logger_domain.Error(err))
-		return false
+	l.Internal(ctx, "[INSPECTOR] Attempting to load from cache provider...", logger_domain.String(logKeyCacheKey, cacheKey))
+	entry := m.admitFromCache(ctx, cacheKey, request)
+	if entry == nil {
+		return nil
 	}
-
-	l.Internal("[INSPECTOR] CACHE HIT. Building querier from cached data.")
-	allScriptBlocks, err := m.parser.Parse(ctx, sourceContents, *m.config.MaxParseWorkers)
-	if err != nil {
-		l.Warn("Failed to parse script blocks on cache hit. Forcing live build.", logger_domain.Error(err))
-		return false
+	if !m.fingerprinter.admitReplaceClosure(ctx, request.Config, request.Universe, entry.ReplaceDirectories, entry.ReplaceDirectoriesRecorded) {
+		l.Internal(ctx, "[INSPECTOR] CACHE MISS: a replace-target package the entry depends on may have changed.")
+		return nil
 	}
+	if len(entry.ExternalPackages) > 0 || len(entry.ModulePackageKeys) > 0 {
+		return m.layeredFromCache(ctx, cacheKey, request, entry)
+	}
+	cachedData := entry.TypeData
 
-	m.storeLocked(ctx, cacheKey, cachedData, NewTypeQuerier(allScriptBlocks, cachedData, m.config))
-	l.Internal("[INSPECTOR] Successfully built from cache.")
-	return true
+	l.Internal(ctx, "[INSPECTOR] CACHE HIT. Overlay files are parsed when the querier first reads them.")
+	return newPreparedTypes(cacheKey, cachedData, newLazyTypeQuerier(request.Overlay, cachedData, request.Config),
+		inspector_dto.BuildStats{
+			GoListInvocations: 0, PackagesEncoded: 0, PackagesReused: 0, OverlayFilesParsed: 0,
+			ParseDuration: 0, LoadDuration: 0, EncodeDuration: 0, ValidateDuration: 0, FromDiskCache: true,
+			ExportDecodes: 0, PackagesTypeChecked: 0, FromSession: false,
+		})
 }
 
-// loadCachedTypeData fetches type data from the cache provider, converting a panic in the
-// provider into an error and invalidating the entry so that a corrupt cache leads to a
-// rebuild rather than a crash.
-//
-// The recovered panic and its stack are logged once at warning level.
+// loadCachedTypeData reads from the cache provider. A provider panic invalidates the
+// entry, logs the panic and stack once and returns an error.
 //
 // Takes cacheKey (string) which identifies the cached type data to load.
 //
-// Returns typeData (*inspector_dto.TypeData) which is the cached type data.
+// Returns entry (*inspector_dto.TypeCacheEntry) which is the persisted entry, not yet
+// admitted.
 // Returns err (error) when the provider fails or panics.
-func (m *TypeBuilder) loadCachedTypeData(ctx context.Context, cacheKey string) (typeData *inspector_dto.TypeData, err error) {
+func (m *TypeBuilder) loadCachedTypeData(ctx context.Context, cacheKey string) (entry *inspector_dto.TypeCacheEntry, err error) {
 	ctx, l := logger_domain.From(ctx, log)
 	defer func() {
 		recovered := recover()
 		if recovered == nil {
 			return
 		}
-		typeData = nil
-		l.Warn("Recovered from panic while loading cached type data; invalidating the entry",
+		entry = nil
+		l.Warn(ctx, "Recovered from panic while loading cached type data; invalidating the entry",
 			logger_domain.String(logKeyCacheKey, cacheKey),
 			logger_domain.String("recovered", fmt.Sprintf("%v", recovered)),
 			logger_domain.String("stack", string(debug.Stack())),
@@ -558,89 +564,184 @@ func (m *TypeBuilder) loadCachedTypeData(ctx context.Context, cacheKey string) (
 
 // buildFromSource runs the full build process without using the cache.
 //
-// Takes cacheKey (string) which identifies where to store the results. May be empty if
-// cache key generation failed.
-// Takes sourceContents (map[string][]byte) which provides the source files to parse and
-// build.
+// Takes cacheKey (string) which identifies the build.
+// Takes request (inspector_dto.TypeBuildRequest) which provides the overlay and the
+// configuration.
+// Takes origin (loadOrigin) which says whether the load may reload a session.
 //
+// Returns *PreparedTypes which holds the new build.
 // Returns error when parsing, loading, encoding, or validation fails.
-func (m *TypeBuilder) buildFromSource(ctx context.Context, cacheKey string, sourceContents map[string][]byte) error {
+func (m *TypeBuilder) buildFromSource(ctx context.Context, cacheKey string, request inspector_dto.TypeBuildRequest, origin loadOrigin) (*PreparedTypes, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("[INSPECTOR] Performing full live build.")
+	l.Internal(ctx, "[INSPECTOR] Performing full live build.")
 
-	l.Internal("[INSPECTOR-STEP 3a/5] Parsing source contents into ASTs...")
-	allScriptBlocks, err := m.parser.Parse(ctx, sourceContents, *m.config.MaxParseWorkers)
+	phaseStart := time.Now()
+	overlayFilesParsed, err := m.validateOverlay(ctx, request)
 	if err != nil {
-		return fmt.Errorf("failed to parse source contents into ASTs: %w", err)
+		return nil, err
 	}
-	l.Internal("[INSPECTOR] Successfully parsed source contents.", logger_domain.Int("script_blocks_found", len(allScriptBlocks)))
+	parseDuration := time.Since(phaseStart)
 
-	l.Internal("[INSPECTOR-STEP 3b/5] Loading packages from virtual source overlay...")
-	loadedPackages, err := m.loader.Load(ctx, m.config, sourceContents)
+	phaseStart = time.Now()
+	loaded, err := m.loadPackages(ctx, origin, request)
 	if err != nil {
-		return fmt.Errorf("failed to load packages from source: %w", err)
+		return nil, fmt.Errorf("failed to load packages from source: %w", err)
 	}
-	l.Internal("[INSPECTOR] Successfully loaded Go packages.")
+	loadedPackages := loaded.packages
+	loadDuration := time.Since(phaseStart)
+	sourcesDiverged := goSourcesDiverged(request, loaded.stats.SourceHashes)
+	replaceDirectories := replaceClosureOf(loadedPackages)
+	m.fingerprinter.closures.record(request.Config.BaseDir, replaceDirectories)
 
-	l.Internal("[INSPECTOR-STEP 3c/5] Encoding live package data...")
-	typeData, err := m.encoder.Encode(loadedPackages, m.config.ModuleName)
+	if plan, layerEncoder := m.planLayers(ctx, request, loadedPackages); plan != nil {
+		prepared, err := m.buildLayeredFromSource(ctx, cacheKey, request, plan, layerEncoder,
+			buildTimings{parse: parseDuration, load: loadDuration, loaded: loaded, overlayFilesParsed: overlayFilesParsed})
+		if err != nil {
+			return nil, err
+		}
+		return withLoadFacts(prepared, replaceDirectories, sourcesDiverged), nil
+	}
+
+	phaseStart = time.Now()
+	typeData, err := m.encoder.Encode(ctx, loadedPackages, request.Config.ModuleName)
 	if err != nil {
-		return fmt.Errorf("failed to encode live package data: %w", err)
+		return nil, fmt.Errorf("failed to encode live package data: %w", err)
 	}
-	l.Internal("[INSPECTOR] Successfully encoded package data.")
+	encodeDuration := time.Since(phaseStart)
 
-	l.Internal("[INSPECTOR-STEP 3d/5] Validating encoded DTO consistency...")
+	phaseStart = time.Now()
 	if err := validate(typeData); err != nil {
-		return fmt.Errorf("encoded TypeData failed validation: %w", err)
+		return nil, fmt.Errorf("encoded TypeData failed validation: %w", err)
 	}
-	l.Internal("[INSPECTOR] Encoded DTO passed validation.")
+	validateDuration := time.Since(phaseStart)
 
-	effectiveKey := cmp.Or(cacheKey, "__no_cache_key__")
-	m.storeLocked(ctx, effectiveKey, typeData, NewTypeQuerier(allScriptBlocks, typeData, m.config))
-	l.Internal("[INSPECTOR] Inspector built successfully from live source.")
+	l.Internal(ctx, "[INSPECTOR] Inspector built successfully from live source.")
+	stats := inspector_dto.BuildStats{
+		GoListInvocations:   loaded.stats.GoListInvocations,
+		ExportDecodes:       loaded.stats.ExportDecodes,
+		PackagesTypeChecked: loaded.stats.PackagesTypeChecked,
+		FromSession:         loaded.fromSession,
+		PackagesEncoded:     len(typeData.Packages),
+		PackagesReused:      0,
+		OverlayFilesParsed:  overlayFilesParsed,
+		ParseDuration:       parseDuration,
+		LoadDuration:        loadDuration,
+		EncodeDuration:      encodeDuration,
+		ValidateDuration:    validateDuration,
+		FromDiskCache:       false,
+	}
+	prepared := newPreparedTypes(cacheKey, typeData, newLazyTypeQuerier(request.Overlay, typeData, request.Config), stats)
+	return withLoadFacts(prepared, replaceDirectories, sourcesDiverged), nil
+}
 
-	return nil
+// validateOverlay checks the syntax of every overlay file without retaining the parsed
+// trees.
+//
+// Takes request (inspector_dto.TypeBuildRequest) which carries the overlay and the parse
+// worker bound.
+//
+// Returns int which is the number of overlay files parsed.
+// Returns error when a file does not parse.
+func (m *TypeBuilder) validateOverlay(ctx context.Context, request inspector_dto.TypeBuildRequest) (int, error) {
+	parsed, err := m.parser.Parse(ctx, request.Overlay, *request.Config.MaxParseWorkers)
+	if err != nil {
+		return 0, fmt.Errorf("failed to parse source contents into ASTs: %w", err)
+	}
+	return len(parsed), nil
+}
+
+// goSourcesDiverged checks whether files read from disk differ from the request's source
+// digest.
+//
+// A changed file or a new file in a directory covered by the digest invalidates the cache
+// key. Overlay files are already covered by their contents.
+//
+// Takes request (inspector_dto.TypeBuildRequest) which carries the digested hashes and
+// the overlay.
+// Takes parsed (map[string]uint64) which maps every file the loader parsed to the hash of
+// the bytes it parsed.
+//
+// Returns bool which is true when a file's hashes differ or a digested directory gained a
+// file.
+func goSourcesDiverged(request inspector_dto.TypeBuildRequest, parsed map[string]uint64) bool {
+	if len(request.GoSourceHashes) == 0 {
+		return false
+	}
+	digestedDirectories := make(map[string]struct{}, len(request.GoSourceHashes))
+	for path, digested := range request.GoSourceHashes {
+		digestedDirectories[filepath.Dir(path)] = struct{}{}
+		if _, inOverlay := request.Overlay[path]; inOverlay {
+			continue
+		}
+		if loaded, ok := parsed[path]; ok && loaded != digested {
+			return true
+		}
+	}
+	for path := range parsed {
+		if _, digested := request.GoSourceHashes[path]; digested {
+			continue
+		}
+		if _, inOverlay := request.Overlay[path]; inOverlay {
+			continue
+		}
+		if _, known := digestedDirectories[filepath.Dir(path)]; known {
+			return true
+		}
+	}
+	return false
+}
+
+// withLoadFacts records the replacement directories and any source digest mismatch before
+// sharing the build.
+//
+// Takes prepared (*PreparedTypes) which is the new, unshared build.
+// Takes directories ([]string) which are the directories its load covered.
+// Takes sourcesDiverged (bool) which is true when the loader read diverged Go sources.
+//
+// Returns *PreparedTypes which is prepared.
+func withLoadFacts(prepared *PreparedTypes, directories []string, sourcesDiverged bool) *PreparedTypes {
+	prepared.replaceDirectories = directories
+	prepared.replaceDirectoriesRecorded = true
+	prepared.sourcesDiverged = sourcesDiverged
+	return prepared
 }
 
 // saveToCache stores the given type data in the cache.
 //
 // Takes cacheKey (string) which identifies the cache entry.
-// Takes typeData (*inspector_dto.TypeData) which contains the type to store.
-func (m *TypeBuilder) saveToCache(ctx context.Context, cacheKey string, typeData *inspector_dto.TypeData) {
+// Takes entry (inspector_dto.TypeCacheEntry) which holds the type data and the facts
+// admission checks.
+func (m *TypeBuilder) saveToCache(ctx context.Context, cacheKey string, entry inspector_dto.TypeCacheEntry) {
 	ctx, l := logger_domain.From(ctx, log)
 	if m.provider == nil {
 		return
 	}
 
-	l.Internal("[INSPECTOR] Saving newly generated type data to cache...", logger_domain.String(logKeyCacheKey, cacheKey))
-	if err := m.provider.SaveTypeData(ctx, cacheKey, typeData); err != nil {
-		l.Warn("Failed to save type data to cache.", logger_domain.Error(err))
+	l.Internal(ctx, "[INSPECTOR] Saving newly generated type data to cache...", logger_domain.String(logKeyCacheKey, cacheKey))
+	if err := m.provider.SaveTypeData(ctx, cacheKey, entry); err != nil {
+		l.Warn(ctx, "Failed to save type data to cache.", logger_domain.Error(err))
 	} else {
-		l.Internal("[INSPECTOR] Cache save successful.")
+		l.Internal(ctx, "[INSPECTOR] Cache save successful.")
 	}
 }
 
-// storeLocked caches the querier and type information together and evicts the least
-// recently used build when the cache exceeds its limit.
-//
-// Takes cacheKey (string) which identifies the build.
-// Takes typeData (*inspector_dto.TypeData) which is the build's type data.
-// Takes querier (*TypeQuerier) which is the build's query engine.
+// storeLocked records prepared types in the LRU and evicts the least recently used build
+// when the cache exceeds its limit.
 //
 // Must be called with mu held for writing.
-func (m *TypeBuilder) storeLocked(ctx context.Context, cacheKey string, typeData *inspector_dto.TypeData, querier *TypeQuerier) {
-	m.typeDataByKey[cacheKey] = typeData
-	m.querierByKey[cacheKey] = querier
-	m.touchLocked(cacheKey)
+//
+// Takes prepared (*PreparedTypes) which is the build to keep.
+func (m *TypeBuilder) storeLocked(ctx context.Context, prepared *PreparedTypes) {
+	m.preparedByKey[prepared.key] = prepared
+	m.touchLocked(prepared.key)
 
 	for len(m.cachedKeyOrder) > max(m.maxCachedBuilds, 1) {
 		evicted := m.cachedKeyOrder[0]
 		m.cachedKeyOrder = slices.Delete(m.cachedKeyOrder, 0, 1)
-		delete(m.typeDataByKey, evicted)
-		delete(m.querierByKey, evicted)
+		delete(m.preparedByKey, evicted)
 
 		_, l := logger_domain.From(ctx, log)
-		l.Internal("[INSPECTOR] Evicted least recently used build from memory.",
+		l.Internal(ctx, "[INSPECTOR] Evicted least recently used build from memory.",
 			logger_domain.String(logKeyCacheKey, evicted[:min(cacheKeyLogPrefixLength, len(evicted))]),
 			logger_domain.Int("cached_builds", len(m.cachedKeyOrder)))
 	}
@@ -656,55 +757,6 @@ func (m *TypeBuilder) touchLocked(cacheKey string) {
 		m.cachedKeyOrder = slices.Delete(m.cachedKeyOrder, index, index+1)
 	}
 	m.cachedKeyOrder = append(m.cachedKeyOrder, cacheKey)
-}
-
-// buildLite runs a lightweight build using the LiteBuilder. This skips go/packages and
-// uses only go/parser for AST parsing.
-//
-// Takes sourceContents (map[string][]byte) which maps file paths to their source code
-// bytes.
-//
-// Returns error when the LiteBuilder is not set up, the build fails, or type data cannot
-// be retrieved.
-func (m *TypeBuilder) buildLite(ctx context.Context, sourceContents map[string][]byte) error {
-	ctx, l := logger_domain.From(ctx, log)
-	l.Internal("[INSPECTOR-LITE] Starting lite build...")
-
-	if m.liteBuilder == nil {
-		return errors.New("lite mode enabled but LiteBuilder not initialised (missing stdlib data?)")
-	}
-
-	const liteCacheKey = "__lite_mode__"
-
-	if _, exists := m.querierByKey[liteCacheKey]; exists {
-		m.touchLocked(liteCacheKey)
-		l.Internal("[INSPECTOR-LITE] Build skipped: manager is already built.")
-		m.currentCacheKey = liteCacheKey
-		return nil
-	}
-
-	if err := m.liteBuilder.Build(ctx, sourceContents); err != nil {
-		return fmt.Errorf("lite build failed: %w", err)
-	}
-
-	typeData, err := m.liteBuilder.GetTypeData()
-	if err != nil {
-		return fmt.Errorf("failed to get lite build TypeData: %w", err)
-	}
-
-	querier, ok := m.liteBuilder.GetQuerier()
-	if !ok {
-		return errors.New("lite builder did not produce a querier")
-	}
-
-	m.storeLocked(ctx, liteCacheKey, typeData, querier)
-	m.currentCacheKey = liteCacheKey
-
-	l.Internal("[INSPECTOR-LITE] Lite build complete.",
-		logger_domain.Int("package_count", len(typeData.Packages)),
-	)
-
-	return nil
 }
 
 // WithProvider sets the provider for storing and fetching type data.
@@ -777,15 +829,15 @@ func WithBuilderSandboxFactory(factory safedisk.Factory) TypeBuilderOption {
 	}
 }
 
-// WithBuilderFingerprintOptions configures the type universe fingerprint the TypeBuilder
-// folds into its cache key, so it matches the coordinator's.
+// WithUniverseFingerprinter shares a type universe fingerprinter with the TypeBuilder, so
+// its cache keys and the coordinator's keys come from one owner and one memo.
 //
-// Takes options (...FingerprintOption) which configure the fingerprint.
+// Takes fingerprinter (*UniverseFingerprinter) which computes the universe key.
 //
-// Returns TypeBuilderOption which applies them.
-func WithBuilderFingerprintOptions(options ...FingerprintOption) TypeBuilderOption {
+// Returns TypeBuilderOption which sets the fingerprinter.
+func WithUniverseFingerprinter(fingerprinter *UniverseFingerprinter) TypeBuilderOption {
 	return func(m *TypeBuilder) {
-		m.fingerprintOptions = append(m.fingerprintOptions, options...)
+		m.fingerprinter = fingerprinter
 	}
 }
 
@@ -804,13 +856,8 @@ func WithMaxCachedBuilds(maxBuilds int) TypeBuilderOption {
 	}
 }
 
-// WithLiteMode configures the builder to use lite mode, which bypasses go/packages. Use
-// it for REPL or WASM cases where go/packages is not available.
-//
-// When lite mode is enabled:
-//   - Build only requires sourceContents (scriptHashes is ignored)
-//   - Caching is disabled (no provider support)
-//   - Only AST parsing is done (no type-checking)
+// WithLiteMode enables AST-only builds over a shared, immutable standard library layer.
+// Each distinct overlay has its own module types and can be cached in memory.
 //
 // Takes stdlibData (*inspector_dto.TypeData) which contains pre-made TypeData for
 // standard library types.
@@ -819,12 +866,6 @@ func WithMaxCachedBuilds(maxBuilds int) TypeBuilderOption {
 func WithLiteMode(stdlibData *inspector_dto.TypeData) TypeBuilderOption {
 	return func(m *TypeBuilder) {
 		m.liteMode = true
-		m.liteBuilder = nil
-		if stdlibData != nil {
-			lb, err := NewLiteBuilder(stdlibData, m.config)
-			if err == nil {
-				m.liteBuilder = lb
-			}
-		}
+		m.liteBuilder, m.liteBuilderErr = newLiteBuilder(stdlibData, m.config, m.layerCounters)
 	}
 }

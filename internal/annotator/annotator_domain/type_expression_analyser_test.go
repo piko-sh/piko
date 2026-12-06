@@ -29,7 +29,7 @@ import (
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/inspector/inspector_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
-	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/typefacts"
 )
 
 func TestAnalyserPool(t *testing.T) {
@@ -533,7 +533,6 @@ func createExpressionAnalyserTestContext() *AnalysisContext {
 		CurrentGoPackageName:     "test",
 		CurrentGoSourcePath:      "/test/file.go",
 		SFCSourcePath:            sourcePath,
-		Logger:                   logger_domain.GetLogger("test"),
 	}
 }
 
@@ -1436,7 +1435,7 @@ func TestResolveCallExpr_MethodViaSymbol(t *testing.T) {
 		TypeInfo:       newSimpleTypeInfo(goast.NewIdent(typeFunction)),
 	})
 
-	h.Inspector.FindMethodSignatureFunc = func(baseType goast.Expr, methodName, _, _ string) *inspector_dto.FunctionSignature {
+	h.Inspector.FindMethodSignatureFunc = func(_ context.Context, baseType goast.Expr, methodName, _, _ string) *inspector_dto.FunctionSignature {
 		if methodName == "GetName" {
 			return &inspector_dto.FunctionSignature{
 				Params:  []string{},
@@ -1471,7 +1470,7 @@ func TestResolveCallExpr_MemberExprCallee(t *testing.T) {
 		},
 	})
 
-	h.Inspector.FindMethodInfoFunc = func(baseType goast.Expr, methodName, _, _ string) *inspector_dto.Method {
+	h.Inspector.FindMethodInfoFunc = func(_ context.Context, baseType goast.Expr, methodName, _, _ string) *inspector_dto.Method {
 		if methodName == "GetAge" {
 			return &inspector_dto.Method{
 				Name: "GetAge",
@@ -1989,7 +1988,7 @@ func TestFinaliseMemberAnnotation_MethodRefSkipsSafetyCheck(t *testing.T) {
 	h := newTypeResolverTestHarness()
 	h.DefineSymbol("user", &goast.StarExpr{X: goast.NewIdent("User")})
 
-	h.Inspector.FindMethodInfoFunc = func(baseType goast.Expr, methodName, _, _ string) *inspector_dto.Method {
+	h.Inspector.FindMethodInfoFunc = func(_ context.Context, baseType goast.Expr, methodName, _, _ string) *inspector_dto.Method {
 		if methodName == "GetName" {
 			return &inspector_dto.Method{
 				Name: "GetName",
@@ -2285,7 +2284,7 @@ func TestTryResolveAsPackageMember_BaseNotIdentifier(t *testing.T) {
 		Property: &ast_domain.Identifier{Name: "Foo"},
 	}
 
-	result := analyser.tryResolveAsPackageMember(n)
+	result := analyser.tryResolveAsPackageMember(context.Background(), n)
 	assert.Nil(t, result, "non-identifier base should return nil")
 }
 
@@ -2303,7 +2302,7 @@ func TestTryResolveAsPackageMember_BaseIsVariable(t *testing.T) {
 		Property: &ast_domain.Identifier{Name: "Field"},
 	}
 
-	result := analyser.tryResolveAsPackageMember(n)
+	result := analyser.tryResolveAsPackageMember(context.Background(), n)
 	assert.Nil(t, result, "variable in scope should return nil to fall through to standard resolution")
 }
 
@@ -2319,7 +2318,7 @@ func TestTryResolveAsPackageMember_BaseIsNotPackageAndNotPikoAlias(t *testing.T)
 		Property: &ast_domain.Identifier{Name: "Foo"},
 	}
 
-	result := analyser.tryResolveAsPackageMember(n)
+	result := analyser.tryResolveAsPackageMember(context.Background(), n)
 	assert.Nil(t, result, "unknown identifier that is not a package alias should return nil")
 }
 
@@ -2350,7 +2349,7 @@ func TestTryResolveAsPackageMember_BaseIsPackageAlias(t *testing.T) {
 		Property: &ast_domain.Identifier{Name: "Sprintf"},
 	}
 
-	result := analyser.tryResolveAsPackageMember(n)
+	result := analyser.tryResolveAsPackageMember(context.Background(), n)
 	require.NotNil(t, result, "known package alias should return resolved annotation")
 }
 
@@ -2385,7 +2384,7 @@ func TestTryResolveAsPackageMember_BaseIsPikoAlias(t *testing.T) {
 		Property: &ast_domain.Identifier{Name: "Title"},
 	}
 
-	result := analyser.tryResolveAsPackageMember(n)
+	result := analyser.tryResolveAsPackageMember(context.Background(), n)
 	require.NotNil(t, result, "Piko import alias should be resolved")
 }
 
@@ -2403,7 +2402,7 @@ func TestResolvePackageMemberAccessWithAlias_ComputedProperty(t *testing.T) {
 		Computed: true,
 	}
 
-	result := analyser.resolvePackageMemberAccessWithAlias(n, baseIdent, "pkg")
+	result := analyser.resolvePackageMemberAccessWithAlias(context.Background(), n, baseIdent, "pkg")
 
 	require.NotNil(t, result)
 	assert.True(t, h.HasDiagnostics())
@@ -2443,7 +2442,7 @@ func TestStampBaseAsPackageWithAlias(t *testing.T) {
 	defer putAnalyser(analyser)
 
 	base := &ast_domain.Identifier{Name: "fmt"}
-	analyser.stampBaseAsPackageWithAlias(base, base, "fmt")
+	analyser.stampBaseAsPackageWithAlias(context.Background(), base, base, "fmt")
 
 	baseAnn := getAnnotationFromExpression(base)
 	require.NotNil(t, baseAnn)
@@ -2947,7 +2946,7 @@ func TestResolveCallExpr_MemberExprCallee_WithSignature(t *testing.T) {
 
 	h := newTypeResolverTestHarness()
 
-	h.Inspector.FindMethodSignatureFunc = func(typeExpr goast.Expr, methodName, packagePath, filePath string) *inspector_dto.FunctionSignature {
+	h.Inspector.FindMethodSignatureFunc = func(_ context.Context, typeExpr goast.Expr, methodName, packagePath, filePath string) *inspector_dto.FunctionSignature {
 		if methodName == "Len" {
 			return &inspector_dto.FunctionSignature{
 				Params:  nil,
@@ -3064,7 +3063,7 @@ func TestApplyGenericSubstitution(t *testing.T) {
 		"T": goast.NewIdent("string"),
 	}
 
-	analyser.applyGenericSubstitution(ann, substMap)
+	analyser.applyGenericSubstitution(context.Background(), ann, substMap)
 
 	identifier, ok := ann.ResolvedType.TypeExpression.(*goast.Ident)
 	require.True(t, ok)
@@ -3089,7 +3088,7 @@ func TestApplyGenericSubstitution_NoMatch(t *testing.T) {
 		"T": goast.NewIdent("string"),
 	}
 
-	analyser.applyGenericSubstitution(ann, substMap)
+	analyser.applyGenericSubstitution(context.Background(), ann, substMap)
 
 	identifier, ok := ann.ResolvedType.TypeExpression.(*goast.Ident)
 	require.True(t, ok)
@@ -3109,7 +3108,7 @@ func TestCreateMapAccessAnnotation(t *testing.T) {
 	}
 	propIdent := &ast_domain.Identifier{Name: "field"}
 
-	result := analyser.createMapAccessAnnotation(memberExpr, propIdent)
+	result := analyser.createMapAccessAnnotation(context.Background(), memberExpr, propIdent)
 
 	require.NotNil(t, result)
 	assert.True(t, result.IsMapAccess)
@@ -3142,7 +3141,7 @@ func TestFinaliseMemberAnnotation_PropagatesBaseCodeGenVarName(t *testing.T) {
 		Property: &ast_domain.Identifier{Name: "field"},
 	}
 
-	analyser.finaliseMemberAnnotation(memberExpr, finalAnn, baseAnn)
+	analyser.finaliseMemberAnnotation(context.Background(), memberExpr, finalAnn, baseAnn)
 
 	require.NotNil(t, finalAnn.BaseCodeGenVarName)
 	assert.Equal(t, "myVar", *finalAnn.BaseCodeGenVarName)
@@ -3170,7 +3169,7 @@ func TestFinaliseMemberAnnotation_PointerBase_SetsRuntimeSafety(t *testing.T) {
 		Property: &ast_domain.Identifier{Name: "field"},
 	}
 
-	analyser.finaliseMemberAnnotation(memberExpr, finalAnn, baseAnn)
+	analyser.finaliseMemberAnnotation(context.Background(), memberExpr, finalAnn, baseAnn)
 
 	assert.True(t, finalAnn.NeedsRuntimeSafetyCheck, "pointer base should trigger runtime safety check")
 }
@@ -3197,7 +3196,7 @@ func TestFinaliseMemberAnnotation_FunctionType_SkipsSafetyCheck(t *testing.T) {
 		Property: &ast_domain.Identifier{Name: "Method"},
 	}
 
-	analyser.finaliseMemberAnnotation(memberExpr, finalAnn, baseAnn)
+	analyser.finaliseMemberAnnotation(context.Background(), memberExpr, finalAnn, baseAnn)
 
 	assert.True(t, finalAnn.NeedsRuntimeSafetyCheck, "pointer base should trigger runtime safety check")
 }
@@ -3723,4 +3722,34 @@ func TestResolveTemporalBinaryExpressions(t *testing.T) {
 	}
 
 	require.Empty(t, temporalTypeName(&ast_domain.ResolvedTypeInfo{TypeExpression: &goast.SelectorExpr{X: goast.NewIdent("time"), Sel: goast.NewIdent("Time")}, CanonicalPackagePath: "example.org/time"}))
+}
+
+func TestResolveLiteral_MathsLiteralsResolveToMathsTypes(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		expression ast_domain.Expression
+		name       string
+		typeName   string
+	}{
+		{name: "decimal literal", expression: &ast_domain.DecimalLiteral{Value: "0.1"}, typeName: "Decimal"},
+		{name: "big integer literal", expression: &ast_domain.BigIntLiteral{Value: "999"}, typeName: "BigInt"},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			analyser := getAnalyser(&TypeResolver{}, createExpressionAnalyserTestContext(), ast_domain.Location{Line: 1, Column: 1}, 0)
+			defer putAnalyser(analyser)
+
+			result := analyser.resolveLiteral(tc.expression)
+
+			require.NotNil(t, result.ResolvedType)
+			selector, ok := result.ResolvedType.TypeExpression.(*goast.SelectorExpr)
+			require.True(t, ok)
+			assert.Equal(t, tc.typeName, selector.Sel.Name)
+			assert.Equal(t, typefacts.MathsPackagePath, result.ResolvedType.CanonicalPackagePath)
+			assert.NotEqual(t, typefacts.FamilyNone, getNumericFamily(result.ResolvedType), "maths literals take part in arithmetic")
+		})
+	}
 }

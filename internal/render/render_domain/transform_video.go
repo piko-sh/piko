@@ -35,9 +35,6 @@ import (
 )
 
 const (
-	// tagPikoVideo is the tag name for the piko:video custom element.
-	tagPikoVideo = "piko:video"
-
 	// defaultVideoServePath is the URL path prefix for serving HLS video files.
 	defaultVideoServePath = "/_piko/video"
 

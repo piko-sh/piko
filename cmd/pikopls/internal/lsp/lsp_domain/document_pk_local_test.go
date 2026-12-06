@@ -19,7 +19,7 @@
 package lsp_domain
 
 import (
-	"context"
+	"errors"
 	"go/ast"
 	"go/parser"
 	"go/token"
@@ -1463,6 +1463,10 @@ func Render() State {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			result, err := tc.document.parseOriginalScriptBlock()
+			again, againErr := tc.document.parseOriginalScriptBlock()
+			if again != result || !errors.Is(againErr, err) {
+				t.Errorf("a second parse of the same document should share the first: %p %v, then %p %v", result, err, again, againErr)
+			}
 
 			if tc.wantErr {
 				if err == nil {
@@ -1543,7 +1547,7 @@ func Helper() {}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result := document.findLocalSymbolDefinition(context.Background(), tc.symbolName)
+			result := document.findLocalSymbolDefinition(t.Context(), tc.symbolName)
 
 			if tc.wantNil {
 				if result != nil {
@@ -1569,7 +1573,7 @@ func TestFindLocalSymbolDefinition_NonPKFile(t *testing.T) {
 		WithContent("package main").
 		Build()
 
-	result := document.findLocalSymbolDefinition(context.Background(), "Anything")
+	result := document.findLocalSymbolDefinition(t.Context(), "Anything")
 	if result != nil {
 		t.Errorf("expected nil for non-.pk file, got %+v", result)
 	}
@@ -1629,7 +1633,7 @@ func Render() {}
 				WithContent(tc.content).
 				Build()
 
-			result := document.findStateTypeDefinition(context.Background())
+			result := document.findStateTypeDefinition(t.Context())
 
 			if tc.wantNil {
 				if result != nil {
@@ -1685,7 +1689,7 @@ type Response struct {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result := document.findLocalPKTypeDefinition(context.Background(), tc.typeName)
+			result := document.findLocalPKTypeDefinition(t.Context(), tc.typeName)
 
 			if tc.wantNil {
 				if result != nil {

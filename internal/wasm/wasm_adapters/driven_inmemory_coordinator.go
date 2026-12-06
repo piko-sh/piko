@@ -58,6 +58,6 @@ func (c *InMemoryCoordinator) LastResultOrBuild(
 	ctx context.Context,
 	request coordinator_dto.PreparedRequest,
 ) (*annotator_dto.ProjectAnnotationResult, error) {
-	result, _, err := c.annotator.AnnotateProject(ctx, request.EntryPoints(), nil)
+	result, _, err := c.annotator.AnnotateProject(ctx, request.EntryPoints())
 	return result, err
 }

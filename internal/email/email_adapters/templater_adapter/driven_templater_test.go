@@ -69,7 +69,7 @@ func TestAdapter_Render(t *testing.T) {
 		}
 
 		adapter := New(mock)
-		request := httptest.NewRequest(http.MethodGet, "/", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 
 		rendered, err := adapter.Render(context.Background(), request, "welcome.pk", nil, nil)
 
@@ -90,7 +90,7 @@ func TestAdapter_Render(t *testing.T) {
 		}
 
 		adapter := New(mock)
-		request := httptest.NewRequest(http.MethodGet, "/", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 
 		rendered, err := adapter.Render(context.Background(), request, "missing.pk", nil, nil)
 
@@ -120,7 +120,7 @@ func TestAdapter_Render(t *testing.T) {
 		}
 
 		adapter := New(mock)
-		request := httptest.NewRequest(http.MethodGet, "/", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 
 		rendered, err := adapter.Render(context.Background(), request, "newsletter.pk", nil, nil)
 

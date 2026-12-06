@@ -210,20 +210,20 @@ func (p *ResourceProvider) Refresh(ctx context.Context) error {
 	taskSummary, tasks, workflows, orchestratorErr := p.fetchOrchestratorData(ctx)
 	if orchestratorErr != nil {
 		if tui_domain.IsServiceUnavailable(orchestratorErr) {
-			l.Debug("Orchestrator service not exposed by server", logger.Error(orchestratorErr))
+			l.Debug(ctx, "Orchestrator service not exposed by server", logger.Error(orchestratorErr))
 		} else {
 			GRPCCallErrorCount.Add(ctx, 1)
-			l.Warn("Failed to fetch orchestrator data", logger.Error(orchestratorErr))
+			l.Warn(ctx, "Failed to fetch orchestrator data", logger.Error(orchestratorErr))
 		}
 	}
 
 	artefactSummary, artefacts, registryErr := p.fetchRegistryData(ctx)
 	if registryErr != nil {
 		if tui_domain.IsServiceUnavailable(registryErr) {
-			l.Debug("Registry service not exposed by server", logger.Error(registryErr))
+			l.Debug(ctx, "Registry service not exposed by server", logger.Error(registryErr))
 		} else {
 			GRPCCallErrorCount.Add(ctx, 1)
-			l.Warn("Failed to fetch registry data", logger.Error(registryErr))
+			l.Warn(ctx, "Failed to fetch registry data", logger.Error(registryErr))
 		}
 	}
 

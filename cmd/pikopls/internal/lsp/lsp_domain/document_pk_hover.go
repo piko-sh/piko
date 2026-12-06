@@ -74,7 +74,7 @@ func (d *document) GetPKHoverInfo(ctx context.Context, position protocol.Positio
 		return nil, nil
 	}
 
-	l.Debug("GetPKHoverInfo: Found PK context",
+	l.Debug(ctx, "GetPKHoverInfo: Found PK context",
 		logger_domain.String("kind", hoverCtx.kindString()),
 		logger_domain.String("name", hoverCtx.Name))
 
@@ -549,7 +549,7 @@ func (*document) formatArrowSignature(name string, value js_ast.Expr) string {
 // Returns *protocol.Hover which contains the formatted hover content.
 // Returns error when the simple hover cannot be created.
 func (d *document) getPartialHover(ctx *PKHoverContext, showProps bool) (*protocol.Hover, error) {
-	if d.AnnotationResult == nil || d.AnnotationResult.VirtualModule == nil {
+	if d.annotation() == nil || d.annotation().VirtualModule == nil {
 		return d.makeSimpleHover(ctx, fmt.Sprintf("Partial %s", markdownCode(ctx.Name)))
 	}
 
@@ -677,11 +677,11 @@ func (*document) extractPropsFromComponent(vc *annotator_dto.VirtualComponent) [
 // Returns *annotator_dto.VirtualComponent which is the matching component, or nil if not
 // found.
 func (d *document) findVirtualComponentByImportPath(importPath string) *annotator_dto.VirtualComponent {
-	if d.AnnotationResult == nil || d.AnnotationResult.VirtualModule == nil {
+	if d.annotation() == nil || d.annotation().VirtualModule == nil {
 		return nil
 	}
 
-	for _, vc := range d.AnnotationResult.VirtualModule.ComponentsByHash {
+	for _, vc := range d.annotation().VirtualModule.ComponentsByHash {
 		if vc.Source != nil && vc.Source.ModuleImportPath == importPath {
 			return vc
 		}
@@ -852,12 +852,12 @@ func (d *document) findRefElementInfo(refName string) refElementInfo {
 		tagName:     "",
 	}
 
-	if d.AnnotationResult == nil || d.AnnotationResult.AnnotatedAST == nil {
+	if d.annotation() == nil || d.annotation().AnnotatedAST == nil {
 		return info
 	}
 
-	d.AnnotationResult.AnnotatedAST.Walk(func(node *ast_domain.TemplateNode) bool {
-		if node.DirRef != nil && node.DirRef.RawExpression == refName {
+	d.annotation().AnnotatedAST.Walk(func(node *ast_domain.TemplateNode) bool {
+		if node.GetDirective(ast_domain.DirectiveRef) != nil && node.GetDirective(ast_domain.DirectiveRef).RawExpression == refName {
 			info.tagName = node.TagName
 			info.elementType = tagNameToElementType(node.TagName)
 			return false

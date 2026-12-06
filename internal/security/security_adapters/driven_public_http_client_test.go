@@ -297,7 +297,7 @@ func TestNewGuardedHTTPClient_StopsAfterRedirectLimit(t *testing.T) {
 func TestNewGuardedHTTPClient_RechecksRedirectHops(t *testing.T) {
 	t.Parallel()
 
-	listener, err := net.Listen("tcp6", "[::1]:0")
+	listener, err := new(net.ListenConfig).Listen(t.Context(), "tcp6", "[::1]:0")
 	if err != nil {
 		t.Skipf("IPv6 loopback is unavailable: %v", err)
 	}

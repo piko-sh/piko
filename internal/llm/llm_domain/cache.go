@@ -325,7 +325,7 @@ func (m *CacheManager) tryReadCache(ctx context.Context, config *llm_dto.CacheCo
 
 	entry, err := m.store.Get(ctx, key)
 	if err != nil {
-		l.Debug("Cache read error",
+		l.Debug(ctx, "Cache read error",
 			logger_domain.String(AttrKeyKey, shortKey(key)),
 			logger_domain.Error(err),
 		)
@@ -337,7 +337,7 @@ func (m *CacheManager) tryReadCache(ctx context.Context, config *llm_dto.CacheCo
 	}
 
 	cacheHitCount.Add(ctx, 1)
-	l.Debug("Cache hit",
+	l.Debug(ctx, "Cache hit",
 		logger_domain.String(AttrKeyKey, shortKey(key)),
 		logger_domain.String("model", entry.Model),
 	)
@@ -375,14 +375,14 @@ func (m *CacheManager) tryWriteCache(ctx context.Context, config *llm_dto.CacheC
 	}
 
 	if err := m.store.Set(ctx, key, entry); err != nil {
-		l.Debug("Cache write error",
+		l.Debug(ctx, "Cache write error",
 			logger_domain.String(AttrKeyKey, shortKey(key)),
 			logger_domain.Error(err),
 		)
 		return
 	}
 
-	l.Debug("Cache write",
+	l.Debug(ctx, "Cache write",
 		logger_domain.String(AttrKeyKey, shortKey(key)),
 		logger_domain.String("model", model),
 	)

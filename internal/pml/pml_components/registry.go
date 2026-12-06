@@ -96,11 +96,11 @@ func (r *componentRegistry) Register(ctx context.Context, comp pml_domain.Compon
 	defer r.mu.Unlock()
 
 	if _, exists := r.components[tagName]; exists {
-		l.Warn("Overwriting already registered PikoML component", logger_domain.String("tagName", tagName))
+		l.Warn(ctx, "Overwriting already registered PikoML component", logger_domain.String("tagName", tagName))
 	}
 
 	r.components[tagName] = comp
-	l.Trace("Registered PikoML component", logger_domain.String("tagName", tagName))
+	l.Trace(ctx, "Registered PikoML component", logger_domain.String("tagName", tagName))
 
 	return nil
 }
@@ -180,7 +180,7 @@ func RegisterBuiltIns(ctx context.Context) (pml_domain.ComponentRegistry, error)
 		}
 	}
 
-	l.Internal("Initialised PikoML registry with built-in components", logger_domain.Int("count", len(builtIns)))
+	l.Internal(ctx, "Initialised PikoML registry with built-in components", logger_domain.Int("count", len(builtIns)))
 
 	return registry, nil
 }

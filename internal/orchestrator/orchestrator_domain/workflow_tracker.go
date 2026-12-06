@@ -43,14 +43,14 @@ func (s *orchestratorService) checkAndResolveWorkflow(ctx context.Context, workf
 		isComplete, err := s.taskStore.GetWorkflowStatus(ctx, workflowID)
 		if err != nil {
 			if !errors.Is(err, context.Canceled) && !errors.Is(err, context.DeadlineExceeded) {
-				l.Error("Singleflight: Failed to check workflow status", logger_domain.Error(err))
+				l.Error(ctx, "Singleflight: Failed to check workflow status", logger_domain.Error(err))
 				WorkflowStatusCheckErrorCount.Add(ctx, 1)
 			}
 			return nil, err
 		}
 
 		if isComplete {
-			return nil, s.resolveCompletedWorkflow(ctx, l, workflowID, latestErr)
+			return nil, s.resolveCompletedWorkflow(ctx, workflowID, latestErr)
 		}
 		return nil, nil
 	})
@@ -59,17 +59,16 @@ func (s *orchestratorService) checkAndResolveWorkflow(ctx context.Context, workf
 // resolveCompletedWorkflow resolves receipts using the stored outcome when supported,
 // otherwise latestErr.
 //
-// Takes l (logger_domain.Logger) which records the completion.
 // Takes workflowID (string) which identifies the finished workflow.
 // Takes latestErr (error) which is the most recent error from the workflow.
 //
 // Returns error when the store's recorded outcome cannot be read.
 func (s *orchestratorService) resolveCompletedWorkflow(
 	ctx context.Context,
-	l logger_domain.Logger,
 	workflowID string,
 	latestErr error,
 ) error {
+	ctx, l := logger_domain.From(ctx, log)
 	outcome := latestErr
 	if reader, ok := s.taskStore.(interface {
 		WorkflowError(context.Context, string) (error, error)
@@ -80,7 +79,7 @@ func (s *orchestratorService) resolveCompletedWorkflow(
 		}
 		outcome = recorded
 	}
-	l.Trace("Workflow completed", logger_domain.String(attributeKeyWorkflowID, workflowID))
+	l.Trace(ctx, "Workflow completed", logger_domain.String(attributeKeyWorkflowID, workflowID))
 	if outcome != nil {
 		WorkflowFailureCount.Add(ctx, 1)
 	} else {
@@ -107,7 +106,7 @@ func (s *orchestratorService) registerReceipt(ctx context.Context, receiptID str
 		ctx, cancel := context.WithTimeoutCause(context.WithoutCancel(ctx), workflowReceiptStoreTimeout,
 			errors.New("workflow receipt persistence exceeded 5s timeout"))
 		if err := s.taskStore.CreateWorkflowReceipt(ctx, receiptID, receipt.WorkflowID, s.nodeID); err != nil {
-			l.Warn("Failed to persist workflow receipt",
+			l.Warn(ctx, "Failed to persist workflow receipt",
 				logger_domain.Error(err),
 				logger_domain.String("receiptID", receiptID),
 				logger_domain.String(attributeKeyWorkflowID, receipt.WorkflowID))
@@ -202,7 +201,7 @@ func (s *orchestratorService) resolveReceipts(ctx context.Context, workflowID st
 
 	if len(waiters) > 0 {
 		ActiveWorkflowsCount.Add(ctx, -1)
-		l.Trace("Resolving workflow receipts",
+		l.Trace(ctx, "Resolving workflow receipts",
 			logger_domain.String(attributeKeyWorkflowID, workflowID),
 			logger_domain.Int("receiptCount", len(waiters)),
 			logger_domain.Bool("hasError", err != nil))
@@ -220,7 +219,7 @@ func (s *orchestratorService) resolveReceipts(ctx context.Context, workflowID st
 			errMessage = err.Error()
 		}
 		if _, dbErr := s.taskStore.ResolveWorkflowReceipts(ctx, workflowID, errMessage); dbErr != nil {
-			l.Warn("Failed to resolve workflow receipts in database",
+			l.Warn(ctx, "Failed to resolve workflow receipts in database",
 				logger_domain.Error(dbErr),
 				logger_domain.String(attributeKeyWorkflowID, workflowID))
 		}
@@ -238,12 +237,12 @@ func (s *orchestratorService) subscribeToCompletionEvents() {
 	defer span.End()
 
 	if s.eventBus == nil {
-		l.Internal("EventBus not configured, workflow receipt resolution unavailable")
+		l.Internal(ctx, "EventBus not configured, workflow receipt resolution unavailable")
 		span.SetStatus(codes.Ok, "No event bus configured")
 		return
 	}
 
-	l.Internal("Subscribing to task.completed events via handler")
+	l.Internal(ctx, "Subscribing to task.completed events via handler")
 
 	err := SubscribeBroadcast(ctx, s.eventBus, TopicTaskCompleted,
 		func(ctx context.Context, event Event) error {
@@ -252,16 +251,16 @@ func (s *orchestratorService) subscribeToCompletionEvents() {
 		})
 
 	if err != nil {
-		l.Error("Failed to subscribe to task.completed events", logger_domain.Error(err))
+		l.Error(ctx, "Failed to subscribe to task.completed events", logger_domain.Error(err))
 		span.SetStatus(codes.Error, "Subscribe failed")
 		return
 	}
 
-	l.Internal("Subscribed to task.completed events")
+	l.Internal(ctx, "Subscribed to task.completed events")
 	span.SetStatus(codes.Ok, "Subscribed")
 
 	<-ctx.Done()
-	l.Internal("Completion event subscription shutting down")
+	l.Internal(ctx, "Completion event subscription shutting down")
 }
 
 // onLocalCompletion resolves locally registered workflow receipts after a task completes.

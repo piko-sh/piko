@@ -92,7 +92,7 @@ func (s *Server) DidClose(ctx context.Context, params *protocol.DidCloseTextDocu
 func (*Server) WillSave(ctx context.Context, params *protocol.WillSaveTextDocumentParams) error {
 	_, l := logger_domain.From(ctx, log)
 
-	l.Debug("WillSave", logger_domain.String(keyURI, params.TextDocument.URI.Filename()), logger_domain.Int("reason", int(params.Reason)))
+	l.Debug(ctx, "WillSave", logger_domain.String(keyURI, params.TextDocument.URI.Filename()), logger_domain.Int("reason", int(params.Reason)))
 
 	return nil
 }
@@ -109,28 +109,28 @@ func (*Server) WillSave(ctx context.Context, params *protocol.WillSaveTextDocume
 func (s *Server) WillSaveWaitUntil(ctx context.Context, params *protocol.WillSaveTextDocumentParams) ([]protocol.TextEdit, error) {
 	ctx, l := logger_domain.From(ctx, log)
 
-	l.Debug("WillSaveWaitUntil", logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
+	l.Debug(ctx, "WillSaveWaitUntil", logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
 
 	if !s.formattingEnabled {
-		l.Debug("WillSaveWaitUntil skipped: formatting is disabled",
+		l.Debug(ctx, "WillSaveWaitUntil skipped: formatting is disabled",
 			logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
 		return []protocol.TextEdit{}, nil
 	}
 
 	content, found := s.docCache.Get(params.TextDocument.URI)
 	if !found {
-		l.Warn("Document not found in cache for WillSaveWaitUntil", logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
+		l.Warn(ctx, "Document not found in cache for WillSaveWaitUntil", logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
 		return []protocol.TextEdit{}, nil
 	}
 
 	formatted, err := s.formatter.Format(ctx, content)
 	if err != nil {
-		l.Error("Formatting failed in WillSaveWaitUntil", logger_domain.Error(err), logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
+		l.Error(ctx, "Formatting failed in WillSaveWaitUntil", logger_domain.Error(err), logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
 		return []protocol.TextEdit{}, nil
 	}
 
 	if bytes.Equal(formatted, content) {
-		l.Debug("Content unchanged after formatting", logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
+		l.Debug(ctx, "Content unchanged after formatting", logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
 		return []protocol.TextEdit{}, nil
 	}
 
@@ -142,7 +142,7 @@ func (s *Server) WillSaveWaitUntil(ctx context.Context, params *protocol.WillSav
 		NewText: string(formatted),
 	}
 
-	l.Debug("WillSaveWaitUntil formatting completed successfully",
+	l.Debug(ctx, "WillSaveWaitUntil formatting completed successfully",
 		logger_domain.String(keyURI, params.TextDocument.URI.Filename()),
 		logger_domain.Int(logKeyOriginalSize, len(content)),
 		logger_domain.Int(logKeyFormattedSize, len(formatted)))
@@ -161,23 +161,23 @@ func (s *Server) WillSaveWaitUntil(ctx context.Context, params *protocol.WillSav
 func (s *Server) Formatting(ctx context.Context, params *protocol.DocumentFormattingParams) ([]protocol.TextEdit, error) {
 	ctx, l := logger_domain.From(ctx, log)
 
-	l.Debug("Formatting request received", logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
+	l.Debug(ctx, "Formatting request received", logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
 
 	if !s.formattingEnabled {
-		l.Debug("Formatting skipped: formatting is disabled",
+		l.Debug(ctx, "Formatting skipped: formatting is disabled",
 			logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
 		return []protocol.TextEdit{}, nil
 	}
 
 	content, found := s.docCache.Get(params.TextDocument.URI)
 	if !found {
-		l.Warn("Document not found in cache for formatting", logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
+		l.Warn(ctx, "Document not found in cache for formatting", logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
 		return nil, nil
 	}
 
 	formatted, err := s.formatter.Format(ctx, content)
 	if err != nil {
-		l.Error("Formatting failed", logger_domain.Error(err), logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
+		l.Error(ctx, "Formatting failed", logger_domain.Error(err), logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
 		return nil, nil
 	}
 
@@ -189,7 +189,7 @@ func (s *Server) Formatting(ctx context.Context, params *protocol.DocumentFormat
 		NewText: string(formatted),
 	}
 
-	l.Debug("Formatting completed successfully",
+	l.Debug(ctx, "Formatting completed successfully",
 		logger_domain.String(keyURI, params.TextDocument.URI.Filename()),
 		logger_domain.Int(logKeyOriginalSize, len(content)),
 		logger_domain.Int(logKeyFormattedSize, len(formatted)))
@@ -207,20 +207,20 @@ func (s *Server) Formatting(ctx context.Context, params *protocol.DocumentFormat
 func (s *Server) RangeFormatting(ctx context.Context, params *protocol.DocumentRangeFormattingParams) ([]protocol.TextEdit, error) {
 	ctx, l := logger_domain.From(ctx, log)
 
-	l.Debug("RangeFormatting request received",
+	l.Debug(ctx, "RangeFormatting request received",
 		logger_domain.String(keyURI, params.TextDocument.URI.Filename()),
 		logger_domain.Int("startLine", int(params.Range.Start.Line)),
 		logger_domain.Int("endLine", int(params.Range.End.Line)))
 
 	if !s.formattingEnabled {
-		l.Debug("RangeFormatting skipped: formatting is disabled",
+		l.Debug(ctx, "RangeFormatting skipped: formatting is disabled",
 			logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
 		return []protocol.TextEdit{}, nil
 	}
 
 	content, found := s.docCache.Get(params.TextDocument.URI)
 	if !found {
-		l.Warn("Document not found in cache for range formatting", logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
+		l.Warn(ctx, "Document not found in cache for range formatting", logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
 		return nil, nil
 	}
 
@@ -233,7 +233,7 @@ func (s *Server) RangeFormatting(ctx context.Context, params *protocol.DocumentR
 
 	formatted, err := s.formatter.FormatRange(ctx, content, formatRange, nil)
 	if err != nil {
-		l.Error("Range formatting failed", logger_domain.Error(err), logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
+		l.Error(ctx, "Range formatting failed", logger_domain.Error(err), logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
 		return nil, nil
 	}
 
@@ -245,7 +245,7 @@ func (s *Server) RangeFormatting(ctx context.Context, params *protocol.DocumentR
 		NewText: string(formatted),
 	}
 
-	l.Debug("Range formatting completed successfully",
+	l.Debug(ctx, "Range formatting completed successfully",
 		logger_domain.String(keyURI, params.TextDocument.URI.Filename()),
 		logger_domain.Int(logKeyOriginalSize, len(content)),
 		logger_domain.Int(logKeyFormattedSize, len(formatted)))
@@ -265,20 +265,20 @@ func (s *Server) RangeFormatting(ctx context.Context, params *protocol.DocumentR
 func (s *Server) OnTypeFormatting(ctx context.Context, params *protocol.DocumentOnTypeFormattingParams) ([]protocol.TextEdit, error) {
 	ctx, l := logger_domain.From(ctx, log)
 
-	l.Debug("OnTypeFormatting request received",
+	l.Debug(ctx, "OnTypeFormatting request received",
 		logger_domain.String(keyURI, params.TextDocument.URI.Filename()),
 		logger_domain.Field(keyPosition, params.Position),
 		logger_domain.String("char", params.Ch))
 
 	if !s.formattingEnabled {
-		l.Debug("OnTypeFormatting skipped: formatting is disabled",
+		l.Debug(ctx, "OnTypeFormatting skipped: formatting is disabled",
 			logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
 		return []protocol.TextEdit{}, nil
 	}
 
 	content, found := s.docCache.Get(params.TextDocument.URI)
 	if !found {
-		l.Warn("Document not found in cache for on-type formatting", logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
+		l.Warn(ctx, "Document not found in cache for on-type formatting", logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
 		return nil, nil
 	}
 
@@ -286,7 +286,7 @@ func (s *Server) OnTypeFormatting(ctx context.Context, params *protocol.Document
 
 	formatted, err := s.formatter.FormatRange(ctx, content, formatRange, nil)
 	if err != nil {
-		l.Error("On-type formatting failed", logger_domain.Error(err), logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
+		l.Error(ctx, "On-type formatting failed", logger_domain.Error(err), logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
 		return nil, nil
 	}
 
@@ -298,7 +298,7 @@ func (s *Server) OnTypeFormatting(ctx context.Context, params *protocol.Document
 		NewText: string(formatted),
 	}
 
-	l.Debug("On-type formatting completed successfully",
+	l.Debug(ctx, "On-type formatting completed successfully",
 		logger_domain.String(keyURI, params.TextDocument.URI.Filename()),
 		logger_domain.Int(logKeyOriginalSize, len(content)),
 		logger_domain.Int(logKeyFormattedSize, len(formatted)))
@@ -315,10 +315,10 @@ func (s *Server) OnTypeFormatting(ctx context.Context, params *protocol.Document
 func (s *Server) DidOpenTextDocument(ctx context.Context, params *protocol.DidOpenTextDocumentParams) error {
 	_, l := logger_domain.From(ctx, log)
 
-	l.Debug("DidOpen", logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
+	l.Debug(ctx, "DidOpen", logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
 
 	gen := s.workspace.UpdateDocument(params.TextDocument.URI, []byte(params.TextDocument.Text), params.TextDocument.Version)
-	s.runDocumentAnalysisBounded(params.TextDocument.URI, "didOpen", gen, s.syncGoplsOverlayForDocument)
+	s.runDocumentAnalysisAfter(params.TextDocument.URI, "didOpen", gen, 0, s.syncGoplsOverlayForDocument)
 
 	return nil
 }
@@ -332,11 +332,12 @@ func (s *Server) DidOpenTextDocument(ctx context.Context, params *protocol.DidOp
 func (s *Server) DidChangeTextDocument(ctx context.Context, params *protocol.DidChangeTextDocumentParams) error {
 	_, l := logger_domain.From(ctx, log)
 
-	l.Debug("DidChange", logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
+	l.Debug(ctx, "DidChange", logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
 
 	if len(params.ContentChanges) > 0 {
-		gen := s.workspace.UpdateDocument(params.TextDocument.URI, []byte(params.ContentChanges[0].Text), params.TextDocument.Version)
-		s.runDocumentAnalysisBounded(params.TextDocument.URI, "didChange", gen, s.syncGoplsOverlayForDocument)
+		content := []byte(params.ContentChanges[0].Text)
+		gen := s.workspace.UpdateDocument(params.TextDocument.URI, content, params.TextDocument.Version)
+		s.runEditAnalysis(params.TextDocument.URI, gen, content, s.syncGoplsOverlayForDocument)
 	}
 
 	return nil
@@ -351,13 +352,13 @@ func (s *Server) DidChangeTextDocument(ctx context.Context, params *protocol.Did
 func (s *Server) DidSaveTextDocument(ctx context.Context, params *protocol.DidSaveTextDocumentParams) error {
 	_, l := logger_domain.From(ctx, log)
 
-	l.Debug("DidSave", logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
+	l.Debug(ctx, "DidSave", logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
 
 	if params.Text != "" {
 		s.workspace.UpdateDocument(params.TextDocument.URI, []byte(params.Text), 0)
 	}
 
-	s.runDocumentAnalysisBounded(params.TextDocument.URI, "didSave", s.workspace.currentGeneration(params.TextDocument.URI), s.syncGoplsOverlayForDocument)
+	s.runDocumentAnalysisAfter(params.TextDocument.URI, "didSave", s.workspace.currentGeneration(params.TextDocument.URI), 0, s.syncGoplsOverlayForDocument)
 
 	return nil
 }
@@ -371,7 +372,7 @@ func (s *Server) DidSaveTextDocument(ctx context.Context, params *protocol.DidSa
 func (s *Server) DidCloseTextDocument(ctx context.Context, params *protocol.DidCloseTextDocumentParams) error {
 	ctx, l := logger_domain.From(ctx, log)
 
-	l.Debug("DidClose", logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
+	l.Debug(ctx, "DidClose", logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
 
 	uri := params.TextDocument.URI
 	s.workspace.RemoveDocument(ctx, uri)

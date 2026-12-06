@@ -60,7 +60,7 @@ func (s *service) validateMigrationParams(
 	}
 
 	_, l := logger_domain.From(ctx, log)
-	l.Trace("Starting migration",
+	l.Trace(ctx, "Starting migration",
 		logger_domain.String("source", params.SourceProvider),
 		logger_domain.String("destination", params.DestinationProvider),
 		logger_domain.Int("object_count", len(params.Keys)),
@@ -223,7 +223,7 @@ func (*service) migrateObject(
 
 	if params.RemoveSourceAfterSuccess {
 		if err := srcProvider.Remove(ctx, getParams); err != nil {
-			l.Warn("Migration successful, but failed to remove source object",
+			l.Warn(ctx, "Migration successful, but failed to remove source object",
 				logger_domain.String("key", key),
 				logger_domain.String("source_provider", params.SourceProvider),
 				logger_domain.Error(err),
@@ -231,7 +231,7 @@ func (*service) migrateObject(
 		}
 	}
 
-	l.Trace("Successfully migrated object", logger_domain.String("key", key))
+	l.Trace(ctx, "Successfully migrated object", logger_domain.String("key", key))
 	return nil
 }
 

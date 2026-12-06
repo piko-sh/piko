@@ -43,9 +43,7 @@ const (
 // it must not be read once the request has finished. Work that outlives the request takes
 // its context from DetachRequestContext, which carries an unpooled snapshot instead.
 type PikoRequestCtx struct {
-	// cachedLogger stores a request-scoped logger (as logger_domain.Logger), guarded by mu.
-	// Set lazily by logger_domain.From on first call per request through StoreCachedLogger;
-	// subsequent calls read it through CachedLoggerValue.
+	// cachedLogger holds the first request logger stored under mu.
 	cachedLogger any
 
 	// pinnedRunner holds the first manifest runner selected for this request under mu.
@@ -347,10 +345,10 @@ func (p *PikoRequestCtx) StorePinnedRunner(runner any) any {
 
 // CachedLoggerValue returns the request-scoped logger cached on the carrier.
 //
-// Returns any which is the cached logger (as logger_domain.Logger), or nil when none has
+// Returns any which is the cached logger (as *logger_domain.Logger), or nil when none has
 // been cached yet.
 //
-// Safe for concurrent use; mu guards the read.
+// Concurrency: Reads are safe while another goroutine stores the logger.
 func (p *PikoRequestCtx) CachedLoggerValue() any {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -361,12 +359,11 @@ func (p *PikoRequestCtx) CachedLoggerValue() any {
 // StoreCachedLogger caches candidate as the request-scoped logger unless another
 // goroutine cached one first.
 //
-// Takes candidate (any) which is the logger (as logger_domain.Logger) to cache.
+// Takes candidate (any) which is the logger (as *logger_domain.Logger) to cache.
 //
 // Returns any which is either candidate or the logger cached before this call.
 //
-// Safe for concurrent use; mu is held across the check and the store, so every goroutine
-// of a request agrees on one logger.
+// Concurrency: Concurrent calls return the first cached logger.
 func (p *PikoRequestCtx) StoreCachedLogger(candidate any) any {
 	p.mu.Lock()
 	defer p.mu.Unlock()

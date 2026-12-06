@@ -19,13 +19,7 @@
 package builder_lite_test
 
 import (
-	"context"
-	"os"
-	"testing"
-
-	"piko.sh/piko/internal/inspector/inspector_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
-	"piko.sh/piko/internal/testutil/leakcheck"
 )
 
 var (
@@ -41,28 +35,3 @@ var (
 		"net/http",
 	}
 )
-
-func TestMain(m *testing.M) {
-	ctx := context.Background()
-
-	var err error
-	testStdlibData, err = inspector_domain.GenerateStdlibTypeDataWithPackages(
-		ctx,
-		MinimalStdlibPackages,
-		nil,
-	)
-	if err != nil {
-
-		_, _ = os.Stderr.WriteString("Failed to generate test stdlib: " + err.Error() + "\n")
-		os.Exit(1)
-	}
-
-	code := m.Run()
-	if code == 0 {
-		if err := leakcheck.FindLeaks(); err != nil {
-			_, _ = os.Stderr.WriteString("goleak: " + err.Error() + "\n")
-			os.Exit(1)
-		}
-	}
-	os.Exit(code)
-}

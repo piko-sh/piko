@@ -22,6 +22,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"sync"
@@ -31,6 +32,8 @@ import (
 	"github.com/ollama/ollama/api"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/wdk/logger"
 )
 
 func TestShortDigest(t *testing.T) {
@@ -315,4 +318,78 @@ func TestNewOllamaProvider_RejectsInvalidHost(t *testing.T) {
 	provider, err := NewOllamaProvider(Config{Host: "http://[::1]:namedport"})
 	require.Error(t, err)
 	assert.Nil(t, provider)
+}
+
+type progressRecord struct {
+	attrs   map[string]string
+	message string
+}
+
+type progressSink struct {
+	records []progressRecord
+}
+
+func (*progressSink) Enabled(context.Context, slog.Level) bool { return true }
+
+func (s *progressSink) Handle(_ context.Context, record slog.Record) error {
+	attrs := map[string]string{}
+	record.Attrs(func(attribute slog.Attr) bool {
+		attrs[attribute.Key] = attribute.Value.String()
+		return true
+	})
+	s.records = append(s.records, progressRecord{attrs: attrs, message: record.Message})
+	return nil
+}
+
+func (s *progressSink) WithAttrs([]slog.Attr) slog.Handler { return s }
+
+func (s *progressSink) WithGroup(string) slog.Handler { return s }
+
+func TestPullTracker_OnProgressLogsThroughTheContextLogger(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name      string
+		responses []api.ProgressResponse
+		want      []string
+	}{
+		{
+			name: "each new layer is logged once",
+			responses: []api.ProgressResponse{
+				{Digest: "sha256:aaaaaaaaaaaaaaaa", Total: 10, Completed: 1},
+				{Digest: "sha256:aaaaaaaaaaaaaaaa", Total: 10, Completed: 5},
+				{Digest: "sha256:bbbbbbbbbbbbbbbb", Total: 20, Completed: 1},
+			},
+			want: []string{"Downloading layer", "Downloading layer"},
+		},
+		{
+			name: "a status is logged when it changes",
+			responses: []api.ProgressResponse{
+				{Status: "pulling manifest"},
+				{Status: "pulling manifest"},
+				{Status: "verifying sha256 digest"},
+			},
+			want: []string{"Pulling model", "Pulling model"},
+		},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			sink := &progressSink{}
+			ctx := logger.WithLogger(t.Context(), logger_domain.New(slog.New(sink), "ollama-test"))
+			tracker := newPullTracker("llama3")
+			for _, response := range tc.responses {
+				require.NoError(t, tracker.onProgress(ctx, response))
+			}
+
+			messages := make([]string, 0, len(sink.records))
+			for _, record := range sink.records {
+				messages = append(messages, record.message)
+				assert.Equal(t, "llama3", record.attrs[logKeyModel])
+			}
+			assert.Equal(t, tc.want, messages)
+		})
+	}
 }

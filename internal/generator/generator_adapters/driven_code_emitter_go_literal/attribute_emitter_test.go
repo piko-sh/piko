@@ -24,74 +24,10 @@ import (
 	goast "go/ast"
 
 	"github.com/stretchr/testify/assert"
-	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 	"piko.sh/piko/internal/inspector/inspector_dto"
 )
-
-func TestEmitStaticAttributes(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		name      string
-		attrs     []ast_domain.HTMLAttribute
-		wantCount int
-	}{
-		{
-			name:      "no attributes",
-			attrs:     []ast_domain.HTMLAttribute{},
-			wantCount: 0,
-		},
-		{
-			name: "single attribute",
-			attrs: []ast_domain.HTMLAttribute{
-				{Name: "id", Value: "main"},
-			},
-			wantCount: 1,
-		},
-		{
-			name: "multiple attributes",
-			attrs: []ast_domain.HTMLAttribute{
-				{Name: "id", Value: "main"},
-				{Name: "data-value", Value: "test"},
-			},
-			wantCount: 2,
-		},
-		{
-			name: "class attribute filtered",
-			attrs: []ast_domain.HTMLAttribute{
-				{Name: "class", Value: "container"},
-			},
-			wantCount: 0,
-		},
-		{
-			name: "style attribute filtered",
-			attrs: []ast_domain.HTMLAttribute{
-				{Name: "style", Value: "color: red"},
-			},
-			wantCount: 0,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			ae := &attributeEmitter{
-				emitter:           &emitter{config: EmitterConfig{}, ctx: NewEmitterContext()},
-				expressionEmitter: &mockExpressionEmitter{},
-			}
-
-			node := createMockTemplateNode(ast_domain.NodeElement, "div", "")
-			node.Attributes = tc.attrs
-			attributeSliceExpression := &goast.SelectorExpr{X: cachedIdent("node"), Sel: cachedIdent("Attributes")}
-
-			statements := ae.emitStaticAttributes(attributeSliceExpression, node)
-
-			assert.Len(t, statements, tc.wantCount)
-		})
-	}
-}
 
 func TestEmitClassAttribute(t *testing.T) {
 	t.Parallel()
@@ -110,9 +46,9 @@ func TestEmitClassAttribute(t *testing.T) {
 			wantStmts:   0,
 		},
 		{
-			name:        "static class only",
+			name:        "static class only is a plan slot, not a writer",
 			staticClass: "container mx-auto",
-			wantStmts:   1,
+			wantStmts:   0,
 		},
 		{
 			name:            "dynamic string only",
@@ -127,7 +63,7 @@ func TestEmitClassAttribute(t *testing.T) {
 			hasDynamicClass: true,
 			dynamicType:     "string",
 			wantStmts:       2,
-			wantHelper:      "MergeClassesBytesArena",
+			wantHelper:      "BuildClassBytes4Arena",
 		},
 		{
 			name:            "dynamic []string",
@@ -160,22 +96,24 @@ func TestEmitClassAttribute(t *testing.T) {
 				node.Attributes = []ast_domain.HTMLAttribute{{Name: "class", Value: tc.staticClass}}
 			}
 			if tc.hasDynamicClass {
-				node.DirClass = &ast_domain.Directive{
+				node.SetDirective(ast_domain.DirectiveClass, &ast_domain.Directive{
 					Expression: &ast_domain.Identifier{
 						Name:          "dynamicClasses",
 						GoAnnotations: createMockAnnotation(tc.dynamicType, inspector_dto.StringablePrimitive),
 					},
-				}
+				})
 			}
 
 			nodeVar := cachedIdent("node")
-			attributeSliceExpression := &goast.SelectorExpr{X: nodeVar, Sel: cachedIdent("Attributes")}
-			statements, diagnostics := ae.emitClassAttribute(nodeVar, attributeSliceExpression, node)
+			statements, diagnostics := ae.emitClassAttribute(nodeVar, materialised(t, node, optimisation.Input{}))
 
 			assert.Empty(t, diagnostics)
 
 			if tc.wantStmts > 0 {
 				assert.GreaterOrEqual(t, len(statements), tc.wantStmts)
+			}
+			if !tc.hasDynamicClass {
+				assert.Empty(t, statements)
 			}
 
 			if tc.wantHelper != "" {
@@ -269,7 +207,7 @@ func TestBuildActionPayload(t *testing.T) {
 				Location:      ast_domain.Location{},
 			}
 
-			statements, dwVar, bufferPointerVar, diagnostics := ae.buildActionPayload(directive, nil)
+			statements, dwVar, bufferPointerVar, diagnostics := ae.buildActionPayload(directive)
 
 			if tc.wantErr {
 				assert.NotEmpty(t, diagnostics, "Should have diagnostics for invalid expression")
@@ -351,7 +289,7 @@ func TestEmitStyleAttribute(t *testing.T) {
 		wantStmts   int
 	}{
 		{name: "no style", staticStyle: "", hasDynamic: false, hasShow: false, wantStmts: 0},
-		{name: "static only", staticStyle: "color: red", hasDynamic: false, hasShow: false, wantStmts: 1},
+		{name: "static only is a plan slot, not a writer", staticStyle: "color: red", hasDynamic: false, hasShow: false, wantStmts: 0},
 		{name: "dynamic only", staticStyle: "", hasDynamic: true, hasShow: false, wantStmts: 2},
 		{name: "static + dynamic", staticStyle: "color: red", hasDynamic: true, hasShow: false, wantStmts: 2},
 		{name: "with p-show", staticStyle: "color: red", hasDynamic: false, hasShow: true, wantStmts: 3},
@@ -374,23 +312,26 @@ func TestEmitStyleAttribute(t *testing.T) {
 				node.Attributes = []ast_domain.HTMLAttribute{{Name: "style", Value: tc.staticStyle}}
 			}
 			if tc.hasDynamic {
-				node.DirStyle = &ast_domain.Directive{
+				node.SetDirective(ast_domain.DirectiveStyle, &ast_domain.Directive{
 					Expression: &ast_domain.Identifier{Name: "dynamicStyles"},
-				}
+				})
 			}
 			if tc.hasShow {
-				node.DirShow = &ast_domain.Directive{
+				node.SetDirective(ast_domain.DirectiveShow, &ast_domain.Directive{
 					Expression: &ast_domain.BooleanLiteral{Value: true},
-				}
+				})
 			}
 
 			nodeVar := cachedIdent("node")
-			statements, diagnostics := ae.emitStyleAttribute(nodeVar, node)
+			statements, diagnostics := ae.emitStyleAttribute(nodeVar, materialised(t, node, optimisation.Input{}))
 
 			assert.Empty(t, diagnostics)
 
 			if tc.wantStmts > 0 {
 				assert.GreaterOrEqual(t, len(statements), tc.wantStmts, "Expected at least %d statements", tc.wantStmts)
+			}
+			if !tc.hasDynamic && !tc.hasShow {
+				assert.Empty(t, statements)
 			}
 		})
 	}
@@ -470,10 +411,10 @@ func TestEmitStyleAttribute_TemplateLiteral(t *testing.T) {
 			ae := newAttributeEmitter(&emitter{config: EmitterConfig{}, ctx: NewEmitterContext()}, mockExpr)
 
 			node := createMockTemplateNode(ast_domain.NodeElement, "div", "")
-			node.DirStyle = &ast_domain.Directive{Expression: template}
+			node.SetDirective(ast_domain.DirectiveStyle, &ast_domain.Directive{Expression: template})
 
 			nodeVar := cachedIdent("node")
-			statements, diagnostics := ae.emitStyleAttribute(nodeVar, node)
+			statements, diagnostics := ae.emitStyleAttribute(nodeVar, materialised(t, node, optimisation.Input{}))
 
 			assert.Empty(t, diagnostics)
 			assert.GreaterOrEqual(t, len(statements), 2, "Expected at least 2 statements for dynamic style")
@@ -486,64 +427,6 @@ func TestEmitStyleAttribute_TemplateLiteral(t *testing.T) {
 				}
 			}
 			assert.True(t, foundHelper, "Expected to find %s call in generated code", tc.expectedHelper)
-		})
-	}
-}
-
-func TestEmitKeyAttribute(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		keyExpr   ast_domain.Expression
-		name      string
-		wantStmts int
-	}{
-		{
-			name:      "no key",
-			keyExpr:   nil,
-			wantStmts: 0,
-		},
-		{
-			name:      "static string key",
-			keyExpr:   &ast_domain.StringLiteral{Value: "item-1"},
-			wantStmts: 1,
-		},
-		{
-			name: "dynamic key expression",
-			keyExpr: &ast_domain.MemberExpression{
-				Base:     &ast_domain.Identifier{Name: "item"},
-				Property: &ast_domain.Identifier{Name: "ID"},
-			},
-			wantStmts: 4,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			mockExpr := &mockExpressionEmitter{
-				emitFunc: func(expression ast_domain.Expression) (goast.Expr, []goast.Stmt, []*ast_domain.Diagnostic) {
-					return cachedIdent("keyValue"), nil, nil
-				},
-				valueToStringFunc: func(goExpr goast.Expr, ann *ast_domain.GoGeneratorAnnotation) goast.Expr {
-					return &goast.CallExpr{Fun: &goast.SelectorExpr{X: cachedIdent("strconv"), Sel: cachedIdent("Itoa")}}
-				},
-			}
-
-			ae := newAttributeEmitter(&emitter{config: EmitterConfig{}, ctx: NewEmitterContext()}, mockExpr)
-
-			node := createMockTemplateNode(ast_domain.NodeElement, "div", "")
-			if tc.keyExpr != nil {
-
-				node.Key = tc.keyExpr
-			}
-
-			nodeVar := cachedIdent("node")
-			statements, diagnostics := ae.emitKeyAttribute(nodeVar, node)
-
-			assert.Empty(t, diagnostics)
-			assert.Len(t, statements, tc.wantStmts)
 		})
 	}
 }
@@ -827,229 +710,6 @@ func TestIsExpressionIntrinsicallySafe(t *testing.T) {
 	}
 }
 
-func TestEmitEventHandlers_EmptyEvents(t *testing.T) {
-	t.Parallel()
-
-	ae := &attributeEmitter{
-		emitter:           &emitter{config: EmitterConfig{}, ctx: NewEmitterContext()},
-		expressionEmitter: &mockExpressionEmitter{},
-	}
-
-	node := &ast_domain.TemplateNode{
-		NodeType: ast_domain.NodeElement,
-		TagName:  "div",
-	}
-
-	statements, diagnostics := ae.emitEventHandlers(cachedIdent("node"), node)
-
-	assert.Empty(t, statements, "Empty event lists should generate no statements")
-	assert.Empty(t, diagnostics, "Empty event lists should have no diagnostics")
-}
-
-func TestEmitEventHandlers_DirectiveFiltering(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		name           string
-		modifier       string
-		shouldGenerate bool
-	}{
-		{
-			name:           "action modifier (should generate)",
-			modifier:       "action",
-			shouldGenerate: true,
-		},
-		{
-			name:           "helper modifier (should generate)",
-			modifier:       "helper",
-			shouldGenerate: true,
-		},
-		{
-			name:           "no modifier - standard Go handler (should skip)",
-			modifier:       "",
-			shouldGenerate: false,
-		},
-		{
-			name:           "prevent modifier (should skip)",
-			modifier:       "prevent",
-			shouldGenerate: false,
-		},
-		{
-			name:           "stop modifier (should skip)",
-			modifier:       "stop",
-			shouldGenerate: false,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			mockExprEmitter := &mockExpressionEmitter{
-				emitFunc: func(expression ast_domain.Expression) (goast.Expr, []goast.Stmt, []*ast_domain.Diagnostic) {
-
-					return &goast.CallExpr{
-						Fun:  cachedIdent("handleClick"),
-						Args: []goast.Expr{},
-					}, nil, nil
-				},
-			}
-
-			ae := &attributeEmitter{
-				emitter:           &emitter{config: EmitterConfig{}, ctx: NewEmitterContext()},
-				expressionEmitter: mockExprEmitter,
-			}
-
-			node := &ast_domain.TemplateNode{
-				NodeType: ast_domain.NodeElement,
-				TagName:  "button",
-				OnEvents: map[string][]ast_domain.Directive{
-					"click": {
-						{
-							Type:     ast_domain.DirectiveOn,
-							Modifier: tc.modifier,
-							Expression: &ast_domain.CallExpression{
-								Callee: &ast_domain.Identifier{Name: "handleClick"},
-							},
-						},
-					},
-				},
-			}
-
-			statements, _ := ae.emitEventHandlers(cachedIdent("node"), node)
-
-			if tc.shouldGenerate {
-				assert.NotEmpty(t, statements, "Directive with %q modifier should generate statements", tc.modifier)
-			} else {
-				assert.Empty(t, statements, "Directive with %q modifier should NOT generate statements (standard Go handler)", tc.modifier)
-			}
-		})
-	}
-}
-
-func TestEmitEventHandlers_Sorting(t *testing.T) {
-	t.Parallel()
-
-	var processedEvents []string
-	mockExprEmitter := &mockExpressionEmitter{
-		emitFunc: func(expression ast_domain.Expression) (goast.Expr, []goast.Stmt, []*ast_domain.Diagnostic) {
-
-			if identifier, ok := expression.(*ast_domain.Identifier); ok {
-				processedEvents = append(processedEvents, identifier.Name)
-			}
-			return cachedIdent("emittedValue"), nil, nil
-		},
-	}
-
-	ae := &attributeEmitter{
-		emitter:           &emitter{config: EmitterConfig{}, ctx: NewEmitterContext()},
-		expressionEmitter: mockExprEmitter,
-	}
-
-	node := &ast_domain.TemplateNode{
-		NodeType: ast_domain.NodeElement,
-		TagName:  "div",
-		OnEvents: map[string][]ast_domain.Directive{
-			"submit": {
-				{
-					Type:     ast_domain.DirectiveOn,
-					Modifier: "action",
-					Expression: &ast_domain.CallExpression{
-						Callee: &ast_domain.Identifier{Name: "handleSubmit"},
-						Args: []ast_domain.Expression{
-							&ast_domain.Identifier{Name: "submitArg"},
-						},
-					},
-				},
-			},
-			"click": {
-				{
-					Type:     ast_domain.DirectiveOn,
-					Modifier: "action",
-					Expression: &ast_domain.CallExpression{
-						Callee: &ast_domain.Identifier{Name: "handleClick"},
-						Args: []ast_domain.Expression{
-							&ast_domain.Identifier{Name: "clickArg"},
-						},
-					},
-				},
-			},
-			"blur": {
-				{
-					Type:     ast_domain.DirectiveOn,
-					Modifier: "action",
-					Expression: &ast_domain.CallExpression{
-						Callee: &ast_domain.Identifier{Name: "handleBlur"},
-						Args: []ast_domain.Expression{
-							&ast_domain.Identifier{Name: "blurArg"},
-						},
-					},
-				},
-			},
-		},
-	}
-
-	ae.emitEventHandlers(cachedIdent("node"), node)
-
-	expectedOrder := []string{"blurArg", "clickArg", "submitArg"}
-	assert.Equal(t, expectedOrder, processedEvents, "Events must be processed in alphabetical order")
-}
-
-func TestEmitEventHandlers_OnEventsAndCustomEvents(t *testing.T) {
-	t.Parallel()
-
-	mockExprEmitter := &mockExpressionEmitter{
-		emitFunc: func(expression ast_domain.Expression) (goast.Expr, []goast.Stmt, []*ast_domain.Diagnostic) {
-			return cachedIdent("emittedValue"), nil, nil
-		},
-	}
-
-	ae := &attributeEmitter{
-		emitter:           &emitter{config: EmitterConfig{}, ctx: NewEmitterContext()},
-		expressionEmitter: mockExprEmitter,
-	}
-
-	node := &ast_domain.TemplateNode{
-		NodeType: ast_domain.NodeElement,
-		TagName:  "div",
-		OnEvents: map[string][]ast_domain.Directive{
-			"click": {
-				{
-					Type:     ast_domain.DirectiveOn,
-					Modifier: "action",
-					Expression: &ast_domain.CallExpression{
-						Callee: &ast_domain.Identifier{Name: "handleClick"},
-						Args: []ast_domain.Expression{
-							&ast_domain.IntegerLiteral{Value: 1},
-						},
-					},
-				},
-			},
-		},
-		CustomEvents: map[string][]ast_domain.Directive{
-			"custom-event": {
-				{
-					Type:     ast_domain.DirectiveEvent,
-					Modifier: "helper",
-					Expression: &ast_domain.CallExpression{
-						Callee: &ast_domain.Identifier{Name: "handleCustom"},
-						Args: []ast_domain.Expression{
-							&ast_domain.StringLiteral{Value: "test"},
-						},
-					},
-				},
-			},
-		},
-	}
-
-	statements, diagnostics := ae.emitEventHandlers(cachedIdent("node"), node)
-
-	assert.NotEmpty(t, statements, "Should generate statements for both OnEvents and CustomEvents")
-	assert.Empty(t, diagnostics, "Should have no diagnostics for valid directives")
-
-	assert.Greater(t, len(statements), 0, "Should generate at least one statement per event")
-}
-
 func containsHelperCall(statement goast.Stmt, helperName string) bool {
 	var found bool
 	goast.Inspect(statement, func(n goast.Node) bool {
@@ -1088,128 +748,6 @@ func containsCall(statement goast.Stmt, functionName string) bool {
 		return true
 	})
 	return found
-}
-
-func TestIsBindBooleanType(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		directive *ast_domain.Directive
-		name      string
-		want      bool
-	}{
-		{
-			name: "GoAnnotations with bool ResolvedType",
-			directive: &ast_domain.Directive{
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					ResolvedType: &ast_domain.ResolvedTypeInfo{
-						TypeExpression: cachedIdent("bool"),
-					},
-				},
-			},
-			want: true,
-		},
-		{
-			name: "GoAnnotations with string ResolvedType",
-			directive: &ast_domain.Directive{
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					ResolvedType: &ast_domain.ResolvedTypeInfo{
-						TypeExpression: cachedIdent("string"),
-					},
-				},
-			},
-			want: false,
-		},
-		{
-			name: "nil GoAnnotations but Expression has GoAnnotations with bool type",
-			directive: &ast_domain.Directive{
-				GoAnnotations: nil,
-				Expression: &ast_domain.Identifier{
-					GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-						ResolvedType: &ast_domain.ResolvedTypeInfo{
-							TypeExpression: cachedIdent("bool"),
-						},
-					},
-				},
-			},
-			want: true,
-		},
-		{
-			name: "nil GoAnnotations and no expression annotations",
-			directive: &ast_domain.Directive{
-				GoAnnotations: nil,
-				Expression:    &ast_domain.Identifier{Name: "something"},
-			},
-			want: false,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			got := isBindBooleanType(tc.directive)
-			assert.Equal(t, tc.want, got)
-		})
-	}
-}
-
-func TestShouldSkipDynAttrForWriter(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		dynAttr *ast_domain.DynamicAttribute
-		name    string
-		want    bool
-	}{
-		{
-			name: "class attribute",
-			dynAttr: &ast_domain.DynamicAttribute{
-				Name: "class",
-			},
-			want: true,
-		},
-		{
-			name: "style attribute",
-			dynAttr: &ast_domain.DynamicAttribute{
-				Name: "style",
-			},
-			want: true,
-		},
-		{
-			name: "src attribute with no bool annotation",
-			dynAttr: &ast_domain.DynamicAttribute{
-				Name: "src",
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					ResolvedType: &ast_domain.ResolvedTypeInfo{
-						TypeExpression: cachedIdent("string"),
-					},
-				},
-			},
-			want: false,
-		},
-		{
-			name: "disabled attribute with bool type annotation",
-			dynAttr: &ast_domain.DynamicAttribute{
-				Name: "disabled",
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					ResolvedType: &ast_domain.ResolvedTypeInfo{
-						TypeExpression: cachedIdent("bool"),
-					},
-				},
-			},
-			want: true,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			got := shouldSkipDynAttrForWriter(tc.dynAttr)
-			assert.Equal(t, tc.want, got)
-		})
-	}
 }
 
 func TestSelectBuildClassBytesHelper(t *testing.T) {
@@ -1261,98 +799,6 @@ func TestSelectActionEncoderFunc(t *testing.T) {
 			t.Parallel()
 
 			got := selectActionEncoderFunc(tc.argCount)
-			assert.Equal(t, tc.want, got)
-		})
-	}
-}
-
-func TestDirectiveHasClientScript_AttributeEmitter(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		directive                 *ast_domain.Directive
-		node                      *ast_domain.TemplateNode
-		sourcePathHasClientScript map[string]bool
-		name                      string
-		configHasClientScript     bool
-		want                      bool
-	}{
-		{
-			name: "directive has GoAnnotations with OriginalSourcePath in map (true)",
-			directive: &ast_domain.Directive{
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					OriginalSourcePath: new("comp.pk"),
-				},
-			},
-			node: &ast_domain.TemplateNode{},
-			sourcePathHasClientScript: map[string]bool{
-				"comp.pk": true,
-			},
-			configHasClientScript: false,
-			want:                  true,
-		},
-		{
-			name:      "directive has no GoAnnotations but node has OriginalSourcePath in map (true)",
-			directive: &ast_domain.Directive{},
-			node: &ast_domain.TemplateNode{
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					OriginalSourcePath: new("node-comp.pk"),
-				},
-			},
-			sourcePathHasClientScript: map[string]bool{
-				"node-comp.pk": true,
-			},
-			configHasClientScript: false,
-			want:                  true,
-		},
-		{
-			name:                      "neither has source path falls back to config HasClientScript true",
-			directive:                 &ast_domain.Directive{},
-			node:                      &ast_domain.TemplateNode{},
-			sourcePathHasClientScript: map[string]bool{},
-			configHasClientScript:     true,
-			want:                      true,
-		},
-		{
-			name:                      "neither has source path falls back to config HasClientScript false",
-			directive:                 &ast_domain.Directive{},
-			node:                      &ast_domain.TemplateNode{},
-			sourcePathHasClientScript: map[string]bool{},
-			configHasClientScript:     false,
-			want:                      false,
-		},
-		{
-			name: "directive has source path not in map but node has source path in map",
-			directive: &ast_domain.Directive{
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					OriginalSourcePath: new("unknown.pk"),
-				},
-			},
-			node: &ast_domain.TemplateNode{
-				GoAnnotations: &ast_domain.GoGeneratorAnnotation{
-					OriginalSourcePath: new("node-comp.pk"),
-				},
-			},
-			sourcePathHasClientScript: map[string]bool{
-				"node-comp.pk": true,
-			},
-			configHasClientScript: false,
-			want:                  true,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			em := requireEmitter(t)
-			em.config.SourcePathHasClientScript = tc.sourcePathHasClientScript
-			em.config.HasClientScript = tc.configHasClientScript
-
-			ne := requireNodeEmitter(t, em)
-			ae := requireAttributeEmitter(t, ne)
-
-			got := ae.directiveHasClientScript(tc.directive, tc.node)
 			assert.Equal(t, tc.want, got)
 		})
 	}
@@ -1509,243 +955,6 @@ func TestEmitMergedClassWriter(t *testing.T) {
 	})
 }
 
-func TestEmitDynamicAttributesOnly(t *testing.T) {
-	t.Parallel()
-
-	t.Run("no dynamic content produces empty result", func(t *testing.T) {
-		t.Parallel()
-
-		mockExpr := &mockExpressionEmitter{}
-		ae := newAttributeEmitter(&emitter{config: EmitterConfig{}, ctx: NewEmitterContext()}, mockExpr)
-
-		node := createMockTemplateNode(ast_domain.NodeElement, "div", "")
-		nodeVar := cachedIdent("node")
-
-		statements, diagnostics := ae.emitDynamicAttributesOnly(nodeVar, node)
-
-		assert.Empty(t, statements, "No dynamic content should produce no statements")
-		assert.Empty(t, diagnostics, "No dynamic content should produce no diagnostics")
-	})
-
-	t.Run("bind directives present produce statements", func(t *testing.T) {
-		t.Parallel()
-
-		mockExpr := &mockExpressionEmitter{
-			emitFunc: func(expression ast_domain.Expression) (goast.Expr, []goast.Stmt, []*ast_domain.Diagnostic) {
-				return cachedIdent("mockValue"), nil, nil
-			},
-		}
-		ae := newAttributeEmitter(&emitter{config: EmitterConfig{}, ctx: NewEmitterContext()}, mockExpr)
-
-		node := createMockTemplateNode(ast_domain.NodeElement, "div", "")
-		node.Binds = map[string]*ast_domain.Directive{
-			"title": {
-				Expression: &ast_domain.Identifier{
-					Name:          "titleVar",
-					GoAnnotations: createMockAnnotation("string", inspector_dto.StringablePrimitive),
-				},
-				GoAnnotations: createMockAnnotation("string", inspector_dto.StringablePrimitive),
-			},
-		}
-		nodeVar := cachedIdent("node")
-
-		statements, diagnostics := ae.emitDynamicAttributesOnly(nodeVar, node)
-
-		assert.NotEmpty(t, statements, "Bind directives should produce statements")
-		assert.Empty(t, diagnostics)
-	})
-
-	t.Run("dynamic class and style produce statements", func(t *testing.T) {
-		t.Parallel()
-
-		mockExpr := &mockExpressionEmitter{
-			emitFunc: func(expression ast_domain.Expression) (goast.Expr, []goast.Stmt, []*ast_domain.Diagnostic) {
-				return cachedIdent("dynValue"), nil, nil
-			},
-		}
-		ae := newAttributeEmitter(&emitter{config: EmitterConfig{}, ctx: NewEmitterContext()}, mockExpr)
-
-		node := createMockTemplateNode(ast_domain.NodeElement, "div", "")
-		node.DirClass = &ast_domain.Directive{
-			Expression: &ast_domain.Identifier{
-				Name:          "dynClass",
-				GoAnnotations: createMockAnnotation("string", inspector_dto.StringablePrimitive),
-			},
-		}
-		node.DirStyle = &ast_domain.Directive{
-			Expression: &ast_domain.Identifier{
-				Name:          "dynStyle",
-				GoAnnotations: createMockAnnotation("string", inspector_dto.StringablePrimitive),
-			},
-		}
-		nodeVar := cachedIdent("node")
-
-		statements, diagnostics := ae.emitDynamicAttributesOnly(nodeVar, node)
-
-		assert.NotEmpty(t, statements, "Dynamic class and style should produce statements")
-		assert.Empty(t, diagnostics)
-	})
-}
-
-func TestEmitBindAttributes(t *testing.T) {
-	t.Parallel()
-
-	t.Run("empty binds produce empty result", func(t *testing.T) {
-		t.Parallel()
-
-		mockExpr := &mockExpressionEmitter{}
-		ae := newAttributeEmitter(&emitter{config: EmitterConfig{}, ctx: NewEmitterContext()}, mockExpr)
-
-		node := createMockTemplateNode(ast_domain.NodeElement, "div", "")
-		nodeVar := cachedIdent("node")
-
-		statements, diagnostics := ae.emitBindAttributes(nodeVar, node)
-
-		assert.Empty(t, statements, "Empty binds should produce no statements")
-		assert.Empty(t, diagnostics)
-	})
-
-	t.Run("boolean bind is skipped", func(t *testing.T) {
-		t.Parallel()
-
-		mockExpr := &mockExpressionEmitter{}
-		ae := newAttributeEmitter(&emitter{config: EmitterConfig{}, ctx: NewEmitterContext()}, mockExpr)
-
-		node := createMockTemplateNode(ast_domain.NodeElement, "input", "")
-		node.Binds = map[string]*ast_domain.Directive{
-			"disabled": {
-				Expression: &ast_domain.Identifier{
-					Name:          "isDisabled",
-					GoAnnotations: createMockAnnotation("bool", inspector_dto.StringablePrimitive),
-				},
-				GoAnnotations: createMockAnnotation("bool", inspector_dto.StringablePrimitive),
-			},
-		}
-		nodeVar := cachedIdent("node")
-
-		statements, diagnostics := ae.emitBindAttributes(nodeVar, node)
-
-		assert.Empty(t, statements, "Boolean bind should be skipped and produce no statements")
-		assert.Empty(t, diagnostics)
-	})
-
-	t.Run("non-boolean bind generates writer statements", func(t *testing.T) {
-		t.Parallel()
-
-		mockExpr := &mockExpressionEmitter{
-			emitFunc: func(expression ast_domain.Expression) (goast.Expr, []goast.Stmt, []*ast_domain.Diagnostic) {
-				return cachedIdent("titleValue"), nil, nil
-			},
-		}
-		ae := newAttributeEmitter(&emitter{config: EmitterConfig{}, ctx: NewEmitterContext()}, mockExpr)
-
-		node := createMockTemplateNode(ast_domain.NodeElement, "div", "")
-		node.Binds = map[string]*ast_domain.Directive{
-			"title": {
-				Expression: &ast_domain.Identifier{
-					Name:          "titleVar",
-					GoAnnotations: createMockAnnotation("string", inspector_dto.StringablePrimitive),
-				},
-				GoAnnotations: createMockAnnotation("string", inspector_dto.StringablePrimitive),
-			},
-		}
-		nodeVar := cachedIdent("node")
-
-		statements, diagnostics := ae.emitBindAttributes(nodeVar, node)
-
-		assert.NotEmpty(t, statements, "Non-boolean bind should generate writer statements")
-		assert.Empty(t, diagnostics)
-
-		foundGetDW := false
-		for _, statement := range statements {
-			if containsCall(statement, "GetDirectWriter") {
-				foundGetDW = true
-				break
-			}
-		}
-		assert.True(t, foundGetDW, "Should generate GetDirectWriter call for non-boolean bind")
-	})
-}
-
-func TestEmitNonClassStyleDynamicAttrs(t *testing.T) {
-	t.Parallel()
-
-	t.Run("empty dynamic attributes produce empty result", func(t *testing.T) {
-		t.Parallel()
-
-		mockExpr := &mockExpressionEmitter{}
-		ae := newAttributeEmitter(&emitter{config: EmitterConfig{}, ctx: NewEmitterContext()}, mockExpr)
-
-		node := createMockTemplateNode(ast_domain.NodeElement, "div", "")
-		nodeVar := cachedIdent("node")
-
-		statements, diagnostics := ae.emitNonClassStyleDynamicAttrs(nodeVar, node)
-
-		assert.Empty(t, statements, "Empty dynamic attributes should produce no statements")
-		assert.Empty(t, diagnostics)
-	})
-
-	t.Run("class and style dynamic attributes are skipped", func(t *testing.T) {
-		t.Parallel()
-
-		mockExpr := &mockExpressionEmitter{}
-		ae := newAttributeEmitter(&emitter{config: EmitterConfig{}, ctx: NewEmitterContext()}, mockExpr)
-
-		node := createMockTemplateNode(ast_domain.NodeElement, "div", "")
-		node.DynamicAttributes = []ast_domain.DynamicAttribute{
-			{
-				Name:       "class",
-				Expression: &ast_domain.Identifier{Name: "cls"},
-			},
-			{
-				Name:       "style",
-				Expression: &ast_domain.Identifier{Name: "stl"},
-			},
-		}
-		nodeVar := cachedIdent("node")
-
-		statements, diagnostics := ae.emitNonClassStyleDynamicAttrs(nodeVar, node)
-
-		assert.Empty(t, statements, "Class and style dynamic attributes should be skipped")
-		assert.Empty(t, diagnostics)
-	})
-
-	t.Run("non-class-style non-boolean attribute generates statements", func(t *testing.T) {
-		t.Parallel()
-
-		mockExpr := &mockExpressionEmitter{
-			emitFunc: func(expression ast_domain.Expression) (goast.Expr, []goast.Stmt, []*ast_domain.Diagnostic) {
-				return cachedIdent("hrefValue"), nil, nil
-			},
-		}
-		ae := newAttributeEmitter(&emitter{config: EmitterConfig{}, ctx: NewEmitterContext()}, mockExpr)
-
-		node := createMockTemplateNode(ast_domain.NodeElement, "a", "")
-		node.DynamicAttributes = []ast_domain.DynamicAttribute{
-			{
-				Name:          "href",
-				Expression:    &ast_domain.Identifier{Name: "link"},
-				GoAnnotations: createMockAnnotation("string", inspector_dto.StringablePrimitive),
-			},
-		}
-		nodeVar := cachedIdent("node")
-
-		statements, diagnostics := ae.emitNonClassStyleDynamicAttrs(nodeVar, node)
-
-		assert.NotEmpty(t, statements, "Non-class/style non-boolean attribute should generate statements")
-		assert.Empty(t, diagnostics)
-
-		foundGetDW := false
-		for _, statement := range statements {
-			if containsCall(statement, "GetDirectWriter") {
-				foundGetDW = true
-				break
-			}
-		}
-		assert.True(t, foundGetDW, "Should generate GetDirectWriter call for non-class/style attribute")
-	})
-}
-
 func TestEmitNonBooleanDynamicAttribute(t *testing.T) {
 	t.Parallel()
 
@@ -1821,111 +1030,6 @@ func TestEmitNonBooleanDynamicAttribute(t *testing.T) {
 		}
 		assert.True(t, foundSetName, "Should generate SetName call for standard attribute")
 	})
-}
-
-func BenchmarkEmitStaticAttributes(b *testing.B) {
-	ae := &attributeEmitter{
-		emitter:           &emitter{config: EmitterConfig{}, ctx: NewEmitterContext()},
-		expressionEmitter: &mockExpressionEmitter{},
-	}
-
-	node := createMockTemplateNode(ast_domain.NodeElement, "div", "")
-	node.Attributes = []ast_domain.HTMLAttribute{
-		{Name: "id", Value: "main"},
-		{Name: "data-value", Value: "test"},
-	}
-	attributeSliceExpression := &goast.SelectorExpr{X: cachedIdent("node"), Sel: cachedIdent("Attributes")}
-
-	b.ResetTimer()
-	for b.Loop() {
-		_ = ae.emitStaticAttributes(attributeSliceExpression, node)
-	}
-}
-
-func TestEmitRefAttribute(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		name       string
-		dirRef     *ast_domain.Directive
-		hashedName string
-		wantStmts  int
-		wantNilAll bool
-	}{
-		{
-			name:       "nil DirRef returns nil",
-			dirRef:     nil,
-			hashedName: "",
-			wantNilAll: true,
-		},
-		{
-			name:       "empty RawExpression returns nil",
-			dirRef:     &ast_domain.Directive{},
-			hashedName: "",
-			wantNilAll: true,
-		},
-		{
-			name: "valid ref without HashedName produces one statement",
-			dirRef: &ast_domain.Directive{
-				RawExpression: "myRef",
-			},
-			hashedName: "",
-			wantStmts:  1,
-		},
-		{
-			name: "valid ref with HashedName produces two statements",
-			dirRef: &ast_domain.Directive{
-				RawExpression: "myRef",
-			},
-			hashedName: "abc123",
-			wantStmts:  2,
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			mockExpr := &mockExpressionEmitter{}
-			em := &emitter{config: EmitterConfig{HashedName: tc.hashedName}, ctx: NewEmitterContext()}
-			ae := newAttributeEmitter(em, mockExpr)
-
-			node := createMockTemplateNode(ast_domain.NodeElement, "div", "")
-			node.DirRef = tc.dirRef
-
-			nodeVar := cachedIdent("node")
-			statements, diagnostics := ae.emitRefAttribute(nodeVar, node)
-
-			assert.Empty(t, diagnostics, "emitRefAttribute should never return diagnostics")
-
-			if tc.wantNilAll {
-				assert.Nil(t, statements, "Expected nil statements")
-				return
-			}
-
-			require.Len(t, statements, tc.wantStmts)
-
-			foundPRef := false
-			for _, statement := range statements {
-				if containsStringLiteral(statement, "p-ref") {
-					foundPRef = true
-					break
-				}
-			}
-			assert.True(t, foundPRef, "Should contain p-ref attribute")
-
-			if tc.hashedName != "" {
-				foundPartial := false
-				for _, statement := range statements {
-					if containsStringLiteral(statement, "data-pk-partial") {
-						foundPartial = true
-						break
-					}
-				}
-				assert.True(t, foundPartial, "Should contain data-pk-partial attribute when HashedName is set")
-			}
-		})
-	}
 }
 
 func containsStringLiteral(statement goast.Stmt, value string) bool {

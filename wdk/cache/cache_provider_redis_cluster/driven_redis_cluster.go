@@ -297,7 +297,7 @@ func (a *RedisClusterAdapter[K, V]) Set(ctx context.Context, key K, value V, tag
 	}
 
 	if err := addTagsToKey(timeoutCtx, a.client, a.namespace, keyString, tags); err != nil {
-		l.Warn("Failed to add tags to key", logger.String(logKeyField, keyString), logger.Error(err))
+		l.Warn(ctx, "Failed to add tags to key", logger.String(logKeyField, keyString), logger.Error(err))
 	}
 
 	return nil
@@ -333,30 +333,30 @@ func (a *RedisClusterAdapter[K, V]) SetWithTTL(ctx context.Context, key K, value
 			return fmt.Errorf("failed to set TTL on JSON document: %w", err)
 		}
 		if err := addTagsToKey(timeoutCtx, a.client, a.namespace, keyString, tags); err != nil {
-			l.Warn("Failed to add tags to key", logger.String(logKeyField, keyString), logger.Error(err))
+			l.Warn(ctx, "Failed to add tags to key", logger.String(logKeyField, keyString), logger.Error(err))
 		}
 		return nil
 	}
 
 	encoder, err := a.registry.Get(value)
 	if err != nil {
-		l.Warn("Failed to find encoder for value", logger.String(logKeyField, keyString), logger.Error(err))
+		l.Warn(ctx, "Failed to find encoder for value", logger.String(logKeyField, keyString), logger.Error(err))
 		return fmt.Errorf("encoder not found: %w", err)
 	}
 
 	valBytes, err := encoder.MarshalAny(value)
 	if err != nil {
-		l.Warn("Failed to marshal value for Redis Cluster", logger.String(logKeyField, keyString), logger.Error(err))
+		l.Warn(ctx, "Failed to marshal value for Redis Cluster", logger.String(logKeyField, keyString), logger.Error(err))
 		return fmt.Errorf("marshal failed: %w", err)
 	}
 
 	if err := a.client.Set(timeoutCtx, keyString, valBytes, a.writeExpiry(ttl, 0)).Err(); err != nil {
-		l.Warn("Redis Cluster Set with TTL failed", logger.String(logKeyField, keyString), logger.Error(err))
+		l.Warn(ctx, "Redis Cluster Set with TTL failed", logger.String(logKeyField, keyString), logger.Error(err))
 		return fmt.Errorf("redis set failed: %w", err)
 	}
 
 	if err := addTagsToKey(timeoutCtx, a.client, a.namespace, keyString, tags); err != nil {
-		l.Warn("Failed to add tags to key", logger.String(logKeyField, keyString), logger.Error(err))
+		l.Warn(ctx, "Failed to add tags to key", logger.String(logKeyField, keyString), logger.Error(err))
 	}
 
 	return nil
@@ -378,20 +378,20 @@ func (a *RedisClusterAdapter[K, V]) prepareBulkSetItem(ctx context.Context, key 
 
 	keyString, err := a.encodeKey(key)
 	if err != nil {
-		l.Warn("Failed to encode key in BulkSet, skipping", logger.Error(err))
+		l.Warn(ctx, "Failed to encode key in BulkSet, skipping", logger.Error(err))
 		return "", nil, 0, false
 	}
 
 	encoder, err := a.registry.Get(value)
 	if err != nil {
-		l.Warn("Failed to find encoder for value in BulkSet",
+		l.Warn(ctx, "Failed to find encoder for value in BulkSet",
 			logger.String(logKeyField, keyString), logger.Error(err))
 		return "", nil, 0, false
 	}
 
 	valBytes, err := encoder.MarshalAny(value)
 	if err != nil {
-		l.Warn("Failed to marshal value for Redis Cluster in BulkSet",
+		l.Warn(ctx, "Failed to marshal value for Redis Cluster in BulkSet",
 			logger.String(logKeyField, keyString), logger.Error(err))
 		return "", nil, 0, false
 	}
@@ -455,7 +455,7 @@ func (a *RedisClusterAdapter[K, V]) BulkSet(ctx context.Context, items map[K]V, 
 	}
 
 	if _, err := pipe.Exec(timeoutCtx); err != nil {
-		l.Warn("Failed to execute BulkSet pipeline",
+		l.Warn(ctx, "Failed to execute BulkSet pipeline",
 			logger.Int("item_count", len(items)), logger.Error(err))
 		return fmt.Errorf("bulk set pipeline failed: %w", err)
 	}
@@ -486,7 +486,7 @@ func (a *RedisClusterAdapter[K, V]) Invalidate(ctx context.Context, key K) error
 	}
 
 	if err := removeKeyFromTags(timeoutCtx, a.client, a.namespace, keyString); err != nil {
-		l.Warn("Failed to remove key from tag sets", logger.String(logKeyField, keyString), logger.Error(err))
+		l.Warn(ctx, "Failed to remove key from tag sets", logger.String(logKeyField, keyString), logger.Error(err))
 	}
 
 	if err := a.client.Del(timeoutCtx, keyString).Err(); err != nil {
@@ -532,7 +532,7 @@ func (a *RedisClusterAdapter[K, V]) bulkEncodeKeys(ctx context.Context, keys []K
 	for _, key := range keys {
 		keyString, err := a.encodeKey(key)
 		if err != nil {
-			l.Warn("Failed to encode key in BulkGet, skipping", logger.Error(err))
+			l.Warn(ctx, "Failed to encode key in BulkGet, skipping", logger.Error(err))
 			continue
 		}
 		keyStrs = append(keyStrs, keyString)
@@ -555,25 +555,25 @@ func (a *RedisClusterAdapter[K, V]) processBulkGetResult(ctx context.Context, va
 
 	valString, ok := value.(string)
 	if !ok {
-		l.Warn("Unexpected value type from Redis Cluster MGET", logger.String(logKeyField, keyString))
+		l.Warn(ctx, "Unexpected value type from Redis Cluster MGET", logger.String(logKeyField, keyString))
 		return zero, false
 	}
 
 	encoder, err := a.registry.GetByType(reflect.TypeOf(zero))
 	if err != nil {
-		l.Warn("Failed to find encoder for type", logger.String(logKeyField, keyString), logger.Error(err))
+		l.Warn(ctx, "Failed to find encoder for type", logger.String(logKeyField, keyString), logger.Error(err))
 		return zero, false
 	}
 
 	unmarshalled, err := encoder.UnmarshalAny([]byte(valString))
 	if err != nil {
-		l.Warn("Failed to unmarshal value from Redis Cluster MGET", logger.String(logKeyField, keyString), logger.Error(err))
+		l.Warn(ctx, "Failed to unmarshal value from Redis Cluster MGET", logger.String(logKeyField, keyString), logger.Error(err))
 		return zero, false
 	}
 
 	result, ok := unmarshalled.(V)
 	if !ok {
-		l.Warn("Type assertion failed after unmarshal", logger.String(logKeyField, keyString))
+		l.Warn(ctx, "Type assertion failed after unmarshal", logger.String(logKeyField, keyString))
 		return zero, false
 	}
 
@@ -592,19 +592,19 @@ func (a *RedisClusterAdapter[K, V]) storeLoadedValues(ctx context.Context, loade
 	for k, v := range loaded {
 		keyString, encodeErr := a.encodeKey(k)
 		if encodeErr != nil {
-			l.Warn("Failed to encode key for loaded value, skipping", logger.Error(encodeErr))
+			l.Warn(ctx, "Failed to encode key for loaded value, skipping", logger.Error(encodeErr))
 			continue
 		}
 
 		encoder, marshalErr := a.registry.Get(v)
 		if marshalErr != nil {
-			l.Warn("Failed to find encoder for loaded value", logger.String(logKeyField, keyString), logger.Error(marshalErr))
+			l.Warn(ctx, "Failed to find encoder for loaded value", logger.String(logKeyField, keyString), logger.Error(marshalErr))
 			continue
 		}
 
 		valBytes, marshalErr := encoder.MarshalAny(v)
 		if marshalErr != nil {
-			l.Warn("Failed to marshal loaded value for Redis Cluster", logger.String(logKeyField, keyString), logger.Error(marshalErr))
+			l.Warn(ctx, "Failed to marshal loaded value for Redis Cluster", logger.String(logKeyField, keyString), logger.Error(marshalErr))
 			continue
 		}
 		pipe.Set(ctx, keyString, valBytes, a.writeExpiry(0, a.ttl))
@@ -612,7 +612,7 @@ func (a *RedisClusterAdapter[K, V]) storeLoadedValues(ctx context.Context, loade
 	}
 
 	if _, err := pipe.Exec(ctx); err != nil {
-		l.Warn("Failed to execute SET pipeline after bulk load", logger.Error(err))
+		l.Warn(ctx, "Failed to execute SET pipeline after bulk load", logger.Error(err))
 	}
 }
 
@@ -707,7 +707,7 @@ func (a *RedisClusterAdapter[K, V]) InvalidateByTags(ctx context.Context, tags .
 func (a *RedisClusterAdapter[K, V]) flushClusterUnsafe(ctx context.Context) error {
 	ctx, l := logger.From(ctx, log)
 
-	l.Warn("Executing FLUSHDB on Redis Cluster. ALL keys on ALL nodes will be deleted.",
+	l.Warn(ctx, "Executing FLUSHDB on Redis Cluster. ALL keys on ALL nodes will be deleted.",
 		logger.Bool("unsafe_mode", true))
 
 	err := a.client.ForEachMaster(ctx, func(ctx context.Context, client *redis.Client) error {
@@ -736,7 +736,7 @@ func (a *RedisClusterAdapter[K, V]) deleteBatch(ctx context.Context, batch []str
 	}
 	commands, err := pipe.Exec(ctx)
 	if err != nil && !errors.Is(err, redis.Nil) {
-		l.Warn("Failed to delete batch of keys",
+		l.Warn(ctx, "Failed to delete batch of keys",
 			logger.Int("batch_size", len(batch)), logger.Error(err))
 	}
 	var deleted int
@@ -758,7 +758,7 @@ func (a *RedisClusterAdapter[K, V]) invalidateByNamespace(ctx context.Context) e
 	scanPattern := a.namespace + "*"
 	var deletedCount atomic.Int64
 
-	l.Internal("Invalidating all keys in namespace across cluster",
+	l.Internal(ctx, "Invalidating all keys in namespace across cluster",
 		logger.String("namespace", a.namespace),
 		logger.String("pattern", scanPattern))
 
@@ -781,7 +781,7 @@ func (a *RedisClusterAdapter[K, V]) invalidateByNamespace(ctx context.Context) e
 		return scanIterator.Err()
 	})
 
-	l.Internal("InvalidateAll completed",
+	l.Internal(ctx, "InvalidateAll completed",
 		logger.String("namespace", a.namespace),
 		logger.Int("keys_deleted", int(deletedCount.Load())))
 
@@ -835,12 +835,12 @@ func (a *RedisClusterAdapter[K, V]) BulkRefresh(ctx context.Context, keys []K, b
 		defer goroutine.RecoverPanic(ctx, "cache.redisClusterBulkRefresh")
 		loaded, err := bulkLoader.BulkLoad(ctx, keys)
 		if err != nil {
-			l.Warn("Bulk refresh failed", logger.Error(err))
+			l.Warn(ctx, "Bulk refresh failed", logger.Error(err))
 			return
 		}
 		for k, v := range loaded {
 			if setErr := a.Set(ctx, k, v); setErr != nil {
-				l.Warn("Failed to set refreshed value", logger.Error(setErr))
+				l.Warn(ctx, "Failed to set refreshed value", logger.Error(setErr))
 			}
 		}
 	}()
@@ -866,7 +866,7 @@ func (a *RedisClusterAdapter[K, V]) Refresh(ctx context.Context, key K, loader c
 		value, err := loader.Load(ctx, key)
 		if err == nil {
 			if setErr := a.Set(ctx, key, value); setErr != nil {
-				l.Warn("Failed to set refreshed value", logger.Error(setErr))
+				l.Warn(ctx, "Failed to set refreshed value", logger.Error(setErr))
 			}
 		}
 		resultChan <- cache.LoadResult[V]{Value: value, Err: err}

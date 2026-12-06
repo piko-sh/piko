@@ -26,18 +26,24 @@ import (
 	"piko.sh/piko/internal/logger/logger_dto"
 )
 
-// CaptchaOptions groups the captcha provider's per-deployment settings: site key, secret
-// key, and score threshold. The provider implementation itself is selected via
-// WithDefaultCaptchaProvider and registered via WithCaptchaProvider.
+// CaptchaOptions sets the hmac_challenge secret and the default captcha score threshold.
+//
+// Cloud providers (Turnstile, reCAPTCHA v3, hCaptcha) are built by the caller with their
+// own Config, which carries their site key and secret key, and registered via
+// WithCaptchaProvider. These options never reach them.
 type CaptchaOptions struct {
-	// SiteKey is the public site key issued by the captcha provider.
-	SiteKey string
-
-	// SecretKey is the server-side verification secret.
+	// SecretKey is the HMAC secret of the built-in hmac_challenge provider, selected with
+	// the captchaProvider config key.
+	//
+	// When it is empty, a persisted or generated secret is used. Cloud providers take their
+	// secret key from their own Config.
 	SecretKey string
 
-	// ScoreThreshold is the minimum acceptable score for score-based providers such as
-	// reCAPTCHA v3 (range 0.0 to 1.0). Zero means use provider default.
+	// ScoreThreshold is the minimum acceptable score, from 0 to 1, for score-based providers
+	// such as reCAPTCHA v3.
+	//
+	// Zero means the provider's default threshold applies, and a value outside the range
+	// fails start-up.
 	ScoreThreshold float64
 }
 
@@ -49,18 +55,26 @@ type CaptchaOptions struct {
 // Returns Option which the bootstrap consumes when applied.
 func WithPublicDomain(domain string) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Network.PublicDomain = &domain
+		c.ensureOverrides().Network.PublicDomain = new(domain)
 	}
 }
 
-// WithForceHTTPS enables redirection from HTTP to HTTPS.
+// WithForceHTTPS makes the site HTTPS-only. Plain HTTP requests are redirected to the
+// same URL over HTTPS (301 for GET and HEAD, 308 for other methods).
+//
+// The option also sends HSTS, allows only https origins through CORS and marks the CSRF
+// cookie Secure. Requests count as HTTPS when they arrive over TLS or when a reverse
+// proxy reports https through X-Forwarded-Proto, Forwarded or X-Forwarded-Ssl. When
+// WithTrustedProxies is set, those headers count only on connections from a trusted
+// proxy, and otherwise they count from any peer. Enabling TLS on the server implies the
+// same behaviour.
 //
 // Takes enabled (bool) which is the value to apply.
 //
 // Returns Option which the bootstrap consumes when applied.
 func WithForceHTTPS(enabled bool) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Network.ForceHTTPS = &enabled
+		c.ensureOverrides().Network.ForceHTTPS = new(enabled)
 	}
 }
 
@@ -84,7 +98,7 @@ func WithRequestTimeout(d time.Duration) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithMaxConcurrentRequests(n int) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Network.MaxConcurrentRequests = &n
+		c.ensureOverrides().Network.MaxConcurrentRequests = new(n)
 	}
 }
 
@@ -95,7 +109,21 @@ func WithMaxConcurrentRequests(n int) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithActionMaxBodyBytes(n int64) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Network.ActionMaxBodyBytes = &n
+		c.ensureOverrides().Network.ActionMaxBodyBytes = new(n)
+	}
+}
+
+// WithMaxActionQueryArguments limits query parameters for GET and HEAD actions.
+//
+// The default is 1000 name=value pairs. Requests over the limit receive HTTP 400 with the
+// code TOO_MANY_QUERY_ARGUMENTS.
+//
+// Takes n (int) which sets the limit and must be positive.
+//
+// Returns Option which applies the query limit.
+func WithMaxActionQueryArguments(n int) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Network.MaxActionQueryArguments = new(n)
 	}
 }
 
@@ -107,7 +135,7 @@ func WithActionMaxBodyBytes(n int64) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithMaxMultipartFormBytes(n int64) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Network.MaxMultipartFormBytes = &n
+		c.ensureOverrides().Network.MaxMultipartFormBytes = new(n)
 	}
 }
 
@@ -131,7 +159,7 @@ func WithDefaultMaxSSEDuration(d time.Duration) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithAutoNextPort(enabled bool) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Network.AutoNextPort = &enabled
+		c.ensureOverrides().Network.AutoNextPort = new(enabled)
 	}
 }
 
@@ -143,7 +171,7 @@ func WithAutoNextPort(enabled bool) Option {
 // Returns Option which applies the setting to the container.
 func WithBindAddress(address string) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Network.BindAddress = &address
+		c.ensureOverrides().Network.BindAddress = new(address)
 	}
 }
 
@@ -156,7 +184,7 @@ func WithBindAddress(address string) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithEncryptionKey(key string) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Security.EncryptionKey = &key
+		c.ensureOverrides().Security.EncryptionKey = new(key)
 	}
 }
 
@@ -168,7 +196,7 @@ func WithEncryptionKey(key string) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithDataKeyCacheTTL(d time.Duration) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Security.DataKeyCacheTTL = &d
+		c.ensureOverrides().Security.DataKeyCacheTTL = new(d)
 	}
 }
 
@@ -179,7 +207,7 @@ func WithDataKeyCacheTTL(d time.Duration) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithDataKeyCacheMaxSize(n int) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Security.DataKeyCacheMaxSize = &n
+		c.ensureOverrides().Security.DataKeyCacheMaxSize = new(n)
 	}
 }
 
@@ -246,9 +274,10 @@ func WithReporting(r config.ReportingConfig) Option {
 	}
 }
 
-// WithCaptcha sets the per-deployment captcha settings (site key, secret, score
-// threshold). The provider implementation is selected separately via
-// WithDefaultCaptchaProvider.
+// WithCaptcha sets the hmac_challenge secret and the default threshold for score-based
+// captcha providers.
+//
+// Cloud providers use the keys supplied to WithCaptchaProvider through their own Config.
 //
 // Takes opts (CaptchaOptions) which is the value to apply.
 //
@@ -256,10 +285,47 @@ func WithReporting(r config.ReportingConfig) Option {
 func WithCaptcha(opts CaptchaOptions) Option {
 	return func(c *Container) {
 		ov := c.ensureOverrides()
-		ov.Security.CaptchaSiteKey = &opts.SiteKey
-		ov.Security.CaptchaSecretKey = &opts.SecretKey
-		if opts.ScoreThreshold > 0 {
-			ov.Security.CaptchaScoreThreshold = &opts.ScoreThreshold
+		ov.Security.CaptchaSecretKey = new(opts.SecretKey)
+		if opts.ScoreThreshold != 0 {
+			ov.Security.CaptchaScoreThreshold = new(opts.ScoreThreshold)
+		}
+	}
+}
+
+// SpamDetectionOptions configures the built-in spam detection rules engine.
+type SpamDetectionOptions struct {
+	// BlocklistPatterns lists regular expressions for the built-in blocklist rule. A field
+	// that matches any of them scores as spam.
+	//
+	// An invalid pattern fails service creation.
+	BlocklistPatterns []string
+
+	// ScoreThreshold is the composite score, from 0 to 1, at or above which a submission is
+	// rejected. Zero keeps the default of 0.7, and a value outside the range fails start-up.
+	//
+	// It also applies when detectors are registered with WithSpamDetector.
+	ScoreThreshold float64
+
+	// Enabled turns on the built-in detectors. It has no effect when detectors are
+	// registered with WithSpamDetector, because those replace the built-in set.
+	Enabled bool
+}
+
+// WithSpamDetection configures the built-in spam detection rules engine that checks
+// actions implementing SpamProtected.
+//
+// Takes opts (SpamDetectionOptions) which is the value to apply.
+//
+// Returns Option which the bootstrap consumes when applied.
+func WithSpamDetection(opts SpamDetectionOptions) Option {
+	return func(c *Container) {
+		ov := c.ensureOverrides()
+		ov.Security.SpamDetectEnabled = new(opts.Enabled)
+		if opts.ScoreThreshold != 0 {
+			ov.Security.SpamDetectScoreThreshold = new(opts.ScoreThreshold)
+		}
+		if len(opts.BlocklistPatterns) > 0 {
+			ov.Security.SpamDetectBlocklistPatterns = append([]string(nil), opts.BlocklistPatterns...)
 		}
 	}
 }
@@ -300,11 +366,25 @@ func WithDeprecatedKeyIDs(ids ...string) Option {
 	}
 }
 
-// WithLogLevel sets the application log level. Accepts standard slog level strings:
-// "debug", "info", "warn", "error".
+// WithActiveKeyID names the key that a crypto provider registered with WithCryptoProvider
+// uses for new encryptions. Without it, the provider uses the key from its own
+// configuration.
 //
-// PIKO_LOG_LEVEL environment variable, when set, overrides this option for the bootstrap
-// logger before any options apply.
+// Takes keyID (string) which is the provider's key identifier, such as a KMS key ID, ARN
+// or alias.
+//
+// Returns Option which the bootstrap consumes when applied.
+func WithActiveKeyID(keyID string) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Security.ActiveKeyID = new(keyID)
+	}
+}
+
+// WithLogLevel sets the application log level.
+//
+// The PIKO_LOG_LEVEL environment variable, when set, provides the default level.
+// WithLogLevel overrides it. Logs emitted before options apply (the init-time bootstrap
+// logger) follow PIKO_LOG_LEVEL alone.
 //
 // Takes level (string) which is the value to apply.
 //
@@ -334,7 +414,7 @@ func WithLogger(cfg logger_dto.Config) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithDatabaseDriver(driver string) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Database.Driver = &driver
+		c.ensureOverrides().Database.Driver = new(driver)
 	}
 }
 
@@ -346,7 +426,7 @@ func WithDatabaseDriver(driver string) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithPostgresURL(url string) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Database.Postgres.URL = &url
+		c.ensureOverrides().Database.Postgres.URL = new(url)
 	}
 }
 
@@ -357,7 +437,7 @@ func WithPostgresURL(url string) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithPostgresMaxConns(n int32) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Database.Postgres.MaxConns = &n
+		c.ensureOverrides().Database.Postgres.MaxConns = new(n)
 	}
 }
 
@@ -369,7 +449,7 @@ func WithPostgresMaxConns(n int32) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithPostgresMinConns(n int32) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Database.Postgres.MinConns = &n
+		c.ensureOverrides().Database.Postgres.MinConns = new(n)
 	}
 }
 
@@ -381,7 +461,7 @@ func WithPostgresMinConns(n int32) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithD1APIToken(token string) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Database.D1.APIToken = &token
+		c.ensureOverrides().Database.D1.APIToken = new(token)
 	}
 }
 
@@ -392,7 +472,7 @@ func WithD1APIToken(token string) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithD1AccountID(id string) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Database.D1.AccountID = &id
+		c.ensureOverrides().Database.D1.AccountID = new(id)
 	}
 }
 
@@ -403,7 +483,7 @@ func WithD1AccountID(id string) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithD1DatabaseID(id string) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Database.D1.DatabaseID = &id
+		c.ensureOverrides().Database.D1.DatabaseID = new(id)
 	}
 }
 
@@ -427,7 +507,7 @@ func WithOTLP(o config.OtlpConfig) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithOTLPEnabled(enabled bool) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Otlp.Enabled = &enabled
+		c.ensureOverrides().Otlp.Enabled = new(enabled)
 	}
 }
 
@@ -438,7 +518,7 @@ func WithOTLPEnabled(enabled bool) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithOTLPEndpoint(endpoint string) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Otlp.Endpoint = &endpoint
+		c.ensureOverrides().Otlp.Endpoint = new(endpoint)
 	}
 }
 
@@ -450,7 +530,7 @@ func WithOTLPEndpoint(endpoint string) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithOTLPProtocol(protocol string) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Otlp.Protocol = &protocol
+		c.ensureOverrides().Otlp.Protocol = new(protocol)
 	}
 }
 
@@ -462,7 +542,7 @@ func WithOTLPProtocol(protocol string) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithOTLPTraceSampleRate(rate float64) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Otlp.TraceSampleRate = &rate
+		c.ensureOverrides().Otlp.TraceSampleRate = new(rate)
 	}
 }
 
@@ -478,15 +558,19 @@ func WithOTLPHeaders(headers map[string]string) Option {
 	}
 }
 
-// WithOTLPInsecureTLS controls whether TLS certificate verification is disabled for the
-// OTLP connection.
+// WithOTLPInsecureTLS controls whether TLS certificate verification is skipped for the
+// OTLP connection, and defaults to false.
+//
+// The connection still uses TLS, so this suits collectors with self-signed certificates
+// in test environments. For a plaintext connection, for example to a local collector, use
+// an "http://" endpoint with WithOTLPEndpoint instead.
 //
 // Takes insecure (bool) which is the value to apply.
 //
 // Returns Option which the bootstrap consumes when applied.
 func WithOTLPInsecureTLS(insecure bool) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Otlp.TLS.Insecure = &insecure
+		c.ensureOverrides().Otlp.TLS.Insecure = new(insecure)
 	}
 }
 
@@ -497,7 +581,7 @@ func WithOTLPInsecureTLS(insecure bool) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithHealthEnabled(enabled bool) Option {
 	return func(c *Container) {
-		c.ensureOverrides().HealthProbe.Enabled = &enabled
+		c.ensureOverrides().HealthProbe.Enabled = new(enabled)
 	}
 }
 
@@ -511,7 +595,7 @@ func WithHealthEnabled(enabled bool) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithHealthBindAddress(addr string) Option {
 	return func(c *Container) {
-		c.ensureOverrides().HealthProbe.BindAddress = &addr
+		c.ensureOverrides().HealthProbe.BindAddress = new(addr)
 	}
 }
 
@@ -523,7 +607,7 @@ func WithHealthBindAddress(addr string) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithHealthMetricsEnabled(enabled bool) Option {
 	return func(c *Container) {
-		c.ensureOverrides().HealthProbe.MetricsEnabled = &enabled
+		c.ensureOverrides().HealthProbe.MetricsEnabled = new(enabled)
 	}
 }
 
@@ -534,7 +618,7 @@ func WithHealthMetricsEnabled(enabled bool) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithHealthMetricsPath(path string) Option {
 	return func(c *Container) {
-		c.ensureOverrides().HealthProbe.MetricsPath = &path
+		c.ensureOverrides().HealthProbe.MetricsPath = new(path)
 	}
 }
 
@@ -545,7 +629,7 @@ func WithHealthMetricsPath(path string) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithHealthLivePath(path string) Option {
 	return func(c *Container) {
-		c.ensureOverrides().HealthProbe.LivePath = &path
+		c.ensureOverrides().HealthProbe.LivePath = new(path)
 	}
 }
 
@@ -556,7 +640,7 @@ func WithHealthLivePath(path string) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithHealthReadyPath(path string) Option {
 	return func(c *Container) {
-		c.ensureOverrides().HealthProbe.ReadyPath = &path
+		c.ensureOverrides().HealthProbe.ReadyPath = new(path)
 	}
 }
 
@@ -579,7 +663,7 @@ func WithHealthCheckTimeout(d time.Duration) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithHealthAutoNextPort(enabled bool) Option {
 	return func(c *Container) {
-		c.ensureOverrides().HealthProbe.AutoNextPort = &enabled
+		c.ensureOverrides().HealthProbe.AutoNextPort = new(enabled)
 	}
 }
 
@@ -601,7 +685,7 @@ func WithHealthProbePort(port int) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithBaseDir(dir string) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Paths.BaseDir = &dir
+		c.ensureOverrides().Paths.BaseDir = new(dir)
 	}
 }
 
@@ -612,7 +696,7 @@ func WithBaseDir(dir string) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithComponentsSourceDir(dir string) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Paths.ComponentsSourceDir = &dir
+		c.ensureOverrides().Paths.ComponentsSourceDir = new(dir)
 	}
 }
 
@@ -623,7 +707,7 @@ func WithComponentsSourceDir(dir string) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithPagesSourceDir(dir string) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Paths.PagesSourceDir = &dir
+		c.ensureOverrides().Paths.PagesSourceDir = new(dir)
 	}
 }
 
@@ -634,7 +718,7 @@ func WithPagesSourceDir(dir string) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithPartialsSourceDir(dir string) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Paths.PartialsSourceDir = &dir
+		c.ensureOverrides().Paths.PartialsSourceDir = new(dir)
 	}
 }
 
@@ -645,7 +729,7 @@ func WithPartialsSourceDir(dir string) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithEmailsSourceDir(dir string) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Paths.EmailsSourceDir = &dir
+		c.ensureOverrides().Paths.EmailsSourceDir = new(dir)
 	}
 }
 
@@ -656,7 +740,7 @@ func WithEmailsSourceDir(dir string) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithPdfsSourceDir(dir string) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Paths.PdfsSourceDir = &dir
+		c.ensureOverrides().Paths.PdfsSourceDir = new(dir)
 	}
 }
 
@@ -668,7 +752,7 @@ func WithPdfsSourceDir(dir string) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithE2ESourceDir(dir string) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Paths.E2ESourceDir = &dir
+		c.ensureOverrides().Paths.E2ESourceDir = new(dir)
 	}
 }
 
@@ -679,7 +763,7 @@ func WithE2ESourceDir(dir string) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithAssetsSourceDir(dir string) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Paths.AssetsSourceDir = &dir
+		c.ensureOverrides().Paths.AssetsSourceDir = new(dir)
 	}
 }
 
@@ -690,7 +774,7 @@ func WithAssetsSourceDir(dir string) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithI18nSourceDir(dir string) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Paths.I18nSourceDir = &dir
+		c.ensureOverrides().Paths.I18nSourceDir = new(dir)
 	}
 }
 
@@ -701,7 +785,7 @@ func WithI18nSourceDir(dir string) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithBaseServePath(path string) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Paths.BaseServePath = &path
+		c.ensureOverrides().Paths.BaseServePath = new(path)
 	}
 }
 
@@ -712,7 +796,7 @@ func WithBaseServePath(path string) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithPartialServePath(path string) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Paths.PartialServePath = &path
+		c.ensureOverrides().Paths.PartialServePath = new(path)
 	}
 }
 
@@ -723,7 +807,7 @@ func WithPartialServePath(path string) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithActionServePath(path string) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Paths.ActionServePath = &path
+		c.ensureOverrides().Paths.ActionServePath = new(path)
 	}
 }
 
@@ -735,7 +819,7 @@ func WithActionServePath(path string) Option {
 // Returns Option which configures action response compression.
 func WithActionCompression(enabled bool) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Network.ActionCompression = &enabled
+		c.ensureOverrides().Network.ActionCompression = new(enabled)
 	}
 }
 
@@ -747,7 +831,7 @@ func WithActionCompression(enabled bool) Option {
 // Returns Option which configures the parallel batch bound.
 func WithMaxParallelBatchWorkers(workers int) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Network.MaxParallelBatchWorkers = &workers
+		c.ensureOverrides().Network.MaxParallelBatchWorkers = new(workers)
 	}
 }
 
@@ -758,7 +842,7 @@ func WithMaxParallelBatchWorkers(workers int) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithLibServePath(path string) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Paths.LibServePath = &path
+		c.ensureOverrides().Paths.LibServePath = new(path)
 	}
 }
 
@@ -769,7 +853,7 @@ func WithLibServePath(path string) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithDistServePath(path string) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Paths.DistServePath = &path
+		c.ensureOverrides().Paths.DistServePath = new(path)
 	}
 }
 
@@ -780,7 +864,7 @@ func WithDistServePath(path string) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithArtefactServePath(path string) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Paths.ArtefactServePath = &path
+		c.ensureOverrides().Paths.ArtefactServePath = new(path)
 	}
 }
 
@@ -792,7 +876,7 @@ func WithArtefactServePath(path string) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithDefaultServeMode(mode string) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Build.DefaultServeMode = &mode
+		c.ensureOverrides().Build.DefaultServeMode = new(mode)
 	}
 }
 
@@ -817,7 +901,7 @@ func WithStoragePresign(p config.StoragePresignConfig) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithStoragePresignSecret(secret string) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Storage.Presign.Secret = &secret
+		c.ensureOverrides().Storage.Presign.Secret = new(secret)
 	}
 }
 
@@ -828,7 +912,7 @@ func WithStoragePresignSecret(secret string) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithStoragePresignDefaultExpiry(d time.Duration) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Storage.Presign.DefaultExpiry = &d
+		c.ensureOverrides().Storage.Presign.DefaultExpiry = new(d)
 	}
 }
 
@@ -839,7 +923,7 @@ func WithStoragePresignDefaultExpiry(d time.Duration) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithStoragePresignMaxExpiry(d time.Duration) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Storage.Presign.MaxExpiry = &d
+		c.ensureOverrides().Storage.Presign.MaxExpiry = new(d)
 	}
 }
 
@@ -850,7 +934,7 @@ func WithStoragePresignMaxExpiry(d time.Duration) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithStoragePresignDefaultMaxSize(size int64) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Storage.Presign.DefaultMaxSize = &size
+		c.ensureOverrides().Storage.Presign.DefaultMaxSize = new(size)
 	}
 }
 
@@ -861,7 +945,7 @@ func WithStoragePresignDefaultMaxSize(size int64) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithStoragePresignMaxMaxSize(size int64) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Storage.Presign.MaxMaxSize = &size
+		c.ensureOverrides().Storage.Presign.MaxMaxSize = new(size)
 	}
 }
 
@@ -873,7 +957,7 @@ func WithStoragePresignMaxMaxSize(size int64) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithStoragePresignRateLimit(rpm int) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Storage.Presign.RateLimitPerMinute = &rpm
+		c.ensureOverrides().Storage.Presign.RateLimitPerMinute = new(rpm)
 	}
 }
 
@@ -885,7 +969,7 @@ func WithStoragePresignRateLimit(rpm int) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithI18nDefaultLocale(locale string) Option {
 	return func(c *Container) {
-		c.ensureOverrides().I18nDefaultLocale = &locale
+		c.ensureOverrides().I18nDefaultLocale = new(locale)
 	}
 }
 
@@ -897,7 +981,197 @@ func WithI18nDefaultLocale(locale string) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithCSSImportMaxDepth(n int) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Build.CSSImportMaxDepth = &n
+		c.ensureOverrides().Build.CSSImportMaxDepth = new(n)
+	}
+}
+
+// WithCoordinatorShutdownTimeout bounds how long shutdown waits for the build
+// coordinator's cancelled builds and pending annotation cache writes, together.
+//
+// Takes timeout (time.Duration) which is the bound, rounded down to whole seconds.
+//
+// Returns Option which applies the setting.
+func WithCoordinatorShutdownTimeout(timeout time.Duration) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Build.CoordinatorShutdownTimeout = new(int(timeout / time.Second))
+	}
+}
+
+// WithPageOutputMaxRecords limits the number of page outputs retained for reuse.
+//
+// Pages beyond the limit are regenerated on the next build.
+//
+// Takes n (int) which is the maximum number of records.
+//
+// Returns Option which applies the setting.
+func WithPageOutputMaxRecords(n int) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Build.PageOutputMaxRecords = new(n)
+	}
+}
+
+// WithGenerationCommitMaxFiles rejects a generation that replaces too many files before
+// writing any of them.
+//
+// Takes n (int) which is the maximum number of files.
+//
+// Returns Option which applies the setting.
+func WithGenerationCommitMaxFiles(n int) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Build.GenerationCommitMaxFiles = new(n)
+	}
+}
+
+// WithClientScriptCompileMemoBytes bounds the compiled client scripts the build remembers
+// between builds.
+//
+// Takes n (int) which is the bound in bytes.
+//
+// Returns Option which applies the setting.
+func WithClientScriptCompileMemoBytes(n int) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Build.ClientScriptCompileMemoBytes = new(n)
+	}
+}
+
+// WithGenerationCommitMaxJournalBytes rejects a generation whose commit journal would be
+// larger than the bound before replacing any file.
+//
+// Takes n (int64) which is the maximum journal size in bytes.
+//
+// Returns Option which applies the setting.
+func WithGenerationCommitMaxJournalBytes(n int64) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Build.GenerationCommitMaxJournalBytes = new(n)
+	}
+}
+
+// WithGenerationMaxStagedBytes bounds the file and client script content one generation
+// may stage.
+//
+// Takes n (int64) which is the bound in bytes.
+//
+// Returns Option which applies the setting.
+func WithGenerationMaxStagedBytes(n int64) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Build.GenerationMaxStagedBytes = new(n)
+	}
+}
+
+// WithPageOutputMaxFileBytes bounds the size of a generated file the page output ledger
+// hashes for reuse.
+//
+// Takes n (int64) which is the bound in bytes.
+//
+// Returns Option which applies the setting.
+func WithPageOutputMaxFileBytes(n int64) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Build.PageOutputMaxFileBytes = new(n)
+	}
+}
+
+// WithManifestMaxBytes limits the size of the manifest file the server will load.
+//
+// Takes n (int) which is the maximum size in bytes.
+//
+// Returns Option which applies the setting.
+func WithManifestMaxBytes(n int) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Build.ManifestMaxBytes = new(n)
+	}
+}
+
+// WithTypeCacheMaxBytes sets the total size the persisted Go type cache is kept under.
+//
+// Takes n (int) which is the maximum total size in bytes.
+//
+// Returns Option which applies the setting.
+func WithTypeCacheMaxBytes(n int) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Build.TypeCacheMaxBytes = new(n)
+	}
+}
+
+// WithTypeCacheMaxEntriesPerModule sets how many persisted Go type cache entries are kept
+// per module root.
+//
+// Takes n (int) which is the maximum number of entries.
+//
+// Returns Option which applies the setting.
+func WithTypeCacheMaxEntriesPerModule(n int) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Build.TypeCacheMaxEntriesPerModule = new(n)
+	}
+}
+
+// WithTypeCacheMaxFileBytes sets the largest persisted Go type cache file read back.
+//
+// Takes n (int64) which is the maximum file size in bytes.
+//
+// Returns Option which applies the setting.
+func WithTypeCacheMaxFileBytes(n int64) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Build.TypeCacheMaxFileBytes = new(n)
+	}
+}
+
+// WithTypeExportCacheMaxBytes sets the total size the Go dependency export data cache is
+// kept under.
+//
+// Takes n (int64) which is the maximum total size in bytes.
+//
+// Returns Option which applies the setting.
+func WithTypeExportCacheMaxBytes(n int64) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Build.TypeExportCacheMaxBytes = new(n)
+	}
+}
+
+// WithTypeLoadGoListTimeout bounds how long one go list run may take while loading Go
+// packages for type inspection.
+//
+// Takes timeout (time.Duration) which is the bound, rounded down to whole seconds.
+//
+// Returns Option which applies the setting.
+func WithTypeLoadGoListTimeout(timeout time.Duration) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Build.TypeLoadGoListTimeout = new(int(timeout / time.Second))
+	}
+}
+
+// WithTypeLoadMaxGoListOutputBytes bounds the JSON one go list run may write while
+// loading Go packages for type inspection.
+//
+// Takes n (int) which is the bound in bytes.
+//
+// Returns Option which applies the setting.
+func WithTypeLoadMaxGoListOutputBytes(n int) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Build.TypeLoadMaxGoListOutputBytes = new(n)
+	}
+}
+
+// WithTypeLoadWorkers bounds the goroutines that load Go packages concurrently for type
+// inspection.
+//
+// Takes n (int) which is the maximum number of workers.
+//
+// Returns Option which applies the setting.
+func WithTypeLoadWorkers(n int) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Build.TypeLoadWorkers = new(n)
+	}
+}
+
+// WithTypeLoadDisableListingCache makes every type load run go list instead of reusing a
+// listing saved by an earlier load.
+//
+// Takes disable (bool) which turns the saved listing off when true.
+//
+// Returns Option which applies the setting.
+func WithTypeLoadDisableListingCache(disable bool) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Build.TypeLoadDisableListingCache = new(disable)
 	}
 }
 
@@ -909,6 +1183,6 @@ func WithCSSImportMaxDepth(n int) Option {
 // Returns Option which the bootstrap consumes when applied.
 func WithCSSImportMaxBytes(n int) Option {
 	return func(c *Container) {
-		c.ensureOverrides().Build.CSSImportMaxBytes = &n
+		c.ensureOverrides().Build.CSSImportMaxBytes = new(n)
 	}
 }

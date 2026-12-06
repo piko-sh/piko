@@ -21,6 +21,7 @@ package cli
 import (
 	"fmt"
 	"io"
+	"net/http"
 )
 
 const (
@@ -52,8 +53,8 @@ func readBoundedBody(body io.Reader, maxBytes int64, tooLargeErr error) ([]byte,
 // drainAndClose discards up to maxDrainBytes from an HTTP response body before closing
 // it. Draining a small unread body may let the transport reuse the connection.
 //
-// Takes body (io.ReadCloser) which is the response body to drain and close.
-func drainAndClose(body io.ReadCloser) {
-	_, _ = io.Copy(io.Discard, io.LimitReader(body, maxDrainBytes))
-	_ = body.Close()
+// Takes response (*http.Response) which supplies the body to drain and close.
+func drainAndClose(response *http.Response) {
+	_, _ = io.Copy(io.Discard, io.LimitReader(response.Body, maxDrainBytes))
+	_ = response.Body.Close()
 }

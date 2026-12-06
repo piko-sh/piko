@@ -39,6 +39,7 @@ import (
 	"piko.sh/piko/internal/coordinator/coordinator_adapters"
 	"piko.sh/piko/internal/coordinator/coordinator_dto"
 	"piko.sh/piko/internal/generator/generator_domain"
+	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/wdk/interp/interp_provider_pipit"
 	"piko.sh/piko/wdk/json"
@@ -147,6 +148,7 @@ func startStagedServer(t *testing.T, tmpSrcDir, absTestCasePath string) stagedSe
 }
 
 func runStagedTestCase(t *testing.T, tc testCase) {
+	t.Helper()
 
 	resetGlobalStateForTestIsolation()
 
@@ -175,8 +177,12 @@ func runStagedTestCase(t *testing.T, tc testCase) {
 			result.tier2Spy.ResetStats()
 			result.introspectionSpy.ResetStats()
 
+			moduleName := stagedModuleName(t, result.srcDir)
 			entryPoints := make([]annotator_dto.EntryPoint, len(stage.TargetedEntryPoints))
 			for i, path := range stage.TargetedEntryPoints {
+				if !strings.HasPrefix(path, moduleName+"/") {
+					path = moduleName + "/" + path
+				}
 				entryPoints[i] = annotator_dto.EntryPoint{Path: path, IsPage: true}
 			}
 
@@ -298,7 +304,7 @@ func makeStagedRequest(t *testing.T, server *piko.SSRServer, url string) []byte 
 	t.Helper()
 	handler := server.GetHandler()
 	require.NotNil(t, handler, "GetHandler returned nil - daemon not built correctly")
-	request := httptest.NewRequest("GET", url, nil)
+	request := httptest.NewRequestWithContext(t.Context(), "GET", url, nil)
 	recorder := httptest.NewRecorder()
 	handler.ServeHTTP(recorder, request)
 
@@ -441,8 +447,12 @@ func assertComponentCounts(t *testing.T, stage Stage, result *annotator_dto.Proj
 
 type countingCodeEmitter struct{}
 
-func (countingCodeEmitter) EmitCode(_ context.Context, _ *annotator_dto.AnnotationResult, request generator_dto.GenerateRequest) ([]byte, []*ast_domain.Diagnostic, error) {
+func (countingCodeEmitter) EmitCode(_ context.Context, _ *annotator_dto.AnnotationResult, _ *optimisation.Result, request generator_dto.GenerateRequest) ([]byte, []*ast_domain.Diagnostic, error) {
 	return []byte("package " + request.PackageName), nil, nil
+}
+
+func (countingCodeEmitter) EmissionStats() generator_dto.EmissionStats {
+	return generator_dto.EmissionStats{}
 }
 
 type countingCodeEmitterFactory struct{}
@@ -453,8 +463,9 @@ func (countingCodeEmitterFactory) NewEmitter() generator_domain.CodeEmitterPort 
 
 func emittedArtefactCount(t *testing.T, result *annotator_dto.ProjectAnnotationResult) int {
 	t.Helper()
-	builder := generator_domain.NewComponentArtefactBuilder(countingCodeEmitterFactory{}, nil, "/project", "example.org/site", "")
-	artefacts, _, err := builder.Build(t.Context(), result, generator_dto.EmissionPolicy{})
+	builder, err := generator_domain.NewComponentArtefactBuilder(countingCodeEmitterFactory{}, nil, generator_domain.DisabledPKJSEmitter(), nil, "/project", "example.org/site")
+	require.NoError(t, err)
+	artefacts, _, err := builder.Build(t.Context(), result, generator_dto.InterpretedPolicy(generator_dto.EmissionSettings{}))
 	require.NoError(t, err, "emitting the stage's build result")
 	return len(artefacts)
 }
@@ -501,4 +512,17 @@ func replaceStageFile(targetPath string, content []byte) error {
 		return fmt.Errorf("advancing modification time of %s: %w", targetPath, chtimesErr)
 	}
 	return nil
+}
+
+func stagedModuleName(t *testing.T, srcDir string) string {
+	t.Helper()
+	goMod, err := os.ReadFile(filepath.Join(srcDir, "go.mod"))
+	require.NoError(t, err)
+	for line := range strings.SplitSeq(string(goMod), "\n") {
+		if name, found := strings.CutPrefix(strings.TrimSpace(line), "module "); found {
+			return strings.TrimSpace(name)
+		}
+	}
+	require.Fail(t, "the fixture's go.mod names no module")
+	return ""
 }

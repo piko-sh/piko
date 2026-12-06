@@ -54,7 +54,7 @@ func TestActionMetadata_Ctx(t *testing.T) {
 
 	t.Run("returns request context when initialised", func(t *testing.T) {
 		t.Parallel()
-		request := httptest.NewRequest(http.MethodGet, "/test", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 		m := &ActionMetadata{}
 		m.SetRequest(&RequestMetadata{RawRequest: request})
 
@@ -78,7 +78,7 @@ func TestActionMetadata_ClientIP(t *testing.T) {
 		pctx.ClientIP = "192.168.1.42"
 
 		ctx := WithPikoRequestCtx(context.Background(), pctx)
-		request := httptest.NewRequest(http.MethodGet, "/test", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 		request = request.WithContext(ctx)
 
 		m := &ActionMetadata{}
@@ -104,7 +104,7 @@ func TestActionMetadata_RequestID(t *testing.T) {
 		pctx.ForwardedRequestID = "req-abc-123"
 
 		ctx := WithPikoRequestCtx(context.Background(), pctx)
-		request := httptest.NewRequest(http.MethodGet, "/test", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 		request = request.WithContext(ctx)
 
 		m := &ActionMetadata{}
@@ -129,7 +129,7 @@ func TestActionMetadata_Auth(t *testing.T) {
 		defer ReleasePikoRequestCtx(pctx)
 
 		ctx := WithPikoRequestCtx(context.Background(), pctx)
-		request := httptest.NewRequest(http.MethodGet, "/test", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 		request = request.WithContext(ctx)
 
 		m := &ActionMetadata{}
@@ -145,7 +145,7 @@ func TestActionMetadata_Auth(t *testing.T) {
 		pctx.CachedAuth = &stubAuthContext{authenticated: true, userID: "user-42"}
 
 		ctx := WithPikoRequestCtx(context.Background(), pctx)
-		request := httptest.NewRequest(http.MethodGet, "/test", nil)
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 		request = request.WithContext(ctx)
 
 		m := &ActionMetadata{}

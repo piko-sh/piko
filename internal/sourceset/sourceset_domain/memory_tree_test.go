@@ -30,7 +30,7 @@ import (
 )
 
 const (
-	memoryDirMode fs.FileMode = 0o555
+	memoryDirMode  fs.FileMode = 0o555
 	memoryFileMode fs.FileMode = 0o444
 )
 
@@ -76,7 +76,7 @@ func (t *memoryTree) WalkDir(relPath string, walkFunction fs.WalkDirFunc) error 
 type memoryEntry struct {
 	name string
 	size int64
-	dir bool
+	dir  bool
 }
 
 func (e memoryEntry) Name() string { return e.name }

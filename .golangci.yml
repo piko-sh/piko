@@ -27,6 +27,9 @@ linters:
     - prealloc
     - grouper
     - exhaustive
+    - noctx
+    - bodyclose
+    - containedctx
 
   settings:
     revive:
@@ -211,6 +214,10 @@ linters:
         - 'piko\.sh/piko/internal/component/component_dto\.ComponentDefinition'
       allow-empty: true
 
+    modernize:
+      disable:
+        - embedlit
+
     goheader:
       template: |-
         Copyright 2026 PolitePixels Limited
@@ -355,6 +362,33 @@ linters:
 
       - linters: [staticcheck]
         text: "SA4006" # False positives: staticcheck does not yet recognise Go 1.26 new(value) syntax.
+
+      - path: _test\.go$
+        linters: [containedctx]
+
+      - path: internal/templater/templater_dto/request\.go$
+        linters: [containedctx]
+
+      - path: internal/render/render_domain/orchestrator\.go$
+        linters: [containedctx]
+
+      - path: wdk/contextaware/reader\.go$
+        linters: [containedctx]
+
+      - path: (internal/bootstrap/container_state|internal/lifecycle/lifecycle_domain/service|internal/logrotate/writer|internal/orchestrator/orchestrator_adapters/driven_taskdispatcher_watermill|internal/orchestrator/orchestrator_domain/(delayed_publisher|execution_pool|service)|wdk/events/events_provider_(gochannel|nats)/provider|wdk/llm/llm_provider_[a-z]+/provider|cmd/pikopls/internal/lsp/lsp_domain/server)\.go$
+        linters: [containedctx]
+
+      - path: wdk/db/db_driver_d1/tx\.go$
+        linters: [containedctx]
+
+      - path: wdk/browser/internal/browser_provider_chromedp/(actions|browser)\.go$
+        linters: [containedctx]
+
+      - path: wdk/browser/session\.go$
+        linters: [containedctx]
+
+      - path: tests/fuzz/internal/runner/
+        linters: [bodyclose]
 
       - path: tests/integration/testutil/
         linters:

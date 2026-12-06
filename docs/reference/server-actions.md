@@ -10,7 +10,7 @@ nav:
 
 # Server actions
 
-An action is a Go struct that handles a client-triggered operation such as a form submission or an RPC call. The struct embeds `piko.ActionMetadata` and implements a `Call` method with typed parameters and a typed return value. The generator registers every action struct it finds and mounts it at a conventional URL. This page describes the types and surface. For task recipes see the how-to guides on [forms](../how-to/actions/forms.md) and [streaming with SSE](../how-to/actions/streaming-with-sse.md).
+An action is a Go struct that handles a client-triggered operation such as a form submission or an RPC call. The struct embeds `piko.ActionMetadata` and implements a `Call` method with typed parameters and a typed return value. The generator registers every action struct it finds and mounts it at a conventional URL. This page describes the types and the dispatch surface. For task recipes, see the how-to guides on [forms](../how-to/actions/forms.md) and [streaming with SSE](../how-to/actions/streaming-with-sse.md).
 
 [About the action protocol](../explanation/about-the-action-protocol.md) walks through the dispatch sequence, including CSRF, parameter binding, rate limiting, and the fork between `Call` and `StreamProgress`.
 
@@ -34,23 +34,26 @@ func (a ContactSubmitAction) Call(name string, email string, message string) (Co
 
 The generated dispatch code binds incoming fields to `Call` arguments, validates them against the parameter types, and returns the response value as JSON.
 
-The generator detects the dispatch method by the exact name `Call`. A struct that defines `Handle` or `Run` instead compiles but is not mounted.
+The generator detects the dispatch method by the exact name `Call`, so a struct that defines `Handle` or `Run` instead still compiles, but the generator does not mount it.
 
 ## `ActionMetadata`
 
-Embedded field. Exposes three methods that operate on the current request.
+`piko.ActionMetadata` is an embedded field whose methods read the current request:
 
 | Method | Type | Purpose |
 |---|---|---|
-| `a.Ctx()` | `context.Context` | Request context. Cancellation propagates to any downstream IO. |
+| `a.Ctx()` | `context.Context` | Request context. Cancellation propagates to any downstream I/O. |
 | `a.Request()` | `*piko.RequestMetadata` | URL, method, headers, query parameters, form data, session, cookies. |
 | `a.Response()` | `*piko.ResponseWriter` | Set cookies, attach headers, add client-side helpers, queue field errors. |
+| `a.ClientIP()` | `string` | The client IP address that the trusted proxy chain resolved, or an empty string before the request is set up. |
+| `a.RequestID()` | `string` | The unique identifier for the request, or an empty string before the request is set up. |
+| `a.Auth()` | `piko.AuthContext` | The authentication state, or `nil` when no auth provider is configured or the request is unauthenticated. |
 
 The dispatch layer validates CSRF tokens before `Call` runs.
 
 ## `Call` signature
 
-Two shapes are valid and interchangeable:
+`Call` accepts either of two equivalent parameter shapes, which the following examples show.
 
 **Individual parameters**:
 
@@ -60,7 +63,7 @@ func (a *CustomerUpsertAction) Call(id *int64, name string, email string) (Upser
 }
 ```
 
-**Input struct** (idiomatic for actions with three or more fields or struct-level validation):
+**Input struct** (the usual choice for actions with three or more fields or with struct-level validation):
 
 ```go
 type SignupInput struct {
@@ -78,15 +81,15 @@ func (a *SignupAction) Call(input SignupInput) (SignupResponse, error) {
 
 The two are equivalent from the dispatch layer's perspective. Whether the generator sees `Call(name string, email string)` or `Call(input SignupInput)`, it emits a TypeScript call shape on the client that mirrors the Go parameters. For guidance on when each form fits best, see [about the action protocol](../explanation/about-the-action-protocol.md).
 
-The generator maps every Go parameter to a client argument position by one-for-one correspondence. `Call` signatures cannot include `context.Context`. A `context.Context` parameter would shift the index of every other argument relative to the generated client. The embedded `piko.ActionMetadata` exposes the request context through `a.Ctx()`.
+The generator maps every Go parameter to a client argument position one for one. `Call` signatures cannot include `context.Context`, because such a parameter would shift the index of every other argument relative to the generated client. The embedded `piko.ActionMetadata` exposes the request context through `a.Ctx()` instead.
 
 The dispatch layer parses the request body and maps fields to parameters or struct fields by their JSON tag (or by Go field name, for unnamed parameters). It applies `validate` rules and rejects requests whose fields fail conversion or validation before calling the method body.
 
-Pointer parameters (`*int64`, `*string`) mark a value as optional. A value type with a zero value is still considered set.
+Pointer parameters (`*int64`, `*string`) mark a value as optional. A pointer parameter is `nil` when the request leaves its key out or sends `null`, and a pointer to an input struct is `nil` when the request carries none of its fields. A value type with a zero value still counts as set.
 
 ## Typed responses
 
-The first return value is the action's own response struct, serialised to JSON. There is no generic `ActionResponse` wrapper.
+The first return value is the action's own response struct, which Piko serialises to JSON without a generic wrapper type, as in the following example.
 
 ```go
 type SignupResponse struct {
@@ -95,7 +98,7 @@ type SignupResponse struct {
 }
 ```
 
-The second return value, `error`, signals failure. See [Error handling](#error-handling).
+The second return value, `error`, signals failure, as [Error handling](#error-handling) describes.
 
 ## `Response()` helpers
 
@@ -110,6 +113,8 @@ The second return value, `error`, signals failure. See [Error handling](#error-h
 
 ### Built-in helpers
 
+The frontend runtime ships the following helpers, and some of them need a frontend module:
+
 | Helper | Arguments | Effect | Requires |
 |---|---|---|---|
 | `showToast` | `message, level, [durationMs]` | Displays a toast notification (`success`, `error`, `warning`, `info`) | `piko.ModuleToasts` |
@@ -117,7 +122,7 @@ The second return value, `error`, signals failure. See [Error handling](#error-h
 | `reloadPartial` | `alias or selector` | Refetches and re-renders a partial | `piko.ModuleModals` |
 | `redirect` | `url` | Client-side navigation | always enabled |
 
-Enable modules at bootstrap:
+Modules are enabled at bootstrap:
 
 ```go
 ssr := piko.New(
@@ -128,9 +133,11 @@ ssr := piko.New(
 
 ## Cookie helpers
 
+The `piko` package provides the following functions for building and clearing cookies:
+
 | Function | Description |
 |---|---|
-| `piko.SessionCookie(name, value, expires)` | Secure session cookie: `HttpOnly`, `Secure`, `SameSite=Lax`. |
+| `piko.SessionCookie(name, value, expires)` | Secure session cookie with `HttpOnly`, `Secure` and `SameSite=Lax`. |
 | `piko.SessionCookieInsecure(name, value, expires)` | Session cookie without the `Secure` flag, for local development over HTTP. |
 | `piko.SmartSessionCookie(name, value, expires)` | Session cookie that sets the `Secure` flag automatically based on the runtime environment (secure in production, insecure in development). |
 | `piko.ClearCookie(name)` | Expires the named cookie. |
@@ -153,19 +160,18 @@ The `piko.Cookie` constructor accepts functional options:
 
 ## Error handling
 
-`Call` returns an `error`. The dispatch layer treats different error shapes differently.
+`Call` returns an `error`, and the dispatch layer responds according to the error's shape, as the following table shows.
 
 | Error shape | HTTP status | Behaviour |
 |---|---|---|
 | `nil` | 200 | Response body is the typed response, JSON-encoded. |
-| `piko.ValidationField(field, message)` | 422 | Field-level validation error rendered into the form. |
-| `piko.NewValidationError(fields)` | 422 | Multi-field validation error. |
+| `*piko.ValidationError`, built with `piko.ValidationField(field, message)` for one field or `piko.NewValidationError(fields)` for several | 422 | Field-level validation errors rendered into the form. |
 | Other `piko.ActionError` values | Their status from 400 to 599 | Piko uses the error's status and code. |
 | Any other `error` | 500 | Piko logs the error with full detail, and the client sees a generic failure message. |
 
-Internal errors are never exposed to the client verbatim. Wrap them with `fmt.Errorf` to preserve context for logs.
+Piko never sends an internal error's text to the client, and it logs the full error chain.
 
-The dispatcher rejects invalid input before `Call` runs:
+The dispatcher rejects invalid input before `Call` runs, with the following responses:
 
 | Request problem | HTTP status | Code | Behaviour |
 |---|---|---|---|
@@ -173,25 +179,23 @@ The dispatcher rejects invalid input before `Call` runs:
 | The body, field count or slice element count exceeds a limit | 413 | `PAYLOAD_TOO_LARGE` | Applies to single calls and batches. |
 | The body is malformed or exceeds the nesting limit | 400 | | The request cannot be parsed. |
 
-An action error with a status outside 400 to 599 returns 500. If a 4xx
-error also wraps a server failure, Piko reports that failure. Recovered
-panics are logged with a stack trace.
+An action error with a status outside 400 to 599 returns 500. If a 4xx error also wraps a server failure, Piko reports that failure, and it logs recovered panics with a stack trace.
 
-If the client disconnects, Piko sends no response. Piko reports a server
-timeout as a server error. Response helpers set before an action returns
-an error are included in the error response.
+If the client disconnects, Piko sends no response. Piko reports a server timeout as a server error, and it includes any response helpers that the action set before returning an error in the error response.
 
 ## HTTP method override
+
+An action can define a `Method()` that names an HTTP method:
 
 ```go
 func (a CustomerListAction) Method() piko.HTTPMethod { return piko.MethodGet }
 ```
 
-The codegen detects the *presence* of `Method()` but ignores its return value (`internal/annotator/annotator_domain/action_type_resolver.go:266-270`). The generated registry always records `POST`. See [How to override an action's HTTP method](../how-to/actions/method-override.md) for the current behaviour and workarounds.
+The generator reads the returned constant at build time. The action then mounts under that method only, and the generated client sends it. `Method()` must be a single `return` of a `piko.Method*` constant or an HTTP method string literal, and any other body fails the build with a `T147` error. GET and HEAD actions take their arguments from the query string. See [How to override an action's HTTP method](../how-to/actions/method-override.md).
 
 ## Discovery and routing
 
-The generator scans `actions/**/*.go` at build time and registers every exported struct that embeds `piko.ActionMetadata`. The routing convention is:
+The generator scans `actions/**/*.go` at build time and registers every exported struct that embeds `piko.ActionMetadata`. Actions follow this routing convention:
 
 ```
 action package     URL
@@ -200,11 +204,11 @@ actions/customer   /_piko/actions/customer.Upsert
 actions/auth       /_piko/actions/auth.Login
 ```
 
-The package name becomes the URL segment, and the action struct name (without the `Action` suffix) becomes the method name. Configure the `_piko` prefix through `piko.WithActionServePath(...)` in `func main`. Running the project generator (`go run ./cmd/generator/main.go all`) regenerates dispatch code after adding or renaming an action.
+The package name becomes the URL segment, and the action struct name (without the `Action` suffix) becomes the method name. `piko.WithActionServePath(...)` changes the `_piko` prefix. Running the project generator (`go run ./cmd/generator/main.go all`) regenerates the dispatch code after you add or rename an action.
 
 ## Client invocation
 
-Generated TypeScript bindings expose every action through the global `action` namespace. Each action is a builder that takes its arguments and resolves through `.call()`.
+Generated TypeScript bindings expose every action through the global `action` namespace. Each action is a builder that takes its arguments and resolves through `.call()`, as in the following example.
 
 ```ts
 const result = await action.customer.Upsert({
@@ -214,30 +218,30 @@ const result = await action.customer.Upsert({
 }).call();
 ```
 
-The argument object's keys mirror the Go parameter names (or struct field JSON tags). The builder returns a thenable. An `await` on `.call()` resolves to the typed response, or throws on failure. The runtime auto-imports the bindings.
+The argument object's keys mirror the Go parameter names (or struct field JSON tags). The builder returns a thenable, so an `await` on `.call()` resolves to the typed response or throws on failure. The runtime imports the bindings automatically.
 
 ## Batch endpoint
 
-The runtime exposes a single batch endpoint at `/_piko/actions/_batch` (also under the configured `ActionServePath`) that runs multiple actions in one round-trip. The request body is JSON of shape `{ "actions": [ { "name": "<pkg>.<Method>", "args": { … } }, … ], "_csrf_ephemeral_token": "…" }`. Limits and semantics:
+The runtime exposes a single batch endpoint at `/_piko/actions/_batch` (also under the configured `ActionServePath`) that runs multiple actions in one round-trip. The request body is JSON of the shape `{ "actions": [ { "name": "<pkg>.<Method>", "args": { … } }, … ], "_csrf_ephemeral_token": "…" }`. The endpoint has the following limits and behaviour:
 
-- Maximum **100 actions per batch**; over-limit requests return HTTP 400.
+- A batch holds at most **100 actions**, and a larger batch returns HTTP 400.
 - The endpoint accepts an empty `actions` array and returns an empty results list.
-- Strategy is **continue-all, report-failures**: every action runs even when an earlier one fails.
-- The response is `{ "results": [ { "name", "data", "error", "code", "status" }, … ], "success": <bool> }` where `success` is true only when every entry has a non-error status.
+- Every action in a batch runs even when an earlier one fails, and the response reports each failure.
+- The response is `{ "results": [ { "name", "data", "error", "code", "status" }, … ], "success": <bool> }`, where `success` is true only when every entry has a non-error status.
 - The endpoint validates the ephemeral CSRF token once for the entire batch.
 
-The generated client uses this endpoint internally when callers request batching. Application code should invoke each action through the per-action builder instead of calling `_batch` directly.
+The batch endpoint is an internal transport for the generated client, which uses it when callers request batching.
 
 ## See also
 
-- [How to forms](../how-to/actions/forms.md) - end-to-end form-submission recipes.
-- [How to streaming with SSE](../how-to/actions/streaming-with-sse.md) - long-lived streaming responses.
-- [How to override an action's HTTP method](../how-to/actions/method-override.md) - `GET`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS`.
-- [How to cache action responses](../how-to/actions/caching.md) - TTL, vary-by-header, custom keys.
-- [How to rate-limit an action](../how-to/actions/rate-limiting.md) - per-IP, per-user, per-session.
-- [How to set resource limits on an action](../how-to/actions/resource-limits.md) - body-size, timeout, concurrency, SSE duration.
-- [How to testing](../how-to/testing.md) - unit-testing actions with `pikotest`.
+- [How to handle form submissions with actions](../how-to/actions/forms.md) for end-to-end form-submission recipes.
+- [How to stream action responses with SSE](../how-to/actions/streaming-with-sse.md) for long-lived streaming responses.
+- [How to override an action's HTTP method](../how-to/actions/method-override.md) for `GET`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS`.
+- [How to cache action responses](../how-to/actions/caching.md) for TTL, vary-by-header, custom keys.
+- [How to rate-limit an action](../how-to/actions/rate-limiting.md) for per-IP, per-user, per-session.
+- [How to set resource limits on an action](../how-to/actions/resource-limits.md) for body-size, timeout, concurrency, SSE duration.
+- [How to test pages, components, and actions](../how-to/testing.md) for unit-testing actions with `pikotest`.
 
 **Used in**: [Scenario 002: contact form](../../examples/scenarios/002_contact_form/), [Scenario 010: progress tracker](../../examples/scenarios/010_progress_tracker/), [Scenario 016: cached API](../../examples/scenarios/016_cached_api/), [Scenario 017: rate-limited API](../../examples/scenarios/017_rate_limited_api/).
 
-Integration tests: [`tests/integration/e2e_browser/actions_test.go`](https://github.com/piko-sh/piko/blob/master/tests/integration/e2e_browser/actions_test.go), [`tests/integration/cache_rendering/`](https://github.com/piko-sh/piko/tree/master/tests/integration/cache_rendering).
+**Integration tests**: [`tests/integration/e2e_browser/actions_test.go`](https://github.com/piko-sh/piko/blob/master/tests/integration/e2e_browser/actions_test.go), [`tests/integration/cache_rendering/`](https://github.com/piko-sh/piko/tree/master/tests/integration/cache_rendering).

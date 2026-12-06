@@ -91,7 +91,7 @@ func EnsureConnectedCallback(ctx context.Context, classDecl *js_ast.Class, regis
 	span.SetAttributes(attribute.String(propClassName, ""))
 
 	if existing := findConnectedCallback(classDecl, registry); existing != nil {
-		l.Trace("Found existing connectedCallback.")
+		l.Trace(ctx, "Found existing connectedCallback.")
 		return existing, nil
 	}
 
@@ -135,7 +135,7 @@ func InjectInitIntoConnectedCallback(ctx context.Context, connectedCallback *js_
 
 	span.SetAttributes(attribute.Int64("durationMs", time.Since(startTime).Milliseconds()))
 	ConnectedCallbackInjectionCount.Add(ctx, 1)
-	l.Trace("Injected init into connectedCallback")
+	l.Trace(ctx, "Injected init into connectedCallback")
 	span.SetStatus(codes.Ok, "Successfully injected init into connectedCallback")
 
 	return nil
@@ -152,11 +152,11 @@ func InjectInitIntoConnectedCallback(ctx context.Context, connectedCallback *js_
 // Returns error when the super() statement cannot be parsed.
 func createNewConstructor(ctx context.Context, span trace.Span, classDecl *js_ast.Class, registry *RegistryContext) (*js_ast.EFunction, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Trace("No constructor found, creating a new standard one.")
+	l.Trace(ctx, "No constructor found, creating a new standard one.")
 
 	superStmt, err := parseSnippetAsStatement("super();")
 	if err != nil {
-		l.ReportError(span, err, "Error creating super() statement")
+		l.ReportError(ctx, span, err, "Error creating super() statement")
 		return nil, fmt.Errorf("internal error creating super() statement: %w", err)
 	}
 
@@ -174,7 +174,7 @@ func createNewConstructor(ctx context.Context, span trace.Span, classDecl *js_as
 	classDecl.Properties = append([]js_ast.Property{constructorProp}, classDecl.Properties...)
 
 	ConstructorCreationCount.Add(ctx, 1)
-	l.Trace("Created new constructor")
+	l.Trace(ctx, "Created new constructor")
 	return constructor, nil
 }
 
@@ -188,11 +188,11 @@ func createNewConstructor(ctx context.Context, span trace.Span, classDecl *js_as
 // Returns error when the super() statement cannot be parsed.
 func standardiseExistingConstructor(ctx context.Context, span trace.Span, constructor *js_ast.EFunction) (*js_ast.EFunction, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Trace("Existing constructor found, standardising.")
+	l.Trace(ctx, "Existing constructor found, standardising.")
 
 	superCallStmt, err := parseSnippetAsStatement("super();")
 	if err != nil {
-		l.ReportError(span, err, "Error creating super() statement for standardisation")
+		l.ReportError(ctx, span, err, "Error creating super() statement for standardisation")
 		return nil, fmt.Errorf("internal error creating super() statement for standardisation: %w", err)
 	}
 
@@ -206,7 +206,7 @@ func standardiseExistingConstructor(ctx context.Context, span trace.Span, constr
 
 	constructor.Fn.Body.Block.Stmts = newBody
 	ConstructorStandardisationCount.Add(ctx, 1)
-	l.Trace("Standardised existing constructor")
+	l.Trace(ctx, "Standardised existing constructor")
 	return constructor, nil
 }
 
@@ -265,7 +265,7 @@ func getPropertyKeyName(key js_ast.Expr, registry *RegistryContext) string {
 // Returns error when creation fails.
 func createConnectedCallback(ctx context.Context, span trace.Span, classDecl *js_ast.Class, registry *RegistryContext) (*js_ast.EFunction, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Trace("No connectedCallback found, creating new one.")
+	l.Trace(ctx, "No connectedCallback found, creating new one.")
 
 	ccb := &js_ast.EFunction{
 		Fn: js_ast.Fn{
@@ -281,7 +281,7 @@ func createConnectedCallback(ctx context.Context, span trace.Span, classDecl *js
 	classDecl.Properties = append(classDecl.Properties, ccbProp)
 
 	ConnectedCallbackCreationCount.Add(ctx, 1)
-	l.Trace("Created new connectedCallback")
+	l.Trace(ctx, "Created new connectedCallback")
 	span.SetStatus(codes.Ok, "Connected callback created successfully")
 	return ccb, nil
 }
@@ -467,7 +467,7 @@ func findStatementInParts(ctx context.Context, parsedAST *js_ast.AST) (js_ast.St
 			if statement.Data == nil {
 				continue
 			}
-			l.Trace("parseModuleLevelStatement found statement",
+			l.Trace(ctx, "parseModuleLevelStatement found statement",
 				logger_domain.Int("partIndex", partIndex),
 				logger_domain.Int("statementIndex", statementIndex),
 				logger_domain.String("stmtType", fmt.Sprintf("%T", statement.Data)))

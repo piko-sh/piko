@@ -18,10 +18,6 @@
 
 package ast_domain
 
-// Defines port interfaces for AST caching that external adapters implement to store and
-// retrieve parsed templates. Provides ASTCache and ASTCacheService contracts with support
-// for TTL-based expiration and request-specific metadata bundling.
-
 import (
 	"context"
 	"errors"

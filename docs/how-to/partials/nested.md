@@ -1,6 +1,6 @@
 ---
-title: How to nest partials and use slots
-description: Compose partials by placing them inside other partials and projecting content through slots.
+title: How to nest partials
+description: Compose partials by placing them inside other partials and render one partial per item in a loop.
 nav:
   sidebar:
     section: "how-to"
@@ -8,13 +8,13 @@ nav:
     order: 20
 ---
 
-# How to nest partials and use slots
+# How to nest partials
 
-Partials compose freely. One partial can include another, and the caller can project content into the partial through `<piko:slot>`. This guide covers the patterns. See the [PK file format reference](../../reference/pk-file-format.md) for the full syntax.
+Partials compose freely, because one partial can include another in its own template, and a loop can render one partial per item. This guide shows both patterns, and it uses a `card` partial that accepts its content through a default slot. [How to project content into a partial with slots](../templates/slots.md) covers default slots, named slots and fallback content, and the [PK file format reference](../../reference/pk-file-format.md) has the full syntax.
 
-## Default slot
+## Nest one partial inside another
 
-A partial with a bare `<piko:slot />` accepts arbitrary content from its caller:
+The examples use a small `card` partial, which wraps whatever its caller places inside it through a default slot:
 
 ```piko
 <!-- partials/card.pk -->
@@ -25,65 +25,7 @@ A partial with a bare `<piko:slot />` accepts arbitrary content from its caller:
 </template>
 ```
 
-The caller fills the slot by placing content between the opening and closing `<piko:partial>` tags:
-
-```piko
-<piko:partial is="card">
-  <h2>Title</h2>
-  <p>Body</p>
-</piko:partial>
-```
-
-## Named slots
-
-Use `name` on the slot to project different content into different regions:
-
-```piko
-<!-- partials/article.pk -->
-<template>
-  <article>
-    <header>
-      <piko:slot name="header" />
-    </header>
-    <main>
-      <piko:slot />
-    </main>
-    <footer>
-      <piko:slot name="footer" />
-    </footer>
-  </article>
-</template>
-```
-
-The caller attaches content to a named slot with `p-slot="name"`:
-
-```piko
-<piko:partial is="article">
-  <h1 p-slot="header">My post</h1>
-  <p>The body of the post.</p>
-  <p p-slot="footer">Posted on 31 January 2026</p>
-</piko:partial>
-```
-
-Content without a `p-slot` attribute flows into the default (unnamed) slot.
-
-## Slot fallback content
-
-Place default content between `<piko:slot>` and `</piko:slot>`. It renders when the caller does not provide a slotted value:
-
-```piko
-<template>
-  <div class="panel">
-    <piko:slot>
-      <p>No content provided.</p>
-    </piko:slot>
-  </div>
-</template>
-```
-
-## Nesting partials
-
-A partial can use another partial inside its own template. Import the child and use `<piko:partial is="child-alias">`:
+A partial can use another partial inside its own template, so import the child in the script block and invoke it with `<piko:partial is="child-alias">`:
 
 ```piko
 <!-- partials/dashboard.pk -->
@@ -125,11 +67,11 @@ func Render(r *piko.RequestData, props Props) (Response, piko.Metadata, error) {
 </script>
 ```
 
-Each level adds its own scope. Nothing leaks out, and the composition remains type-checked.
+Each partial resolves `state` against its own `Render`, so the dashboard's values never mix with the card's, and the compiler still type-checks every prop.
 
-## Looping over partials
+## Render one partial per item
 
-A `p-for` loop can render one partial per item:
+When a page shows a list of similar items, put `p-for` on the partial so that it renders once for each item:
 
 ```piko
 <template>
@@ -145,12 +87,14 @@ A `p-for` loop can render one partial per item:
 </template>
 ```
 
-Specify `p-key` when looping partials so Piko can keep identities stable across updates. The leading colon evaluates each value as an expression. Piko matches the bare attribute name against the `Props` struct of the `product-card` partial. See [how to passing props to partials](passing-props.md) for the prefix-versus-bare attribute rules.
+Specify `p-key` when looping partials, so that Piko can keep each item's identity stable across updates. The leading colon evaluates each value as an expression, and Piko matches the bare attribute name against the `Props` struct of the `product-card` partial. See [how to pass props to partials](passing-props.md) for the prefix-versus-bare attribute rules.
 
 ## See also
 
-- [How to layout partials](layout.md).
-- [How to passing props to partials](passing-props.md).
-- [How to slots](../templates/slots.md) for the full slot directive reference.
+These pages cover the related tasks:
+
+- [How to use a layout partial](layout.md).
+- [How to pass props to partials](passing-props.md).
+- [How to project content into a partial with slots](../templates/slots.md) for every slot pattern.
 - [PK file format reference](../../reference/pk-file-format.md).
 - [About PK files](../../explanation/about-pk-files.md) for the partial composition model.

@@ -266,3 +266,52 @@ func TestRequestBuilder_BrokenTranslationsRenderLiterallyAndAreReported(t *testi
 		})
 	}
 }
+
+func TestRequestBuilder_QueryStringInPath(t *testing.T) {
+	testCases := []struct {
+		builder  *pikotest_domain.RequestBuilder
+		expected map[string][]string
+		name     string
+	}{
+		{
+			name:     "path query string is readable",
+			builder:  pikotest_domain.NewRequest("GET", "/search?q=golang&page=3"),
+			expected: map[string][]string{"q": {"golang"}, "page": {"3"}},
+		},
+		{
+			name:     "repeated path keys keep every value",
+			builder:  pikotest_domain.NewRequest("GET", "/search?tag=go&tag=piko"),
+			expected: map[string][]string{"tag": {"go", "piko"}},
+		},
+		{
+			name:     "explicit values follow path values for the same key",
+			builder:  pikotest_domain.NewRequest("GET", "/search?tag=go").WithQueryParam("tag", "piko"),
+			expected: map[string][]string{"tag": {"go", "piko"}},
+		},
+		{
+			name:     "explicit values combine with other path keys",
+			builder:  pikotest_domain.NewRequest("GET", "/search?q=golang").WithQueryParam("sort", "date"),
+			expected: map[string][]string{"q": {"golang"}, "sort": {"date"}},
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			request := testCase.builder.Build(context.Background())
+			_, httpRequestData := testCase.builder.BuildHTTPRequest(context.Background())
+
+			for key, values := range testCase.expected {
+				assert.Equal(t, values, request.QueryParamValues(key), "Build %s", key)
+				assert.Equal(t, values, httpRequestData.QueryParamValues(key), "BuildHTTPRequest %s", key)
+			}
+		})
+	}
+}
+
+func TestRequestBuilder_BuildHTTPRequestEncodesPathAndExplicitQuery(t *testing.T) {
+	httpRequest, _ := pikotest_domain.NewRequest("GET", "/search?tag=go").
+		WithQueryParam("tag", "piko").
+		BuildHTTPRequest(context.Background())
+
+	assert.Equal(t, []string{"go", "piko"}, httpRequest.URL.Query()["tag"])
+}

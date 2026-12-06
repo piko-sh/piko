@@ -67,7 +67,7 @@ func TestGeneratedQuerier_WithTxStaysInstrumented(t *testing.T) {
 	database, err := fakeDB()
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = database.Close() })
-	transaction, err := database.Begin()
+	transaction, err := database.BeginTx(context.Background(), nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = transaction.Rollback() })
 
@@ -89,7 +89,7 @@ func TestGeneratedQuerier_AnUninstrumentedQuerierIsUnaffected(t *testing.T) {
 	database, err := fakeDB()
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = database.Close() })
-	transaction, err := database.Begin()
+	transaction, err := database.BeginTx(context.Background(), nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = transaction.Rollback() })
 
@@ -104,7 +104,7 @@ func TestGeneratedQuerier_WithTxOnANilReceiver(t *testing.T) {
 	database, err := fakeDB()
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = database.Close() })
-	transaction, err := database.Begin()
+	transaction, err := database.BeginTx(context.Background(), nil)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = transaction.Rollback() })
 

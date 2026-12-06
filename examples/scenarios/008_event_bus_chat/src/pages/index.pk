@@ -1,6 +1,4 @@
-<!-- Composes a PKC component (pp-chat-input) and a partial (message_log)
-     that communicate via piko.bus: the component emits events, the partial listens.
-     See https://piko.sh/docs/guide/client-components -->
+<!-- The input and message log communicate through the chat-message event on piko.bus. -->
 <template>
   <div id="app">
     <h1 p-text="state.Title"></h1>

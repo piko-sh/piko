@@ -35,7 +35,7 @@ import (
 func (s *Server) Definition(ctx context.Context, params *protocol.DefinitionParams) ([]protocol.Location, error) {
 	ctx, l := logger_domain.From(ctx, log)
 
-	l.Debug("Definition request received", logger_domain.String("uri", params.TextDocument.URI.Filename()))
+	l.Debug(ctx, "Definition request received", logger_domain.String("uri", params.TextDocument.URI.Filename()))
 
 	document := s.documentWithLastKnownFallback(ctx, "Definition", params.TextDocument.URI)
 	if document == nil {

@@ -131,7 +131,7 @@ func (r *EncodingRegistry) Register(ctx context.Context, encoder AnyEncoder) err
 
 	r.encoders[t] = encoder
 	_, l := logger_domain.From(ctx, log)
-	l.Internal("Registered encoder for type",
+	l.Internal(ctx, "Registered encoder for type",
 		logger_domain.String("type", t.String()),
 		logger_domain.Int("encoder_count", len(r.encoders)))
 

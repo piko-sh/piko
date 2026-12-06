@@ -1,0 +1,18 @@
+{
+  "description": "Tests that a page whose licence comment is never closed shows a located diagnostic for the unclosed comment rather than an internal error.",
+  "lsp": {
+    "actions": [
+      {
+        "action": "didOpen",
+        "file": "pages/main.pk"
+      },
+      {
+        "action": "expectDiagnostics",
+        "file": "pages/main.pk",
+        "expectContains": [
+          "comment is never closed with -->"
+        ]
+      }
+    ]
+  }
+}

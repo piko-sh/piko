@@ -25,7 +25,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"piko.sh/piko"
 
-	categories "testcase_14_nested_loops/pages/pages_categories_40fbe79b"
+	categories "testcase_14_nested_loops/dist/pages/pages_categories_5130e719"
 )
 
 func TestNestedLoops_OuterLoop(t *testing.T) {

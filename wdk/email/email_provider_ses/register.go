@@ -48,7 +48,7 @@ func Register(
 		return err
 	}
 
-	l.Internal("AWS SES provider registered successfully")
+	l.Internal(ctx, "AWS SES provider registered successfully")
 	return nil
 }
 

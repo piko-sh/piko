@@ -675,7 +675,7 @@ func TestRateLimiter_HasLimits(t *testing.T) {
 	limiter.SetLimits("scope", 60, 0)
 	assert.True(t, limiter.HasLimits("scope"))
 
-	limiter.RemoveLimits("scope")
+	limiter.RemoveLimits(t.Context(), "scope")
 	assert.False(t, limiter.HasLimits("scope"))
 }
 

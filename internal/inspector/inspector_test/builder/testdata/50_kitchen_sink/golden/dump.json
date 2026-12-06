@@ -16,6 +16,8 @@
           "defined_in_file_path": "50_kitchen_sink/src/main.go",
           "type_string": "main.Event[T]",
           "underlying_type_string": "struct{Payload T}",
+          "canonical_type_string": "testcase_50_kitchen_sink.Event[T]",
+          "canonical_underlying_type_string": "struct{Payload T}",
           "fields": [
             {
               "declaring_pkg_path": "testcase_50_kitchen_sink",
@@ -24,6 +26,7 @@
               "declaring_type_name": "Event",
               "name": "Payload",
               "type_string": "T",
+              "canonical_type_string": "T",
               "raw_tag": "",
               "is_internal_type": false,
               "is_embedded": false,
@@ -46,6 +49,8 @@
           "defined_in_file_path": "50_kitchen_sink/src/main.go",
           "type_string": "main.Report[T]",
           "underlying_type_string": "struct{models.Auditable[uuid.UUID]; EventsByTopic map[string][]*main.Event[T]; Output *io.Writer}",
+          "canonical_type_string": "testcase_50_kitchen_sink.Report[T]",
+          "canonical_underlying_type_string": "struct{testcase_50_kitchen_sink/models.Auditable[github.com/google/uuid.UUID]; EventsByTopic map[string][]*testcase_50_kitchen_sink.Event[T]; Output *io.Writer}",
           "fields": [
             {
               "definition_file_path": "50_kitchen_sink/src/main.go",
@@ -55,11 +60,13 @@
               "declaring_type_name": "Report",
               "name": "Auditable",
               "type_string": "models.Auditable[uuid.UUID]",
+              "canonical_type_string": "testcase_50_kitchen_sink/models.Auditable[github.com/google/uuid.UUID]",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "generic_arg",
                   "type_string": "uuid.UUID",
+                  "canonical_type_string": "github.com/google/uuid.UUID",
                   "role": "generic_arg_0",
                   "underlying_type_string": "[16]byte",
                   "pkg_path": "github.com/google/uuid",
@@ -67,6 +74,7 @@
                     {
                       "type": "element",
                       "type_string": "byte",
+                      "canonical_type_string": "byte",
                       "role": "element",
                       "underlying_type_string": "byte",
                       "pkg_path": "",
@@ -97,11 +105,13 @@
               "declaring_type_name": "Report",
               "name": "EventsByTopic",
               "type_string": "map[string][]*main.Event[T]",
+              "canonical_type_string": "map[string][]*testcase_50_kitchen_sink.Event[T]",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "key",
                   "type_string": "string",
+                  "canonical_type_string": "string",
                   "role": "key",
                   "underlying_type_string": "string",
                   "pkg_path": "",
@@ -113,6 +123,7 @@
                 {
                   "type": "value",
                   "type_string": "[]*main.Event[T]",
+                  "canonical_type_string": "[]*testcase_50_kitchen_sink.Event[T]",
                   "role": "value",
                   "underlying_type_string": "[]*main.Event[T]",
                   "pkg_path": "testcase_50_kitchen_sink",
@@ -120,6 +131,7 @@
                     {
                       "type": "element",
                       "type_string": "*main.Event[T]",
+                      "canonical_type_string": "*testcase_50_kitchen_sink.Event[T]",
                       "role": "element",
                       "underlying_type_string": "*main.Event[T]",
                       "pkg_path": "testcase_50_kitchen_sink",
@@ -127,6 +139,7 @@
                         {
                           "type": "element",
                           "type_string": "main.Event[T]",
+                          "canonical_type_string": "testcase_50_kitchen_sink.Event[T]",
                           "role": "element",
                           "underlying_type_string": "struct{Payload T}",
                           "pkg_path": "testcase_50_kitchen_sink",
@@ -134,6 +147,7 @@
                             {
                               "type": "generic_arg",
                               "type_string": "T",
+                              "canonical_type_string": "T",
                               "role": "generic_arg_0",
                               "underlying_type_string": "T",
                               "pkg_path": "",
@@ -176,11 +190,13 @@
               "declaring_type_name": "Report",
               "name": "Output",
               "type_string": "*io.Writer",
+              "canonical_type_string": "*io.Writer",
               "raw_tag": "",
               "composite_parts": [
                 {
                   "type": "element",
                   "type_string": "io.Writer",
+                  "canonical_type_string": "io.Writer",
                   "role": "element",
                   "underlying_type_string": "interface{Write(p []byte) (int, error)}",
                   "pkg_path": "io",
@@ -209,6 +225,9 @@
                 "params": null,
                 "results": [
                   "uuid.UUID"
+                ],
+                "canonical_results": [
+                  "github.com/google/uuid.UUID"
                 ]
               },
               "definition_line": 25,
@@ -230,6 +249,13 @@
                   "ctx"
                 ],
                 "results": [
+                  "T",
+                  "error"
+                ],
+                "canonical_params": [
+                  "context.Context"
+                ],
+                "canonical_results": [
                   "T",
                   "error"
                 ]
@@ -263,6 +289,8 @@
           "defined_in_file_path": "50_kitchen_sink/src/models/auditable.go",
           "type_string": "models.Auditable[I]",
           "underlying_type_string": "struct{ID I}",
+          "canonical_type_string": "testcase_50_kitchen_sink/models.Auditable[I]",
+          "canonical_underlying_type_string": "struct{ID I}",
           "fields": [
             {
               "declaring_pkg_path": "testcase_50_kitchen_sink/models",
@@ -271,6 +299,7 @@
               "declaring_type_name": "Auditable",
               "name": "ID",
               "type_string": "I",
+              "canonical_type_string": "I",
               "raw_tag": "",
               "is_internal_type": false,
               "is_embedded": false,
@@ -289,6 +318,9 @@
               "signature": {
                 "params": null,
                 "results": [
+                  "I"
+                ],
+                "canonical_results": [
                   "I"
                 ]
               },
