@@ -466,6 +466,9 @@ func buildPageRouteHandler(
 ) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		if aliasedParamName != "" {
+			if redirectCatchAllTrailingSlash(w, request) {
+				return
+			}
 			aliasCatchAllParam(request, aliasedParamName)
 		}
 		pctx := daemon_dto.PikoRequestCtxFromContext(request.Context())

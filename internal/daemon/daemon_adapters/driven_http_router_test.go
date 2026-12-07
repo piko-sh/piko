@@ -2140,3 +2140,99 @@ func TestPageRoutesStaticCachedPageKeepsItsOwnCacheControl(t *testing.T) {
 	assert.Equal(t, []string{"public, max-age=0, s-maxage=3600, must-revalidate"}, recorder.Header().Values("Cache-Control"))
 	assert.Equal(t, cacheTestPageBody, recorder.Body.String())
 }
+
+func TestRedirectCatchAllTrailingSlash(t *testing.T) {
+	t.Parallel()
+
+	cases := []struct {
+		name     string
+		target   string
+		location string
+		redirect bool
+	}{
+		{name: "slashed capture redirects", target: "/articles/hello/", location: "/articles/hello", redirect: true},
+		{name: "repeated slashes collapse", target: "/articles/hello//", location: "/articles/hello", redirect: true},
+		{name: "nested capture redirects", target: "/docs/a/b/", location: "/docs/a/b", redirect: true},
+		{name: "query string preserved", target: "/articles/hello/?ref=nav", location: "/articles/hello?ref=nav", redirect: true},
+		{name: "escaped segment preserved", target: "/articles/caf%C3%A9%2Fx/", location: "/articles/caf%C3%A9%2Fx", redirect: true},
+		{name: "slashless capture served", target: "/articles/hello"},
+		{name: "nested slashless capture served", target: "/docs/a/b"},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			var redirected bool
+			router := chi.NewRouter()
+			handler := func(w http.ResponseWriter, request *http.Request) {
+				redirected = redirectCatchAllTrailingSlash(w, request)
+			}
+			router.Get("/articles/*", handler)
+			router.Get("/docs/*", handler)
+
+			req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://example.com"+tc.target, nil)
+			rec := httptest.NewRecorder()
+			router.ServeHTTP(rec, req)
+
+			assert.Equal(t, tc.redirect, redirected)
+			if tc.redirect {
+				assert.Equal(t, http.StatusPermanentRedirect, rec.Code)
+				assert.Equal(t, tc.location, rec.Header().Get("Location"))
+			}
+		})
+	}
+}
+
+func TestRedirectCatchAllTrailingSlash_NoRouteContext(t *testing.T) {
+	t.Parallel()
+
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://example.com/articles/hello/", nil)
+	rec := httptest.NewRecorder()
+
+	assert.False(t, redirectCatchAllTrailingSlash(rec, req))
+}
+
+func TestMountRoutesFromManifest_CatchAllTrailingSlashRedirects(t *testing.T) {
+	t.Parallel()
+
+	const collectionPattern = "/articles/{slug:.+}"
+	var renderedSlugs []string
+	templater := renderingTemplater()
+	baseRender := templater.RenderPageFunc
+	templater.RenderPageFunc = func(ctx context.Context, request templater_domain.RenderRequest) error {
+		renderedSlugs = append(renderedSlugs, chi.URLParam(request.Request, "slug"))
+		return baseRender(ctx, request)
+	}
+
+	page := &templater_domain.MockPageEntryView{
+		GetIsPageFunc:        func() bool { return true },
+		GetOriginalPathFunc:  func() string { return "/pages/articles/{slug}.pk" },
+		GetRoutePatternFunc:  func() string { return collectionPattern },
+		GetRoutePatternsFunc: func() map[string]string { return map[string]string{"en": collectionPattern} },
+	}
+	store := &templater_domain.MockManifestStoreView{
+		GetKeysFunc: func() []string { return []string{"pages/articles/{slug}.pk"} },
+		GetPageEntryFunc: func(key string) (templater_domain.PageEntryView, bool) {
+			return page, key == "pages/articles/{slug}.pk"
+		},
+	}
+
+	router := chi.NewRouter()
+	MountRoutesFromManifest(t.Context(), &MountRoutesConfig{
+		Router:        router,
+		Dependencies:  &daemon_domain.HTTPHandlerDependencies{Templater: templater},
+		Store:         store,
+		SiteSettings:  &config.WebsiteConfig{},
+		RouteSettings: RouteSettings{},
+	})
+
+	slashed := serveCacheTestRequest(t, router, "/articles/hello/?page=2", nil)
+	assert.Equal(t, http.StatusPermanentRedirect, slashed.Code)
+	assert.Equal(t, "/articles/hello?page=2", slashed.Header().Get("Location"))
+	assert.Empty(t, renderedSlugs, "slashed form must not render the page")
+
+	canonical := serveCacheTestRequest(t, router, "/articles/hello", nil)
+	assert.Equal(t, http.StatusOK, canonical.Code)
+	assert.Equal(t, []string{"hello"}, renderedSlugs)
+}

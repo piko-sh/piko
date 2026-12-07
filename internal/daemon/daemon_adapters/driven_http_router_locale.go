@@ -73,6 +73,45 @@ func redirectToCanonicalSlash(router chi.Router, w http.ResponseWriter, request 
 	return true
 }
 
+// redirectCatchAllTrailingSlash redirects a catch-all page request whose capture ends in
+// a slash to the slashless form.
+//
+// Takes w (http.ResponseWriter) which receives the redirect response.
+// Takes request (*http.Request) whose chi route context holds the catch-all capture.
+//
+// Returns bool which is true when a redirect response was written.
+func redirectCatchAllTrailingSlash(w http.ResponseWriter, request *http.Request) bool {
+	rctx := chi.RouteContext(request.Context())
+	if rctx == nil {
+		return false
+	}
+	capture, found := "", false
+	for i, key := range slices.Backward(rctx.URLParams.Keys) {
+		if key == chiCatchAll {
+			capture, found = rctx.URLParams.Values[i], true
+			break
+		}
+	}
+	if !found {
+		return false
+	}
+	trimmedCapture := strings.TrimRight(capture, "/")
+	if trimmedCapture == capture || trimmedCapture == "" {
+		return false
+	}
+
+	target := strings.TrimRight(request.URL.EscapedPath(), "/")
+	if !strings.HasPrefix(target, "/") || strings.HasPrefix(target, "//") {
+		return false
+	}
+	if request.URL.RawQuery != "" {
+		target += "?" + request.URL.RawQuery
+	}
+	w.Header().Set("Location", target)
+	w.WriteHeader(http.StatusPermanentRedirect)
+	return true
+}
+
 // toggleTrailingSlash returns the path with its trailing slash toggled: a trailing slash
 // is stripped, or one is added when absent. The root path is returned unchanged.
 //
