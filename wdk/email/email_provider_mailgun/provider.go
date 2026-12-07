@@ -24,6 +24,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"strings"
 	"time"
 
 	mailgun "github.com/mailgun/mailgun-go/v5"
@@ -340,7 +341,7 @@ func validateSendParams(params *email_dto.SendParams) error {
 	return nil
 }
 
-// addRecipients adds CC and BCC recipients to the email message.
+// addRecipients adds CC and BCC recipients and the Reply-To address to the email message.
 //
 // Takes message (*mailgun.PlainMessage) which is the email to modify.
 // Takes params (*email_dto.SendParams) which contains the CC and BCC lists.
@@ -350,6 +351,9 @@ func addRecipients(message *mailgun.PlainMessage, params *email_dto.SendParams) 
 	}
 	for _, bcc := range params.Bcc {
 		message.AddBCC(bcc)
+	}
+	if len(params.ReplyTo) > 0 {
+		message.SetReplyTo(strings.Join(params.ReplyTo, ", "))
 	}
 }
 

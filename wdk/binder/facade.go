@@ -152,8 +152,7 @@ func ActionInputSource(arguments map[string]any, key string) map[string]any {
 	return binder.ActionInputSource(arguments, key)
 }
 
-// ActionNestedInputSource selects one parameter's arguments in a multi-parameter
-// action.
+// ActionNestedInputSource selects one parameter's arguments in a multi-parameter action.
 //
 // Takes arguments (map[string]any) which holds the decoded arguments.
 // Takes key (string) which names the parameter.

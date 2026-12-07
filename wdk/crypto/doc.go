@@ -67,8 +67,8 @@
 //
 // # Key rotation
 //
-// RotateKey switches to an existing active key and keeps old data readable. Provision
-// the new key before calling RotateKey. Schedule rotations through external tooling.
+// RotateKey switches to an existing active key and keeps old data readable. Provision the
+// new key before calling RotateKey. Schedule rotations through external tooling.
 //
 //	err := cryptoService.RotateKey(ctx, "old-key-id", "new-key-id")
 //

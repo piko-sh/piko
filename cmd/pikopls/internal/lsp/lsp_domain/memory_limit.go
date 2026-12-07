@@ -434,8 +434,8 @@ func (b *memoryBudget) Refresh() {
 	b.limiter.refresh()
 }
 
-// ApplyClientSetting applies the client's memory policy to this connection. A fixed
-// limit reserves at least minimumClientMemoryLimit and headroom above the live heap.
+// ApplyClientSetting applies the client's memory policy to this connection. A fixed limit
+// reserves at least minimumClientMemoryLimit and headroom above the live heap.
 //
 // Takes setting (MemoryLimitSetting) which is the client's setting.
 //

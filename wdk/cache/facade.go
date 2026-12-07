@@ -547,9 +547,8 @@ func NewCache[K comparable, V any](service Service, options Options[K, V]) (Cach
 	return cache_domain.NewCache[K, V](service, options)
 }
 
-// NewCacheBuilder creates a builder for a typed cache. To use Compression or
-// Encryption, import the corresponding cache transformer package for its registration
-// side effect.
+// NewCacheBuilder creates a builder for a typed cache. To use Compression or Encryption,
+// import the corresponding cache transformer package for its registration side effect.
 //
 // Takes service (Service) which manages cache providers.
 //
@@ -563,8 +562,8 @@ func NewCacheBuilder[K comparable, V any](service Service) (*Builder[K, V], erro
 	return cache_domain.NewCacheBuilder[K, V](service), nil
 }
 
-// BeginTransaction starts a cache transaction and uses the provider's native
-// transaction support when available.
+// BeginTransaction starts a cache transaction and uses the provider's native transaction
+// support when available.
 //
 // The caller must finish with Commit or Rollback. The fallback journal applies writes
 // immediately and restores entries with their remaining lifetimes on rollback. Use the

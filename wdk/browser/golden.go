@@ -65,8 +65,8 @@ func goldenUpdateRequested() bool {
 // Takes actual (string) which holds the HTML to compare.
 // Takes update (bool) which requests a golden file update.
 //
-// Returns error when the path escapes the golden directory, file access fails or the
-// HTML differs.
+// Returns error when the path escapes the golden directory, file access fails or the HTML
+// differs.
 func compareGolden(t testing.TB, name, actual string, update bool) error {
 	t.Helper()
 

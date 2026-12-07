@@ -67,9 +67,9 @@ func (s *migrationService) Down(ctx context.Context, steps int) (int, error) {
 //
 // Takes version (int64) which identifies the migration to record.
 //
-// Returns error when the version is unknown, a later migration is recorded, or reading
-// or editing migration history fails. Errors with a Piko equivalent also match the
-// original Seagull error.
+// Returns error when the version is unknown, a later migration is recorded, or reading or
+// editing migration history fails. Errors with a Piko equivalent also match the original
+// Seagull error.
 func (s *migrationService) Force(ctx context.Context, version int64) error {
 	return translateError(s.inner.Force(ctx, version))
 }

@@ -67,6 +67,10 @@ type SendParams struct {
 	// Bcc holds the blind carbon copy recipient email addresses.
 	Bcc []string
 
+	// ReplyTo holds the addresses replies should go to instead of the sender, for example
+	// the visitor who filled in a contact form. Empty means replies go to From.
+	ReplyTo []string
+
 	// Attachments is the list of files to attach to the email.
 	Attachments []Attachment
 }

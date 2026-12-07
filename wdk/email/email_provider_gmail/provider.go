@@ -195,7 +195,7 @@ func (p *GmailProvider) Send(ctx context.Context, params *email_dto.SendParams) 
 		return fmt.Errorf("failed to build mail message: %w", err)
 	}
 
-	if err := p.dialAndSend(message); err != nil {
+	if err := p.dialAndSend(ctx, message); err != nil {
 		duration := float64(time.Since(startTime).Milliseconds())
 		recordSendMetrics(ctx, duration, metricStatusError, metricSendTypeSingle)
 		return fmt.Errorf("failed to send email via Gmail: %w", err)
@@ -376,15 +376,20 @@ func (p *GmailProvider) setMailAddresses(message *mail.Msg, params *email_dto.Se
 			return fmt.Errorf("set bcc addresses: %w", err)
 		}
 	}
+	if len(params.ReplyTo) > 0 {
+		if err := message.SetAddrHeader(mail.HeaderReplyTo, params.ReplyTo...); err != nil {
+			return fmt.Errorf("set reply-to addresses: %w", err)
+		}
+	}
 	return nil
 }
 
 // dialAndSend creates a new SMTP client, connects to Gmail, and sends the message.
 //
-// Takes message (*mail.Message) which contains the email to send.
+// Takes message (*mail.Msg) which contains the email to send.
 //
 // Returns error when client creation or sending fails.
-func (p *GmailProvider) dialAndSend(message *mail.Msg) error {
+func (p *GmailProvider) dialAndSend(ctx context.Context, message *mail.Msg) error {
 	client, err := mail.NewClient(gmailHost,
 		mail.WithPort(gmailPort),
 		mail.WithSMTPAuth(mail.SMTPAuthAutoDiscover),
@@ -397,7 +402,7 @@ func (p *GmailProvider) dialAndSend(message *mail.Msg) error {
 	}
 	defer func() { _ = client.Close() }()
 
-	return client.DialAndSend(message)
+	return client.DialAndSendWithContext(ctx, message)
 }
 
 // setMailBody sets the body content of the email message.
@@ -430,7 +435,11 @@ func addMailAttachments(message *mail.Msg, attachments []email_dto.Attachment) e
 	for _, attachment := range attachments {
 		contentReader := bytes.NewReader(attachment.Content)
 		if attachment.ContentID != "" {
-			if err := message.EmbedReader(attachment.Filename, contentReader, mail.WithFileContentID(attachment.ContentID)); err != nil {
+			contentID, err := email_domain.FormatContentID(attachment.ContentID)
+			if err != nil {
+				return fmt.Errorf("embed attachment %q: %w", attachment.Filename, err)
+			}
+			if err := message.EmbedReader(attachment.Filename, contentReader, mail.WithFileContentID(contentID)); err != nil {
 				return fmt.Errorf("embed attachment %q: %w", attachment.Filename, err)
 			}
 		} else {

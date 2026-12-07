@@ -262,8 +262,7 @@ func plainCodeBlock(code, language string) string {
 //
 // Takes name (string) which identifies the style, ignoring case.
 //
-// Returns *chroma.Style which is the named style, or styles.Fallback for an unknown
-// name.
+// Returns *chroma.Style which is the named style, or styles.Fallback for an unknown name.
 // Returns bool which reports whether the name is registered.
 func lookupStyle(name string) (*chroma.Style, bool) {
 	if style, ok := styles.Registry[strings.ToLower(name)]; ok {

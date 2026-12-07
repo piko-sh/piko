@@ -84,12 +84,12 @@ func (s *Server) DidChangeWatchedFiles(ctx context.Context, params *protocol.Did
 // Takes root (string) which names the workspace directory.
 // Takes changes ([]*protocol.FileEvent) which lists the watched events.
 //
-// Returns changedURIs ([]protocol.DocumentURI) which lists modified Go tests and
-// non-Go files created, modified or deleted, excluding the listed module files.
+// Returns changedURIs ([]protocol.DocumentURI) which lists modified Go tests and non-Go
+// files created, modified or deleted, excluding the listed module files.
 // Returns hasGoFileChange (bool) which reports a change to a listed module file or a
 // modification to a non-test Go source file.
-// Returns hasStructuralChange (bool) which reports the creation or deletion of any
-// file other than the listed module files.
+// Returns hasStructuralChange (bool) which reports the creation or deletion of any file
+// other than the listed module files.
 func classifyFileChanges(ctx context.Context, root string, changes []*protocol.FileEvent) (changedURIs []protocol.DocumentURI, hasGoFileChange, hasStructuralChange bool) {
 	_, l := logger_domain.From(ctx, log)
 	for _, change := range changes {

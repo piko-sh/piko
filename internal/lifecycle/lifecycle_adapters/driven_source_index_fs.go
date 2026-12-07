@@ -270,8 +270,8 @@ func (w *sourceIndexingWatcher) withReplaceClosure(covers func(path string) bool
 
 // forward reports each event to the index and then passes on the events of the project.
 //
-// An event inside a watched local module replacement and outside the project only
-// updates the index, because the build handles project files alone.
+// An event inside a watched local module replacement and outside the project only updates
+// the index, because the build handles project files alone.
 //
 // Takes events (<-chan lifecycle_dto.FileEvent) which are the inner watcher's events.
 // Takes forwarded (chan<- lifecycle_dto.FileEvent) which receives indexed events and

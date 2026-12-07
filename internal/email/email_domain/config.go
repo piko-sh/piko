@@ -22,6 +22,9 @@ const (
 	// defaultMaxTotalRecipients is the default service-level limit for recipients.
 	defaultMaxTotalRecipients = 100
 
+	// defaultMaxReplyToAddresses is the default limit on Reply-To addresses per email.
+	defaultMaxReplyToAddresses = 50
+
 	// defaultMaxPayloadSizeBytes is the largest allowed payload size (25 MiB).
 	defaultMaxPayloadSizeBytes = 25 * 1024 * 1024
 )
@@ -35,6 +38,9 @@ type ServiceConfig struct {
 	// MaxTotalRecipients caps To, Cc and Bcc recipients, defaulting to 100, protecting
 	// against memory exhaustion.
 	MaxTotalRecipients int
+
+	// MaxReplyToAddresses caps the Reply-To addresses on one email, defaulting to 50.
+	MaxReplyToAddresses int
 
 	// MaxPayloadSizeBytes caps body and attachment bytes, defaulting to 25 MiB.
 	MaxPayloadSizeBytes int64
@@ -71,6 +77,21 @@ func WithMaxTotalRecipients(limit int) ServiceOption {
 	}
 }
 
+// WithMaxReplyToAddresses sets the maximum number of Reply-To addresses allowed per
+// email.
+//
+// Takes limit (int) which specifies the maximum number of Reply-To addresses. Values of
+// zero or less are ignored.
+//
+// Returns ServiceOption which sets the Reply-To limit on a service.
+func WithMaxReplyToAddresses(limit int) ServiceOption {
+	return func(config *ServiceConfig) {
+		if limit > 0 {
+			config.MaxReplyToAddresses = limit
+		}
+	}
+}
+
 // WithMaxPayloadSizeBytes sets the maximum payload size in bytes.
 //
 // Takes limit (int64) which specifies the maximum size. Values of zero or less are
@@ -94,6 +115,7 @@ func defaultServiceConfig() ServiceConfig {
 	return ServiceConfig{
 		initialProviderName: defaultProviderName,
 		MaxTotalRecipients:  defaultMaxTotalRecipients,
+		MaxReplyToAddresses: defaultMaxReplyToAddresses,
 		MaxPayloadSizeBytes: defaultMaxPayloadSizeBytes,
 	}
 }

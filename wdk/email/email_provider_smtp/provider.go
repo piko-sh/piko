@@ -21,6 +21,7 @@ package email_provider_smtp
 import (
 	"bytes"
 	"context"
+	"crypto/tls"
 	"errors"
 	"fmt"
 	"sync"
@@ -63,6 +64,9 @@ type SMTPProvider struct {
 	// client is the cached SMTP connection; nil when not connected.
 	client *mail.Client
 
+	// tlsConfig overrides the client's TLS settings; nil uses go-mail's defaults.
+	tlsConfig *tls.Config
+
 	// host is the SMTP server hostname or IP address.
 	host string
 
@@ -84,13 +88,17 @@ type SMTPProvider struct {
 
 // SMTPProviderArgs holds the settings needed to create a new SMTPProvider.
 type SMTPProviderArgs struct {
+	// TLSConfig overrides the TLS settings used for STARTTLS.
+	TLSConfig *tls.Config
+
 	// Host is the SMTP server hostname or IP address; must not be empty.
 	Host string
 
-	// Username is the SMTP authentication username.
+	// Username is the SMTP authentication username. Leave it empty to send without
+	// authentication, for example through an internal relay.
 	Username string
 
-	// Password is the SMTP authentication password.
+	// Password is the SMTP authentication password. It requires a Username.
 	Password string
 
 	// FromEmail is the sender email address.
@@ -101,6 +109,10 @@ type SMTPProviderArgs struct {
 }
 
 var (
+	// errPasswordWithoutUsername is returned when a password is configured without a
+	// username, which would otherwise silently send without authentication.
+	errPasswordWithoutUsername = errors.New("SMTP password provided without a username")
+
 	_ email_domain.EmailProviderPort = (*SMTPProvider)(nil)
 
 	_ provider_domain.ProviderMetadata = (*SMTPProvider)(nil)
@@ -116,10 +128,14 @@ var (
 // configuration.
 //
 // Returns *SMTPProvider which is the configured provider ready for use.
-// Returns error when the host is empty or port is invalid.
+// Returns error when the host is empty, the port is invalid, or a password is given
+// without a username.
 func NewSMTPProvider(_ context.Context, arguments SMTPProviderArgs, opts ...email_domain.ProviderOption) (*SMTPProvider, error) {
 	if arguments.Host == "" || arguments.Port <= 0 || arguments.Port > maxSMTPPort {
 		return nil, errors.New("invalid SMTP host or port provided")
+	}
+	if arguments.Username == "" && arguments.Password != "" {
+		return nil, errPasswordWithoutUsername
 	}
 
 	defaultConfig := email_domain.ProviderRateLimitConfig{
@@ -135,6 +151,7 @@ func NewSMTPProvider(_ context.Context, arguments SMTPProviderArgs, opts ...emai
 		username:    arguments.Username,
 		password:    arguments.Password,
 		fromEmail:   arguments.FromEmail,
+		tlsConfig:   cloneTLSConfig(arguments.TLSConfig, arguments.Host),
 		rateLimiter: rateLimiter,
 		client:      nil,
 		mu:          sync.Mutex{},
@@ -396,13 +413,23 @@ func (p *SMTPProvider) getClient(ctx context.Context) (*mail.Client, error) {
 		p.client = nil
 	}
 
-	client, err := mail.NewClient(p.host,
+	options := []mail.Option{
 		mail.WithPort(p.port),
-		mail.WithSMTPAuth(mail.SMTPAuthAutoDiscover),
-		mail.WithUsername(p.username),
-		mail.WithPassword(p.password),
 		mail.WithTLSPortPolicy(mail.TLSMandatory),
-	)
+	}
+	if p.username != "" {
+		options = append(options,
+			mail.WithSMTPAuth(mail.SMTPAuthAutoDiscover),
+			mail.WithUsername(p.username),
+			mail.WithPassword(p.password),
+		)
+	}
+
+	if p.tlsConfig != nil {
+		options = append(options, mail.WithTLSConfig(p.tlsConfig))
+	}
+
+	client, err := mail.NewClient(p.host, options...)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create new mail client config: %w", err)
 	}
@@ -488,6 +515,11 @@ func (p *SMTPProvider) setMessageAddresses(message *mail.Msg, params *email_dto.
 			return fmt.Errorf("set Bcc addresses: %w", err)
 		}
 	}
+	if len(params.ReplyTo) > 0 {
+		if err := message.SetAddrHeader(mail.HeaderReplyTo, params.ReplyTo...); err != nil {
+			return fmt.Errorf("set Reply-To addresses: %w", err)
+		}
+	}
 
 	return nil
 }
@@ -520,7 +552,11 @@ func (*SMTPProvider) addMessageAttachments(message *mail.Msg, params *email_dto.
 		contentReader := bytes.NewReader(attachment.Content)
 
 		if attachment.ContentID != "" {
-			if err := message.EmbedReader(attachment.Filename, contentReader, mail.WithFileContentID(attachment.ContentID)); err != nil {
+			contentID, err := email_domain.FormatContentID(attachment.ContentID)
+			if err != nil {
+				return fmt.Errorf("embed attachment %q: %w", attachment.Filename, err)
+			}
+			if err := message.EmbedReader(attachment.Filename, contentReader, mail.WithFileContentID(contentID)); err != nil {
 				return fmt.Errorf("embed attachment %q: %w", attachment.Filename, err)
 			}
 		} else {
@@ -530,4 +566,22 @@ func (*SMTPProvider) addMessageAttachments(message *mail.Msg, params *email_dto.
 		}
 	}
 	return nil
+}
+
+// cloneTLSConfig copies a caller's TLS configuration so later changes by the caller do
+// not affect the provider, and fills in the server name used to verify the certificate.
+//
+// Takes config (*tls.Config) which is the caller's configuration, or nil.
+// Takes host (string) which is the SMTP host, used when ServerName is unset.
+//
+// Returns *tls.Config which is the provider's own copy, or nil when config is nil.
+func cloneTLSConfig(config *tls.Config, host string) *tls.Config {
+	if config == nil {
+		return nil
+	}
+	clone := config.Clone()
+	if clone.ServerName == "" {
+		clone.ServerName = host
+	}
+	return clone
 }

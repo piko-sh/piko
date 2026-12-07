@@ -217,8 +217,8 @@ func pauseBetweenSteps(ctx context.Context) {
 // Takes t (testing.TB) which receives update logs and diff output.
 // Takes actionCtx (*browser_provider_chromedp.ActionContext) which supplies the browser
 // page.
-// Takes step (*browser_provider_chromedp.BrowserStep) which names the selector and
-// golden file.
+// Takes step (*browser_provider_chromedp.BrowserStep) which names the selector and golden
+// file.
 // Takes update (bool) which requests a golden file update.
 //
 // Returns error when the golden name is missing, capture or file access fails, or the
@@ -245,8 +245,7 @@ func runCaptureDOMStep(
 	return compareGolden(t, name, normalised, update)
 }
 
-// specGoldenName trims surrounding whitespace and a trailing ".html" from a golden
-// name.
+// specGoldenName trims surrounding whitespace and a trailing ".html" from a golden name.
 //
 // Takes goldenFile (string) which names the file in the spec.
 //

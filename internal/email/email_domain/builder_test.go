@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko/internal/email/email_dto"
@@ -615,4 +616,48 @@ func TestNewTemplatedEmail_ReturnsErrorOnInvalidInput(t *testing.T) {
 	require.Error(t, err)
 	require.ErrorIs(t, err, ErrUnsupportedServiceImpl)
 	require.Nil(t, builder)
+}
+
+func TestEmailBuilder_ReplyTo(t *testing.T) {
+	s := newTestService(nil)
+	b := s.NewEmail().ReplyTo("a@x.com").ReplyTo("b@x.com")
+	assert.Equal(t, []string{"a@x.com", "b@x.com"}, b.params.ReplyTo)
+}
+
+func TestTemplatedEmailBuilder_ReplyTo(t *testing.T) {
+	s := newTestService(nil)
+	builder, err := NewTemplatedEmail[struct{}](s)
+	require.NoError(t, err)
+	builder.ReplyTo("visitor@x.com")
+	assert.Equal(t, []string{"visitor@x.com"}, builder.params.ReplyTo)
+}
+
+func TestEmailBuilder_ReplyToReachesProvider(t *testing.T) {
+	var sent *email_dto.SendParams
+	s := newTestService(&mockProvider{SendFunc: func(_ context.Context, params *email_dto.SendParams) error {
+		sent = params
+		return nil
+	}})
+
+	err := s.NewEmail().
+		To("team@x.com").
+		ReplyTo(" visitor@x.com ", "visitor@x.com", "team@x.com").
+		Subject("Hi").
+		BodyPlain("hello").
+		Immediate().
+		Do(t.Context())
+	require.NoError(t, err)
+	require.NotNil(t, sent)
+	assert.Equal(t, []string{"visitor@x.com", "team@x.com"}, sent.ReplyTo,
+		"Reply-To is trimmed and deduplicated on its own, so an address may also be a recipient")
+	assert.Equal(t, []string{"team@x.com"}, sent.To)
+}
+
+func TestBuildParamsCopy_ReplyToIsIndependent(t *testing.T) {
+	original := &email_dto.SendParams{ReplyTo: []string{"a@x.com"}}
+	clone := buildParamsCopy(original)
+	clone.ReplyTo[0] = "changed@x.com"
+	assert.Equal(t, "a@x.com", original.ReplyTo[0])
+
+	assert.Nil(t, buildParamsCopy(&email_dto.SendParams{}).ReplyTo)
 }

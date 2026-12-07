@@ -266,9 +266,8 @@ func WithEnv(key, value string) HarnessOption {
 
 // WithServerCommand sets the command that starts the test server.
 //
-// By default the harness uses a server binary in the project root when present.
-// Otherwise it runs go run ./cmd/main, or go run ./cmd/server when only that package
-// exists.
+// By default the harness uses a server binary in the project root when present. Otherwise
+// it runs go run ./cmd/main, or go run ./cmd/server when only that package exists.
 //
 // Takes arguments (...string) which give the command followed by its arguments.
 //

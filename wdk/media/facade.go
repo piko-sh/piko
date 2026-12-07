@@ -209,13 +209,13 @@ type DASHResult = video_dto.DASHResult
 // TranscodeResult represents the outcome of a basic transcode operation.
 type TranscodeResult = video_dto.TranscodeResult
 
-// NewVideoService creates a video service that uses the supplied transcoders. The
-// service retains the transcoders map.
+// NewVideoService creates a video service that uses the supplied transcoders. The service
+// retains the transcoders map.
 //
 // Takes transcoders (map[string]VideoTranscoderPort) which maps names to transcoders.
 // Takes defaultProvider (string) which names the default transcoder.
-// Takes config (VideoServiceConfig) which sets service limits. Nonpositive limits
-// use defaults.
+// Takes config (VideoServiceConfig) which sets service limits. Nonpositive limits use
+// defaults.
 //
 // Returns VideoService which dispatches work to the registered transcoders.
 // Returns error when transcoders is empty or defaultProvider is empty or unregistered.

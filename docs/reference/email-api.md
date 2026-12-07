@@ -41,6 +41,7 @@ Both `EmailBuilder` and `TemplatedEmailBuilder[PropsT]` expose a fluent interfac
 | `.To(addresses ...string)` | Appends recipient addresses. |
 | `.Cc(addresses ...string)` | Appends CC addresses. |
 | `.Bcc(addresses ...string)` | Appends blind carbon copy (BCC) recipients. |
+| `.ReplyTo(addresses ...string)` | Appends addresses that replies go to instead of the sender, for example the visitor who filled in a contact form. Every provider supports it. |
 | `.From(address string)` | Sets the sender address. |
 | `.Subject(subject string)` | Sets the subject line. |
 | `.Attachment(filename, mimeType string, content []byte)` | Attaches a file to the message. |

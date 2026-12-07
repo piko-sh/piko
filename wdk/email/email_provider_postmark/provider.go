@@ -78,6 +78,9 @@ const (
 	// optionKeyMessageStream is the option key for setting the message stream.
 	optionKeyMessageStream = "message_stream"
 
+	// addressSeparator joins multiple addresses into one Postmark address field.
+	addressSeparator = ","
+
 	// logKeyTo is the log attribute key for email recipient addresses.
 	logKeyTo = "to"
 )
@@ -222,14 +225,14 @@ func (p *PostmarkProvider) buildPostmarkMessage(params *email_dto.SendParams) po
 
 	message := postmark.Email{
 		From:          from,
-		To:            strings.Join(params.To, ","),
+		To:            strings.Join(params.To, addressSeparator),
 		Cc:            "",
 		Bcc:           "",
 		Subject:       params.Subject,
 		Tag:           "",
 		HTMLBody:      params.BodyHTML,
 		TextBody:      params.BodyPlain,
-		ReplyTo:       "",
+		ReplyTo:       strings.Join(params.ReplyTo, addressSeparator),
 		Headers:       nil,
 		TrackOpens:    true,
 		TrackLinks:    "",
@@ -342,10 +345,10 @@ func validateSendParams(params *email_dto.SendParams) error {
 // Takes params (*email_dto.SendParams) which contains the CC and BCC lists.
 func addRecipients(message *postmark.Email, params *email_dto.SendParams) {
 	if len(params.Cc) > 0 {
-		message.Cc = strings.Join(params.Cc, ",")
+		message.Cc = strings.Join(params.Cc, addressSeparator)
 	}
 	if len(params.Bcc) > 0 {
-		message.Bcc = strings.Join(params.Bcc, ",")
+		message.Bcc = strings.Join(params.Bcc, addressSeparator)
 	}
 }
 

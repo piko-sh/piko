@@ -21,6 +21,7 @@ package provider_stdout
 import (
 	"context"
 	"fmt"
+	"io"
 	"os"
 	"strings"
 	"time"
@@ -60,6 +61,9 @@ const (
 // stdoutProvider writes email content to stdout as structured JSON. It implements
 // EmailProviderPort for testing and debugging.
 type stdoutProvider struct {
+	// output receives the formatted emails; New sets it to os.Stdout.
+	output io.Writer
+
 	// rateLimiter limits how often emails can be sent.
 	rateLimiter *email_domain.ProviderRateLimiter
 }
@@ -76,7 +80,8 @@ var (
 // Takes params (*email_dto.SendParams) which contains the email details to format and
 // display.
 //
-// Returns error when the rate limiter context is cancelled or times out.
+// Returns error when the rate limiter context is cancelled or times out, or writing the
+// email fails.
 func (p *stdoutProvider) Send(ctx context.Context, params *email_dto.SendParams) error {
 	ctx, l := logger_domain.From(ctx, log)
 	startTime := time.Now()
@@ -93,7 +98,10 @@ func (p *stdoutProvider) Send(ctx context.Context, params *email_dto.SendParams)
 	p.formatAttachments(&builder, params)
 	builder.WriteString("======================================================================\n\n")
 
-	_, _ = fmt.Fprint(os.Stdout, builder.String())
+	if _, err := io.WriteString(p.output, builder.String()); err != nil {
+		p.recordMetrics(ctx, startTime, statusError, sendTypeSingle, 1)
+		return fmt.Errorf("writing email to stdout: %w", err)
+	}
 
 	l.Trace(ctx, "Email sent via stdout provider (development default)", logger_domain.String("provider", "stdout"))
 	l.Internal(ctx, "Configure a real email provider for production via piko.WithEmailService or bootstrap.WithEmailService")
@@ -211,6 +219,9 @@ func (*stdoutProvider) formatEmailMetadata(builder *strings.Builder, params *ema
 	if len(params.Bcc) > 0 {
 		_, _ = fmt.Fprintf(builder, "Bcc:     %s\n", strings.Join(params.Bcc, recipientSeparator))
 	}
+	if len(params.ReplyTo) > 0 {
+		_, _ = fmt.Fprintf(builder, "Reply-To: %s\n", strings.Join(params.ReplyTo, recipientSeparator))
+	}
 	_, _ = fmt.Fprintf(builder, "Subject: %s\n", params.Subject)
 	builder.WriteString("----------------------------------------------------------------------\n\n")
 }
@@ -287,5 +298,5 @@ func (*stdoutProvider) recordMetrics(ctx context.Context, startTime time.Time, s
 func New(_ context.Context, opts ...email_domain.ProviderOption) (email_domain.EmailProviderPort, error) {
 	defaultConfig := email_domain.ProviderRateLimitConfig{}
 	rl := email_domain.ApplyProviderOptions(defaultConfig, opts...)
-	return &stdoutProvider{rateLimiter: rl}, nil
+	return &stdoutProvider{output: os.Stdout, rateLimiter: rl}, nil
 }

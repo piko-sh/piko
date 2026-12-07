@@ -1069,7 +1069,7 @@ func (d *EmailDispatcher) shutdownCleanup(ctx context.Context) error {
 	_, l := logger_domain.From(ctx, log)
 	l.Internal(ctx, "Executing email dispatcher shutdown cleanup")
 
-	shutdownCtx, cancel := context.WithTimeoutCause(context.Background(), shutdownCleanupTimeout,
+	shutdownCtx, cancel := context.WithTimeoutCause(context.WithoutCancel(ctx), shutdownCleanupTimeout,
 		errors.New("email dispatcher shutdown exceeded 30s timeout"))
 	defer cancel()
 

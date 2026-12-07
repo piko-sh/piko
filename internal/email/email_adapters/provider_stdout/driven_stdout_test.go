@@ -19,15 +19,28 @@
 package provider_stdout
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"piko.sh/piko/internal/email/email_domain"
 	"piko.sh/piko/internal/email/email_dto"
 	"piko.sh/piko/internal/healthprobe/healthprobe_dto"
+)
+
+type failingWriter struct{}
+
+func (failingWriter) Write([]byte) (int, error) {
+	return 0, errWriteFailed
+}
+
+var (
+	errWriteFailed = errors.New("write failed")
 )
 
 func newTestProvider(t *testing.T) *stdoutProvider {
@@ -356,4 +369,99 @@ func TestSendBulk(t *testing.T) {
 
 		assert.NoError(t, err)
 	})
+}
+
+func TestFormatEmailMetadata_ReplyTo(t *testing.T) {
+	provider := &stdoutProvider{}
+
+	var withReplyTo strings.Builder
+	provider.formatEmailMetadata(&withReplyTo, &email_dto.SendParams{
+		To: []string{"to@example.com"}, ReplyTo: []string{"a@example.org", "b@example.org"},
+	})
+	assert.Contains(t, withReplyTo.String(), "Reply-To: a@example.org, b@example.org\n")
+
+	var without strings.Builder
+	provider.formatEmailMetadata(&without, &email_dto.SendParams{To: []string{"to@example.com"}})
+	assert.NotContains(t, without.String(), "Reply-To")
+}
+
+func TestSend_WritesFormattedEmail(t *testing.T) {
+	t.Parallel()
+
+	provider := newTestProvider(t)
+	var output bytes.Buffer
+	provider.output = &output
+
+	err := provider.Send(t.Context(), &email_dto.SendParams{
+		To:        []string{"to@example.com"},
+		ReplyTo:   []string{"visitor@example.org"},
+		Subject:   "Hello",
+		BodyPlain: "plain body",
+	})
+	require.NoError(t, err)
+
+	written := output.String()
+	assert.Contains(t, written, "Piko Stdout Email")
+	assert.Contains(t, written, "To:      to@example.com")
+	assert.Contains(t, written, "Reply-To: visitor@example.org")
+	assert.Contains(t, written, "Subject: Hello")
+	assert.Contains(t, written, "plain body")
+}
+
+func TestSend_ReturnsWriteError(t *testing.T) {
+	t.Parallel()
+
+	provider := newTestProvider(t)
+	provider.output = failingWriter{}
+
+	err := provider.Send(t.Context(), &email_dto.SendParams{To: []string{"to@example.com"}, BodyPlain: "x"})
+	require.ErrorIs(t, err, errWriteFailed)
+}
+
+func TestSend_RateLimiterCancelled(t *testing.T) {
+	t.Parallel()
+
+	provider, err := New(t.Context(), email_domain.WithRateLimit(0.001, 1))
+	require.NoError(t, err)
+	typed, ok := provider.(*stdoutProvider)
+	require.True(t, ok)
+	var output bytes.Buffer
+	typed.output = &output
+
+	params := &email_dto.SendParams{To: []string{"to@example.com"}, BodyPlain: "x"}
+	require.NoError(t, typed.Send(t.Context(), params), "the first send uses the burst token")
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	require.ErrorIs(t, typed.Send(ctx, params), context.Canceled)
+	require.ErrorIs(t, typed.SendBulk(ctx, []*email_dto.SendParams{params}), context.Canceled)
+}
+
+func TestSendBulk_SendsEachEmail(t *testing.T) {
+	t.Parallel()
+
+	provider := newTestProvider(t)
+	var output bytes.Buffer
+	provider.output = &output
+
+	err := provider.SendBulk(t.Context(), []*email_dto.SendParams{
+		{To: []string{"first@example.com"}, BodyPlain: "one"},
+		{To: []string{"second@example.com"}, BodyPlain: "two"},
+	})
+	require.NoError(t, err)
+	assert.Equal(t, 2, strings.Count(output.String(), "Piko Stdout Email"))
+	assert.Contains(t, output.String(), "first@example.com")
+	assert.Contains(t, output.String(), "second@example.com")
+}
+
+func TestSendBulk_StopsOnWriteError(t *testing.T) {
+	t.Parallel()
+
+	provider := newTestProvider(t)
+	provider.output = failingWriter{}
+
+	err := provider.SendBulk(t.Context(), []*email_dto.SendParams{
+		{To: []string{"first@example.com"}, BodyPlain: "one"},
+	})
+	require.ErrorIs(t, err, errWriteFailed)
 }

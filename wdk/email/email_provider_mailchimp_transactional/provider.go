@@ -26,6 +26,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"strings"
 	"time"
@@ -107,6 +108,9 @@ const (
 
 	// optionKeyHeaders is the option key for custom email headers.
 	optionKeyHeaders = "headers"
+
+	// headerReplyTo is the message header Mandrill reads the Reply-To address from.
+	headerReplyTo = "Reply-To"
 
 	// optionKeyAsync is the option key for asynchronous sending.
 	optionKeyAsync = "async"
@@ -465,8 +469,27 @@ func (p *MailchimpTransactionalProvider) buildMandrillRequest(params *email_dto.
 	}
 
 	applyProviderOptions(&request.Message, request, params.ProviderOptions)
+	applyReplyTo(&request.Message, params.ReplyTo)
 
 	return request
+}
+
+// applyReplyTo sets the Reply-To header, which Mandrill takes through the message's
+// headers rather than a dedicated field. It runs after the provider options so it is
+// merged into any custom headers instead of being replaced by them, and it copies the map
+// so the caller's headers option is never changed.
+//
+// Takes message (*mandrillMessage) which receives the header.
+// Takes replyTo ([]string) which holds the Reply-To addresses; empty leaves headers as
+// they are.
+func applyReplyTo(message *mandrillMessage, replyTo []string) {
+	if len(replyTo) == 0 {
+		return
+	}
+	headers := make(map[string]string, len(message.Headers)+1)
+	maps.Copy(headers, message.Headers)
+	headers[headerReplyTo] = strings.Join(replyTo, ", ")
+	message.Headers = headers
 }
 
 // buildRecipients converts To, Cc, and Bcc address lists into a unified Mandrill

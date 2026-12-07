@@ -22,6 +22,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"piko.sh/piko/internal/email/email_dto"
 )
 
@@ -193,4 +196,90 @@ func TestBuildMIMEMessage_Subject(t *testing.T) {
 	if !strings.Contains(message, "Important Subject") {
 		t.Error("expected Subject in message headers")
 	}
+}
+
+func TestBuildMIMEMessage_ReplyTo(t *testing.T) {
+	content, err := BuildMIMEMessage(&email_dto.SendParams{
+		To: []string{"to@x.com"}, ReplyTo: []string{"a@x.com", "b@x.com"}, BodyPlain: "hi",
+	})
+	require.NoError(t, err)
+	assert.Contains(t, string(content), "Reply-To: a@x.com, b@x.com\r\n")
+
+	content, err = BuildMIMEMessage(&email_dto.SendParams{To: []string{"to@x.com"}, BodyPlain: "hi"})
+	require.NoError(t, err)
+	assert.False(t, strings.Contains(string(content), "Reply-To:"))
+}
+
+func TestBuildMIMEMessage_ReplyToHeaderInjectionRejected(t *testing.T) {
+	_, err := BuildMIMEMessage(&email_dto.SendParams{
+		To: []string{"to@x.com"}, ReplyTo: []string{"a@x.com\r\nBcc: evil@x.com"}, BodyPlain: "hi",
+	})
+	require.Error(t, err)
+}
+
+func TestFormatContentID(t *testing.T) {
+	testCases := []struct {
+		name  string
+		input string
+		want  string
+		valid bool
+	}{
+		{name: "bare", input: "logo", want: "<logo>", valid: true},
+		{name: "already bracketed", input: "<logo>", want: "<logo>", valid: true},
+		{name: "surrounding space", input: " <logo@example.com> ", want: "<logo@example.com>", valid: true},
+		{name: "unicode", input: "logo-é", want: "<logo-é>", valid: true},
+		{name: "empty", input: ""},
+		{name: "only brackets", input: "<>"},
+		{name: "header injection", input: "logo\r\nBcc: evil@example.com"},
+		{name: "inner space", input: "my logo"},
+		{name: "inner bracket", input: "lo<go"},
+		{name: "control character", input: "logo\x00"},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			got, err := FormatContentID(testCase.input)
+			if !testCase.valid {
+				require.ErrorIs(t, err, ErrInvalidContentID)
+				assert.Empty(t, got)
+				return
+			}
+			require.NoError(t, err)
+			assert.Equal(t, testCase.want, got)
+		})
+	}
+}
+
+func TestBuildMIMEMessage_InlineImageContentIDBracketedOnce(t *testing.T) {
+	content, err := BuildMIMEMessage(&email_dto.SendParams{
+		To:       []string{"to@x.com"},
+		BodyHTML: `<img src="cid:logo">`,
+		Attachments: []email_dto.Attachment{
+			{Filename: "logo.png", MIMEType: "image/png", ContentID: "<logo>", Content: []byte("png")},
+		},
+	})
+	require.NoError(t, err)
+	assert.Contains(t, string(content), "Content-ID: <logo>\r\n")
+	assert.NotContains(t, string(content), "<<logo>>")
+}
+
+func TestBuildMIMEMessage_InvalidContentIDRejected(t *testing.T) {
+	_, err := BuildMIMEMessage(&email_dto.SendParams{
+		To:       []string{"to@x.com"},
+		BodyHTML: `<img src="cid:logo">`,
+		Attachments: []email_dto.Attachment{
+			{Filename: "logo.png", MIMEType: "image/png", ContentID: "logo\r\nBcc: evil@x.com", Content: []byte("png")},
+		},
+	})
+	require.ErrorIs(t, err, ErrInvalidContentID)
+}
+
+func TestBuildMIMEMessage_DoesNotChangeCallerContentID(t *testing.T) {
+	params := &email_dto.SendParams{
+		To:          []string{"to@x.com"},
+		BodyHTML:    `<img src="cid:logo">`,
+		Attachments: []email_dto.Attachment{{Filename: "logo.png", MIMEType: "image/png", ContentID: "logo", Content: []byte("png")}},
+	}
+	_, err := BuildMIMEMessage(params)
+	require.NoError(t, err)
+	assert.Equal(t, "logo", params.Attachments[0].ContentID)
 }

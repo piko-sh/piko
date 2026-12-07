@@ -88,8 +88,7 @@ func DefaultPremailerOptions() PremailerOptions {
 	return email_domain.DefaultPremailerOptions()
 }
 
-// WithRateLimit sets the sustained request rate and maximum burst for an email
-// provider.
+// WithRateLimit sets the sustained request rate and maximum burst for an email provider.
 //
 // Takes callsPerSecond (float64) which sets the sustained rate. A nonpositive rate
 // disables the limiter.

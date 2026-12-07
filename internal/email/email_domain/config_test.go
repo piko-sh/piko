@@ -50,6 +50,25 @@ func TestWithMaxTotalRecipients(t *testing.T) {
 	}
 }
 
+func TestWithMaxReplyToAddresses(t *testing.T) {
+	testCases := []struct {
+		name     string
+		input    int
+		expected int
+	}{
+		{name: "positive value", input: 5, expected: 5},
+		{name: "zero ignored", input: 0, expected: defaultMaxReplyToAddresses},
+		{name: "negative ignored", input: -1, expected: defaultMaxReplyToAddresses},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			config := defaultServiceConfig()
+			WithMaxReplyToAddresses(testCase.input)(&config)
+			assert.Equal(t, testCase.expected, config.MaxReplyToAddresses)
+		})
+	}
+}
+
 func TestWithMaxPayloadSizeBytes(t *testing.T) {
 	testCases := []struct {
 		name     string

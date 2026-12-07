@@ -254,6 +254,7 @@ func (p *SESProvider) sendSimpleEmail(ctx context.Context, params *email_dto.Sen
 			CcAddresses:  params.Cc,
 			BccAddresses: params.Bcc,
 		},
+		ReplyToAddresses: params.ReplyTo,
 		Message: &types.Message{
 			Subject: &types.Content{
 				Charset: aws.String(charsetUTF8),
@@ -280,9 +281,11 @@ func (p *SESProvider) sendSimpleEmail(ctx context.Context, params *email_dto.Sen
 //
 // Returns error when building the MIME message fails or sending via SES fails.
 func (p *SESProvider) sendRawEmail(ctx context.Context, params *email_dto.SendParams, from string) error {
-	params.From = &from
+	message := *params
+	message.From = &from
+	message.Bcc = nil
 
-	rawMessageBytes, err := email_domain.BuildMIMEMessage(params)
+	rawMessageBytes, err := email_domain.BuildMIMEMessage(&message)
 	if err != nil {
 		return fmt.Errorf("failed to build raw email message: %w", err)
 	}

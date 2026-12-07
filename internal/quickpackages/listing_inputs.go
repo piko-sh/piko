@@ -149,8 +149,8 @@ type recordedDirectory struct {
 	// Path is the directory's absolute path.
 	Path string
 
-	// Entries lists directory entry names in sorted order. The recordListingEntries
-	// mode keeps only names that can change the package listing.
+	// Entries lists directory entry names in sorted order. The recordListingEntries mode
+	// keeps only names that can change the package listing.
 	Entries []string
 
 	// Sources holds the digests of the Go files' headers, or of every file's content for
@@ -230,8 +230,8 @@ func (m *headerDigestMemo) lookup(path string, info os.FileInfo) (uint64, bool) 
 	return remembered.Header, true
 }
 
-// remember caches a file's header digest after the caller verifies its modification
-// time is older than racyModificationWindow.
+// remember caches a file's header digest after the caller verifies its modification time
+// is older than racyModificationWindow.
 //
 // Takes path (string) which is the file's path.
 // Takes source (recordedSource) which holds the stat and digest.

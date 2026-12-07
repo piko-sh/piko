@@ -58,6 +58,10 @@ func validateSingle(params *email_dto.SendParams, config ServiceConfig) error {
 	if totalRecipients > config.MaxTotalRecipients {
 		return fmt.Errorf("validation failed: total number of recipients (%d) exceeds the limit of %d", totalRecipients, config.MaxTotalRecipients)
 	}
+	if len(params.ReplyTo) > config.MaxReplyToAddresses {
+		return fmt.Errorf("validation failed: %d exceeds the limit of %d: %w",
+			len(params.ReplyTo), config.MaxReplyToAddresses, errTooManyReplyToAddresses)
+	}
 
 	var totalSize int64
 	totalSize += int64(len(params.BodyHTML))
@@ -79,6 +83,9 @@ func validateSingle(params *email_dto.SendParams, config ServiceConfig) error {
 	}
 	if err := validateAddressList(params.Bcc, "Bcc"); err != nil {
 		return fmt.Errorf("validating Bcc addresses: %w", err)
+	}
+	if err := validateAddressList(params.ReplyTo, "ReplyTo"); err != nil {
+		return fmt.Errorf("validating ReplyTo addresses: %w", err)
 	}
 
 	return nil
@@ -267,6 +274,10 @@ func sanitiseRecipients(params *email_dto.SendParams) {
 	uniqueBcc := deduplicateRecipients(bccList, seen)
 	if shouldSetRecipientField(wasBccNil, uniqueBcc) {
 		params.Bcc = uniqueBcc
+	}
+
+	if params.ReplyTo != nil {
+		params.ReplyTo = deduplicateRecipients(normaliseRecipientList(params.ReplyTo), make(map[string]struct{}))
 	}
 
 	if wasToNil && wasCcNil && wasBccNil && allRecipientsEmpty(params.To, params.Cc, params.Bcc) {

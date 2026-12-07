@@ -162,6 +162,8 @@ SendParams: |- # Kind: Struct
       // Field
       Bcc []string
       // Field
+      ReplyTo []string
+      // Field
       Attachments []email_dto.Attachment
   }
 WithRateLimit: func(float64, int) func(*email_domain.providerOptions) # Kind: Func

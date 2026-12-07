@@ -44,9 +44,9 @@ var (
 
 // RegisterTypes enables Valkey caches with key type K and value type V.
 //
-// Call RegisterTypes before creating a cache with a custom type pair. Repeated calls
-// for the same pair have no effect. String keys support []byte, string, int, int64 and
-// any values without registration. Int keys support string, int and any values without
+// Call RegisterTypes before creating a cache with a custom type pair. Repeated calls for
+// the same pair have no effect. String keys support []byte, string, int, int64 and any
+// values without registration. Int keys support string, int and any values without
 // registration.
 func RegisterTypes[K comparable, V any]() {
 	cache_domain.RegisterTypedNamespaceFactory(&typedFactories, createNamespaceGeneric[K, V])
@@ -60,8 +60,8 @@ func RegisterTypes[K comparable, V any]() {
 // Takes optionsAny (any) which supplies the typed cache options.
 //
 // Returns any which holds the new or existing cache.
-// Returns error when the type pair is unsupported or an existing namespace uses
-// different types.
+// Returns error when the type pair is unsupported or an existing namespace uses different
+// types.
 func createValkeyCache(p *ValkeyProvider, namespace string, optionsAny any) (any, error) {
 	switch opts := optionsAny.(type) {
 	case cache.Options[string, []byte]:

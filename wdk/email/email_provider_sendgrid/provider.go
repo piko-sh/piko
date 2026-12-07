@@ -19,10 +19,12 @@
 package email_provider_sendgrid
 
 import (
+	"bytes"
 	"context"
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/sendgrid/sendgrid-go"
@@ -46,8 +48,13 @@ const (
 	// defaultBurst is the default burst size for the token bucket rate limiter.
 	defaultBurst = 200
 
-	// maxBatchSize is the largest number of emails that can be sent in one batch.
+	// maxBatchSize is the largest number of emails that can be sent in one batch. SendGrid
+	// allows at most 1000 personalisations per request, one per email.
 	maxBatchSize = 1000
+
+	// maxRecipientsPerRequest is SendGrid's limit on recipients in one request, counted
+	// across the to, cc and bcc of every personalisation.
+	maxRecipientsPerRequest = 1000
 
 	// httpStatusOK is the lowest HTTP status code that shows a successful response.
 	httpStatusOK = 200
@@ -138,7 +145,7 @@ func (p *SendGridProvider) Send(ctx context.Context, params *email_dto.SendParam
 	from := p.determineSender(params)
 	message := buildSendGridMessage(from, params)
 
-	response, sendErr := p.client.Send(message)
+	response, sendErr := p.client.SendWithContext(ctx, message)
 	duration := float64(time.Since(startTime).Milliseconds())
 
 	var resultErr error
@@ -217,17 +224,33 @@ func (p *SendGridProvider) sendBatches(ctx context.Context, batches [][]*email_d
 //
 // Takes emails ([]*email_dto.SendParams) which contains the emails to group.
 //
-// Returns [][]*email_dto.SendParams which contains batches of emails, each batch having
-// at most maxBatchSize entries.
+// Returns [][]*email_dto.SendParams which contains the batches in their original order.
 func (*SendGridProvider) groupEmailsForBulkSending(emails []*email_dto.SendParams) [][]*email_dto.SendParams {
 	batches := make([][]*email_dto.SendParams, 0)
 
-	for i := 0; i < len(emails); i += maxBatchSize {
-		end := min(i+maxBatchSize, len(emails))
-		batches = append(batches, emails[i:end])
+	start, recipients := 0, 0
+	for index, emailMessage := range emails {
+		count := recipientCount(emailMessage)
+		if index > start && (index-start >= maxBatchSize || recipients+count > maxRecipientsPerRequest) {
+			batches = append(batches, emails[start:index])
+			start, recipients = index, 0
+		}
+		recipients += count
+	}
+	if start < len(emails) {
+		batches = append(batches, emails[start:])
 	}
 
 	return batches
+}
+
+// recipientCount returns how many recipients an email has across to, cc and bcc.
+//
+// Takes params (*email_dto.SendParams) which holds the recipient lists.
+//
+// Returns int which is the total recipient count.
+func recipientCount(params *email_dto.SendParams) int {
+	return len(params.To) + len(params.Cc) + len(params.Bcc)
 }
 
 // sendBulkBatch sends a batch of emails using SendGrid's personalisations feature when
@@ -260,34 +283,77 @@ func (p *SendGridProvider) sendBulkBatch(ctx context.Context, emails []*email_dt
 	return p.sendIndividualEmailsInBatch(ctx, emails)
 }
 
-// canUseBulkSending checks if all emails can be sent as a true bulk operation by
-// verifying they share the same subject, content, and sender.
+// canUseBulkSending reports whether a batch can share one personalised request.
+//
+// Every email must be valid and share the same subject, content, sender, Reply-To and
+// attachments. One personalised request carries a single copy of each, so any difference
+// would send the first email's version to everyone; an invalid email is left to the
+// individual path so it fails on its own without blocking the rest.
 //
 // Takes emails ([]*email_dto.SendParams) which is the list of emails to check.
 //
-// Returns bool which is true if all emails have identical subjects, body content, and
-// sender addresses; false if the list has one or fewer emails or if any email differs.
+// Returns bool which is true when there are at least two emails, all valid and sharing
+// the same message-level content; false otherwise.
 func (*SendGridProvider) canUseBulkSending(emails []*email_dto.SendParams) bool {
 	if len(emails) <= 1 {
 		return false
 	}
 
 	first := emails[0]
+	if validateSendParams(first) != nil {
+		return false
+	}
 	for _, emailMessage := range emails[1:] {
-		if emailMessage.Subject != first.Subject {
-			return false
-		}
-		if emailMessage.BodyHTML != first.BodyHTML || emailMessage.BodyPlain != first.BodyPlain {
-			return false
-		}
-		if (emailMessage.From == nil) != (first.From == nil) {
-			return false
-		}
-		if emailMessage.From != nil && first.From != nil && *emailMessage.From != *first.From {
+		if validateSendParams(emailMessage) != nil || !sharesBulkContent(first, emailMessage) {
 			return false
 		}
 	}
 	return true
+}
+
+// sharesBulkContent reports whether two emails carry the same message-level content, so
+// they can share one personalised request: subject, bodies, sender, Reply-To and
+// attachments.
+//
+// Takes first (*email_dto.SendParams) which is the first email to compare.
+// Takes second (*email_dto.SendParams) which is the second email to compare.
+//
+// Returns bool which is true when every message-level field matches.
+func sharesBulkContent(first, second *email_dto.SendParams) bool {
+	return first.Subject == second.Subject &&
+		first.BodyHTML == second.BodyHTML &&
+		first.BodyPlain == second.BodyPlain &&
+		sameSender(first.From, second.From) &&
+		slices.Equal(first.ReplyTo, second.ReplyTo) &&
+		slices.EqualFunc(first.Attachments, second.Attachments, attachmentsEqual)
+}
+
+// sameSender reports whether two optional sender overrides are equal: both unset, or both
+// set to the same address.
+//
+// Takes first (*string) which is the first sender override, or nil when unset.
+// Takes second (*string) which is the second sender override, or nil when unset.
+//
+// Returns bool which is true when the overrides match.
+func sameSender(first, second *string) bool {
+	if first == nil || second == nil {
+		return first == second
+	}
+	return *first == *second
+}
+
+// attachmentsEqual reports whether two attachments are identical in name, type, content
+// ID and content.
+//
+// Takes first (email_dto.Attachment) which is the first attachment to compare.
+// Takes second (email_dto.Attachment) which is the second attachment to compare.
+//
+// Returns bool which is true when every field matches.
+func attachmentsEqual(first, second email_dto.Attachment) bool {
+	return first.Filename == second.Filename &&
+		first.MIMEType == second.MIMEType &&
+		first.ContentID == second.ContentID &&
+		bytes.Equal(first.Content, second.Content)
 }
 
 // sendBulkWithPersonalisations sends emails using SendGrid's personalisations feature to
@@ -303,14 +369,19 @@ func (p *SendGridProvider) sendBulkWithPersonalisations(ctx context.Context, mes
 		return fmt.Errorf("context cancelled before sending bulk email: %w", err)
 	}
 
+	if err := p.rateLimiter.Wait(ctx); err != nil {
+		return fmt.Errorf("rate limiter wait failed: %w", err)
+	}
+
 	templateEmail := emails[0]
 	message.Subject = templateEmail.Subject
 
+	addReplyTo(message, templateEmail)
 	addContent(message, templateEmail)
 	addBulkPersonalisations(message, emails)
 	addAttachments(message, templateEmail)
 
-	response, err := p.client.Send(message)
+	response, err := p.client.SendWithContext(ctx, message)
 	if err != nil {
 		return fmt.Errorf("failed to send bulk email via SendGrid: %w", err)
 	}
@@ -436,10 +507,31 @@ func buildSendGridMessage(from string, params *email_dto.SendParams) *mail.SGMai
 	message.Subject = params.Subject
 
 	addRecipients(message, params)
+	addReplyTo(message, params)
 	addContent(message, params)
 	addAttachments(message, params)
 
 	return message
+}
+
+// addReplyTo sets the Reply-To address on the message. SendGrid takes a single address in
+// reply_to and several in reply_to_list, and rejects a request that sets both.
+//
+// Takes message (*mail.SGMailV3) which is the SendGrid message to change.
+// Takes params (*email_dto.SendParams) which holds the Reply-To addresses.
+func addReplyTo(message *mail.SGMailV3, params *email_dto.SendParams) {
+	switch len(params.ReplyTo) {
+	case 0:
+		return
+	case 1:
+		message.SetReplyTo(mail.NewEmail("", params.ReplyTo[0]))
+	default:
+		list := make([]*mail.Email, 0, len(params.ReplyTo))
+		for _, address := range params.ReplyTo {
+			list = append(list, mail.NewEmail("", address))
+		}
+		message.SetReplyToList(list)
+	}
 }
 
 // addRecipients adds To, Cc, and Bcc recipients to the message.

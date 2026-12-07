@@ -43,8 +43,8 @@ type Config struct {
 	// "claude-sonnet-4-5-20250929" if empty.
 	DefaultModel string
 
-	// DefaultMaxTokens limits output tokens for requests that omit max_tokens and
-	// defaults to 8192 when zero.
+	// DefaultMaxTokens limits output tokens for requests that omit max_tokens and defaults
+	// to 8192 when zero.
 	DefaultMaxTokens int
 }
 

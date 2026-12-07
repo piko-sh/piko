@@ -28,6 +28,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+
 	"piko.sh/piko/internal/email/email_domain"
 	"piko.sh/piko/internal/email/email_dto"
 )
@@ -1617,4 +1619,33 @@ func searchString(s, substr string) bool {
 		}
 	}
 	return false
+}
+
+func TestBuildMandrillRequest_ReplyTo(t *testing.T) {
+	t.Parallel()
+
+	provider := newTestProvider(t, "http://127.0.0.1:1")
+
+	request := provider.buildMandrillRequest(&email_dto.SendParams{
+		To: []string{"to@example.com"}, BodyPlain: "hi", ReplyTo: []string{"visitor@example.org"},
+	})
+	assert.Equal(t, map[string]string{"Reply-To": "visitor@example.org"}, request.Message.Headers)
+
+	none := provider.buildMandrillRequest(&email_dto.SendParams{To: []string{"to@example.com"}, BodyPlain: "hi"})
+	assert.Nil(t, none.Message.Headers)
+}
+
+func TestBuildMandrillRequest_ReplyToMergesWithHeadersOption(t *testing.T) {
+	t.Parallel()
+
+	provider := newTestProvider(t, "http://127.0.0.1:1")
+	custom := map[string]string{"X-Campaign": "spring"}
+
+	request := provider.buildMandrillRequest(&email_dto.SendParams{
+		To: []string{"to@example.com"}, BodyPlain: "hi", ReplyTo: []string{"a@example.org", "b@example.org"},
+		ProviderOptions: map[string]any{optionKeyHeaders: custom},
+	})
+
+	assert.Equal(t, map[string]string{"X-Campaign": "spring", "Reply-To": "a@example.org, b@example.org"}, request.Message.Headers)
+	assert.Equal(t, map[string]string{"X-Campaign": "spring"}, custom, "the caller's headers option must not be changed")
 }

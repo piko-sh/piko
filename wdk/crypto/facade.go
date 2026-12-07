@@ -165,8 +165,8 @@ type KeyInfo = crypto_dto.KeyInfo
 // KeyStatus represents the state of an encryption key in its lifecycle.
 type KeyStatus = crypto_dto.KeyStatus
 
-// KeyRotationPolicy describes a rotation schedule for external tooling. The tooling
-// must provision the new key and call RotateKey to activate it.
+// KeyRotationPolicy describes a rotation schedule for external tooling. The tooling must
+// provision the new key and call RotateKey to activate it.
 type KeyRotationPolicy = crypto_dto.KeyRotationPolicy
 
 // EncryptionError wraps an encryption error with added context.

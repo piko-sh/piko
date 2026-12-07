@@ -300,14 +300,13 @@ func (p *Provider) validateTranscodeSpec(ctx context.Context, spec *media.Transc
 	return nil
 }
 
-// startTranscodeGoroutine starts transcoding and returns a reader immediately. The
-// caller must close the reader when finished.
+// startTranscodeGoroutine starts transcoding and returns a reader immediately. The caller
+// must close the reader when finished.
 //
 // Takes input (io.Reader) which supplies the source video.
 // Takes spec (media.TranscodeSpec) which sets the encoding options.
 //
-// Returns io.ReadCloser which streams the output and reports transcoding errors on
-// read.
+// Returns io.ReadCloser which streams the output and reports transcoding errors on read.
 // Returns error which is always nil.
 //
 // Concurrency: A goroutine reads input until transcoding ends.

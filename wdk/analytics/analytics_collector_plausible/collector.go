@@ -361,8 +361,8 @@ func (c *Collector) Collect(ctx context.Context, event *analytics_dto.Event) err
 //
 // Takes revenue (*maths.Money) which supplies the amount and currency.
 //
-// Returns *revenuePayload which holds the amount and currency, or nil if either cannot
-// be read.
+// Returns *revenuePayload which holds the amount and currency, or nil if either cannot be
+// read.
 func resolveRevenue(ctx context.Context, revenue *maths.Money) *revenuePayload {
 	ctx, l := logger_domain.From(ctx, log)
 	revenueValue := *revenue

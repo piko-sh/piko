@@ -333,6 +333,8 @@ func getFrenchPlural(count int) pluralCategory {
 // getInvariantPlural returns the plural category for languages without plural forms, such
 // as Chinese and Japanese.
 //
+// Takes (int) which is the count; it is ignored because every count shares one form.
+//
 // Returns pluralCategory which is always pluralOther.
 func getInvariantPlural(int) pluralCategory {
 	return pluralOther

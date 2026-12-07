@@ -62,8 +62,8 @@ type Config struct {
 	// Default: "piko".
 	QueueGroupPrefix string
 
-	// NATSOptions appends client options after the defaults for every connection,
-	// including the Watermill publisher and subscribers.
+	// NATSOptions appends client options after the defaults for every connection, including
+	// the Watermill publisher and subscribers.
 	NATSOptions []nc.Option
 
 	// JetStream holds settings for NATS JetStream messaging.
@@ -495,8 +495,8 @@ func (p *NATSProvider) recordStartMetrics(ctx context.Context, startTime time.Ti
 		logger.String("connectedURL", p.conn.ConnectedUrlRedacted()))
 }
 
-// buildNATSOptions configures a NATS connection and labels its logs and metrics with
-// the connection name.
+// buildNATSOptions configures a NATS connection and labels its logs and metrics with the
+// connection name.
 //
 // Takes name (string) which identifies the client to the server.
 //

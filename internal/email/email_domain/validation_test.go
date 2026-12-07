@@ -23,6 +23,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"piko.sh/piko/internal/email/email_dto"
 )
 
@@ -350,4 +353,38 @@ func Test_sanitiseRecipients(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestValidateSingle_ReplyTo(t *testing.T) {
+	config := defaultServiceConfig()
+	withReplyTo := func(replyTo ...string) *email_dto.SendParams {
+		return &email_dto.SendParams{To: []string{"team@x.com"}, BodyPlain: "hello", ReplyTo: replyTo}
+	}
+
+	require.NoError(t, validateSingle(withReplyTo("visitor@x.com"), config))
+
+	err := validateSingle(withReplyTo("not an address"), config)
+	require.Error(t, err)
+	assert.Contains(t, err.Error(), "ReplyTo")
+
+	limited := config
+	limited.MaxReplyToAddresses = 2
+	require.NoError(t, validateSingle(withReplyTo("a@x.com", "b@x.com"), limited))
+	assert.ErrorIs(t, validateSingle(withReplyTo("a@x.com", "b@x.com", "c@x.com"), limited), errTooManyReplyToAddresses)
+}
+
+func TestSanitiseRecipients_ReplyTo(t *testing.T) {
+	params := &email_dto.SendParams{
+		To:      []string{"team@x.com"},
+		ReplyTo: []string{" visitor@x.com ", "visitor@x.com", "", "team@x.com"},
+	}
+	sanitiseRecipients(params)
+
+	assert.Equal(t, []string{"visitor@x.com", "team@x.com"}, params.ReplyTo,
+		"Reply-To is trimmed and deduplicated on its own, so it may repeat a recipient")
+	assert.Equal(t, []string{"team@x.com"}, params.To)
+
+	empty := &email_dto.SendParams{To: []string{"team@x.com"}}
+	sanitiseRecipients(empty)
+	assert.Nil(t, empty.ReplyTo)
 }

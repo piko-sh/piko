@@ -41,6 +41,15 @@ var (
 	// ErrBodyRequired is returned when an email has neither HTML nor plain text body.
 	ErrBodyRequired = errors.New("either BodyHTML or BodyPlain must be provided")
 
+	// ErrInvalidContentID is returned when an inline attachment's content ID is empty or
+	// contains whitespace, line breaks or angle brackets, any of which could break or inject
+	// MIME headers.
+	ErrInvalidContentID = errors.New("invalid content ID")
+
+	// errTooManyReplyToAddresses is returned when an email has more Reply-To addresses than
+	// the configured limit.
+	errTooManyReplyToAddresses = errors.New("too many Reply-To addresses")
+
 	// errDispatcherNil is returned when a nil dispatcher is provided during registration.
 	errDispatcherNil = errors.New("dispatcher cannot be nil")
 

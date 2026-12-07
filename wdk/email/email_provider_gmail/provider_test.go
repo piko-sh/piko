@@ -25,6 +25,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"github.com/wneessen/go-mail"
 
 	"piko.sh/piko/internal/email/email_domain"
 	"piko.sh/piko/internal/email/email_dto"
@@ -440,4 +441,67 @@ func TestGmailProvider_BuildMailMessageRejectsInvalidAddresses(t *testing.T) {
 			require.ErrorContains(t, err, testCase.want)
 		})
 	}
+}
+
+func TestGmailProvider_BuildMailMessageSetsReplyTo(t *testing.T) {
+	t.Parallel()
+
+	provider := newTestGmailProvider(t)
+
+	message, err := provider.buildMailMessage(&email_dto.SendParams{
+		To: []string{"to@example.com"}, ReplyTo: []string{"a@example.org", "b@example.org"},
+		Subject: "Hi", BodyPlain: "hello",
+	})
+	require.NoError(t, err)
+	assert.Equal(t, []string{"<a@example.org>", "<b@example.org>"}, message.GetAddrHeaderString(mail.HeaderReplyTo))
+
+	message, err = provider.buildMailMessage(&email_dto.SendParams{To: []string{"to@example.com"}, Subject: "Hi", BodyPlain: "hello"})
+	require.NoError(t, err)
+	assert.Empty(t, message.GetAddrHeaderString(mail.HeaderReplyTo))
+}
+
+func TestGmailProvider_BuildMailMessageRejectsInvalidReplyTo(t *testing.T) {
+	t.Parallel()
+
+	provider := newTestGmailProvider(t)
+
+	_, err := provider.buildMailMessage(&email_dto.SendParams{
+		To: []string{"to@example.com"}, ReplyTo: []string{"not an address"}, Subject: "Hi", BodyPlain: "hello",
+	})
+	assert.Error(t, err)
+}
+
+func TestGmailProvider_BuildMailMessageBracketsInlineContentID(t *testing.T) {
+	t.Parallel()
+
+	provider := newTestGmailProvider(t)
+
+	message, err := provider.buildMailMessage(&email_dto.SendParams{
+		To:       []string{"to@example.com"},
+		Subject:  "Hi",
+		BodyHTML: `<img src="cid:logo">`,
+		Attachments: []email_dto.Attachment{
+			{Filename: "logo.png", MIMEType: "image/png", ContentID: "logo", Content: []byte("png")},
+		},
+	})
+	require.NoError(t, err)
+
+	var buffer bytes.Buffer
+	_, err = message.WriteTo(&buffer)
+	require.NoError(t, err)
+	assert.Contains(t, buffer.String(), "Content-Id: <logo>")
+}
+
+func TestGmailProvider_BuildMailMessageRejectsInvalidContentID(t *testing.T) {
+	t.Parallel()
+
+	provider := newTestGmailProvider(t)
+
+	_, err := provider.buildMailMessage(&email_dto.SendParams{
+		To: []string{"to@example.com"}, Subject: "Hi", BodyHTML: `<img src="cid:logo">`,
+		Attachments: []email_dto.Attachment{
+			{Filename: "logo.png", MIMEType: "image/png", ContentID: "my logo", Content: []byte("png")},
+		},
+	})
+	require.ErrorIs(t, err, email_domain.ErrInvalidContentID)
 }

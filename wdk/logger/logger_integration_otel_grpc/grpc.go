@@ -130,8 +130,7 @@ func init() {
 //
 // Returns any which holds the exporter.
 // Returns io.Closer which the caller closes at shutdown.
-// Returns error when the endpoint is invalid or the client or exporter cannot be
-// created.
+// Returns error when the endpoint is invalid or the client or exporter cannot be created.
 func createGrpcExporter(
 	ctx context.Context,
 	config driver_handlers.OtelSetupConfig,

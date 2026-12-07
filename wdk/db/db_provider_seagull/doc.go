@@ -16,8 +16,8 @@
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
 
-// Package db_provider_seagull uses Seagull to analyse SQL, generate Piko queries and
-// run migrations.
+// Package db_provider_seagull uses Seagull to analyse SQL, generate Piko queries and run
+// migrations.
 //
 // Only applications that import a Seagull-backed database engine need the Seagull
 // toolchain.

@@ -383,8 +383,7 @@ func NewPadesSignTransformer() TransformerPort {
 
 // NewWatermarkTransformer creates the "watermark" transformer for watermarking.
 //
-// Returns TransformerPort which accepts WatermarkOptions in the transform
-// configuration.
+// Returns TransformerPort which accepts WatermarkOptions in the transform configuration.
 func NewWatermarkTransformer() TransformerPort {
 	return driven_transform_watermark.New()
 }
@@ -405,8 +404,7 @@ func NewPdfUATransformer() TransformerPort {
 
 // NewLineariseTransformer creates the "linearise" transformer for fast web view.
 //
-// Returns TransformerPort which accepts LineariseOptions in the transform
-// configuration.
+// Returns TransformerPort which accepts LineariseOptions in the transform configuration.
 func NewLineariseTransformer() TransformerPort {
 	return driven_transform_linearise.New()
 }
@@ -416,8 +414,7 @@ type ObjStmOption = driven_transform_objstm.Option
 
 // WithObjStmMaxDecompressedStreamSize limits each decompressed object stream.
 //
-// Takes limit (int64) which specifies the size in bytes. Nonpositive values are
-// ignored.
+// Takes limit (int64) which specifies the size in bytes. Nonpositive values are ignored.
 //
 // Returns ObjStmOption which applies the setting.
 func WithObjStmMaxDecompressedStreamSize(limit int64) ObjStmOption {
@@ -446,8 +443,7 @@ type RedactionOption = driven_transform_redaction.Option
 
 // WithRedactionMaxPatternLength limits the length of each redaction pattern.
 //
-// Takes limit (int) which specifies the length in bytes. Nonpositive values are
-// ignored.
+// Takes limit (int) which specifies the length in bytes. Nonpositive values are ignored.
 //
 // Returns RedactionOption which applies the setting.
 func WithRedactionMaxPatternLength(limit int) RedactionOption {
@@ -463,8 +459,7 @@ func WithRedactionMaxPatternCount(limit int) RedactionOption {
 	return driven_transform_redaction.WithMaxPatternCount(limit)
 }
 
-// WithRedactionCancellationCheckEvery sets how often the matcher checks for
-// cancellation.
+// WithRedactionCancellationCheckEvery sets how often the matcher checks for cancellation.
 //
 // Takes every (int) which specifies the number of matches between checks. Nonpositive
 // values are ignored.
@@ -488,8 +483,7 @@ func WithRedactionStringFields(enabled bool) RedactionOption {
 //
 // Takes opts (...RedactionOption) which configure the transformer.
 //
-// Returns TransformerPort which accepts RedactionOptions in the transform
-// configuration.
+// Returns TransformerPort which accepts RedactionOptions in the transform configuration.
 func NewRedactionTransformer(opts ...RedactionOption) TransformerPort {
 	return driven_transform_redaction.New(opts...)
 }

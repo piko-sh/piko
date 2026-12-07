@@ -66,8 +66,8 @@ type Signer struct {
 
 // Verifier verifies detached signatures with an Ed25519 public key.
 //
-// Concurrency: Multiple goroutines can use a Verifier concurrently. The caller must
-// leave key bytes passed to NewVerifier unchanged for its lifetime.
+// Concurrency: Multiple goroutines can use a Verifier concurrently. The caller must leave
+// key bytes passed to NewVerifier unchanged for its lifetime.
 type Verifier struct {
 	// publicKey is the 32-byte Ed25519 public key used to validate detached signatures.
 	publicKey ed25519.PublicKey

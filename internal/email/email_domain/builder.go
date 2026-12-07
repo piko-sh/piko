@@ -111,6 +111,16 @@ func (b *baseEmailBuilder) Bcc(addresses ...string) *baseEmailBuilder {
 	return b
 }
 
+// ReplyTo adds addresses that replies should go to instead of the sender.
+//
+// Takes addresses (...string) which are the Reply-To email addresses.
+//
+// Returns *baseEmailBuilder for method chaining.
+func (b *baseEmailBuilder) ReplyTo(addresses ...string) *baseEmailBuilder {
+	b.params.ReplyTo = append(b.params.ReplyTo, addresses...)
+	return b
+}
+
 // From sets the sender email address.
 //
 // Takes address (string) which is the sender email address.
@@ -208,6 +218,16 @@ func (b *EmailBuilder) Cc(addresses ...string) *EmailBuilder {
 // Returns *EmailBuilder for method chaining.
 func (b *EmailBuilder) Bcc(addresses ...string) *EmailBuilder {
 	b.baseEmailBuilder.Bcc(addresses...)
+	return b
+}
+
+// ReplyTo adds addresses that replies should go to instead of the sender.
+//
+// Takes addresses (...string) which are the Reply-To email addresses.
+//
+// Returns *EmailBuilder for method chaining.
+func (b *EmailBuilder) ReplyTo(addresses ...string) *EmailBuilder {
+	b.baseEmailBuilder.ReplyTo(addresses...)
 	return b
 }
 
@@ -320,6 +340,16 @@ func (b *TemplatedEmailBuilder[PropsT]) Cc(addresses ...string) *TemplatedEmailB
 // Returns *TemplatedEmailBuilder[PropsT] for method chaining.
 func (b *TemplatedEmailBuilder[PropsT]) Bcc(addresses ...string) *TemplatedEmailBuilder[PropsT] {
 	b.baseEmailBuilder.Bcc(addresses...)
+	return b
+}
+
+// ReplyTo adds addresses that replies should go to instead of the sender.
+//
+// Takes addresses (...string) which are the Reply-To email addresses.
+//
+// Returns *TemplatedEmailBuilder[PropsT] for method chaining.
+func (b *TemplatedEmailBuilder[PropsT]) ReplyTo(addresses ...string) *TemplatedEmailBuilder[PropsT] {
+	b.baseEmailBuilder.ReplyTo(addresses...)
 	return b
 }
 
@@ -765,6 +795,7 @@ func buildParamsCopy(params *email_dto.SendParams) email_dto.SendParams {
 		To:              nil,
 		Cc:              nil,
 		Bcc:             nil,
+		ReplyTo:         nil,
 		Attachments:     nil,
 	}
 
@@ -780,6 +811,11 @@ func buildParamsCopy(params *email_dto.SendParams) email_dto.SendParams {
 
 	paramsCopy.Bcc = make([]string, len(params.Bcc))
 	copy(paramsCopy.Bcc, params.Bcc)
+
+	if params.ReplyTo != nil {
+		paramsCopy.ReplyTo = make([]string, len(params.ReplyTo))
+		copy(paramsCopy.ReplyTo, params.ReplyTo)
+	}
 
 	paramsCopy.Attachments = make([]email_dto.Attachment, len(params.Attachments))
 	copy(paramsCopy.Attachments, params.Attachments)

@@ -29,10 +29,10 @@
 //	GOOS=js GOARCH=wasm go build -o piko.wasm ./cmd/wasm
 //	cp "$(go env GOROOT)/lib/wasm/wasm_exec.js" .
 //
-// Serve both files to the browser. Load wasm_exec.js, instantiate piko.wasm with the
-// Go runtime's importObject and start the instance with go.run. The call returns a
-// Promise that stays pending while Piko serves requests. Once the global piko object
-// is available, initialise it before submitting work.
+// Serve both files to the browser. Load wasm_exec.js, instantiate piko.wasm with the Go
+// runtime's importObject and start the instance with go.run. The call returns a Promise
+// that stays pending while Piko serves requests. Once the global piko object is
+// available, initialise it before submitting work.
 //
 //	await piko.init();
 //	const result = await piko.render({
@@ -42,12 +42,11 @@
 //
 // # JavaScript API
 //
-// Use analyse to type-check Go source and validate to check syntax. getCompletions
-// and getHover answer editor queries. generate compiles templates to Go, render
-// renders static content and dynamicRender evaluates the template's Go script.
+// Use analyse to type-check Go source and validate to check syntax. getCompletions and
+// getHover answer editor queries. generate compiles templates to Go, render renders
+// static content and dynamicRender evaluates the template's Go script.
 //
-// getRuntimeInfo returns runtime information directly. All other methods return
-// Promises. analyse, generate, render and dynamicRender have a 30-second deadline.
-// parseTemplate and renderPreview always reject. Use generate for compiled output or
-// render for HTML.
+// getRuntimeInfo returns runtime information directly. All other methods return Promises.
+// analyse, generate, render and dynamicRender have a 30-second deadline. parseTemplate
+// and renderPreview always reject. Use generate for compiled output or render for HTML.
 package main

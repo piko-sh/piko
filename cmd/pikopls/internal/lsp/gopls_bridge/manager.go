@@ -66,8 +66,7 @@ var (
 	// rather than an editor-visible error.
 	ErrGoplsUnavailable = errors.New("gopls bridge unavailable")
 
-	// errManagerCloseTimeout marks the deadline for shutting down the children and
-	// reaper.
+	// errManagerCloseTimeout marks the deadline for shutting down the children and reaper.
 	errManagerCloseTimeout = errors.New("gopls manager close deadline exceeded")
 )
 
@@ -134,8 +133,8 @@ type Manager struct {
 	// done is closed on Close to stop the idle reaper.
 	done chan struct{}
 
-	// reaperStopped closes when the idle reaper exits and is nil before startup. The
-	// manager guards the channel with mu.
+	// reaperStopped closes when the idle reaper exits and is nil before startup. The manager
+	// guards the channel with mu.
 	reaperStopped chan struct{}
 
 	// reapSnapshotHook is a test-only seam invoked once in reapIdle after the candidate
@@ -613,8 +612,8 @@ func (m *Manager) registerOrClose(ctx context.Context, child *Child) (*Child, er
 
 // startReaperLocked starts the idle reaper on the first successful registration.
 //
-// Concurrency: The caller must hold m.mu so Close can observe the reaper's
-// completion channel.
+// Concurrency: The caller must hold m.mu so Close can observe the reaper's completion
+// channel.
 func (m *Manager) startReaperLocked() {
 	m.reaperOnce.Do(func() {
 		m.reaperStopped = make(chan struct{})

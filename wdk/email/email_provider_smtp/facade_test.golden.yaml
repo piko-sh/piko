@@ -6,6 +6,8 @@ NewSMTPProvider: func(context.Context, email_provider_smtp.SMTPProviderArgs, ...
 SMTPProviderArgs: |- # Kind: Struct
   struct {
       // Field
+      TLSConfig *tls.Config
+      // Field
       Host string
       // Field
       Username string

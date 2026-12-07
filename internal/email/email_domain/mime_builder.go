@@ -28,6 +28,7 @@ import (
 	"net/mail"
 	"strings"
 	"time"
+	"unicode"
 
 	"piko.sh/piko/internal/email/email_dto"
 )
@@ -60,6 +61,9 @@ const (
 
 	// mimeCRLF is the carriage-return line-feed sequence used in MIME messages.
 	mimeCRLF = "\r\n"
+
+	// mimeAddressSeparator joins the addresses of a multi-address header such as To.
+	mimeAddressSeparator = ", "
 
 	// mimeBoundaryOpen is the format string for opening a MIME boundary.
 	mimeBoundaryOpen = "--%s\r\n"
@@ -113,19 +117,26 @@ func BuildMIMEMessage(params *email_dto.SendParams) ([]byte, error) {
 	writeHeader(&buffer, "Date", time.Now().Format(time.RFC1123Z))
 	writeHeader(&buffer, "Message-ID", generateMessageID())
 	writeHeader(&buffer, "From", from)
-	writeHeader(&buffer, "To", strings.Join(params.To, ", "))
+	writeHeader(&buffer, "To", strings.Join(params.To, mimeAddressSeparator))
 
 	if len(params.Cc) > 0 {
-		writeHeader(&buffer, "Cc", strings.Join(params.Cc, ", "))
+		writeHeader(&buffer, "Cc", strings.Join(params.Cc, mimeAddressSeparator))
 	}
 
 	if len(params.Bcc) > 0 {
-		writeHeader(&buffer, "Bcc", strings.Join(params.Bcc, ", "))
+		writeHeader(&buffer, "Bcc", strings.Join(params.Bcc, mimeAddressSeparator))
+	}
+
+	if len(params.ReplyTo) > 0 {
+		writeHeader(&buffer, "Reply-To", strings.Join(params.ReplyTo, mimeAddressSeparator))
 	}
 
 	writeHeader(&buffer, "Subject", encodeSubject(params.Subject))
 
 	regularAttachments, inlineAttachments := splitAttachments(params.Attachments)
+	if err := formatInlineContentIDs(inlineAttachments); err != nil {
+		return nil, fmt.Errorf("formatting inline attachment content IDs: %w", err)
+	}
 	hasRegularAttachments := len(regularAttachments) > 0
 	hasInlineAttachments := len(inlineAttachments) > 0
 	hasBothBodies := params.BodyHTML != "" && params.BodyPlain != ""
@@ -139,6 +150,25 @@ func BuildMIMEMessage(params *email_dto.SendParams) ([]byte, error) {
 	}
 
 	return buffer.Bytes(), nil
+}
+
+// formatInlineContentIDs rewrites each inline attachment's content ID into its bracketed
+// header form, so the part writer can emit it as it is.
+//
+// Takes inline ([]email_dto.Attachment) which holds the inline attachments; the slice
+// belongs to the caller of splitAttachments, so the caller's own attachments are
+// untouched.
+//
+// Returns error when a content ID is invalid.
+func formatInlineContentIDs(inline []email_dto.Attachment) error {
+	for index := range inline {
+		formatted, err := FormatContentID(inline[index].ContentID)
+		if err != nil {
+			return fmt.Errorf("attachment %q: %w", inline[index].Filename, err)
+		}
+		inline[index].ContentID = formatted
+	}
+	return nil
 }
 
 // splitAttachments separates attachments into regular (Content-Disposition: attachment)
@@ -322,6 +352,12 @@ func validateAllAddresses(params *email_dto.SendParams) error {
 		}
 	}
 
+	for _, address := range params.ReplyTo {
+		if err := validateAddress(address); err != nil {
+			return fmt.Errorf("invalid Reply-To address %q: %w", address, err)
+		}
+	}
+
 	return nil
 }
 
@@ -479,7 +515,7 @@ func writeInlinePart(buffer *bytes.Buffer, attachment email_dto.Attachment) {
 	writeHeader(buffer, mimeContentType, mime.FormatMediaType(mimeType, map[string]string{"name": safeFilename}))
 	writeHeader(buffer, mimeTransferEncoding, "base64")
 	writeHeader(buffer, "Content-Disposition", mime.FormatMediaType("inline", map[string]string{"filename": safeFilename}))
-	writeHeader(buffer, "Content-ID", fmt.Sprintf("<%s>", attachment.ContentID))
+	writeHeader(buffer, "Content-ID", attachment.ContentID)
 
 	_, _ = buffer.WriteString(mimeCRLF)
 	writeBase64Content(buffer, attachment.Content)
@@ -503,4 +539,33 @@ func writeBase64Content(buffer *bytes.Buffer, data []byte) {
 		_, _ = buffer.WriteString(encoded)
 		_, _ = buffer.WriteString(mimeCRLF)
 	}
+}
+
+// FormatContentID returns a Content-ID header value in the RFC 2392 form "<id>".
+//
+// HTML bodies reference inline images as "cid:id", but the header must carry the ID in
+// angle brackets or some email clients will not resolve the reference. An ID that is
+// already bracketed is returned with exactly one pair, so callers may pass either form.
+// The ID is written into a header, so whitespace, line breaks and stray angle brackets
+// are rejected rather than escaped.
+//
+// Takes id (string) which is the content ID, with or without angle brackets.
+//
+// Returns string which is the bracketed content ID.
+// Returns error which wraps ErrInvalidContentID when the ID is empty or unsafe.
+func FormatContentID(id string) (string, error) {
+	trimmed := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(id), "<"), ">")
+	if trimmed == "" || strings.ContainsFunc(trimmed, isUnsafeContentIDRune) {
+		return "", fmt.Errorf("%w: %q", ErrInvalidContentID, id)
+	}
+	return "<" + trimmed + ">", nil
+}
+
+// isUnsafeContentIDRune reports whether a rune may not appear inside a content ID.
+//
+// Takes character (rune) which is the rune to check.
+//
+// Returns bool which is true for whitespace, control characters and angle brackets.
+func isUnsafeContentIDRune(character rune) bool {
+	return unicode.IsSpace(character) || unicode.IsControl(character) || character == '<' || character == '>'
 }
