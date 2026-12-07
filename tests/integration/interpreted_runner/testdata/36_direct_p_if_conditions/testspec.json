@@ -1,0 +1,7 @@
+{
+  "description": "p-if, p-else-if and p-else on bool conditions and, through the truthy operator (~), on string, slice and int conditions, plus comparisons and nesting. A bare non-bool p-if is a build error (T122).",
+  "requestURL": "/main",
+  "expectedStatus": 200,
+  "shouldError": false,
+  "isFragment": false
+}

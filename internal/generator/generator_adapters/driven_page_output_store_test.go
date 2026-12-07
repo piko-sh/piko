@@ -34,8 +34,8 @@ import (
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/generator/generator_domain"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/midend/midend_dto"
 	"piko.sh/safedisk"
 )
 
@@ -63,7 +63,7 @@ type keyedEmitter struct {
 	factory *keyedEmitterFactory
 }
 
-func (e *keyedEmitter) EmitCode(_ context.Context, _ *annotator_dto.AnnotationResult, _ *optimisation.Result, request generator_dto.GenerateRequest) ([]byte, []*ast_domain.Diagnostic, error) {
+func (e *keyedEmitter) EmitCode(_ context.Context, _ *annotator_dto.AnnotationResult, _ *midend_dto.CompileResult, request generator_dto.GenerateRequest) ([]byte, []*ast_domain.Diagnostic, error) {
 	e.factory.emitted.Add(1)
 	return expectedPageContent(request.PackageName, e.factory.body(request.HashedName)), nil, nil
 }
@@ -248,7 +248,7 @@ func TestPageOutputReuse_ABuildOrPolicyChangeRegeneratesEverything(t *testing.T)
 		scenario := newReuseScenario(t)
 		_, err := scenario.rebuild(t)
 		require.NoError(t, err)
-		hoisting := generator_dto.ProductionPolicy(generator_dto.EmissionSettings{StaticHoisting: true})
+		hoisting := generator_dto.ProductionPolicy(generator_dto.EmissionSettings{StaticHoisting: midend_dto.AllKinds})
 		scenario.policy = &hoisting
 
 		emitted, err := scenario.rebuild(t)

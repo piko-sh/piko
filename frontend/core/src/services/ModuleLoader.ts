@@ -21,10 +21,13 @@ import {applyPageCSPToken} from '@/core/cspToken';
 /** Handles loading ES modules during SPA navigation. */
 export interface ModuleLoader {
     /**
-     * Loads module scripts from a parsed document by appending script elements to the DOM.
+     * Starts the module scripts found in a parsed document.
+     *
      * @param doc - The parsed document to extract module scripts from.
+     * @returns A promise that settles once every script this call started has loaded or
+     * failed, or undefined when it started none.
      */
-    loadFromDocument(doc: Document): void;
+    loadFromDocument(doc: Document): Promise<void> | undefined;
 
     /**
      * Loads module scripts from a parsed document and awaits their execution via dynamic import.
@@ -55,29 +58,43 @@ export function createModuleLoader(): ModuleLoader {
     const loadedModuleScripts = new Set<string>();
 
     /**
-     * Loads a single script by appending a module script element to the document body.
+     * Starts loading a module unless its URL was already loaded.
+     *
      * @param src - The module URL to load.
+     * @returns A promise that settles once the script has loaded or failed, or undefined
+     * when it was already loaded.
      */
-    function loadScript(src: string): void {
+    function loadScript(src: string): Promise<void> | undefined {
         if (loadedModuleScripts.has(src)) {
-            return;
+            return undefined;
         }
         loadedModuleScripts.add(src);
         const newScript = document.createElement('script');
         newScript.type = 'module';
         newScript.src = src;
+        const loaded = new Promise<void>(resolve => {
+            newScript.addEventListener('load', () => resolve(), {once: true});
+            newScript.addEventListener('error', () => resolve(), {once: true});
+        });
         document.body.appendChild(applyPageCSPToken(newScript));
+        return loaded;
     }
 
     return {
         loadFromDocument(doc: Document) {
+            const loads: Promise<void>[] = [];
             const moduleScripts = doc.querySelectorAll('script[type="module"]');
-            moduleScripts.forEach(scriptEl => {
-                const src = scriptEl.getAttribute('src');
-                if (src) {
-                    loadScript(src);
+            moduleScripts.forEach(scriptElement => {
+                const src = scriptElement.getAttribute('src');
+                const loaded = src ? loadScript(src) : undefined;
+                if (loaded) {
+                    loads.push(loaded);
                 }
             });
+            if (loads.length === 0) {
+                return undefined;
+            }
+            return Promise.all(loads).then(() => undefined);
         },
 
         async loadFromDocumentAsync(doc: Document) {

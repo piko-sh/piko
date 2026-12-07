@@ -1,0 +1,61 @@
+<!--
+  Copyright 2026 PolitePixels Limited
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+
+  This project stands against fascism, authoritarianism, and all forms of
+  oppression. We built this to empower people, not to enable those who would
+  strip others of their rights and dignity.
+-->
+
+<template>
+  <div>
+    <ul id="item-only">
+      <li p-for="(name, score) in state.Scores">{{ score }}</li>
+    </ul>
+    <ul id="item-without-index">
+      <li p-for="score in state.Scores">{{ score }}</li>
+    </ul>
+    <ul id="int-keys">
+      <li p-for="(id, label) in state.Labels">{{ id }}={{ label }}</li>
+    </ul>
+    <ul id="float-keys">
+      <li p-for="(weight, label) in state.Weights">{{ weight }}:{{ label }}</li>
+    </ul>
+    <ul id="uint-keys-item-only">
+      <li p-for="(code, label) in state.Codes">{{ label }}</li>
+    </ul>
+  </div>
+</template>
+
+<script type="application/x-go">
+package main
+
+import "piko.sh/piko"
+
+type Response struct {
+	Scores  map[string]int
+	Labels  map[int]string
+	Weights map[float64]string
+	Codes   map[uint16]string
+}
+
+func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, error) {
+	return Response{
+		Scores:  map[string]int{"carol": 3, "alice": 1, "bob": 2, "dave": 4},
+		Labels:  map[int]string{30: "thirty", -5: "minus five", 7: "seven", 100: "hundred", 0: "zero", 12: "twelve"},
+		Weights: map[float64]string{2.5: "b", -1.25: "a", 10: "d", 3.75: "c"},
+		Codes:   map[uint16]string{404: "not found", 200: "ok", 500: "error", 301: "moved", 418: "teapot"},
+	}, piko.Metadata{}, nil
+}
+</script>

@@ -46,7 +46,7 @@ func layoutRawHTML(t *testing.T, raw string, limits layouter_dto.LayoutLimits) (
 	node := &ast_domain.TemplateNode{NodeType: ast_domain.NodeElement, TagName: "div", InnerHTML: raw}
 	tree := &ast_domain.TemplateAST{RootNodes: []*ast_domain.TemplateNode{node}}
 	adapter := NewLayouterAdapter(&layouter_adapters.MockFontMetrics{}, &layouter_adapters.MockImageResolver{})
-	return adapter.Layout(context.Background(), tree, "", layouter_dto.LayoutConfig{
+	return adapter.Layout(t.Context(), tree, "", layouter_dto.LayoutConfig{
 		Page:            layouter_dto.PageA4,
 		DefaultFontSize: 12,
 		Limits:          limits,
@@ -83,7 +83,7 @@ func TestLayout_HostileRawHTMLLaysOutAndPaints(t *testing.T) {
 
 			painter := pdfwriter_domain.NewPdfPainter(layouter_dto.PageA4.Width, layouter_dto.PageA4.Height, nil, nil)
 			var output bytes.Buffer
-			require.NoError(t, painter.Paint(context.Background(), result, &output))
+			require.NoError(t, painter.Paint(t.Context(), result, &output))
 			assert.True(t, bytes.HasPrefix(output.Bytes(), []byte("%PDF-")))
 		})
 	}
@@ -151,7 +151,7 @@ func TestLayout_RecoversPanics(t *testing.T) {
 
 	var err error
 	assert.NotPanics(t, func() {
-		_, err = adapter.Layout(context.Background(), tree, "", layouter_dto.LayoutConfig{Page: layouter_dto.PageA4})
+		_, err = adapter.Layout(t.Context(), tree, "", layouter_dto.LayoutConfig{Page: layouter_dto.PageA4})
 	})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "panic during layout")
@@ -167,9 +167,115 @@ func TestLayout_AutoHeightProducesOnePage(t *testing.T) {
 	}}
 	adapter := NewLayouterAdapter(&layouter_adapters.MockFontMetrics{}, &layouter_adapters.MockImageResolver{})
 
-	result, err := adapter.Layout(context.Background(), tree, "", layouter_dto.LayoutConfig{Page: page})
+	result, err := adapter.Layout(t.Context(), tree, "", layouter_dto.LayoutConfig{Page: page})
 
 	require.NoError(t, err)
 	require.Len(t, result.Pages, 1)
 	assert.Positive(t, result.Pages[0].Height)
+}
+
+func TestLayout_ResultCarriesIdempotentRelease(t *testing.T) {
+	t.Parallel()
+
+	tree := &ast_domain.TemplateAST{RootNodes: []*ast_domain.TemplateNode{
+		{NodeType: ast_domain.NodeElement, TagName: "div", InnerHTML: "<p>a</p>"},
+	}}
+	adapter := NewLayouterAdapter(&layouter_adapters.MockFontMetrics{}, &layouter_adapters.MockImageResolver{})
+
+	result, err := adapter.Layout(t.Context(), tree, "", layouter_dto.LayoutConfig{Page: layouter_dto.PageA4})
+
+	require.NoError(t, err)
+	require.NotNil(t, result.Release)
+	assert.NotPanics(t, func() {
+		layouter_dto.ReleaseArena(result)
+		layouter_dto.ReleaseArena(result)
+	})
+}
+
+func TestLayout_ReturnsWrappedStageErrors(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	tree := &ast_domain.TemplateAST{RootNodes: []*ast_domain.TemplateNode{
+		{NodeType: ast_domain.NodeElement, TagName: "p", Children: []*ast_domain.TemplateNode{
+			{NodeType: ast_domain.NodeText, TextContent: "text"},
+		}},
+	}}
+	adapter := NewLayouterAdapter(&layouter_adapters.MockFontMetrics{}, &layouter_adapters.MockImageResolver{})
+
+	result, err := adapter.Layout(ctx, tree, "", layouter_dto.LayoutConfig{Page: layouter_dto.PageA4})
+
+	require.Error(t, err)
+	assert.Nil(t, result)
+}
+
+func TestLayout_HoistedNodesAndRawHTMLEdgePaths(t *testing.T) {
+	t.Parallel()
+
+	t.Run("does not mutate shared hoisted nodes when expanding raw HTML", func(t *testing.T) {
+		t.Parallel()
+
+		hoistedChild := &ast_domain.TemplateNode{
+			NodeType:  ast_domain.NodeElement,
+			TagName:   "div",
+			InnerHTML: "<p>expanded</p>",
+			IsHoisted: true,
+		}
+		hoistedParent := &ast_domain.TemplateNode{
+			NodeType:  ast_domain.NodeElement,
+			TagName:   "section",
+			Children:  []*ast_domain.TemplateNode{nil, hoistedChild},
+			IsHoisted: true,
+		}
+		tree := &ast_domain.TemplateAST{RootNodes: []*ast_domain.TemplateNode{hoistedParent}}
+		adapter := NewLayouterAdapter(&layouter_adapters.MockFontMetrics{}, &layouter_adapters.MockImageResolver{})
+
+		result, err := adapter.Layout(t.Context(), tree, "", layouter_dto.LayoutConfig{Page: layouter_dto.PageA4})
+		require.NoError(t, err)
+		t.Cleanup(func() { layouter_dto.ReleaseArena(result) })
+
+		assert.True(t, hoistedParent.IsHoisted)
+		assert.Equal(t, "<p>expanded</p>", hoistedChild.InnerHTML)
+		assert.Empty(t, hoistedChild.Children)
+	})
+
+	t.Run("expands NodeRawHTML siblings and skips nil nodes", func(t *testing.T) {
+		t.Parallel()
+
+		tree := &ast_domain.TemplateAST{RootNodes: []*ast_domain.TemplateNode{
+			nil,
+			{NodeType: ast_domain.NodeRawHTML, InnerHTML: "<span>first</span>"},
+			{NodeType: ast_domain.NodeRawHTML, InnerHTML: "<span>second</span>"},
+		}}
+		adapter := NewLayouterAdapter(&layouter_adapters.MockFontMetrics{}, &layouter_adapters.MockImageResolver{})
+
+		result, err := adapter.Layout(t.Context(), tree, "", layouter_dto.LayoutConfig{Page: layouter_dto.PageA4})
+		require.NoError(t, err)
+		t.Cleanup(func() { layouter_dto.ReleaseArena(result) })
+		assert.NotNil(t, result.RootBox)
+	})
+
+	t.Run("rejects nesting depth breach during raw HTML expansion", func(t *testing.T) {
+		t.Parallel()
+
+		deep := &ast_domain.TemplateNode{NodeType: ast_domain.NodeElement, TagName: "div", InnerHTML: "<p>leaf</p>"}
+		for range 5 {
+			deep = &ast_domain.TemplateNode{
+				NodeType: ast_domain.NodeElement,
+				TagName:  "div",
+				Children: []*ast_domain.TemplateNode{deep},
+			}
+		}
+		tree := &ast_domain.TemplateAST{RootNodes: []*ast_domain.TemplateNode{deep}}
+		adapter := NewLayouterAdapter(&layouter_adapters.MockFontMetrics{}, &layouter_adapters.MockImageResolver{})
+
+		result, err := adapter.Layout(t.Context(), tree, "", layouter_dto.LayoutConfig{
+			Page:   layouter_dto.PageA4,
+			Limits: layouter_dto.LayoutLimits{MaxNestingDepth: 2},
+		})
+		require.Error(t, err)
+		assert.ErrorIs(t, err, layouter_dto.ErrNestingTooDeep)
+		assert.Nil(t, result)
+	})
 }

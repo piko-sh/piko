@@ -57,6 +57,9 @@ const (
 	// memoryLimitLiveHeadroom sets the minimum number of bytes reserved above the live heap.
 	memoryLimitLiveHeadroom = 128 * mebibyte
 
+	// liveHeapInputCapDivisor leaves room for headroom without overflowing int64.
+	liveHeapInputCapDivisor = 4
+
 	// minimumClientMemoryLimit sets the lower bound for a fixed limit requested by a client.
 	minimumClientMemoryLimit = 128 * mebibyte
 
@@ -502,14 +505,16 @@ func scaledMemoryLimit(components, modules int) int64 {
 	return min(max(limit, memoryLimitFloor), memoryLimitCeiling)
 }
 
-// liveHeapFloor adds the larger of half the live heap and memoryLimitLiveHeadroom to the
-// live heap size. The calculation caps its input at math.MaxInt64/4.
+// liveHeapFloor adds headroom to the live heap size.
+//
+// The calculation caps the heap size at math.MaxInt64/4 to prevent overflow. Headroom is
+// half the capped heap size or memoryLimitLiveHeadroom, whichever is larger.
 //
 // Takes live (uint64) which is the heap the last collection found live.
 //
 // Returns int64 which is the floor in bytes.
 func liveHeapFloor(live uint64) int64 {
-	liveBytes := int64(min(live, uint64(math.MaxInt64/4)))
+	liveBytes := int64(min(live, uint64(math.MaxInt64/liveHeapInputCapDivisor)))
 	return liveBytes + max(liveBytes/2, memoryLimitLiveHeadroom)
 }
 

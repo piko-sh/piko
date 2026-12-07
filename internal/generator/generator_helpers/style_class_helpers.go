@@ -21,7 +21,6 @@ package generator_helpers
 import (
 	"bytes"
 	"fmt"
-	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -56,6 +55,16 @@ const (
 	// pool. A larger one is left to the garbage collector so one oversized style does not
 	// stay pinned in the pool.
 	maxPooledStyleConcatCapacity = 64 * 1024
+
+	// maxPooledStyleEntries is the largest map or keys slice capacity retained in
+	// styleBuilderPool before letting the builder be garbage collected.
+	maxPooledStyleEntries = 64
+
+	// maxPooledClassEntries is the largest seen map size retained in classBuilderPool.
+	maxPooledClassEntries = 64
+
+	// maxPooledClassBufCapacity is the largest buffer capacity retained in classBuilderPool.
+	maxPooledClassBufCapacity = 4 * 1024
 
 	// stylePartsCount3 is the number of parts for BuildStyleStringBytes3.
 	stylePartsCount3 = 3
@@ -95,38 +104,6 @@ func (t *stringTokeniser) next() (token string, ok bool) {
 	return t.input[start:t.position], true
 }
 
-// delimTokeniser provides zero-allocation single-byte delimiter tokenisation. It replaces
-// strings.SplitSeq to avoid the iterator/coroutine state escaping to the heap (see GitHub
-// issue golang/go#73524).
-type delimTokeniser struct {
-	// input is the input string to tokenise.
-	input string
-
-	// position is the current byte position in the input string.
-	position int
-
-	// delimiter is the single-byte delimiter to split on.
-	delimiter byte
-}
-
-// next returns the next segment between delimiters.
-//
-// Returns segment (string) which is the raw text between delimiters (not trimmed).
-// Returns ok (bool) which is true if a segment was found, false at end of input.
-func (t *delimTokeniser) next() (segment string, ok bool) {
-	if t.position > len(t.input) {
-		return "", false
-	}
-	start := t.position
-	before, _, found := strings.Cut(t.input[start:], string(t.delimiter))
-	if !found {
-		t.position = len(t.input) + 1
-		return t.input[start:], true
-	}
-	t.position = start + len(before) + 1
-	return before, true
-}
-
 // classBuilder holds pooled resources for building class strings. The map tracks classes
 // already added to avoid duplicates, while the buffer builds the space-separated result.
 type classBuilder struct {
@@ -163,8 +140,7 @@ var (
 	// per-call allocations. Used by MergeClassesBytes.
 	stringSlicePool = sync.Pool{
 		New: func() any {
-			slice := make([]string, 0, defaultClassMapCapacity)
-			return &slice
+			return new(make([]string, 0, defaultClassMapCapacity))
 		},
 	}
 
@@ -173,8 +149,7 @@ var (
 	// and the BuildStyleStringBytesV fallback path.
 	styleConcatPool = sync.Pool{
 		New: func() any {
-			buffer := make([]byte, 0, defaultClassBufCapacity)
-			return &buffer
+			return new(make([]byte, 0, defaultClassBufCapacity))
 		},
 	}
 )
@@ -407,59 +382,6 @@ func MergeClassesBytes(values ...any) *[]byte {
 	return result
 }
 
-// StylesFromString parses a raw style string and returns it in a clean, consistent
-// format.
-//
-// Takes style (string) which is the raw style string to parse.
-//
-// Returns string which is the cleaned and formatted style string.
-func StylesFromString(style string) string {
-	stylesMap := make(map[string]string)
-	parseStyleStringToMap(style, stylesMap)
-	return buildStyleString(stylesMap)
-}
-
-// StylesFromStringMap creates a CSS style string from a map of style names to values.
-//
-// Takes styles (map[string]string) which provides the style property-value pairs to
-// convert.
-//
-// Returns string which contains the formatted style string with properties in kebab-case
-// and sorted order.
-func StylesFromStringMap(styles map[string]string) string {
-	targetMap := make(map[string]string, len(styles))
-	mergeStyleMapString(targetMap, styles)
-	return buildStyleString(targetMap)
-}
-
-// MergeStyles merges multiple style values into a single style string. The Piko emitter
-// will attempt to call a more specific, strongly-typed helper first.
-//
-// Takes values (...any) which are style values to merge. Each value can be a string,
-// map[string]string, or map[string]any.
-//
-// Returns string which contains the merged style attributes.
-func MergeStyles(values ...any) string {
-	if len(values) == 0 {
-		return ""
-	}
-
-	stylesMap := make(map[string]string)
-
-	for _, dynamicValue := range values {
-		switch v := dynamicValue.(type) {
-		case string:
-			parseStyleStringToMap(v, stylesMap)
-		case map[string]string:
-			mergeStyleMapString(stylesMap, v)
-		case map[string]any:
-			mergeStyleMapAny(stylesMap, v)
-		}
-	}
-
-	return buildStyleString(stylesMap)
-}
-
 // StylesFromStringBytes is a zero-allocation version of StylesFromString that returns a
 // pooled byte buffer.
 //
@@ -471,19 +393,12 @@ func MergeStyles(values ...any) string {
 // Returns *[]byte which is a pooled buffer containing the processed style string, or nil
 // if the input is empty or produces an empty result.
 func StylesFromStringBytes(style string) *[]byte {
-	builder, ok := styleBuilderPool.Get().(*styleBuilder)
-	if !ok {
-		builder = &styleBuilder{
-			stylesMap: make(map[string]string, defaultStyleMapCapacity),
-			keys:      make([]string, 0, defaultStyleMapCapacity),
-		}
-	}
+	builder := acquireStyleBuilder()
 
 	parseStyleStringToMap(style, builder.stylesMap)
 	result := buildStyleBytesFromBuilder(builder)
 
-	builder.reset()
-	styleBuilderPool.Put(builder)
+	releaseStyleBuilder(builder)
 	return result
 }
 
@@ -496,19 +411,12 @@ func StylesFromStringBytes(style string) *[]byte {
 // Returns *[]byte which is a pooled buffer containing the formatted style string, or nil
 // if the map is empty.
 func StylesFromStringMapBytes(styles map[string]string) *[]byte {
-	builder, ok := styleBuilderPool.Get().(*styleBuilder)
-	if !ok {
-		builder = &styleBuilder{
-			stylesMap: make(map[string]string, defaultStyleMapCapacity),
-			keys:      make([]string, 0, defaultStyleMapCapacity),
-		}
-	}
+	builder := acquireStyleBuilder()
 
 	mergeStyleMapString(builder.stylesMap, styles)
 	result := buildStyleBytesFromBuilder(builder)
 
-	builder.reset()
-	styleBuilderPool.Put(builder)
+	releaseStyleBuilder(builder)
 	return result
 }
 
@@ -524,13 +432,7 @@ func MergeStylesBytes(values ...any) *[]byte {
 		return nil
 	}
 
-	builder, ok := styleBuilderPool.Get().(*styleBuilder)
-	if !ok {
-		builder = &styleBuilder{
-			stylesMap: make(map[string]string, defaultStyleMapCapacity),
-			keys:      make([]string, 0, defaultStyleMapCapacity),
-		}
-	}
+	builder := acquireStyleBuilder()
 
 	for _, dynamicValue := range values {
 		switch v := dynamicValue.(type) {
@@ -545,8 +447,7 @@ func MergeStylesBytes(values ...any) *[]byte {
 
 	result := buildStyleBytesFromBuilder(builder)
 
-	builder.reset()
-	styleBuilderPool.Put(builder)
+	releaseStyleBuilder(builder)
 	return result
 }
 
@@ -575,19 +476,12 @@ func AppendHiddenToStyleBytes(bufferPointer *[]byte) *[]byte {
 //
 // Returns *[]byte which is a pooled buffer containing the parsed style.
 func BuildStyleStringBytes2(a, b string) *[]byte {
-	builder, ok := styleBuilderPool.Get().(*styleBuilder)
-	if !ok {
-		builder = &styleBuilder{
-			stylesMap: make(map[string]string, defaultStyleMapCapacity),
-			keys:      make([]string, 0, defaultStyleMapCapacity),
-		}
-	}
+	builder := acquireStyleBuilder()
 
 	parseStylePartsToMap2(a, b, builder.stylesMap)
 	result := buildStyleBytesFromBuilder(builder)
 
-	builder.reset()
-	styleBuilderPool.Put(builder)
+	releaseStyleBuilder(builder)
 	return result
 }
 
@@ -600,19 +494,12 @@ func BuildStyleStringBytes2(a, b string) *[]byte {
 //
 // Returns *[]byte which is a pooled buffer holding the parsed style.
 func BuildStyleStringBytes3(a, b, c string) *[]byte {
-	builder, ok := styleBuilderPool.Get().(*styleBuilder)
-	if !ok {
-		builder = &styleBuilder{
-			stylesMap: make(map[string]string, defaultStyleMapCapacity),
-			keys:      make([]string, 0, defaultStyleMapCapacity),
-		}
-	}
+	builder := acquireStyleBuilder()
 
 	parseStylePartsToMap3(a, b, c, builder.stylesMap)
 	result := buildStyleBytesFromBuilder(builder)
 
-	builder.reset()
-	styleBuilderPool.Put(builder)
+	releaseStyleBuilder(builder)
 	return result
 }
 
@@ -626,19 +513,12 @@ func BuildStyleStringBytes3(a, b, c string) *[]byte {
 //
 // Returns *[]byte which is a pooled buffer containing the parsed style.
 func BuildStyleStringBytes4(a, b, c, d string) *[]byte {
-	builder, ok := styleBuilderPool.Get().(*styleBuilder)
-	if !ok {
-		builder = &styleBuilder{
-			stylesMap: make(map[string]string, defaultStyleMapCapacity),
-			keys:      make([]string, 0, defaultStyleMapCapacity),
-		}
-	}
+	builder := acquireStyleBuilder()
 
 	parseStylePartsToMap4(a, b, c, d, builder.stylesMap)
 	result := buildStyleBytesFromBuilder(builder)
 
-	builder.reset()
-	styleBuilderPool.Put(builder)
+	releaseStyleBuilder(builder)
 	return result
 }
 
@@ -957,28 +837,6 @@ func StyleDeclarationsVArena(arena *ast_domain.RenderArena, namesAndValues ...st
 	return buffer
 }
 
-// StylePropertyName converts a style map key to the kebab-case property name used by
-// runtime style merging.
-//
-// Takes key (string) which is the style map key.
-//
-// Returns string which is the property name.
-func StylePropertyName(key string) string {
-	return toKebabCase(key)
-}
-
-// StyleDeclarationsFromString parses static style declarations. Later declarations
-// override earlier ones for the same property, and empty names or values are ignored.
-//
-// Takes style (string) which is the static style string.
-//
-// Returns map[string]string which maps property names to trimmed values.
-func StyleDeclarationsFromString(style string) map[string]string {
-	declarations := make(map[string]string)
-	parseStyleStringToMap(style, declarations)
-	return declarations
-}
-
 // styleDeclarationSize returns the bytes one declaration writes.
 //
 // Takes name (string) which is the property name.
@@ -1106,8 +964,7 @@ func BuildStyleStringBytesVArena(arena *ast_domain.RenderArena, parts ...string)
 func getStringSlice() *[]string {
 	ptr, ok := stringSlicePool.Get().(*[]string)
 	if !ok {
-		slice := make([]string, 0, defaultClassMapCapacity)
-		return &slice
+		return new(make([]string, 0, defaultClassMapCapacity))
 	}
 	*ptr = (*ptr)[:0]
 	return ptr
@@ -1137,8 +994,7 @@ func putStringSlice(ptr *[]string) {
 func acquireStyleConcatBuf(minCap int) *[]byte {
 	ptr, ok := styleConcatPool.Get().(*[]byte)
 	if !ok {
-		buffer := make([]byte, 0, minCap)
-		return &buffer
+		return new(make([]byte, 0, minCap))
 	}
 	*ptr = (*ptr)[:0]
 	if cap(*ptr) < minCap {
@@ -1172,10 +1028,14 @@ func acquireStyleBuilder() *styleBuilder {
 	return builder
 }
 
-// releaseStyleBuilder returns a styleBuilder to the pool after clearing it.
+// releaseStyleBuilder returns a styleBuilder to the pool after clearing it, dropping
+// oversized builders so large maps or key slices do not stay pinned in the pool.
 //
 // Takes builder (*styleBuilder) which is the builder to return to the pool.
 func releaseStyleBuilder(builder *styleBuilder) {
+	if builder == nil || len(builder.stylesMap) > maxPooledStyleEntries || cap(builder.keys) > maxPooledStyleEntries {
+		return
+	}
 	builder.reset()
 	styleBuilderPool.Put(builder)
 }
@@ -1280,30 +1140,14 @@ func classFromDefault(v any) string {
 // Returns string which contains unique class names separated by spaces, keeping the order
 // in which each class first appears.
 func buildClassString(inputs ...string) string {
-	builder, ok := classBuilderPool.Get().(*classBuilder)
-	if !ok {
-		builder = &classBuilder{
-			seen:   make(map[string]struct{}),
-			buffer: nil,
-		}
-	}
+	builder := acquireClassBuilder()
 
 	for _, input := range inputs {
-		tokeniser := stringTokeniser{input: input, position: 0}
-		for cn, ok := tokeniser.next(); ok; cn, ok = tokeniser.next() {
-			if _, exists := builder.seen[cn]; !exists {
-				builder.seen[cn] = struct{}{}
-				if builder.buffer.Len() > 0 {
-					_ = builder.buffer.WriteByte(' ')
-				}
-				_, _ = builder.buffer.WriteString(cn)
-			}
-		}
+		processClassString(builder, input)
 	}
 
 	result := builder.buffer.String()
-	builder.reset()
-	classBuilderPool.Put(builder)
+	releaseClassBuilder(builder)
 
 	return result
 }
@@ -1405,11 +1249,23 @@ func acquireClassBuilder() *classBuilder {
 	builder, ok := classBuilderPool.Get().(*classBuilder)
 	if !ok {
 		builder = &classBuilder{
-			seen:   make(map[string]struct{}),
-			buffer: nil,
+			seen:   make(map[string]struct{}, defaultClassMapCapacity),
+			buffer: bytes.NewBuffer(make([]byte, 0, defaultClassBufCapacity)),
 		}
 	}
 	return builder
+}
+
+// releaseClassBuilder returns a classBuilder to the pool after clearing it, dropping
+// oversized builders so large maps or byte buffers do not stay pinned in the pool.
+//
+// Takes builder (*classBuilder) which is the builder to return to the pool.
+func releaseClassBuilder(builder *classBuilder) {
+	if builder == nil || len(builder.seen) > maxPooledClassEntries || builder.buffer.Cap() > maxPooledClassBufCapacity {
+		return
+	}
+	builder.reset()
+	classBuilderPool.Put(builder)
 }
 
 // processClassString tokenises a class string and adds unique classes to the builder.
@@ -1437,16 +1293,14 @@ func processClassString(builder *classBuilder, input string) {
 // empty.
 func releaseClassBuilderToBytes(builder *classBuilder) *[]byte {
 	if builder.buffer.Len() == 0 {
-		builder.reset()
-		classBuilderPool.Put(builder)
+		releaseClassBuilder(builder)
 		return nil
 	}
 
 	bufferPointer := ast_domain.GetByteBuf()
 	*bufferPointer = append((*bufferPointer)[:0], builder.buffer.Bytes()...)
 
-	builder.reset()
-	classBuilderPool.Put(builder)
+	releaseClassBuilder(builder)
 
 	return bufferPointer
 }
@@ -1460,40 +1314,13 @@ func releaseClassBuilderToBytes(builder *classBuilder) *[]byte {
 // result is empty. The caller must pass this buffer to DirectWriter.AppendPooledBytes()
 // for proper memory handling.
 func buildClassBytes(inputs ...string) *[]byte {
-	builder, ok := classBuilderPool.Get().(*classBuilder)
-	if !ok {
-		builder = &classBuilder{
-			seen:   make(map[string]struct{}),
-			buffer: nil,
-		}
-	}
+	builder := acquireClassBuilder()
 
 	for _, input := range inputs {
-		tokeniser := stringTokeniser{input: input, position: 0}
-		for cn, ok := tokeniser.next(); ok; cn, ok = tokeniser.next() {
-			if _, exists := builder.seen[cn]; !exists {
-				builder.seen[cn] = struct{}{}
-				if builder.buffer.Len() > 0 {
-					_ = builder.buffer.WriteByte(' ')
-				}
-				_, _ = builder.buffer.WriteString(cn)
-			}
-		}
+		processClassString(builder, input)
 	}
 
-	if builder.buffer.Len() == 0 {
-		builder.reset()
-		classBuilderPool.Put(builder)
-		return nil
-	}
-
-	bufferPointer := ast_domain.GetByteBuf()
-	*bufferPointer = append((*bufferPointer)[:0], builder.buffer.Bytes()...)
-
-	builder.reset()
-	classBuilderPool.Put(builder)
-
-	return bufferPointer
+	return releaseClassBuilderToBytes(builder)
 }
 
 // mergeStyleMapString copies entries from a source map into a target map.
@@ -1537,23 +1364,24 @@ func mergeStyleMapAny(targetMap map[string]string, sourceMap map[string]any) {
 	}
 }
 
-// parseStyleStringToMap parses a CSS style string into a map of key-value pairs.
+// parseStyleStringToMap stores CSS declarations by property name.
 //
-// Takes s (string) which contains style declarations separated by semicolons, where each
-// declaration has a property and value separated by a colon (e.g. "color: red; font-size:
-// 12px").
-// Takes targetMap (map[string]string) which receives the parsed property-value pairs.
+// Semicolons in quoted strings or parentheses stay in the property value.
+//
+// Takes s (string) which contains CSS declarations.
+// Takes targetMap (map[string]string) which receives the parsed declarations.
 func parseStyleStringToMap(s string, targetMap map[string]string) {
 	if s == "" {
 		return
 	}
-	tokeniser := delimTokeniser{input: s, delimiter: ';', position: 0}
-	for declaration, ok := tokeniser.next(); ok; declaration, ok = tokeniser.next() {
+	for remaining := s; remaining != ""; {
+		declaration, rest, _ := ast_domain.CutStyleDeclaration(remaining)
+		remaining = rest
 		declaration = strings.TrimSpace(declaration)
 		if declaration == "" {
 			continue
 		}
-		key, styleValue, found := strings.Cut(declaration, ":")
+		key, styleValue, found := strings.Cut(declaration, styleKeyValueSeparator)
 		if !found {
 			continue
 		}
@@ -1563,35 +1391,6 @@ func parseStyleStringToMap(s string, targetMap map[string]string) {
 			targetMap[key] = styleValue
 		}
 	}
-}
-
-// buildStyleString builds a sorted style string from a map of CSS properties.
-//
-// Takes stylesMap (map[string]string) which holds CSS property-value pairs.
-//
-// Returns string which contains the style attribute value with entries joined by
-// semicolons. The output is sorted by property name to give the same result each time.
-func buildStyleString(stylesMap map[string]string) string {
-	if len(stylesMap) == 0 {
-		return ""
-	}
-
-	keys := slices.Sorted(maps.Keys(stylesMap))
-
-	size := 0
-	for _, k := range keys {
-		size += len(k) + 1 + len(stylesMap[k]) + 1
-	}
-
-	buffer := make([]byte, 0, size)
-	for _, k := range keys {
-		buffer = append(buffer, k...)
-		buffer = append(buffer, ':')
-		buffer = append(buffer, stylesMap[k]...)
-		buffer = append(buffer, ';')
-	}
-
-	return string(buffer)
 }
 
 // toKebabCase converts a string from camelCase to kebab-case. Normalises style property
@@ -1754,16 +1553,14 @@ func buildClassBytesArena(arena *ast_domain.RenderArena, inputs ...string) *[]by
 // Returns *[]byte which contains the class bytes, or nil if the buffer is empty.
 func releaseClassBuilderToBytesArena(arena *ast_domain.RenderArena, builder *classBuilder) *[]byte {
 	if builder.buffer.Len() == 0 {
-		builder.reset()
-		classBuilderPool.Put(builder)
+		releaseClassBuilder(builder)
 		return nil
 	}
 
 	bufferPointer := arena.GetByteBuf()
 	*bufferPointer = append((*bufferPointer)[:0], builder.buffer.Bytes()...)
 
-	builder.reset()
-	classBuilderPool.Put(builder)
+	releaseClassBuilder(builder)
 
 	return bufferPointer
 }

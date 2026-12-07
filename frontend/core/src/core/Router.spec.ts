@@ -37,6 +37,7 @@ function createMockWindowOps(overrides: Partial<WindowOperations> = {}): WindowO
         locationReload: vi.fn(),
         historyPushState: vi.fn(),
         historyReplaceState: vi.fn(),
+        historyBack: vi.fn(),
         getHistoryState: vi.fn(() => null),
         addEventListener: vi.fn(),
         removeEventListener: vi.fn(),
@@ -217,6 +218,148 @@ describe('Router', () => {
 
             const getCall = vi.mocked(fetchClient.get).mock.calls[0];
             expect(getCall[0]).toContain('_f=1');
+        });
+    });
+
+    describe('redirected navigation', () => {
+        function redirectingFetchClient(landedUrl: string): FetchClient {
+            return createMockFetchClient({
+                get: vi.fn(async (_url: string, options?: FetchClientOptions): Promise<FetchResult> => {
+                    options?.onHeadersReceived?.(new Headers(), landedUrl);
+                    return [true, '<html><head><title>Landed</title></head><body><div id="app">landed</div></body></html>'];
+                })
+            });
+        }
+
+        function routerWith(client: FetchClient): Router {
+            router.destroy();
+            return createRouter({fetchClient: client, loader, errorDisplay, onPageLoad, windowOps, domOps});
+        }
+
+        it('replaces the pushed entry with the final URL, keeping the requested hash', async () => {
+            router = routerWith(redirectingFetchClient('http://localhost/docs/get-started?tab=1&_f=1'));
+
+            await router.navigateTo('http://localhost/docs/#install');
+
+            expect(windowOps.historyPushState).toHaveBeenCalledTimes(1);
+            expect(windowOps.historyPushState).toHaveBeenCalledWith({scrollY: 0}, '', 'http://localhost/docs/#install');
+            const replaceCalls = vi.mocked(windowOps.historyReplaceState).mock.calls;
+            expect(replaceCalls[replaceCalls.length - 1][2]).toBe('http://localhost/docs/get-started?tab=1#install');
+            expect(onPageLoad).toHaveBeenCalledWith(expect.any(Object), 'http://localhost/docs/get-started?tab=1#install', expect.any(Object));
+        });
+
+        it('keeps the pushed entry when the response was not redirected', async () => {
+            router = routerWith(redirectingFetchClient('http://localhost/page?_f=1'));
+
+            await router.navigateTo('http://localhost/page');
+
+            expect(windowOps.historyReplaceState).toHaveBeenCalledTimes(1);
+            expect(windowOps.historyPushState).toHaveBeenCalledWith({scrollY: 0}, '', 'http://localhost/page');
+        });
+
+        it('replaces the current entry on a redirected Back or Forward without pushing', async () => {
+            router = routerWith(redirectingFetchClient('http://localhost/docs/get-started?_f=1'));
+
+            await router.navigateTo('http://localhost/docs/', undefined, {isPopState: true});
+
+            expect(windowOps.historyPushState).not.toHaveBeenCalled();
+            const replaceCalls = vi.mocked(windowOps.historyReplaceState).mock.calls;
+            expect(replaceCalls[replaceCalls.length - 1][2]).toBe('http://localhost/docs/get-started');
+        });
+
+        it('keeps the requested query text when the response names the same page', async () => {
+            router = routerWith(redirectingFetchClient('http://localhost/search?b=2&q=a+b&_f=1'));
+
+            await router.navigateTo('http://localhost/search?q=a%20b&b=2');
+
+            expect(windowOps.historyReplaceState).toHaveBeenCalledTimes(1);
+            expect(onPageLoad).toHaveBeenCalledWith(expect.any(Object), 'http://localhost/search?q=a%20b&b=2', expect.any(Object));
+        });
+
+        it('loads the full page when the response landed on another origin', async () => {
+            router = routerWith(redirectingFetchClient('https://login.example.com/sign-in?_f=1'));
+
+            await router.navigateTo('http://localhost/account');
+
+            expect(windowOps.setLocationHref).toHaveBeenCalledWith('https://login.example.com/sign-in');
+            expect(onPageLoad).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('overlapping navigations', () => {
+        it('loads only the newer page when the older response arrives last', async () => {
+            let respondToOlder: (result: FetchResult) => void = () => undefined;
+            vi.mocked(fetchClient.get)
+                .mockImplementationOnce(() => new Promise<FetchResult>(resolve => {
+                    respondToOlder = resolve;
+                }))
+                .mockResolvedValueOnce([true, VALID_HTML]);
+
+            const older = router.navigateTo('http://localhost/older');
+            await router.navigateTo('http://localhost/newer');
+            respondToOlder([true, VALID_HTML]);
+            await older;
+
+            expect(onPageLoad).toHaveBeenCalledTimes(1);
+            expect(vi.mocked(onPageLoad).mock.calls[0][1]).toBe('http://localhost/newer');
+        });
+    });
+
+    describe('partial history restore', () => {
+        const records = [{name: 'stocks', keys: ['page']}];
+
+        function popstateHandler(): () => void {
+            const addCall = vi.mocked(windowOps.addEventListener).mock.calls.filter(call => call[0] === 'popstate').at(-1);
+            return addCall![1] as () => void;
+        }
+
+        it('aborts a navigation in flight before restoring partials in place', async () => {
+            const restorePartialHistory = vi.fn(() => Promise.resolve());
+            vi.mocked(fetchClient.get).mockImplementation(() => new Promise<FetchResult>(() => undefined));
+            router.destroy();
+            router = createRouter({fetchClient, loader, errorDisplay, onPageLoad, windowOps, domOps, restorePartialHistory});
+            void router.navigateTo(`http://localhost${window.location.pathname}?page=9`);
+            await vi.waitFor(() => expect(fetchClient.get).toHaveBeenCalled());
+            vi.mocked(windowOps.getHistoryState).mockReturnValue({scrollY: 0, pkPartials: records});
+
+            popstateHandler()();
+
+            expect(fetchClient.abort).toHaveBeenCalled();
+            expect(restorePartialHistory).toHaveBeenCalledWith(records, window.location, []);
+        });
+
+        it('does not let a replaced navigation land once its response arrives', async () => {
+            const restorePartialHistory = vi.fn(() => Promise.resolve());
+            let respond: (result: FetchResult) => void = () => undefined;
+            vi.mocked(fetchClient.get).mockImplementation(() => new Promise<FetchResult>(resolve => {
+                respond = resolve;
+            }));
+            router.destroy();
+            router = createRouter({fetchClient, loader, errorDisplay, onPageLoad, windowOps, domOps, restorePartialHistory});
+            const navigation = router.navigateTo(`http://localhost${window.location.pathname}?page=9`);
+            await vi.waitFor(() => expect(fetchClient.get).toHaveBeenCalled());
+            vi.mocked(windowOps.getHistoryState).mockReturnValue({scrollY: 0, pkPartials: records});
+
+            popstateHandler()();
+            respond([true, VALID_HTML]);
+            await navigation;
+
+            expect(onPageLoad).not.toHaveBeenCalled();
+            expect(router.isNavigating()).toBe(false);
+        });
+
+        it('passes the records of the entry being left to the restorer', () => {
+            const restorePartialHistory = vi.fn(() => Promise.resolve());
+            const leftRecords = [{name: 'news', keys: ['n'], initial: ''}];
+            vi.mocked(windowOps.getHistoryState).mockReturnValue({scrollY: 0, pkPartials: leftRecords});
+            router.destroy();
+            router = createRouter({fetchClient, loader, errorDisplay, onPageLoad, windowOps, domOps, restorePartialHistory});
+            vi.mocked(windowOps.getHistoryState).mockReturnValue({scrollY: 0, pkPartials: records});
+
+            popstateHandler()();
+
+            expect(restorePartialHistory).toHaveBeenCalledWith(records, window.location, leftRecords);
+            expect(fetchClient.get).not.toHaveBeenCalled();
         });
     });
 
@@ -837,7 +980,7 @@ describe('Router', () => {
 
         it('should fire onHeadersReceived on the loader when fetch passes headers', async () => {
             vi.mocked(fetchClient.get).mockImplementation(async (_url: string, options?: FetchClientOptions) => {
-                options?.onHeadersReceived?.(new Headers());
+                options?.onHeadersReceived?.(new Headers(), '');
                 return [true, VALID_HTML];
             });
 
@@ -878,7 +1021,7 @@ describe('Router', () => {
                 if (serverVersion !== null) {
                     headers.set(RUNTIME_VERSION_HEADER, serverVersion);
                 }
-                options?.onHeadersReceived?.(headers);
+                options?.onHeadersReceived?.(headers, '');
                 return [true, VALID_HTML];
             });
         }
@@ -931,7 +1074,7 @@ describe('Router', () => {
         it('stops the fragment download once the headers name another build', async () => {
             createRouterWithGate(createRuntimeVersionGate({ownVersion: OWN_VERSION}));
             vi.mocked(fetchClient.get).mockImplementation(async (_url: string, options?: FetchClientOptions) => {
-                options?.onHeadersReceived?.(new Headers({[RUNTIME_VERSION_HEADER]: OTHER_VERSION}));
+                options?.onHeadersReceived?.(new Headers({[RUNTIME_VERSION_HEADER]: OTHER_VERSION}), '');
                 if (vi.mocked(fetchClient.abort).mock.calls.length > 0) {
                     throw new DOMException('The download was stopped.', 'AbortError');
                 }

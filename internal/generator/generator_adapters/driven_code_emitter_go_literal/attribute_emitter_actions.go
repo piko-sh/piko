@@ -25,7 +25,8 @@ import (
 	"strconv"
 
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
+	"piko.sh/piko/internal/midend/midend_domain/analysis"
+	"piko.sh/piko/internal/midend/midend_dto"
 	"piko.sh/piko/internal/typefacts"
 )
 
@@ -45,11 +46,11 @@ const (
 // base64 JSON payload.
 //
 // Takes nodeVar (*goast.Ident) which identifies the node variable in the generated code.
-// Takes slot (*optimisation.AttributeSlot) which is the event slot.
+// Takes slot (*midend_dto.AttributeSlot) which is the event slot.
 //
 // Returns []goast.Stmt which contains the payload and writer statements.
 // Returns []*ast_domain.Diagnostic which contains any errors found during processing.
-func (ae *attributeEmitter) emitEventSlot(nodeVar *goast.Ident, slot *optimisation.AttributeSlot) ([]goast.Stmt, []*ast_domain.Diagnostic) {
+func (ae *attributeEmitter) emitEventSlot(nodeVar *goast.Ident, slot *midend_dto.AttributeSlot) ([]goast.Stmt, []*ast_domain.Diagnostic) {
 	statements, dwVar, bufferPointerVar, diagnostics := ae.buildActionPayload(*slot.Event)
 	statements = append(statements, ae.buildDirectWriterAttributeIfNotNil(nodeVar, slot.Name, dwVar, bufferPointerVar)...)
 	return statements, diagnostics
@@ -89,7 +90,7 @@ func (ae *attributeEmitter) buildActionPayload(
 func (ae *attributeEmitter) normaliseAndValidateDirectiveExpression(d ast_domain.Directive) (*ast_domain.CallExpression, *ast_domain.Identifier, *ast_domain.Diagnostic) {
 	path := ae.getSourcePath(d.GoAnnotations)
 
-	callExpr := optimisation.NormaliseToCallExpr(d.Expression)
+	callExpr := analysis.NormaliseToCallExpr(d.Expression)
 	if callExpr == nil {
 		return nil, nil, ast_domain.NewDiagnostic(
 			ast_domain.Error,
@@ -207,13 +208,13 @@ func (ae *attributeEmitter) emitActionArgumentValue(argument ast_domain.Expressi
 
 	switch argNode := argument.(type) {
 	case *ast_domain.StringLiteral:
-		return optimisation.StaticArgumentType, strLit(argNode.Value), nil, nil
+		return analysis.StaticArgumentType, strLit(argNode.Value), nil, nil
 	case *ast_domain.IntegerLiteral:
-		return optimisation.StaticArgumentType, typedLiteral(typefacts.NameInt64, token.INT, strconv.FormatInt(argNode.Value, actionLiteralDecimalBase)), nil, nil
+		return analysis.StaticArgumentType, typedLiteral(typefacts.NameInt64, token.INT, strconv.FormatInt(argNode.Value, actionLiteralDecimalBase)), nil, nil
 	case *ast_domain.FloatLiteral:
-		return optimisation.StaticArgumentType, typedLiteral(typefacts.NameFloat64, token.FLOAT, strconv.FormatFloat(argNode.Value, 'g', -1, actionLiteralFloatBitSize)), nil, nil
+		return analysis.StaticArgumentType, typedLiteral(typefacts.NameFloat64, token.FLOAT, strconv.FormatFloat(argNode.Value, 'g', -1, actionLiteralFloatBitSize)), nil, nil
 	case *ast_domain.BooleanLiteral:
-		return optimisation.StaticArgumentType, cachedIdent(strconv.FormatBool(argNode.Value)), nil, nil
+		return analysis.StaticArgumentType, cachedIdent(strconv.FormatBool(argNode.Value)), nil, nil
 	default:
 		value, prereqs, diagnostics = ae.expressionEmitter.emit(argument)
 		return "v", value, prereqs, diagnostics

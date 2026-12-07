@@ -41,7 +41,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -60,7 +60,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_container_cba4efcbData_container_37e22e6d, partials_container_cba4efcbMeta_container_37e22e6d, partials_container_cba4efcbErr_container_37e22e6d := partials_container_cba4efcb.Render(r, props_container_37e22e6d)
 	if partials_container_cba4efcbErr_container_37e22e6d != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_container_cba4efcbErr_container_37e22e6d.Error(), "R002", "", "Partial Render() error for partials_container_cba4efcb", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_container_cba4efcbErr_container_37e22e6d}, diagnostics
 	}
 	_ = partials_container_cba4efcbData_container_37e22e6d
 	_ = partials_container_cba4efcbMeta_container_37e22e6d
@@ -69,7 +69,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_nested_content_edda9701Data_nested_content_container_37e22e6d_e1077ca9, partials_nested_content_edda9701Meta_nested_content_container_37e22e6d_e1077ca9, partials_nested_content_edda9701Err_nested_content_container_37e22e6d_e1077ca9 := partials_nested_content_edda9701.Render(r, props_nested_content_container_37e22e6d_e1077ca9)
 	if partials_nested_content_edda9701Err_nested_content_container_37e22e6d_e1077ca9 != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_nested_content_edda9701Err_nested_content_container_37e22e6d_e1077ca9.Error(), "R002", "", "Partial Render() error for partials_nested_content_edda9701", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_nested_content_edda9701Err_nested_content_container_37e22e6d_e1077ca9}, diagnostics
 	}
 	_ = partials_nested_content_edda9701Data_nested_content_container_37e22e6d_e1077ca9
 	_ = partials_nested_content_edda9701Meta_nested_content_container_37e22e6d_e1077ca9
@@ -144,21 +144,26 @@ func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "page-wrapper"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("<h1 partial=\"pages_main_594861c5\" p-key=\"r.0:0\" class=\"page-title\">Deep Selector Test Page</h1>")
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_container_cba4efcb"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "container"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "container"}}
 	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_container_cba4efcb"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "wrapper"}}
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
+	staticNode_2.IsHoisted = true
 	staticNode_2.PrerenderedHTML = []byte("<span partial=\"partials_container_cba4efcb\" p-key=\"r.0:1:0:0\" class=\"local-item\">Local content</span>")
 	staticAttrs_4 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_nested_content_edda9701"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "nested_content"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:0:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "nested-wrapper"}}
 	staticNode_3 = &pikoruntime.TemplateNode{}
 	staticNode_3.NodeType = pikoruntime.NodeElement
+	staticNode_3.IsHoisted = true
 	staticNode_3.PrerenderedHTML = []byte("<span partial=\"partials_nested_content_edda9701\" p-key=\"r.0:1:0:1:0\" class=\"nested-item\">Nested content from child partial</span>")
 	staticNode_4 = &pikoruntime.TemplateNode{}
 	staticNode_4.NodeType = pikoruntime.NodeElement
+	staticNode_4.IsHoisted = true
 	staticNode_4.PrerenderedHTML = []byte("<div partial=\"partials_nested_content_edda9701\" p-key=\"r.0:1:0:1:1\" class=\"sub-item\">Sub item</div>")
 	staticNode_5 = &pikoruntime.TemplateNode{}
 	staticNode_5.NodeType = pikoruntime.NodeElement
+	staticNode_5.IsHoisted = true
 	staticNode_5.PrerenderedHTML = []byte("<div partial=\"partials_nested_content_edda9701\" p-key=\"r.0:1:0:1:2\" class=\"a\"><div partial=\"partials_nested_content_edda9701\" p-key=\"r.0:1:0:1:2:0\" class=\"b\"><div partial=\"partials_nested_content_edda9701\" p-key=\"r.0:1:0:1:2:0:0\" class=\"c\">Deeply nested</div></div></div>")
 }
 func init() {

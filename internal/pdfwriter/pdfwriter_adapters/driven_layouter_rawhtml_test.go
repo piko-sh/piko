@@ -22,6 +22,7 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -69,7 +70,7 @@ func TestExpandRawHTMLNodes_PHtmlElement(t *testing.T) {
 	}
 	tree := &ast_domain.TemplateAST{RootNodes: []*ast_domain.TemplateNode{node}}
 
-	require.NoError(t, expandRawHTMLNodes(context.Background(), tree, layouter_dto.LayoutLimits{}))
+	require.NoError(t, expandRawHTMLNodes(t.Context(), tree, layouter_dto.LayoutLimits{}))
 
 	assert.Empty(t, node.InnerHTML, "InnerHTML should be cleared after expansion")
 	require.NotEmpty(t, node.Children, "expected children grafted from InnerHTML, got none")
@@ -88,7 +89,7 @@ func TestExpandRawHTMLNodes_PreservesSpacesAroundInline(t *testing.T) {
 		InnerHTML: "a strong <b>DevOps</b> culture is how",
 	}
 	tree := &ast_domain.TemplateAST{RootNodes: []*ast_domain.TemplateNode{node}}
-	require.NoError(t, expandRawHTMLNodes(context.Background(), tree, layouter_dto.LayoutLimits{}))
+	require.NoError(t, expandRawHTMLNodes(t.Context(), tree, layouter_dto.LayoutLimits{}))
 
 	got := collectExpandedText(node)
 	assert.Equal(t, "a strong DevOps culture is how", got, "spaces around inline element lost")
@@ -104,7 +105,7 @@ func TestExpandRawHTMLNodes_RawHTMLNode(t *testing.T) {
 	}
 	tree := &ast_domain.TemplateAST{RootNodes: []*ast_domain.TemplateNode{parent}}
 
-	require.NoError(t, expandRawHTMLNodes(context.Background(), tree, layouter_dto.LayoutLimits{}))
+	require.NoError(t, expandRawHTMLNodes(t.Context(), tree, layouter_dto.LayoutLimits{}))
 
 	assert.True(t, hasDescendantTag(parent, "em"), "expected the NodeRawHTML node to be replaced by parsed <em> content")
 	got := collectExpandedText(parent)
@@ -153,7 +154,7 @@ func TestExpandRawHTMLNodes_EnforcesLimits(t *testing.T) {
 			node := &ast_domain.TemplateNode{NodeType: ast_domain.NodeElement, TagName: "div", InnerHTML: tt.raw}
 			tree := &ast_domain.TemplateAST{RootNodes: []*ast_domain.TemplateNode{node}}
 
-			err := expandRawHTMLNodes(context.Background(), tree, tt.limits)
+			err := expandRawHTMLNodes(t.Context(), tree, tt.limits)
 			if tt.wantErr != nil {
 				assert.ErrorIs(t, err, tt.wantErr)
 				assert.ErrorIs(t, err, layouter_dto.ErrLayoutLimitExceeded)
@@ -171,7 +172,7 @@ func TestExpandRawHTMLNodes_BudgetCoversEveryFragment(t *testing.T) {
 	second := &ast_domain.TemplateNode{NodeType: ast_domain.NodeRawHTML, InnerHTML: strings.Repeat("b", 60)}
 	tree := &ast_domain.TemplateAST{RootNodes: []*ast_domain.TemplateNode{first, second}}
 
-	err := expandRawHTMLNodes(context.Background(), tree, layouter_dto.LayoutLimits{MaxRawHTMLBytes: 100})
+	err := expandRawHTMLNodes(t.Context(), tree, layouter_dto.LayoutLimits{MaxRawHTMLBytes: 100})
 
 	assert.ErrorIs(t, err, layouter_dto.ErrRawHTMLTooLarge)
 }
@@ -179,7 +180,7 @@ func TestExpandRawHTMLNodes_BudgetCoversEveryFragment(t *testing.T) {
 func TestExpandRawHTMLNodes_CancelledContext(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithCancelCause(context.Background())
+	ctx, cancel := context.WithCancelCause(t.Context())
 	cancel(errors.New("stopped by test"))
 	tree := &ast_domain.TemplateAST{RootNodes: []*ast_domain.TemplateNode{{NodeType: ast_domain.NodeElement, TagName: "div", InnerHTML: "<b>x</b>"}}}
 
@@ -191,7 +192,7 @@ func TestExpandRawHTMLNodes_CancelledContext(t *testing.T) {
 func TestExpandRawHTMLNodes_NilTree(t *testing.T) {
 	t.Parallel()
 
-	assert.NoError(t, expandRawHTMLNodes(context.Background(), nil, layouter_dto.LayoutLimits{}))
+	assert.NoError(t, expandRawHTMLNodes(t.Context(), nil, layouter_dto.LayoutLimits{}))
 }
 
 func TestExpandRawHTMLNodes_RejectsElementFloodBeforeParsing(t *testing.T) {
@@ -200,7 +201,7 @@ func TestExpandRawHTMLNodes_RejectsElementFloodBeforeParsing(t *testing.T) {
 	node := &ast_domain.TemplateNode{NodeType: ast_domain.NodeElement, TagName: "div", InnerHTML: strings.Repeat("<b>x</b>", 5000)}
 	tree := &ast_domain.TemplateAST{RootNodes: []*ast_domain.TemplateNode{node}}
 
-	err := expandRawHTMLNodes(context.Background(), tree, layouter_dto.LayoutLimits{MaxBoxNodes: 1000})
+	err := expandRawHTMLNodes(t.Context(), tree, layouter_dto.LayoutLimits{MaxBoxNodes: 1000})
 
 	assert.ErrorIs(t, err, layouter_dto.ErrTooManyBoxes)
 	assert.Empty(t, node.Children, "the flood is rejected without being parsed")
@@ -225,4 +226,46 @@ func TestEstimateElementCount(t *testing.T) {
 			assert.Equal(t, tt.want, estimateElementCount(tt.raw))
 		})
 	}
+}
+
+func TestExpandRawHTMLNodes_ConcurrentHoistedNodesAreNotMutated(t *testing.T) {
+	t.Parallel()
+
+	hoistedStatic := &ast_domain.TemplateNode{
+		NodeType:  ast_domain.NodeElement,
+		TagName:   "section",
+		IsHoisted: true,
+		Children: []*ast_domain.TemplateNode{
+			{NodeType: ast_domain.NodeElement, TagName: "p", IsHoisted: true, Children: []*ast_domain.TemplateNode{
+				{NodeType: ast_domain.NodeText, TextContent: "static paragraph", IsHoisted: true},
+			}},
+		},
+	}
+
+	hoistedWithRawHTML := &ast_domain.TemplateNode{
+		NodeType:  ast_domain.NodeElement,
+		TagName:   "div",
+		IsHoisted: true,
+		InnerHTML: "<b>raw</b> content",
+	}
+
+	var waitGroup sync.WaitGroup
+	for range 16 {
+		waitGroup.Go(func() {
+			for range 20 {
+				tree := &ast_domain.TemplateAST{
+					RootNodes: []*ast_domain.TemplateNode{hoistedStatic, hoistedWithRawHTML},
+				}
+				err := expandRawHTMLNodes(t.Context(), tree, layouter_dto.LayoutLimits{})
+				assert.NoError(t, err)
+				assert.Same(t, hoistedStatic, tree.RootNodes[0], "unchanged hoisted subtree should be reused without copying")
+				assert.NotSame(t, hoistedWithRawHTML, tree.RootNodes[1], "hoisted node needing raw HTML expansion must be copied on write")
+				assert.True(t, hasDescendantTag(tree.RootNodes[1], "b"))
+			}
+		})
+	}
+	waitGroup.Wait()
+
+	assert.Equal(t, "<b>raw</b> content", hoistedWithRawHTML.InnerHTML, "hoisted original must never be mutated")
+	assert.Empty(t, hoistedWithRawHTML.Children, "hoisted original children must remain untouched")
 }

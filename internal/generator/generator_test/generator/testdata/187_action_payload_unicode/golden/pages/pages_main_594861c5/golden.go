@@ -35,7 +35,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -75,6 +75,7 @@ var (
 func init() {
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("<div partial=\"pages_main_594861c5\" p-key=\"r.0\"><h1 partial=\"pages_main_594861c5\" p-key=\"r.0:0\">Action Payload Unicode Test</h1><p partial=\"pages_main_594861c5\" p-key=\"r.0:1\"> These handlers carry accented, CJK and emoji arguments. The encoded payload must decode to the same text in every browser. </p><button partial=\"pages_main_594861c5\" p-key=\"r.0:2\" p-on:click=\"eyJmIjoic2F2ZV9ub3RlIiwiYSI6W3sidCI6InMiLCJ2IjoiY2FmXHUwMGU5IGNyXHUwMGU4bWUifSx7InQiOiJzIiwidiI6Ilx1Njc3MVx1NGVhY1x1MzBiZlx1MzBlZlx1MzBmYyJ9LHsidCI6InMiLCJ2IjoiXHVkODNkXHVkZTgwIGxhdW5jaCBcdWQ4M2RcdWRjNjlcdTIwMGRcdWQ4M2RcdWRjYmIifV19\"> Save Note </button><div partial=\"pages_main_594861c5\" p-key=\"r.0:3\" p-event:renamed=\"eyJmIjoicmVuYW1lX2l0ZW0iLCJhIjpbeyJ0IjoicyIsInYiOiJuYVx1MDBlZnZlIHJcdTAwZTlzdW1cdTAwZTkifV19\">Rename</div></div>")
 }
 func init() {

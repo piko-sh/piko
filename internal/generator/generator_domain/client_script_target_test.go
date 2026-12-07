@@ -33,8 +33,8 @@ func TestClientScriptTargetFor(t *testing.T) {
 
 	tests := []struct {
 		component *annotator_dto.VirtualComponent
-		want      generator_dto.ClientScriptTarget
 		name      string
+		want      generator_dto.ClientScriptTarget
 		wantErr   bool
 	}{
 		{

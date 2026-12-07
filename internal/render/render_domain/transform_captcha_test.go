@@ -25,6 +25,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"regexp"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -944,4 +945,24 @@ func TestGenerateCaptchaElementID(t *testing.T) {
 		second := generateCaptchaElementID()
 		assert.NotEqual(t, first, second)
 	})
+}
+
+func TestAppendCaptchaScriptTags_OrdersProvidersByName(t *testing.T) {
+	t.Parallel()
+
+	rctx := NewTestRenderContextBuilder().Build()
+	rctx.collectedCaptchaScripts = map[string]*captchaScriptInfo{
+		"turnstile": {InitScriptArtefactID: "captcha/init-turnstile.js", SDKScriptURLs: []string{"https://t.example/api.js"}},
+		"hcaptcha":  {InitScriptArtefactID: "captcha/init-hcaptcha.js", SDKScriptURLs: []string{"https://h.example/api.js"}},
+		"altcha":    {InitScriptArtefactID: "captcha/init-altcha.js"},
+	}
+
+	first := string(appendCaptchaScriptTags(nil, rctx, nil))
+	for range 20 {
+		assert.Equal(t, first, string(appendCaptchaScriptTags(nil, rctx, nil)))
+	}
+	altcha := strings.Index(first, "init-altcha")
+	hcaptcha := strings.Index(first, "h.example")
+	turnstile := strings.Index(first, "t.example")
+	assert.True(t, altcha < hcaptcha && hcaptcha < turnstile, "providers are written in name order: %s", first)
 }

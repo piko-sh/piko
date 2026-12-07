@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/layouter/layouter_domain"
 	"piko.sh/piko/internal/layouter/layouter_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
@@ -116,6 +117,25 @@ func WithMaxImagePixels(pixels int) PdfServiceOption {
 	}
 }
 
+// WithFontTableCacheLimits bounds the cache of parsed TrueType table directories.
+//
+// The cache is shared by the whole process, because font metrics are read through
+// package-level helpers, so the most recently configured limits apply. Applying the
+// option empties the cache. The zero value leaves the cache and its limits untouched;
+// otherwise non-positive fields keep the defaults.
+//
+// Takes limits (FontTableCacheLimits) which holds the entry and byte limits.
+//
+// Returns PdfServiceOption which applies the limits.
+func WithFontTableCacheLimits(limits FontTableCacheLimits) PdfServiceOption {
+	return func(*pdfWriterService) {
+		if limits == (FontTableCacheLimits{}) {
+			return
+		}
+		configureTTFTablesCache(limits)
+	}
+}
+
 // NewPdfWriterService creates a new PDF writer service.
 //
 // Takes templateRunner (TemplateRunnerPort) which executes compiled PDF templates.
@@ -202,6 +222,7 @@ func (s *pdfWriterService) Render(
 		l.ReportError(ctx, span, nilASTErr, "Cannot render nil AST")
 		return nil, nilASTErr
 	}
+	defer ast_domain.PutTree(templateAST)
 
 	layoutConfig := layouter_dto.LayoutConfig{
 		Page:              config.Page,
@@ -219,8 +240,9 @@ func (s *pdfWriterService) Render(
 		l.ReportError(ctx, span, err, "Layout failed for PDF template")
 		return nil, fmt.Errorf("layout failed for PDF template '%s': %w", templatePath, err)
 	}
+	defer layouter_dto.ReleaseArena(layoutResult)
 
-	pdfBytes, err := s.paintLayout(ctx, layoutConfig.Page, layoutResult)
+	pdfBytes, err := s.paintLayout(ctx, layoutConfig.Page, config.CompressionLevel, layoutResult)
 	if err != nil {
 		l.ReportError(ctx, span, err, "PDF painting failed")
 		return nil, fmt.Errorf("PDF painting failed for template '%s': %w", templatePath, err)
@@ -243,15 +265,17 @@ func (s *pdfWriterService) Render(
 // data, SVG renderer and image pixel cap.
 //
 // Takes page (layouter_dto.PageConfig) which holds the page size and margins.
+// Takes compressionLevel (int) which selects the flate level for embedded streams.
 // Takes layoutResult (*layouter_dto.LayoutResult) which holds the laid-out document.
 //
 // Returns []byte which is the painted PDF document.
 // Returns error when painting fails.
 func (s *pdfWriterService) paintLayout(
-	ctx context.Context, page layouter_dto.PageConfig, layoutResult *layouter_dto.LayoutResult,
+	ctx context.Context, page layouter_dto.PageConfig, compressionLevel int, layoutResult *layouter_dto.LayoutResult,
 ) ([]byte, error) {
 	painter := NewPdfPainter(page.Width, page.Height, s.fontEntries, s.imageData)
 	painter.imageEmbedder.SetMaxPixels(s.maxImagePixels)
+	painter.setCompressionLevel(compressionLevel)
 	if s.svgWriter != nil {
 		painter.setSVGWriter(s.svgWriter, s.svgData)
 	}

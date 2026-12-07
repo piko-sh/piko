@@ -21,11 +21,13 @@ package templater_adapters
 import (
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
 	"testing"
 	"time"
 
@@ -43,8 +45,9 @@ import (
 	"piko.sh/piko/internal/templater/templater_dto"
 )
 
-func newRequestWithChiCtx(method, target string) *http.Request {
-	return httptest.NewRequestWithContext(context.WithValue(context.Background(), chi.RouteCtxKey, chi.NewRouteContext()), method, target, nil)
+func newRequestWithChiCtx(t *testing.T, method, target string) *http.Request {
+	t.Helper()
+	return httptest.NewRequestWithContext(context.WithValue(t.Context(), chi.RouteCtxKey, chi.NewRouteContext()), method, target, nil)
 }
 
 type mockRenderService struct {
@@ -67,6 +70,10 @@ func (m *mockRenderService) RenderAST(ctx context.Context, w io.Writer, response
 		return m.renderASTFunction(ctx, w, response, request, opts)
 	}
 	return nil
+}
+
+func (*mockRenderService) RenderBody(_ context.Context, _ http.ResponseWriter, _ *http.Request, _ render_domain.RenderASTOptions) (*render_dto.RenderedBody, error) {
+	return nil, nil
 }
 
 func (m *mockRenderService) RenderEmail(ctx context.Context, w io.Writer, request *http.Request, opts render_domain.RenderEmailOptions) ([]*email_dto.EmailAssetRequest, error) {
@@ -115,7 +122,7 @@ func TestDrivenRenderer_RenderPage_DelegatesToService(t *testing.T) {
 		Styling:     ".test { color: red; }",
 	}
 
-	err := renderer.RenderPage(context.Background(), params)
+	err := renderer.RenderPage(t.Context(), params)
 	require.NoError(t, err)
 	assert.Equal(t, "pages/about.pk", capturedOpts.PageID)
 	assert.True(t, capturedOpts.IsFragment)
@@ -145,7 +152,7 @@ func TestDrivenRenderer_RenderPartial_DelegatesToService(t *testing.T) {
 		Metadata:    &templater_dto.InternalMetadata{},
 	}
 
-	err := renderer.RenderPartial(context.Background(), params)
+	err := renderer.RenderPartial(t.Context(), params)
 	require.NoError(t, err)
 	assert.Equal(t, "partials/card.pk", capturedOpts.PageID)
 }
@@ -191,7 +198,7 @@ func TestDrivenRenderer_CollectMetadata_DelegatesToService(t *testing.T) {
 
 	renderer := NewDrivenRenderer(service)
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
-	headers, _, err := renderer.CollectMetadata(context.Background(), request, nil, nil)
+	headers, _, err := renderer.CollectMetadata(t.Context(), request, nil, nil)
 	require.NoError(t, err)
 	assert.Equal(t, expectedHeaders, headers)
 }
@@ -206,7 +213,7 @@ func TestDrivenRenderer_RenderASTToPlainText_DelegatesToService(t *testing.T) {
 	}
 
 	renderer := NewDrivenRenderer(service)
-	text, err := renderer.RenderASTToPlainText(context.Background(), nil)
+	text, err := renderer.RenderASTToPlainText(t.Context(), nil)
 	require.NoError(t, err)
 	assert.Equal(t, "plain text output", text)
 }
@@ -229,7 +236,7 @@ func TestCompiledManifestRunner_GetPageEntry_Found(t *testing.T) {
 	}
 
 	runner := NewCompiledManifestRunner(store, nil, "en")
-	result, err := runner.GetPageEntry(context.Background(), "pages/home.pk")
+	result, err := runner.GetPageEntry(t.Context(), "pages/home.pk")
 	require.NoError(t, err)
 	assert.Equal(t, "pages/home.pk", result.GetOriginalPath())
 }
@@ -240,7 +247,7 @@ func TestCompiledManifestRunner_GetPageEntry_NotFound(t *testing.T) {
 	store := &templater_domain.MockManifestStoreView{}
 
 	runner := NewCompiledManifestRunner(store, nil, "en")
-	_, err := runner.GetPageEntry(context.Background(), "pages/missing.pk")
+	_, err := runner.GetPageEntry(t.Context(), "pages/missing.pk")
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "not found in manifest")
 }
@@ -251,12 +258,12 @@ func TestCompiledManifestRunner_RunPage_PageNotFound(t *testing.T) {
 	store := &templater_domain.MockManifestStoreView{}
 
 	runner := NewCompiledManifestRunner(store, nil, "en")
-	request := newRequestWithChiCtx(http.MethodGet, "/about")
+	request := newRequestWithChiCtx(t, http.MethodGet, "/about")
 	pageDef := templater_dto.PageDefinition{
 		OriginalPath: "pages/about.pk",
 	}
 
-	_, _, _, err := runner.RunPage(context.Background(), pageDef, request)
+	_, _, _, err := runner.RunPage(t.Context(), pageDef, request)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "pages/about.pk")
 }
@@ -283,13 +290,13 @@ func TestCompiledManifestRunner_RunPartial_DelegatesToRunPage(t *testing.T) {
 	}
 
 	runner := NewCompiledManifestRunner(store, nil, "en")
-	request := newRequestWithChiCtx(http.MethodGet, "/_piko/partial/card")
+	request := newRequestWithChiCtx(t, http.MethodGet, "/_piko/partial/card")
 	pageDef := templater_dto.PageDefinition{
 		OriginalPath:   "partials/card.pk",
 		NormalisedPath: "/_piko/partial/card",
 	}
 
-	ast, _, _, err := runner.RunPartial(context.Background(), pageDef, request)
+	ast, _, _, err := runner.RunPartial(t.Context(), pageDef, request)
 	require.NoError(t, err)
 	require.NotNil(t, ast)
 }
@@ -300,12 +307,12 @@ func TestCompiledManifestRunner_RunPartialWithProps_PageNotFound(t *testing.T) {
 	store := &templater_domain.MockManifestStoreView{}
 
 	runner := NewCompiledManifestRunner(store, nil, "en")
-	request := newRequestWithChiCtx(http.MethodGet, "/test")
+	request := newRequestWithChiCtx(t, http.MethodGet, "/test")
 	pageDef := templater_dto.PageDefinition{
 		OriginalPath: "partials/missing.pk",
 	}
 
-	_, _, _, err := runner.RunPartialWithProps(context.Background(), pageDef, request, nil)
+	_, _, _, err := runner.RunPartialWithProps(t.Context(), pageDef, request, nil)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "partials/missing.pk")
 }
@@ -339,14 +346,14 @@ func TestCompiledManifestRunner_RunPartialWithProps_Success(t *testing.T) {
 	}
 
 	runner := NewCompiledManifestRunner(store, nil, "en")
-	request := newRequestWithChiCtx(http.MethodGet, "/_piko/partial/card")
+	request := newRequestWithChiCtx(t, http.MethodGet, "/_piko/partial/card")
 	pageDef := templater_dto.PageDefinition{
 		OriginalPath:   "partials/card.pk",
 		NormalisedPath: "/_piko/partial/card",
 	}
 
 	myProps := map[string]string{"title": "Test"}
-	ast, meta, _, err := runner.RunPartialWithProps(context.Background(), pageDef, request, myProps)
+	ast, meta, _, err := runner.RunPartialWithProps(t.Context(), pageDef, request, myProps)
 	require.NoError(t, err)
 	assert.Equal(t, expectedAST, ast)
 	assert.Equal(t, []string{"card"}, meta.CustomTags)
@@ -389,13 +396,13 @@ func TestCompiledManifestRunner_RunPage_WithRedirect(t *testing.T) {
 	}
 
 	runner := NewCompiledManifestRunner(store, nil, "en")
-	request := newRequestWithChiCtx(http.MethodGet, "/old")
+	request := newRequestWithChiCtx(t, http.MethodGet, "/old")
 	pageDef := templater_dto.PageDefinition{
 		OriginalPath:   "pages/old.pk",
 		NormalisedPath: "/old",
 	}
 
-	ast, _, _, err := runner.RunPage(context.Background(), pageDef, request)
+	ast, _, _, err := runner.RunPage(t.Context(), pageDef, request)
 	require.NoError(t, err)
 	require.NotNil(t, ast)
 	assert.Len(t, ast.RootNodes, 1)
@@ -424,13 +431,13 @@ func TestCompiledManifestRunner_RunPage_RedirectLoop(t *testing.T) {
 	}
 
 	runner := NewCompiledManifestRunner(store, nil, "en")
-	request := newRequestWithChiCtx(http.MethodGet, "/loop")
+	request := newRequestWithChiCtx(t, http.MethodGet, "/loop")
 	pageDef := templater_dto.PageDefinition{
 		OriginalPath:   "pages/loop.pk",
 		NormalisedPath: "/loop",
 	}
 
-	_, _, _, err := runner.RunPage(context.Background(), pageDef, request)
+	_, _, _, err := runner.RunPage(t.Context(), pageDef, request)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "maximum server redirect hops")
 }
@@ -470,7 +477,7 @@ func TestInterpretedManifestRunner_GetPageEntry_FromOrchestrator(t *testing.T) {
 		orchestrator: jit,
 	}
 
-	result, err := runner.GetPageEntry(context.Background(), "pages/home.pk")
+	result, err := runner.GetPageEntry(t.Context(), "pages/home.pk")
 	require.NoError(t, err)
 	assert.Equal(t, "pages/home.pk", result.GetOriginalPath())
 }
@@ -492,7 +499,7 @@ func TestInterpretedManifestRunner_GetPageEntry_FallbackToCache(t *testing.T) {
 		orchestrator: jit,
 	}
 
-	result, err := runner.GetPageEntry(context.Background(), "pages/local.pk")
+	result, err := runner.GetPageEntry(t.Context(), "pages/local.pk")
 	require.NoError(t, err)
 	assert.Equal(t, "pages/local.pk", result.GetOriginalPath())
 }
@@ -509,7 +516,7 @@ func TestInterpretedManifestRunner_GetPageEntry_NotFound(t *testing.T) {
 		orchestrator: jit,
 	}
 
-	_, err := runner.GetPageEntry(context.Background(), "pages/missing.pk")
+	_, err := runner.GetPageEntry(t.Context(), "pages/missing.pk")
 	require.Error(t, err)
 }
 
@@ -520,14 +527,10 @@ func TestInterpretedManifestRunner_GetKeys_WithOrchestrator(t *testing.T) {
 		keys: []string{"pages/b.pk", "pages/a.pk"},
 		entries: map[string]*PageEntry{
 			"pages/a.pk": {
-				ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
-					RoutePatterns: map[string]string{"en": "/a"},
-				},
+				RoutePatterns: map[string]string{"en": "/a"},
 			},
 			"pages/b.pk": {
-				ManifestPageEntry: pagecontract_dto.ManifestPageEntry{
-					RoutePatterns: map[string]string{"en": "/b"},
-				},
+				RoutePatterns: map[string]string{"en": "/b"},
 			},
 		},
 	}
@@ -583,13 +586,13 @@ func TestInterpretedManifestRunner_RunPage_PageNotFound(t *testing.T) {
 		orchestrator: nil,
 	}
 
-	request := newRequestWithChiCtx(http.MethodGet, "/missing")
+	request := newRequestWithChiCtx(t, http.MethodGet, "/missing")
 	pageDef := templater_dto.PageDefinition{
 		OriginalPath:   "pages/missing.pk",
 		NormalisedPath: "/missing",
 	}
 
-	_, _, _, err := runner.RunPage(context.Background(), pageDef, request)
+	_, _, _, err := runner.RunPage(t.Context(), pageDef, request)
 	require.Error(t, err)
 }
 
@@ -616,13 +619,13 @@ func TestInterpretedManifestRunner_RunPage_Success(t *testing.T) {
 		defaultLocale: "en",
 	}
 
-	request := newRequestWithChiCtx(http.MethodGet, "/home")
+	request := newRequestWithChiCtx(t, http.MethodGet, "/home")
 	pageDef := templater_dto.PageDefinition{
 		OriginalPath:   "pages/home.pk",
 		NormalisedPath: "/home",
 	}
 
-	ast, _, _, err := runner.RunPage(context.Background(), pageDef, request)
+	ast, _, _, err := runner.RunPage(t.Context(), pageDef, request)
 	require.NoError(t, err)
 	assert.Equal(t, expectedAST, ast)
 }
@@ -635,13 +638,13 @@ func TestInterpretedManifestRunner_RunPartialWithProps_PageNotFound(t *testing.T
 		orchestrator: nil,
 	}
 
-	request := newRequestWithChiCtx(http.MethodGet, "/test")
+	request := newRequestWithChiCtx(t, http.MethodGet, "/test")
 	pageDef := templater_dto.PageDefinition{
 		OriginalPath:   "partials/missing.pk",
 		NormalisedPath: "/_piko/partial/missing",
 	}
 
-	_, _, _, err := runner.RunPartialWithProps(context.Background(), pageDef, request, nil)
+	_, _, _, err := runner.RunPartialWithProps(t.Context(), pageDef, request, nil)
 	require.Error(t, err)
 }
 
@@ -664,14 +667,14 @@ func TestInterpretedManifestRunner_RunPartialWithProps_Success(t *testing.T) {
 		defaultLocale: "en",
 	}
 
-	request := newRequestWithChiCtx(http.MethodGet, "/_piko/partial/card")
+	request := newRequestWithChiCtx(t, http.MethodGet, "/_piko/partial/card")
 	pageDef := templater_dto.PageDefinition{
 		OriginalPath:   "partials/card.pk",
 		NormalisedPath: "/_piko/partial/card",
 	}
 
 	myProps := map[string]string{"key": "val"}
-	_, _, _, err := runner.RunPartialWithProps(context.Background(), pageDef, request, myProps)
+	_, _, _, err := runner.RunPartialWithProps(t.Context(), pageDef, request, myProps)
 	require.NoError(t, err)
 	assert.Equal(t, myProps, capturedProps)
 }
@@ -706,13 +709,13 @@ func TestInterpretedManifestRunner_RunPage_WithRedirect(t *testing.T) {
 		defaultLocale: "en",
 	}
 
-	request := newRequestWithChiCtx(http.MethodGet, "/old")
+	request := newRequestWithChiCtx(t, http.MethodGet, "/old")
 	pageDef := templater_dto.PageDefinition{
 		OriginalPath:   "pages/old.pk",
 		NormalisedPath: "/old",
 	}
 
-	ast, _, _, err := runner.RunPage(context.Background(), pageDef, request)
+	ast, _, _, err := runner.RunPage(t.Context(), pageDef, request)
 	require.NoError(t, err)
 	require.NotNil(t, ast)
 	assert.Len(t, ast.RootNodes, 1)
@@ -737,13 +740,13 @@ func TestInterpretedManifestRunner_RunPage_RedirectLoop(t *testing.T) {
 		defaultLocale: "en",
 	}
 
-	request := newRequestWithChiCtx(http.MethodGet, "/loop")
+	request := newRequestWithChiCtx(t, http.MethodGet, "/loop")
 	pageDef := templater_dto.PageDefinition{
 		OriginalPath:   "pages/loop.pk",
 		NormalisedPath: "/loop",
 	}
 
-	_, _, _, err := runner.RunPage(context.Background(), pageDef, request)
+	_, _, _, err := runner.RunPage(t.Context(), pageDef, request)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "maximum server redirect hops")
 }
@@ -760,7 +763,7 @@ func TestInterpretedManifestRunner_TriggerJITCompilation_WithOrchestrator(t *tes
 		orchestrator: jit,
 	}
 
-	runner.triggerJITCompilation(context.Background(), "pages/test.pk")
+	runner.triggerJITCompilation(t.Context(), "pages/test.pk")
 }
 
 func TestInterpretedManifestRunner_PrepareRequestData_NilRequest(t *testing.T) {
@@ -828,7 +831,7 @@ func TestCachingManifestRunner_GetPageEntry_Delegates(t *testing.T) {
 	}
 
 	runner := NewCachingManifestRunner(next, nil)
-	result, err := runner.GetPageEntry(context.Background(), "pages/test.pk")
+	result, err := runner.GetPageEntry(t.Context(), "pages/test.pk")
 	require.NoError(t, err)
 	assert.Equal(t, "pages/test.pk", result.GetOriginalPath())
 }
@@ -851,7 +854,7 @@ func TestCachingManifestRunner_RunPartialWithProps_BypassesCache(t *testing.T) {
 	}
 
 	myProps := "test-props"
-	_, _, _, err := runner.RunPartialWithProps(context.Background(), pageDef, request, myProps)
+	_, _, _, err := runner.RunPartialWithProps(t.Context(), pageDef, request, myProps)
 	require.NoError(t, err)
 	assert.Equal(t, myProps, capturedProps)
 }
@@ -944,7 +947,7 @@ func TestCachingManifestRunner_ASTRoundTripThroughDisk(t *testing.T) {
 		L2CacheBaseDir:  tempDir,
 	})
 	require.NoError(t, err)
-	t.Cleanup(func() { cacheService.Shutdown(context.Background()) })
+	t.Cleanup(func() { cacheService.Shutdown(context.WithoutCancel(t.Context())) })
 
 	complexAST := &ast_domain.TemplateAST{
 		SourcePath: new("/app/pages/cached.pk"),
@@ -1021,18 +1024,18 @@ func TestCachingManifestRunner_ASTRoundTripThroughDisk(t *testing.T) {
 		},
 		runPageFunction: func(_ context.Context, _ templater_dto.PageDefinition, _ *http.Request) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, string, error) {
 			missCallCount++
-			return complexAST.DeepClone(), expectedMetadata, "", nil
+			return mustTemplateDeepClone(t, complexAST), expectedMetadata, "", nil
 		},
 	}
 
 	runner := NewCachingManifestRunner(next, cacheService)
-	request := newRequestWithChiCtx(http.MethodGet, "/cached")
+	request := newRequestWithChiCtx(t, http.MethodGet, "/cached")
 	pageDef := templater_dto.PageDefinition{
 		OriginalPath:   "pages/cached.pk",
 		NormalisedPath: "/cached",
 	}
 
-	ast1, meta1, _, err := runner.RunPage(context.Background(), pageDef, request)
+	ast1, meta1, _, err := runner.RunPage(t.Context(), pageDef, request)
 	require.NoError(t, err)
 	require.NotNil(t, ast1)
 	assert.Equal(t, 1, missCallCount)
@@ -1046,8 +1049,8 @@ func TestCachingManifestRunner_ASTRoundTripThroughDisk(t *testing.T) {
 
 	time.Sleep(l1TTL + 200*time.Millisecond)
 
-	req2 := newRequestWithChiCtx(http.MethodGet, "/cached")
-	ast2, meta2, _, err := runner.RunPage(context.Background(), pageDef, req2)
+	req2 := newRequestWithChiCtx(t, http.MethodGet, "/cached")
+	ast2, meta2, _, err := runner.RunPage(t.Context(), pageDef, req2)
 	require.NoError(t, err)
 	require.NotNil(t, ast2)
 	assert.Equal(t, 1, missCallCount)
@@ -1114,4 +1117,310 @@ func TestStartupRunnerRendersNewDocumentWithProps(t *testing.T) {
 			require.ErrorIs(t, err, os.ErrNotExist)
 		})
 	}
+}
+
+func newDirectTestStore(entries map[string]*PageEntry) *templater_domain.MockManifestStoreView {
+	return &templater_domain.MockManifestStoreView{
+		GetPageEntryFunc: func(path string) (templater_domain.PageEntryView, bool) {
+			entry, ok := entries[path]
+			if !ok {
+				return nil, false
+			}
+			return entry, true
+		},
+	}
+}
+
+func TestCompiledManifestRunner_RunPageDirect(t *testing.T) {
+	t.Parallel()
+
+	t.Run("ExecutesDirectAndAttachesScripts", func(t *testing.T) {
+		t.Parallel()
+		registry := templater_domain.NewIsolatedRegistry()
+		registry.RegisterDirectRenderFunc("example.com/dist/pages/home", func(
+			_ *templater_dto.RequestData,
+			_ any,
+			ec *ast_domain.DirectEmitContext,
+		) (templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
+			ec.Buf = append(ec.Buf, "<h1>Home</h1>"...)
+			return templater_dto.InternalMetadata{Title: "Home"}, nil
+		})
+
+		entry := &PageEntry{
+			registry:           registry,
+			OriginalSourcePath: "pages/home.pk",
+			PackagePath:        "example.com/dist/pages/home",
+			StyleBlock:         ".home{}",
+			JSArtefactIDs:      []string{"home.js"},
+		}
+		entry.LinkFuncs()
+		require.True(t, entry.HasDirectRender())
+
+		lookupCount := 0
+		store := &templater_domain.MockManifestStoreView{
+			GetPageEntryFunc: func(path string) (templater_domain.PageEntryView, bool) {
+				lookupCount++
+				if path == "pages/home.pk" {
+					return entry, true
+				}
+				return nil, false
+			},
+		}
+		runner, ok := NewCompiledManifestRunner(store, nil, "en").(templater_domain.DirectManifestRunnerPort)
+		require.True(t, ok)
+
+		ec := ast_domain.NewDirectEmitContext(nil, nil, false)
+		meta, styling, handled, err := runner.RunPageDirect(
+			t.Context(),
+			templater_dto.PageDefinition{OriginalPath: "pages/home.pk", NormalisedPath: "/"},
+			newRequestWithChiCtx(t, http.MethodGet, "/"),
+			&ec,
+		)
+		require.NoError(t, err)
+		assert.True(t, handled)
+		assert.Equal(t, 1, lookupCount, "hop 0 must look up the page entry once")
+		assert.Equal(t, "Home", meta.Title)
+		assert.Equal(t, ".home{}", styling)
+		assert.Equal(t, "<h1>Home</h1>", string(ec.Buf))
+		require.Len(t, meta.JSScriptMetas, 1)
+		assert.Equal(t, "/_piko/assets/home.js", meta.JSScriptMetas[0].URL)
+	})
+
+	t.Run("FallsBackWhenNoDirectRenderFunc", func(t *testing.T) {
+		t.Parallel()
+		entry := &PageEntry{
+			OriginalSourcePath: "pages/island.pk",
+		}
+		store := newDirectTestStore(map[string]*PageEntry{"pages/island.pk": entry})
+		runner, ok := NewCompiledManifestRunner(store, nil, "en").(templater_domain.DirectManifestRunnerPort)
+		require.True(t, ok)
+
+		ec := ast_domain.NewDirectEmitContext(nil, nil, false)
+		_, _, handled, err := runner.RunPageDirect(
+			t.Context(),
+			templater_dto.PageDefinition{OriginalPath: "pages/island.pk", NormalisedPath: "/island"},
+			newRequestWithChiCtx(t, http.MethodGet, "/island"),
+			&ec,
+		)
+		require.NoError(t, err)
+		assert.False(t, handled)
+	})
+
+	t.Run("ServerRedirectToDirectAndNonDirectTargets", func(t *testing.T) {
+		t.Parallel()
+		hop0Calls := 0
+		sourceEntry := &PageEntry{
+			OriginalSourcePath: "pages/start.pk",
+		}
+		sourceEntry.SetDirectRenderFunc(func(_ *templater_dto.RequestData, _ any, ec *ast_domain.DirectEmitContext) (templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
+			hop0Calls++
+			ec.Buf = append(ec.Buf, "<discard>"...)
+			ec.Diagnostics = append(ec.Diagnostics, &pagecontract_dto.RuntimeDiagnostic{Code: "W001", Message: "hop0 diag"})
+			ec.FailPartial(errors.New("hop0 partial failed"))
+			return templater_dto.InternalMetadata{ServerRedirect: "/mid"}, nil
+		})
+
+		midEntry := &PageEntry{
+			OriginalSourcePath: "pages/mid.pk",
+		}
+		midEntry.SetDirectRenderFunc(func(_ *templater_dto.RequestData, _ any, _ *ast_domain.DirectEmitContext) (templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
+			return templater_dto.InternalMetadata{ServerRedirect: "/end"}, nil
+		})
+
+		endEntry := &PageEntry{
+			OriginalSourcePath: "pages/end.pk",
+			StyleBlock:         ".end{}",
+		}
+		endEntry.SetASTFunc(func(_ *templater_dto.RequestData, _ any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
+			ast := &ast_domain.TemplateAST{
+				DirectBody: func(ec *ast_domain.DirectEmitContext) {
+					ec.Buf = append(ec.Buf, "<p>End</p>"...)
+				},
+			}
+			return ast, templater_dto.InternalMetadata{Title: "End"}, nil
+		})
+
+		store := newDirectTestStore(map[string]*PageEntry{
+			"pages/start.pk": sourceEntry,
+			"pages/mid.pk":   midEntry,
+			"pages/end.pk":   endEntry,
+		})
+		runner, ok := NewCompiledManifestRunner(store, nil, "en").(templater_domain.DirectManifestRunnerPort)
+		require.True(t, ok)
+
+		ec := ast_domain.NewDirectEmitContext(nil, nil, false)
+		meta, styling, handled, err := runner.RunPageDirect(
+			t.Context(),
+			templater_dto.PageDefinition{OriginalPath: "pages/start.pk", NormalisedPath: "/start"},
+			newRequestWithChiCtx(t, http.MethodGet, "/start"),
+			&ec,
+		)
+		require.NoError(t, err)
+		assert.True(t, handled)
+		assert.Equal(t, 1, hop0Calls, "hop 0 must run only once even when redirect lands on a non-direct page")
+		assert.Equal(t, "End", meta.Title)
+		assert.Equal(t, ".end{}", styling)
+		assert.Equal(t, "<p>End</p>", string(ec.Buf))
+		assert.Empty(t, ec.Diagnostics, "diagnostics from earlier hops must be cleared across redirects")
+		failed, aborted := ec.Outcome()
+		assert.NoError(t, failed, "FailPartial from earlier hops must be cleared across redirects")
+		assert.NoError(t, aborted)
+	})
+
+	t.Run("ServerRedirectLoopLimit", func(t *testing.T) {
+		t.Parallel()
+		loopEntry := &PageEntry{
+			OriginalSourcePath: "pages/loop.pk",
+		}
+		loopEntry.SetDirectRenderFunc(func(_ *templater_dto.RequestData, _ any, _ *ast_domain.DirectEmitContext) (templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
+			return templater_dto.InternalMetadata{ServerRedirect: "/loop"}, nil
+		})
+
+		store := newDirectTestStore(map[string]*PageEntry{"pages/loop.pk": loopEntry})
+		runner, ok := NewCompiledManifestRunner(store, nil, "en").(templater_domain.DirectManifestRunnerPort)
+		require.True(t, ok)
+
+		ec := ast_domain.NewDirectEmitContext(nil, nil, false)
+		_, _, handled, err := runner.RunPageDirect(
+			t.Context(),
+			templater_dto.PageDefinition{OriginalPath: "pages/loop.pk", NormalisedPath: "/loop"},
+			newRequestWithChiCtx(t, http.MethodGet, "/loop"),
+			&ec,
+		)
+		require.Error(t, err)
+		assert.True(t, handled)
+		assert.Contains(t, err.Error(), "maximum server redirect hops")
+	})
+}
+
+func TestCachingManifestRunner_RunPageDirect(t *testing.T) {
+	t.Parallel()
+
+	uncachedEntry := &PageEntry{
+		OriginalSourcePath: "pages/uncached.pk",
+		HasCachePolicy:     false,
+	}
+	uncachedEntry.SetDirectRenderFunc(func(_ *templater_dto.RequestData, _ any, ec *ast_domain.DirectEmitContext) (templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
+		ec.Buf = append(ec.Buf, "<p>Direct</p>"...)
+		return templater_dto.InternalMetadata{Title: "Uncached"}, nil
+	})
+
+	cachedEntry := &PageEntry{
+		OriginalSourcePath: "pages/cached.pk",
+		HasCachePolicy:     true,
+	}
+	cachedEntry.SetCachePolicyFunc(func(*templater_dto.RequestData) templater_dto.CachePolicy {
+		return templater_dto.CachePolicy{Enabled: true, MaxAgeSeconds: 60}
+	})
+	cachedEntry.SetDirectRenderFunc(func(_ *templater_dto.RequestData, _ any, ec *ast_domain.DirectEmitContext) (templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
+		ec.Buf = append(ec.Buf, "<p>ShouldNotRun</p>"...)
+		return templater_dto.InternalMetadata{}, nil
+	})
+
+	store := newDirectTestStore(map[string]*PageEntry{
+		"pages/uncached.pk": uncachedEntry,
+		"pages/cached.pk":   cachedEntry,
+	})
+	compiled := NewCompiledManifestRunner(store, nil, "en")
+	caching, ok := NewCachingManifestRunner(compiled, &gatedRecordingASTCache{mockASTCache: newMockASTCache()}).(templater_domain.DirectManifestRunnerPort)
+	require.True(t, ok)
+
+	ec := ast_domain.NewDirectEmitContext(nil, nil, false)
+	meta, _, handled, err := caching.RunPageDirect(
+		t.Context(),
+		templater_dto.PageDefinition{OriginalPath: "pages/uncached.pk", NormalisedPath: "/uncached"},
+		newRequestWithChiCtx(t, http.MethodGet, "/uncached"),
+		&ec,
+	)
+	require.NoError(t, err)
+	assert.True(t, handled)
+	assert.Equal(t, "Uncached", meta.Title)
+	assert.Equal(t, "<p>Direct</p>", string(ec.Buf))
+
+	ecCached := ast_domain.NewDirectEmitContext(nil, nil, false)
+	_, _, handledCached, err := caching.RunPageDirect(
+		t.Context(),
+		templater_dto.PageDefinition{OriginalPath: "pages/cached.pk", NormalisedPath: "/cached"},
+		newRequestWithChiCtx(t, http.MethodGet, "/cached"),
+		&ecCached,
+	)
+	require.NoError(t, err)
+	assert.False(t, handledCached, "cached pages must fall back to RunPage so the AST cache is used")
+	assert.Empty(t, ecCached.Buf)
+
+	t.Run("oversized POST on cached page returns MaxBytesError instead of bypassing", func(t *testing.T) {
+		t.Parallel()
+
+		oversizedBody := strings.Repeat("a=1&", (int(templater_domain.DefaultMaxURLEncodedFormBytes)/4)+10)
+		postReq := newRequestWithChiCtx(t, http.MethodPost, "/cached")
+		postReq.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		postReq.Body = io.NopCloser(strings.NewReader(oversizedBody))
+
+		ecPost := ast_domain.NewDirectEmitContext(nil, nil, false)
+		_, _, handledPost, postErr := caching.RunPageDirect(
+			t.Context(),
+			templater_dto.PageDefinition{OriginalPath: "pages/cached.pk", NormalisedPath: "/cached"},
+			postReq,
+			&ecPost,
+		)
+		require.Error(t, postErr)
+		assert.True(t, handledPost)
+		_, isMaxBytes := errors.AsType[*http.MaxBytesError](postErr)
+		assert.True(t, isMaxBytes, "expected MaxBytesError, got %v", postErr)
+	})
+
+	t.Run("POST bypasses AST cache and does not poison GET", func(t *testing.T) {
+		t.Parallel()
+
+		var renderCalls int
+		gate := make(chan struct{})
+		close(gate)
+		cache := &gatedRecordingASTCache{
+			mockASTCache: newMockASTCache(),
+			gate:         gate,
+			writes:       make(chan recordedCacheWrite, 4),
+		}
+		entry := &PageEntry{
+			OriginalSourcePath: "pages/post-bypass.pk",
+			HasCachePolicy:     true,
+		}
+		entry.SetCachePolicyFunc(func(rd *templater_dto.RequestData) templater_dto.CachePolicy {
+			return templater_dto.CachePolicy{
+				Enabled:       true,
+				MaxAgeSeconds: 60,
+				Key:           rd.QueryParam("variant"),
+			}
+		})
+		entry.SetASTFunc(func(rd *templater_dto.RequestData, _ any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
+			renderCalls++
+			return &ast_domain.TemplateAST{}, templater_dto.InternalMetadata{Title: rd.Method() + ":" + rd.Locale() + ":" + rd.QueryParam("variant")}, nil
+		})
+
+		localStore := newDirectTestStore(map[string]*PageEntry{"pages/post-bypass.pk": entry})
+		localCompiled := NewCompiledManifestRunner(localStore, nil, "en")
+		localCaching := NewCachingManifestRunner(localCompiled, cache)
+		pageDef := templater_dto.PageDefinition{OriginalPath: "pages/post-bypass.pk", NormalisedPath: "/post-bypass"}
+
+		_, postMeta, _, err := localCaching.RunPage(t.Context(), pageDef, newRequestWithChiCtx(t, http.MethodPost, "/post-bypass"))
+		require.NoError(t, err)
+		assert.Contains(t, postMeta.Title, "POST:")
+
+		getEN := newRequestWithChiCtx(t, http.MethodGet, "/post-bypass?variant=a")
+		getEN.Header.Set("Accept-Language", "en-GB")
+		_, metaEN, _, err := localCaching.RunPage(t.Context(), pageDef, getEN)
+		require.NoError(t, err)
+		assert.Equal(t, "GET:en-GB:a", metaEN.Title)
+
+		getFR := newRequestWithChiCtx(t, http.MethodGet, "/post-bypass?variant=a")
+		getFR.Header.Set("Accept-Language", "fr-FR")
+		_, metaFR, _, err := localCaching.RunPage(t.Context(), pageDef, getFR)
+		require.NoError(t, err)
+		assert.Equal(t, "GET:fr-FR:a", metaFR.Title)
+
+		assert.Equal(t, 3, renderCalls, "POST and distinct locales must each render separately")
+
+		writeEN := <-cache.writes
+		writeFR := <-cache.writes
+		assert.NotEqual(t, writeEN.key, writeFR.key, "distinct locales must produce distinct cache keys")
+	})
 }

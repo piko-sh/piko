@@ -25,6 +25,21 @@ import (
 	"piko.sh/piko/internal/typefacts"
 )
 
+// CollectionKind describes the iteration category of a p-for collection expression.
+type CollectionKind uint8
+
+const (
+	// CollectionUnknown indicates the collection kind is unknown or not a collection.
+	CollectionUnknown CollectionKind = iota
+
+	// CollectionPositional indicates a slice, array, or integer-range collection whose
+	// iteration order is positional.
+	CollectionPositional
+
+	// CollectionMap indicates a Go map collection whose iteration order is keyed.
+	CollectionMap
+)
+
 // RuntimeAnnotation holds metadata that controls how requests are handled at runtime.
 type RuntimeAnnotation struct {
 	// NeedsCSRF indicates whether this handler requires CSRF protection.
@@ -133,6 +148,10 @@ type GoGeneratorAnnotation struct {
 	// subtree contains no piko:svg, piko:img, piko:a, or piko:video tags that require
 	// runtime processing.
 	IsFullyPrerenderable bool
+
+	// CollectionKind records whether a p-for collection expression iterates positionally
+	// (slice, array, or integer range), by map key, or is unknown.
+	CollectionKind CollectionKind
 }
 
 // ResponsiveVariantMetadata holds metadata for a single responsive image variant. Used to
@@ -337,6 +356,7 @@ func (a *GoGeneratorAnnotation) Clone() *GoGeneratorAnnotation {
 		IsMapAccess:             a.IsMapAccess,
 		IsTypeInstantiation:     a.IsTypeInstantiation,
 		IsFullyPrerenderable:    a.IsFullyPrerenderable,
+		CollectionKind:          a.CollectionKind,
 	}
 
 	if a.EffectiveKeyExpression != nil {

@@ -3,6 +3,7 @@ module piko.sh/piko/wdk/email/email_provider_mailchimp_transactional
 go 1.27.0
 
 require (
+	github.com/stretchr/testify v1.12.1
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/metric v1.47.0
 	go.uber.org/goleak v1.3.0
@@ -30,7 +31,6 @@ require (
 	github.com/oklog/ulid v1.3.1 // indirect
 	github.com/pkg/errors v0.9.1 // indirect
 	github.com/sony/gobreaker/v2 v2.4.0 // indirect
-	github.com/stretchr/testify v1.12.1
 	github.com/tdewolff/minify/v2 v2.24.15 // indirect
 	github.com/tdewolff/parse/v2 v2.8.15 // indirect
 	github.com/valyala/bytebufferpool v1.0.0 // indirect
@@ -52,5 +52,6 @@ require (
 	piko.sh/safeconv v0.1.0 // indirect
 	piko.sh/safedisk v0.3.0 // indirect
 	piko.sh/sharded v0.2.0 // indirect
+	piko.sh/stablepool v0.3.0 // indirect
 	piko.sh/vectormaths v0.4.0 // indirect
 )

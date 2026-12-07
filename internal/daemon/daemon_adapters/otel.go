@@ -29,6 +29,11 @@ import (
 	"piko.sh/piko/internal/logger/logger_domain"
 )
 
+const (
+	// maxMetricAttrCacheEntries limits the number of cached path and method pairs.
+	maxMetricAttrCacheEntries = 4096
+)
+
 var (
 	// log is the package-level logger for the daemon_adapters package.
 	log = logger_domain.GetLogger("piko/internal/daemon/daemon_adapters")
@@ -120,14 +125,8 @@ var (
 	// build are reaching instances of another.
 	unknownRuntimeVersionCount metric.Int64Counter
 
-	// metricAttrCache holds an immutable map of pre-built metric measurement options keyed
-	// by path and method, so page and partial requests read it without locking.
-	//
-	// A new map is published only the first time a path and method pair is seen. The number
-	// of pairs is bounded by the route table and the methods each route accepts (typically a
-	// few hundred at most), so the copies made on those rare writes stay small and the map
-	// never needs eviction.
-	metricAttrCache atomic.Pointer[map[metricAttrKey]metric.MeasurementOption]
+	// metricAttrCache holds immutable counter options indexed by route path and HTTP method.
+	metricAttrCache atomic.Pointer[map[metricAttrKey][]metric.AddOption]
 
 	// metricAttrWriteMu serialises the copy-on-write updates of metricAttrCache.
 	metricAttrWriteMu sync.Mutex
@@ -142,22 +141,23 @@ type metricAttrKey struct {
 	method string
 }
 
-// cachedMetricOption returns a metric.MeasurementOption with the given path and method
-// attributes. Results are cached so repeat calls with the same arguments produce zero
-// allocations.
+// cachedAddOptions reuses counter options for known path and method pairs. Once the cache
+// is full, new pairs receive uncached options.
 //
-// Takes path (string) which identifies the route path for the metric.
-// Takes method (string) which identifies the HTTP method for the metric.
+// Takes path (string) which identifies the route path.
+// Takes method (string) which identifies the HTTP method.
 //
-// Returns metric.MeasurementOption which contains the cached path and method attributes.
+// Returns []metric.AddOption which callers must treat as read-only.
 //
-// Concurrency: Reads use the published map without locking. The first use of a pair
-// copies the map under a writer mutex and publishes the copy.
-func cachedMetricOption(path, method string) metric.MeasurementOption {
+// Concurrency: Cache hits read an immutable snapshot. A mutex serialises insertions.
+func cachedAddOptions(path, method string) []metric.AddOption {
 	key := metricAttrKey{path: path, method: method}
 	if cache := metricAttrCache.Load(); cache != nil {
-		if opt, ok := (*cache)[key]; ok {
-			return opt
+		if options, ok := (*cache)[key]; ok {
+			return options
+		}
+		if len(*cache) >= maxMetricAttrCacheEntries {
+			return buildAddOptions(path, method)
 		}
 	}
 
@@ -166,27 +166,40 @@ func cachedMetricOption(path, method string) metric.MeasurementOption {
 
 	current := metricAttrCache.Load()
 	if current != nil {
-		if opt, ok := (*current)[key]; ok {
-			return opt
+		if options, ok := (*current)[key]; ok {
+			return options
+		}
+		if len(*current) >= maxMetricAttrCacheEntries {
+			return buildAddOptions(path, method)
 		}
 	}
 
-	opt := metric.WithAttributeSet(attribute.NewSet(
-		attribute.String("path", path),
-		attribute.String("method", method),
-	))
+	options := buildAddOptions(path, method)
 
-	var next map[metricAttrKey]metric.MeasurementOption
+	var next map[metricAttrKey][]metric.AddOption
 	if current == nil {
-		next = make(map[metricAttrKey]metric.MeasurementOption, 1)
+		next = make(map[metricAttrKey][]metric.AddOption, 1)
 	} else {
-		next = make(map[metricAttrKey]metric.MeasurementOption, len(*current)+1)
+		next = make(map[metricAttrKey][]metric.AddOption, len(*current)+1)
 		maps.Copy(next, *current)
 	}
-	next[key] = opt
+	next[key] = options
 	metricAttrCache.Store(&next)
 
-	return opt
+	return options
+}
+
+// buildAddOptions builds the path and method counter options without caching them.
+//
+// Takes path (string) which identifies the route path for the metric.
+// Takes method (string) which identifies the HTTP method for the metric.
+//
+// Returns []metric.AddOption which holds the path and method attributes.
+func buildAddOptions(path, method string) []metric.AddOption {
+	return []metric.AddOption{metric.WithAttributeSet(attribute.NewSet(
+		attribute.String("path", path),
+		attribute.String("method", method),
+	))}
 }
 
 func init() {

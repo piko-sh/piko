@@ -88,7 +88,7 @@ func Measure(runs int, fn func()) Result {
 // Assert fails the test when one call of fn allocates more than the budget allows.
 //
 // The measured cost is always logged so budgets can be tightened as hot paths improve.
-// The check is skipped under the race detector and on 32-bit platforms.
+// The check is skipped under the race detector, in safe builds and on 32-bit platforms.
 //
 // Takes t (testing.TB) which reports test failures.
 // Takes budget (Budget) which is the most one call may allocate.
@@ -109,8 +109,9 @@ func Assert(t testing.TB, budget Budget, fn func()) {
 	}
 }
 
-// SkipIfUnmeasurable skips allocation and memory budget checks in race builds and on
-// platforms with pointers smaller than 64 bits.
+// SkipIfUnmeasurable skips allocation and memory budget checks in race builds, in safe
+// builds (which copy where the default build converts in place) and on platforms with
+// pointers smaller than 64 bits.
 //
 // Takes t (testing.TB) which is the test to skip.
 func SkipIfUnmeasurable(t testing.TB) {
@@ -128,6 +129,8 @@ func skipReason() string {
 	switch {
 	case raceEnabled:
 		return "allocation budgets are not checked under the race detector"
+	case safeEnabled:
+		return "allocation budgets are not checked in safe builds"
 	case unsafe.Sizeof(uintptr(0)) < pointerSize64:
 		return "allocation budgets are only checked on 64-bit platforms"
 	default:

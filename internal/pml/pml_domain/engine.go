@@ -21,12 +21,14 @@ package pml_domain
 import (
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/email/email_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/pml/pml_dto"
+	"piko.sh/piko/internal/runeutil"
 )
 
 var (
@@ -40,6 +42,24 @@ const (
 	// maxLogPreviewLength is the maximum length of text content shown in debug logs.
 	maxLogPreviewLength = 50
 )
+
+// mediaQueryCollectorSpawner creates a fresh per-render MediaQueryCollector when
+// supported by the configured collector implementation.
+type mediaQueryCollectorSpawner interface {
+	// New returns a fresh, empty MediaQueryCollector for one render.
+	//
+	// Returns MediaQueryCollector which collects conditions for one render.
+	New() MediaQueryCollector
+}
+
+// msoConditionalCollectorSpawner creates a fresh per-render MSOConditionalCollector when
+// supported by the configured collector implementation.
+type msoConditionalCollectorSpawner interface {
+	// New returns a fresh, empty MSOConditionalCollector for one render.
+	//
+	// Returns MSOConditionalCollector which collects conditions for one render.
+	New() MSOConditionalCollector
+}
 
 // engine converts PML components into HTML for email.
 type engine struct {
@@ -93,7 +113,7 @@ func (e *engine) Transform(
 	transformedRootNodes, allDiagnostics := e.transformRootNodes(ctx, ast.RootNodes, rootCtx)
 
 	transformedAST := e.buildTransformedAST(ast, transformedRootNodes)
-	finalCSS := e.generateFinalCSS(config.Breakpoint)
+	finalCSS := e.generateFinalCSS(rootCtx, config.Breakpoint)
 
 	l.Internal(ctx, "PML transformation completed", logger_domain.Int("diagnosticCount", len(allDiagnostics)))
 
@@ -102,7 +122,7 @@ func (e *engine) Transform(
 
 // TransformForEmail transforms a template AST for email rendering contexts.
 //
-// Takes ast (*ast_domain.TemplateAST) which is the template to transform.
+// Takes ast (*ast_domain.TemplateAST) which is the template and may be changed in place.
 // Takes config (*pml_dto.Config) which specifies rendering options.
 //
 // Returns *ast_domain.TemplateAST which is the transformed template AST.
@@ -142,7 +162,7 @@ func (e *engine) TransformForEmail(
 	transformedRootNodes, allDiagnostics := e.transformRootNodesForEmail(ctx, ast.RootNodes, rootCtx)
 
 	transformedAST := e.buildTransformedAST(ast, transformedRootNodes)
-	finalCSS := e.generateFinalCSS(config.Breakpoint)
+	finalCSS := e.generateFinalCSS(rootCtx, config.Breakpoint)
 	assetRequests := e.extractAssetRequests(rootCtx)
 
 	l.Internal(ctx, "PML email transformation completed",
@@ -160,8 +180,7 @@ func (e *engine) TransformForEmail(
 // Returns *TransformationContext which is the root context ready for use.
 func (e *engine) setupTransformationContext(config *pml_dto.Config) *TransformationContext {
 	rootCtx := newRootTransformationContext(config, defaultContainerWidth, e.registry)
-	rootCtx.MediaQueryCollector = e.mediaQueryCollector
-	rootCtx.MSOConditionalCollector = e.msoConditionalCollector
+	rootCtx.MediaQueryCollector, rootCtx.MSOConditionalCollector = e.newPerRenderCollectors()
 	return rootCtx
 }
 
@@ -174,9 +193,25 @@ func (e *engine) setupTransformationContext(config *pml_dto.Config) *Transformat
 // transformation.
 func (e *engine) setupEmailTransformationContext(config *pml_dto.Config) *TransformationContext {
 	rootCtx := newRootTransformationContextForEmail(config, defaultContainerWidth, e.registry)
-	rootCtx.MediaQueryCollector = e.mediaQueryCollector
-	rootCtx.MSOConditionalCollector = e.msoConditionalCollector
+	rootCtx.MediaQueryCollector, rootCtx.MSOConditionalCollector = e.newPerRenderCollectors()
 	return rootCtx
+}
+
+// newPerRenderCollectors returns isolated per-render collectors when the configured
+// collectors support spawning fresh instances, avoiding cross-render CSS accumulation.
+//
+// Returns MediaQueryCollector which collects media queries for this render.
+// Returns MSOConditionalCollector which collects MSO rules for this render.
+func (e *engine) newPerRenderCollectors() (MediaQueryCollector, MSOConditionalCollector) {
+	mediaQueryCollector := e.mediaQueryCollector
+	if spawner, ok := mediaQueryCollector.(mediaQueryCollectorSpawner); ok {
+		mediaQueryCollector = spawner.New()
+	}
+	msoConditionalCollector := e.msoConditionalCollector
+	if spawner, ok := msoConditionalCollector.(msoConditionalCollectorSpawner); ok {
+		msoConditionalCollector = spawner.New()
+	}
+	return mediaQueryCollector, msoConditionalCollector
 }
 
 // transformRootNodes transforms all root nodes and collects diagnostics.
@@ -228,7 +263,7 @@ func (e *engine) doTransformRootNodes(
 	rootCtx *TransformationContext,
 	logMessage string,
 ) ([]*ast_domain.TemplateNode, []*Error) {
-	_, l := logger_domain.From(ctx, log)
+	ctx, l := logger_domain.From(ctx, log)
 	var allDiagnostics []*Error
 	transformedRootNodes := make([]*ast_domain.TemplateNode, 0, len(rootNodes))
 
@@ -265,19 +300,27 @@ func (*engine) buildTransformedAST(
 		SourceSize:        originalAST.SourceSize,
 		ExpiresAtUnixNano: nil,
 		Metadata:          nil,
+		DirectBody:        nil,
 		Tidied:            false,
 	}
 }
 
 // generateFinalCSS generates the final CSS output from collected media queries and MSO
-// conditionals.
+// conditionals for the current render.
 //
+// Takes rootCtx (*TransformationContext) which holds the render's collectors.
 // Takes breakpoint (string) which specifies the target breakpoint for CSS.
 //
 // Returns string which contains the combined CSS output.
-func (e *engine) generateFinalCSS(breakpoint string) string {
-	mediaQueryCSS := e.mediaQueryCollector.GenerateCSS(breakpoint)
-	msoConditionalBlock := e.msoConditionalCollector.GenerateConditionalBlock()
+func (*engine) generateFinalCSS(rootCtx *TransformationContext, breakpoint string) string {
+	var mediaQueryCSS string
+	if rootCtx.MediaQueryCollector != nil {
+		mediaQueryCSS = rootCtx.MediaQueryCollector.GenerateCSS(breakpoint)
+	}
+	var msoConditionalBlock string
+	if rootCtx.MSOConditionalCollector != nil {
+		msoConditionalBlock = rootCtx.MSOConditionalCollector.GenerateConditionalBlock()
+	}
 
 	var finalCSSBuilder strings.Builder
 	if mediaQueryCSS != "" {
@@ -312,28 +355,61 @@ func (*engine) extractAssetRequests(rootCtx *TransformationContext) []*email_dto
 //
 // Takes ast (*ast_domain.TemplateAST) which provides the tree to traverse.
 func (e *engine) autowrapTree(ctx context.Context, ast *ast_domain.TemplateAST) {
-	e.autowrapPostOrderRecursive(ctx, ast.RootNodes, nil)
+	if wrapped, changed := e.autowrapPostOrderRecursive(ctx, ast.RootNodes); changed {
+		ast.RootNodes = wrapped
+	}
 }
 
 // autowrapPostOrderRecursive wraps descendants before their parent to avoid repeated
-// wrapping.
+// wrapping, cloning hoisted nodes instead of mutating them in place.
 //
 // Takes nodes ([]*ast_domain.TemplateNode) which are the nodes to process.
-func (e *engine) autowrapPostOrderRecursive(ctx context.Context, nodes []*ast_domain.TemplateNode, _ *ast_domain.TemplateNode) {
+//
+// Returns []*ast_domain.TemplateNode which holds the resulting node list.
+// Returns bool which is true when a new slice was allocated because a hoisted node was
+// cloned.
+func (e *engine) autowrapPostOrderRecursive(ctx context.Context, nodes []*ast_domain.TemplateNode) ([]*ast_domain.TemplateNode, bool) {
 	if nodes == nil {
-		return
+		return nil, false
 	}
-	for _, node := range nodes {
-		isEndingTag := e.checkAndLogEndingTag(ctx, node)
 
-		if !isEndingTag {
-			e.autowrapPostOrderRecursive(ctx, node.Children, node)
+	var out []*ast_domain.TemplateNode
+	for index, node := range nodes {
+		updated := e.autowrapNode(ctx, node)
+		if updated != node {
+			out = ensureCopiedPrefix(out, nodes, index)
 		}
-
-		if !isEndingTag {
-			node.Children = autowrapChildren(node.Children, node)
+		if out != nil {
+			out = append(out, updated)
 		}
 	}
+
+	if out == nil {
+		return nodes, false
+	}
+	return out, true
+}
+
+// autowrapNode wraps a single node's descendants and direct children, returning a cloned
+// node when node is hoisted and its children change.
+//
+// Takes node (*ast_domain.TemplateNode) which is the node to process.
+//
+// Returns *ast_domain.TemplateNode which is either node or a mutable copy.
+func (e *engine) autowrapNode(ctx context.Context, node *ast_domain.TemplateNode) *ast_domain.TemplateNode {
+	if node == nil || e.checkAndLogEndingTag(ctx, node) {
+		return node
+	}
+
+	updatedChildren, childChanged := e.autowrapPostOrderRecursive(ctx, node.Children)
+	wrappedChildren := autowrapChildren(updatedChildren, node)
+	if !childChanged && slices.Equal(wrappedChildren, node.Children) {
+		return node
+	}
+
+	target := ast_domain.CloneIfHoisted(node)
+	target.Children = wrappedChildren
+	return target
 }
 
 // checkAndLogEndingTag checks if a node is an ending-tag PML component and logs debug
@@ -356,7 +432,7 @@ func (e *engine) checkAndLogEndingTag(ctx context.Context, node *ast_domain.Temp
 		return false
 	}
 
-	_, l := logger_domain.From(ctx, log)
+	ctx, l := logger_domain.From(ctx, log)
 	l.Trace(ctx, "Skipping autowrap for ending-tag component",
 		logger_domain.String("tagName", node.TagName),
 		logger_domain.Int("childCount", len(node.Children)))
@@ -375,12 +451,9 @@ func (*engine) logFirstChildDetails(ctx context.Context, node *ast_domain.Templa
 		return
 	}
 
-	_, l := logger_domain.From(ctx, log)
+	ctx, l := logger_domain.From(ctx, log)
 	firstChild := node.Children[0]
-	textPreview := firstChild.TextContent
-	if len(textPreview) > maxLogPreviewLength {
-		textPreview = textPreview[:maxLogPreviewLength]
-	}
+	textPreview := runeutil.Truncate(firstChild.TextContent, maxLogPreviewLength)
 
 	l.Trace(ctx, "First child details",
 		logger_domain.String("nodeType", firstChild.NodeType.String()),
@@ -438,22 +511,22 @@ func (e *engine) transformPMLComponent(
 			Severity: SeverityError,
 			Location: node.Location,
 		}
-		return node, []*Error{diagnostic}
+		return ast_domain.CloneIfHoisted(node), []*Error{diagnostic}
 	}
 
+	node = ast_domain.CloneIfHoisted(node)
 	childCtx := e.createChildContext(ctx, node, comp, parentNode, parentComponent)
-	nodeToTransform := node.DeepClone()
-	nodeToTransform.Children = nodeToTransform.ChildrenWithBoundText()
+	node.Children = node.ChildrenWithBoundText()
 
 	var allDiagnostics []*Error
 
 	if !comp.IsEndingTag() {
-		transformedChildren, childDiagnostics := e.transformChildren(nodeToTransform.Children, childCtx, nodeToTransform, comp)
-		nodeToTransform.Children = transformedChildren
+		transformedChildren, childDiagnostics := e.transformChildren(node.Children, childCtx, node, comp)
+		node.Children = transformedChildren
 		allDiagnostics = append(allDiagnostics, childDiagnostics...)
 	}
 
-	transformedNode, transformDiagnostics := comp.Transform(nodeToTransform, childCtx)
+	transformedNode, transformDiagnostics := comp.Transform(node, childCtx)
 	allDiagnostics = append(allDiagnostics, transformDiagnostics...)
 	allDiagnostics = append(allDiagnostics, childCtx.Diagnostics()...)
 
@@ -461,22 +534,30 @@ func (e *engine) transformPMLComponent(
 }
 
 // transformNonPMLNode handles the transformation of non-PML nodes by recursing on their
-// children.
+// children, always cloning hoisted nodes so later in-place mutators cannot alter shared
+// nodes.
 //
 // Takes node (*ast_domain.TemplateNode) which is the node to transform.
 // Takes ctx (*TransformationContext) which provides the transformation state.
 //
-// Returns *ast_domain.TemplateNode which is a deep clone with transformed children.
+// Returns *ast_domain.TemplateNode which is the node with transformed children.
 // Returns []*Error which contains any diagnostics from child transformations.
 func (e *engine) transformNonPMLNode(
 	node *ast_domain.TemplateNode,
 	ctx *TransformationContext,
 ) (*ast_domain.TemplateNode, []*Error) {
-	transformedChildren, allDiagnostics := e.transformChildren(node.Children, ctx, node, nil)
+	target := ast_domain.CloneIfHoisted(node)
+	if len(target.Children) == 0 {
+		return target, nil
+	}
 
-	newNode := node.DeepClone()
-	newNode.Children = transformedChildren
-	return newNode, allDiagnostics
+	transformedChildren, allDiagnostics := e.transformChildren(target.Children, ctx, target, nil)
+	if slices.Equal(transformedChildren, target.Children) {
+		return target, allDiagnostics
+	}
+
+	target.Children = transformedChildren
+	return target, allDiagnostics
 }
 
 // transformChildren transforms a slice of child nodes.
@@ -571,4 +652,20 @@ func NewTransformer(
 		mediaQueryCollector:     mediaQueryCollector,
 		msoConditionalCollector: msoConditionalCollector,
 	}
+}
+
+// ensureCopiedPrefix lazily allocates out and copies nodes[:index] into it on first
+// change.
+//
+// Takes out ([]*ast_domain.TemplateNode) which is the optional copied slice so far.
+// Takes nodes ([]*ast_domain.TemplateNode) which is the original sibling slice.
+// Takes index (int) which is the first index that changed.
+//
+// Returns []*ast_domain.TemplateNode which contains nodes[:index] ready for appending.
+func ensureCopiedPrefix(out, nodes []*ast_domain.TemplateNode, index int) []*ast_domain.TemplateNode {
+	if out != nil {
+		return out
+	}
+	out = make([]*ast_domain.TemplateNode, 0, len(nodes))
+	return append(out, nodes[:index]...)
 }

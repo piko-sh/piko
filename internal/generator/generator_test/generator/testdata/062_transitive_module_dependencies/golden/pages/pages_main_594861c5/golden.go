@@ -38,7 +38,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -57,7 +57,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	testdata_modules_composite_widgets_widgets_actionbutton_44cbbf81Data_action_btn_1239629d, testdata_modules_composite_widgets_widgets_actionbutton_44cbbf81Meta_action_btn_1239629d, testdata_modules_composite_widgets_widgets_actionbutton_44cbbf81Err_action_btn_1239629d := testdata_modules_composite_widgets_widgets_actionbutton_44cbbf81.Render(r, props_action_btn_1239629d)
 	if testdata_modules_composite_widgets_widgets_actionbutton_44cbbf81Err_action_btn_1239629d != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, testdata_modules_composite_widgets_widgets_actionbutton_44cbbf81Err_action_btn_1239629d.Error(), "R002", "", "Partial Render() error for testdata_modules_composite_widgets_widgets_actionbutton_44cbbf81", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: testdata_modules_composite_widgets_widgets_actionbutton_44cbbf81Err_action_btn_1239629d}, diagnostics
 	}
 	_ = testdata_modules_composite_widgets_widgets_actionbutton_44cbbf81Data_action_btn_1239629d
 	_ = testdata_modules_composite_widgets_widgets_actionbutton_44cbbf81Meta_action_btn_1239629d
@@ -66,7 +66,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	testdata_modules_ui_components_components_button_127f2b1dData_btn_action_btn_1239629d_04e13e48, testdata_modules_ui_components_components_button_127f2b1dMeta_btn_action_btn_1239629d_04e13e48, testdata_modules_ui_components_components_button_127f2b1dErr_btn_action_btn_1239629d_04e13e48 := testdata_modules_ui_components_components_button_127f2b1d.Render(r, props_btn_action_btn_1239629d_04e13e48)
 	if testdata_modules_ui_components_components_button_127f2b1dErr_btn_action_btn_1239629d_04e13e48 != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, testdata_modules_ui_components_components_button_127f2b1dErr_btn_action_btn_1239629d_04e13e48.Error(), "R002", "", "Partial Render() error for testdata_modules_ui_components_components_button_127f2b1d", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: testdata_modules_ui_components_components_button_127f2b1dErr_btn_action_btn_1239629d_04e13e48}, diagnostics
 	}
 	_ = testdata_modules_ui_components_components_button_127f2b1dData_btn_action_btn_1239629d_04e13e48
 	_ = testdata_modules_ui_components_components_button_127f2b1dMeta_btn_action_btn_1239629d_04e13e48
@@ -166,15 +166,19 @@ func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("<h1 partial=\"pages_main_594861c5\" p-key=\"r.0:0\">Transitive Module Dependency Test</h1>")
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
+	staticNode_2.IsHoisted = true
 	staticNode_2.PrerenderedHTML = []byte("<p partial=\"pages_main_594861c5\" p-key=\"r.0:1\">This page imports ActionButton from composite-widgets, which internally imports Button from ui-components.</p>")
 	staticNode_3 = &pikoruntime.TemplateNode{}
 	staticNode_3.NodeType = pikoruntime.NodeElement
+	staticNode_3.IsHoisted = true
 	staticNode_3.PrerenderedHTML = []byte("<p partial=\"pages_main_594861c5\" p-key=\"r.0:2\">This tests the full dependency chain: page → composite-widgets → ui-components</p>")
 	staticNode_4 = &pikoruntime.TemplateNode{}
 	staticNode_4.NodeType = pikoruntime.NodeElement
+	staticNode_4.IsHoisted = true
 	staticNode_4.PrerenderedHTML = []byte("<hr partial=\"pages_main_594861c5\" p-key=\"r.0:3\" />")
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "testdata_modules_composite_widgets_widgets_actionbutton_44cbbf81"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "widgets/ActionButton"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:4"}, pikoruntime.HTMLAttribute{Name: "class", Value: "action-button-wrapper"}}
 	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "testdata_modules_composite_widgets_widgets_actionbutton_44cbbf81"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:4:0"}}

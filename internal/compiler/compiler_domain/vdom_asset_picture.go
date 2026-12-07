@@ -55,15 +55,15 @@ func buildPikoPictureAST(
 
 	var transformedSrc string
 	if imgAttrs.source != "" {
-		transformedSrc = transformAssetSrc(imgAttrs.source, buildContext.moduleName)
+		transformedSrc = transformAssetSrc(imgAttrs.source, buildContext.moduleName, buildContext.artefactServePath)
 	}
 
-	children := buildPictureSourceElements(transformedSrc, imgAttrs, formats)
+	children := buildPictureSourceElements(transformedSrc, imgAttrs, formats, buildContext.artefactServePath)
 
 	imgProperties := make(map[string]js_ast.Expr)
 	multiValueProps := make(map[string][]js_ast.Expr)
 
-	populateImgSrcProperties(imgAttrs, transformedSrc, fallbackFormat, imgProperties, registry, buildContext.moduleName)
+	populateImgSrcProperties(imgAttrs, transformedSrc, fallbackFormat, imgProperties, registry, buildContext)
 
 	collectDirectiveProps(n, imgProperties, registry)
 	collectPikoImgStaticAttrs(n, imgProperties, imgAttrs)
@@ -97,15 +97,16 @@ func buildPikoPictureAST(
 }
 
 // buildPictureSourceElements creates <source> elements for each image format when the
-// image has responsive profiles.
+// image has responsive profiles and a src the asset pipeline serves.
 //
 // Takes transformedSrc (string) which is the transformed source URL.
 // Takes imgAttrs (pikoImgAttrs) which provides responsive image attributes.
 // Takes formats ([]string) which lists the image formats to generate.
+// Takes servePath (string) which is the URL path prefix assets are served under.
 //
 // Returns []js_ast.Expr which contains the source element expressions.
-func buildPictureSourceElements(transformedSrc string, imgAttrs pikoImgAttrs, formats []string) []js_ast.Expr {
-	if transformedSrc == "" || !imgAttrs.hasProfile() {
+func buildPictureSourceElements(transformedSrc string, imgAttrs pikoImgAttrs, formats []string, servePath string) []js_ast.Expr {
+	if transformedSrc == "" || !imgAttrs.hasServableVariants(servePath) {
 		return nil
 	}
 
@@ -144,16 +145,17 @@ func buildPictureSourceElements(transformedSrc string, imgAttrs pikoImgAttrs, fo
 // Takes fallbackFormat (string) which is the fallback image format.
 // Takes imgProperties (map[string]js_ast.Expr) which receives the properties.
 // Takes registry (*RegistryContext) which provides event binding state.
-// Takes moduleName (string) which is the Go module name for @/ alias resolution.
+// Takes buildContext (*nodeBuildContext) which gives the module name for @/ alias
+// resolution and the asset serve path.
 func populateImgSrcProperties(
 	imgAttrs pikoImgAttrs,
 	transformedSrc, fallbackFormat string,
 	imgProperties map[string]js_ast.Expr,
 	registry *RegistryContext,
-	moduleName string,
+	buildContext *nodeBuildContext,
 ) {
 	switch {
-	case imgAttrs.source != "" && imgAttrs.hasProfile():
+	case imgAttrs.hasServableVariants(buildContext.artefactServePath):
 		fallbackSrcset := buildSrcsetValueForFormat(transformedSrc, imgAttrs, fallbackFormat)
 		if fallbackSrcset != "" {
 			imgProperties[attributeSrcset] = newStringLiteral(fallbackSrcset)
@@ -168,7 +170,7 @@ func populateImgSrcProperties(
 	case imgAttrs.dynamicSource != nil:
 		jsExpr, err := transformOurASTtoJSAST(imgAttrs.dynamicSource, registry)
 		if err == nil && jsExpr.Data != nil {
-			transformedExpr := buildAssetSrcTransformCall(jsExpr, moduleName)
+			transformedExpr := buildAssetSrcTransformCall(jsExpr, buildContext.moduleName)
 			imgProperties[attributeSrc] = js_ast.Expr{Data: &js_ast.EUnary{Op: js_ast.UnOpPos, Value: transformedExpr}}
 		}
 	}

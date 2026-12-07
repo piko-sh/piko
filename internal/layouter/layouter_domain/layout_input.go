@@ -68,6 +68,10 @@ type layoutInput struct {
 	// default limits without recording breaches.
 	Limits *LimitTracker
 
+	// Arena is the allocation arena for fragments created during layout. When nil, fragments
+	// are allocated on the heap.
+	Arena *LayoutArena
+
 	// Floats provides access to the parent block formatting context's float state, allowing
 	// inline content to shorten line boxes around floats. Nil when no floats are active.
 	Floats *floatContext
@@ -156,6 +160,7 @@ func newRootLayoutInput(
 		FontMetrics:              fontMetrics,
 		Cache:                    cache,
 		Limits:                   limits,
+		Arena:                    nil,
 		Floats:                   nil,
 		Edges:                    resolvedEdges{},
 		AvailableWidth:           availableWidth,
@@ -176,12 +181,12 @@ func newRootLayoutInput(
 }
 
 // newLayoutInput creates a layoutInput for a child layout, inheriting the parent's font
-// metrics, layout cache and limit tracker with the given available sizes and resolved
-// edges. All other constraints start at zero, giving no floats, fragmentainer, or fixed
-// inline size, and using normal sizing mode.
+// metrics, layout cache, limit tracker and allocation arena with the given available
+// sizes and resolved edges. All other constraints start at zero, giving no floats,
+// fragmentainer, or fixed inline size, and using normal sizing mode.
 //
-// Takes parent (layoutInput) which supplies the inherited font metrics, cache and limit
-// tracker.
+// Takes parent (layoutInput) which supplies the inherited font metrics, cache, limit
+// tracker and arena.
 // Takes availableWidth (float64) which is the inline-axis space in points.
 // Takes availableBlockSize (float64) which is the block-axis space in points, or zero
 // when indefinite.
@@ -196,6 +201,7 @@ func newLayoutInput(
 	edges resolvedEdges,
 ) layoutInput {
 	input := newRootLayoutInput(parent.FontMetrics, parent.Cache, parent.Limits, availableWidth, availableBlockSize)
+	input.Arena = parent.Arena
 	input.Edges = edges
 	return input
 }

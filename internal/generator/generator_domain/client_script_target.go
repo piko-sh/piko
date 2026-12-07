@@ -51,7 +51,11 @@ func clientScriptTargetFor(component *annotator_dto.VirtualComponent) (generator
 
 	target := generator_dto.PartialScriptTarget(component.PartialName)
 	if documentKinds == 1 {
-		target = generator_dto.ClientScriptTarget{Kind: generator_dto.ClientScriptPage, PartialName: component.PartialName}
+		target = generator_dto.ClientScriptTarget{
+			Kind:        generator_dto.ClientScriptPage,
+			PartialName: component.PartialName,
+			ScopeToken:  "",
+		}
 	}
 
 	if err := target.Validate(); err != nil {

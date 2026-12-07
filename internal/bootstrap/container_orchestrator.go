@@ -21,6 +21,7 @@ package bootstrap
 // This file contains orchestrator and capability service related container methods.
 
 import (
+	"cmp"
 	"context"
 	"database/sql"
 	"errors"
@@ -30,6 +31,7 @@ import (
 	"runtime"
 	"time"
 
+	"piko.sh/piko/internal/assetpath"
 	"piko.sh/piko/internal/capabilities"
 	"piko.sh/piko/internal/compiler/compiler_adapters"
 	"piko.sh/piko/internal/compiler/compiler_domain"
@@ -84,6 +86,7 @@ var (
 // Returns error when the service could not be created.
 func (c *Container) GetCapabilityService() (capabilities.Service, error) {
 	c.capabilityOnce.Do(func() {
+		c.markServiceResolved(serviceNameCapability)
 		ctx, l := logger_domain.From(c.GetAppContext(), log)
 		if c.capabilityServiceOverride != nil {
 			l.Internal(ctx, "Using provided CapabilityService override.")
@@ -137,8 +140,8 @@ func (c *Container) createDefaultCapabilityService() {
 // createCapabilityWithCompiler sets up the compiler and creates the capability service
 // with compilation support.
 //
-// Takes imageService (any) which is the image service to register.
-// Takes videoService (any) which is the video service to register.
+// Takes imageService (image_domain.Service) which is the image service to register.
+// Takes videoService (video_domain.Service) which is the video service to register.
 // Takes baseDir (string) which is the project root directory for CSS import resolution.
 // Takes componentsDir (string) which is the path to the local components directory.
 // Takes localDirExists (bool) which indicates whether the directory exists.
@@ -171,6 +174,7 @@ func (c *Container) createCapabilityWithCompiler(
 
 	compilerOpts := []compiler_domain.OrchestratorOption{
 		compiler_domain.WithOrchestratorModuleName(moduleName),
+		compiler_domain.WithOrchestratorArtefactServePath(cmp.Or(deref(c.serverConfig.Paths.ArtefactServePath, ""), assetpath.DefaultServePath)),
 	}
 
 	if cssPreProcessor, preErr := c.createCSSPreProcessor(resolver, baseDir); preErr == nil {
@@ -243,6 +247,7 @@ func (c *Container) hasExternalModuleComponents() bool {
 // Returns error when the service could not be created.
 func (c *Container) GetOrchestratorService() (orchestrator_domain.OrchestratorService, error) {
 	c.orchestratorOnce.Do(func() {
+		c.markServiceResolved(serviceNameOrchestrator)
 		ctx, l := logger_domain.From(c.GetAppContext(), log)
 		if c.orchestratorServiceOverride != nil {
 			l.Internal(ctx, "Using provided OrchestratorService override.")

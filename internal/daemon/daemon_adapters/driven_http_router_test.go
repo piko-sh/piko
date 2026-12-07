@@ -22,8 +22,10 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -37,10 +39,30 @@ import (
 	"piko.sh/piko/internal/daemon/daemon_frontend"
 	"piko.sh/piko/internal/registry/registry_domain"
 	"piko.sh/piko/internal/registry/registry_dto"
+	"piko.sh/piko/internal/render/render_dto"
 	"piko.sh/piko/internal/security/security_dto"
 	"piko.sh/piko/internal/templater/templater_domain"
 	"piko.sh/piko/internal/templater/templater_dto"
+	"piko.sh/piko/internal/testutil/allocbudget"
 )
+
+const (
+	noStoreRedirectQuery = "section=docs"
+)
+
+var (
+	noStoreFramingBody = strings.Repeat("<p>page body</p>", 4096)
+)
+
+type framedResponse struct {
+	header           http.Header
+	finalPath        string
+	finalQuery       string
+	body             string
+	transferEncoding []string
+	contentLength    int64
+	statusCode       int
+}
 
 func TestParseFragmentParam(t *testing.T) {
 	testCases := []struct {
@@ -211,7 +233,7 @@ func TestValidateRedirectStatusCode(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result := validateRedirectStatusCode(context.Background(), tc.statusCode)
+			result := validateRedirectStatusCode(t.Context(), tc.statusCode)
 			assert.Equal(t, tc.expected, result)
 		})
 	}
@@ -326,7 +348,7 @@ func TestHandleRedirect_ServerRedirect_ReturnsError(t *testing.T) {
 	meta := &templater_dto.InternalMetadata{}
 	meta.ServerRedirect = "/loop-target"
 
-	handleRedirect(context.Background(), recorder, request, meta, span)
+	handleRedirect(t.Context(), recorder, request, meta, span)
 
 	assert.Equal(t, http.StatusInternalServerError, recorder.Code)
 	assert.True(t, span.statusSet)
@@ -344,7 +366,7 @@ func TestHandleRedirect_ClientRedirect_Redirects(t *testing.T) {
 	meta.ClientRedirect = "/new-page"
 	meta.RedirectStatus = http.StatusMovedPermanently
 
-	handleRedirect(context.Background(), recorder, request, meta, span)
+	handleRedirect(t.Context(), recorder, request, meta, span)
 
 	assert.Equal(t, http.StatusMovedPermanently, recorder.Code)
 	assert.Equal(t, "/new-page", recorder.Header().Get("Location"))
@@ -362,7 +384,7 @@ func TestHandleRedirect_ClientRedirect_DefaultStatus302(t *testing.T) {
 	meta := &templater_dto.InternalMetadata{}
 	meta.ClientRedirect = "/target"
 
-	handleRedirect(context.Background(), recorder, request, meta, span)
+	handleRedirect(t.Context(), recorder, request, meta, span)
 
 	assert.Equal(t, http.StatusFound, recorder.Code)
 	assert.Equal(t, "/target", recorder.Header().Get("Location"))
@@ -378,7 +400,7 @@ func TestHandleRedirect_ClientRedirect_Uses302(t *testing.T) {
 	meta := &templater_dto.InternalMetadata{}
 	meta.ClientRedirect = "/target-url"
 
-	handleRedirect(context.Background(), recorder, request, meta, span)
+	handleRedirect(t.Context(), recorder, request, meta, span)
 
 	assert.Equal(t, http.StatusFound, recorder.Code)
 	assert.Equal(t, "/target-url", recorder.Header().Get("Location"))
@@ -393,7 +415,7 @@ func TestHandleRedirect_NoTarget_ReturnsError(t *testing.T) {
 
 	meta := &templater_dto.InternalMetadata{}
 
-	handleRedirect(context.Background(), recorder, request, meta, span)
+	handleRedirect(t.Context(), recorder, request, meta, span)
 
 	assert.Equal(t, http.StatusInternalServerError, recorder.Code)
 	assert.True(t, span.statusSet)
@@ -411,7 +433,7 @@ func TestHandleRedirect_InvalidStatusCode_Defaults302(t *testing.T) {
 	meta.ClientRedirect = "/target"
 	meta.RedirectStatus = http.StatusOK
 
-	handleRedirect(context.Background(), recorder, request, meta, span)
+	handleRedirect(t.Context(), recorder, request, meta, span)
 
 	assert.Equal(t, http.StatusFound, recorder.Code)
 	assert.Equal(t, "/target", recorder.Header().Get("Location"))
@@ -429,7 +451,7 @@ func TestHandleRedirect_ClearsContentTypeHeader(t *testing.T) {
 	meta := &templater_dto.InternalMetadata{}
 	meta.ClientRedirect = "/target"
 
-	handleRedirect(context.Background(), recorder, request, meta, span)
+	handleRedirect(t.Context(), recorder, request, meta, span)
 
 	assert.Empty(t, recorder.Header().Get("Content-Type"))
 	assert.Empty(t, recorder.Header().Get("X-PP-Response-Support"))
@@ -445,7 +467,7 @@ func TestHandleRedirect_EmptyClientRedirect_ReturnsError(t *testing.T) {
 	meta := &templater_dto.InternalMetadata{}
 	meta.ClientRedirect = ""
 
-	handleRedirect(context.Background(), recorder, request, meta, span)
+	handleRedirect(t.Context(), recorder, request, meta, span)
 
 	assert.Equal(t, http.StatusInternalServerError, recorder.Code)
 }
@@ -461,7 +483,7 @@ func TestHandleRedirect_SeeOtherStatus(t *testing.T) {
 	meta.ClientRedirect = "/dashboard"
 	meta.RedirectStatus = http.StatusSeeOther
 
-	handleRedirect(context.Background(), recorder, request, meta, span)
+	handleRedirect(t.Context(), recorder, request, meta, span)
 
 	assert.Equal(t, http.StatusSeeOther, recorder.Code)
 	assert.Equal(t, "/dashboard", recorder.Header().Get("Location"))
@@ -478,7 +500,7 @@ func TestHandleRedirect_TemporaryRedirectStatus(t *testing.T) {
 	meta.ClientRedirect = "/temp-location"
 	meta.RedirectStatus = http.StatusTemporaryRedirect
 
-	handleRedirect(context.Background(), recorder, request, meta, span)
+	handleRedirect(t.Context(), recorder, request, meta, span)
 
 	assert.Equal(t, http.StatusTemporaryRedirect, recorder.Code)
 	assert.Equal(t, "/temp-location", recorder.Header().Get("Location"))
@@ -492,7 +514,7 @@ func TestHandlePageRenderError_ContextCanceled_NoHTTPError(t *testing.T) {
 	span := newNoopSpan()
 	entry := &mockPageEntryViewWithPath{}
 
-	handlePageRenderError(context.Background(), recorder, request, context.Canceled, pageErrorContext{Entry: entry, Store: &templater_domain.MockManifestStoreView{}, Span: span}, false)
+	handlePageRenderError(t.Context(), recorder, request, context.Canceled, pageErrorContext{Entry: entry, Store: &templater_domain.MockManifestStoreView{}, Span: span}, false)
 
 	assert.Equal(t, http.StatusOK, recorder.Code)
 }
@@ -505,7 +527,7 @@ func TestHandlePageRenderError_DeadlineExceeded_NoHTTPError(t *testing.T) {
 	span := newNoopSpan()
 	entry := &mockPageEntryViewWithPath{}
 
-	handlePageRenderError(context.Background(), recorder, request, context.DeadlineExceeded, pageErrorContext{Entry: entry, Store: &templater_domain.MockManifestStoreView{}, Span: span}, false)
+	handlePageRenderError(t.Context(), recorder, request, context.DeadlineExceeded, pageErrorContext{Entry: entry, Store: &templater_domain.MockManifestStoreView{}, Span: span}, false)
 
 	assert.Equal(t, http.StatusOK, recorder.Code)
 }
@@ -518,7 +540,7 @@ func TestHandlePageRenderError_GenericError_RecordsError(t *testing.T) {
 	span := newNoopSpan()
 	entry := &mockPageEntryViewWithPath{}
 
-	handlePageRenderError(context.Background(), recorder, request, errors.New("render failed"), pageErrorContext{Entry: entry, Store: &templater_domain.MockManifestStoreView{}, Span: span}, false)
+	handlePageRenderError(t.Context(), recorder, request, errors.New("render failed"), pageErrorContext{Entry: entry, Store: &templater_domain.MockManifestStoreView{}, Span: span}, false)
 
 	assert.True(t, span.errorRecorded)
 	assert.Equal(t, codes.Error, span.statusCode)
@@ -537,7 +559,7 @@ func TestHandlePageRenderError_RedirectError_Redirects(t *testing.T) {
 		RedirectStatus: http.StatusMovedPermanently}
 	err := &templater_dto.RedirectRequired{Metadata: redirectMeta}
 
-	handlePageRenderError(context.Background(), recorder, request, err, pageErrorContext{Entry: entry, Store: &templater_domain.MockManifestStoreView{}, Span: span}, false)
+	handlePageRenderError(t.Context(), recorder, request, err, pageErrorContext{Entry: entry, Store: &templater_domain.MockManifestStoreView{}, Span: span}, false)
 
 	assert.Equal(t, http.StatusMovedPermanently, recorder.Code)
 	assert.Equal(t, "/new-page", recorder.Header().Get("Location"))
@@ -551,7 +573,7 @@ func TestHandlePageProbeError_SetsErrorStatus(t *testing.T) {
 	span := newNoopSpan()
 	entry := &mockPageEntryViewWithPath{}
 
-	handlePageProbeError(context.Background(), recorder, request, errors.New("probe failed"), pageErrorContext{Entry: entry, Store: &templater_domain.MockManifestStoreView{}, Span: span})
+	handlePageProbeError(t.Context(), recorder, request, errors.New("probe failed"), pageErrorContext{Entry: entry, Store: &templater_domain.MockManifestStoreView{}, Span: span})
 
 	assert.Equal(t, http.StatusInternalServerError, recorder.Code)
 	assert.True(t, span.statusSet)
@@ -566,7 +588,7 @@ func TestHandlePartialProbeError_SetsErrorStatus(t *testing.T) {
 	span := newNoopSpan()
 	entry := &mockPageEntryViewWithPath{}
 
-	handlePartialProbeError(context.Background(), recorder, errors.New("probe failed"), entry, span)
+	handlePartialProbeError(t.Context(), recorder, errors.New("probe failed"), entry, span)
 
 	assert.Equal(t, http.StatusInternalServerError, recorder.Code)
 	assert.True(t, span.statusSet)
@@ -577,14 +599,57 @@ func TestHandlePartialProbeError_SetsErrorStatus(t *testing.T) {
 func TestHandlePartialRenderError_RecordsError(t *testing.T) {
 	t.Parallel()
 
-	span := newNoopSpan()
-	entry := &mockPageEntryViewWithPath{}
+	t.Run("writes error status when response not started", func(t *testing.T) {
+		t.Parallel()
 
-	handlePartialRenderError(context.Background(), errors.New("render failed"), entry, span)
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/_piko/partials/test", nil)
+		span := newNoopSpan()
+		entry := &mockPageEntryViewWithPath{}
 
-	assert.True(t, span.statusSet)
-	assert.Equal(t, codes.Error, span.statusCode)
-	assert.True(t, span.errorRecorded)
+		handlePartialRenderError(t.Context(), recorder, request, errors.New("render failed"), entry, span, false)
+
+		assert.Equal(t, http.StatusInternalServerError, recorder.Code)
+		assert.True(t, span.statusSet)
+		assert.Equal(t, codes.Error, span.statusCode)
+		assert.True(t, span.errorRecorded)
+	})
+
+	t.Run("does not overwrite headers when stream already started", func(t *testing.T) {
+		t.Parallel()
+
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/_piko/partials/test", nil)
+		span := newNoopSpan()
+		entry := &mockPageEntryViewWithPath{}
+
+		handlePartialRenderError(t.Context(), recorder, request, errors.New("stream failed"), entry, span, true)
+
+		assert.Equal(t, http.StatusOK, recorder.Code)
+		assert.True(t, span.statusSet)
+		assert.Equal(t, codes.Error, span.statusCode)
+		assert.True(t, span.errorRecorded)
+	})
+
+	t.Run("issues redirect when partial returns RedirectRequired", func(t *testing.T) {
+		t.Parallel()
+
+		recorder := httptest.NewRecorder()
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/_piko/partials/test", nil)
+		span := newNoopSpan()
+		entry := &mockPageEntryViewWithPath{}
+		redirectErr := &templater_dto.RedirectRequired{
+			Metadata: templater_dto.InternalMetadata{
+				ClientRedirect: "/login",
+				RedirectStatus: http.StatusSeeOther,
+			},
+		}
+
+		handlePartialRenderError(t.Context(), recorder, request, redirectErr, entry, span, false)
+
+		assert.Equal(t, http.StatusSeeOther, recorder.Code)
+		assert.Equal(t, "/login", recorder.Header().Get("Location"))
+	})
 }
 
 func TestMountActionRoutes_EmptyActions_NoError(t *testing.T) {
@@ -689,7 +754,7 @@ func TestRegisterRoutesFromStore_EmptyStore(t *testing.T) {
 		router: chi.NewRouter(),
 	}
 
-	pageCount, partialCount := registerRoutesFromStore(context.Background(), regDependencies, store)
+	pageCount, partialCount := registerRoutesFromStore(t.Context(), regDependencies, store)
 
 	assert.Equal(t, 0, pageCount)
 	assert.Equal(t, 0, partialCount)
@@ -897,26 +962,51 @@ func TestResponseTracker_WriteHeader(t *testing.T) {
 func TestResponseTracker_Flush(t *testing.T) {
 	t.Parallel()
 
-	t.Run("delegates to underlying flusher", func(t *testing.T) {
+	t.Run("does not implement http.Flusher directly and unwraps to flusher", func(t *testing.T) {
 		t.Parallel()
 
 		recorder := httptest.NewRecorder()
 		rt := &responseTracker{ResponseWriter: recorder}
 
-		assert.NotPanics(t, func() {
-			rt.Flush()
-		})
+		_, implementsFlusher := http.ResponseWriter(rt).(http.Flusher)
+		assert.False(t, implementsFlusher, "responseTracker must not unconditionally implement http.Flusher")
+		assert.NoError(t, http.NewResponseController(rt).Flush())
+		assert.True(t, recorder.Flushed)
 	})
 
-	t.Run("does not panic when underlying writer is not a flusher", func(t *testing.T) {
+	t.Run("reports unsupported when underlying writer is not a flusher", func(t *testing.T) {
 		t.Parallel()
 
 		rt := &responseTracker{ResponseWriter: &nonFlushWriter{}}
 
-		assert.NotPanics(t, func() {
-			rt.Flush()
-		})
+		assert.ErrorIs(t, http.NewResponseController(rt).Flush(), http.ErrNotSupported)
+		assert.False(t, daemon_dto.SupportsFlushing(rt))
 	})
+}
+
+func TestCanSkipHTTP11PageProbe_DisabledInDevelopmentMode(t *testing.T) {
+	t.Parallel()
+
+	entry := &templater_domain.MockPageEntryView{
+		GetStaticMetadataFunc: func() *templater_dto.InternalMetadata {
+			return &templater_dto.InternalMetadata{}
+		},
+	}
+
+	http11Req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+	http11Req.ProtoMajor = 1
+	http11Req.ProtoMinor = 1
+
+	prodCtx := daemon_dto.WithPikoRequestCtx(t.Context(), &daemon_dto.PikoRequestCtx{DevelopmentMode: false})
+	assert.True(t, canSkipHTTP11PageProbe(prodCtx, http11Req, entry))
+
+	devCtx := daemon_dto.WithPikoRequestCtx(t.Context(), &daemon_dto.PikoRequestCtx{DevelopmentMode: true})
+	assert.False(t, canSkipHTTP11PageProbe(devCtx, http11Req, entry),
+		"targeted dev-i hot reloads can update component metadata without rebuilding routes")
+
+	http2Req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+	http2Req.ProtoMajor = 2
+	assert.False(t, canSkipHTTP11PageProbe(prodCtx, http2Req, entry))
 }
 
 func TestResponseTracker_Unwrap(t *testing.T) {
@@ -928,6 +1018,47 @@ func TestResponseTracker_Unwrap(t *testing.T) {
 	unwrapped := rt.Unwrap()
 
 	assert.Equal(t, recorder, unwrapped)
+}
+
+func TestResponseTracker_PoolReuseAndCleanup(t *testing.T) {
+	t.Parallel()
+
+	firstRecorder := httptest.NewRecorder()
+	tracker := getResponseTracker(firstRecorder)
+	require.NotNil(t, tracker)
+	assert.Same(t, firstRecorder, tracker.ResponseWriter)
+	assert.False(t, tracker.started)
+
+	_, err := tracker.Write([]byte("hello"))
+	require.NoError(t, err)
+	assert.True(t, tracker.started)
+
+	putResponseTracker(tracker)
+	assert.Nil(t, tracker.ResponseWriter, "pooled tracker must release its ResponseWriter reference")
+	assert.False(t, tracker.started, "pooled tracker must reset started flag")
+
+	secondRecorder := httptest.NewRecorder()
+	reused := getResponseTracker(secondRecorder)
+	defer putResponseTracker(reused)
+	assert.Same(t, secondRecorder, reused.ResponseWriter)
+	assert.False(t, reused.started)
+
+	assert.NotPanics(t, func() {
+		putResponseTracker(nil)
+	})
+}
+
+func TestResponseTracker_PoolZeroAllocs(t *testing.T) {
+	allocbudget.SkipIfUnmeasurable(t)
+
+	recorder := httptest.NewRecorder()
+	putResponseTracker(getResponseTracker(recorder))
+
+	allocs := testing.AllocsPerRun(100, func() {
+		tracker := getResponseTracker(recorder)
+		putResponseTracker(tracker)
+	})
+	assert.Zero(t, allocs, "getResponseTracker/putResponseTracker should not allocate after warmup")
 }
 
 type nonFlushWriter struct{}
@@ -948,7 +1079,7 @@ func TestRenderErrorPage_NoErrorPageInStore(t *testing.T) {
 	}
 
 	ok := renderErrorPage(
-		context.Background(), recorder, request,
+		t.Context(), recorder, request,
 		pageErrorContext{Dependencies: &daemon_domain.HTTPHandlerDependencies{}, Store: store, WebsiteConfig: &config.WebsiteConfig{}},
 		errorPageRequest{StatusCode: 404, Message: "not found", OriginalPath: "/missing"},
 	)
@@ -978,7 +1109,7 @@ func TestRenderErrorPage_ProbePageFails(t *testing.T) {
 	}
 
 	ok := renderErrorPage(
-		context.Background(), recorder, request,
+		t.Context(), recorder, request,
 		pageErrorContext{Dependencies: dependencies, Store: store, WebsiteConfig: &config.WebsiteConfig{}},
 		errorPageRequest{StatusCode: 500, Message: "internal error", OriginalPath: "/broken"},
 	)
@@ -1011,7 +1142,7 @@ func TestRenderErrorPage_RenderPageFails(t *testing.T) {
 	}
 
 	ok := renderErrorPage(
-		context.Background(), recorder, request,
+		t.Context(), recorder, request,
 		pageErrorContext{Dependencies: dependencies, Store: store, WebsiteConfig: &config.WebsiteConfig{}},
 		errorPageRequest{StatusCode: 500, Message: "internal error", OriginalPath: "/fail"},
 	)
@@ -1045,7 +1176,7 @@ func TestRenderErrorPage_Success(t *testing.T) {
 	}
 
 	ok := renderErrorPage(
-		context.Background(), recorder, request,
+		t.Context(), recorder, request,
 		pageErrorContext{Dependencies: dependencies, Store: store, WebsiteConfig: &config.WebsiteConfig{}},
 		errorPageRequest{StatusCode: 404, Message: "page not found", OriginalPath: "/not-here"},
 	)
@@ -1063,7 +1194,7 @@ func TestWriteDevErrorFallback(t *testing.T) {
 		t.Parallel()
 
 		recorder := httptest.NewRecorder()
-		ctx := daemon_dto.WithPikoRequestCtx(context.Background(), &daemon_dto.PikoRequestCtx{
+		ctx := daemon_dto.WithPikoRequestCtx(t.Context(), &daemon_dto.PikoRequestCtx{
 			DevelopmentMode: true,
 		})
 
@@ -1082,7 +1213,7 @@ func TestWriteDevErrorFallback(t *testing.T) {
 
 		recorder := httptest.NewRecorder()
 
-		ok := writeDevErrorFallback(context.Background(), recorder, http.StatusInternalServerError, "secret db error")
+		ok := writeDevErrorFallback(t.Context(), recorder, http.StatusInternalServerError, "secret db error")
 
 		assert.False(t, ok)
 		assert.Equal(t, http.StatusOK, recorder.Code)
@@ -1093,7 +1224,7 @@ func TestWriteDevErrorFallback(t *testing.T) {
 		t.Parallel()
 
 		recorder := httptest.NewRecorder()
-		ctx := daemon_dto.WithPikoRequestCtx(context.Background(), &daemon_dto.PikoRequestCtx{
+		ctx := daemon_dto.WithPikoRequestCtx(t.Context(), &daemon_dto.PikoRequestCtx{
 			DevelopmentMode: true,
 		})
 
@@ -1118,7 +1249,7 @@ func TestAliasCatchAllParam(t *testing.T) {
 		rctx.URLParams.Add("*", "get-started/introduction")
 
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil).WithContext(
-			context.WithValue(context.Background(), chi.RouteCtxKey, rctx),
+			context.WithValue(t.Context(), chi.RouteCtxKey, rctx),
 		)
 
 		aliasCatchAllParam(req, "slug")
@@ -1143,7 +1274,7 @@ func TestAliasCatchAllParam(t *testing.T) {
 		rctx.URLParams.Add("id", "42")
 
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil).WithContext(
-			context.WithValue(context.Background(), chi.RouteCtxKey, rctx),
+			context.WithValue(t.Context(), chi.RouteCtxKey, rctx),
 		)
 
 		aliasCatchAllParam(req, "slug")
@@ -1159,7 +1290,7 @@ func TestAliasCatchAllParam(t *testing.T) {
 		rctx.URLParams.Add("*", "inner")
 
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil).WithContext(
-			context.WithValue(context.Background(), chi.RouteCtxKey, rctx),
+			context.WithValue(t.Context(), chi.RouteCtxKey, rctx),
 		)
 
 		aliasCatchAllParam(req, "slug")
@@ -1397,7 +1528,7 @@ func TestRedirectToCanonicalSlash(t *testing.T) {
 	router.Get("/fr/managed-cloud-services/", ok)
 	router.Get("/managed-cloud-services/aws", ok)
 
-	cases := []struct {
+	testCases := []struct {
 		path     string
 		target   string
 		redirect bool
@@ -1408,7 +1539,7 @@ func TestRedirectToCanonicalSlash(t *testing.T) {
 		{"/managed-cloud-services/", "", false},
 		{"/totally-unknown", "", false},
 	}
-	for _, tc := range cases {
+	for _, tc := range testCases {
 		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://example.com"+tc.path, nil)
 		rec := httptest.NewRecorder()
 		got := redirectToCanonicalSlash(router, rec, req)
@@ -1525,7 +1656,7 @@ func TestMountRoutesFromManifest_NotFound_RendersCustomPage(t *testing.T) {
 	t.Parallel()
 
 	appRouter := chi.NewRouter()
-	MountRoutesFromManifest(context.Background(), &MountRoutesConfig{
+	MountRoutesFromManifest(t.Context(), &MountRoutesConfig{
 		Router:        appRouter,
 		Dependencies:  dependenciesRenderingBody(customNotFoundBody),
 		Store:         storeWithErrorPage(),
@@ -1545,7 +1676,7 @@ func TestMountRoutesFromManifest_NotFound_PlainWhenNoErrorPage(t *testing.T) {
 	t.Parallel()
 
 	appRouter := chi.NewRouter()
-	MountRoutesFromManifest(context.Background(), &MountRoutesConfig{
+	MountRoutesFromManifest(t.Context(), &MountRoutesConfig{
 		Router:        appRouter,
 		Dependencies:  dependenciesRenderingBody(customNotFoundBody),
 		Store:         storeWithoutErrorPage(),
@@ -1860,8 +1991,8 @@ type cacheTestRoutes struct {
 	appMiddleware   func(http.Handler) http.Handler
 	pageMiddleware  func(http.Handler) http.Handler
 	cacheMiddleware func(http.Handler) http.Handler
-	pagePolicy      templater_dto.CachePolicy
 	pageRoles       []string
+	pagePolicy      templater_dto.CachePolicy
 }
 
 func setsCacheControl(value string) func(http.Handler) http.Handler {
@@ -2183,4 +2314,215 @@ func TestMountRoutesFromManifest_CatchAllTrailingSlashRedirects(t *testing.T) {
 	canonical := serveCacheTestRequest(t, router, "/articles/hello", nil)
 	assert.Equal(t, http.StatusOK, canonical.Code)
 	assert.Equal(t, []string{"hello"}, renderedSlugs)
+}
+
+type statusSequenceRecorder struct {
+	*httptest.ResponseRecorder
+	statuses []int
+}
+
+func (r *statusSequenceRecorder) WriteHeader(statusCode int) {
+	r.statuses = append(r.statuses, statusCode)
+	if statusCode >= http.StatusOK {
+		r.ResponseRecorder.WriteHeader(statusCode)
+	}
+}
+
+func TestRenderPartialAndRespond_SendsEarlyHintsOnlyWhenTheRenderWroteNothing(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name          string
+		body          string
+		wantStatuses  []int
+		wantLinkCount int
+	}{
+		{
+			name: "a partial that wrote its body is not preceded by hints, as on the page path",
+			body: "<section>card</section>",
+		},
+		{
+			name:          "a partial that wrote nothing sends its hints",
+			body:          "",
+			wantStatuses:  []int{http.StatusEarlyHints},
+			wantLinkCount: 1,
+		},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			recorder := &statusSequenceRecorder{ResponseRecorder: httptest.NewRecorder()}
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/_piko/partials/card", nil)
+			request.ProtoMajor = 2
+			var statusesAtRender []int
+			templater := &templater_domain.MockTemplaterService{
+				RenderPartialFunc: func(_ context.Context, renderRequest templater_domain.RenderRequest) error {
+					statusesAtRender = append([]int(nil), recorder.statuses...)
+					if testCase.body == "" {
+						return nil
+					}
+					_, err := renderRequest.Writer.Write([]byte(testCase.body))
+					return err
+				},
+			}
+
+			renderPartialAndRespond(t.Context(), recorder, request, partialRenderParams{
+				Dependencies: &daemon_domain.HTTPHandlerDependencies{Templater: templater},
+				Entry:        &mockPageEntryViewWithPath{},
+				Probe:        &templater_dto.PageProbeResult{LinkHeaders: []render_dto.LinkHeader{{URL: "/card.js", Rel: "modulepreload"}}},
+				Span:         newNoopSpan(),
+			})
+
+			assert.Empty(t, statusesAtRender, "no status is sent before the partial renders")
+			assert.Equal(t, testCase.wantStatuses, recorder.statuses)
+			assert.Len(t, recorder.Header().Values("Link"), testCase.wantLinkCount)
+			assert.Equal(t, http.StatusOK, recorder.Code)
+			assert.Equal(t, testCase.body, recorder.Body.String())
+		})
+	}
+}
+
+func wholePageWritingTemplater() *templater_domain.MockTemplaterService {
+	templater := renderingTemplater()
+	templater.RenderPageFunc = func(_ context.Context, request templater_domain.RenderRequest) error {
+		if request.Request.URL.Query().Get("section") == "docs" {
+			return &templater_dto.RedirectRequired{Metadata: templater_dto.InternalMetadata{
+				Metadata: templater_dto.Metadata{ClientRedirect: cacheTestPagePath, RedirectStatus: http.StatusMovedPermanently},
+			}}
+		}
+		return daemon_dto.ForwardWholePage(request.Response, 0, []byte("<html><body>"), []byte(noStoreFramingBody), []byte("</body></html>"))
+	}
+	return templater
+}
+
+func newFramingTestServer(t *testing.T, appMiddleware func(http.Handler) http.Handler) *httptest.Server {
+	t.Helper()
+
+	router := newCacheTestRouter(t, cacheTestRoutes{templater: wholePageWritingTemplater(), appMiddleware: appMiddleware})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		pctx := daemon_dto.AcquirePikoRequestCtx()
+		defer daemon_dto.ReleasePikoRequestCtx(pctx)
+		router.ServeHTTP(w, request.WithContext(daemon_dto.WithPikoRequestCtx(request.Context(), pctx)))
+	}))
+	t.Cleanup(server.Close)
+	return server
+}
+
+func fetchFollowingRedirects(t *testing.T, target string) framedResponse {
+	t.Helper()
+
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, target, nil)
+	require.NoError(t, err)
+	response, err := http.DefaultClient.Do(request)
+	require.NoError(t, err)
+	defer func() { _ = response.Body.Close() }()
+	body, err := io.ReadAll(response.Body)
+	require.NoError(t, err)
+	return framedResponse{
+		header:           response.Header,
+		finalPath:        response.Request.URL.Path,
+		finalQuery:       response.Request.URL.RawQuery,
+		body:             string(body),
+		transferEncoding: response.TransferEncoding,
+		contentLength:    response.ContentLength,
+		statusCode:       response.StatusCode,
+	}
+}
+
+func TestPageFraming_RedirectedFragmentOfANoStorePageIsSentChunked(t *testing.T) {
+	t.Parallel()
+
+	server := newFramingTestServer(t, setsCacheControl("private, no-store"))
+
+	response := fetchFollowingRedirects(t, server.URL+cacheTestPagePath+"?"+noStoreRedirectQuery+"&_f=1")
+
+	require.Equal(t, http.StatusOK, response.statusCode)
+	assert.Equal(t, cacheTestPagePath, response.finalPath, "the redirect must have been followed")
+	assert.Empty(t, response.header.Get("Content-Length"),
+		"a no-store page must not advertise a length, or the SPA client streams it and Chromium reports the read as aborted")
+	assert.Equal(t, int64(-1), response.contentLength)
+	assert.Equal(t, []string{"chunked"}, response.transferEncoding)
+	assert.Equal(t, "<html><body>"+noStoreFramingBody+"</body></html>", response.body)
+}
+
+func TestPageFraming_StorablePageKeepsItsContentLength(t *testing.T) {
+	t.Parallel()
+
+	server := newFramingTestServer(t, nil)
+
+	response := fetchFollowingRedirects(t, server.URL+cacheTestPagePath+"?"+noStoreRedirectQuery+"&_f=1")
+
+	require.Equal(t, http.StatusOK, response.statusCode)
+	expected := "<html><body>" + noStoreFramingBody + "</body></html>"
+	assert.Equal(t, int64(len(expected)), response.contentLength)
+	assert.Empty(t, response.transferEncoding)
+	assert.Equal(t, expected, response.body)
+}
+
+func redirectLocation(t *testing.T, target string) (int, string) {
+	t.Helper()
+
+	client := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	request, err := http.NewRequestWithContext(t.Context(), http.MethodGet, target, nil)
+	require.NoError(t, err)
+	response, err := client.Do(request)
+	require.NoError(t, err)
+	defer func() { _ = response.Body.Close() }()
+	return response.StatusCode, response.Header.Get("Location")
+}
+
+func TestPageRedirect_AFragmentRequestIsRedirectedToTheTargetsFragment(t *testing.T) {
+	t.Parallel()
+
+	server := newFramingTestServer(t, nil)
+
+	status, location := redirectLocation(t, server.URL+cacheTestPagePath+"?"+noStoreRedirectQuery+"&_f=1")
+	assert.Equal(t, http.StatusMovedPermanently, status)
+	assert.Equal(t, cacheTestPagePath+"?_f=1", location,
+		"an SPA fragment fetch that is redirected must land on the target's fragment, not its full page")
+
+	response := fetchFollowingRedirects(t, server.URL+cacheTestPagePath+"?"+noStoreRedirectQuery+"&_f=1")
+	assert.Equal(t, "_f=1", response.finalQuery)
+
+	status, location = redirectLocation(t, server.URL+cacheTestPagePath+"?"+noStoreRedirectQuery)
+	assert.Equal(t, http.StatusMovedPermanently, status)
+	assert.Equal(t, cacheTestPagePath, location, "a full page request keeps the target as the page wrote it")
+}
+
+func TestWithFragmentQuery(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name   string
+		target string
+		want   string
+	}{
+		{name: "plain path", target: "/docs/intro", want: "/docs/intro?_f=1"},
+		{name: "path with a query", target: "/docs/intro?tab=2", want: "/docs/intro?tab=2&_f=1"},
+		{name: "path with a fragment", target: "/docs/intro#part", want: "/docs/intro?_f=1#part"},
+		{name: "query and fragment", target: "/docs?a=1#b", want: "/docs?a=1&_f=1#b"},
+		{name: "already a fragment request", target: "/docs?_f=1", want: "/docs?_f=1"},
+		{name: "another origin is left alone", target: "https://example.com/x", want: "https://example.com/x"},
+		{name: "protocol-relative is left alone", target: "//example.com/x", want: "//example.com/x"},
+		{name: "relative path is left alone", target: "intro", want: "intro"},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, testCase.want, withFragmentQuery(testCase.target))
+		})
+	}
+}
+
+func TestCanonicalSlashRedirectsKeepTheQuery(t *testing.T) {
+	t.Parallel()
+
+	router := chi.NewRouter()
+	router.Get("/docs", func(http.ResponseWriter, *http.Request) {})
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/docs/?_f=1&tab=2", nil)
+	recorder := httptest.NewRecorder()
+
+	require.True(t, redirectToCanonicalSlash(router, recorder, request))
+	assert.Equal(t, "/docs?_f=1&tab=2", recorder.Header().Get("Location"))
 }

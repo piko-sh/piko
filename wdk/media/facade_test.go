@@ -141,8 +141,6 @@ func TestVideoErrorSentinels_AreNonNil(t *testing.T) {
 	}
 }
 
-// stubVideoTranscoder satisfies VideoTranscoderPort for constructing a video service
-// without a real transcoder.
 type stubVideoTranscoder struct {
 	media.VideoTranscoderPort
 }

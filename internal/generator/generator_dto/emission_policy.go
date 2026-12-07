@@ -22,6 +22,9 @@ import (
 	"errors"
 	"fmt"
 	"reflect"
+	"slices"
+
+	"piko.sh/piko/internal/midend/midend_dto"
 )
 
 // EmissionOrigin names the entry point a component is emitted for.
@@ -48,24 +51,54 @@ var (
 	ErrNoEmissionPolicy = errors.New("no emission policy: build one with ProductionPolicy, InterpretedPolicy or PlaygroundPolicy")
 )
 
-// EmissionSettings configures code generation for a build. Production and interpreted
-// builds use the project configuration, while the playground uses fixed settings.
+// EmissionSettings selects code generation options by component kind.
+//
+// Production and interpreted builds use project settings. The playground uses fixed
+// settings. NoKinds disables an optimisation.
 type EmissionSettings struct {
-	// StaticHoisting hoists static subtrees out of render functions.
-	StaticHoisting bool
+	// DisabledPasses lists optional midend passes turned off by name for bisection,
+	// debugging, or site-level opt-outs.
+	DisabledPasses midend_dto.DisabledPasses
 
-	// Prerendering emits static HTML at build time and requires StaticHoisting. Emails and
-	// PDFs retain their ASTs for CSS inlining, PML transformation and PDF layout.
-	Prerendering bool
+	// StaticHoisting holds the kinds whose static subtrees are hoisted out of render
+	// functions.
+	StaticHoisting midend_dto.ComponentKinds
 
-	// FoldClassObjects folds a p-class object of boolean values over the static class into
-	// class parts fixed at build time. Without it the object is merged at render time.
-	FoldClassObjects bool
+	// Prerendering selects statically hoisted kinds that emit HTML at build time.
+	//
+	// Emails and PDFs require their ASTs for CSS inlining, PML transformation and PDF
+	// layout, so both kinds exclude prerendering.
+	Prerendering midend_dto.ComponentKinds
 
-	// FoldStyleObjects folds a p-style object of string values over the static style into
-	// sorted declarations fixed at build time. Without it the object is merged at render
-	// time.
-	FoldStyleObjects bool
+	// FoldClassObjects holds the kinds whose p-class objects of boolean values are folded
+	// over the static class into class parts fixed at build time. Elsewhere the object is
+	// merged at render time.
+	FoldClassObjects midend_dto.ComponentKinds
+
+	// FoldStyleObjects holds the kinds whose p-style objects of string values are folded
+	// over the static style into sorted declarations fixed at build time. Elsewhere the
+	// object is merged at render time.
+	FoldStyleObjects midend_dto.ComponentKinds
+
+	// ElideHydrationKeys holds the kinds whose p-key attributes are left out because no
+	// client runtime reads them.
+	ElideHydrationKeys midend_dto.ComponentKinds
+
+	// ElideScopeAttributes holds the kinds whose redundant partial scope attributes are
+	// elided while preserving client invariants.
+	ElideScopeAttributes midend_dto.ComponentKinds
+
+	// ShortenScopes holds the kinds whose partial scope attributes use deterministic short
+	// scope tokens.
+	ShortenScopes midend_dto.ComponentKinds
+
+	// PruneTreeOffline holds the kinds whose client-only directives and metadata are pruned
+	// for offline email or PDF rendering.
+	PruneTreeOffline midend_dto.ComponentKinds
+
+	// Targets holds the back end each component kind is lowered by. The zero value lowers
+	// every kind to a tree.
+	Targets midend_dto.TargetSelection
 
 	// StripHTMLComments removes HTML comments from emitted output.
 	StripHTMLComments bool
@@ -120,11 +153,32 @@ func (p EmissionPolicy) DifferencesFrom(reference EmissionPolicy) []string {
 	own := reflect.ValueOf(p.EmissionSettings)
 	other := reflect.ValueOf(reference.EmissionSettings)
 	for field := range reflect.TypeFor[EmissionSettings]().Fields() {
-		if !own.FieldByIndex(field.Index).Equal(other.FieldByIndex(field.Index)) {
+		ownField := own.FieldByIndex(field.Index)
+		otherField := other.FieldByIndex(field.Index)
+		if !emissionSettingFieldEqual(ownField, otherField) {
 			differences = append(differences, field.Name)
 		}
 	}
 	return differences
+}
+
+// emissionSettingFieldEqual compares two EmissionSettings field values, canonicalising
+// DisabledPasses so slice order and nil-versus-empty differences are ignored.
+//
+// Takes left (reflect.Value) which supplies the first operand.
+// Takes right (reflect.Value) which supplies the second operand.
+//
+// Returns bool which reports whether the settings compare equal.
+func emissionSettingFieldEqual(left, right reflect.Value) bool {
+	if left.Type() == reflect.TypeFor[midend_dto.DisabledPasses]() {
+		leftPasses, leftOK := reflect.TypeAssert[midend_dto.DisabledPasses](left)
+		rightPasses, rightOK := reflect.TypeAssert[midend_dto.DisabledPasses](right)
+		if !leftOK || !rightOK {
+			return false
+		}
+		return slices.Equal(leftPasses.Strings(), rightPasses.Strings())
+	}
+	return left.Equal(right)
 }
 
 // String returns the origin's name.
@@ -140,6 +194,34 @@ func (o EmissionOrigin) String() string {
 		return "playground"
 	default:
 		return "unset"
+	}
+}
+
+// DefaultProductionEmissionSettings returns the default emission settings used by
+// production builds when no options override them.
+//
+// Pages and partials use HTML streaming with hydration key elision, scope attribute
+// elision and scope shortening. Emails and PDFs use tree rendering with offline tree
+// pruning and hydration key elision.
+//
+// Returns EmissionSettings with production defaults.
+func DefaultProductionEmissionSettings() EmissionSettings {
+	webKinds := midend_dto.KindsOf(midend_dto.ComponentPage, midend_dto.ComponentPartial)
+	return EmissionSettings{
+		DisabledPasses:       nil,
+		StaticHoisting:       midend_dto.AllKinds,
+		Prerendering:         midend_dto.NoKinds,
+		FoldClassObjects:     midend_dto.AllKinds,
+		FoldStyleObjects:     midend_dto.AllKinds,
+		ElideHydrationKeys:   midend_dto.AllKinds,
+		ElideScopeAttributes: webKinds,
+		ShortenScopes:        webKinds,
+		PruneTreeOffline:     midend_dto.KindsOf(midend_dto.ComponentEmail, midend_dto.ComponentPDF),
+		Targets:              midend_dto.TargetSelection{}.With(midend_dto.TargetHTML, webKinds),
+		StripHTMLComments:    false,
+		DwarfLineDirectives:  false,
+		FormatGeneratedCode:  false,
+		VerifyGeneratedCode:  false,
 	}
 }
 
@@ -170,8 +252,8 @@ func InterpretedPolicy(settings EmissionSettings) EmissionPolicy {
 func PlaygroundPolicy() EmissionPolicy {
 	policy := EmissionPolicy{}
 	policy.Origin = OriginPlayground
-	policy.StaticHoisting = true
-	policy.FoldClassObjects = true
-	policy.FoldStyleObjects = true
+	policy.StaticHoisting = midend_dto.AllKinds
+	policy.FoldClassObjects = midend_dto.AllKinds
+	policy.FoldStyleObjects = midend_dto.AllKinds
 	return policy
 }

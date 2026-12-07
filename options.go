@@ -29,6 +29,7 @@ import (
 	"piko.sh/piko/internal/captcha/captcha_domain"
 	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/crypto/crypto_domain"
+	"piko.sh/piko/internal/daemon/daemon_domain"
 	"piko.sh/piko/internal/daemon/daemon_frontend"
 	"piko.sh/piko/internal/email/email_domain"
 	"piko.sh/piko/internal/email/email_dto"
@@ -1001,6 +1002,18 @@ func WithEventsProvider(provider events_domain.Provider) Option {
 	return func(c *bootstrap.Container) {
 		c.SetEventsProvider(provider)
 	}
+}
+
+// WithHTTPServerProvider selects the main HTTP server's engine in every run mode.
+//
+// The default engine is net/http. The health probe and HTTPS redirect servers always use
+// net/http. All engines use the same router and middleware.
+//
+// Takes provider (daemon_domain.HTTPServerProvider) which supplies the server adapter.
+//
+// Returns Option which installs the provider.
+func WithHTTPServerProvider(provider daemon_domain.HTTPServerProvider) Option {
+	return bootstrap.WithHTTPServerProvider(provider)
 }
 
 // WithFrontendModule enables a built-in frontend module to be loaded site-wide. The
@@ -3726,6 +3739,32 @@ func WithAssetsSourceDir(dir string) Option {
 	return bootstrap.WithAssetsSourceDir(dir)
 }
 
+// WithSVGProjectRoots sets the directories to scan for SVGs named by fully dynamic
+// piko:svg :src expressions.
+//
+// The build inlines SVGs it finds in these directories. Other SVGs require a runtime
+// lookup, which in production searches only the asset and component source directories.
+// Each call replaces the previous roots. An empty list scans the asset source directory.
+//
+// Takes roots (...string) which lists directories relative to the base directory.
+//
+// Returns Option which configures the SVG search directories.
+func WithSVGProjectRoots(roots ...string) Option {
+	return bootstrap.WithSVGProjectRoots(roots...)
+}
+
+// WithMaxPageBodyBytes caps the size of a rendered page body.
+//
+// Rendering a body that exceeds the limit fails the request. A nonpositive limit uses the
+// 256 MiB default.
+//
+// Takes limit (int) which is the cap in bytes.
+//
+// Returns Option which configures the page body limit.
+func WithMaxPageBodyBytes(limit int) Option {
+	return bootstrap.WithMaxPageBodyBytes(limit)
+}
+
 // WithI18nSourceDir sets the directory containing locale and translation JSON files.
 //
 // Takes dir (string) which is the value to apply.
@@ -3900,6 +3939,54 @@ func WithI18nDefaultLocale(locale string) Option {
 // Returns Option which configures the SRI setting.
 func WithSRI(enabled bool) Option {
 	return bootstrap.WithSRI(enabled)
+}
+
+// WithOptimisationKinds selects which component kinds use a compiler pass.
+//
+// Omit kinds to disable the pass. Startup fails if the pass is unknown or does not
+// support per-kind configuration. Startup also fails if a selected kind is unsupported or
+// a required pass is disabled for that kind.
+//
+// Takes pass (OptimisationPass) which identifies the compiler pass.
+// Takes kinds (...ComponentKind) which select the components that use the pass.
+//
+// Returns Option which configures the pass.
+func WithOptimisationKinds(pass OptimisationPass, kinds ...ComponentKind) Option {
+	return bootstrap.WithOptimisationKinds(pass, kinds...)
+}
+
+// WithDisabledPasses disables optional compiler passes.
+//
+// Takes passes (...OptimisationPass) which identify the passes to skip.
+//
+// Returns Option which disables the selected passes.
+func WithDisabledPasses(passes ...OptimisationPass) Option {
+	return bootstrap.WithDisabledPasses(passes...)
+}
+
+// WithEmissionTarget selects the compiler back end for the given component kinds.
+//
+// Pages and partials default to TargetHTML. Emails and PDFs default to TargetTree.
+// Startup fails if the target does not support a selected kind.
+//
+// Takes target (EmissionTarget) which identifies the back end.
+// Takes kinds (...ComponentKind) which select the components to compile with that target.
+//
+// Returns Option which configures the emission target.
+func WithEmissionTarget(target EmissionTarget, kinds ...ComponentKind) Option {
+	return bootstrap.WithEmissionTarget(target, kinds...)
+}
+
+// WithRenderArenaRetainedBytes limits the memory the process-wide render arena pool keeps
+// across garbage collections.
+//
+// The default budget is 64 MiB. A budget smaller than one arena disables pooling.
+//
+// Takes budget (int64) which sets the limit in bytes.
+//
+// Returns Option which configures the arena pool.
+func WithRenderArenaRetainedBytes(budget int64) Option {
+	return bootstrap.WithRenderArenaRetainedBytes(budget)
 }
 
 // WithExperimentalPrerendering toggles prerendering of pages during build.

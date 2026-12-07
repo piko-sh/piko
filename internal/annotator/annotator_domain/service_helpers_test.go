@@ -181,7 +181,7 @@ func TestCreateErrorJobResult(t *testing.T) {
 	}
 	testErr := errors.New("something went wrong")
 
-	result := service.createErrorJobResult(context.Background(), vc, testErr)
+	result := service.createErrorJobResult(t.Context(), vc, testErr)
 
 	require.NotNil(t, result)
 	assert.Nil(t, result.result, "the annotation result should be nil for an error job")
@@ -229,7 +229,7 @@ func TestCreateErrorJobResult_PreservesSourcePath(t *testing.T) {
 				},
 			}
 
-			result := service.createErrorJobResult(context.Background(), vc, errors.New("test error"))
+			result := service.createErrorJobResult(t.Context(), vc, errors.New("test error"))
 
 			require.Len(t, result.diagnostics, 1)
 			assert.Equal(t, tc.sourcePath, result.diagnostics[0].SourcePath)
@@ -456,7 +456,7 @@ func TestHandlePhase2Completion_NoDiagnostics(t *testing.T) {
 	logStore := newTestLogStore(t)
 	options := &annotationOptions{}
 
-	result, returnedLogStore, err := handlePhase2Completion(context.Background(), finalResult, logStore, options)
+	result, returnedLogStore, err := handlePhase2Completion(t.Context(), finalResult, logStore, options)
 
 	require.NoError(t, err)
 	assert.Same(t, finalResult, result)
@@ -481,7 +481,7 @@ func TestHandlePhase2Completion_WarningsOnly(t *testing.T) {
 	logStore := newTestLogStore(t)
 	options := &annotationOptions{}
 
-	result, returnedLogStore, err := handlePhase2Completion(context.Background(), finalResult, logStore, options)
+	result, returnedLogStore, err := handlePhase2Completion(t.Context(), finalResult, logStore, options)
 
 	require.NoError(t, err, "warnings alone should not produce an error")
 	assert.Same(t, finalResult, result)
@@ -506,7 +506,7 @@ func TestHandlePhase2Completion_ErrorsWithFaultTolerance(t *testing.T) {
 	logStore := newTestLogStore(t)
 	options := &annotationOptions{faultTolerant: true}
 
-	result, returnedLogStore, err := handlePhase2Completion(context.Background(), finalResult, logStore, options)
+	result, returnedLogStore, err := handlePhase2Completion(t.Context(), finalResult, logStore, options)
 
 	require.NoError(t, err, "fault-tolerant mode should not return an error")
 	assert.Same(t, finalResult, result)
@@ -531,10 +531,10 @@ func TestHandlePhase2Completion_ErrorsWithoutFaultTolerance(t *testing.T) {
 	logStore := newTestLogStore(t)
 	options := &annotationOptions{}
 
-	result, returnedLogStore, err := handlePhase2Completion(context.Background(), finalResult, logStore, options)
+	result, returnedLogStore, err := handlePhase2Completion(t.Context(), finalResult, logStore, options)
 
 	require.Error(t, err)
-	_, ok := errors.AsType[*SemanticError](err)
+	_, ok := errors.AsType[*annotator_dto.SemanticError](err)
 	require.True(t, ok,
 		"error should be a *SemanticError")
 	assert.Same(t, finalResult, result)
@@ -558,7 +558,7 @@ func TestHandlePhase2Completion_DeduplicatesDiagnostics(t *testing.T) {
 	logStore := newTestLogStore(t)
 	options := &annotationOptions{}
 
-	result, _, err := handlePhase2Completion(context.Background(), finalResult, logStore, options)
+	result, _, err := handlePhase2Completion(t.Context(), finalResult, logStore, options)
 
 	require.NoError(t, err)
 	assert.Len(t, result.AllDiagnostics, 1,
@@ -583,10 +583,10 @@ func TestHandlePhase2Completion_SemanticErrorContainsDiagnostics(t *testing.T) {
 	logStore := newTestLogStore(t)
 	options := &annotationOptions{}
 
-	_, _, err := handlePhase2Completion(context.Background(), finalResult, logStore, options)
+	_, _, err := handlePhase2Completion(t.Context(), finalResult, logStore, options)
 
 	require.Error(t, err)
-	semanticErr, ok := errors.AsType[*SemanticError](err)
+	semanticErr, ok := errors.AsType[*annotator_dto.SemanticError](err)
 	require.True(t, ok)
 	require.Len(t, semanticErr.Diagnostics, 1)
 	assert.Equal(t, "undefined variable 'x'", semanticErr.Diagnostics[0].Message)
@@ -626,7 +626,7 @@ func TestHandlePhase2Completion_MixedDiagnosticSeverities(t *testing.T) {
 	logStore := newTestLogStore(t)
 
 	options := &annotationOptions{}
-	_, _, err := handlePhase2Completion(context.Background(), finalResult, logStore, options)
+	_, _, err := handlePhase2Completion(t.Context(), finalResult, logStore, options)
 	require.Error(t, err)
 
 	finalResult.AllDiagnostics = []*ast_domain.Diagnostic{
@@ -646,7 +646,7 @@ func TestHandlePhase2Completion_MixedDiagnosticSeverities(t *testing.T) {
 		),
 	}
 	optionsTolerant := &annotationOptions{faultTolerant: true}
-	_, _, err = handlePhase2Completion(context.Background(), finalResult, logStore, optionsTolerant)
+	_, _, err = handlePhase2Completion(t.Context(), finalResult, logStore, optionsTolerant)
 	require.NoError(t, err)
 }
 
@@ -658,7 +658,7 @@ func TestRunAssetAggregation_EmptyResults(t *testing.T) {
 		FinalAssetManifest: nil,
 	}
 
-	runAssetAggregation(context.Background(), finalResult)
+	runAssetAggregation(t.Context(), finalResult)
 
 	assert.NotNil(t, finalResult.FinalAssetManifest,
 		"FinalAssetManifest should be set even when empty")
@@ -692,7 +692,7 @@ func TestRunAssetAggregation_WithResults(t *testing.T) {
 		FinalAssetManifest: nil,
 	}
 
-	runAssetAggregation(context.Background(), finalResult)
+	runAssetAggregation(t.Context(), finalResult)
 
 	require.NotNil(t, finalResult.FinalAssetManifest)
 	assert.Len(t, finalResult.FinalAssetManifest, 2)
@@ -725,7 +725,7 @@ func TestRunAssetAggregation_DeduplicatesAcrossComponents(t *testing.T) {
 		FinalAssetManifest: nil,
 	}
 
-	runAssetAggregation(context.Background(), finalResult)
+	runAssetAggregation(t.Context(), finalResult)
 
 	require.NotNil(t, finalResult.FinalAssetManifest)
 	assert.Len(t, finalResult.FinalAssetManifest, 1,

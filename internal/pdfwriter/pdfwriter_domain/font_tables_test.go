@@ -21,13 +21,19 @@
 package pdfwriter_domain
 
 import (
+	"crypto/sha256"
 	"encoding/binary"
+	"runtime"
 	"testing"
+	"time"
+	"weak"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko/internal/fonts"
+	"piko.sh/piko/wdk/clock"
+	"piko.sh/safeconv"
 )
 
 const (
@@ -309,4 +315,296 @@ func TestFontEmbedder_UnmappedGlyphCount(t *testing.T) {
 		"F2": {usedGlyphs: map[uint16]string{3: "", 0: ""}},
 	}}
 	assert.Equal(t, 2, embedder.UnmappedGlyphCount())
+}
+
+func TestParseFontHorizontalMetrics(t *testing.T) {
+	t.Parallel()
+
+	t.Run("matches GlyphAdvanceWidth for real glyphs", func(t *testing.T) {
+		t.Parallel()
+		metrics, err := ParseFontHorizontalMetrics(fonts.NotoSansRegularTTF)
+		require.NoError(t, err)
+		assert.Equal(t, FontUnitsPerEm(fonts.NotoSansRegularTTF), metrics.UnitsPerEm())
+		for _, glyphID := range []uint16{0, 1, 36, 68, 500, 65535} {
+			assert.Equal(t, GlyphAdvanceWidth(fonts.NotoSansRegularTTF, glyphID), metrics.AdvanceWidth(glyphID))
+		}
+	})
+
+	t.Run("returns a wrapped error for invalid data", func(t *testing.T) {
+		t.Parallel()
+		metrics, err := ParseFontHorizontalMetrics([]byte{1, 2, 3})
+		require.Error(t, err)
+		assert.Nil(t, metrics)
+		assert.Contains(t, err.Error(), "parsing horizontal metrics")
+	})
+
+	t.Run("uses defaults when head and hhea are missing", func(t *testing.T) {
+		t.Parallel()
+		metrics, err := ParseFontHorizontalMetrics(buildSyntheticTTF(t, "abcd", []byte{1, 2, 3, 4}))
+		require.NoError(t, err)
+		assert.Equal(t, defaultUnitsPerEm, metrics.UnitsPerEm())
+		assert.Zero(t, metrics.AdvanceWidth(0))
+	})
+}
+
+func TestFontHorizontalMetrics_AdvanceWidth(t *testing.T) {
+	t.Parallel()
+
+	hmtx := []byte{0x01, 0xF4, 0, 0, 0x02, 0x58, 0, 0}
+
+	testCases := []struct {
+		name             string
+		hmtx             []byte
+		numberOfHMetrics int
+		glyphID          uint16
+		expected         int
+	}{
+		{name: "glyph inside the long metrics", hmtx: hmtx, numberOfHMetrics: 2, glyphID: 0, expected: 500},
+		{name: "second long metric", hmtx: hmtx, numberOfHMetrics: 2, glyphID: 1, expected: 600},
+		{name: "glyph past the long metrics uses the last entry", hmtx: hmtx, numberOfHMetrics: 2, glyphID: 9, expected: 600},
+		{name: "no long metrics returns zero", hmtx: hmtx, numberOfHMetrics: 0, glyphID: 0, expected: 0},
+		{name: "truncated hmtx returns zero", hmtx: hmtx[:1], numberOfHMetrics: 2, glyphID: 0, expected: 0},
+		{name: "count beyond the table returns zero", hmtx: hmtx, numberOfHMetrics: 10, glyphID: 20, expected: 0},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			metrics := FontHorizontalMetrics{hmtx: testCase.hmtx, numberOfHMetrics: testCase.numberOfHMetrics}
+			assert.Equal(t, testCase.expected, metrics.AdvanceWidth(testCase.glyphID))
+		})
+	}
+}
+
+func TestFontDirectoryFingerprint(t *testing.T) {
+	t.Parallel()
+
+	t.Run("returns short input unchanged", func(t *testing.T) {
+		t.Parallel()
+		raw := []byte{1, 2, 3}
+		assert.Equal(t, raw, fontDirectoryFingerprint(raw))
+	})
+
+	t.Run("covers the header and table directory", func(t *testing.T) {
+		t.Parallel()
+		raw := buildSyntheticTTF(t, "abcd", []byte{9, 9, 9, 9})
+		assert.Len(t, fontDirectoryFingerprint(raw), ttfHeaderSize+ttfDirectoryEntrySize)
+	})
+
+	t.Run("does not run past the end of a truncated directory", func(t *testing.T) {
+		t.Parallel()
+		raw := make([]byte, ttfHeaderSize+4)
+		binary.BigEndian.PutUint16(raw[4:6], 10)
+		assert.Len(t, fontDirectoryFingerprint(raw), len(raw))
+	})
+
+	t.Run("caps a hostile table count", func(t *testing.T) {
+		t.Parallel()
+		raw := make([]byte, ttfHeaderSize+65535*ttfDirectoryEntrySize)
+		binary.BigEndian.PutUint16(raw[4:6], 65535)
+		assert.Len(t, fontDirectoryFingerprint(raw), fontDirectoryFingerprintMaxLength)
+	})
+}
+
+func TestParseTTFTables_ServesRepeatParsesFromCache(t *testing.T) {
+	clearTTFTablesCache()
+	t.Cleanup(clearTTFTablesCache)
+
+	raw := buildSyntheticTTF(t, "abcd", []byte{1, 2, 3, 4})
+	fingerprint := fontDirectoryFingerprint(raw)
+	key := ttfTablesCacheKey{
+		length: len(raw),
+		digest: sha256.Sum256(fingerprint),
+	}
+
+	first, err := parseTTFTables(raw)
+	require.NoError(t, err)
+	second, err := parseTTFTables(raw)
+	require.NoError(t, err)
+
+	assert.Equal(t, first["abcd"], second["abcd"])
+
+	_, cached := loadTTFTablesCache().Get(key)
+	assert.True(t, cached, "parsed table spans should be cached by content key")
+
+	first["probe"] = nil
+	assert.NotContains(t, second, "probe", "mutating one returned map must not affect other callers")
+}
+
+func TestParseTTFTables_DoesNotPinCallerBuffer(t *testing.T) {
+	clearTTFTablesCache()
+	t.Cleanup(clearTTFTablesCache)
+
+	var weakBuf weak.Pointer[byte]
+	func() {
+		raw := buildSyntheticTTF(t, "pin1", make([]byte, 64<<10))
+		weakBuf = weak.Make(&raw[0])
+		tables, err := parseTTFTables(raw)
+		require.NoError(t, err)
+		require.Len(t, tables["pin1"], 64<<10)
+	}()
+
+	for range 10 {
+		runtime.GC()
+		if weakBuf.Value() == nil {
+			break
+		}
+	}
+	assert.Nil(t, weakBuf.Value(), "table cache must not retain references to caller font buffers")
+}
+
+func TestParseTTFTables_ParsesAgainWhenTheDirectoryChanges(t *testing.T) {
+	clearTTFTablesCache()
+	t.Cleanup(clearTTFTablesCache)
+
+	raw := buildSyntheticTTF(t, "abcd", []byte{1, 2, 3, 4})
+
+	first, err := parseTTFTables(raw)
+	require.NoError(t, err)
+	require.Contains(t, first, "abcd")
+
+	copy(raw[ttfHeaderSize:], "wxyz")
+	second, err := parseTTFTables(raw)
+	require.NoError(t, err)
+	assert.Contains(t, second, "wxyz")
+	assert.NotContains(t, second, "abcd")
+}
+
+func TestParseTTFTables_EmptyInputReturnsError(t *testing.T) {
+	t.Parallel()
+
+	_, err := parseTTFTables(nil)
+	require.Error(t, err)
+}
+
+func TestStoreParsedTables_EvictsWhenFull(t *testing.T) {
+	clearTTFTablesCache()
+	t.Cleanup(clearTTFTablesCache)
+
+	for index := range DefaultFontTableCacheMaxEntries + 10 {
+		tag := []byte{'t', byte('a' + index/26), byte('a' + index%26), '0'}
+		raw := buildSyntheticTTF(t, string(tag), []byte{1, 2, 3, 4})
+		_, err := parseTTFTables(raw)
+		require.NoError(t, err)
+	}
+
+	stats := loadTTFTablesCache().Stats()
+	assert.LessOrEqual(t, stats.Entries, DefaultFontTableCacheMaxEntries)
+	assert.LessOrEqual(t, stats.Bytes, int64(DefaultFontTableCacheMaxBytes))
+	assert.Positive(t, stats.Evictions, "filling past the entry limit must evict the least recently used fonts")
+
+	latest := buildSyntheticTTF(t, "last", []byte{5, 6, 7, 8})
+	_, err := parseTTFTables(latest)
+	require.NoError(t, err)
+
+	latestKey := ttfTablesCacheKey{
+		length: len(latest),
+		digest: sha256.Sum256(fontDirectoryFingerprint(latest)),
+	}
+	_, cached := loadTTFTablesCache().Get(latestKey)
+	assert.True(t, cached, "a new font should still be cached once the cache is full")
+}
+
+func TestStoreParsedTables_RefusesEntriesHeavierThanTheByteLimit(t *testing.T) {
+	clearTTFTablesCache()
+	t.Cleanup(clearTTFTablesCache)
+
+	memo := loadTTFTablesCache()
+	key := ttfTablesCacheKey{length: 1, digest: sha256.Sum256([]byte("heavy"))}
+	storeParsedTables(memo, key, ttfTablesCacheEntry{
+		expiresAt:  time.Now().Add(time.Minute),
+		directory:  []byte("heavy"),
+		byteWeight: DefaultFontTableCacheMaxBytes + 1,
+	})
+
+	_, cached := memo.Get(key)
+	assert.False(t, cached)
+	assert.Equal(t, uint64(1), memo.Stats().Refused)
+}
+
+func TestParseTTFTables_RespectsInjectedClockTTL(t *testing.T) {
+	clearTTFTablesCache()
+	mockClock := clock.NewMockClock(time.Date(2026, 1, 1, 12, 0, 0, 0, time.UTC))
+	setTTFTablesCacheClock(mockClock)
+	t.Cleanup(func() {
+		setTTFTablesCacheClock(nil)
+		clearTTFTablesCache()
+	})
+
+	raw := buildSyntheticTTF(t, "abcd", []byte{1, 2, 3, 4})
+	key := ttfTablesCacheKey{
+		length: len(raw),
+		digest: sha256.Sum256(fontDirectoryFingerprint(raw)),
+	}
+
+	_, err := parseTTFTables(raw)
+	require.NoError(t, err)
+
+	initialEntry, cached := loadTTFTablesCache().Get(key)
+	require.True(t, cached)
+	initialExpiry := initialEntry.expiresAt
+	assert.Equal(t, mockClock.Now().Add(ttfTablesCacheTTL), initialExpiry)
+
+	mockClock.Advance(ttfTablesCacheTTL + time.Second)
+	_, err = parseTTFTables(raw)
+	require.NoError(t, err)
+
+	refreshedEntry, cached := loadTTFTablesCache().Get(key)
+	require.True(t, cached)
+	refreshedExpiry := refreshedEntry.expiresAt
+	assert.Equal(t, mockClock.Now().Add(ttfTablesCacheTTL), refreshedExpiry)
+}
+
+func buildSyntheticTTF(t *testing.T, tag string, data []byte) []byte {
+	t.Helper()
+	require.Len(t, tag, 4)
+
+	raw := make([]byte, ttfHeaderSize+ttfDirectoryEntrySize, ttfHeaderSize+ttfDirectoryEntrySize+len(data))
+	binary.BigEndian.PutUint32(raw[0:4], 0x00010000)
+	binary.BigEndian.PutUint16(raw[4:6], 1)
+	copy(raw[ttfHeaderSize:], tag)
+	binary.BigEndian.PutUint32(raw[ttfHeaderSize+8:], safeconv.IntToUint32(ttfHeaderSize+ttfDirectoryEntrySize))
+	binary.BigEndian.PutUint32(raw[ttfHeaderSize+12:], safeconv.IntToUint32(len(data)))
+	return append(raw, data...)
+}
+
+func TestWithFontTableCacheLimits_BoundsTheSharedCache(t *testing.T) {
+	t.Cleanup(func() {
+		configureTTFTablesCache(FontTableCacheLimits{})
+	})
+
+	NewPdfWriterService(nil, nil, nil, nil, nil, WithFontTableCacheLimits(FontTableCacheLimits{MaxEntries: 2}))
+	assert.Equal(t, FontTableCacheLimits{MaxEntries: 2, MaxBytes: DefaultFontTableCacheMaxBytes}, activeFontTableCacheLimits())
+
+	for index := range 5 {
+		raw := buildSyntheticTTF(t, string([]byte{'l', 'm', byte('a' + index), '0'}), []byte{1, 2, 3, 4})
+		_, err := parseTTFTables(raw)
+		require.NoError(t, err)
+	}
+	assert.Equal(t, 2, loadTTFTablesCache().Stats().Entries)
+
+	configureTTFTablesCache(FontTableCacheLimits{MaxEntries: -1, MaxBytes: -1})
+	assert.Equal(t, DefaultFontTableCacheLimits(), activeFontTableCacheLimits())
+	assert.Zero(t, loadTTFTablesCache().Stats().Entries, "reconfiguring starts an empty cache")
+}
+
+func TestWithFontTableCacheLimits_ZeroValueLeavesTheCacheAlone(t *testing.T) {
+	t.Cleanup(func() {
+		configureTTFTablesCache(FontTableCacheLimits{})
+	})
+
+	configureTTFTablesCache(FontTableCacheLimits{MaxEntries: 3})
+	memo := loadTTFTablesCache()
+	NewPdfWriterService(nil, nil, nil, nil, nil, WithFontTableCacheLimits(FontTableCacheLimits{}))
+
+	assert.Same(t, memo, loadTTFTablesCache())
+	assert.Equal(t, 3, activeFontTableCacheLimits().MaxEntries)
+}
+
+func setTTFTablesCacheClock(activeClock clock.Clock) {
+	if activeClock == nil {
+		ttfTablesCacheClock.Store(nil)
+		return
+	}
+	ttfTablesCacheClock.Store(&ttfTablesClockHolder{clock: activeClock})
 }

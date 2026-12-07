@@ -95,3 +95,9 @@ func getComponentsJSURL(build daemon_frontend.CoreRuntimeBuild) string {
 //
 // Returns string which holds the fixed URL of the script.
 func getRuntimeRecoveryURL() string { return daemon_frontend.RuntimeRecoveryURL }
+
+// getFrontendAssetsGeneration returns a monotonic counter that increments whenever
+// process-level frontend shell assets change.
+//
+// Returns uint64 which is the current frontend assets generation.
+func getFrontendAssetsGeneration() uint64 { return daemon_frontend.AssetsGeneration() }

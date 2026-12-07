@@ -19,8 +19,6 @@
 package daemon_adapters
 
 import (
-	"slices"
-
 	"piko.sh/piko/internal/registry/registry_dto"
 )
 
@@ -42,61 +40,6 @@ func (builder *HTTPRouterBuilder) selectVariant(artefact *registry_dto.ArtefactM
 	return artefact.SelectVariant(id, builder.instanceRelease)
 }
 
-// findVariantByID finds a variant with the given ID in a slice.
-//
-// Takes variants ([]registry_dto.Variant) which is the slice to search.
-// Takes id (string) which is the ID to find.
-//
-// Returns *registry_dto.Variant which is the matching variant, or nil if not found.
-func findVariantByID(variants []registry_dto.Variant, id string) *registry_dto.Variant {
-	return selectVariantByID(variants, id, "")
-}
-
-// selectVariantByID returns the best variant for id.
-//
-// When several variants share the id (a canary or A/B rollout keeps multiple releases'
-// build variants coexisting), preferRelease (this instance's release) wins when set,
-// otherwise the newest by CreatedAt. This makes a rolling upgrade take effect immediately
-// (serve the latest release's variant) instead of serving the older release's, and lets a
-// canary instance prefer its own release.
-//
-// Takes variants ([]registry_dto.Variant) which is the slice to search.
-// Takes id (string) which is the variant ID to find.
-// Takes preferRelease (string) which is the release to prefer when set.
-//
-// Returns *registry_dto.Variant which is the chosen variant, or nil when none match.
-func selectVariantByID(variants []registry_dto.Variant, id, preferRelease string) *registry_dto.Variant {
-	var best *registry_dto.Variant
-	for i := range variants {
-		if variants[i].VariantID != id {
-			continue
-		}
-		candidate := &variants[i]
-		if preferRelease != "" && candidate.BuildRelease == preferRelease {
-			return candidate
-		}
-		if best == nil || candidate.CreatedAt.After(best.CreatedAt) {
-			best = candidate
-		}
-	}
-	return best
-}
-
-// findVariantByStorageKey searches for a variant with the given storage key.
-//
-// Takes variants ([]registry_dto.Variant) which is the slice to search.
-// Takes storageKey (string) which is the key to match against.
-//
-// Returns *registry_dto.Variant which is the matching variant, or nil if not found.
-func findVariantByStorageKey(variants []registry_dto.Variant, storageKey string) *registry_dto.Variant {
-	for i := range variants {
-		if variants[i].StorageKey == storageKey {
-			return &variants[i]
-		}
-	}
-	return nil
-}
-
 // collectMissingVariantProfiles returns variant profile names that have not been
 // generated yet.
 //
@@ -114,17 +57,4 @@ func collectMissingVariantProfiles(artefact *registry_dto.ArtefactMeta, alreadyG
 		}
 	}
 	return profiles
-}
-
-// variantExistsInArtefact checks whether a variant with the given ID exists in the
-// artefact.
-//
-// Takes artefact (*registry_dto.ArtefactMeta) which contains the variants to search.
-// Takes variantID (string) which is the ID to look for.
-//
-// Returns bool which is true if the variant exists, false otherwise.
-func variantExistsInArtefact(artefact *registry_dto.ArtefactMeta, variantID string) bool {
-	return slices.ContainsFunc(artefact.ActualVariants, func(variant registry_dto.Variant) bool {
-		return variant.VariantID == variantID
-	})
 }

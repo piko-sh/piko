@@ -45,7 +45,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := Props{}
 	if propsData != nil {
@@ -136,11 +136,13 @@ func init() {
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_child_d247007e"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeText
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("Received from parent state: ")
 	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_child_d247007e"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0:1"}}
 	staticAttrs_4 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_child_d247007e"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"}}
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeText
+	staticNode_2.IsHoisted = true
 	staticNode_2.PrerenderedHTML = []byte("Forwarded from grandparent state: ")
 	staticAttrs_5 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_child_d247007e"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1"}}
 }

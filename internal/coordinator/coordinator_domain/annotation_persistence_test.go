@@ -73,7 +73,17 @@ func (s *memoryEntryStore) LoadFacts(ctx context.Context, key string) (*Persiste
 	facts.AnnotatedAST = nil
 	facts.UniqueInvocations = nil
 	facts.TreeReleased = true
-	return &PersistedAnnotationEntry{Result: &facts, StyleDigests: entry.StyleDigests, AssetIdentities: entry.AssetIdentities, Diagnostics: entry.Diagnostics}, nil
+	return &PersistedAnnotationEntry{
+		Result:              &facts,
+		StyleDigests:        entry.StyleDigests,
+		AssetIdentities:     entry.AssetIdentities,
+		ShortScopeID:        entry.ShortScopeID,
+		ClosureFingerprint:  entry.ClosureFingerprint,
+		Diagnostics:         entry.Diagnostics,
+		PureRenderSummary:   entry.PureRenderSummary,
+		RenderPurity:        entry.RenderPurity,
+		ClientRuntimeActive: entry.ClientRuntimeActive,
+	}, nil
 }
 
 func (s *memoryEntryStore) Store(_ context.Context, key string, entry *PersistedAnnotationEntry) error {

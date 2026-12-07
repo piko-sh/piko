@@ -96,3 +96,9 @@ func getComponentsJSURL(daemon_frontend.CoreRuntimeBuild) string {
 //
 // Returns string which is always empty.
 func getRuntimeRecoveryURL() string { return "" }
+
+// getFrontendAssetsGeneration returns zero in WASM builds because frontend shell assets
+// are constant.
+//
+// Returns uint64 which is always zero.
+func getFrontendAssetsGeneration() uint64 { return 0 }

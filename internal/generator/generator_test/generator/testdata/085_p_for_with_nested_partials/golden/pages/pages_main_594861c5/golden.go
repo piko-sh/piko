@@ -47,7 +47,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -95,7 +95,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 			partials_item_card_e11b3960Data_item_card_item_id_item_id_item_name_item_name_db0b718d, partials_item_card_e11b3960Meta_item_card_item_id_item_id_item_name_item_name_db0b718d, partials_item_card_e11b3960Err_item_card_item_id_item_id_item_name_item_name_db0b718d := partials_item_card_e11b3960.Render(r, props_item_card_item_id_item_id_item_name_item_name_db0b718d)
 			if partials_item_card_e11b3960Err_item_card_item_id_item_id_item_name_item_name_db0b718d != nil {
 				diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_item_card_e11b3960Err_item_card_item_id_item_id_item_name_item_name_db0b718d.Error(), "R002", "", "Partial Render() error for partials_item_card_e11b3960", 0, 0)
-				return nil, pikoruntime.InternalMetadata{}, diagnostics
+				return nil, pikoruntime.InternalMetadata{RenderError: partials_item_card_e11b3960Err_item_card_item_id_item_id_item_name_item_name_db0b718d}, diagnostics
 			}
 			_ = partials_item_card_e11b3960Data_item_card_item_id_item_id_item_name_item_name_db0b718d
 			_ = partials_item_card_e11b3960Meta_item_card_item_id_item_id_item_name_item_name_db0b718d
@@ -104,7 +104,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 			partials_item_actions_7438833bData_item_actions_item_card_item_id_item_id_item_name_item_name_db0b718d_item_id_state_itemid_item_name_state_itemname_88a9cc54, partials_item_actions_7438833bMeta_item_actions_item_card_item_id_item_id_item_name_item_name_db0b718d_item_id_state_itemid_item_name_state_itemname_88a9cc54, partials_item_actions_7438833bErr_item_actions_item_card_item_id_item_id_item_name_item_name_db0b718d_item_id_state_itemid_item_name_state_itemname_88a9cc54 := partials_item_actions_7438833b.Render(r, props_item_actions_item_card_item_id_item_id_item_name_item_name_db0b718d_item_id_state_itemid_item_name_state_itemname_88a9cc54)
 			if partials_item_actions_7438833bErr_item_actions_item_card_item_id_item_id_item_name_item_name_db0b718d_item_id_state_itemid_item_name_state_itemname_88a9cc54 != nil {
 				diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_item_actions_7438833bErr_item_actions_item_card_item_id_item_id_item_name_item_name_db0b718d_item_id_state_itemid_item_name_state_itemname_88a9cc54.Error(), "R002", "", "Partial Render() error for partials_item_actions_7438833b", 0, 0)
-				return nil, pikoruntime.InternalMetadata{}, diagnostics
+				return nil, pikoruntime.InternalMetadata{RenderError: partials_item_actions_7438833bErr_item_actions_item_card_item_id_item_id_item_name_item_name_db0b718d_item_id_state_itemid_item_name_state_itemname_88a9cc54}, diagnostics
 			}
 			_ = partials_item_actions_7438833bData_item_actions_item_card_item_id_item_id_item_name_item_name_db0b718d_item_id_state_itemid_item_name_state_itemname_88a9cc54
 			_ = partials_item_actions_7438833bMeta_item_actions_item_card_item_id_item_id_item_name_item_name_db0b718d_item_id_state_itemid_item_name_state_itemname_88a9cc54
@@ -252,6 +252,7 @@ func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("<h1 partial=\"pages_main_594861c5\" p-key=\"r.0:0\">Items List</h1>")
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "items"}}
 	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_item_card_e11b3960"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "item_card"}, pikoruntime.HTMLAttribute{Name: "class", Value: "item-card"}}

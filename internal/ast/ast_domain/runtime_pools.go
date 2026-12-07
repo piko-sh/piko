@@ -142,6 +142,7 @@ func (ast *TemplateAST) Reset() {
 	ast.SourceSize = 0
 	ast.Tidied = false
 	ast.isPooled = false
+	ast.takeDirectBody().release()
 }
 
 // GetRuntimeAnnotation fetches a RuntimeAnnotation from the pool. The returned annotation
@@ -217,36 +218,50 @@ func GetRootNodesSlice(capacity int) []*TemplateNode {
 	}
 	switch {
 	case capacity <= 1:
-		return rootNodesPool1.Load().Get().([]*TemplateNode)[:0]
+		return getPooledRootNodes(rootNodesPool1.Load(), 1)
 	case capacity <= 2:
-		return rootNodesPool2.Load().Get().([]*TemplateNode)[:0]
+		return getPooledRootNodes(rootNodesPool2.Load(), 2)
 	case capacity <= 4:
-		return rootNodesPool4.Load().Get().([]*TemplateNode)[:0]
+		return getPooledRootNodes(rootNodesPool4.Load(), 4)
 	case capacity <= 6:
-		return rootNodesPool6.Load().Get().([]*TemplateNode)[:0]
+		return getPooledRootNodes(rootNodesPool6.Load(), 6)
 	case capacity <= 8:
-		return rootNodesPool8.Load().Get().([]*TemplateNode)[:0]
+		return getPooledRootNodes(rootNodesPool8.Load(), 8)
 	case capacity <= 10:
-		return rootNodesPool10.Load().Get().([]*TemplateNode)[:0]
+		return getPooledRootNodes(rootNodesPool10.Load(), 10)
 	case capacity <= 12:
-		return rootNodesPool12.Load().Get().([]*TemplateNode)[:0]
+		return getPooledRootNodes(rootNodesPool12.Load(), 12)
 	case capacity <= 16:
-		return rootNodesPool16.Load().Get().([]*TemplateNode)[:0]
+		return getPooledRootNodes(rootNodesPool16.Load(), 16)
 	case capacity <= 24:
-		return rootNodesPool24.Load().Get().([]*TemplateNode)[:0]
+		return getPooledRootNodes(rootNodesPool24.Load(), 24)
 	case capacity <= 32:
-		return rootNodesPool32.Load().Get().([]*TemplateNode)[:0]
+		return getPooledRootNodes(rootNodesPool32.Load(), 32)
 	case capacity <= 48:
-		return rootNodesPool48.Load().Get().([]*TemplateNode)[:0]
+		return getPooledRootNodes(rootNodesPool48.Load(), 48)
 	case capacity <= 64:
-		return rootNodesPool64.Load().Get().([]*TemplateNode)[:0]
+		return getPooledRootNodes(rootNodesPool64.Load(), 64)
 	case capacity <= 96:
-		return rootNodesPool96.Load().Get().([]*TemplateNode)[:0]
+		return getPooledRootNodes(rootNodesPool96.Load(), 96)
 	case capacity <= 128:
-		return rootNodesPool128.Load().Get().([]*TemplateNode)[:0]
+		return getPooledRootNodes(rootNodesPool128.Load(), 128)
 	default:
 		return make([]*TemplateNode, 0, capacity)
 	}
+}
+
+// getPooledRootNodes obtains an empty root-node slice.
+//
+// Takes pool (*sync.Pool) which supplies reusable slices.
+// Takes bucketCap (int) which sets the capacity to allocate if the pool has no suitable
+// slice.
+//
+// Returns []*TemplateNode which has length zero.
+func getPooledRootNodes(pool *sync.Pool, bucketCap int) []*TemplateNode {
+	if slice, ok := pool.Get().([]*TemplateNode); ok {
+		return slice[:0]
+	}
+	return make([]*TemplateNode, 0, bucketCap)
 }
 
 // PutRootNodesSlice returns a RootNodes slice to its pool for reuse.

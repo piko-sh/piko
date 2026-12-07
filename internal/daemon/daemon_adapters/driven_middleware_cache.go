@@ -34,6 +34,7 @@ import (
 	"github.com/cespare/xxhash/v2"
 	"github.com/go-chi/chi/v5"
 	"golang.org/x/sync/singleflight"
+	"piko.sh/piko/internal/boundedmemo"
 	"piko.sh/piko/internal/capabilities/capabilities_domain"
 	"piko.sh/piko/internal/capabilities/capabilities_dto"
 
@@ -54,8 +55,9 @@ const (
 	// htmlBufferPoolSize is the size in bytes to pre-allocate for HTML page buffers.
 	htmlBufferPoolSize = 8192
 
-	// mapCarrierPoolSize is the initial size for MapCarrier maps in the pool.
-	mapCarrierPoolSize = 16
+	// defaultMaxCacheablePageBytes caps the response size buffered by readAndCompressStream
+	// when caching a page response (16 MiB).
+	defaultMaxCacheablePageBytes int64 = 16 << 20
 
 	// cacheKeyLen is the total length of a cache key: "page:" (5) plus 16 hex digits equals
 	// 21.
@@ -120,6 +122,10 @@ var (
 	// the cached page.
 	errPageLinksTooLong = errors.New("page Link headers are too long to store")
 
+	// errCacheablePageTooLarge is returned when a response stream exceeds the configured
+	// MaxCacheablePageBytes limit.
+	errCacheablePageTooLarge = errors.New("cacheable page response exceeds maximum size")
+
 	// htmlBufferPool is a sync.Pool of pre-grown byte buffers for HTML page rendering.
 	htmlBufferPool = sync.Pool{
 		New: func() any {
@@ -139,14 +145,6 @@ var (
 		}
 		return m
 	}()
-
-	// mapCarrierPool provides reusable MapCarrier maps for OTel context propagation.
-	// Pre-sized for typical HTTP header count.
-	mapCarrierPool = sync.Pool{
-		New: func() any {
-			return make(propagation.MapCarrier, mapCarrierPoolSize)
-		},
-	}
 
 	// xxhashDigestPool provides reusable xxhash Digest instances for cache key generation.
 	// It avoids intermediate string allocations from concatenation in
@@ -211,6 +209,8 @@ var (
 			return &pipeResponseWriter{
 				header:     make(http.Header, pipeResponseWriterHeaderSize),
 				Writer:     nil,
+				overflow:   nil,
+				written:    0,
 				statusCode: 0,
 			}
 		},
@@ -219,6 +219,10 @@ var (
 
 // CacheMiddlewareConfig configures the cache middleware behaviour.
 type CacheMiddlewareConfig struct {
+	// MaxCacheablePageBytes limits the maximum number of bytes read from an upstream
+	// response stream when caching a page; defaults to defaultMaxCacheablePageBytes if <= 0.
+	MaxCacheablePageBytes int64
+
 	// StreamCompressionLevel sets the compression level for streamed responses. A value of 0
 	// uses the default level.
 	StreamCompressionLevel int
@@ -226,6 +230,11 @@ type CacheMiddlewareConfig struct {
 	// CacheWriteConcurrency limits the number of cache writes that can run at once; defaults
 	// to defaultCacheWriteConcurrency if <= 0.
 	CacheWriteConcurrency int
+
+	// MaxRememberedOversizedPages limits how many pages that passed MaxCacheablePageBytes
+	// are remembered, so later requests for them skip the buffering; defaults to
+	// defaultMaxRememberedOversizedPages if <= 0.
+	MaxRememberedOversizedPages int
 
 	// PersistenceDisabled turns off background persistence of rendered pages.
 	PersistenceDisabled bool
@@ -346,6 +355,15 @@ type CacheMiddleware struct {
 	// outlive that server.
 	runtimeKey string
 
+	// oversizedPages maps the artefact IDs of pages that passed the cacheable size limit to
+	// the time the cache should try them again. Until then they are streamed without
+	// buffering.
+	oversizedPages *boundedmemo.Memo[string, time.Time]
+
+	// oversizedPageWarnings records the routes already warned about for passing the
+	// cacheable size limit, so each route is logged once.
+	oversizedPageWarnings sync.Map
+
 	// config holds the cache middleware settings.
 	config CacheMiddlewareConfig
 }
@@ -376,6 +394,12 @@ func NewCacheMiddleware(
 	if config.StreamCompressionLevel == 0 {
 		config.StreamCompressionLevel = defaultStreamCompressionLevel
 	}
+	if config.MaxCacheablePageBytes <= 0 {
+		config.MaxCacheablePageBytes = defaultMaxCacheablePageBytes
+	}
+	if config.MaxRememberedOversizedPages <= 0 {
+		config.MaxRememberedOversizedPages = defaultMaxRememberedOversizedPages
+	}
 
 	routeMap := make(map[string]string)
 	for _, key := range manifest.GetKeys() {
@@ -395,14 +419,16 @@ func NewCacheMiddleware(
 	}
 
 	return &CacheMiddleware{
-		registryService:   registryService,
-		capabilityService: capabilityService,
-		manifest:          manifest,
-		requestGroup:      singleflight.Group{},
-		routeMap:          routeMap,
-		writeLimiter:      make(chan struct{}, config.CacheWriteConcurrency),
-		runtimeKey:        cacheRuntimeKey(daemon_frontend.RuntimeVersion(), config.CoreRuntimeBuild),
-		config:            config,
+		registryService:       registryService,
+		capabilityService:     capabilityService,
+		manifest:              manifest,
+		requestGroup:          singleflight.Group{},
+		routeMap:              routeMap,
+		writeLimiter:          make(chan struct{}, config.CacheWriteConcurrency),
+		runtimeKey:            cacheRuntimeKey(daemon_frontend.RuntimeVersion(), config.CoreRuntimeBuild),
+		oversizedPages:        boundedmemo.New(boundedmemo.WithMaxEntries[string, time.Time](config.MaxRememberedOversizedPages)),
+		oversizedPageWarnings: sync.Map{},
+		config:                config,
 	}
 }
 
@@ -436,6 +462,10 @@ func (m *CacheMiddleware) Handle(next http.Handler) http.Handler {
 		}
 
 		artefactID := generateCacheArtefactID(request, policy, m.runtimeKey)
+		if m.isKnownOversizedPage(artefactID) {
+			handleNonCacheableStream(w, request, next)
+			return
+		}
 
 		if m.tryCacheHit(ctx, w, request, artefactID, policy.MaxAgeSeconds) {
 			return
@@ -494,14 +524,45 @@ func (m *CacheMiddleware) servesFromCache(
 func (m *CacheMiddleware) lookupManifestKey(ctx context.Context) (string, bool) {
 	ctx, l := logger_domain.From(ctx, log)
 	routeCtx := chi.RouteContext(ctx)
-	pattern := strings.TrimSpace(routeCtx.RoutePattern())
-	manifestKey, ok := m.routeMap[pattern]
+	pattern := matchedRoutePattern(routeCtx)
+	manifestKey, ok := m.routeMap[strings.TrimSpace(pattern)]
 	if !ok {
 		l.Trace(ctx, "No cache mapping for route pattern, passing through",
-			logger_domain.String("pattern", routeCtx.RoutePattern()))
+			logger_domain.String("pattern", pattern))
 		return "", false
 	}
 	return manifestKey, true
+}
+
+// matchedRoutePattern returns the same value as chi's Context.RoutePattern, without
+// joining the patterns when the route was matched directly or under a "/*" mount. Those
+// are the common cases, and chi's version joins and rewrites the pattern each call.
+//
+// Takes routeCtx (*chi.Context) which is the request's route context; nil is allowed.
+//
+// Returns string which is the matched route pattern.
+func matchedRoutePattern(routeCtx *chi.Context) string {
+	if routeCtx == nil {
+		return ""
+	}
+	patterns := routeCtx.RoutePatterns
+	var single string
+	switch {
+	case len(patterns) == 1:
+		single = patterns[0]
+	case len(patterns) == 2 && patterns[0] == "/*" && strings.HasPrefix(patterns[1], "/"):
+		single = patterns[1]
+	default:
+		return routeCtx.RoutePattern()
+	}
+	if strings.Contains(single, "/*/") {
+		return routeCtx.RoutePattern()
+	}
+	if single != "/" {
+		single = strings.TrimSuffix(single, "//")
+		single = strings.TrimSuffix(single, "/")
+	}
+	return single
 }
 
 // getCachePolicy retrieves the cache policy for a page entry.
@@ -568,6 +629,11 @@ func (m *CacheMiddleware) tryCacheHit(
 // generateAndServeResponse creates a new response using singleflight protection and sends
 // it to the client.
 //
+// A page larger than the cacheable size limit stops being buffered once the limit is
+// passed, so neither the raw nor the compressed copy grows past it. The request that
+// started the render then streams the same render on to its client without caching it,
+// and followers of that render render the page again for themselves.
+//
 // Takes w (http.ResponseWriter) which receives the generated response.
 // Takes r (*http.Request) which provides the incoming request details.
 // Takes next (http.Handler) which generates the original response.
@@ -598,6 +664,10 @@ func (m *CacheMiddleware) generateAndServeResponse(
 			w.WriteHeader(http.StatusNoContent)
 			return
 		}
+		if oversized, isOversized := errors.AsType[*oversizedPageError](err); isOversized {
+			m.serveOversizedPage(ctx, w, r, next, oversized, rendered)
+			return
+		}
 		l.Error(ctx, "Handler/cache generation failed", logger_domain.Error(err))
 		http.Error(w, "Could not generate page", http.StatusInternalServerError)
 		return
@@ -616,7 +686,18 @@ func (m *CacheMiddleware) generateAndServeResponse(
 	m.serveJITResult(w, r.WithContext(ctx), jit, maxAgeSeconds)
 }
 
-// readAndCompressStream reads content from stream, optionally compressing it.
+// maxCacheablePageBytes returns the effective byte limit for cached page responses.
+//
+// Returns int64 which is the configured limit, or the default for a nonpositive setting.
+func (m *CacheMiddleware) maxCacheablePageBytes() int64 {
+	if m.config.MaxCacheablePageBytes > 0 {
+		return m.config.MaxCacheablePageBytes
+	}
+	return defaultMaxCacheablePageBytes
+}
+
+// readAndCompressStream reads content from stream, optionally compressing it. The stream
+// is already bounded by MaxCacheablePageBytes, so it is read in full.
 //
 // Takes stream (io.Reader) which provides the content to read.
 // Takes encoding (string) which specifies the compression encoding to apply.
@@ -669,8 +750,10 @@ func (m *CacheMiddleware) generateAndCacheResponse(
 	ctx := r.Context()
 	ctx, l := logger_domain.From(ctx, log)
 
+	limit := m.maxCacheablePageBytes()
+	overflow := &pageOverflow{header: nil, limit: limit, statusCode: 0}
 	pr, pw := io.Pipe()
-	upstreamStatus := serveUpstreamIntoPipe(ctx, r, next, pw)
+	upstreamStatus := serveUpstreamIntoPipe(ctx, r, next, pw, overflow)
 
 	rawHTMLBuffer := getHTMLBuffer()
 	bufferHandedOff := false
@@ -680,7 +763,8 @@ func (m *CacheMiddleware) generateAndCacheResponse(
 		}
 	}()
 
-	streamForCompression := io.TeeReader(pr, rawHTMLBuffer)
+	source := &boundedPageReader{reader: pr, remaining: limit, exceeded: false}
+	streamForCompression := io.TeeReader(source, rawHTMLBuffer)
 	encodingForUser, capabilityToUse := determineCompression(r.Header.Get("Accept-Encoding"))
 
 	contentForUser, err := m.readAndCompressStream(ctx, streamForCompression, encodingForUser, capabilityToUse)
@@ -688,6 +772,10 @@ func (m *CacheMiddleware) generateAndCacheResponse(
 		_ = pr.CloseWithError(err)
 		<-upstreamStatus
 		return nil, fmt.Errorf("reading and compressing response stream: %w", err)
+	}
+	if source.exceeded {
+		bufferHandedOff = true
+		return nil, newOversizedPageError(rawHTMLBuffer, pr, upstreamStatus, overflow, artefactID)
 	}
 
 	upstream := <-upstreamStatus
@@ -941,6 +1029,13 @@ type pipeResponseWriter struct {
 	// header stores the HTTP response headers.
 	header http.Header
 
+	// overflow receives the committed status and headers once the body passes the cacheable
+	// size limit, so the page can be streamed on uncached; nil disables it.
+	overflow *pageOverflow
+
+	// written counts the body bytes written so far.
+	written int64
+
 	// statusCode holds the HTTP status code; defaults to 200 OK.
 	statusCode int
 }
@@ -959,6 +1054,7 @@ func (w *pipeResponseWriter) Header() http.Header {
 // Returns int which is the number of bytes written.
 // Returns error when the write fails.
 func (w *pipeResponseWriter) Write(p []byte) (int, error) {
+	w.recordOverflow(len(p))
 	return w.Writer.Write(p)
 }
 
@@ -981,16 +1077,45 @@ func (w *pipeResponseWriter) Flush() {
 	}
 }
 
-// response describes what the handler sent. It copies the headers it needs, all of them
-// for a response that is forwarded and the Link values for a 200 OK page, because the
-// writer goes back to its pool.
+// recordOverflow captures the response status and headers on the first write past the
+// cacheable size limit.
+//
+// The handler records the overflow before writing to the pipe so the reader sees the
+// record with the extra bytes.
+//
+// Takes length (int) which counts the body bytes about to be written.
+func (w *pipeResponseWriter) recordOverflow(length int) {
+	if w.overflow == nil || w.overflow.header != nil {
+		return
+	}
+	w.written += int64(length)
+	if w.written <= w.overflow.limit {
+		return
+	}
+	w.overflow.header = w.header.Clone()
+	if w.overflow.header == nil {
+		w.overflow.header = make(http.Header)
+	}
+	w.overflow.statusCode = w.statusCode
+}
+
+// response copies response metadata before the writer returns to its pool.
+//
+// A 200 OK page keeps only Link headers. Forwarded responses keep all headers. In both
+// cases, Link values containing the request's CSP token are dropped.
 //
 // Returns upstreamResponse which holds the final status and the copied headers.
 func (w *pipeResponseWriter) response() upstreamResponse {
 	if w.statusCode != http.StatusOK {
-		return upstreamResponse{forwardedHeader: w.header.Clone(), links: nil, statusCode: w.statusCode}
+		forwarded := w.header.Clone()
+		if links := withoutLinkCSPTokens(forwarded[headerLink]); links != nil {
+			forwarded[headerLink] = links
+		} else {
+			delete(forwarded, headerLink)
+		}
+		return upstreamResponse{forwardedHeader: forwarded, links: nil, statusCode: w.statusCode}
 	}
-	return upstreamResponse{forwardedHeader: nil, links: slices.Clone(w.header[headerLink]), statusCode: w.statusCode}
+	return upstreamResponse{forwardedHeader: nil, links: withoutLinkCSPTokens(w.header[headerLink]), statusCode: w.statusCode}
 }
 
 // getHTMLBuffer gets a buffer from the pool for HTML content.
@@ -1318,19 +1443,7 @@ func extractOTelContextFromRequest(r *http.Request) (context.Context, bool) {
 		return ctx, false
 	}
 
-	carrier, ok := mapCarrierPool.Get().(propagation.MapCarrier)
-	if !ok {
-		carrier = make(propagation.MapCarrier, mapCarrierPoolSize)
-	}
-	clear(carrier)
-
-	for k, v := range r.Header {
-		if len(v) > 0 {
-			carrier.Set(k, v[0])
-		}
-	}
-	result := otel.GetTextMapPropagator().Extract(ctx, carrier)
-	mapCarrierPool.Put(carrier)
+	result := otel.GetTextMapPropagator().Extract(ctx, propagation.HeaderCarrier(r.Header))
 
 	if pctx := daemon_dto.PikoRequestCtxFromContext(result); pctx != nil {
 		pctx.OtelExtracted = true
@@ -1408,14 +1521,16 @@ func selectBestVariantForRequest(
 	artefact *registry_dto.ArtefactMeta,
 	acceptEncoding string,
 ) variantSelectionResult {
+	source := artefact.ServableVariantByID(variantSource, "")
+
 	if strings.Contains(acceptEncoding, encodingBrotli) {
-		if v := findVariantByTag(artefact, logFieldContentEnc, encodingBrotli); v != nil {
+		if v := selectEncodedPageVariant(artefact, source, encodingBrotli); v != nil {
 			return variantSelectionResult{variant: v, variantName: "brotli"}
 		}
 	}
 
 	if strings.Contains(acceptEncoding, encodingGzip) {
-		if v := findVariantByTag(artefact, logFieldContentEnc, encodingGzip); v != nil {
+		if v := selectEncodedPageVariant(artefact, source, encodingGzip); v != nil {
 			return variantSelectionResult{variant: v, variantName: encodingGzip}
 		}
 	}
@@ -1424,46 +1539,74 @@ func selectBestVariantForRequest(
 		return variantSelectionResult{variant: v, variantName: "minified-html"}
 	}
 
-	if v := findVariantByID(artefact.ActualVariants, variantSource); v != nil {
-		return variantSelectionResult{variant: v, variantName: variantSource}
+	if source != nil {
+		return variantSelectionResult{variant: source, variantName: variantSource}
 	}
 
 	return variantSelectionResult{}
 }
 
-// findVariantByTag searches for a variant with a given metadata tag value.
+// selectEncodedPageVariant returns a cached page's variant in the given encoding.
+//
+// With a source, the encoded variant must derive from it (see
+// registry_dto.ArtefactMeta.SelectEncodedVariant), so a page is never served with a
+// compressed body from an earlier render. A record without a source variant falls back to
+// the servable variant carrying the encoding tag.
+//
+// Takes artefact (*registry_dto.ArtefactMeta) which holds the page's variants.
+// Takes source (*registry_dto.Variant) which is the page's servable source, or nil.
+// Takes encoding (string) which is the content encoding wanted.
+//
+// Returns *registry_dto.Variant which is the encoded variant, or nil when none applies.
+func selectEncodedPageVariant(artefact *registry_dto.ArtefactMeta, source *registry_dto.Variant, encoding string) *registry_dto.Variant {
+	if source != nil {
+		return artefact.SelectEncodedVariant(source, encoding)
+	}
+	return findVariantByTag(artefact, logFieldContentEnc, encoding)
+}
+
+// findVariantByTag returns the variant to serve among those with a given metadata tag
+// value.
+//
+// Several variants can carry the same tag, for example the previous build's chain and the
+// one a running server compiled after a change, so the choice is the registry's servable
+// variant (registry_dto.ArtefactMeta.ServableVariantMatching), which respects status and
+// validity, rather than the first listed.
 //
 // Takes artefact (*registry_dto.ArtefactMeta) which holds the variants to search.
 // Takes key (string) which is the metadata tag name to match.
 // Takes value (string) which is the tag value to find.
 //
-// Returns *registry_dto.Variant which is the matching variant, or nil if no variant has
+// Returns *registry_dto.Variant which is the variant to serve, or nil if no variant has
 // the given tag value.
 func findVariantByTag(artefact *registry_dto.ArtefactMeta, key, value string) *registry_dto.Variant {
-	for i := range artefact.ActualVariants {
-		v := &artefact.ActualVariants[i]
-		if tagValue, ok := v.MetadataTags.GetByName(key); ok && tagValue == value {
-			return v
-		}
-	}
-	return nil
+	return artefact.ServableVariantMatching(func(variant *registry_dto.Variant) bool {
+		tagValue, ok := variant.MetadataTags.GetByName(key)
+		return ok && tagValue == value
+	}, "")
 }
 
 // getPipeResponseWriter gets a pipeResponseWriter from the pool.
 //
 // Takes pw (*io.PipeWriter) which is the underlying writer for the response.
+// Takes overflow (*pageOverflow) which receives the committed response once the body
+// passes the cacheable size limit; nil disables the check.
 //
 // Returns *pipeResponseWriter which is ready to use with status set to OK.
-func getPipeResponseWriter(pw *io.PipeWriter) *pipeResponseWriter {
+func getPipeResponseWriter(pw *io.PipeWriter, overflow *pageOverflow) *pipeResponseWriter {
 	prw, ok := pipeResponseWriterPool.Get().(*pipeResponseWriter)
 	if !ok {
 		prw = &pipeResponseWriter{
 			header:     make(http.Header, pipeResponseWriterHeaderSize),
 			Writer:     nil,
+			overflow:   nil,
+			written:    0,
 			statusCode: 0,
 		}
 	}
 	prw.Writer = pw
+	prw.overflow = overflow
+	prw.written = 0
 	prw.statusCode = http.StatusOK
 	clear(prw.header)
 	return prw
@@ -1478,6 +1621,8 @@ func newPipeResponseWriter(pw *io.PipeWriter) *pipeResponseWriter {
 	return &pipeResponseWriter{
 		Writer:     pw,
 		header:     make(http.Header),
+		overflow:   nil,
+		written:    0,
 		statusCode: http.StatusOK,
 	}
 }
@@ -1489,12 +1634,11 @@ func newPipeResponseWriter(pw *io.PipeWriter) *pipeResponseWriter {
 // Takes prw (*pipeResponseWriter) which is the writer to release.
 func releasePipeResponseWriter(prw *pipeResponseWriter) {
 	prw.Writer = nil
+	prw.overflow = nil
 	if len(prw.header) > pipeResponseWriterMaxRetainedHeaders {
 		return
 	}
-	for k := range prw.header {
-		delete(prw.header, k)
-	}
+	clear(prw.header)
 	pipeResponseWriterPool.Put(prw)
 }
 
@@ -1504,12 +1648,16 @@ func releasePipeResponseWriter(prw *pipeResponseWriter) {
 // Takes next (http.Handler) which renders the response.
 // Takes pw (*io.PipeWriter) which receives the body and is closed when next returns or
 // panics, so the reader always sees the end of the stream.
+// Takes overflow (*pageOverflow) which receives the committed response once the body
+// passes the cacheable size limit.
 //
 // Returns <-chan upstreamResponse which receives the upstream response exactly once,
 // after next has returned and pw is closed. Its status is the code next wrote, or 500
 // when it panicked. Receiving from it joins the goroutine. A reader that stops early must
 // close the pipe reader first, so a handler waiting to write is released.
-func serveUpstreamIntoPipe(ctx context.Context, r *http.Request, next http.Handler, pw *io.PipeWriter) <-chan upstreamResponse {
+func serveUpstreamIntoPipe(
+	ctx context.Context, r *http.Request, next http.Handler, pw *io.PipeWriter, overflow *pageOverflow,
+) <-chan upstreamResponse {
 	status := make(chan upstreamResponse, 1)
 	go func() {
 		response := upstreamResponse{forwardedHeader: nil, links: nil, statusCode: http.StatusInternalServerError}
@@ -1517,7 +1665,7 @@ func serveUpstreamIntoPipe(ctx context.Context, r *http.Request, next http.Handl
 		defer func() { _ = pw.Close() }()
 		defer goroutine.RecoverPanic(ctx, "daemon.cacheMiddlewareUpstream")
 
-		recorder := getPipeResponseWriter(pw)
+		recorder := getPipeResponseWriter(pw, overflow)
 		next.ServeHTTP(recorder, r.WithContext(ctx))
 		response = recorder.response()
 		releasePipeResponseWriter(recorder)

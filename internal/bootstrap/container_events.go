@@ -41,6 +41,7 @@ import (
 // Returns error when the underlying events provider cannot be initialised.
 func (c *Container) GetEventBus() (orchestrator_domain.EventBus, error) {
 	c.eventBusOnce.Do(func() {
+		c.markServiceResolved(serviceNameEventBus)
 		ctx, l := logger_domain.From(c.GetAppContext(), log)
 		if c.eventBusOverride != nil {
 			l.Internal(ctx, "Using provided EventBus override.")
@@ -83,6 +84,7 @@ func (c *Container) GetEventBus() (orchestrator_domain.EventBus, error) {
 // Returns error when the provider could not be created.
 func (c *Container) GetEventsProvider() (events_domain.Provider, error) {
 	c.eventsProviderOnce.Do(func() {
+		c.markServiceResolved(serviceNameEventsProvider)
 		ctx, l := logger_domain.From(c.GetAppContext(), log)
 		if c.eventsProviderOverride != nil && !c.buildRefusesProvider(c.eventsProviderOverride) {
 			l.Internal(ctx, "Using provided EventsProvider override.")
@@ -119,7 +121,9 @@ func (c *Container) buildRefusesProvider(provider events_domain.Provider) bool {
 //
 // Takes provider (events_domain.Provider) which is the custom provider to use.
 func (c *Container) SetEventsProvider(provider events_domain.Provider) {
-	c.eventsProviderOverride = provider
+	if !c.applyServiceOverride(serviceNameEventsProvider, provider, func() { c.eventsProviderOverride = provider }) {
+		return
+	}
 }
 
 // createDefaultEventsProvider sets up the default GoChannel events provider.

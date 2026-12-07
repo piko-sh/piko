@@ -54,6 +54,7 @@ func newComponentRequest(
 		ModuleName:             moduleName,
 		IsEmail:                vc.IsEmail,
 		IsPdf:                  vc.IsPdf,
+		I18nEnabled:            false,
 		Policy:                 policy,
 	}
 }

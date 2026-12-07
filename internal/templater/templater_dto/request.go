@@ -365,13 +365,11 @@ func (r *RequestData) Cookies() []*http.Cookie {
 //
 // Works in both pages and partials. Use piko.Cookie(), piko.SessionCookie(), or
 // piko.ClearCookie() to create cookies with secure defaults. No-op if called outside a
-// render context.
+// render context, or after the render that owned the request has finished.
 //
 // Takes cookie (*http.Cookie) which specifies the cookie to set on the response.
 func (r *RequestData) SetCookie(cookie *http.Cookie) {
-	if acc := CookieAccumulatorFromContext(r.ctx); acc != nil {
-		acc.Add(cookie)
-	}
+	_ = AddCookieFromContext(r.ctx, cookie)
 }
 
 // PathParams returns a defensive copy of all path parameters. Prefer PathParam for single

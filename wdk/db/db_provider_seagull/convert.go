@@ -36,6 +36,11 @@ import (
 type migrationService struct {
 	// inner is the Seagull migrator.
 	inner *migrate.Migrator
+
+	// history upgrades an older history table before the first call that writes to it, or is
+	// nil when the dialect needs no upgrade. Status and Validate only read, so they never
+	// change the table.
+	history *historyUpgrade
 }
 
 var (
@@ -52,6 +57,9 @@ var (
 // Returns error when applying migrations fails or panics.
 func (s *migrationService) Up(ctx context.Context) (int, error) {
 	return guard(ctx, "applying migrations", func() (int, error) {
+		if err := s.history.ensure(ctx); err != nil {
+			return 0, err
+		}
 		applied, err := s.inner.Up(ctx)
 		return applied, translateError(err)
 	})
@@ -65,6 +73,9 @@ func (s *migrationService) Up(ctx context.Context) (int, error) {
 // Returns error when reverting migrations fails or panics.
 func (s *migrationService) Down(ctx context.Context, steps int) (int, error) {
 	return guard(ctx, "reverting migrations", func() (int, error) {
+		if err := s.history.ensure(ctx); err != nil {
+			return 0, err
+		}
 		reverted, err := s.inner.Down(ctx, steps)
 		return reverted, translateError(err)
 	})
@@ -78,11 +89,16 @@ func (s *migrationService) Down(ctx context.Context, steps int) (int, error) {
 // editing migration history fails. A panic while forcing the version returns an error.
 func (s *migrationService) Force(ctx context.Context, version int64) error {
 	return guardError(ctx, "forcing a migration version", func() error {
+		if err := s.history.ensure(ctx); err != nil {
+			return err
+		}
 		return translateError(s.inner.Force(ctx, version))
 	})
 }
 
-// Status reports every migration and whether it has been applied.
+// Status reports every migration and whether it has been applied. It does not upgrade an
+// older history table; on such a table it returns an error that says how to add the
+// missing columns.
 //
 // Returns []sqldb_dto.MigrationStatus which is ordered by version.
 // Returns error when reading migration status fails or panics.
@@ -118,6 +134,9 @@ func (s *migrationService) Status(ctx context.Context) ([]sqldb_dto.MigrationSta
 // Returns error when applying migrations fails or panics.
 func (s *migrationService) UpTo(ctx context.Context, targetVersion int64) (int, error) {
 	return guard(ctx, "applying migrations", func() (int, error) {
+		if err := s.history.ensure(ctx); err != nil {
+			return 0, err
+		}
 		applied, err := s.inner.UpTo(ctx, targetVersion)
 		return applied, translateError(err)
 	})
@@ -131,12 +150,16 @@ func (s *migrationService) UpTo(ctx context.Context, targetVersion int64) (int, 
 // Returns error when reverting migrations fails or panics.
 func (s *migrationService) DownTo(ctx context.Context, targetVersion int64) (int, error) {
 	return guard(ctx, "reverting migrations", func() (int, error) {
+		if err := s.history.ensure(ctx); err != nil {
+			return 0, err
+		}
 		reverted, err := s.inner.DownTo(ctx, targetVersion)
 		return reverted, translateError(err)
 	})
 }
 
-// Validate checks applied migrations against the files.
+// Validate checks applied migrations against the files. Like Status, it only reads and
+// does not upgrade an older history table.
 //
 // Returns error when migration history cannot be verified or verification panics.
 func (s *migrationService) Validate(ctx context.Context) error {

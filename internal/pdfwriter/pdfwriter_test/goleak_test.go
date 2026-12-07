@@ -19,11 +19,22 @@
 package pdfwriter_test
 
 import (
+	"fmt"
+	"os"
 	"testing"
 
+	"piko.sh/piko/internal/pdfwriter/pdfwriter_domain"
 	"piko.sh/piko/internal/testutil/leakcheck"
 )
 
 func TestMain(m *testing.M) {
-	leakcheck.VerifyTestMain(m)
+	code := m.Run()
+	pdfwriter_domain.ShutdownFontSubsetCache()
+	if code == 0 {
+		if err := leakcheck.FindLeaks(); err != nil {
+			_, _ = fmt.Fprintf(os.Stderr, "goleak: %v\n", err)
+			code = 1
+		}
+	}
+	os.Exit(code)
 }

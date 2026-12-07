@@ -248,3 +248,43 @@ func TestRuntimeRecoveryScript_IsAClassicScriptSharingTheReloadLimit(t *testing.
 	assert.Contains(t, text, `"/_piko/dist/"`)
 	assert.Contains(t, text, `"/_piko/assets/pk-js/"`)
 }
+
+func TestAssetStore_InitLookupCompressionAndCustomModules(t *testing.T) {
+	previousStore := assetStore
+	previousSRI := IsSRIEnabled()
+	t.Cleanup(func() {
+		assetStore = previousStore
+		SetSRIEnabled(previousSRI)
+	})
+
+	assetStore = nil
+	err := RegisterCustomModule(t.Context(), "early", []byte("export {}"), `"etag"`)
+	require.Error(t, err)
+
+	require.NoError(t, InitAssetStore(t.Context()))
+
+	basePath := "built/ppframework.core.min.es.js"
+	asset, found := GetAsset(t.Context(), basePath)
+	require.True(t, found)
+	require.NotNil(t, asset)
+	assert.True(t, asset.Embedded)
+	assert.NotEmpty(t, asset.Content)
+	assert.Equal(t, "application/javascript; charset=utf-8", asset.MimeType)
+
+	_, missing := GetAsset(t.Context(), "built/does-not-exist.js")
+	assert.False(t, missing)
+
+	assert.Equal(t, basePath, DetermineBestAssetPath(t.Context(), basePath, ""))
+	brOrBase := DetermineBestAssetPath(t.Context(), basePath, "br, gzip")
+	assert.Contains(t, []string{basePath + ".br", basePath + ".gz", basePath}, brOrBase)
+	gzOrBase := DetermineBestAssetPath(t.Context(), basePath, "gzip")
+	assert.Contains(t, []string{basePath + ".gz", basePath}, gzOrBase)
+
+	require.NoError(t, RegisterCustomModule(t.Context(), "widget", []byte("export const w = 1;"), `"w1"`))
+	customAsset, customFound := GetAsset(t.Context(), "built/ppframework.widget.min.js")
+	require.True(t, customFound)
+	assert.False(t, customAsset.Embedded)
+	assert.Equal(t, `"w1"`, customAsset.ETag)
+
+	assert.Equal(t, ComputeSRIHash([]byte("missing-sri")), loadAssetSRI(t.Context(), "built/nonexistent-sri.js", []byte("missing-sri")))
+}

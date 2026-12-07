@@ -37,7 +37,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -56,7 +56,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	testdata_modules_ui_components_components_buttonwithutils_9d255c0cData_btn_0d50974e, testdata_modules_ui_components_components_buttonwithutils_9d255c0cMeta_btn_0d50974e, testdata_modules_ui_components_components_buttonwithutils_9d255c0cErr_btn_0d50974e := testdata_modules_ui_components_components_buttonwithutils_9d255c0c.Render(r, props_btn_0d50974e)
 	if testdata_modules_ui_components_components_buttonwithutils_9d255c0cErr_btn_0d50974e != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, testdata_modules_ui_components_components_buttonwithutils_9d255c0cErr_btn_0d50974e.Error(), "R002", "", "Partial Render() error for testdata_modules_ui_components_components_buttonwithutils_9d255c0c", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: testdata_modules_ui_components_components_buttonwithutils_9d255c0cErr_btn_0d50974e}, diagnostics
 	}
 	_ = testdata_modules_ui_components_components_buttonwithutils_9d255c0cData_btn_0d50974e
 	_ = testdata_modules_ui_components_components_buttonwithutils_9d255c0cMeta_btn_0d50974e
@@ -65,7 +65,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	testdata_modules_ui_components_components_buttonwithutils_9d255c0cData_btn_danger_3a4b2617, testdata_modules_ui_components_components_buttonwithutils_9d255c0cMeta_btn_danger_3a4b2617, testdata_modules_ui_components_components_buttonwithutils_9d255c0cErr_btn_danger_3a4b2617 := testdata_modules_ui_components_components_buttonwithutils_9d255c0c.Render(r, props_btn_danger_3a4b2617)
 	if testdata_modules_ui_components_components_buttonwithutils_9d255c0cErr_btn_danger_3a4b2617 != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, testdata_modules_ui_components_components_buttonwithutils_9d255c0cErr_btn_danger_3a4b2617.Error(), "R002", "", "Partial Render() error for testdata_modules_ui_components_components_buttonwithutils_9d255c0c", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: testdata_modules_ui_components_components_buttonwithutils_9d255c0cErr_btn_danger_3a4b2617}, diagnostics
 	}
 	_ = testdata_modules_ui_components_components_buttonwithutils_9d255c0cData_btn_danger_3a4b2617
 	_ = testdata_modules_ui_components_components_buttonwithutils_9d255c0cMeta_btn_danger_3a4b2617
@@ -74,7 +74,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	testdata_modules_ui_components_components_buttonwithutils_9d255c0cData_btn_secondary_412732ba, testdata_modules_ui_components_components_buttonwithutils_9d255c0cMeta_btn_secondary_412732ba, testdata_modules_ui_components_components_buttonwithutils_9d255c0cErr_btn_secondary_412732ba := testdata_modules_ui_components_components_buttonwithutils_9d255c0c.Render(r, props_btn_secondary_412732ba)
 	if testdata_modules_ui_components_components_buttonwithutils_9d255c0cErr_btn_secondary_412732ba != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, testdata_modules_ui_components_components_buttonwithutils_9d255c0cErr_btn_secondary_412732ba.Error(), "R002", "", "Partial Render() error for testdata_modules_ui_components_components_buttonwithutils_9d255c0c", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: testdata_modules_ui_components_components_buttonwithutils_9d255c0cErr_btn_secondary_412732ba}, diagnostics
 	}
 	_ = testdata_modules_ui_components_components_buttonwithutils_9d255c0cData_btn_secondary_412732ba
 	_ = testdata_modules_ui_components_components_buttonwithutils_9d255c0cMeta_btn_secondary_412732ba
@@ -194,32 +194,40 @@ func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("<h1 partial=\"pages_main_594861c5\" p-key=\"r.0:0\">External Module pkg/ Code Test</h1>")
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
+	staticNode_2.IsHoisted = true
 	staticNode_2.PrerenderedHTML = []byte("<p partial=\"pages_main_594861c5\" p-key=\"r.0:1\">This page uses ButtonWithUtils component from ui-components module.</p>")
 	staticNode_3 = &pikoruntime.TemplateNode{}
 	staticNode_3.NodeType = pikoruntime.NodeElement
+	staticNode_3.IsHoisted = true
 	staticNode_3.PrerenderedHTML = []byte("<p partial=\"pages_main_594861c5\" p-key=\"r.0:2\">That component imports helper functions from github.com/example/ui-components/pkg/utils.</p>")
 	staticNode_4 = &pikoruntime.TemplateNode{}
 	staticNode_4.NodeType = pikoruntime.NodeElement
+	staticNode_4.IsHoisted = true
 	staticNode_4.PrerenderedHTML = []byte("<p partial=\"pages_main_594861c5\" p-key=\"r.0:3\">This tests that external components can reference their own module&#39;s Go packages.</p>")
 	staticNode_5 = &pikoruntime.TemplateNode{}
 	staticNode_5.NodeType = pikoruntime.NodeElement
+	staticNode_5.IsHoisted = true
 	staticNode_5.PrerenderedHTML = []byte("<hr partial=\"pages_main_594861c5\" p-key=\"r.0:4\" />")
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:5"}, pikoruntime.HTMLAttribute{Name: "class", Value: "button-showcase"}}
 	staticNode_6 = &pikoruntime.TemplateNode{}
 	staticNode_6.NodeType = pikoruntime.NodeElement
+	staticNode_6.IsHoisted = true
 	staticNode_6.PrerenderedHTML = []byte("<h2 partial=\"pages_main_594861c5\" p-key=\"r.0:5:0\">Primary Button</h2>")
 	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "testdata_modules_ui_components_components_buttonwithutils_9d255c0c"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "components/ButtonWithUtils"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:5:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "btn"}, pikoruntime.HTMLAttribute{Name: "p-attr:class", Value: "state.CssClass"}}
 	staticAttrs_4 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "testdata_modules_ui_components_components_buttonwithutils_9d255c0c"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:5:1:0"}}
 	staticNode_7 = &pikoruntime.TemplateNode{}
 	staticNode_7.NodeType = pikoruntime.NodeElement
+	staticNode_7.IsHoisted = true
 	staticNode_7.PrerenderedHTML = []byte("<h2 partial=\"pages_main_594861c5\" p-key=\"r.0:5:2\">Secondary Button</h2>")
 	staticAttrs_5 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "testdata_modules_ui_components_components_buttonwithutils_9d255c0c"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "components/ButtonWithUtils"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:5:3"}, pikoruntime.HTMLAttribute{Name: "class", Value: "btn"}, pikoruntime.HTMLAttribute{Name: "p-attr:class", Value: "state.CssClass"}}
 	staticAttrs_6 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "testdata_modules_ui_components_components_buttonwithutils_9d255c0c"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:5:3:0"}}
 	staticNode_8 = &pikoruntime.TemplateNode{}
 	staticNode_8.NodeType = pikoruntime.NodeElement
+	staticNode_8.IsHoisted = true
 	staticNode_8.PrerenderedHTML = []byte("<h2 partial=\"pages_main_594861c5\" p-key=\"r.0:5:4\">Danger Button</h2>")
 	staticAttrs_7 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "testdata_modules_ui_components_components_buttonwithutils_9d255c0c"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "components/ButtonWithUtils"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:5:5"}, pikoruntime.HTMLAttribute{Name: "class", Value: "btn"}, pikoruntime.HTMLAttribute{Name: "p-attr:class", Value: "state.CssClass"}}
 	staticAttrs_8 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "testdata_modules_ui_components_components_buttonwithutils_9d255c0c"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:5:5:0"}}

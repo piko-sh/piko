@@ -40,7 +40,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -59,7 +59,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_layout_ee037d9aData_my_layout_place_world_question_state_question_dd7a1ef4, partials_layout_ee037d9aMeta_my_layout_place_world_question_state_question_dd7a1ef4, partials_layout_ee037d9aErr_my_layout_place_world_question_state_question_dd7a1ef4 := partials_layout_ee037d9a.Render(r, props_my_layout_place_world_question_state_question_dd7a1ef4)
 	if partials_layout_ee037d9aErr_my_layout_place_world_question_state_question_dd7a1ef4 != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_layout_ee037d9aErr_my_layout_place_world_question_state_question_dd7a1ef4.Error(), "R002", "", "Partial Render() error for partials_layout_ee037d9a", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_layout_ee037d9aErr_my_layout_place_world_question_state_question_dd7a1ef4}, diagnostics
 	}
 	_ = partials_layout_ee037d9aData_my_layout_place_world_question_state_question_dd7a1ef4
 	_ = partials_layout_ee037d9aMeta_my_layout_place_world_question_state_question_dd7a1ef4

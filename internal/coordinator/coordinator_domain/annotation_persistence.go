@@ -104,8 +104,26 @@ type PersistedAnnotationEntry struct {
 	// identity it had then.
 	AssetIdentities map[string]string
 
+	// ShortScopeID is the deterministic short scope token assigned to the entry component.
+	ShortScopeID string
+
+	// ClosureFingerprint digests the short scope tokens of the entry's import closure.
+	ClosureFingerprint string
+
 	// Diagnostics holds the component's own annotation diagnostics.
 	Diagnostics []*ast_domain.Diagnostic
+
+	// PureRenderSummary holds a bounded syntactic pure-value expression summary of the
+	// component's side-effect-free Render Response fields, or nil when unavailable.
+	PureRenderSummary *annotator_dto.PureRenderSummary
+
+	// RenderPurity holds strictly syntactic purity facts for the component's Render
+	// function.
+	RenderPurity annotator_dto.RenderPurityFacts
+
+	// ClientRuntimeActive reports whether the project activated the client runtime when this
+	// entry was annotated.
+	ClientRuntimeActive bool
 }
 
 // AnnotationPersistenceStats counts what annotation persistence did since it was created.
@@ -256,10 +274,15 @@ func (p *AnnotationPersistence) load(ctx context.Context, key string, loader per
 	}
 	p.loaded.Add(1)
 	return &entryResult{
-		result:          persisted.Result,
-		styleDigests:    persisted.StyleDigests,
-		assetIdentities: persisted.AssetIdentities,
-		diagnostics:     persisted.Diagnostics,
+		result:              persisted.Result,
+		styleDigests:        persisted.StyleDigests,
+		assetIdentities:     persisted.AssetIdentities,
+		shortScopeID:        persisted.ShortScopeID,
+		closureFingerprint:  persisted.ClosureFingerprint,
+		diagnostics:         persisted.Diagnostics,
+		pureRenderSummary:   persisted.PureRenderSummary,
+		renderPurity:        persisted.RenderPurity,
+		clientRuntimeActive: persisted.ClientRuntimeActive,
 	}, true
 }
 
@@ -336,10 +359,15 @@ func (p *AnnotationPersistence) persist(ctx context.Context, key string, entry *
 	}
 	err := goroutine.SafeCall(ctx, annotationEntryStoreComponent, func() error {
 		return p.store.Store(ctx, key, &PersistedAnnotationEntry{
-			Result:          entry.result,
-			StyleDigests:    entry.styleDigests,
-			AssetIdentities: entry.assetIdentities,
-			Diagnostics:     entry.diagnostics,
+			Result:              entry.result,
+			StyleDigests:        entry.styleDigests,
+			AssetIdentities:     entry.assetIdentities,
+			ShortScopeID:        entry.shortScopeID,
+			ClosureFingerprint:  entry.closureFingerprint,
+			Diagnostics:         entry.diagnostics,
+			PureRenderSummary:   entry.pureRenderSummary,
+			RenderPurity:        entry.renderPurity,
+			ClientRuntimeActive: entry.clientRuntimeActive,
 		})
 	})
 	if err != nil {

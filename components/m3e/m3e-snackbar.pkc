@@ -26,9 +26,9 @@
         <span class="message" p-text="state.message"></span>
         <div class="actions">
             <button class="action-button"
-                    p-if="state.actionText"
+                    p-if="state.action_text"
                     p-on:click="handleAction"
-                    p-text="state.actionText"></button>
+                    p-text="state.action_text"></button>
             <button class="close-button"
                     p-if="state.closeable"
                     p-on:click="close"
@@ -42,7 +42,7 @@
 <script lang="ts">
     const state = {
         message: '' as string,
-        actionText: '' as string,
+        action_text: '' as string,
         duration: 4000 as number,
         closeable: false as boolean,
         open: false as boolean,
@@ -94,7 +94,7 @@
     pkc.show = (message, options) => {
         state.message = message || '';
         if (options) {
-            if (options.actionText) state.actionText = options.actionText;
+            if (options.action_text) state.action_text = options.action_text;
             if (options.duration !== undefined) state.duration = options.duration;
             if (options.closeable !== undefined) state.closeable = options.closeable;
         }

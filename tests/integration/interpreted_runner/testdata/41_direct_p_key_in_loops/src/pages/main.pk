@@ -1,0 +1,84 @@
+<!--
+  Copyright 2026 PolitePixels Limited
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+
+  This project stands against fascism, authoritarianism, and all forms of
+  oppression. We built this to empower people, not to enable those who would
+  strip others of their rights and dignity.
+-->
+
+<template>
+  <div>
+    <h1>p-key in loops</h1>
+    <ul>
+      <li p-for="item in state.Items" p-key="item.ID">{{ item.Name }}</li>
+    </ul>
+    <ul>
+      <li p-for="item in state.Items" p-key="item.Code">{{ item.Name }}</li>
+    </ul>
+    <ul>
+      <li p-for="item in state.Items" p-key="item.Score">{{ item.Name }}</li>
+    </ul>
+    <ul>
+      <li p-for="item in state.Items" p-key="item.Active">{{ item.Name }}</li>
+    </ul>
+    <ul>
+      <li p-for="item in state.Items" p-key="'row-' + item.Code">{{ item.Name }}</li>
+    </ul>
+    <ul>
+      <li p-for="(i, item) in state.Items">{{ i }}: {{ item.Name }}</li>
+    </ul>
+    <div p-for="(i, group) in state.Groups" p-key="group.Name">
+      <h3>{{ group.Name }}</h3>
+      <span p-for="member in group.Members" p-key="member">{{ member }}</span>
+    </div>
+    <p p-for="(key, value) in state.ByKey" p-key="key">{{ key }}: {{ value }}</p>
+  </div>
+</template>
+
+<script type="application/x-go">
+package main
+
+import "piko.sh/piko"
+
+type Item struct {
+	Code   string
+	Name   string
+	ID     int
+	Score  float64
+	Active bool
+}
+
+type Group struct {
+	Name    string
+	Members []string
+}
+
+type Response struct {
+	ByKey  map[string]string
+	Items  []Item
+	Groups []Group
+}
+
+func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, error) {
+	return Response{
+		Items: []Item{
+			{ID: 7, Code: "a&b", Name: "First", Score: 1.5, Active: true},
+			{ID: 42, Code: "c<d", Name: "Second", Score: 2.25, Active: false},
+		},
+		Groups: []Group{{Name: "g1", Members: []string{"m1", "m2"}}, {Name: "g2", Members: []string{"m3"}}},
+		ByKey:  map[string]string{"b": "two", "a": "one"},
+	}, piko.Metadata{}, nil
+}
+</script>

@@ -70,7 +70,8 @@ func TestFixtureObservations(t *testing.T) {
 			}
 			require.NoError(t, compareObservations(&snapshots[0], &snapshots[1]))
 			changed := snapshots[0]
-			changed.ApplicationDOM = strings.Replace(changed.ApplicationDOM, "p-key=\"r.0\"", "p-key=\"wrong\"", 1)
+			changed.ApplicationDOM = strings.Replace(changed.ApplicationDOM, "<div", `<div p-key="wrong"`, 1)
+			require.NotEqual(t, snapshots[0].ApplicationDOM, changed.ApplicationDOM)
 			assert.Error(t, compareObservations(&changed, &snapshots[1]), "changed user key passed comparison")
 			changed = snapshots[0]
 			changed.Heading = "broken in both"

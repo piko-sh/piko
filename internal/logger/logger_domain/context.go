@@ -20,6 +20,7 @@ package logger_domain
 
 import (
 	"context"
+	"sync"
 
 	"piko.sh/piko/internal/daemon/daemon_dto"
 )
@@ -29,9 +30,11 @@ import (
 type loggerCtxKey struct{}
 
 var (
-	// defaultContextLogger is lazily initialised on first use via resolveDefaultLogger. This
-	// avoids init-order issues while providing a sensible fallback.
-	defaultContextLogger *Logger
+	// defaultContextLogger lazily initialises the fallback logger once on first use in a
+	// race-free way, avoiding init-order issues while providing a sensible fallback.
+	defaultContextLogger = sync.OnceValue(func() *Logger {
+		return GetLogger("piko/context")
+	})
 )
 
 // WithLogger stores a logger for lookup through the context.
@@ -41,6 +44,11 @@ var (
 //
 // Returns context.Context which contains the stored logger.
 func WithLogger(ctx context.Context, l *Logger) context.Context {
+	if ctx != nil {
+		if requestCarrier := daemon_dto.PikoRequestCtxFromContext(ctx); requestCarrier != nil {
+			requestCarrier.MarkLoggerOverride()
+		}
+	}
 	if l == nil {
 		return context.WithValue(ctx, loggerCtxKey{}, nil)
 	}
@@ -63,16 +71,21 @@ func From(ctx context.Context, fallback *Logger) (context.Context, *Logger) {
 		ctx = context.Background()
 	}
 
-	if l, ok := ctx.Value(loggerCtxKey{}).(*Logger); ok {
-		return ctx, l
-	}
-
-	if pctx := daemon_dto.PikoRequestCtxFromContext(ctx); pctx != nil {
-		if l, ok := pctx.CachedLoggerValue().(*Logger); ok {
+	if requestCarrier := daemon_dto.PikoRequestCtxFromContext(ctx); requestCarrier != nil {
+		if requestCarrier.HasLoggerOverride() {
+			if l, ok := ctx.Value(loggerCtxKey{}).(*Logger); ok {
+				return ctx, l
+			}
+		}
+		if l, ok := requestCarrier.CachedLoggerValue().(*Logger); ok {
 			return ctx, l
 		}
 
-		return ctx, cacheOnCarrier(pctx, resolveFallback(fallback))
+		return ctx, cacheOnCarrier(requestCarrier, resolveFallback(fallback))
+	}
+
+	if l, ok := ctx.Value(loggerCtxKey{}).(*Logger); ok {
+		return ctx, l
 	}
 
 	resolved := resolveFallback(fallback)
@@ -88,8 +101,8 @@ func MustFrom(ctx context.Context) *Logger {
 	if l, ok := ctx.Value(loggerCtxKey{}).(*Logger); ok {
 		return l
 	}
-	if pctx := daemon_dto.PikoRequestCtxFromContext(ctx); pctx != nil {
-		if l, ok := pctx.CachedLoggerValue().(*Logger); ok {
+	if requestCarrier := daemon_dto.PikoRequestCtxFromContext(ctx); requestCarrier != nil {
+		if l, ok := requestCarrier.CachedLoggerValue().(*Logger); ok {
 			return l
 		}
 	}
@@ -103,8 +116,8 @@ func MustFrom(ctx context.Context) *Logger {
 //
 // Returns bool which is true when a logger is present, false otherwise.
 func HasLogger(ctx context.Context) bool {
-	if pctx := daemon_dto.PikoRequestCtxFromContext(ctx); pctx != nil {
-		if _, ok := pctx.CachedLoggerValue().(*Logger); ok {
+	if requestCarrier := daemon_dto.PikoRequestCtxFromContext(ctx); requestCarrier != nil {
+		if _, ok := requestCarrier.CachedLoggerValue().(*Logger); ok {
 			return true
 		}
 	}
@@ -115,12 +128,12 @@ func HasLogger(ctx context.Context) bool {
 // cacheOnCarrier caches candidate on the request carrier unless another goroutine cached
 // a logger first.
 //
-// Takes pctx (*daemon_dto.PikoRequestCtx) which is the request carrier.
+// Takes requestCarrier (*daemon_dto.PikoRequestCtx) which is the request carrier.
 // Takes candidate (*Logger) which is the logger to cache.
 //
 // Returns *Logger which is the logger now cached on the carrier.
-func cacheOnCarrier(pctx *daemon_dto.PikoRequestCtx, candidate *Logger) *Logger {
-	if stored, ok := pctx.StoreCachedLogger(candidate).(*Logger); ok {
+func cacheOnCarrier(requestCarrier *daemon_dto.PikoRequestCtx, candidate *Logger) *Logger {
+	if stored, ok := requestCarrier.StoreCachedLogger(candidate).(*Logger); ok {
 		return stored
 	}
 	return candidate
@@ -136,8 +149,5 @@ func resolveFallback(fallback *Logger) *Logger {
 	if fallback != nil {
 		return fallback
 	}
-	if defaultContextLogger == nil {
-		defaultContextLogger = GetLogger("piko/context")
-	}
-	return defaultContextLogger
+	return defaultContextLogger()
 }

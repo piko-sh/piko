@@ -41,7 +41,7 @@ const (
 	annotationEntryMagic = "PKANNENT"
 
 	// annotationEntryFormatVersion identifies compatible persisted entries.
-	annotationEntryFormatVersion uint32 = 4
+	annotationEntryFormatVersion uint32 = 6
 
 	// annotationEntryVersionSize is the size of the version that follows the magic.
 	annotationEntryVersionSize = 4
@@ -49,11 +49,22 @@ const (
 	// annotationEntryChecksumSize is the size of the checksum that ends an entry.
 	annotationEntryChecksumSize = 8
 
+	// annotationEntrySectionCount is the number of length-prefixed sections in one entry.
+	annotationEntrySectionCount = 5
+
 	// maxAnnotationEntryIdentityLength bounds the recorded build identity.
 	maxAnnotationEntryIdentityLength = 4096
 
 	// maxAnnotationEntryKeyLength bounds the recorded key.
 	maxAnnotationEntryKeyLength = 128
+
+	// maxPersistedPureSummaryNodes bounds the total PureValueExpr nodes allowed in a
+	// deserialised PureRenderSummary, matching the annotator's maxPureSummaryNodes cap.
+	maxPersistedPureSummaryNodes = 64
+
+	// maxPersistedPureSummaryDepth bounds recursion depth when validating a deserialised
+	// PureRenderSummary tree.
+	maxPersistedPureSummaryDepth = 64
 )
 
 var (
@@ -88,6 +99,12 @@ type persistedAnnotationFacts struct {
 	// ClientScript is the result's ClientScript.
 	ClientScript string `json:"clientScript"`
 
+	// ShortScopeID is the entry component's deterministic short scope token.
+	ShortScopeID string `json:"shortScopeID,omitempty"`
+
+	// ClosureFingerprint digests the short scope tokens of the entry's import closure.
+	ClosureFingerprint string `json:"closureFingerprint,omitempty"`
+
 	// CustomTags is the result's CustomTags.
 	CustomTags []string `json:"customTags"`
 
@@ -113,11 +130,26 @@ type persistedAnnotationFacts struct {
 	// template's invocation table does not, or nil when the result had none.
 	Invocations []persistedInvocation `json:"invocations"`
 
+	// ScopedCSSSummary records which component scopes received scoped CSS rules.
+	ScopedCSSSummary annotator_dto.ScopedCSSSummary `json:"scopedCSSSummary"`
+
+	// PureRenderSummary holds a bounded syntactic pure-value expression summary of the
+	// component's side-effect-free Render Response fields, or nil when unavailable.
+	PureRenderSummary *annotator_dto.PureRenderSummary `json:"pureRenderSummary,omitempty"`
+
+	// RenderPurity holds strictly syntactic purity facts for the component's Render
+	// function.
+	RenderPurity annotator_dto.RenderPurityFacts `json:"renderPurity"`
+
 	// UsesCaptcha is the result's UsesCaptcha.
 	UsesCaptcha bool `json:"usesCaptcha"`
 
 	// SitemapNoindex is the result's SitemapNoindex.
 	SitemapNoindex bool `json:"sitemapNoindex"`
+
+	// ClientRuntimeActive reports whether the project activated the client runtime when this
+	// entry was annotated.
+	ClientRuntimeActive bool `json:"clientRuntimeActive,omitempty"`
 }
 
 // persistedInvocation holds the fields of a partial invocation that only the annotator
@@ -145,6 +177,39 @@ type annotationEntrySections struct {
 	template []byte
 }
 
+// entryReader reads the sections of an entry body.
+type entryReader struct {
+	// data is the entry body without its checksum.
+	data []byte
+
+	// offset is the next byte to read.
+	offset int
+}
+
+// bytes reads a length-prefixed section no longer than limit. The section shares data.
+//
+// Takes limit (int) which bounds the length.
+//
+// Returns []byte which is the section.
+// Returns error which wraps errAnnotationEntryInvalid when it is malformed or too long.
+func (r *entryReader) bytes(limit int) ([]byte, error) {
+	length, read := binary.Uvarint(r.data[r.offset:])
+	if read <= 0 {
+		return nil, fmt.Errorf("malformed length: %w", errAnnotationEntryInvalid)
+	}
+	if length > safeconv.IntToUint64(limit) {
+		return nil, fmt.Errorf("section of %d bytes over the limit %d: %w", length, limit, errAnnotationEntryInvalid)
+	}
+	r.offset += read
+	if length > safeconv.IntToUint64(len(r.data)-r.offset) {
+		return nil, fmt.Errorf("truncated section: %w", errAnnotationEntryInvalid)
+	}
+	end := r.offset + safeconv.Uint64ToInt(length)
+	section := r.data[r.offset:end]
+	r.offset = end
+	return section, nil
+}
+
 // encodeAnnotationEntry serialises an entry with its key and the build identity that
 // wrote it, ending with a checksum of everything before it.
 //
@@ -164,25 +229,7 @@ func encodeAnnotationEntry(buildIdentity, key string, entry *coordinator_domain.
 	if err != nil {
 		return nil, err
 	}
-	facts, err := json.ConfigStd.Marshal(persistedAnnotationFacts{
-		ClientScriptFacts:     result.ClientScriptFacts,
-		ModalFacts:            result.ModalFacts,
-		SrcsetVariants:        result.SrcsetVariants,
-		StyleDigests:          entry.StyleDigests,
-		AssetIdentities:       entry.AssetIdentities,
-		StyleBlock:            result.StyleBlock,
-		ClientScript:          result.ClientScript,
-		CustomTags:            result.CustomTags,
-		AssetRefs:             result.AssetRefs,
-		AssetDependencies:     result.AssetDependencies,
-		SitemapImageURLs:      result.SitemapImageURLs,
-		ImportedStylePaths:    result.ImportedStylePaths,
-		CheckedAssets:         result.CheckedAssets,
-		EntryPointStyleBlocks: result.EntryPointStyleBlocks,
-		Invocations:           invocationFacts,
-		UsesCaptcha:           result.UsesCaptcha,
-		SitemapNoindex:        result.SitemapNoindex,
-	})
+	facts, err := marshalAnnotationFacts(entry, invocationFacts)
 	if err != nil {
 		return nil, fmt.Errorf("encoding annotation facts: %w", err)
 	}
@@ -203,7 +250,7 @@ func encodeAnnotationEntry(buildIdentity, key string, entry *coordinator_domain.
 		return nil, fmt.Errorf("encoding the annotated template: %w", err)
 	}
 	encoded := make([]byte, 0, len(annotationEntryMagic)+annotationEntryVersionSize+len(buildIdentity)+len(key)+
-		len(facts)+len(diagnostics)+len(template)+annotationEntryChecksumSize+5*binary.MaxVarintLen64)
+		len(facts)+len(diagnostics)+len(template)+annotationEntryChecksumSize+annotationEntrySectionCount*binary.MaxVarintLen64)
 	encoded = append(encoded, annotationEntryMagic...)
 	encoded = binary.LittleEndian.AppendUint32(encoded, annotationEntryFormatVersion)
 	encoded = appendEntryBytes(encoded, []byte(buildIdentity))
@@ -212,6 +259,48 @@ func encodeAnnotationEntry(buildIdentity, key string, entry *coordinator_domain.
 	encoded = appendEntryBytes(encoded, diagnostics)
 	encoded = appendEntryBytes(encoded, template)
 	return binary.LittleEndian.AppendUint64(encoded, xxhash.Sum64(encoded)), nil
+}
+
+// marshalAnnotationFacts serialises the non-AST fields of a persisted annotation entry to
+// JSON.
+//
+// Takes entry (*coordinator_domain.PersistedAnnotationEntry) which holds the annotation
+// result and seam facts.
+// Takes invocationFacts ([]persistedInvocation) which holds the annotator-only invocation
+// metadata.
+//
+// Returns []byte which is the JSON-encoded facts section.
+// Returns error when marshalling fails.
+func marshalAnnotationFacts(
+	entry *coordinator_domain.PersistedAnnotationEntry,
+	invocationFacts []persistedInvocation,
+) ([]byte, error) {
+	result := entry.Result
+	return json.ConfigStd.Marshal(persistedAnnotationFacts{
+		ClientScriptFacts:     result.ClientScriptFacts,
+		ModalFacts:            result.ModalFacts,
+		SrcsetVariants:        result.SrcsetVariants,
+		StyleDigests:          entry.StyleDigests,
+		AssetIdentities:       entry.AssetIdentities,
+		StyleBlock:            result.StyleBlock,
+		ClientScript:          result.ClientScript,
+		ShortScopeID:          entry.ShortScopeID,
+		ClosureFingerprint:    entry.ClosureFingerprint,
+		CustomTags:            result.CustomTags,
+		AssetRefs:             result.AssetRefs,
+		AssetDependencies:     result.AssetDependencies,
+		SitemapImageURLs:      result.SitemapImageURLs,
+		ImportedStylePaths:    result.ImportedStylePaths,
+		CheckedAssets:         result.CheckedAssets,
+		EntryPointStyleBlocks: result.EntryPointStyleBlocks,
+		Invocations:           invocationFacts,
+		ScopedCSSSummary:      result.ScopedCSSSummary,
+		PureRenderSummary:     entry.PureRenderSummary,
+		RenderPurity:          entry.RenderPurity,
+		UsesCaptcha:           result.UsesCaptcha,
+		SitemapNoindex:        result.SitemapNoindex,
+		ClientRuntimeActive:   entry.ClientRuntimeActive,
+	})
 }
 
 // decodeAnnotationEntry parses and validates a persisted entry, decoding its annotated
@@ -358,28 +447,208 @@ func assembleAnnotationFacts(
 			SitemapImageURLs:      decodedFacts.SitemapImageURLs,
 			ImportedStylePaths:    decodedFacts.ImportedStylePaths,
 			CheckedAssets:         decodedFacts.CheckedAssets,
+			ScopedCSSSummary:      decodedFacts.ScopedCSSSummary,
 			UsesCaptcha:           decodedFacts.UsesCaptcha,
 			SitemapNoindex:        decodedFacts.SitemapNoindex,
 			TreeReleased:          true,
 		},
-		StyleDigests:    decodedFacts.StyleDigests,
-		AssetIdentities: decodedFacts.AssetIdentities,
-		Diagnostics:     diagnostics.Diagnostics,
+		StyleDigests:        decodedFacts.StyleDigests,
+		AssetIdentities:     decodedFacts.AssetIdentities,
+		ShortScopeID:        decodedFacts.ShortScopeID,
+		ClosureFingerprint:  decodedFacts.ClosureFingerprint,
+		Diagnostics:         diagnostics.Diagnostics,
+		PureRenderSummary:   decodedFacts.PureRenderSummary,
+		RenderPurity:        decodedFacts.RenderPurity,
+		ClientRuntimeActive: decodedFacts.ClientRuntimeActive,
 	}, nil
 }
 
-// unmarshalAnnotationFacts decodes an entry's JSON facts section.
+// unmarshalAnnotationFacts decodes and validates an entry's JSON facts section.
 //
 // Takes section ([]byte) which is the facts section.
 //
-// Returns persistedAnnotationFacts which are the facts.
-// Returns error when the section is malformed, wrapping errAnnotationEntryInvalid.
+// Returns persistedAnnotationFacts which are the validated facts.
+// Returns error when the section is malformed or violates sorted/size invariants,
+// wrapping errAnnotationEntryInvalid.
 func unmarshalAnnotationFacts(section []byte) (persistedAnnotationFacts, error) {
 	var decodedFacts persistedAnnotationFacts
 	if err := json.ConfigStd.Unmarshal(section, &decodedFacts); err != nil {
 		return persistedAnnotationFacts{}, fmt.Errorf("facts: %w: %w", errAnnotationEntryInvalid, err)
 	}
+	decodedFacts.ScopedCSSSummary = annotator_dto.NewScopedCSSSummaryWithFilters(
+		decodedFacts.ScopedCSSSummary.StyledScopeIDs,
+		decodedFacts.ScopedCSSSummary.SelectorFilters,
+	)
+	if err := validateSortedUniqueNonEmptyStrings(decodedFacts.RenderPurity.SafeStringFields, "safe string fields"); err != nil {
+		return persistedAnnotationFacts{}, err
+	}
+	if err := validatePersistedPureRenderSummary(decodedFacts.PureRenderSummary); err != nil {
+		return persistedAnnotationFacts{}, err
+	}
 	return decodedFacts, nil
+}
+
+// validateSortedUniqueNonEmptyStrings verifies that values are non-empty and strictly
+// increasing in lexicographical order.
+//
+// Takes values ([]string) which is the slice to validate.
+// Takes label (string) which describes the field in error messages.
+//
+// Returns error wrapping errAnnotationEntryInvalid when any entry is empty or out of
+// strictly increasing order.
+func validateSortedUniqueNonEmptyStrings(values []string, label string) error {
+	for index, value := range values {
+		if value == "" {
+			return fmt.Errorf("empty entry in %s: %w", label, errAnnotationEntryInvalid)
+		}
+		if index > 0 && value <= values[index-1] {
+			return fmt.Errorf("unsorted or duplicate %s: %w", label, errAnnotationEntryInvalid)
+		}
+	}
+	return nil
+}
+
+// validatePersistedPureRenderSummary validates that a deserialised PureRenderSummary has
+// bounded, non-empty, strictly increasing field names and valid, bounded expression
+// trees.
+//
+// Takes summary (*annotator_dto.PureRenderSummary) which may be nil.
+//
+// Returns error wrapping errAnnotationEntryInvalid when invariants are violated.
+func validatePersistedPureRenderSummary(summary *annotator_dto.PureRenderSummary) error {
+	if summary == nil {
+		return nil
+	}
+	if len(summary.Fields) == 0 || len(summary.Fields) > maxPersistedPureSummaryNodes {
+		return fmt.Errorf("pure render summary field count %d out of bounds: %w", len(summary.Fields), errAnnotationEntryInvalid)
+	}
+	remainingNodes := maxPersistedPureSummaryNodes
+	var previousName string
+	for index := range summary.Fields {
+		field := &summary.Fields[index]
+		if field.Name == "" {
+			return fmt.Errorf("empty pure render summary field name: %w", errAnnotationEntryInvalid)
+		}
+		if index > 0 && field.Name <= previousName {
+			return fmt.Errorf("unsorted or duplicate pure render summary fields: %w", errAnnotationEntryInvalid)
+		}
+		previousName = field.Name
+		if err := validatePureValueExpr(field.Expr, 0, &remainingNodes); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// validatePureValueExpr enforces structural validity, operator allowlists, node-count
+// caps, and depth caps on a deserialised PureValueExpr.
+//
+// Takes expr (*annotator_dto.PureValueExpr) which must not be nil.
+// Takes depth (int) which tracks recursion depth.
+// Takes remainingNodes (*int) which tracks the shared remaining node budget.
+//
+// Returns error wrapping errAnnotationEntryInvalid when expr is nil, malformed, or
+// exceeds a cap.
+func validatePureValueExpr(expr *annotator_dto.PureValueExpr, depth int, remainingNodes *int) error {
+	if expr == nil {
+		return fmt.Errorf("nil pure value expression: %w", errAnnotationEntryInvalid)
+	}
+	if depth > maxPersistedPureSummaryDepth {
+		return fmt.Errorf("pure render summary exceeds max depth %d: %w", maxPersistedPureSummaryDepth, errAnnotationEntryInvalid)
+	}
+	if *remainingNodes <= 0 {
+		return fmt.Errorf("pure render summary exceeds max nodes %d: %w", maxPersistedPureSummaryNodes, errAnnotationEntryInvalid)
+	}
+	*remainingNodes--
+	switch expr.Kind {
+	case annotator_dto.PureExprStringLit, annotator_dto.PureExprIntLit, annotator_dto.PureExprBoolLit:
+		return validatePureLeafChildren(expr)
+	case annotator_dto.PureExprPropField:
+		if expr.PropField == "" {
+			return fmt.Errorf("empty prop field in pure value expression: %w", errAnnotationEntryInvalid)
+		}
+		return validatePureLeafChildren(expr)
+	case annotator_dto.PureExprUnary:
+		return validatePureUnaryExpr(expr, depth, remainingNodes)
+	case annotator_dto.PureExprBinary:
+		return validatePureBinaryExpr(expr, depth, remainingNodes)
+	case annotator_dto.PureExprIf:
+		return validatePureIfExpr(expr, depth, remainingNodes)
+	default:
+		return fmt.Errorf("unknown pure value expression kind %d: %w", expr.Kind, errAnnotationEntryInvalid)
+	}
+}
+
+// validatePureLeafChildren rejects unexpected child pointers or operators on leaf nodes.
+//
+// Takes expr (*annotator_dto.PureValueExpr) which is a leaf expression node.
+//
+// Returns error wrapping errAnnotationEntryInvalid when a leaf carries child pointers or
+// an operator.
+func validatePureLeafChildren(expr *annotator_dto.PureValueExpr) error {
+	if expr.Left != nil || expr.Right != nil || expr.Cond != nil || expr.Then != nil || expr.Else != nil || expr.Op != "" {
+		return fmt.Errorf("unexpected child or operator on leaf pure value expression: %w", errAnnotationEntryInvalid)
+	}
+	return nil
+}
+
+// validatePureUnaryExpr validates a PureExprUnary node's operator and operand.
+//
+// Takes expr (*annotator_dto.PureValueExpr) which is the unary expression node.
+// Takes depth (int) which is the current recursion depth.
+// Takes remainingNodes (*int) which tracks the remaining node budget.
+//
+// Returns error wrapping errAnnotationEntryInvalid when invalid.
+func validatePureUnaryExpr(expr *annotator_dto.PureValueExpr, depth int, remainingNodes *int) error {
+	if expr.Op != "!" && expr.Op != "-" {
+		return fmt.Errorf("unsupported unary operator %q in pure value expression: %w", expr.Op, errAnnotationEntryInvalid)
+	}
+	if expr.Right != nil || expr.Cond != nil || expr.Then != nil || expr.Else != nil {
+		return fmt.Errorf("unexpected child on unary pure value expression: %w", errAnnotationEntryInvalid)
+	}
+	return validatePureValueExpr(expr.Left, depth+1, remainingNodes)
+}
+
+// validatePureBinaryExpr validates a PureExprBinary node's operator and operands.
+//
+// Takes expr (*annotator_dto.PureValueExpr) which is the binary expression node.
+// Takes depth (int) which is the current recursion depth.
+// Takes remainingNodes (*int) which tracks the remaining node budget.
+//
+// Returns error wrapping errAnnotationEntryInvalid when invalid.
+func validatePureBinaryExpr(expr *annotator_dto.PureValueExpr, depth int, remainingNodes *int) error {
+	switch expr.Op {
+	case "==", "!=", "<", "<=", ">", ">=", "&&", "||", "+":
+	default:
+		return fmt.Errorf("unsupported binary operator %q in pure value expression: %w", expr.Op, errAnnotationEntryInvalid)
+	}
+	if expr.Cond != nil || expr.Then != nil || expr.Else != nil {
+		return fmt.Errorf("unexpected child on binary pure value expression: %w", errAnnotationEntryInvalid)
+	}
+	if err := validatePureValueExpr(expr.Left, depth+1, remainingNodes); err != nil {
+		return err
+	}
+	return validatePureValueExpr(expr.Right, depth+1, remainingNodes)
+}
+
+// validatePureIfExpr validates a PureExprIf node's condition and both branches.
+//
+// Takes expr (*annotator_dto.PureValueExpr) which is the conditional expression node.
+// Takes depth (int) which is the current recursion depth.
+// Takes remainingNodes (*int) which tracks the remaining node budget.
+//
+// Returns error wrapping errAnnotationEntryInvalid when invalid.
+func validatePureIfExpr(expr *annotator_dto.PureValueExpr, depth int, remainingNodes *int) error {
+	if expr.Left != nil || expr.Right != nil || expr.Op != "" {
+		return fmt.Errorf("unexpected child or operator on if pure value expression: %w", errAnnotationEntryInvalid)
+	}
+	if err := validatePureValueExpr(expr.Cond, depth+1, remainingNodes); err != nil {
+		return err
+	}
+	if err := validatePureValueExpr(expr.Then, depth+1, remainingNodes); err != nil {
+		return err
+	}
+	return validatePureValueExpr(expr.Else, depth+1, remainingNodes)
 }
 
 // splitInvocations divides each unique invocation into the part the annotated template
@@ -464,37 +733,4 @@ func joinInvocations(infos []*ast_domain.PartialInvocationInfo, facts []persiste
 func appendEntryBytes(encoded, section []byte) []byte {
 	encoded = binary.AppendUvarint(encoded, safeconv.IntToUint64(len(section)))
 	return append(encoded, section...)
-}
-
-// entryReader reads the sections of an entry body.
-type entryReader struct {
-	// data is the entry body without its checksum.
-	data []byte
-
-	// offset is the next byte to read.
-	offset int
-}
-
-// bytes reads a length-prefixed section no longer than limit. The section shares data.
-//
-// Takes limit (int) which bounds the length.
-//
-// Returns []byte which is the section.
-// Returns error which wraps errAnnotationEntryInvalid when it is malformed or too long.
-func (r *entryReader) bytes(limit int) ([]byte, error) {
-	length, read := binary.Uvarint(r.data[r.offset:])
-	if read <= 0 {
-		return nil, fmt.Errorf("malformed length: %w", errAnnotationEntryInvalid)
-	}
-	if length > safeconv.IntToUint64(limit) {
-		return nil, fmt.Errorf("section of %d bytes over the limit %d: %w", length, limit, errAnnotationEntryInvalid)
-	}
-	r.offset += read
-	end := r.offset + safeconv.Uint64ToInt(length)
-	if end > len(r.data) {
-		return nil, fmt.Errorf("truncated section: %w", errAnnotationEntryInvalid)
-	}
-	section := r.data[r.offset:end]
-	r.offset = end
-	return section, nil
 }

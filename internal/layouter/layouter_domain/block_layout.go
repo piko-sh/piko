@@ -38,6 +38,7 @@ func LayoutBoxTree(ctx context.Context, root *LayoutBox, fontMetrics FontMetrics
 	viewportHeight := root.ContentHeight
 	cache := newLayoutCache()
 	input := newRootLayoutInput(fontMetrics, cache, limits, root.ContentWidth, root.ContentHeight)
+	input.Arena = root.arena
 	fragment := layoutBox(ctx, root, input)
 
 	if err := layoutStageError(ctx, limits); err != nil {
@@ -122,7 +123,7 @@ func layoutBox(ctx context.Context, box *LayoutBox, input layoutInput) *Fragment
 		borderEdges = fcResult.Border
 	}
 
-	fragment := &Fragment{
+	fragment := newFragmentIn(input.Arena, Fragment{
 		Box:           box,
 		Children:      fcResult.Children,
 		ContentWidth:  contentWidth,
@@ -138,7 +139,7 @@ func layoutBox(ctx context.Context, box *LayoutBox, input layoutInput) *Fragment
 		OffsetX:      0,
 		OffsetY:      0,
 		replacements: fcResult.replacements,
-	}
+	})
 	input.Cache.Store(box, input, fragment)
 	return fragment
 }

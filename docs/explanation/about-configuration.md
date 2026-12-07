@@ -47,7 +47,9 @@ Piko makes a small number of exceptions to the code-only rule, each for a settin
 PIKO_LOG_LEVEL=debug ./my-app prod
 ```
 
-`piko.New` reads `PIKO_PORT` and `PIKO_DWARF_LINE_DIRECTIVES` in the same way. `PIKO_PORT` sets the default port, which `WithPort(...)` overrides, so a platform that assigns ports can start the same binary on any of them. Setting `PIKO_DWARF_LINE_DIRECTIVES` to `true` on the generator maps generated code back to `.pk` files for breakpoint debugging, as [How to debug your Piko app with breakpoints](../how-to/debug-with-breakpoints.md) describes. An explicit `WithExperimentalDwarfLineDirectives(...)` option overrides it, and a value that is not a boolean produces a warning and is ignored.
+`PIKO_PORT` sets the default HTTP port. `PIKO_HEALTH_PROBE_PORT` sets the default health probe port. Override them with `WithPort(...)` and `WithHealthProbePort(...)`.
+
+Set `PIKO_DWARF_LINE_DIRECTIVES=true` to map generated code back to `.pk` files for breakpoints. `WithExperimentalDwarfLineDirectives(...)` overrides the variable. Piko warns and ignores values it cannot parse as a boolean. See [Debug your Piko app with breakpoints](../how-to/debug-with-breakpoints.md).
 
 A few more variables describe the running process rather than configure it. `PIKO_SERVICE_NAME`, `PIKO_SERVICE_VERSION` and `PIKO_ENVIRONMENT` name the service in logs and telemetry, `PIKO_DISABLE_CONSOLE_LOG=true` turns off console logging, and `PIKO_ENV=production` enables Piko's production advisories at start-up. Piko reads no other environment variables, so anything secret, environment-specific or built from several sources belongs in your `func main`, which passes it to the matching option.
 

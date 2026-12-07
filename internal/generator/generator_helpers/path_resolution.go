@@ -19,10 +19,13 @@
 package generator_helpers
 
 import (
+	"bytes"
+	"slices"
 	"strings"
 	"sync"
 
 	"piko.sh/piko/internal/assetpath"
+	"piko.sh/piko/internal/ast/ast_domain"
 )
 
 var (
@@ -30,6 +33,10 @@ var (
 	// levels with string keys allows sync.Map to use its optimised string path, avoiding
 	// allocations on cache hits.
 	modulePathCaches sync.Map
+
+	// moduleAliasPrefixBytes is the module alias prefix as bytes, for prefix checks on arena
+	// buffers.
+	moduleAliasPrefixBytes = []byte(assetpath.ModuleAliasPrefix)
 )
 
 // ClearModulePathCaches resets the module path resolution caches.
@@ -110,4 +117,103 @@ func lookupCachedPath(moduleName, path string) (string, bool) {
 	}
 
 	return result, true
+}
+
+// ResolveModulePathBytes2Arena builds a module-resolved path from two pieces straight
+// into an arena buffer. The result matches ResolveModulePath(a+b, moduleName) without the
+// heap string join that call needs.
+//
+// Takes arena (*ast_domain.RenderArena) which provides the output buffer.
+// Takes moduleName (string) which replaces a leading "@/" alias.
+// Takes a (string) which is the first path piece.
+// Takes b (string) which is the second path piece.
+//
+// Returns *[]byte which holds the resolved path in arena memory.
+func ResolveModulePathBytes2Arena(arena *ast_domain.RenderArena, moduleName, a, b string) *[]byte {
+	buffer := acquireArenaByteBuf(arena)
+	*buffer = append(*buffer, a...)
+	*buffer = append(*buffer, b...)
+	resolveModuleAliasInPlace(buffer, moduleName)
+	return buffer
+}
+
+// ResolveModulePathBytes3Arena is the three-piece variant of
+// ResolveModulePathBytes2Arena.
+//
+// Takes arena (*ast_domain.RenderArena) which provides the output buffer.
+// Takes moduleName (string) which replaces a leading "@/" alias.
+// Takes a (string) which is the first path piece.
+// Takes b (string) which is the second path piece.
+// Takes c (string) which is the third path piece.
+//
+// Returns *[]byte which holds the resolved path in arena memory.
+func ResolveModulePathBytes3Arena(arena *ast_domain.RenderArena, moduleName, a, b, c string) *[]byte {
+	buffer := acquireArenaByteBuf(arena)
+	*buffer = append(*buffer, a...)
+	*buffer = append(*buffer, b...)
+	*buffer = append(*buffer, c...)
+	resolveModuleAliasInPlace(buffer, moduleName)
+	return buffer
+}
+
+// ResolveModulePathBytes4Arena is the four-piece variant of ResolveModulePathBytes2Arena.
+//
+// Takes arena (*ast_domain.RenderArena) which provides the output buffer.
+// Takes moduleName (string) which replaces a leading "@/" alias.
+// Takes a (string) which is the first path piece.
+// Takes b (string) which is the second path piece.
+// Takes c (string) which is the third path piece.
+// Takes d (string) which is the fourth path piece.
+//
+// Returns *[]byte which holds the resolved path in arena memory.
+func ResolveModulePathBytes4Arena(arena *ast_domain.RenderArena, moduleName, a, b, c, d string) *[]byte {
+	buffer := acquireArenaByteBuf(arena)
+	*buffer = append(*buffer, a...)
+	*buffer = append(*buffer, b...)
+	*buffer = append(*buffer, c...)
+	*buffer = append(*buffer, d...)
+	resolveModuleAliasInPlace(buffer, moduleName)
+	return buffer
+}
+
+// acquireArenaByteBuf returns a byte buffer from arena when non-nil, or falls back to the
+// shared byte buffer pool when arena is nil.
+//
+// Takes arena (*ast_domain.RenderArena) which provides the buffer when non-nil.
+//
+// Returns *[]byte which holds the acquired byte buffer.
+func acquireArenaByteBuf(arena *ast_domain.RenderArena) *[]byte {
+	if arena == nil {
+		return ast_domain.GetByteBuf()
+	}
+	return arena.GetByteBuf()
+}
+
+// resolveModuleAliasInPlace swaps a leading "@/" module alias in buffer for moduleName
+// followed by "/", in the same way as ResolveModulePath.
+//
+// The whole joined path is checked, so an alias split across pieces, or one that follows
+// empty pieces, is still resolved. A path without the alias, or an empty moduleName,
+// leaves buffer unchanged.
+//
+// Takes buffer (*[]byte) which holds the joined path and is rewritten in place.
+// Takes moduleName (string) which is the module name to put in place of the alias.
+func resolveModuleAliasInPlace(buffer *[]byte, moduleName string) {
+	path := *buffer
+	if moduleName == "" || !bytes.HasPrefix(path, moduleAliasPrefixBytes) {
+		return
+	}
+
+	prefixLength := len(moduleAliasPrefixBytes)
+	suffixLength := len(path) - prefixLength
+	headLength := len(moduleName) + 1
+
+	if extra := headLength - prefixLength; extra > 0 {
+		path = slices.Grow(path, extra)
+	}
+	path = path[:headLength+suffixLength]
+	copy(path[headLength:], path[prefixLength:prefixLength+suffixLength])
+	copy(path, moduleName)
+	path[len(moduleName)] = '/'
+	*buffer = path
 }

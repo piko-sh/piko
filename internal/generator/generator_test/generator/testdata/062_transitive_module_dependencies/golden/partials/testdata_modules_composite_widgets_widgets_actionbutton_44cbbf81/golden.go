@@ -51,7 +51,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := Props{}
 	if propsData != nil {
@@ -70,7 +70,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	testdata_modules_ui_components_components_button_127f2b1dData_btn_0d50974e, testdata_modules_ui_components_components_button_127f2b1dMeta_btn_0d50974e, testdata_modules_ui_components_components_button_127f2b1dErr_btn_0d50974e := testdata_modules_ui_components_components_button_127f2b1d.Render(r, props_btn_0d50974e)
 	if testdata_modules_ui_components_components_button_127f2b1dErr_btn_0d50974e != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, testdata_modules_ui_components_components_button_127f2b1dErr_btn_0d50974e.Error(), "R002", "", "Partial Render() error for testdata_modules_ui_components_components_button_127f2b1d", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: testdata_modules_ui_components_components_button_127f2b1dErr_btn_0d50974e}, diagnostics
 	}
 	_ = testdata_modules_ui_components_components_button_127f2b1dData_btn_0d50974e
 	_ = testdata_modules_ui_components_components_button_127f2b1dMeta_btn_0d50974e

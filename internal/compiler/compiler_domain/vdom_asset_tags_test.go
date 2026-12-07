@@ -120,19 +120,69 @@ func TestTransformAssetSrc(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result := transformAssetSrc(tc.input, "")
+			result := transformAssetSrc(tc.input, "", "")
 			assert.Equal(t, tc.expected, result)
 		})
 	}
 
 	t.Run("resolves @/ alias when module name provided", func(t *testing.T) {
-		result := transformAssetSrc("@/lib/images/hero.png", "testmodule")
+		result := transformAssetSrc("@/lib/images/hero.png", "testmodule", "")
 		assert.Equal(t, "/_piko/assets/testmodule/lib/images/hero.png", result)
 	})
 
 	t.Run("keeps @/ when no module name provided", func(t *testing.T) {
-		result := transformAssetSrc("@/lib/images/hero.png", "")
+		result := transformAssetSrc("@/lib/images/hero.png", "", "")
 		assert.Equal(t, "/_piko/assets/@/lib/images/hero.png", result)
+	})
+
+	t.Run("uses the configured serve path", func(t *testing.T) {
+		result := transformAssetSrc("@/lib/images/hero.png", "testmodule", "/static")
+		assert.Equal(t, "/static/testmodule/lib/images/hero.png", result)
+	})
+}
+
+func TestCompileSFC_UsesTheConfiguredServePath(t *testing.T) {
+	t.Parallel()
+
+	t.Run("asset URLs and variants sit under the configured path", func(t *testing.T) {
+		t.Parallel()
+
+		source := "<template name=\"hero-card\">\n  <piko:img src=\"@/lib/images/hero.jpg\" widths=\"320\" alt=\"Hero\"></piko:img>\n</template>\n"
+
+		artefact, err := NewSFCCompiler("testmodule", nil, WithSFCArtefactServePath("/static")).
+			CompileSFC(t.Context(), "hero-card.pkc", []byte(source))
+		require.NoError(t, err)
+
+		js := compiledJS(artefact)
+		assert.Empty(t, artefact.Diagnostics)
+		assert.Contains(t, js, "/static/testmodule/lib/images/hero.jpg?v=image_w320_webp")
+		assert.NotContains(t, js, "/_piko/assets/testmodule")
+	})
+
+	t.Run("a src already under the configured path gets no variants", func(t *testing.T) {
+		t.Parallel()
+
+		source := "<template name=\"hero-card\">\n  <piko:img src=\"/static/x.png\" widths=\"320\" alt=\"Hero\"></piko:img>\n</template>\n"
+
+		artefact, err := NewSFCCompiler("testmodule", nil, WithSFCArtefactServePath("/static")).
+			CompileSFC(t.Context(), "hero-card.pkc", []byte(source))
+		require.NoError(t, err)
+
+		require.Len(t, artefact.Diagnostics, 1, "a served src cannot reach the asset pipeline")
+		assert.NotContains(t, compiledJS(artefact), "?v=image_")
+	})
+
+	t.Run("the orchestrator passes the serve path to its compiler", func(t *testing.T) {
+		t.Parallel()
+
+		orchestrator, ok := NewCompilerOrchestrator(nil, nil,
+			WithOrchestratorModuleName("testmodule"),
+			WithOrchestratorArtefactServePath("/static"),
+		).(*compilerOrchestrator)
+		require.True(t, ok)
+		compiler, ok := orchestrator.sfcCompiler.(*sfcCompiler)
+		require.True(t, ok)
+		assert.Equal(t, "/static", compiler.artefactServePath)
 	})
 }
 

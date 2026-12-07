@@ -19,6 +19,8 @@
 package layouter_domain
 
 import (
+	"unicode/utf8"
+
 	"golang.org/x/text/unicode/bidi"
 )
 
@@ -41,12 +43,12 @@ type bidiRun struct {
 // splitIntoBidiRuns analyses text using the Unicode Bidi Algorithm (UAX #9) and returns
 // runs in visual order. Each run has a single resolved direction.
 //
-// Takes text (string) to analyse.
+// Takes text (string) which is the text to analyse.
 // Takes baseDirection (DirectionType) which is the paragraph embedding direction from CSS
 // direction property.
 // Takes unicodeBidi (UnicodeBidiType) which modifies bidi behaviour.
 //
-// Returns a slice of bidiRun in visual order.
+// Returns []bidiRun which holds runs in visual order, or nil for empty text.
 func splitIntoBidiRuns(text string, baseDirection DirectionType, unicodeBidi UnicodeBidiType) []bidiRun {
 	if text == "" {
 		return nil
@@ -54,6 +56,10 @@ func splitIntoBidiRuns(text string, baseDirection DirectionType, unicodeBidi Uni
 
 	if unicodeBidi == UnicodeBidiBidiOverride || unicodeBidi == UnicodeBidiIsolateOverride {
 		return []bidiRun{{text: text, start: 0, end: len(text), direction: baseDirection}}
+	}
+
+	if baseDirection != DirectionRTL && isASCIIOnly(text) {
+		return []bidiRun{{text: text, start: 0, end: len(text), direction: DirectionLTR}}
 	}
 
 	opt := bidi.DefaultDirection(bidi.LeftToRight)
@@ -69,6 +75,48 @@ func splitIntoBidiRuns(text string, baseDirection DirectionType, unicodeBidi Uni
 	}
 
 	return extractBidiRuns(ordering, text)
+}
+
+// resolveTextRunDirection returns the direction used to measure a text run.
+//
+// This is the direction of the single run when the Unicode Bidi Algorithm gives exactly
+// one run, and the style direction otherwise. It gives the same answer as
+// splitIntoBidiRuns followed by resolveRunDirection, but the common cases return early
+// without building the run slice.
+//
+// Takes text (string) which is the text to analyse.
+// Takes baseDirection (DirectionType) which is the paragraph embedding direction.
+// Takes unicodeBidi (UnicodeBidiType) which modifies bidi behaviour.
+//
+// Returns DirectionType which is the direction to use for measurement and shaping.
+func resolveTextRunDirection(text string, baseDirection DirectionType, unicodeBidi UnicodeBidiType) DirectionType {
+	if text == "" {
+		return baseDirection
+	}
+
+	if unicodeBidi == UnicodeBidiBidiOverride || unicodeBidi == UnicodeBidiIsolateOverride {
+		return baseDirection
+	}
+
+	if baseDirection != DirectionRTL && isASCIIOnly(text) {
+		return DirectionLTR
+	}
+
+	return resolveRunDirection(splitIntoBidiRuns(text, baseDirection, unicodeBidi), baseDirection)
+}
+
+// isASCIIOnly reports whether text contains only ASCII bytes.
+//
+// Takes text (string) which is the text to scan.
+//
+// Returns bool which is true when no byte has the high bit set.
+func isASCIIOnly(text string) bool {
+	for index := range len(text) {
+		if text[index] >= utf8.RuneSelf {
+			return false
+		}
+	}
+	return true
 }
 
 // extractBidiRuns converts a bidi.Ordering into bidiRun slices.

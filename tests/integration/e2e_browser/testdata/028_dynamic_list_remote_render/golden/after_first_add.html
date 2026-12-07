@@ -1,11 +1,11 @@
 <div id="app">
-  <div partial="pages_main_594861c5" p-key="r.0" class="page">
-    <h1 partial="pages_main_594861c5" p-key="r.0:0">Dynamic List Test</h1>
-    <form partial="pages_main_594861c5" p-key="r.0:1" id="test_form" class="form" data-pk-tracked="true">
-      <input partial="pages_main_594861c5" p-key="r.0:1:0" type="hidden" name="form_id" value="test123" />
-      <h2 partial="pages_main_594861c5" p-key="r.0:1:1">Items</h2>
+  <div partial="sjabr" p-key="r.0" class="page">
+    <h1 partial="sjabr">Dynamic List Test</h1>
+    <form partial="sjabr" id="test_form" class="form" data-pk-tracked="true">
+      <input p-key="r.0:1:0" type="hidden" name="form_id" value="test123" />
+      <h2 partial="sjabr">Items</h2>
       <pp-dynamic-list
-        partial="partials_items_487aa89f"
+        partial="sbech"
         partial_name="items"
         partial_src="/_piko/partials/items"
         p-key="r.0:1:2"
@@ -21,16 +21,10 @@
             </div>
           </div>
         </template>
-        <div partial="partials_items_487aa89f" p-key="r.0:1:2:0" slot="list" class="list">
-          <div partial="partials_items_487aa89f" class="item-row" p-key="r.0:1:2:0:0.0"><input
-              partial="partials_items_487aa89f"
-              type="hidden"
-              p-key="r.0:1:2:0:0.0:0"
-              value="[UUID]"
-              name="items[0].id"
-             />
+        <div partial="sbech" p-key="r.0:1:2:0" slot="list" class="list">
+          <div partial="sbech" class="item-row" p-key="r.0:1:2:0:0.0"><input type="hidden" p-key="r.0:1:2:0:0.0:0" value="[UUID]" name="items[0].id" />
             <input
-              partial="partials_items_487aa89f"
+              partial="sbech"
               class="item-name"
               type="text"
               placeholder="Item name"
@@ -39,7 +33,7 @@
               name="items[0].name"
              />
             <input
-              partial="partials_items_487aa89f"
+              partial="sbech"
               class="item-value"
               type="text"
               placeholder="Item value"
@@ -48,7 +42,7 @@
               name="items[0].value"
              />
             <button
-              partial="partials_items_487aa89f"
+              partial="sbech"
               type="button"
               class="remove-btn"
               p-action="remove-item"
@@ -56,12 +50,12 @@
               data-index="0"
             >Remove</button></div>
         </div>
-        <div partial="partials_items_487aa89f" p-key="r.0:1:2:1" slot="add-button"><button partial="partials_items_487aa89f" p-key="r.0:1:2:1:0" type="button" class="add-btn">Add item</button></div>
+        <div p-key="r.0:1:2:1" slot="add-button"><button partial="sbech" p-key="r.0:1:2:1:0" type="button" class="add-btn">Add item</button></div>
       </pp-dynamic-list>
     </form>
-    <div partial="pages_main_594861c5" p-key="r.0:2" class="debug">
-      <h3 partial="pages_main_594861c5" p-key="r.0:2:0">Form Data Debug</h3>
-      <pre partial="pages_main_594861c5" p-key="r.0:2:1" id="form-debug"></pre>
+    <div partial="sjabr" class="debug">
+      <h3>Form Data Debug</h3>
+      <pre partial="sjabr" id="form-debug"></pre>
     </div>
   </div>
 </div>

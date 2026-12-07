@@ -28,8 +28,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 	"piko.sh/piko/internal/inspector/inspector_dto"
+	"piko.sh/piko/internal/midend/midend_domain/analysis"
+	"piko.sh/piko/internal/midend/midend_dto"
 )
 
 func TestBuildStyleExpression_LowersStringObjectToSortedDeclarations(t *testing.T) {
@@ -98,7 +99,7 @@ func TestBuildStyleExpression_LowersStringObjectToSortedDeclarations(t *testing.
 				},
 			}
 			settings := foldingSettings
-			settings.FoldStyleObjects = !testCase.withoutFold
+			settings.FoldStyleObjects = allKindsWhen(!testCase.withoutFold)
 			ae := newAttributeEmitter(&emitter{ctx: NewEmitterContext()}, mockExpr)
 			annotation := testCase.annotation
 			if annotation == nil {
@@ -109,7 +110,7 @@ func TestBuildStyleExpression_LowersStringObjectToSortedDeclarations(t *testing.
 				node.Attributes = []ast_domain.HTMLAttribute{{Name: "style", Value: testCase.staticStyle}}
 			}
 			node.SetDirective(ast_domain.DirectiveStyle, &ast_domain.Directive{Expression: &ast_domain.ObjectLiteral{Pairs: testCase.pairs, GoAnnotations: annotation}})
-			staticStyle, dynamicExpr := optimisation.WrittenStyle(materialised(t, node, optimisation.Input{Passes: passesFor(t, settings)}))
+			staticStyle, dynamicExpr := analysis.WrittenStyle(materialised(t, node, midend_dto.CompileRequest{Policy: policyForSettings(settings)}))
 
 			styleExpr, _, diagnostics := ae.buildStyleExpression(staticStyle, dynamicExpr)
 

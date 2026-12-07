@@ -16,34 +16,9 @@
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
 
-// Package templater_adapters implements the templater port interfaces for manifest
-// loading, template execution, and rendering.
+// Package templater_adapters loads manifests and runs templates in compiled or
+// interpreted mode. A caching runner can wrap either mode.
 //
-// It implements ManifestRunnerPort for three execution modes: compiled (production),
-// interpreted (development with JIT compilation), and caching (decorator for
-// performance). It also includes renderer adapters, a manifest store view for development
-// mode, and a virtual filesystem for the Go interpreter.
-//
-// # Execution modes
-//
-// The package supports three execution modes through different runner implementations:
-//
-// Compiled Mode (Production):
-//
-//	store, _ := NewManifestStore(provider)
-//	runner := NewCompiledManifestRunner(store, i18nService, "en")
-//
-// Interpreted Mode (Development):
-//
-//	runner := NewInterpretedManifestRunner(i18nService, cache, orchestrator, "en")
-//
-// Cached Mode (Decorator):
-//
-//	cachedRunner := NewCachingManifestRunner(runner, cacheService)
-//
-// # Thread safety
-//
-// All manifest runner implementations are safe for concurrent use.
-// InterpretedManifestRunner uses internal locking for cache access. ManifestStore is
-// read-only after construction and safe for concurrent reads.
+// Manifest runners are safe for concurrent use. A loaded manifest store supports
+// concurrent reads.
 package templater_adapters

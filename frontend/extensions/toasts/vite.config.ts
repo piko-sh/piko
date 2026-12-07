@@ -18,6 +18,7 @@
 
 import { defineConfig } from 'vite';
 import terser from '@rollup/plugin-terser';
+import { READABLE_OUTPUT_OPTIONS } from '../../core/vite-readable-output.ts';
 import { compression } from 'vite-plugin-compression2';
 import sriPlugin from '../../core/vite-plugin-sri.ts';
 import * as path from 'path';
@@ -78,19 +79,17 @@ export default defineConfig({
       fileName: (format) => `ppframework.toasts.${format}.js`
     },
 
-    rolldownOptions: {
+    rollupOptions: {
       external: [],
       output: [
         {
           format: 'es',
           entryFileNames: 'ppframework.toasts.es.js',
-          comments: { jsdoc: false },
-          plugins: [],
+          plugins: [terser(READABLE_OUTPUT_OPTIONS)],
         },
         {
           format: 'es',
           entryFileNames: 'ppframework.toasts.min.es.js',
-          minify: false,
           plugins: [terser({
             compress: {
               defaults: true,
@@ -106,7 +105,6 @@ export default defineConfig({
           entryFileNames: 'ppframework.toasts.min.js',
           name: 'PPToasts',
           strict: true,
-          minify: false,
           plugins: [terser({
             compress: {
               defaults: true,

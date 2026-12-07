@@ -38,7 +38,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -57,7 +57,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_card_bfc4a3cfData_card_label_first_card_c872cad8, partials_card_bfc4a3cfMeta_card_label_first_card_c872cad8, partials_card_bfc4a3cfErr_card_label_first_card_c872cad8 := partials_card_bfc4a3cf.Render(r, props_card_label_first_card_c872cad8)
 	if partials_card_bfc4a3cfErr_card_label_first_card_c872cad8 != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_card_bfc4a3cfErr_card_label_first_card_c872cad8.Error(), "R002", "", "Partial Render() error for partials_card_bfc4a3cf", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_card_bfc4a3cfErr_card_label_first_card_c872cad8}, diagnostics
 	}
 	_ = partials_card_bfc4a3cfData_card_label_first_card_c872cad8
 	_ = partials_card_bfc4a3cfMeta_card_label_first_card_c872cad8
@@ -66,7 +66,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_badge_63370d86Data_badge_card_label_first_card_c872cad8_text_props_label_3ba509ae, partials_badge_63370d86Meta_badge_card_label_first_card_c872cad8_text_props_label_3ba509ae, partials_badge_63370d86Err_badge_card_label_first_card_c872cad8_text_props_label_3ba509ae := partials_badge_63370d86.Render(r, props_badge_card_label_first_card_c872cad8_text_props_label_3ba509ae)
 	if partials_badge_63370d86Err_badge_card_label_first_card_c872cad8_text_props_label_3ba509ae != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_badge_63370d86Err_badge_card_label_first_card_c872cad8_text_props_label_3ba509ae.Error(), "R002", "", "Partial Render() error for partials_badge_63370d86", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_badge_63370d86Err_badge_card_label_first_card_c872cad8_text_props_label_3ba509ae}, diagnostics
 	}
 	_ = partials_badge_63370d86Data_badge_card_label_first_card_c872cad8_text_props_label_3ba509ae
 	_ = partials_badge_63370d86Meta_badge_card_label_first_card_c872cad8_text_props_label_3ba509ae
@@ -75,7 +75,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_card_bfc4a3cfData_card_label_second_card_e0600ecf, partials_card_bfc4a3cfMeta_card_label_second_card_e0600ecf, partials_card_bfc4a3cfErr_card_label_second_card_e0600ecf := partials_card_bfc4a3cf.Render(r, props_card_label_second_card_e0600ecf)
 	if partials_card_bfc4a3cfErr_card_label_second_card_e0600ecf != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_card_bfc4a3cfErr_card_label_second_card_e0600ecf.Error(), "R002", "", "Partial Render() error for partials_card_bfc4a3cf", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_card_bfc4a3cfErr_card_label_second_card_e0600ecf}, diagnostics
 	}
 	_ = partials_card_bfc4a3cfData_card_label_second_card_e0600ecf
 	_ = partials_card_bfc4a3cfMeta_card_label_second_card_e0600ecf
@@ -84,7 +84,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_badge_63370d86Data_badge_card_label_second_card_e0600ecf_text_props_label_18b1bb64, partials_badge_63370d86Meta_badge_card_label_second_card_e0600ecf_text_props_label_18b1bb64, partials_badge_63370d86Err_badge_card_label_second_card_e0600ecf_text_props_label_18b1bb64 := partials_badge_63370d86.Render(r, props_badge_card_label_second_card_e0600ecf_text_props_label_18b1bb64)
 	if partials_badge_63370d86Err_badge_card_label_second_card_e0600ecf_text_props_label_18b1bb64 != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_badge_63370d86Err_badge_card_label_second_card_e0600ecf_text_props_label_18b1bb64.Error(), "R002", "", "Partial Render() error for partials_badge_63370d86", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_badge_63370d86Err_badge_card_label_second_card_e0600ecf_text_props_label_18b1bb64}, diagnostics
 	}
 	_ = partials_badge_63370d86Data_badge_card_label_second_card_e0600ecf_text_props_label_18b1bb64
 	_ = partials_badge_63370d86Meta_badge_card_label_second_card_e0600ecf_text_props_label_18b1bb64
@@ -218,6 +218,7 @@ func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "container"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("<h1 partial=\"pages_main_594861c5\" p-key=\"r.0:0\">Multiple Card Instances</h1>")
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_card_bfc4a3cf"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "card"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "card"}, pikoruntime.HTMLAttribute{Name: "label", Value: "First Card"}}
 	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_card_bfc4a3cf"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "card-title"}}

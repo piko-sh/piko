@@ -168,6 +168,7 @@ client-components	Naming and attribute mapping	components and PKC compiler
 client-components	Props	components and PKC compiler
 client-components	Reactive state	components and PKC compiler
 client-components	Registration	components and PKC compiler
+client-components	Runtime diagnostics hook	components and PKC compiler
 client-components	Runtime roots in scope	components and PKC compiler
 client-components	Script attributes	components and PKC compiler
 client-components	Shadow DOM and styling	components and PKC compiler
@@ -226,6 +227,8 @@ directives	Key scoping	compiler/browser directive semantics
 directives	Key scoping directives	compiler/browser directive semantics
 directives	Loop directives	compiler/browser directive semantics
 directives	Loops	compiler/browser directive semantics
+directives	Modal directives	compiler/browser directive semantics
+directives	Modals	compiler/browser directive semantics
 directives	Partials and animation directives	compiler/browser directive semantics
 directives	Partials and slots	compiler/browser directive semantics
 directives	Projecting into a PKC slot	compiler/browser directive semantics
@@ -243,6 +246,7 @@ directives	`p-html`	compiler/browser directive semantics
 directives	`p-if`	compiler/browser directive semantics
 directives	`p-key`	compiler/browser directive semantics
 directives	`p-memo` (PKC only)	compiler/browser directive semantics
+directives	`p-modal`	compiler/browser directive semantics
 directives	`p-model`	compiler/browser directive semantics
 directives	`p-on`	compiler/browser directive semantics
 directives	`p-ref`	compiler/browser directive semantics
@@ -406,6 +410,7 @@ wdk	fbs	public WDK contract: fbs
 wdk	formatter	public WDK contract: formatter
 wdk	goroutine	public WDK contract: goroutine
 wdk	highlight	public WDK contract: highlight
+wdk	http	public WDK contract: http
 wdk	interp	public WDK contract: interp
 wdk	json	public WDK contract: json
 wdk	lifecycle	public WDK contract: lifecycle

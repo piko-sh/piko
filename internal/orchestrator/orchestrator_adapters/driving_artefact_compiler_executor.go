@@ -46,6 +46,10 @@ const (
 	// payloadKeyArtefactID is the payload key for artefact identifiers.
 	payloadKeyArtefactID = "artefactID"
 
+	// compilationStatusSkipped is the result status of a task whose desired profile the
+	// artefact no longer wants.
+	compilationStatusSkipped = "SKIPPED"
+
 	// shortHashBytes is the number of leading hash bytes used in short content hashes for
 	// logs and storage keys.
 	shortHashBytes = 8
@@ -59,6 +63,10 @@ var (
 
 	// compilerSHA384Pool reuses SHA-384 hash.Hash instances to reduce allocation pressure.
 	compilerSHA384Pool = sync.Pool{New: func() any { return sha512.New384() }}
+
+	// errDesiredProfileNoLongerWanted reports that a task's desired profile is no longer
+	// among the artefact's desired profiles, so the task is obsolete.
+	errDesiredProfileNoLongerWanted = errors.New("desired profile is no longer wanted by the artefact")
 )
 
 const (
@@ -197,6 +205,9 @@ func (e *compilerExecutor) runCompilation(ctx context.Context, span trace.Span, 
 	ctx, l := logger_domain.From(ctx, log)
 
 	artefact, sourceVariant, desiredProfile, err := e.fetchTaskMetadata(ctx, p)
+	if errors.Is(err, errDesiredProfileNoLongerWanted) {
+		return skipObsoleteCompilation(ctx, p), nil
+	}
 	if err != nil {
 		l.ReportError(ctx, span, err, "Failed to get task metadata")
 		ExecutorCompilationErrorCount.Add(ctx, 1)
@@ -240,6 +251,28 @@ func (e *compilerExecutor) runCompilation(ctx context.Context, span trace.Span, 
 	}
 
 	return recordCompilationSuccess(ctx, startTime, &newVariant)
+}
+
+// skipObsoleteCompilation answers a task whose desired profile the artefact no longer
+// wants.
+//
+// The profile set an artefact holds is authoritative: a later registration that leaves
+// the profile out (a rebuild that no longer uses it, say) makes tasks already queued for
+// it obsolete. Such a task can never succeed, so it completes as skipped instead of
+// failing and being retried, and it is logged at debug level only.
+//
+// Takes p (*compilerPayload) which names the artefact and the dropped profile.
+//
+// Returns map[string]any which is the skipped result.
+func skipObsoleteCompilation(ctx context.Context, p *compilerPayload) map[string]any {
+	_, l := logger_domain.From(ctx, log)
+	l.Debug(ctx, "Skipping compilation for a profile the artefact no longer wants",
+		logger_domain.String(payloadKeyArtefactID, p.ArtefactID),
+		logger_domain.String("desiredProfileName", p.DesiredProfileName))
+	return map[string]any{
+		"status": compilationStatusSkipped,
+		"reason": errDesiredProfileNoLongerWanted.Error(),
+	}
 }
 
 // handleCapabilityError records the capability error metric and wraps the error, marking
@@ -631,8 +664,9 @@ func (e *compilerExecutor) registerVariant(
 // Returns *registry_dto.ArtefactMeta which is the full artefact metadata.
 // Returns *registry_dto.Variant which is the source variant to compile from.
 // Returns *registry_dto.DesiredProfile which is the target profile for output.
-// Returns error when the artefact cannot be found, the source variant does not exist, or
-// the desired profile is not set.
+// Returns error when the artefact cannot be found or the source variant does not exist,
+// and errDesiredProfileNoLongerWanted when the artefact no longer lists the desired
+// profile.
 func (e *compilerExecutor) getTaskMetadata(ctx context.Context, p *compilerPayload) (*registry_dto.ArtefactMeta, *registry_dto.Variant, *registry_dto.DesiredProfile, error) {
 	ctx, l := logger_domain.From(ctx, log)
 	ctx, span, l := l.Span(ctx, "compilerExecutor.getTaskMetadata",
@@ -656,7 +690,7 @@ func (e *compilerExecutor) getTaskMetadata(ctx context.Context, p *compilerPaylo
 		return nil, nil, nil, fmt.Errorf("failed to get artefact '%s': %w", p.ArtefactID, err)
 	}
 
-	sourceVariant := findVariantByID(artefact.ActualVariants, p.SourceVariantID)
+	sourceVariant := registry_dto.ActiveVariantByID(artefact.ActualVariants, p.SourceVariantID)
 	if sourceVariant == nil {
 		err = fmt.Errorf("source variant '%s' not found for artefact '%s'", p.SourceVariantID, p.ArtefactID)
 		l.ReportError(ctx, span, err, "Source variant not found")
@@ -665,9 +699,8 @@ func (e *compilerExecutor) getTaskMetadata(ctx context.Context, p *compilerPaylo
 
 	desiredProfile, ok := artefact.GetProfile(p.DesiredProfileName)
 	if !ok {
-		err = fmt.Errorf("desired profile '%s' not found in artefact '%s'", p.DesiredProfileName, p.ArtefactID)
-		l.ReportError(ctx, span, err, "Desired profile not found")
-		return nil, nil, nil, err
+		return nil, nil, nil, fmt.Errorf("desired profile '%s' of artefact '%s': %w",
+			p.DesiredProfileName, p.ArtefactID, errDesiredProfileNoLongerWanted)
 	}
 
 	l.Trace(ctx, "Metadata retrieved successfully")
@@ -835,20 +868,4 @@ func getString(payload map[string]any, key string) (string, error) {
 		return "", fmt.Errorf("payload key '%s' is invalid or empty", key)
 	}
 	return stringValue, nil
-}
-
-// findVariantByID searches for a variant with the given ID in a slice.
-//
-// Takes variants ([]registry_dto.Variant) which is the slice to search.
-// Takes id (string) which is the variant ID to find.
-//
-// Returns *registry_dto.Variant which points to the matching variant, or nil if not
-// found.
-func findVariantByID(variants []registry_dto.Variant, id string) *registry_dto.Variant {
-	for i := range variants {
-		if variants[i].VariantID == id {
-			return &variants[i]
-		}
-	}
-	return nil
 }

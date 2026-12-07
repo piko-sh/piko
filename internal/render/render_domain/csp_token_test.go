@@ -28,7 +28,7 @@ import (
 	"piko.sh/piko/internal/daemon/daemon_dto"
 )
 
-func TestWithCSPToken(t *testing.T) {
+func TestAppendWithCSPToken(t *testing.T) {
 	t.Parallel()
 
 	testCases := []struct {
@@ -78,7 +78,7 @@ func TestWithCSPToken(t *testing.T) {
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, testCase.want, withCSPToken(testCase.markup, testCase.token))
+			assert.Equal(t, testCase.want, string(appendWithCSPToken(nil, testCase.markup, appendCSPTokenAttribute(nil, testCase.token))))
 		})
 	}
 }

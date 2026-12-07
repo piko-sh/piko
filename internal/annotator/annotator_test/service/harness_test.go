@@ -67,6 +67,8 @@ type testCase struct {
 }
 
 type TopLevelTestSpec struct {
+	ExpectUsesCaptcha           *bool             `json:"expectUsesCaptcha,omitempty"`
+	ExpectSitemapNoindex        *bool             `json:"expectSitemapNoindex,omitempty"`
 	Description                 string            `json:"description"`
 	ExpectedErrorContains       string            `json:"expectedErrorContains,omitempty"`
 	Diagnostics                 []DiagnosticCheck `json:"diagnostics,omitempty"`
@@ -74,8 +76,6 @@ type TopLevelTestSpec struct {
 	AssertNodes                 []NodeAssertion   `json:"assertNodes,omitempty"`
 	ExpectedDiagnostics         int               `json:"expectedDiagnostics"`
 	ShouldError                 bool              `json:"shouldError,omitempty"`
-	ExpectUsesCaptcha           *bool             `json:"expectUsesCaptcha,omitempty"`
-	ExpectSitemapNoindex        *bool             `json:"expectSitemapNoindex,omitempty"`
 }
 
 type DiagnosticCheck struct {
@@ -138,7 +138,7 @@ func runTestCase(t *testing.T, tc testCase) {
 	require.NoError(t, err)
 
 	resolver := resolver_adapters.NewLocalModuleResolver(absSrcDir)
-	err = resolver.DetectLocalModule(context.Background())
+	err = resolver.DetectLocalModule(t.Context())
 	require.NoError(t, err)
 
 	fsReader := &realFSReader{}
@@ -176,7 +176,7 @@ func runTestCase(t *testing.T, tc testCase) {
 	}
 
 	if err != nil {
-		if semanticErr, ok := errors.AsType[*annotator_domain.SemanticError](err); ok {
+		if semanticErr, ok := errors.AsType[*annotator_dto.SemanticError](err); ok {
 			if len(semanticErr.Diagnostics) > 0 {
 				firstErrorFile := semanticErr.Diagnostics[0].SourcePath
 
@@ -191,7 +191,7 @@ func runTestCase(t *testing.T, tc testCase) {
 
 	var allDiagnostics []*ast_domain.Diagnostic
 	if err != nil {
-		if semanticErr, ok := errors.AsType[*annotator_domain.SemanticError](err); ok {
+		if semanticErr, ok := errors.AsType[*annotator_dto.SemanticError](err); ok {
 			allDiagnostics = semanticErr.Diagnostics
 		} else {
 
@@ -207,7 +207,7 @@ func runTestCase(t *testing.T, tc testCase) {
 			assert.Contains(t, err.Error(), spec.ExpectedErrorContains, "The error message did not contain the expected text")
 		}
 	} else {
-		require.NoError(t, err, "Service.Annotate failed unexpectedly for: %s \nDiagnostics:\n%s", tc.Name, annotator_domain.FormatAllDiagnostics(allDiagnostics, getAllSource(t, absSrcDir)))
+		require.NoError(t, err, "Service.Annotate failed unexpectedly for: %s \nDiagnostics:\n%s", tc.Name, annotator_dto.FormatAllDiagnostics(allDiagnostics, getAllSource(t, absSrcDir)))
 		require.NotNil(t, annotationResult, "AnnotationResult should not be nil on success")
 		require.NotNil(t, annotationResult.AnnotatedAST, "AnnotatedAST should not be nil")
 	}
@@ -371,7 +371,7 @@ func assertNode(t *testing.T, annotatedAST *ast_domain.TemplateAST, assertion No
 	}
 
 	if details.TextContent != "" {
-		assert.Equal(t, details.TextContent, targetNode.Text(context.Background()), "TextContent mismatch")
+		assert.Equal(t, details.TextContent, targetNode.Text(t.Context()), "TextContent mismatch")
 	}
 
 	for _, directiveAssert := range assertion.AssertOnDirective {
@@ -567,9 +567,10 @@ func assertOnSubExpression(t *testing.T, node *ast_domain.TemplateNode, assertio
 func generateAndCheckGoldenFiles(t *testing.T, tc testCase, annotationResult *annotator_dto.AnnotationResult) {
 	t.Helper()
 	baseDir := filepath.Join(tc.Path, "src")
-	sanitisedAST := ast_domain.SanitiseForEncoding(annotationResult.AnnotatedAST, baseDir)
+	sanitisedAST, sanitiseErr := ast_domain.SanitiseForEncoding(annotationResult.AnnotatedAST, baseDir)
+	require.NoError(t, sanitiseErr)
 	ast_domain.SortAttributesByName(sanitisedAST)
-	actualASTDump := withModuleCachePlaceholder(t, baseDir, ast_domain.DumpAST(context.Background(), sanitisedAST))
+	actualASTDump := withModuleCachePlaceholder(t, baseDir, ast_domain.DumpAST(t.Context(), sanitisedAST))
 	actualASTCompile := withModuleCachePlaceholder(t, baseDir, ast_domain.SerialiseASTToGoFileContent(sanitisedAST, "test"))
 
 	goldenDir := filepath.Join(tc.Path, "golden")

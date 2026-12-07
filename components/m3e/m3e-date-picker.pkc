@@ -24,7 +24,7 @@
             <button class="nav-btn" p-on:click="prevMonth" aria-label="Previous month">
                 <piko:svg src="piko.sh/piko/lib/icons/arrow-left.svg" fill="currentColor" width="24" height="24"></piko:svg>
             </button>
-            <span class="month-year" p-text="state.monthLabel"></span>
+            <span class="month-year" p-text="state.month_label"></span>
             <button class="nav-btn" p-on:click="nextMonth" aria-label="Next month">
                 <piko:svg src="piko.sh/piko/lib/icons/arrow-right.svg" fill="currentColor" width="24" height="24"></piko:svg>
             </button>
@@ -48,7 +48,7 @@
         value: '' as string,
         min: '' as string,
         max: '' as string,
-        monthLabel: '' as string,
+        month_label: '' as string,
     };
 
     let viewYear = new Date().getFullYear();
@@ -92,7 +92,7 @@
     function renderCalendar() {
         const months = ['January', 'February', 'March', 'April', 'May', 'June',
                         'July', 'August', 'September', 'October', 'November', 'December'];
-        state.monthLabel = months[viewMonth] + ' ' + viewYear;
+        state.month_label = months[viewMonth] + ' ' + viewYear;
 
         const grid = pkc.refs.daysGrid;
         if (!grid) return;

@@ -18,7 +18,8 @@
 
 package ast_domain
 
-// PutTree releases the tree's arena for reuse.
+// PutTree releases the tree's arena for reuse, then its body state, then the resource the
+// tree holds.
 //
 // The tree and its nodes must no longer be in use. Another render can acquire the arena
 // as soon as it is released.
@@ -29,10 +30,14 @@ func PutTree(ast *TemplateAST) {
 		return
 	}
 
+	resources := ast.takeDirectBody()
+
 	if arena := ast.arena; arena != nil {
 		ast.arena = nil
 		PutArena(arena)
 	}
+
+	resources.release()
 }
 
 // ResetAllPools clears all sync.Pool instances in the package.

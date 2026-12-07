@@ -19,6 +19,7 @@
 import { defineConfig, transformWithEsbuild, type Plugin, type PluginOption } from 'vite';
 import { promises as fs } from 'node:fs';
 import terser from '@rollup/plugin-terser';
+import { READABLE_OUTPUT_OPTIONS } from './vite-readable-output.ts';
 import { visualizer } from 'rollup-plugin-visualizer';
 import etagPlugin from './vite-plugin-etag.ts';
 import sriPlugin from './vite-plugin-sri.ts';
@@ -157,6 +158,26 @@ function runtimeRecoveryPlugin(): Plugin {
   };
 }
 
+/**
+ * Routes `import.meta.url` through the URL variable each bundle defines.
+ * The shared access also works in UMD, where `import.meta` is unavailable.
+ *
+ * @returns The plugin.
+ */
+function moduleURLPlugin(): Plugin {
+  return {
+    name: 'piko-module-url',
+    apply: 'build',
+
+    resolveImportMeta(property) {
+      if (property === 'url') {
+        return MODULE_URL_VARIABLE;
+      }
+      return null;
+    },
+  };
+}
+
 export default defineConfig({
   define: {
     __DEV__: 'true',
@@ -169,6 +190,7 @@ export default defineConfig({
   },
 
   plugins: [
+    moduleURLPlugin(),
     runtimeRecoveryPlugin(),
 
     compression({
@@ -250,23 +272,18 @@ export default defineConfig({
       fileName: (format) => `ppframework.core.${format}.js`
     },
 
-    rolldownOptions: {
-      transform: {
-        define: { 'import.meta.url': MODULE_URL_VARIABLE },
-      },
+    rollupOptions: {
       output: [
         {
           format: 'es',
           entryFileNames: 'ppframework.core.es.js',
           intro: ES_MODULE_URL_INTRO,
-          comments: { jsdoc: false },
-          plugins: [],
+          plugins: [terser(READABLE_OUTPUT_OPTIONS)],
         },
         {
           format: 'es',
           entryFileNames: 'ppframework.core.min.es.js',
           intro: ES_MODULE_URL_INTRO,
-          minify: false,
           plugins: [terser({
             compress: {
               defaults: true,
@@ -301,7 +318,6 @@ export default defineConfig({
           entryFileNames: UMD_BUNDLE_FILE,
           name: 'PPFramework',
           intro: UMD_MODULE_URL_INTRO,
-          minify: false,
           strict: true,
           plugins: [terser({
             compress: {

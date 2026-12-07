@@ -106,7 +106,7 @@ func transformPKSource(ctx context.Context, source string, target generator_dto.
 	if sourceUsesRefs(source) {
 		return scriptTarget.transformWithoutFunctions(source), nil
 	}
-	return addImportsOnly(source), nil
+	return addImportsOnly(source, scriptTarget.partialID()), nil
 }
 
 // isLeftUnchanged reports whether a script is used as written. That is the case for a
@@ -469,6 +469,9 @@ func buildInlineRefsSource(source string, target partialPKScript) string {
 
 	var result strings.Builder
 	result.WriteString(importStmt)
+	if scopeToken := target.partialID(); scopeToken != "" {
+		builder.writeStatements(&result, builder.buildPartialIDExport(scopeToken))
+	}
 	result.WriteString("{" + jsNewline)
 	result.WriteString(builder.buildContextDeclaration(target, target.scopeExpression(builder.ast)))
 	result.WriteString(jsNewline)
@@ -478,15 +481,28 @@ func buildInlineRefsSource(source string, target partialPKScript) string {
 	return result.String()
 }
 
-// addImportsOnly adds import statements to source code that has no exports.
+// addImportsOnly adds import statements and any component scope token export to source
+// code that has no top-level functions and does not use refs or pk.
 //
-// Takes source (string) which contains the Go source code to process.
+// Takes source (string) which contains the PK script source code to process.
+// Takes scopeToken (string) which is the optional component scope token to export as
+// __PARTIAL_ID__.
 //
-// Returns string which is the source with import statements added at the start.
-func addImportsOnly(source string) string {
+// Returns string which is the source with import statements and any scope export added at
+// the start.
+func addImportsOnly(source string, scopeToken string) string {
 	usedIdentifiers := detectUsedIdentifiers(source)
 	importStmt := buildImportStatement(usedIdentifiers)
-	return importStmt + source
+	if scopeToken == "" {
+		return importStmt + source
+	}
+
+	builder := newPKTransformBuilder()
+	var result strings.Builder
+	result.WriteString(importStmt)
+	builder.writeStatements(&result, builder.buildPartialIDExport(scopeToken))
+	result.WriteString(source)
+	return result.String()
 }
 
 // buildTransformedSource creates the full transformed source code using the factory

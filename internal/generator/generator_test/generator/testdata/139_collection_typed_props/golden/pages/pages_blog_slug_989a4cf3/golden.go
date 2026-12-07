@@ -49,13 +49,13 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	__metadata, __contentAST, __excerptAST, __err := pikoruntime.GetStaticCollectionItem(r.Context(), "blog", cmp.Or(r.PathParam("slug"), r.PathParam("*")))
 	if __err != nil {
 		return nil, pikoruntime.InternalMetadata{RenderError: pikoruntime.CollectionNotFound("blog", cmp.Or(r.PathParam("slug"), r.PathParam("*")), __err)}, nil
 	}
-	r = r.WithCollectionData(map[string]interface{}{"page": __metadata, "contentAST": __contentAST, "excerptAST": __excerptAST})
+	r = r.WithCollectionData(map[string]any{"page": __metadata, "contentAST": __contentAST, "excerptAST": __excerptAST})
 	props := Props{}
 	if propsData != nil {
 		p, ok := propsData.(Props)
@@ -91,8 +91,8 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 		return nil, pikoruntime.InternalMetadata{RenderError: renderErr}, diagnostics
 	}
 	mainCachePolicy := CachePolicy()
-	var data interface{}
-	if rootMap, ok := r.CollectionData().(map[string]interface{}); ok {
+	var data any
+	if rootMap, ok := r.CollectionData().(map[string]any); ok {
 		if pageVal, ok := rootMap["page"]; ok {
 			data = pageVal
 		} else {

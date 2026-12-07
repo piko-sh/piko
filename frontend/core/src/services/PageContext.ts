@@ -92,6 +92,14 @@ export interface PageContext {
      * @returns An array of partial names.
      */
     getRegisteredPartialNames(): string[];
+
+    /**
+     * Lets handlers wait for pending page and partial modules.
+     *
+     * @returns A promise that settles when the pending loads finish or the wait times
+     * out, or undefined when there are no pending loads.
+     */
+    whenModulesLoaded(): Promise<void> | undefined;
 }
 
 /** Configuration options for PageContext. */
@@ -109,7 +117,13 @@ export interface PageContextOptions {
      * @param exports - The names of exported functions.
      */
     onModuleLoaded?: (url: string, exports: string[]) => void;
+
+    /** Sets the module wait in milliseconds and defaults to 10,000. */
+    moduleLoadWaitMs?: number;
 }
+
+/** Caps how long events wait for module loads. */
+const DEFAULT_MODULE_LOAD_WAIT_MS = 10_000;
 
 /** Generic function type for page exports. */
 type FunctionType = (...args: unknown[]) => unknown;
@@ -170,6 +184,72 @@ function collectExportedFunctionNames(global: Record<string, unknown>, scopes: S
     return Array.from(fns);
 }
 
+/** Tracks pending module loads and their waiters. */
+interface ModuleLoadTracker {
+    /** Registers a pending load. */
+    begin(): void;
+
+    /** Completes a load and releases waiters when no loads remain. */
+    finish(): void;
+
+    /**
+     * Lets callers wait for all pending loads or a timeout.
+     *
+     * @returns The promise, or undefined when nothing is loading.
+     */
+    whenSettled(): Promise<void> | undefined;
+}
+
+/**
+ * Shares one promise among callers waiting for module loads.
+ * The promise settles when the last load ends or `waitMs` elapses after the first wait.
+ * New loads extend the number of loads the promise waits for, within that limit.
+ *
+ * @param waitMs - The longest time one shared promise waits.
+ * @returns A new ModuleLoadTracker with no loads in flight.
+ */
+function createModuleLoadTracker(waitMs: number): ModuleLoadTracker {
+    let pending = 0;
+    let settled: {promise: Promise<void>; release: () => void} | undefined;
+
+    return {
+        begin() {
+            pending++;
+        },
+
+        finish() {
+            pending--;
+            if (pending > 0 || settled === undefined) {
+                return;
+            }
+            settled.release();
+        },
+
+        whenSettled() {
+            if (pending === 0) {
+                return undefined;
+            }
+            if (settled === undefined) {
+                let resolve!: () => void;
+                const promise = new Promise<void>(settle => {
+                    resolve = settle;
+                });
+                const current: {promise: Promise<void>; release: () => void} = {promise, release: () => undefined};
+                const timer = setTimeout(() => current.release(), waitMs);
+                current.release = () => {
+                    clearTimeout(timer);
+                    if (settled === current) {
+                        settled = undefined;
+                    }
+                    resolve();
+                };
+                settled = current;
+            }
+            return settled.promise;
+        }
+    };
+}
+
 /**
  * Creates a new PageContext for managing ES module exports from PK page scripts.
  * @param options - The optional configuration for the page context.
@@ -179,6 +259,7 @@ export function createPageContext(options: PageContextOptions = {}): PageContext
     let globalExports: Record<string, unknown> = {};
     let scopedExports: ScopedExports = {};
     let nameToIds: NameToIdsMap = {};
+    const moduleLoads = createModuleLoadTracker(options.moduleLoadWaitMs ?? DEFAULT_MODULE_LOAD_WAIT_MS);
 
     const ctx: PageContext = {
         getFunction(name: string) {
@@ -202,6 +283,7 @@ export function createPageContext(options: PageContextOptions = {}): PageContext
 
         async loadModule(url: string, partialName?: string) {
             const visit = _currentPageVisit();
+            moduleLoads.begin();
             try {
                 const module = await import(/* @vite-ignore */ url) as Record<string, unknown>;
                 if (_currentPageVisit() !== visit) {
@@ -228,6 +310,8 @@ export function createPageContext(options: PageContextOptions = {}): PageContext
                 } else {
                     console.error('[PageContext] Failed to load module:', {url, error});
                 }
+            } finally {
+                moduleLoads.finish();
             }
         },
 
@@ -257,6 +341,10 @@ export function createPageContext(options: PageContextOptions = {}): PageContext
 
         getRegisteredPartialNames() {
             return Object.keys(nameToIds);
+        },
+
+        whenModulesLoaded() {
+            return moduleLoads.whenSettled();
         }
     };
 

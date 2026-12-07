@@ -635,6 +635,7 @@ func parseExpressionForTextPart(ctx context.Context, part *TextPart, sourcePath 
 // Takes baseLocation (Location) which specifies the starting position in the document.
 // Takes rawValue (string) which provides the raw text for counting lines.
 func adjustDiagnosticLocations(diagnostics []*Diagnostic, baseLocation Location, rawValue string) {
+	lineCount := 0
 	for _, diagnostic := range diagnostics {
 		errLineInValue := diagnostic.Location.Line
 		errColInValue := diagnostic.Location.Column
@@ -642,9 +643,11 @@ func adjustDiagnosticLocations(diagnostics []*Diagnostic, baseLocation Location,
 		if errLineInValue == 1 {
 			diagnostic.Location.Line = baseLocation.Line
 			diagnostic.Location.Column = baseLocation.Column + errColInValue - 1
-		} else {
-			lines := strings.Split(rawValue, "\n")
-			if errLineInValue > 1 && int(errLineInValue) <= len(lines) {
+		} else if errLineInValue > 1 {
+			if lineCount == 0 {
+				lineCount = strings.Count(rawValue, "\n") + 1
+			}
+			if int(errLineInValue) <= lineCount {
 				diagnostic.Location.Line = baseLocation.Line + errLineInValue - 1
 				diagnostic.Location.Column = errColInValue
 			}
@@ -727,20 +730,142 @@ func buildExpressionFromParts(parts []TemplateLiteralPart, baseLocation Location
 	return &TemplateLiteral{GoAnnotations: nil, Parts: cleanedParts, RelativeLocation: baseLocation, SourceLength: 0}
 }
 
+// AssignIfElseChainIDs assigns non-zero ChainID values across all p-if, p-else-if, and
+// p-else chains in rootNodes so downstream stages can link branches without reading
+// hydration keys.
+//
+// Takes rootNodes ([]*TemplateNode) which are the root nodes of the template tree.
+func AssignIfElseChainIDs(rootNodes []*TemplateNode) {
+	var nextChainID uint32 = 1
+	assignIfElseChainIDsRecursive(rootNodes, &nextChainID)
+}
+
+// assignIfElseChainIDsRecursive assigns IDs to linked conditional chains throughout a
+// subtree.
+//
+// Takes siblings ([]*TemplateNode) which contains the roots to visit.
+// Takes nextChainID (*uint32) which advances with each new chain.
+func assignIfElseChainIDsRecursive(siblings []*TemplateNode, nextChainID *uint32) {
+	var currentIfNode *TemplateNode
+	var currentChainID uint32
+	var previousIfChainID uint32
+
+	for _, node := range siblings {
+		currentIfNode, currentChainID, previousIfChainID = assignChainIDForNode(
+			node,
+			currentIfNode,
+			currentChainID,
+			previousIfChainID,
+			nextChainID,
+		)
+		if len(node.Children) > 0 {
+			assignIfElseChainIDsRecursive(node.Children, nextChainID)
+		}
+	}
+}
+
+// assignChainIDForNode assigns a chain ID and tracks the open chain for the next sibling.
+//
+// Takes node (*TemplateNode) which is the current sibling.
+// Takes currentIfNode (*TemplateNode) which starts the open chain, or nil.
+// Takes currentChainID (uint32) which identifies the open chain.
+// Takes previousIfChainID (uint32) which holds the opening directive's original ID.
+// Takes nextChainID (*uint32) which advances when a new chain starts.
+//
+// Returns *TemplateNode which starts the remaining open chain, or nil.
+// Returns uint32 which identifies that chain, or zero when closed.
+// Returns uint32 which holds its original ID, or zero when closed.
+func assignChainIDForNode(
+	node *TemplateNode,
+	currentIfNode *TemplateNode,
+	currentChainID uint32,
+	previousIfChainID uint32,
+	nextChainID *uint32,
+) (nextIfNode *TemplateNode, nextChain, nextPreviousChain uint32) {
+	if breaksIfElseChain(node) {
+		return nil, 0, 0
+	}
+	if ifDir := node.GetDirective(DirectiveIf); ifDir != nil {
+		priorChainID := ifDir.ChainID
+		chainID := *nextChainID
+		*nextChainID++
+		ifDir.ChainID = chainID
+		return node, chainID, priorChainID
+	}
+	if elseIfDir := node.GetDirective(DirectiveElseIf); elseIfDir != nil {
+		if currentIfNode != nil && isLinkedChainBranch(elseIfDir, currentIfNode, previousIfChainID) {
+			elseIfDir.ChainID = currentChainID
+			return currentIfNode, currentChainID, previousIfChainID
+		}
+		return nil, 0, 0
+	}
+	if elseDir := node.GetDirective(DirectiveElse); elseDir != nil {
+		if currentIfNode != nil && isLinkedChainBranch(elseDir, currentIfNode, previousIfChainID) {
+			elseDir.ChainID = currentChainID
+		}
+		return nil, 0, 0
+	}
+	return currentIfNode, currentChainID, previousIfChainID
+}
+
+// isLinkedChainBranch matches a conditional branch to its opening node.
+//
+// When both original IDs are nonzero, they must match. Otherwise both keys must exist and
+// match.
+//
+// Takes branchDir (*Directive) which represents the candidate branch.
+// Takes startIfNode (*TemplateNode) which starts the chain.
+// Takes previousIfChainID (uint32) which holds the opening directive's original ID.
+//
+// Returns bool which reports whether the branch belongs to the chain.
+func isLinkedChainBranch(branchDir *Directive, startIfNode *TemplateNode, previousIfChainID uint32) bool {
+	if previousIfChainID != 0 && branchDir.ChainID != 0 {
+		return branchDir.ChainID == previousIfChainID
+	}
+	return branchDir.ChainKey != nil && startIfNode.Key != nil && branchDir.ChainKey.String() == startIfNode.Key.String()
+}
+
 // linkIfElseChains walks a list of sibling nodes and links `p-else-if` and `p-else`
-// directives to their preceding `p-if` node using the `ChainKey`.
+// directives to their preceding `p-if` node using both `ChainKey` and `ChainID`.
 //
 // Takes siblings ([]*TemplateNode) which is the list of sibling nodes to link.
-func linkIfElseChains(siblings []*TemplateNode, _ *TemplateAST) {
+// Takes nextChainID (*uint32) which supplies and receives the next unused chain ID.
+func linkIfElseChains(siblings []*TemplateNode, _ *TemplateAST, nextChainID *uint32) {
 	var currentIfNode *TemplateNode
+	var currentChainID uint32
 
 	for _, node := range siblings {
 		if breaksIfElseChain(node) {
 			currentIfNode = nil
+			currentChainID = 0
 			continue
 		}
 
-		currentIfNode = processIfElseNode(node, currentIfNode)
+		if ifDir := node.GetDirective(DirectiveIf); ifDir != nil {
+			currentChainID = *nextChainID
+			*nextChainID++
+			ifDir.ChainID = currentChainID
+			currentIfNode = node
+			continue
+		}
+
+		if elseIfDir := node.GetDirective(DirectiveElseIf); elseIfDir != nil {
+			if currentIfNode != nil {
+				elseIfDir.ChainID = currentChainID
+			}
+			currentIfNode = linkElseIfToChain(node, currentIfNode)
+			continue
+		}
+
+		if elseDir := node.GetDirective(DirectiveElse); elseDir != nil {
+			if currentIfNode != nil {
+				elseDir.ChainID = currentChainID
+			}
+			linkElseToChain(node, currentIfNode)
+			currentIfNode = nil
+			currentChainID = 0
+			continue
+		}
 	}
 }
 
@@ -750,11 +875,21 @@ func linkIfElseChains(siblings []*TemplateNode, _ *TemplateAST) {
 // Takes siblings ([]*TemplateNode) which is the list of sibling nodes to process.
 // Takes tree (*TemplateAST) which is the template tree for context.
 func linkIfElseChainsRecursive(siblings []*TemplateNode, tree *TemplateAST) {
-	linkIfElseChains(siblings, tree)
+	var nextChainID uint32 = 1
+	linkIfElseChainsWalk(siblings, tree, &nextChainID)
+}
+
+// linkIfElseChainsWalk links conditional branches throughout a subtree.
+//
+// Takes siblings ([]*TemplateNode) which contains the roots to visit.
+// Takes tree (*TemplateAST) which contains the nodes.
+// Takes nextChainID (*uint32) which advances with each new chain.
+func linkIfElseChainsWalk(siblings []*TemplateNode, tree *TemplateAST, nextChainID *uint32) {
+	linkIfElseChains(siblings, tree, nextChainID)
 
 	for _, node := range siblings {
 		if len(node.Children) > 0 {
-			linkIfElseChainsRecursive(node.Children, tree)
+			linkIfElseChainsWalk(node.Children, tree, nextChainID)
 		}
 	}
 }
@@ -772,31 +907,6 @@ func breaksIfElseChain(node *TemplateNode) bool {
 		return node.GetDirective(DirectiveIf) == nil && node.GetDirective(DirectiveElseIf) == nil && node.GetDirective(DirectiveElse) == nil
 	}
 	return node.NodeType != NodeComment && !node.IsWhitespaceOnlyText()
-}
-
-// processIfElseNode handles a single node in an if-else chain and returns the updated
-// chain head.
-//
-// Takes node (*TemplateNode) which is the node to check and link.
-// Takes currentIfNode (*TemplateNode) which is the current head of the chain.
-//
-// Returns *TemplateNode which is the new chain head, or nil when an else node ends the
-// chain.
-func processIfElseNode(node *TemplateNode, currentIfNode *TemplateNode) *TemplateNode {
-	if node.GetDirective(DirectiveIf) != nil {
-		return node
-	}
-
-	if node.GetDirective(DirectiveElseIf) != nil {
-		return linkElseIfToChain(node, currentIfNode)
-	}
-
-	if node.GetDirective(DirectiveElse) != nil {
-		linkElseToChain(node, currentIfNode)
-		return nil
-	}
-
-	return currentIfNode
 }
 
 // linkElseIfToChain connects an else-if node to an existing if-else chain.

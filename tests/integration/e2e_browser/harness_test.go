@@ -50,6 +50,7 @@ import (
 	"piko.sh/piko/internal/shutdown"
 	browserpkg "piko.sh/piko/wdk/browser"
 	"piko.sh/piko/wdk/captcha/captcha_provider_hmac_challenge"
+	"piko.sh/piko/wdk/json"
 	"piko.sh/piko/wdk/logger"
 	"piko.sh/piko/wdk/markdown/markdown_provider_goldmark"
 	"piko.sh/safedisk"
@@ -69,6 +70,8 @@ type E2EBrowserHarness struct {
 	IncognitoPage      *browserpkg.IncognitoPage
 	ActionCtx          *browserpkg.ActionContext
 	RuntimeDeployProxy *runtimeDeployProxy
+	DeclaredStatus     int
+	NavigationStatus   int
 }
 
 var (
@@ -159,6 +162,11 @@ func (h *E2EBrowserHarness) Setup() error {
 		return fmt.Errorf("loading test spec: %w", err)
 	}
 	h.Spec = spec
+
+	h.DeclaredStatus, err = declaredExpectedStatus(specPath)
+	if err != nil {
+		return fmt.Errorf("reading the declared expected status: %w", err)
+	}
 
 	h.TempDir = h.T.TempDir()
 
@@ -423,7 +431,23 @@ func (h *E2EBrowserHarness) NavigateToPage() error {
 	url := h.ServerURL + h.Spec.RequestURL
 	h.T.Logf("Navigating to %s", url)
 
-	return h.PageHelper.Navigate(url)
+	status, err := h.PageHelper.NavigateStatus(url)
+	h.NavigationStatus = status
+	return err
+}
+
+func declaredExpectedStatus(specPath string) (int, error) {
+	raw, err := os.ReadFile(specPath)
+	if err != nil {
+		return 0, fmt.Errorf("reading %s: %w", specPath, err)
+	}
+	var declared struct {
+		ExpectedStatus int `json:"expectedStatus"`
+	}
+	if err := json.Unmarshal(raw, &declared); err != nil {
+		return 0, fmt.Errorf("parsing %s: %w", specPath, err)
+	}
+	return declared.ExpectedStatus, nil
 }
 
 func (h *E2EBrowserHarness) ReadConsoleLogs() []string {
@@ -465,6 +489,10 @@ func runE2ETestCase(t *testing.T, tc testCase) {
 
 	require.NoError(t, h.NavigateToPage(),
 		"Failed to navigate to page")
+	if h.DeclaredStatus != 0 {
+		require.Equal(t, h.DeclaredStatus, h.NavigationStatus,
+			"the first page load must answer with the scenario's expectedStatus")
+	}
 
 	if len(h.Spec.BrowserSteps) > 0 {
 

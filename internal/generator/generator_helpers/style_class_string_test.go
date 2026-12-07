@@ -19,6 +19,11 @@
 package generator_helpers
 
 import (
+	"bytes"
+	"fmt"
+	"maps"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -411,4 +416,219 @@ func TestClassesFromMapStringAnyEdgeCases(t *testing.T) {
 		got := MergeClasses(map[string]any{"a": false, "b": 0, "c": ""})
 		assert.Equal(t, "", got)
 	})
+}
+
+func referenceStylesFromString(raw string) string {
+	stylesMap := make(map[string]string)
+	parseStyleStringToMap(raw, stylesMap)
+	if len(stylesMap) == 0 {
+		return ""
+	}
+	keys := slices.Sorted(maps.Keys(stylesMap))
+	var builder strings.Builder
+	for _, key := range keys {
+		builder.WriteString(key)
+		builder.WriteByte(':')
+		builder.WriteString(stylesMap[key])
+		builder.WriteByte(';')
+	}
+	return builder.String()
+}
+
+func referenceAppendStyleAttr(dst []byte, raw string) []byte {
+	normalised := referenceStylesFromString(raw)
+	if normalised == "" {
+		return dst
+	}
+	dst = append(dst, ` style="`...)
+	dst = ast_domain.AppendHTMLEscaped(dst, normalised)
+	return append(dst, '"')
+}
+
+func referenceStylesFromStringMap(styles map[string]string) string {
+	targetMap := make(map[string]string, len(styles))
+	mergeStyleMapString(targetMap, styles)
+	if len(targetMap) == 0 {
+		return ""
+	}
+	keys := slices.Sorted(maps.Keys(targetMap))
+	var builder strings.Builder
+	for _, key := range keys {
+		builder.WriteString(key)
+		builder.WriteByte(':')
+		builder.WriteString(targetMap[key])
+		builder.WriteByte(';')
+	}
+	return builder.String()
+}
+
+func TestAppendStyleAttrFromString_ParityWithReference(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{name: "empty string", input: "", want: "<div"},
+		{name: "whitespace only", input: "   \t\n  ", want: "<div"},
+		{name: "semicolons only", input: ";;;", want: "<div"},
+		{name: "missing colon", input: "color red", want: "<div"},
+		{name: "empty key", input: ":red", want: "<div"},
+		{name: "empty value", input: "color:   ", want: "<div"},
+		{name: "single declaration no semicolon", input: "width:85%", want: `<div style="width:85%;"`},
+		{name: "single declaration trailing semicolon", input: "width:85%;", want: `<div style="width:85%;"`},
+		{name: "single declaration whitespace", input: "  width : 85% ; ", want: `<div style="width:85%;"`},
+		{name: "single declaration with colon in value", input: "background: url(https://example.com/a.png)", want: `<div style="background:url(https://example.com/a.png);"`},
+		{name: "single declaration CSS variable preserves case", input: "--myVar: 12px", want: `<div style="--myVar:12px;"`},
+		{name: "two declarations unsorted", input: "color:#000;background:#fff", want: `<div style="background:#fff;color:#000;"`},
+		{name: "duplicate property last wins", input: "color:red;background:blue;color:green", want: `<div style="background:blue;color:green;"`},
+		{name: "empty value does not clear earlier key", input: "color:red;color:  ;margin:0", want: `<div style="color:red;margin:0;"`},
+		{name: "duplicate semicolons and trailing spaces", input: ";color: red;; ; font-weight: 400;;", want: `<div style="color:red;font-weight:400;"`},
+		{name: "three declarations", input: "padding-left:28px;color:var(--pp-gray-600);font-weight:400", want: `<div style="color:var(--pp-gray-600);font-weight:400;padding-left:28px;"`},
+		{name: "exactly 8 declarations stack boundary", input: "h:8;g:7;f:6;e:5;d:4;c:3;b:2;a:1", want: `<div style="a:1;b:2;c:3;d:4;e:5;f:6;g:7;h:8;"`},
+		{name: "8 declarations plus duplicate update stays on stack", input: "h:8;g:7;f:6;e:5;d:4;c:3;b:2;a:1;a:99", want: `<div style="a:99;b:2;c:3;d:4;e:5;f:6;g:7;h:8;"`},
+		{name: "9 declarations map fallback", input: "i:9;h:8;g:7;f:6;e:5;d:4;c:3;b:2;a:1", want: `<div style="a:1;b:2;c:3;d:4;e:5;f:6;g:7;h:8;i:9;"`},
+		{name: "10 declarations with duplicates and empties", input: "j:10;i:9;h:8;g:7;f:6;e:5;d:4;c:3;b:2;a:1;e:55;c:", want: `<div style="a:1;b:2;c:3;d:4;e:55;f:6;g:7;h:8;i:9;j:10;"`},
+		{name: "single declaration HTML metacharacters", input: `content:"a<b&c>'d"`, want: `<div style="content:&quot;a&lt;b&amp;c&gt;&#39;d&quot;;"`},
+		{name: "multi declaration HTML metacharacters", input: `font-family:'Times', "Serif";content:a<b>c&d`, want: `<div style="content:a&lt;b&gt;c&amp;d;font-family:&#39;Times&#39;, &quot;Serif&quot;;"`},
+		{name: "overflow declaration HTML metacharacters", input: `i:"9";h:8;g:7;f:6;e:5;d:4;c:3;b:2;a:<1>&'x'`, want: `<div style="a:&lt;1&gt;&amp;&#39;x&#39;;b:2;c:3;d:4;e:5;f:6;g:7;h:8;i:&quot;9&quot;;"`},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			prefix := []byte("<div")
+			gotAttr := string(AppendStyleAttrFromString(append([]byte(nil), prefix...), testCase.input))
+			wantRefAttr := string(referenceAppendStyleAttr(append([]byte(nil), prefix...), testCase.input))
+
+			assert.Equal(t, testCase.want, gotAttr)
+			assert.Equal(t, wantRefAttr, gotAttr)
+			assert.Equal(t, referenceStylesFromString(testCase.input), StylesFromString(testCase.input))
+		})
+	}
+}
+
+func TestStylesFromStringMap_StackAndOverflowParity(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		styles map[string]string
+		name   string
+	}{
+		{name: "empty map", styles: map[string]string{}},
+		{name: "single camelCase", styles: map[string]string{"fontSize": " 14px "}},
+		{name: "empty value ignored", styles: map[string]string{"color": "red", "margin": "   ", "": "ignored"}},
+		{name: "8 properties boundary", styles: map[string]string{
+			"zIndex": "10", "backgroundColor": "#fff", "fontSize": "12px", "lineHeight": "1.5",
+			"marginTop": "4px", "paddingLeft": "8px", "color": "#000", "display": "flex",
+		}},
+		{name: "9 properties map fallback", styles: map[string]string{
+			"zIndex": "10", "backgroundColor": "#fff", "fontSize": "12px", "lineHeight": "1.5",
+			"marginTop": "4px", "paddingLeft": "8px", "color": "#000", "display": "flex",
+			"borderRadius": "4px",
+		}},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, referenceStylesFromStringMap(testCase.styles), StylesFromStringMap(testCase.styles))
+		})
+	}
+}
+
+func TestMergeStyles_StackAndOverflow(t *testing.T) {
+	t.Parallel()
+
+	t.Run("map empty value removes key set by earlier string", func(t *testing.T) {
+		t.Parallel()
+
+		got := MergeStyles("color: red; font-size: 12px", map[string]string{"fontSize": "  "})
+		assert.Equal(t, "color:red;", got)
+	})
+
+	t.Run("overflows stack cleanly across multiple values", func(t *testing.T) {
+		t.Parallel()
+
+		got := MergeStyles(
+			"e:5;d:4;c:3;b:2;a:1",
+			"j:10;i:9;h:8;g:7;f:6",
+			map[string]string{"a": "100", "j": ""},
+		)
+		assert.Equal(t, "a:100;b:2;c:3;d:4;e:5;f:6;g:7;h:8;i:9;", got)
+	})
+}
+
+func TestAppendStyleAttrFromString_ZeroAllocsPerRun(t *testing.T) {
+	inputs := []string{
+		"",
+		"width:85%",
+		"width:85%;",
+		"background:#fff;color:#000",
+		"padding-left:28px;color:var(--pp-gray-600);font-weight:400",
+		"h:8;g:7;f:6;e:5;d:4;c:3;b:2;a:1",
+		`content:"hello"&'world'`,
+	}
+
+	buffer := make([]byte, 0, 256)
+	for _, input := range inputs {
+		allocs := testing.AllocsPerRun(100, func() {
+			buffer = AppendStyleAttrFromString(buffer[:0], input)
+		})
+		assert.Equal(t, float64(0), allocs, "AppendStyleAttrFromString(%q) must allocate 0 times", input)
+	}
+
+	allocsNormalised := testing.AllocsPerRun(100, func() {
+		_ = StylesFromString("width:85%;")
+	})
+	assert.Equal(t, float64(0), allocsNormalised, "StylesFromString on already-normalised single declaration must allocate 0 times")
+}
+
+func FuzzAppendStyleAttrFromStringMatchesReference(f *testing.F) {
+	f.Add("")
+	f.Add("width:85%")
+	f.Add("background:#fff;color:#000")
+	f.Add("padding-left:28px;color:var(--pp-gray-600);font-weight:400")
+	f.Add("a:1;b:2;c:3;d:4;e:5;f:6;g:7;h:8;i:9")
+	f.Add(`a:"<>&'";b: 2 ; a: `)
+
+	f.Fuzz(func(t *testing.T, raw string) {
+		wantStr := referenceStylesFromString(raw)
+		require.Equal(t, wantStr, StylesFromString(raw))
+
+		wantAttr := string(referenceAppendStyleAttr(nil, raw))
+		gotAttr := string(AppendStyleAttrFromString(nil, raw))
+		require.Equal(t, wantAttr, gotAttr)
+	})
+}
+
+func TestStyleAndClassBuilderPools_DropOversizedBuilders(t *testing.T) {
+	oversizedStyle := &styleBuilder{
+		stylesMap: make(map[string]string, maxPooledStyleEntries+1),
+		keys:      make([]string, 0, maxPooledStyleEntries+1),
+	}
+	for index := range maxPooledStyleEntries + 1 {
+		oversizedStyle.stylesMap[fmt.Sprintf("p%d", index)] = "1"
+	}
+	releaseStyleBuilder(oversizedStyle)
+	assert.Len(t, oversizedStyle.stylesMap, maxPooledStyleEntries+1, "oversized style builder must be dropped rather than reset and pooled")
+
+	oversizedClass := &classBuilder{
+		seen:   make(map[string]struct{}, maxPooledClassEntries+1),
+		buffer: bytes.NewBuffer(make([]byte, 0, maxPooledClassBufCapacity+1)),
+	}
+	oversizedClass.seen["a"] = struct{}{}
+	releaseClassBuilder(oversizedClass)
+	assert.Len(t, oversizedClass.seen, 1, "oversized class builder must be dropped rather than reset and pooled")
+
+	classBuilderPool.Put("not-a-builder")
+	fallback := acquireClassBuilder()
+	require.NotNil(t, fallback)
+	require.NotNil(t, fallback.buffer)
+	processClassString(fallback, "alpha beta alpha")
+	assert.Equal(t, "alpha beta", fallback.buffer.String())
+	releaseClassBuilder(fallback)
 }

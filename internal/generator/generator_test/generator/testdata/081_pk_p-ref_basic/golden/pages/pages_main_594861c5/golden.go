@@ -35,7 +35,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -75,7 +75,8 @@ var (
 func init() {
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
-	staticNode_1.PrerenderedHTML = []byte("<div partial=\"pages_main_594861c5\" p-key=\"r.0\"><h1 partial=\"pages_main_594861c5\" p-key=\"r.0:0\">Basic p-ref Test in PPFT</h1><p partial=\"pages_main_594861c5\" p-key=\"r.0:1\"> This page tests basic p-ref functionality in PPFT files. The p-ref directive should emit a data-pp-ref attribute for client-side JavaScript to query elements within the partial scope. </p><input partial=\"pages_main_594861c5\" p-key=\"r.0:2\" p-ref=\"emailInput\" data-pk-partial=\"pages_main_594861c5\" type=\"text\" placeholder=\"Enter email\" /><button partial=\"pages_main_594861c5\" p-key=\"r.0:3\" p-ref=\"submitBtn\" data-pk-partial=\"pages_main_594861c5\" type=\"submit\">Submit</button><canvas partial=\"pages_main_594861c5\" p-key=\"r.0:4\" p-ref=\"chartCanvas\" data-pk-partial=\"pages_main_594861c5\" width=\"400\" height=\"200\"></canvas></div>")
+	staticNode_1.IsHoisted = true
+	staticNode_1.PrerenderedHTML = []byte("<div partial=\"pages_main_594861c5\" p-key=\"r.0\"><h1 partial=\"pages_main_594861c5\" p-key=\"r.0:0\">Basic p-ref Test in PPFT</h1><p partial=\"pages_main_594861c5\" p-key=\"r.0:1\"> This page tests basic p-ref functionality in PPFT files. The p-ref directive should emit a data-pp-ref attribute for client-side JavaScript to query elements within the partial scope. </p><input partial=\"pages_main_594861c5\" p-key=\"r.0:2\" p-ref=\"emailInput\" type=\"text\" placeholder=\"Enter email\" /><button partial=\"pages_main_594861c5\" p-key=\"r.0:3\" p-ref=\"submitBtn\" type=\"submit\">Submit</button><canvas partial=\"pages_main_594861c5\" p-key=\"r.0:4\" p-ref=\"chartCanvas\" width=\"400\" height=\"200\"></canvas></div>")
 }
 func init() {
 	pikoruntime.RegisterASTFunc("testcase_081_pk_p_ref_basic/dist/pages/pages_main_594861c5", BuildAST)

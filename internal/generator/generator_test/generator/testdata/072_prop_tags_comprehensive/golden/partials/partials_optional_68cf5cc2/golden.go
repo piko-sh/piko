@@ -59,7 +59,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string = []string{"p-else", "p-if"}
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := Props{}
 	if propsData != nil {
@@ -141,6 +141,7 @@ func init() {
 	staticAttrs_4 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_optional_68cf5cc2"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0:1"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("<p-else partial=\"partials_optional_68cf5cc2\" p-key=\"r.0:1\"><span partial=\"partials_optional_68cf5cc2\" p-key=\"r.0:1:0\">No profile provided</span></p-else>")
 }
 func init() {

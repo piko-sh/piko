@@ -30,6 +30,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"piko.sh/piko/internal/daemon/daemon_dto"
 	"piko.sh/piko/internal/monitoring/monitoring_domain"
 	"piko.sh/piko/internal/orchestrator/orchestrator_domain"
 	"piko.sh/piko/internal/provider/provider_domain"
@@ -142,7 +143,7 @@ func TestDevEventBroadcaster_NotifyRebuildComplete(t *testing.T) {
 	b.addClient(ch)
 	defer b.removeClient(ch)
 
-	b.NotifyRebuildComplete(context.Background(), []string{
+	b.NotifyRebuildComplete(t.Context(), []string{
 		"pages/login.pk",
 		"pages/dashboard.pk",
 		"partials/header.pk",
@@ -165,7 +166,7 @@ func TestDevEventBroadcaster_NotifyRebuildComplete_OnlyPartials(t *testing.T) {
 	b.addClient(ch)
 	defer b.removeClient(ch)
 
-	b.NotifyRebuildComplete(context.Background(), []string{
+	b.NotifyRebuildComplete(t.Context(), []string{
 		"partials/sidebar.pk",
 	})
 
@@ -179,7 +180,7 @@ func TestDevEventBroadcaster_ServeHTTP_InitialHeartbeat(t *testing.T) {
 	b := NewDevEventBroadcaster()
 	defer func() { _ = b.Close() }()
 
-	ctx, cancel := context.WithTimeoutCause(context.Background(), time.Second, errors.New("test timed out waiting for initial heartbeat"))
+	ctx, cancel := context.WithTimeoutCause(t.Context(), time.Second, errors.New("test timed out waiting for initial heartbeat"))
 	defer cancel()
 
 	req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/_piko/dev/events", nil)
@@ -581,4 +582,75 @@ func TestResolveSSEFlusher_FallsBackWhenTheWriterCannotFlush(t *testing.T) {
 	fallback := httptest.NewRecorder()
 
 	assert.Same(t, fallback, resolveSSEFlusher(&strings.Builder{}, fallback))
+}
+
+func TestDevEventBroadcaster_ServeHTTP_UnwrapsFlusherAndRejectsNonFlusher(t *testing.T) {
+	t.Parallel()
+
+	t.Run("rejects wrapped non-flusher immediately", func(t *testing.T) {
+		t.Parallel()
+
+		broadcaster := NewDevEventBroadcaster()
+		defer func() { _ = broadcaster.Close() }()
+
+		base := &capturingNonFlushWriter{header: make(http.Header)}
+		wrapped := &responseTracker{
+			ResponseWriter: &daemon_dto.PikoRequestCtx{
+				ResponseWriter: &throttleReleasingWriter{ResponseWriter: base},
+			},
+		}
+
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/_piko/dev/events", nil)
+		broadcaster.ServeHTTP(wrapped, req)
+
+		assert.Equal(t, http.StatusInternalServerError, base.status)
+		assert.Contains(t, string(base.body), "streaming unsupported")
+	})
+
+	t.Run("streams through wrapped flusher", func(t *testing.T) {
+		t.Parallel()
+
+		broadcaster := NewDevEventBroadcaster()
+		defer func() { _ = broadcaster.Close() }()
+
+		recorder := httptest.NewRecorder()
+		wrapped := &responseTracker{
+			ResponseWriter: &daemon_dto.PikoRequestCtx{
+				ResponseWriter: &throttleReleasingWriter{ResponseWriter: recorder},
+			},
+		}
+
+		ctx, cancel := context.WithCancel(t.Context())
+		req := httptest.NewRequestWithContext(ctx, http.MethodGet, "/_piko/dev/events", nil)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			broadcaster.ServeHTTP(wrapped, req)
+		}()
+
+		require.Eventually(t, func() bool { return broadcaster.ClientCount() == 1 }, time.Second, 5*time.Millisecond)
+		cancel()
+		<-done
+
+		assert.Equal(t, http.StatusOK, recorder.Code)
+		assert.Contains(t, recorder.Body.String(), "event: connected")
+		assert.True(t, recorder.Flushed)
+	})
+}
+
+type capturingNonFlushWriter struct {
+	header http.Header
+	body   []byte
+	status int
+}
+
+func (w *capturingNonFlushWriter) Header() http.Header { return w.header }
+func (w *capturingNonFlushWriter) WriteHeader(code int) {
+	if w.status == 0 {
+		w.status = code
+	}
+}
+func (w *capturingNonFlushWriter) Write(p []byte) (int, error) {
+	w.body = append(w.body, p...)
+	return len(p), nil
 }

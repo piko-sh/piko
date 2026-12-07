@@ -211,7 +211,7 @@ func (sa *SemanticAnalyser) resolveForDirectiveInContext(ctx context.Context, no
 		return
 	}
 
-	resolveAndValidate(ctx, node.GetDirective(ast_domain.DirectiveFor), analysisContext, sa.typeResolver, validateForDirective)
+	resolveAndValidate(ctx, node.GetDirective(ast_domain.DirectiveFor), analysisContext, sa.typeResolver, sa.forDirectiveValidator(ctx))
 
 	if forExpr, ok := node.GetDirective(ast_domain.DirectiveFor).Expression.(*ast_domain.ForInExpression); ok {
 		loopVarManager := getLoopVariableManager(analysisContext)
@@ -241,7 +241,7 @@ func (sa *SemanticAnalyser) handleForDirective(ctx context.Context, node *ast_do
 	}
 
 	if !isPartialInvocationNode(node) {
-		resolveAndValidate(ctx, node.GetDirective(ast_domain.DirectiveFor), ctxForThisNode, sa.typeResolver, validateForDirective)
+		resolveAndValidate(ctx, node.GetDirective(ast_domain.DirectiveFor), ctxForThisNode, sa.typeResolver, sa.forDirectiveValidator(ctx))
 
 		if forExpr, ok := node.GetDirective(ast_domain.DirectiveFor).Expression.(*ast_domain.ForInExpression); ok {
 			loopVarManager := getLoopVariableManager(ctxForThisNode)
@@ -258,6 +258,17 @@ func (sa *SemanticAnalyser) handleForDirective(ctx context.Context, node *ast_do
 	}
 
 	return sa.contextManager.CreateForLoopContext(ctx, node, ctxForThisNode)
+}
+
+// forDirectiveValidator returns the p-for validation step, bound to the analyser's type
+// resolver so named collection types are checked through their underlying types.
+//
+// Returns func(*ast_domain.Directive, *AnalysisContext) which validates a p-for
+// directive.
+func (sa *SemanticAnalyser) forDirectiveValidator(ctx context.Context) func(*ast_domain.Directive, *AnalysisContext) {
+	return func(d *ast_domain.Directive, analysisContext *AnalysisContext) {
+		validateForDirective(ctx, d, analysisContext, sa.typeResolver)
+	}
 }
 
 // Annotate performs semantic analysis on a linked AST, resolving types, validating
@@ -597,6 +608,7 @@ func buildAnnotationResult(
 		SitemapImageURLs:      nil,
 		ImportedStylePaths:    nil,
 		CheckedAssets:         nil,
+		ScopedCSSSummary:      linkingResult.ScopedCSSSummary,
 		UsesCaptcha:           false,
 		SitemapNoindex:        false,
 		TreeReleased:          false,
@@ -637,29 +649,40 @@ func resolveAndValidate(ctx context.Context, d *ast_domain.Directive, analysisCo
 
 // validateForDirective checks that a p-for directive has valid loop syntax.
 //
+// A named collection type, such as `type Tags map[string]int`, is checked through its
+// underlying type, as Go's range statement does.
+//
 // Takes d (*ast_domain.Directive) which is the directive to validate.
-// Takes ctx (*AnalysisContext) which holds the analysis state for reporting errors.
-func validateForDirective(d *ast_domain.Directive, ctx *AnalysisContext) {
-	if rejectEventPlaceholderInDirective(d, ctx) || rejectFormPlaceholderInDirective(d, ctx) {
+// Takes analysisContext (*AnalysisContext) which holds the analysis state for reporting
+// errors.
+// Takes resolver (*TypeResolver) which looks named types up, or nil to check the type as
+// written.
+func validateForDirective(ctx context.Context, d *ast_domain.Directive, analysisContext *AnalysisContext, resolver *TypeResolver) {
+	if rejectEventPlaceholderInDirective(d, analysisContext) || rejectFormPlaceholderInDirective(d, analysisContext) {
 		return
 	}
 	forExpr, ok := d.Expression.(*ast_domain.ForInExpression)
 	if !ok {
-		ctx.addDiagnostic(ast_domain.Error, "p-for expression is not a valid 'in' loop (e.g., 'item in items')", d.RawExpression, d.Location, d.GoAnnotations, annotator_dto.CodeInvalidLoopExpression)
+		analysisContext.addDiagnostic(ast_domain.Error, "p-for expression is not a valid 'in' loop (e.g., 'item in items')",
+			d.RawExpression, d.Location, d.GoAnnotations, annotator_dto.CodeInvalidLoopExpression)
 		return
 	}
 	ann := getAnnotationFromExpression(forExpr.Collection)
-	if ann != nil && ann.ResolvedType != nil && !isIterable(ann.ResolvedType) {
-		typeName := goastutil.ASTToTypeString(ann.ResolvedType.TypeExpression, ann.ResolvedType.PackageAlias)
-		ctx.addDiagnosticForExpression(ast_domain.Error, fmt.Sprintf("Cannot loop over type '%s'", typeName), d.Expression, d.Location, d.GoAnnotations, annotator_dto.CodeInvalidLoopExpression)
+	if ann == nil || ann.ResolvedType == nil || isIterable(resolver.rangeTypeInfo(ctx, analysisContext, ann.ResolvedType)) {
+		return
 	}
+	typeName := goastutil.ASTToTypeString(ann.ResolvedType.TypeExpression, ann.ResolvedType.PackageAlias)
+	analysisContext.addDiagnosticForExpression(ast_domain.Error, fmt.Sprintf("Cannot loop over type '%s'", typeName),
+		d.Expression, d.Location, d.GoAnnotations, annotator_dto.CodeInvalidLoopExpression)
 }
 
 // isIterable reports whether the given type can be iterated over.
 //
+// Named types must be looked through with rangeTypeInfo first.
+//
 // Takes typeInfo (*ast_domain.ResolvedTypeInfo) which describes the type to check.
 //
-// Returns bool which is true for arrays, maps, and strings.
+// Returns bool which is true for arrays, slices, maps, and strings.
 func isIterable(typeInfo *ast_domain.ResolvedTypeInfo) bool {
 	if typeInfo == nil || typeInfo.TypeExpression == nil {
 		return false

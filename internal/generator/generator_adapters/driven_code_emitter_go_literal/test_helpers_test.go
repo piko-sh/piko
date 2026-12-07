@@ -29,8 +29,11 @@ import (
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/generator/generator_domain"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/midend/midend_adapters"
+	"piko.sh/piko/internal/midend/midend_domain"
+	"piko.sh/piko/internal/midend/midend_domain/analysis"
+	"piko.sh/piko/internal/midend/midend_dto"
 	"piko.sh/piko/internal/render/render_domain"
 	"piko.sh/piko/internal/render/render_dto"
 )
@@ -38,7 +41,7 @@ import (
 func emitThroughStage(
 	ctx context.Context,
 	t testing.TB,
-	em Emitter,
+	em generator_domain.CodeEmitterPort,
 	result *annotator_dto.AnnotationResult,
 	request generator_dto.GenerateRequest,
 ) ([]byte, []*ast_domain.Diagnostic, error) {
@@ -46,98 +49,99 @@ func emitThroughStage(
 	return em.EmitCode(ctx, result, optimisedForRequest(context.WithoutCancel(ctx), t, result, request), request)
 }
 
-func optimisedForRequest(ctx context.Context, t testing.TB, result *annotator_dto.AnnotationResult, request generator_dto.GenerateRequest) *optimisation.Result {
+func optimisedForRequest(ctx context.Context, t testing.TB, result *annotator_dto.AnnotationResult, request generator_dto.GenerateRequest) *midend_dto.CompileResult {
 	t.Helper()
-	passes, err := optimisation.Select(request.Policy, optimisation.ComponentKindOf(request))
-	require.NoError(t, err)
-	input := optimisation.Input{
-		Template:              result.AnnotatedAST,
-		MainComponent:         &annotator_dto.VirtualComponent{HashedName: request.HashedName, IsPage: request.IsPage},
-		Components:            nil,
-		ClientScripts:         result.ClientScriptFacts,
-		ComponentHash:         request.HashedName,
-		Passes:                passes,
-		RendersWithoutWriters: false,
+	policy := generator_domain.MidendPolicyFromEmissionSettings(request.Policy.EmissionSettings)
+	req := midend_dto.CompileRequest{
+		Template:            result.AnnotatedAST,
+		MainComponent:       &annotator_dto.VirtualComponent{HashedName: request.HashedName, IsPage: request.IsPage},
+		Components:          nil,
+		ClientScripts:       result.ClientScriptFacts,
+		Invocations:         result.UniqueInvocations,
+		Policy:              policy,
+		Kind:                generator_dto.ComponentKindOf(request),
+		ClientRuntimeActive: true,
 	}
 	if result.VirtualModule != nil {
-		input.Components = result.VirtualModule.ComponentsByHash
+		req.Components = result.VirtualModule.ComponentsByHash
 		if component := result.VirtualModule.ComponentsByHash[request.HashedName]; component != nil {
-			input.MainComponent = component
+			req.MainComponent = component
 		}
 	}
-	optimised, err := optimisation.Run(ctx, render_domain.NewRenderOrchestrator(nil, nil, nil, nil), input)
+	renderer := midend_adapters.NewStaticRendererAdapter(render_domain.NewRenderOrchestrator(nil, nil, nil, nil))
+	compiled, err := midend_domain.Compile(ctx, midend_domain.DefaultCompilerDependencies(renderer), req)
 	require.NoError(t, err)
-	return optimised
+	return compiled
 }
 
-func materialised(t testing.TB, node *ast_domain.TemplateNode, input optimisation.Input) *ast_domain.TemplateNode {
+func materialised(t testing.TB, node *ast_domain.TemplateNode, req midend_dto.CompileRequest) *ast_domain.TemplateNode {
 	t.Helper()
-	input.Template = &ast_domain.TemplateAST{RootNodes: []*ast_domain.TemplateNode{node}}
-	if input.MainComponent == nil {
-		input.MainComponent = &annotator_dto.VirtualComponent{IsPage: true}
+	req.Template = &ast_domain.TemplateAST{RootNodes: []*ast_domain.TemplateNode{node}}
+	if req.MainComponent == nil {
+		req.MainComponent = &annotator_dto.VirtualComponent{IsPage: true}
 	}
-	result, err := optimisation.Run(context.Background(), nil, input)
+	if req.Kind == 0 {
+		req.Kind = midend_dto.ComponentPage
+	}
+	result, err := midend_domain.Compile(t.Context(), midend_domain.DefaultCompilerDependencies(nil), req)
 	require.NoError(t, err)
-	return result.Template.RootNodes[0]
+	return result.Tree.Template.RootNodes[0]
 }
 
 func materialisedFor(t testing.TB, em *emitter, node *ast_domain.TemplateNode) *ast_domain.TemplateNode {
 	t.Helper()
-	input := optimisation.Input{ComponentHash: em.config.HashedName, Passes: optimisation.NoPasses}
+	req := midend_dto.CompileRequest{}
 	if em.AnnotationResult != nil {
-		input.ClientScripts = em.AnnotationResult.ClientScriptFacts
+		req.ClientScripts = em.AnnotationResult.ClientScriptFacts
 		if em.AnnotationResult.VirtualModule != nil {
-			input.Components = em.AnnotationResult.VirtualModule.ComponentsByHash
+			req.Components = em.AnnotationResult.VirtualModule.ComponentsByHash
 		}
 		if component, err := generator_domain.GetMainComponent(em.AnnotationResult); err == nil {
 			asPage := *component
 			asPage.IsPage = true
-			input.MainComponent = &asPage
+			req.MainComponent = &asPage
 		}
 	}
-	return materialised(t, node, input)
+	return materialised(t, node, req)
 }
 
-func materialisedInScope(t testing.TB, node *ast_domain.TemplateNode, scopeID, componentHash string) *ast_domain.TemplateNode {
+func materialisedInScope(t testing.TB, node *ast_domain.TemplateNode, scopeID, _ string) *ast_domain.TemplateNode {
 	t.Helper()
-	return materialised(t, node, optimisation.Input{
+	return materialised(t, node, midend_dto.CompileRequest{
 		MainComponent: &annotator_dto.VirtualComponent{HashedName: scopeID, IsPage: true},
-		ComponentHash: componentHash,
 	})
 }
 
-func prerenderedInScope(t testing.TB, renderer optimisation.StaticRenderer, node *ast_domain.TemplateNode, scopeID, componentHash string) *ast_domain.TemplateNode {
+func prerenderedInScope(t testing.TB, renderer *render_domain.RenderOrchestrator, node *ast_domain.TemplateNode, scopeID, _ string) *ast_domain.TemplateNode {
 	t.Helper()
-	input := optimisation.Input{
+	req := midend_dto.CompileRequest{
 		Template:      &ast_domain.TemplateAST{RootNodes: []*ast_domain.TemplateNode{node}},
 		MainComponent: &annotator_dto.VirtualComponent{HashedName: scopeID, IsPage: true},
-		ComponentHash: componentHash,
-		Passes:        passesFor(t, generator_dto.EmissionSettings{StaticHoisting: true, Prerendering: true}),
+		Policy:        policyForSettings(generator_dto.EmissionSettings{StaticHoisting: midend_dto.AllKinds, Prerendering: midend_dto.KindsOf(midend_dto.ComponentPage, midend_dto.ComponentPartial)}),
+		Kind:          midend_dto.ComponentPage,
 	}
-	result, err := optimisation.Run(context.Background(), renderer, input)
+	result, err := midend_domain.Compile(t.Context(), midend_domain.DefaultCompilerDependencies(midend_adapters.NewStaticRendererAdapter(renderer)), req)
 	require.NoError(t, err)
-	return result.Template.RootNodes[0]
+	return result.Tree.Template.RootNodes[0]
 }
 
-func previewedInScope(t testing.TB, node *ast_domain.TemplateNode, scopeID, componentHash string) *ast_domain.TemplateNode {
+func previewedInScope(t testing.TB, node *ast_domain.TemplateNode, scopeID, _ string) *ast_domain.TemplateNode {
 	t.Helper()
-	return materialised(t, node, optimisation.Input{
-		MainComponent:         &annotator_dto.VirtualComponent{HashedName: scopeID, IsPage: true},
-		ComponentHash:         componentHash,
-		Passes:                optimisation.NoPasses,
-		RendersWithoutWriters: true,
+	result, err := midend_domain.PreparePreview(t.Context(), midend_dto.PreviewRequest{
+		Template:      &ast_domain.TemplateAST{RootNodes: []*ast_domain.TemplateNode{node}},
+		MainComponent: &annotator_dto.VirtualComponent{HashedName: scopeID, IsPage: true},
+		Kind:          midend_dto.ComponentPage,
 	})
+	require.NoError(t, err)
+	return result.Tree.Template.RootNodes[0]
 }
 
 var (
-	foldingSettings = generator_dto.EmissionSettings{FoldClassObjects: true, FoldStyleObjects: true}
+	foldingSettings = generator_dto.EmissionSettings{FoldClassObjects: midend_dto.AllKinds, FoldStyleObjects: midend_dto.AllKinds}
 )
 
-func passesFor(t testing.TB, settings generator_dto.EmissionSettings) optimisation.Set {
-	t.Helper()
-	passes, err := optimisation.Select(generator_dto.ProductionPolicy(settings), optimisation.ComponentPage)
-	require.NoError(t, err)
-	return passes
+func policyForSettings(settings generator_dto.EmissionSettings) midend_dto.Policy {
+	return generator_domain.MidendPolicyFromEmissionSettings(settings)
 }
 
 func requireEmitter(t *testing.T) *emitter {
@@ -258,13 +262,13 @@ func requireAstImportSpec(t *testing.T, spec goast.Spec, message string) *goast.
 	return imp
 }
 
-func testPlanner(em *emitter, mainComponentScope string) *optimisation.Planner {
-	return optimisation.NewPlanner(optimisation.PlanContext{
+func testPlanner(em *emitter, mainComponentScope string) *analysis.Planner {
+	return analysis.NewPlanner(analysis.PlanContext{
 		ClientScripts:          clientScriptFactsOf(em.AnnotationResult),
 		MainComponent:          &annotator_dto.VirtualComponent{HashedName: mainComponentScope},
 		Components:             em.AnnotationResult.VirtualModule.ComponentsByHash,
 		PartialsWithQueryProps: nil,
-		ComponentHash:          em.config.HashedName,
+		Mode:                   analysis.PlanModeCompiled,
 	})
 }
 
@@ -346,6 +350,10 @@ func (interpreter *staticInitInterpreter) assignField(owner string, field string
 		nodeType, known := parityNodeTypesByName[selector.Sel.Name]
 		require.True(interpreter.t, known, "unknown node type %s", selector.Sel.Name)
 		interpreter.node(owner).NodeType = nodeType
+	case "IsHoisted":
+		ident, ok := value.(*goast.Ident)
+		require.True(interpreter.t, ok)
+		interpreter.node(owner).IsHoisted = ident.Name == "true"
 	case "TagName":
 		interpreter.node(owner).TagName = interpreter.stringLiteral(value)
 	case "TextContent":

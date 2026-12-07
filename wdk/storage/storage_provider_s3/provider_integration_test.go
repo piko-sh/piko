@@ -54,6 +54,7 @@ const (
 	testRegion          = "us-east-1"
 	testAccessKey       = "test"
 	testSecretKey       = "test"
+	localstackImage     = "localstack/localstack:4.14.0"
 )
 
 type testEnv struct {
@@ -69,7 +70,7 @@ var (
 
 func setupTestEnvironment(ctx context.Context) (*testEnv, error) {
 	request := testcontainers.ContainerRequest{
-		Image:        "localstack/localstack:latest",
+		Image:        localstackImage,
 		ExposedPorts: []string{"4566/tcp"},
 		Env: map[string]string{
 			"SERVICES":              "s3",

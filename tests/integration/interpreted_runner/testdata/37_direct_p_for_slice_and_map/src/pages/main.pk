@@ -1,0 +1,80 @@
+<!--
+  Copyright 2026 PolitePixels Limited
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+
+  This project stands against fascism, authoritarianism, and all forms of
+  oppression. We built this to empower people, not to enable those who would
+  strip others of their rights and dignity.
+-->
+
+<template>
+  <div>
+    <h1>p-for</h1>
+    <ul>
+      <li p-for="name in state.Names">{{ name }}</li>
+    </ul>
+    <ol>
+      <li p-for="(i, product) in state.Products" :data-index="i">
+        <b>{{ product.Name }}</b> costs {{ product.Price }}
+      </li>
+    </ol>
+    <dl>
+      <template p-for="(key, product) in state.ByCode">
+        <dt>{{ key }}</dt>
+        <dd>{{ product.Name }}</dd>
+      </template>
+    </dl>
+    <p p-for="(key, count) in state.Counts">{{ key }}={{ count }}</p>
+    <ul>
+      <li p-for="name in state.Empty">never shown</li>
+    </ul>
+    <div p-for="(i, row) in state.Grid" :data-cells="len(row)">
+      <span p-for="(j, cell) in row">{{ i }}.{{ j }}={{ cell }}</span>
+    </div>
+  </div>
+</template>
+
+<script type="application/x-go">
+package main
+
+import "piko.sh/piko"
+
+type Product struct {
+	Name  string
+	Price int
+}
+
+type Response struct {
+	ByCode   map[string]Product
+	Counts   map[string]int
+	Names    []string
+	Products []Product
+	Empty    []string
+	Grid     [][]string
+}
+
+func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, error) {
+	return Response{
+		Names:    []string{"alpha", "beta", "gamma"},
+		Products: []Product{{Name: "Tea", Price: 3}, {Name: "Coffee", Price: 4}},
+		ByCode: map[string]Product{
+			"zz": {Name: "Last"},
+			"aa": {Name: "First"},
+			"mm": {Name: "Middle"},
+		},
+		Counts: map[string]int{"cherry": 3, "apple": 1, "banana": 2},
+		Grid:   [][]string{{"a", "b"}, {"c"}},
+	}, piko.Metadata{}, nil
+}
+</script>

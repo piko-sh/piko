@@ -27,6 +27,7 @@ import (
 
 	"github.com/cespare/xxhash/v2"
 	"piko.sh/piko/internal/annotator/annotator_dto"
+	"piko.sh/safeconv"
 )
 
 // virtualisationKey hashes the component source, its virtual module identity and the
@@ -46,6 +47,11 @@ func (vc *virtualisationContext) virtualisationKey(ctx context.Context, virtualC
 	writeVirtualisationField(hasher, []byte(virtualComp.HashedName))
 	writeVirtualisationField(hasher, []byte(virtualComp.CanonicalGoPackagePath))
 	writeVirtualisationField(hasher, []byte(virtualComp.VirtualGoFilePath))
+	if vc.defaultRenderComponents[virtualComp.HashedName] {
+		writeVirtualisationField(hasher, []byte{1})
+	} else {
+		writeVirtualisationField(hasher, []byte{0})
+	}
 
 	imports := slices.Clone(virtualComp.Source.PikoImports)
 	slices.SortFunc(imports, func(left, right annotator_dto.PikoImport) int {
@@ -66,6 +72,8 @@ func (vc *virtualisationContext) virtualisationKey(ctx context.Context, virtualC
 // Takes hasher (*xxhash.Digest) which receives the field.
 // Takes field ([]byte) which is the field's bytes.
 func writeVirtualisationField(hasher *xxhash.Digest, field []byte) {
-	_, _ = hasher.Write(binary.LittleEndian.AppendUint64(nil, uint64(len(field))))
+	var lengthBytes [8]byte
+	binary.LittleEndian.PutUint64(lengthBytes[:], safeconv.IntToUint64(len(field)))
+	_, _ = hasher.Write(lengthBytes[:])
 	_, _ = hasher.Write(field)
 }

@@ -19,11 +19,16 @@
 package ast_domain
 
 import (
+	"math"
+	"runtime"
 	"strconv"
+	"strings"
 	"testing"
+	"weak"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"piko.sh/safeconv"
 )
 
 func TestDirectWriter_WriteTo_String(t *testing.T) {
@@ -227,32 +232,88 @@ func TestDirectWriter_Part(t *testing.T) {
 	for _, tc := range tests {
 		part := dw.Part(tc.index)
 		require.NotNilf(t, part, "Part(%d) = nil, want non-nil", tc.index)
-		if part.Type != tc.wantType {
-			t.Errorf("Part(%d).Type = %v, want %v", tc.index, part.Type, tc.wantType)
+		assert.Equalf(t, tc.wantType, part.Type, "Part(%d).Type", tc.index)
+		if tc.wantS != "" {
+			assert.Equalf(t, tc.wantS, part.StringValue, "Part(%d).StringValue", tc.index)
 		}
-		if tc.wantS != "" && part.StringValue != tc.wantS {
-			t.Errorf("Part(%d).StringValue = %q, want %q", tc.index, part.StringValue, tc.wantS)
+		if tc.wantI != 0 {
+			assert.Equalf(t, tc.wantI, safeconv.Uint64ToInt64Reinterpret(part.NumValue), "Part(%d) int value", tc.index)
 		}
-		if tc.wantI != 0 && part.IntValue != tc.wantI {
-			t.Errorf("Part(%d).IntValue = %d, want %d", tc.index, part.IntValue, tc.wantI)
+		if tc.wantU != 0 {
+			assert.Equalf(t, tc.wantU, part.NumValue, "Part(%d) uint value", tc.index)
 		}
-		if tc.wantU != 0 && part.UintValue != tc.wantU {
-			t.Errorf("Part(%d).UintValue = %d, want %d", tc.index, part.UintValue, tc.wantU)
+		if tc.wantF != 0 {
+			assert.InDeltaf(t, tc.wantF, math.Float64frombits(part.NumValue), 0, "Part(%d) float value", tc.index)
 		}
-		if tc.wantF != 0 && part.FloatValue != tc.wantF {
-			t.Errorf("Part(%d).FloatValue = %f, want %f", tc.index, part.FloatValue, tc.wantF)
-		}
-		if tc.wantB && !part.BoolValue {
-			t.Errorf("Part(%d).BoolValue = %v, want %v", tc.index, part.BoolValue, tc.wantB)
+		if tc.wantB {
+			assert.Truef(t, part.BoolValue, "Part(%d).BoolValue", tc.index)
 		}
 	}
 
-	if part := dw.Part(-1); part != nil {
-		t.Error("Part(-1) should return nil")
+	assert.Nil(t, dw.Part(-1), "Part(-1) should return nil")
+	assert.Nil(t, dw.Part(100), "Part(100) should return nil")
+}
+
+func TestDirectWriter_NumValue_RoundTripsExtremes(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name   string
+		append func(dw *DirectWriter)
+		want   string
+	}{
+		{name: "minimum int64", append: func(dw *DirectWriter) { dw.AppendInt(math.MinInt64) }, want: strconv.FormatInt(math.MinInt64, 10)},
+		{name: "negative int", append: func(dw *DirectWriter) { dw.AppendInt(-7) }, want: "-7"},
+		{name: "maximum uint64", append: func(dw *DirectWriter) { dw.AppendUint(math.MaxUint64) }, want: strconv.FormatUint(math.MaxUint64, 10)},
+		{name: "negative float", append: func(dw *DirectWriter) { dw.AppendFloat(-2.5) }, want: "-2.5"},
 	}
-	if part := dw.Part(100); part != nil {
-		t.Error("Part(100) should return nil")
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			dw := GetDirectWriter()
+			defer PutDirectWriter(dw)
+
+			testCase.append(dw)
+			assert.Equal(t, testCase.want, string(dw.WriteTo(nil)))
+			assert.Equal(t, testCase.want, string(dw.WriteToRaw(nil)))
+		})
 	}
+}
+
+func TestDirectWriter_AppendBytes(t *testing.T) {
+	t.Parallel()
+
+	dw := GetDirectWriter()
+	defer PutDirectWriter(dw)
+
+	data := []byte("<b>raw</b>")
+	dw.AppendBytes(data)
+
+	part := dw.Part(0)
+	require.NotNil(t, part)
+	assert.Equal(t, WriterPartBytes, part.Type)
+	assert.Equal(t, "<b>raw</b>", string(dw.WriteTo(nil)))
+	assert.Equal(t, "<b>raw</b>", string(dw.WriteToRaw(nil)))
+
+	dw.Reset()
+	assert.Equal(t, "<b>raw</b>", string(data), "the caller keeps ownership of the bytes after Reset")
+}
+
+func TestDirectWriter_AppendEscapeBytes(t *testing.T) {
+	t.Parallel()
+
+	dw := GetDirectWriter()
+	defer PutDirectWriter(dw)
+
+	dw.AppendEscapeBytes([]byte(`<a href="x">&</a>`))
+
+	part := dw.Part(0)
+	require.NotNil(t, part)
+	assert.Equal(t, WriterPartEscapeBytes, part.Type)
+	assert.Equal(t, "&lt;a href=&quot;x&quot;&gt;&amp;&lt;/a&gt;", string(dw.WriteTo(nil)))
+	assert.Equal(t, `<a href="x">&</a>`, string(dw.WriteToRaw(nil)))
 }
 
 type customID struct {
@@ -1732,4 +1793,91 @@ func TestDirectWriter_HasParts(t *testing.T) {
 			assert.Equal(t, tt.want, tt.writer.HasParts())
 		})
 	}
+}
+
+func TestDirectWriter_IntLenMinInt64(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, len(strconv.FormatInt(math.MinInt64, 10)), intLen(math.MinInt64))
+	assert.Equal(t, 20, intLen(math.MinInt64))
+	assert.Equal(t, 19, intLen(math.MaxInt64))
+
+	dw := GetDirectWriter()
+	defer PutDirectWriter(dw)
+	dw.AppendInt(math.MinInt64)
+	assert.Equal(t, 20, dw.RenderedLen())
+	assert.Equal(t, strconv.FormatInt(math.MinInt64, 10), dw.String())
+}
+
+func TestDirectWriter_ResetClearsRetainedPointersForGC(t *testing.T) {
+	t.Parallel()
+
+	type pinnedPayload struct {
+		data [64]byte
+	}
+
+	runCase := func(t *testing.T, reset func(*DirectWriter)) {
+		t.Helper()
+
+		dw := &DirectWriter{}
+		var weakInline weak.Pointer[pinnedPayload]
+		var weakOverflow weak.Pointer[pinnedPayload]
+		func() {
+			inlineObj := &pinnedPayload{}
+			weakInline = weak.Make(inlineObj)
+			dw.AppendAny(inlineObj)
+
+			for range directWriterPartsCapacity {
+				dw.AppendString("pad")
+			}
+			overflowObj := &pinnedPayload{}
+			weakOverflow = weak.Make(overflowObj)
+			dw.AppendAny(overflowObj)
+
+			reset(dw)
+		}()
+
+		for range 10 {
+			runtime.GC()
+			if weakInline.Value() == nil && weakOverflow.Value() == nil {
+				break
+			}
+		}
+		assert.Nil(t, weakInline.Value(), "inline WriterPart slot must not retain objects after reset")
+		assert.Nil(t, weakOverflow.Value(), "overflow WriterPart slot must not retain objects after reset")
+		runtime.KeepAlive(dw)
+	}
+
+	t.Run("Reset", func(t *testing.T) {
+		t.Parallel()
+		runCase(t, (*DirectWriter).Reset)
+	})
+
+	t.Run("resetForArena", func(t *testing.T) {
+		t.Parallel()
+		runCase(t, (*DirectWriter).resetForArena)
+	})
+}
+
+func TestDirectWriter_ResetDropsOversizedOverflowAndCapsPools(t *testing.T) {
+	dw := &DirectWriter{}
+	for range directWriterPartsCapacity + maxRetainedOverflowParts + 10 {
+		dw.AppendString("x")
+	}
+	require.Greater(t, cap(dw.overflow), maxRetainedOverflowParts)
+
+	dw.Reset()
+	assert.Nil(t, dw.overflow)
+
+	ResetByteBufPool()
+	oversized := make([]byte, 0, maxPooledDirectWriterBufCap+1)
+	PutByteBuf(&oversized)
+	got := GetByteBuf()
+	assert.LessOrEqual(t, cap(*got), maxPooledDirectWriterBufCap)
+	PutByteBuf(got)
+
+	bigWriter := &DirectWriter{}
+	bigWriter.AppendString(strings.Repeat("a", maxPooledDirectWriterBufCap+64))
+	assert.Len(t, bigWriter.String(), maxPooledDirectWriterBufCap+64)
+	assert.Len(t, bigWriter.StringRaw(), maxPooledDirectWriterBufCap+64)
 }

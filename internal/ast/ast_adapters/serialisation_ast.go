@@ -26,7 +26,6 @@ import (
 	flatbuffers "github.com/google/flatbuffers/go"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/ast/ast_schema/ast_schema_gen"
-	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/mem"
 	"piko.sh/safeconv"
 )
@@ -99,10 +98,14 @@ var (
 // Takes ast (*ast_domain.TemplateAST) which is the template AST to serialise.
 //
 // Returns flatbuffers.UOffsetT which is the offset of the serialised data.
-// Returns error when serialising root nodes or diagnostics fails.
+// Returns error when serialising root nodes or diagnostics fails, or when the template
+// has a compiled DirectBody, which has no tree to serialise.
 func (s *encoder) buildTemplateAST(ast *ast_domain.TemplateAST) (flatbuffers.UOffsetT, error) {
 	if ast == nil {
 		return 0, nil
+	}
+	if err := ast.RequireTree(); err != nil {
+		return 0, fmt.Errorf("serialising template AST: %w", err)
 	}
 
 	rootNodeOffsets, err := buildVectorOfPtrs(s, ast.RootNodes, (*encoder).buildTemplateNode)
@@ -708,7 +711,7 @@ func (s *encoder) buildEventModifiersVector(modifiers []string) flatbuffers.UOff
 // Returns flatbuffers.UOffsetT which is the completed table offset.
 func (s *encoder) assembleDirectiveFB(directive *ast_domain.Directive, o directiveOffsets) flatbuffers.UOffsetT {
 	var fbType ast_schema_gen.DirectiveType
-	if int(directive.Type) < len(goToFBDirectiveType) {
+	if directive.Type >= 0 && int(directive.Type) < len(goToFBDirectiveType) {
 		fbType = goToFBDirectiveType[directive.Type]
 	} else {
 		fbType = ast_schema_gen.DirectiveType(safeconv.IntToUint16(int(directive.Type)))
@@ -729,6 +732,7 @@ func (s *encoder) assembleDirectiveFB(directive *ast_domain.Directive, o directi
 		ast_schema_gen.DirectiveFBAddEventModifiers(s.builder, o.eventModifiers)
 	}
 	ast_schema_gen.DirectiveFBAddIsStaticEvent(s.builder, directive.IsStaticEvent)
+	ast_schema_gen.DirectiveFBAddChainId(s.builder, directive.ChainID)
 
 	return ast_schema_gen.DirectiveFBEnd(s.builder)
 }
@@ -853,56 +857,11 @@ func (s *encoder) buildTextPart(part *ast_domain.TextPart) (flatbuffers.UOffsetT
 	return ast_schema_gen.TextPartFBEnd(s.builder), nil
 }
 
-// buildDirectWriter converts a DirectWriter into a FlatBuffer table.
-//
-// Takes dw (*ast_domain.DirectWriter) which holds the writer parts to convert.
-//
-// Returns flatbuffers.UOffsetT which is the offset of the built table.
-// Returns error when the conversion fails.
-func (s *encoder) buildDirectWriter(dw *ast_domain.DirectWriter) (flatbuffers.UOffsetT, error) {
-	if dw == nil || dw.Len() == 0 {
-		return 0, nil
-	}
-
-	nameOff := s.builder.CreateString(dw.Name)
-
-	partOffsets := make([]flatbuffers.UOffsetT, dw.Len())
-	for i := range dw.Len() {
-		part := dw.Part(i)
-		if part == nil {
-			continue
-		}
-
-		var strOff flatbuffers.UOffsetT
-		if part.Type == ast_domain.WriterPartString || part.Type == ast_domain.WriterPartEscapeString {
-			strOff = s.builder.CreateString(part.StringValue)
-		}
-
-		ast_schema_gen.WriterPartFBStart(s.builder)
-		ast_schema_gen.WriterPartFBAddType(s.builder, ast_schema_gen.WriterPartTypeFB(part.Type))
-		if part.Type == ast_domain.WriterPartString || part.Type == ast_domain.WriterPartEscapeString {
-			ast_schema_gen.WriterPartFBAddS(s.builder, strOff)
-		}
-		ast_schema_gen.WriterPartFBAddI(s.builder, part.IntValue)
-		ast_schema_gen.WriterPartFBAddU(s.builder, part.UintValue)
-		ast_schema_gen.WriterPartFBAddF(s.builder, part.FloatValue)
-		ast_schema_gen.WriterPartFBAddB(s.builder, part.BoolValue)
-		partOffsets[i] = ast_schema_gen.WriterPartFBEnd(s.builder)
-	}
-
-	ast_schema_gen.DirectWriterFBStartPartsVector(s.builder, len(partOffsets))
-	for _, partOffset := range slices.Backward(partOffsets) {
-		s.builder.PrependUOffsetT(partOffset)
-	}
-	partsVec := s.builder.EndVector(len(partOffsets))
-
-	ast_schema_gen.DirectWriterFBStart(s.builder)
-	ast_schema_gen.DirectWriterFBAddName(s.builder, nameOff)
-	ast_schema_gen.DirectWriterFBAddParts(s.builder, partsVec)
-	return ast_schema_gen.DirectWriterFBEnd(s.builder), nil
-}
-
 // unpackTemplateAST converts a FlatBuffer template AST into a domain model.
+//
+// The decoder renumbers if/else chain IDs with ast_domain.AssignIfElseChainIDs, which
+// reads the serialised IDs to link branches whose hydration keys were elided and then
+// assigns dense IDs.
 //
 // Takes fb (*ast_schema_gen.TemplateASTFB) which is the serialised template AST to
 // convert.
@@ -922,6 +881,7 @@ func (d *decoder) unpackTemplateAST(ctx context.Context, fb *ast_schema_gen.Temp
 		RootNodes:         nil,
 		Diagnostics:       nil,
 		SourceSize:        0,
+		DirectBody:        nil,
 	}
 
 	var err error
@@ -929,20 +889,19 @@ func (d *decoder) unpackTemplateAST(ctx context.Context, fb *ast_schema_gen.Temp
 	if err != nil {
 		return nil, fmt.Errorf("unpacking template AST root nodes: %w", err)
 	}
+	ast_domain.AssignIfElseChainIDs(ast.RootNodes)
 
 	ast.Diagnostics, err = unpackPtrVector(d, fb.DiagnosticsLength(), fb.Diagnostics, (*decoder).unpackDiagnostic)
 	if err != nil {
 		return nil, fmt.Errorf("unpacking template AST diagnostics: %w", err)
 	}
 
-	expiresAt := fb.ExpiresAtUnixNano()
-	if expiresAt > 0 {
-		ast.ExpiresAtUnixNano = &expiresAt
+	if expiresAt := fb.ExpiresAtUnixNano(); expiresAt > 0 {
+		ast.ExpiresAtUnixNano = new(expiresAt)
 	}
 
-	metadata := mem.String(fb.Metadata())
-	if len(metadata) > 0 {
-		ast.Metadata = &metadata
+	if metadata := mem.String(fb.Metadata()); len(metadata) > 0 {
+		ast.Metadata = new(metadata)
 	}
 
 	ast.SourceSize = fb.SourceSize()
@@ -1188,56 +1147,6 @@ func (d *decoder) unpackTemplateNodeFields(ctx context.Context, fb *ast_schema_g
 	return node, nil
 }
 
-// unpackDirectWriter converts a FlatBuffer DirectWriterFB into a domain DirectWriter by
-// extracting its name and reconstructing its parts.
-//
-// Takes fb (*ast_schema_gen.DirectWriterFB) which is the serialised writer.
-//
-// Returns *ast_domain.DirectWriter which is the reconstructed domain object.
-// Returns error when deserialisation fails.
-func (d *decoder) unpackDirectWriter(ctx context.Context, fb *ast_schema_gen.DirectWriterFB) (*ast_domain.DirectWriter, error) {
-	if fb == nil || fb.PartsLength() == 0 {
-		return nil, nil
-	}
-	if err := d.reserveElements(fb.PartsLength()); err != nil {
-		return nil, err
-	}
-
-	dw := ast_domain.GetDirectWriter()
-
-	dw.SetName(mem.String(fb.Name()))
-
-	for i := range fb.PartsLength() {
-		var partFB ast_schema_gen.WriterPartFB
-		if !fb.Parts(&partFB, i) {
-			continue
-		}
-
-		partType := ast_domain.WriterPartType(partFB.Type())
-		switch partType {
-		case ast_domain.WriterPartString:
-			dw.AppendString(mem.String(partFB.S()))
-		case ast_domain.WriterPartEscapeString:
-			dw.AppendEscapeString(mem.String(partFB.S()))
-		case ast_domain.WriterPartInt:
-			dw.AppendInt(partFB.I())
-		case ast_domain.WriterPartUint:
-			dw.AppendUint(partFB.U())
-		case ast_domain.WriterPartFloat:
-			dw.AppendFloat(partFB.F())
-		case ast_domain.WriterPartBool:
-			dw.AppendBool(partFB.B())
-		default:
-			_, l := logger_domain.From(ctx, log)
-			l.Warn(ctx, "Unknown writer part type during deserialisation",
-				logger_domain.Int("part_type", int(partType)),
-				logger_domain.String("writer_name", dw.Name))
-		}
-	}
-
-	return dw, nil
-}
-
 // unpackEventModifiers reads the event modifier names of a directive.
 //
 // Takes fb (*ast_schema_gen.DirectiveFB) which is the FlatBuffer directive to read.
@@ -1272,8 +1181,7 @@ func (d *decoder) unpackDirective(fb *ast_schema_gen.DirectiveFB) (*ast_domain.D
 	if fb == nil {
 		return nil, nil
 	}
-	own := *fb
-	fb = &own
+	fb = new(*fb)
 
 	var goType ast_domain.DirectiveType
 	fbTypeVal := fb.Type()

@@ -18,6 +18,7 @@
 
 import { defineConfig } from 'vite';
 import terser from '@rollup/plugin-terser';
+import { READABLE_OUTPUT_OPTIONS } from '../../core/vite-readable-output.ts';
 import etagPlugin from '../../core/vite-plugin-etag.ts';
 import sriPlugin from '../../core/vite-plugin-sri.ts';
 import { compression } from 'vite-plugin-compression2';
@@ -124,19 +125,17 @@ export default defineConfig({
       fileName: (format) => `ppframework.components.${format}.js`
     },
 
-    rolldownOptions: {
+    rollupOptions: {
       external: [],
       output: [
         {
           format: 'es',
           entryFileNames: 'ppframework.components.es.js',
-          comments: { jsdoc: false },
-          plugins: [],
+          plugins: [terser(READABLE_OUTPUT_OPTIONS)],
         },
         {
           format: 'es',
           entryFileNames: 'ppframework.components.min.es.js',
-          minify: false,
           plugins: [terser({
             compress: {
               defaults: true,

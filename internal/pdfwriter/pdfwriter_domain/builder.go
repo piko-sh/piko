@@ -27,6 +27,7 @@ import (
 
 	"github.com/go-text/typesetting/font"
 
+	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/layouter/layouter_domain"
 	"piko.sh/piko/internal/layouter/layouter_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
@@ -115,6 +116,9 @@ type RenderBuilder struct {
 	// maxImagePixels overrides the service's image pixel-area cap for this render. Zero
 	// keeps the service's cap.
 	maxImagePixels int
+
+	// compressionLevel holds the flate level for embedded streams; zero selects the default.
+	compressionLevel int
 
 	// fontSize is the root font size in points (0 means use default).
 	fontSize float64
@@ -313,6 +317,18 @@ func (b *RenderBuilder) Untagged() *RenderBuilder {
 	return b
 }
 
+// CompressionLevel sets the flate level for streams in the PDF (page content, fonts and
+// images), from 1 (fastest) to 9 (smallest output). Zero and values outside this range
+// use the default, which favours speed.
+//
+// Takes level (int) which is the flate level.
+//
+// Returns *RenderBuilder for method chaining.
+func (b *RenderBuilder) CompressionLevel(level int) *RenderBuilder {
+	b.compressionLevel = level
+	return b
+}
+
 // PdfA enables PDF/A conformance output at the specified level.
 //
 // This adds an sRGB ICC output intent, XMP metadata, and PDF/A identification. For the
@@ -426,15 +442,16 @@ func (b *RenderBuilder) Do(ctx context.Context) (result *pdfwriter_dto.PdfResult
 	if templateAST == nil {
 		return nil, fmt.Errorf("template runner returned a nil AST for PDF template '%s'", b.templatePath)
 	}
+	defer ast_domain.PutTree(templateAST)
 
 	layoutConfig := b.buildLayoutConfig()
-
 	layoutConfig.Page = applyPageCSS(styling, layoutConfig.Page)
 	layoutResult, err := b.service.layouter.Layout(ctx, templateAST, styling, layoutConfig)
 	if err != nil {
 		l.ReportError(ctx, span, err, "Layout failed for PDF template")
 		return nil, fmt.Errorf("layout failed for PDF template '%s': %w", b.templatePath, err)
 	}
+	defer layouter_dto.ReleaseArena(layoutResult)
 
 	pageCount := b.substitutePageNumbers(layoutResult)
 
@@ -578,19 +595,20 @@ func (b *RenderBuilder) paintPDF(
 	painter := NewPdfPainter(painterWidth, painterHeight, painterFontEntries, b.service.imageData)
 
 	ConfigurePainter(painter, PainterConfig{
-		Metadata:       b.metadata,
-		ViewerPrefs:    b.viewerPrefs,
-		PageLabels:     b.pageLabels,
-		Watermark:      b.watermark,
-		PdfAConfig:     b.pdfaConfig,
-		SVGWriter:      b.svgWriter,
-		SVGData:        b.svgData,
-		Tagged:         b.effectiveTagged(),
-		EmitXMP:        true,
-		EmbeddedFiles:  b.embeddedFiles,
-		Clock:          nil,
-		GlyphWidthFunc: nil,
-		MaxImagePixels: b.effectiveMaxImagePixels(),
+		Metadata:         b.metadata,
+		ViewerPrefs:      b.viewerPrefs,
+		PageLabels:       b.pageLabels,
+		Watermark:        b.watermark,
+		PdfAConfig:       b.pdfaConfig,
+		SVGWriter:        b.svgWriter,
+		SVGData:          b.svgData,
+		Tagged:           b.effectiveTagged(),
+		EmitXMP:          true,
+		EmbeddedFiles:    b.embeddedFiles,
+		Clock:            nil,
+		GlyphWidthFunc:   nil,
+		MaxImagePixels:   b.effectiveMaxImagePixels(),
+		CompressionLevel: b.compressionLevel,
 	})
 
 	painter.setPageMargins(

@@ -31,8 +31,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 	"piko.sh/piko/internal/generator/generator_helpers"
+	"piko.sh/piko/internal/midend/midend_domain/analysis"
+	"piko.sh/piko/internal/midend/midend_dto"
 	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 )
 
@@ -311,9 +312,9 @@ func TestEmitActionArgumentValue_LiteralsMatchTheBuildTimeEncoding(t *testing.T)
 				Expression:    &ast_domain.CallExpression{Callee: &ast_domain.Identifier{Name: "handle"}, Args: []ast_domain.Expression{testCase.argument}},
 			}
 			node := (&ast_domain.TemplateNode{NodeType: ast_domain.NodeElement, TagName: "button"}).SetOnEvents(map[string][]ast_domain.Directive{"click": {directive}})
-			plan := optimisation.NewPlanner(optimisation.PlanContext{}).PlanMaterialised(materialised(t, node, optimisation.Input{}), "")
+			plan := analysis.NewPlanner(analysis.PlanContext{}).PlanMaterialised(materialised(t, node, midend_dto.CompileRequest{}), "")
 			require.Len(t, plan.Slots, 1)
-			require.Equal(t, optimisation.AttributeSlotStatic, plan.Slots[0].Kind)
+			require.Equal(t, midend_dto.AttributeSlotStatic, plan.Slots[0].Kind)
 
 			ae := &attributeEmitter{emitter: &emitter{config: EmitterConfig{}, ctx: NewEmitterContext()}, expressionEmitter: &mockExpressionEmitter{}}
 			argType, value, prereqs, diagnostics := ae.emitActionArgumentValue(testCase.argument)
@@ -321,10 +322,11 @@ func TestEmitActionArgumentValue_LiteralsMatchTheBuildTimeEncoding(t *testing.T)
 			require.Empty(t, prereqs)
 			renderTime := pagecontract_dto.ActionArgument{Type: argType, Value: evaluateLiteralExpression(t, value)}
 
-			assert.Equal(t,
-				plan.Slots[0].Value,
-				generator_helpers.EncodeStaticActionPayload(pagecontract_dto.ActionPayload{Function: "handle", Args: []pagecontract_dto.ActionArgument{renderTime}}),
-			)
+			encoded := generator_helpers.EncodeActionPayloadBytes(pagecontract_dto.ActionPayload{Function: "handle", Args: []pagecontract_dto.ActionArgument{renderTime}})
+			runtimeEncoding := string(*encoded)
+			ast_domain.PutByteBuf(encoded)
+
+			assert.Equal(t, plan.Slots[0].Value, runtimeEncoding)
 		})
 	}
 }

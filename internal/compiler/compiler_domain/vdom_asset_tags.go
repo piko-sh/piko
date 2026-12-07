@@ -19,6 +19,7 @@
 package compiler_domain
 
 import (
+	"cmp"
 	"context"
 	"strconv"
 	"strings"
@@ -88,6 +89,22 @@ type pikoImgAttrs struct {
 // Returns bool which is true when sizes, densities, formats, or widths is set.
 func (a *pikoImgAttrs) hasProfile() bool {
 	return a.sizes != "" || a.densities != "" || a.formats != "" || a.widths != ""
+}
+
+// hasServableVariants reports whether responsive variants can be served for the image.
+//
+// The image needs a static src that the asset pipeline serves, which is a module path or
+// the @/ alias, and at least one responsive attribute. A src such as "/img/x.png", a URL
+// or a data URI is served as written, so variant URLs built from it, such as
+// "/img/x.png?v=image_w320_webp", could never be answered.
+//
+// Takes servePath (string) which is the URL path prefix assets are served under; empty
+// means assetpath.DefaultServePath.
+//
+// Returns bool which is true when srcset variants should be written.
+func (a *pikoImgAttrs) hasServableVariants(servePath string) bool {
+	return a.source != "" && a.hasProfile() &&
+		assetpath.NeedsTransform(a.source, cmp.Or(servePath, assetpath.DefaultServePath))
 }
 
 // pikoSvgAttrs holds the attributes taken from a piko:svg element.
@@ -202,7 +219,7 @@ func buildPikoImgAST(
 	multiValueProps := make(map[string][]js_ast.Expr)
 
 	imgAttrs := extractPikoImgAttrs(n)
-	handlePikoImgSrcAttr(imgAttrs, properties, registry, buildContext.moduleName)
+	handlePikoImgSrcAttr(imgAttrs, properties, registry, buildContext)
 
 	collectDirectiveProps(n, properties, registry)
 	collectPikoImgStaticAttrs(n, properties, imgAttrs)
@@ -232,13 +249,19 @@ func buildPikoImgAST(
 // Takes imgAttrs (pikoImgAttrs) which contains the extracted piko:img attributes.
 // Takes properties (map[string]js_ast.Expr) which receives the src properties.
 // Takes registry (*RegistryContext) which provides compilation context.
-// Takes moduleName (string) which is the Go module name for @/ alias resolution.
-func handlePikoImgSrcAttr(imgAttrs pikoImgAttrs, properties map[string]js_ast.Expr, registry *RegistryContext, moduleName string) {
+// Takes buildContext (*nodeBuildContext) which gives the module name for @/ alias
+// resolution and the asset serve path.
+func handlePikoImgSrcAttr(
+	imgAttrs pikoImgAttrs,
+	properties map[string]js_ast.Expr,
+	registry *RegistryContext,
+	buildContext *nodeBuildContext,
+) {
 	if imgAttrs.source != "" {
-		transformedSrc := transformAssetSrc(imgAttrs.source, moduleName)
+		transformedSrc := transformAssetSrc(imgAttrs.source, buildContext.moduleName, buildContext.artefactServePath)
 		properties[attributeSrc] = newStringLiteral(transformedSrc)
 
-		if imgAttrs.hasProfile() {
+		if imgAttrs.hasServableVariants(buildContext.artefactServePath) {
 			if srcsetValue := buildSrcsetValue(transformedSrc, imgAttrs); srcsetValue != "" {
 				properties[attributeSrcset] = newStringLiteral(srcsetValue)
 			}
@@ -259,7 +282,7 @@ func handlePikoImgSrcAttr(imgAttrs pikoImgAttrs, properties map[string]js_ast.Ex
 		return
 	}
 
-	transformedExpr := buildAssetSrcTransformCall(jsExpr, moduleName)
+	transformedExpr := buildAssetSrcTransformCall(jsExpr, buildContext.moduleName)
 	properties[attributeSrc] = js_ast.Expr{Data: &js_ast.EUnary{Op: js_ast.UnOpPos, Value: transformedExpr}}
 }
 
@@ -287,7 +310,7 @@ func buildPikoSvgAST(
 	svgAttrs := extractPikoSvgAttrs(n)
 
 	if svgAttrs.source != "" {
-		transformedSrc := transformAssetSrc(svgAttrs.source, buildContext.moduleName)
+		transformedSrc := transformAssetSrc(svgAttrs.source, buildContext.moduleName, buildContext.artefactServePath)
 		properties[attributeSrc] = newStringLiteral(transformedSrc)
 	} else if svgAttrs.dynamicSource != nil {
 		jsExpr, err := transformOurASTtoJSAST(svgAttrs.dynamicSource, registry)
@@ -393,10 +416,12 @@ func extractPikoSvgAttrs(n *ast_domain.TemplateNode) pikoSvgAttrs {
 //
 // Takes src (string) which is the original source path.
 // Takes moduleName (string) which is the Go module name for @/ alias resolution.
+// Takes servePath (string) which is the URL path prefix assets are served under; empty
+// means assetpath.DefaultServePath.
 //
 // Returns string which is the transformed source path.
-func transformAssetSrc(src string, moduleName string) string {
-	return assetpath.Transform(src, moduleName, assetpath.DefaultServePath)
+func transformAssetSrc(src string, moduleName string, servePath string) string {
+	return assetpath.Transform(src, moduleName, cmp.Or(servePath, assetpath.DefaultServePath))
 }
 
 // buildSrcsetValue builds a srcset value from responsive image attributes. Generates URLs

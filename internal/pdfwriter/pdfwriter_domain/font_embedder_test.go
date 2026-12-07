@@ -21,6 +21,10 @@
 package pdfwriter_domain
 
 import (
+	"bytes"
+	"compress/zlib"
+	"io"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -344,4 +348,223 @@ func TestFontEmbedder_FullLifecycle(t *testing.T) {
 	assert.Contains(t, output, "/F2", "missing F2 font reference")
 	assert.Contains(t, output, "/CIDFontType2", "missing CIDFontType2")
 	assert.GreaterOrEqual(t, strings.Count(output, "/Type /FontDescriptor"), 2, "expected at least 2 FontDescriptor objects for 2 fonts")
+}
+
+func TestFontEmbedder_RecordGlyphRunes(t *testing.T) {
+	t.Parallel()
+
+	t.Run("ignores unknown font name", func(t *testing.T) {
+		t.Parallel()
+		embedder := NewFontEmbedder()
+		embedder.RecordGlyphRunes("F99", 36, []rune("A"))
+		assert.False(t, embedder.HasFonts())
+	})
+
+	t.Run("records the cluster text", func(t *testing.T) {
+		t.Parallel()
+		embedder := NewFontEmbedder()
+		name := embedder.RegisterFont(fonts.NotoSansRegularTTF, "NotoSans:400:0")
+		embedder.RecordGlyphRunes(name, 36, []rune("fi"))
+		assert.Equal(t, "fi", embedder.fonts[name].usedGlyphs[36])
+	})
+
+	t.Run("keeps the last recorded text", func(t *testing.T) {
+		t.Parallel()
+		embedder := NewFontEmbedder()
+		name := embedder.RegisterFont(fonts.NotoSansRegularTTF, "NotoSans:400:0")
+		embedder.RecordGlyphRunes(name, 36, []rune("A"))
+		embedder.RecordGlyphRunes(name, 36, []rune("A"))
+		assert.Equal(t, "A", embedder.fonts[name].usedGlyphs[36])
+		embedder.RecordGlyphRunes(name, 36, []rune("B"))
+		assert.Equal(t, "B", embedder.fonts[name].usedGlyphs[36])
+	})
+}
+
+func TestRunesEqualString(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name     string
+		text     string
+		cluster  []rune
+		expected bool
+	}{
+		{name: "both empty", cluster: nil, text: "", expected: true},
+		{name: "equal ASCII", cluster: []rune("abc"), text: "abc", expected: true},
+		{name: "equal multi-byte", cluster: []rune("café世"), text: "café世", expected: true},
+		{name: "cluster shorter", cluster: []rune("ab"), text: "abc", expected: false},
+		{name: "cluster longer", cluster: []rune("abcd"), text: "abc", expected: false},
+		{name: "different rune", cluster: []rune("abd"), text: "abc", expected: false},
+		{name: "byte length matches but runes differ", cluster: []rune("ab"), text: "é", expected: false},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, testCase.expected, runesEqualString(testCase.cluster, testCase.text))
+		})
+	}
+}
+
+func TestResolveGlyphWidth(t *testing.T) {
+	t.Parallel()
+
+	metrics, err := ParseFontHorizontalMetrics(fonts.NotoSansRegularTTF)
+	require.NoError(t, err)
+
+	t.Run("prefers the variation override", func(t *testing.T) {
+		t.Parallel()
+		state := &embeddedFontState{widthOverrides: map[uint16]int{36: 777}}
+		assert.Equal(t, 777, resolveGlyphWidth(state, metrics, fonts.NotoSansRegularTTF, 36))
+	})
+
+	t.Run("uses parsed metrics without an override", func(t *testing.T) {
+		t.Parallel()
+		state := &embeddedFontState{}
+		assert.Equal(t, metrics.AdvanceWidth(36), resolveGlyphWidth(state, metrics, fonts.NotoSansRegularTTF, 36))
+	})
+
+	t.Run("falls back to the raw font when metrics are nil", func(t *testing.T) {
+		t.Parallel()
+		state := &embeddedFontState{}
+		assert.Equal(t,
+			GlyphAdvanceWidth(fonts.NotoSansRegularTTF, 36),
+			resolveGlyphWidth(state, nil, fonts.NotoSansRegularTTF, 36))
+	})
+}
+
+func TestBuildPDFWidthArray(t *testing.T) {
+	t.Parallel()
+
+	t.Run("formats sorted glyph entries", func(t *testing.T) {
+		t.Parallel()
+		state := &embeddedFontState{
+			usedGlyphs:     map[uint16]string{68: "e", 36: "A"},
+			widthOverrides: map[uint16]int{36: 500},
+		}
+		result := buildPDFWidthArray(state, fonts.NotoSansRegularTTF, 1000)
+		expectedE := GlyphAdvanceWidth(fonts.NotoSansRegularTTF, 68) * pdfGlyphScale / 1000
+		assert.Equal(t, "[ 36 [500] 68 ["+strconv.Itoa(expectedE)+"] ]", result)
+	})
+
+	t.Run("does not divide by a zero unitsPerEm", func(t *testing.T) {
+		t.Parallel()
+		state := &embeddedFontState{
+			usedGlyphs:     map[uint16]string{36: "A"},
+			widthOverrides: map[uint16]int{36: 500},
+		}
+		assert.NotPanics(t, func() {
+			assert.Equal(t, "[ 36 [500] ]", buildPDFWidthArray(state, nil, 0))
+		})
+	})
+}
+
+func TestSubsetAndCompressFont(t *testing.T) {
+	t.Parallel()
+
+	t.Run("serves a repeat request from the cache", func(t *testing.T) {
+		t.Parallel()
+		glyphs := map[uint16]rune{36: 'A', 68: 'e'}
+		first := subsetAndCompressFont(fonts.NotoSansRegularTTF, glyphs, 6)
+		require.NotNil(t, first)
+		second := subsetAndCompressFont(fonts.NotoSansRegularTTF, map[uint16]rune{68: 'e', 36: 'A'}, 6)
+		assert.Same(t, first, second)
+	})
+
+	t.Run("compressed stream inflates to the subset", func(t *testing.T) {
+		t.Parallel()
+		entry := subsetAndCompressFont(fonts.NotoSansRegularTTF, map[uint16]rune{37: 'B'}, 9)
+		require.NotNil(t, entry)
+		require.NotNil(t, entry.compressed)
+		assert.Len(t, entry.tag, 6)
+
+		reader, err := zlib.NewReader(bytes.NewReader(entry.compressed))
+		require.NoError(t, err)
+		defer func() { _ = reader.Close() }()
+		inflated, err := io.ReadAll(reader)
+		require.NoError(t, err)
+		assert.Equal(t, entry.subset, inflated)
+	})
+
+	t.Run("returns nil when subsetting fails", func(t *testing.T) {
+		t.Parallel()
+		assert.Nil(t, subsetAndCompressFont([]byte("not a font"), map[uint16]rune{1: 'a'}, 6))
+	})
+}
+
+func TestWriteFontStream(t *testing.T) {
+	t.Parallel()
+
+	t.Run("writes the cached compressed stream", func(t *testing.T) {
+		t.Parallel()
+		writer := &PdfDocumentWriter{}
+		number := writer.AllocateObject()
+		entry := &fontSubsetEntry{subset: []byte("subset"), compressed: []byte("packed")}
+		writeFontStream(writer, number, entry.subset, entry)
+
+		output := string(writer.Bytes())
+		assert.Contains(t, output, "<< /Length1 6 /Filter /FlateDecode /Length 6 >>")
+		assert.Contains(t, output, "stream\npacked\nendstream")
+	})
+
+	t.Run("compresses the stream itself without a cached entry", func(t *testing.T) {
+		t.Parallel()
+		writer := &PdfDocumentWriter{}
+		number := writer.AllocateObject()
+		writeFontStream(writer, number, []byte("raw font"), nil)
+
+		output := string(writer.Bytes())
+		assert.Contains(t, output, "/Length1 8")
+		assert.Contains(t, output, "/FlateDecode")
+	})
+
+	t.Run("compresses the stream itself when the cached entry has no compressed bytes", func(t *testing.T) {
+		t.Parallel()
+		writer := &PdfDocumentWriter{}
+		number := writer.AllocateObject()
+		writeFontStream(writer, number, []byte("raw font"), &fontSubsetEntry{subset: []byte("raw font")})
+
+		assert.Contains(t, string(writer.Bytes()), "/Length1 8")
+	})
+}
+
+func TestVariableFontStreamIdentity(t *testing.T) {
+	t.Parallel()
+
+	t.Run("is stable for the same font", func(t *testing.T) {
+		t.Parallel()
+		font := buildSyntheticTTF(t, "fvar", []byte("axis"))
+		assert.Equal(t, variableFontStreamIdentity(font), variableFontStreamIdentity(bytes.Clone(font)))
+	})
+
+	t.Run("tells apart fonts of the same length", func(t *testing.T) {
+		t.Parallel()
+		first := buildSyntheticTTF(t, "fvar", []byte("axis"))
+		second := buildSyntheticTTF(t, "glyf", []byte("axis"))
+		require.Len(t, second, len(first))
+		assert.NotEqual(t, variableFontStreamIdentity(first), variableFontStreamIdentity(second))
+	})
+
+	t.Run("handles empty input", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, "0:", variableFontStreamIdentity(nil))
+	})
+}
+
+func TestResolveFontStream_SharesOneStreamPerVariableFont(t *testing.T) {
+	t.Parallel()
+
+	first := buildSyntheticTTF(t, "fvar", []byte("aaaa"))
+	second := buildSyntheticTTF(t, "fvar", []byte("bbbb"))
+	second[ttfHeaderSize+4] = 1
+	require.Len(t, second, len(first))
+
+	writer := &PdfDocumentWriter{}
+	cache := make(map[string]int)
+	firstNumber := resolveFontStream(writer, &embeddedFontState{rawData: first}, first, nil, cache)
+	repeatNumber := resolveFontStream(writer, &embeddedFontState{rawData: bytes.Clone(first)}, first, nil, cache)
+	secondNumber := resolveFontStream(writer, &embeddedFontState{rawData: second}, second, nil, cache)
+
+	assert.Equal(t, firstNumber, repeatNumber)
+	assert.NotEqual(t, firstNumber, secondNumber)
 }

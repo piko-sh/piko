@@ -19,10 +19,7 @@
 package daemon_adapters
 
 import (
-	"sync"
 	"time"
-
-	"piko.sh/piko/internal/templater/templater_dto"
 )
 
 const (
@@ -41,6 +38,14 @@ const (
 
 	// defaultMaxHeaderBytes is the maximum size for request headers (1 MB).
 	defaultMaxHeaderBytes = 1 << 20
+
+	// defaultMaxRequestBodyBytes is the high default body limit (64 MB) given to HTTP
+	// engines that need a limit per connection, such as fasthttp.
+	//
+	// It is well above the multipart form default, so real uploads reach the per-route
+	// limits first. The net/http engine ignores it and uses per-route MaxBytesReader limits
+	// instead.
+	defaultMaxRequestBodyBytes = 64 << 20
 
 	// defaultCacheWriteConcurrency is the default number of concurrent cache write
 	// operations.
@@ -243,14 +248,6 @@ const (
 )
 
 var (
-	// pageDefPool is a sync.Pool for reusing PageDefinition structs to reduce allocations in
-	// high-throughput page request handling.
-	pageDefPool = sync.Pool{
-		New: func() any {
-			return &templater_dto.PageDefinition{}
-		},
-	}
-
 	// headerValContentTypeHTML is a pre-allocated header value slice for zero-alloc direct
 	// map assignment.
 	//

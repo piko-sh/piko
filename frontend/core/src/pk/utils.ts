@@ -58,3 +58,38 @@ export function throttle<T extends (...args: unknown[]) => unknown>(
         }
     };
 }
+
+const MAX_ASCII_CONTROL_CODE = 0x1F;
+
+const ASCII_DELETE_CODE = 0x7F;
+
+const CSS_HEX_RADIX = 16;
+
+/**
+ * Escapes a value for a double-quoted CSS attribute selector.
+ *
+ * @param value - The raw attribute value to escape.
+ * @returns The escaped value.
+ */
+export function escapeCSSAttrValue(value: string): string {
+    if (typeof CSS !== 'undefined' && typeof CSS.escape === 'function') {
+        return CSS.escape(value);
+    }
+    let escaped = '';
+    for (const char of value) {
+        const code = char.codePointAt(0);
+        if (code === undefined) {
+            continue;
+        }
+        if (code === 0) {
+            escaped += '\uFFFD';
+        } else if (code <= MAX_ASCII_CONTROL_CODE || code === ASCII_DELETE_CODE) {
+            escaped += `\\${code.toString(CSS_HEX_RADIX)} `;
+        } else if (char === '\\' || char === '"' || char === '[' || char === ']') {
+            escaped += `\\${char}`;
+        } else {
+            escaped += char;
+        }
+    }
+    return escaped;
+}

@@ -52,7 +52,7 @@
 
 &lt;script&gt;
   document.getElementById('my-snackbar').show('Item deleted', {
-    actionText: 'Undo'
+    action_text: 'Undo'
   });
 &lt;/script&gt;</code></pre>
                 </section>
@@ -82,7 +82,7 @@
 
 &lt;script&gt;
   document.getElementById('my-snackbar').show('Email sent', {
-    actionText: 'View',
+    action_text: 'View',
     closeable: true
   });
 &lt;/script&gt;</code></pre>
@@ -130,7 +130,7 @@ export function showSimple(): void {
 
 export function showAction(): void {
     (pk.refs.snackbar as any).show('Item deleted', {
-        actionText: 'Undo',
+        action_text: 'Undo',
     });
 }
 
@@ -142,7 +142,7 @@ export function showCloseable(): void {
 
 export function showFull(): void {
     (pk.refs.snackbar as any).show('Email sent', {
-        actionText: 'View',
+        action_text: 'View',
         closeable: true,
     });
 }

@@ -793,45 +793,101 @@ func (*ArtefactWorkflowBridge) mapPriority(priority registry_dto.ProfilePriority
 	}
 }
 
-// buildVariantStatusMap creates a lookup map from variant IDs to their status.
+// buildVariantStatusMap indexes effective statuses by variant ID (see
+// effectiveVariantStatus).
 //
-// A READY derived variant whose parent no longer carries the content it was built from is
-// reported as STALE. That happens when the source changes while a task building the
-// variant is still running, allowing the task to finish from the old input and store a
-// READY variant, which must still be rebuilt. When an ID appears more than once, the last
-// variant wins.
+// The variants are grouped by ID and each ID's active variant is found once, so the work
+// grows in line with the number of variants.
 //
 // Takes variants ([]registry_dto.Variant) which provides the variants to index.
 //
 // Returns map[string]registry_dto.VariantStatus which maps each variant ID to its status
 // value.
 func buildVariantStatusMap(variants []registry_dto.Variant) map[string]registry_dto.VariantStatus {
-	variantStatus := make(map[string]registry_dto.VariantStatus, len(variants))
+	groups := make(map[string][]int, len(variants))
 	for i := range variants {
-		variant := &variants[i]
-		status := variant.Status
-		if status == registry_dto.VariantStatusReady && builtFromOutdatedParent(variants, variant) {
-			status = registry_dto.VariantStatusStale
-		}
-		variantStatus[variant.VariantID] = status
+		id := variants[i].VariantID
+		groups[id] = append(groups[id], i)
+	}
+	active := make(map[string]*registry_dto.Variant, len(groups))
+	for id, indexes := range groups {
+		active[id] = activeVariantOfGroup(variants, id, indexes)
+	}
+	variantStatus := make(map[string]registry_dto.VariantStatus, len(groups))
+	for id, indexes := range groups {
+		variantStatus[id] = effectiveVariantStatus(variants, indexes, active)
 	}
 	return variantStatus
 }
 
-// builtFromOutdatedParent reports whether a derived variant was built from content its
-// parent no longer has, or its parent has gone. The parent is looked up the way the
-// compiler looks up its input, by the first variant with the parent's ID.
+// activeVariantOfGroup returns the active variant among the variants that share one ID.
 //
 // Takes variants ([]registry_dto.Variant) which holds the artefact's variants.
-// Takes variant (*registry_dto.Variant) which is the variant to check.
+// Takes id (string) which is the shared variant ID.
+// Takes indexes ([]int) which lists, in order, where the ID's variants sit in variants.
 //
-// Returns bool which is true when the variant's recorded parent content is out of date.
-func builtFromOutdatedParent(variants []registry_dto.Variant, variant *registry_dto.Variant) bool {
+// Returns *registry_dto.Variant which points into variants.
+func activeVariantOfGroup(variants []registry_dto.Variant, id string, indexes []int) *registry_dto.Variant {
+	if len(indexes) == 1 {
+		return &variants[indexes[0]]
+	}
+	group := make([]registry_dto.Variant, len(indexes))
+	for position, index := range indexes {
+		group[position] = variants[index]
+	}
+	chosen := registry_dto.ActiveVariantByID(group, id)
+	for position := range group {
+		if &group[position] == chosen {
+			return &variants[indexes[position]]
+		}
+	}
+	return chosen
+}
+
+// effectiveVariantStatus returns the build status of one variant ID.
+//
+// The ID is READY when any of its variants is READY and was built from the content its
+// active parent holds now, whatever release layer it belongs to. Otherwise the status is
+// that of the ID's active variant (registry_dto.ActiveVariantByID, the registry's
+// precedence rule), with a READY one reported STALE because its parent has moved on, for
+// example when the source changed while a task building the variant was still running.
+//
+// Takes variants ([]registry_dto.Variant) which holds the artefact's variants.
+// Takes indexes ([]int) which lists where the ID's variants sit in variants.
+// Takes active (map[string]*registry_dto.Variant) which maps every variant ID of the
+// artefact to its active variant.
+//
+// Returns registry_dto.VariantStatus which is the ID's effective status.
+func effectiveVariantStatus(
+	variants []registry_dto.Variant, indexes []int, active map[string]*registry_dto.Variant,
+) registry_dto.VariantStatus {
+	for _, index := range indexes {
+		variant := &variants[index]
+		if variant.Status == registry_dto.VariantStatusReady && !builtFromOutdatedParent(active, variant) {
+			return registry_dto.VariantStatusReady
+		}
+	}
+	current := active[variants[indexes[0]].VariantID]
+	if current.Status == registry_dto.VariantStatusReady {
+		return registry_dto.VariantStatusStale
+	}
+	return current.Status
+}
+
+// builtFromOutdatedParent checks a derived variant against its active parent.
+//
+// Takes active (map[string]*registry_dto.Variant) which maps each variant ID to its
+// active variant.
+// Takes variant (*registry_dto.Variant) which supplies the recorded parent ID and hash.
+//
+// Returns bool which is true when a derived variant names a missing parent or a parent
+// whose content hash has changed.
+func builtFromOutdatedParent(active map[string]*registry_dto.Variant, variant *registry_dto.Variant) bool {
 	parentID := variant.Transform.ParentVariantID
 	if variant.Kind != registry_dto.KindDerived || parentID == "" {
 		return false
 	}
-	parent := findVariantByID(variants, parentID)
+	parent := active[parentID]
 	return parent == nil || parent.ContentHash != variant.Transform.ParentContentHash
 }
 

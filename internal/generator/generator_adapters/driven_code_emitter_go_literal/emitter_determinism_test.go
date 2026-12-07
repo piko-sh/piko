@@ -19,7 +19,6 @@
 package driven_code_emitter_go_literal
 
 import (
-	"context"
 	"testing"
 
 	goast "go/ast"
@@ -28,9 +27,9 @@ import (
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/collection/collection_dto"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/inspector/inspector_dto"
+	"piko.sh/piko/internal/midend/midend_dto"
 )
 
 const (
@@ -90,7 +89,7 @@ func TestEmitCode_IsDeterministic(t *testing.T) {
 
 	var first []byte
 	for run := range emitterDeterminismRuns {
-		code, _, err := emitThroughStage(context.Background(), t, NewEmitter(), newEmitterDeterminismResult(), request)
+		code, _, err := emitThroughStage(t.Context(), t, NewEmitter(), newEmitterDeterminismResult(), request)
 		require.NoError(t, err)
 		require.NotEmpty(t, code)
 
@@ -113,7 +112,7 @@ func TestEmitCode_EmittingOneStageResultTwiceIsByteEqual(t *testing.T) {
 		BaseDir:                "/test",
 		IsPage:                 true,
 		Policy: generator_dto.ProductionPolicy(generator_dto.EmissionSettings{
-			StaticHoisting: true, Prerendering: true, FoldClassObjects: true, FoldStyleObjects: true,
+			StaticHoisting: midend_dto.AllKinds, Prerendering: midend_dto.KindsOf(midend_dto.ComponentPage, midend_dto.ComponentPartial), FoldClassObjects: midend_dto.AllKinds, FoldStyleObjects: midend_dto.AllKinds,
 		}),
 	}
 	result := newEmitterDeterminismResult()
@@ -127,9 +126,18 @@ func TestEmitCode_EmittingOneStageResultTwiceIsByteEqual(t *testing.T) {
 	heading.Children = []*ast_domain.TemplateNode{createMockTemplateNode(ast_domain.NodeText, "", "Title")}
 	result.AnnotatedAST.RootNodes = append(result.AnnotatedAST.RootNodes, heading)
 	optimised := optimisedForRequest(t.Context(), t, result, request)
-	require.Positive(t, optimised.Report.Rewrites[optimisation.FoldClassObjects])
-	require.Positive(t, optimised.Report.Rewrites[optimisation.PrerenderStaticSubtrees])
-	staged := ast_domain.DumpAST(t.Context(), optimised.Template)
+	var foldRewrites, prerenderRewrites int
+	for _, report := range optimised.PassReports {
+		switch report.Pass {
+		case midend_dto.PassFoldClassObjects:
+			foldRewrites = report.Rewrites
+		case midend_dto.PassPrerenderStaticSubtrees:
+			prerenderRewrites = report.Rewrites
+		}
+	}
+	require.Positive(t, foldRewrites)
+	require.Positive(t, prerenderRewrites)
+	staged := ast_domain.DumpAST(t.Context(), optimised.Tree.Template)
 
 	reused := NewEmitter()
 	first, _, err := reused.EmitCode(t.Context(), result, optimised, request)
@@ -141,7 +149,7 @@ func TestEmitCode_EmittingOneStageResultTwiceIsByteEqual(t *testing.T) {
 
 	require.Equal(t, string(first), string(second), "the same emitter emits one stage result the same way twice")
 	require.Equal(t, string(first), string(fresh), "a fresh emitter emits one stage result the same way")
-	require.Equal(t, staged, ast_domain.DumpAST(t.Context(), optimised.Template), "emission never writes the stage result")
+	require.Equal(t, staged, ast_domain.DumpAST(t.Context(), optimised.Tree.Template), "emission never writes the stage result")
 }
 
 func TestEmitMiscDirectives_ModelBeforeScaffold(t *testing.T) {

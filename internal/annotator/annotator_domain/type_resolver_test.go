@@ -21,11 +21,13 @@ package annotator_domain
 import (
 	"context"
 	goast "go/ast"
+	goparser "go/parser"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"piko.sh/goastutil"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/inspector/inspector_domain"
@@ -37,7 +39,7 @@ func TestTypeResolver_ResolveNilExpression(t *testing.T) {
 	t.Parallel()
 
 	h := newTypeResolverTestHarness()
-	result := h.Resolver.Resolve(context.Background(), h.Context, nil, ast_domain.Location{})
+	result := h.Resolver.Resolve(t.Context(), h.Context, nil, ast_domain.Location{})
 
 	assert.Nil(t, result)
 	assert.False(t, h.HasDiagnostics())
@@ -84,7 +86,7 @@ func TestTypeResolver_ResolveIntegerLiteral(t *testing.T) {
 	h := newTypeResolverTestHarness()
 	expression := &ast_domain.IntegerLiteral{Value: 42}
 
-	result := h.Resolver.Resolve(context.Background(), h.Context, expression, ast_domain.Location{})
+	result := h.Resolver.Resolve(t.Context(), h.Context, expression, ast_domain.Location{})
 
 	require.NotNil(t, result)
 	require.NotNil(t, result.ResolvedType)
@@ -102,7 +104,7 @@ func TestTypeResolver_ResolveStringLiteral(t *testing.T) {
 	h := newTypeResolverTestHarness()
 	expression := &ast_domain.StringLiteral{Value: "hello"}
 
-	result := h.Resolver.Resolve(context.Background(), h.Context, expression, ast_domain.Location{})
+	result := h.Resolver.Resolve(t.Context(), h.Context, expression, ast_domain.Location{})
 
 	require.NotNil(t, result)
 	require.NotNil(t, result.ResolvedType)
@@ -120,7 +122,7 @@ func TestTypeResolver_ResolveBooleanLiteral(t *testing.T) {
 	h := newTypeResolverTestHarness()
 	expression := &ast_domain.BooleanLiteral{Value: true}
 
-	result := h.Resolver.Resolve(context.Background(), h.Context, expression, ast_domain.Location{})
+	result := h.Resolver.Resolve(t.Context(), h.Context, expression, ast_domain.Location{})
 
 	require.NotNil(t, result)
 	require.NotNil(t, result.ResolvedType)
@@ -138,7 +140,7 @@ func TestTypeResolver_ResolveNilLiteral(t *testing.T) {
 	h := newTypeResolverTestHarness()
 	expression := &ast_domain.NilLiteral{}
 
-	result := h.Resolver.Resolve(context.Background(), h.Context, expression, ast_domain.Location{})
+	result := h.Resolver.Resolve(t.Context(), h.Context, expression, ast_domain.Location{})
 
 	require.NotNil(t, result)
 	require.NotNil(t, result.ResolvedType)
@@ -156,7 +158,7 @@ func TestTypeResolver_ResolveFloatLiteral(t *testing.T) {
 	h := newTypeResolverTestHarness()
 	expression := &ast_domain.FloatLiteral{Value: 3.14}
 
-	result := h.Resolver.Resolve(context.Background(), h.Context, expression, ast_domain.Location{})
+	result := h.Resolver.Resolve(t.Context(), h.Context, expression, ast_domain.Location{})
 
 	require.NotNil(t, result)
 	require.NotNil(t, result.ResolvedType)
@@ -179,7 +181,7 @@ func TestTypeResolver_ResolveUnaryNot(t *testing.T) {
 		Right:    &ast_domain.Identifier{Name: "flag"},
 	}
 
-	result := h.Resolver.Resolve(context.Background(), h.Context, expression, ast_domain.Location{})
+	result := h.Resolver.Resolve(t.Context(), h.Context, expression, ast_domain.Location{})
 
 	require.NotNil(t, result)
 	require.NotNil(t, result.ResolvedType)
@@ -202,7 +204,7 @@ func TestTypeResolver_ResolveUnaryMinus(t *testing.T) {
 		Right:    &ast_domain.Identifier{Name: "num"},
 	}
 
-	result := h.Resolver.Resolve(context.Background(), h.Context, expression, ast_domain.Location{})
+	result := h.Resolver.Resolve(t.Context(), h.Context, expression, ast_domain.Location{})
 
 	require.NotNil(t, result)
 	require.NotNil(t, result.ResolvedType)
@@ -226,7 +228,7 @@ func TestTypeResolver_ResolveTernary(t *testing.T) {
 		Alternate:  &ast_domain.StringLiteral{Value: "no"},
 	}
 
-	result := h.Resolver.Resolve(context.Background(), h.Context, expression, ast_domain.Location{})
+	result := h.Resolver.Resolve(t.Context(), h.Context, expression, ast_domain.Location{})
 
 	require.NotNil(t, result)
 	require.NotNil(t, result.ResolvedType)
@@ -251,7 +253,7 @@ func TestTypeResolver_ResolveArrayLiteral(t *testing.T) {
 		},
 	}
 
-	result := h.Resolver.Resolve(context.Background(), h.Context, expression, ast_domain.Location{})
+	result := h.Resolver.Resolve(t.Context(), h.Context, expression, ast_domain.Location{})
 
 	require.NotNil(t, result)
 	require.NotNil(t, result.ResolvedType)
@@ -275,7 +277,7 @@ func TestTypeResolver_ResolveEmptyArrayLiteral(t *testing.T) {
 		Elements: []ast_domain.Expression{},
 	}
 
-	result := h.Resolver.Resolve(context.Background(), h.Context, expression, ast_domain.Location{})
+	result := h.Resolver.Resolve(t.Context(), h.Context, expression, ast_domain.Location{})
 
 	require.NotNil(t, result)
 	require.NotNil(t, result.ResolvedType)
@@ -304,7 +306,7 @@ func TestTypeResolver_ResolveTemplateLiteral(t *testing.T) {
 		},
 	}
 
-	result := h.Resolver.Resolve(context.Background(), h.Context, expression, ast_domain.Location{})
+	result := h.Resolver.Resolve(t.Context(), h.Context, expression, ast_domain.Location{})
 
 	require.NotNil(t, result)
 	require.NotNil(t, result.ResolvedType)
@@ -329,7 +331,7 @@ func TestTypeResolver_ResolveBinaryExpression(t *testing.T) {
 		Right:    &ast_domain.Identifier{Name: "b"},
 	}
 
-	result := h.Resolver.Resolve(context.Background(), h.Context, expression, ast_domain.Location{})
+	result := h.Resolver.Resolve(t.Context(), h.Context, expression, ast_domain.Location{})
 
 	require.NotNil(t, result)
 	require.NotNil(t, result.ResolvedType)
@@ -354,7 +356,7 @@ func TestTypeResolver_ResolveComparisonExpression(t *testing.T) {
 		Right:    &ast_domain.Identifier{Name: "y"},
 	}
 
-	result := h.Resolver.Resolve(context.Background(), h.Context, expression, ast_domain.Location{})
+	result := h.Resolver.Resolve(t.Context(), h.Context, expression, ast_domain.Location{})
 
 	require.NotNil(t, result)
 	require.NotNil(t, result.ResolvedType)
@@ -648,7 +650,7 @@ func TestValidateArgumentCount(t *testing.T) {
 				Args:   tc.arguments,
 			}
 
-			result := validateArgumentCount(context.Background(), h.Context, n, tc.sig, tc.isVariadic, ast_domain.Location{})
+			result := validateArgumentCount(t.Context(), h.Context, n, tc.sig, tc.isVariadic, ast_domain.Location{})
 
 			assert.Equal(t, tc.expectedValid, result)
 			if tc.expectedDiagFunction != nil {
@@ -713,7 +715,7 @@ func TestDiagnoseCallFailure(t *testing.T) {
 			Args:   []ast_domain.Expression{},
 		}
 
-		result := h.Resolver.diagnoseCallFailure(context.Background(), h.Context, n, nil, ast_domain.Location{}, 0)
+		result := h.Resolver.diagnoseCallFailure(t.Context(), h.Context, n, nil, ast_domain.Location{}, 0)
 
 		require.NotNil(t, result)
 		require.NotNil(t, result.ResolvedType)
@@ -739,7 +741,7 @@ func TestDiagnoseCallFailure(t *testing.T) {
 			},
 		}
 
-		result := h.Resolver.diagnoseCallFailure(context.Background(), h.Context, n, calleeAnn, ast_domain.Location{}, 0)
+		result := h.Resolver.diagnoseCallFailure(t.Context(), h.Context, n, calleeAnn, ast_domain.Location{}, 0)
 
 		require.NotNil(t, result)
 		assert.True(t, h.HasDiagnostics())
@@ -761,7 +763,7 @@ func TestDiagnoseCallFailure(t *testing.T) {
 			},
 		}
 
-		result := h.Resolver.diagnoseCallFailure(context.Background(), h.Context, n, calleeAnn, ast_domain.Location{}, 0)
+		result := h.Resolver.diagnoseCallFailure(t.Context(), h.Context, n, calleeAnn, ast_domain.Location{}, 0)
 
 		require.NotNil(t, result)
 		assert.True(t, h.HasDiagnostics())
@@ -871,7 +873,7 @@ func TestValidateCallArguments(t *testing.T) {
 			Args:   []ast_domain.Expression{&ast_domain.IntegerLiteral{Value: 1}},
 		}
 
-		h.Resolver.validateCallArguments(context.Background(), h.Context, n, nil, nil, nil, ast_domain.Location{})
+		h.Resolver.validateCallArguments(t.Context(), h.Context, n, nil, nil, nil, ast_domain.Location{})
 
 		assert.False(t, h.HasDiagnostics())
 	})
@@ -895,7 +897,7 @@ func TestValidateCallArguments(t *testing.T) {
 			},
 		}
 
-		h.Resolver.validateCallArguments(context.Background(), h.Context, n, sig, argAnns, nil, ast_domain.Location{})
+		h.Resolver.validateCallArguments(t.Context(), h.Context, n, sig, argAnns, nil, ast_domain.Location{})
 
 		assert.False(t, h.HasDiagnostics())
 	})
@@ -912,7 +914,7 @@ func TestValidateCallArguments(t *testing.T) {
 			Params: []string{"int", "string"},
 		}
 
-		h.Resolver.validateCallArguments(context.Background(), h.Context, n, sig, nil, nil, ast_domain.Location{})
+		h.Resolver.validateCallArguments(t.Context(), h.Context, n, sig, nil, nil, ast_domain.Location{})
 
 		assert.True(t, h.HasDiagnostics())
 		assert.Contains(t, h.GetDiagnosticMessages()[0], "expected 2, but got 0")
@@ -1036,7 +1038,7 @@ func TestDiagnoseNonCallableExpression(t *testing.T) {
 				Callee: &ast_domain.Identifier{Name: "myVar"},
 			}
 
-			result := diagnoseNonCallableExpression(context.Background(), h.Context, n, tc.calleeAnn, ast_domain.Location{})
+			result := diagnoseNonCallableExpression(t.Context(), h.Context, n, tc.calleeAnn, ast_domain.Location{})
 
 			assert.Equal(t, tc.expectError, result)
 			if tc.expectError {
@@ -1191,7 +1193,7 @@ func TestDetermineIterationItemType(t *testing.T) {
 			},
 		}
 
-		result := h.Resolver.DetermineIterationItemType(context.Background(), h.Context, arrLit, nil)
+		result := h.Resolver.DetermineIterationItemType(t.Context(), h.Context, arrLit, nil)
 
 		require.NotNil(t, result)
 		identifier, ok := result.TypeExpression.(*goast.Ident)
@@ -1205,7 +1207,7 @@ func TestDetermineIterationItemType(t *testing.T) {
 		h := newTypeResolverTestHarness()
 		identExpr := &ast_domain.Identifier{Name: "x"}
 
-		result := h.Resolver.DetermineIterationItemType(context.Background(), h.Context, identExpr, nil)
+		result := h.Resolver.DetermineIterationItemType(t.Context(), h.Context, identExpr, nil)
 
 		require.NotNil(t, result)
 		identifier, ok := result.TypeExpression.(*goast.Ident)
@@ -1220,7 +1222,7 @@ func TestDetermineIterationItemType(t *testing.T) {
 		identExpr := &ast_domain.Identifier{Name: "x"}
 		typeInfo := &ast_domain.ResolvedTypeInfo{}
 
-		result := h.Resolver.DetermineIterationItemType(context.Background(), h.Context, identExpr, typeInfo)
+		result := h.Resolver.DetermineIterationItemType(t.Context(), h.Context, identExpr, typeInfo)
 
 		require.NotNil(t, result)
 		identifier, ok := result.TypeExpression.(*goast.Ident)
@@ -1237,7 +1239,7 @@ func TestDetermineIterationItemType(t *testing.T) {
 			TypeExpression: &goast.ArrayType{Elt: goast.NewIdent("string")},
 		}
 
-		result := h.Resolver.DetermineIterationItemType(context.Background(), h.Context, identExpr, typeInfo)
+		result := h.Resolver.DetermineIterationItemType(t.Context(), h.Context, identExpr, typeInfo)
 
 		require.NotNil(t, result)
 		identifier, ok := result.TypeExpression.(*goast.Ident)
@@ -1257,7 +1259,7 @@ func TestDetermineIterationItemType(t *testing.T) {
 			},
 		}
 
-		result := h.Resolver.DetermineIterationItemType(context.Background(), h.Context, identExpr, typeInfo)
+		result := h.Resolver.DetermineIterationItemType(t.Context(), h.Context, identExpr, typeInfo)
 
 		require.NotNil(t, result)
 		identifier, ok := result.TypeExpression.(*goast.Ident)
@@ -1274,7 +1276,7 @@ func TestDetermineIterationItemType(t *testing.T) {
 			TypeExpression: goast.NewIdent("string"),
 		}
 
-		result := h.Resolver.DetermineIterationItemType(context.Background(), h.Context, identExpr, typeInfo)
+		result := h.Resolver.DetermineIterationItemType(t.Context(), h.Context, identExpr, typeInfo)
 
 		require.NotNil(t, result)
 		identifier, ok := result.TypeExpression.(*goast.Ident)
@@ -1368,7 +1370,7 @@ func TestTryInferFromArrayLiteral(t *testing.T) {
 		h := newTypeResolverTestHarness()
 		expression := &ast_domain.Identifier{Name: "x"}
 
-		result := h.Resolver.tryInferFromArrayLiteral(context.Background(), h.Context, expression)
+		result := h.Resolver.tryInferFromArrayLiteral(t.Context(), h.Context, expression)
 
 		assert.Nil(t, result)
 	})
@@ -1379,7 +1381,7 @@ func TestTryInferFromArrayLiteral(t *testing.T) {
 		h := newTypeResolverTestHarness()
 		expression := &ast_domain.ArrayLiteral{}
 
-		result := h.Resolver.tryInferFromArrayLiteral(context.Background(), h.Context, expression)
+		result := h.Resolver.tryInferFromArrayLiteral(t.Context(), h.Context, expression)
 
 		require.NotNil(t, result)
 		identifier, ok := result.TypeExpression.(*goast.Ident)
@@ -1397,7 +1399,7 @@ func TestTryInferFromArrayLiteral(t *testing.T) {
 			},
 		}
 
-		result := h.Resolver.tryInferFromArrayLiteral(context.Background(), h.Context, expression)
+		result := h.Resolver.tryInferFromArrayLiteral(t.Context(), h.Context, expression)
 
 		require.NotNil(t, result)
 	})
@@ -1494,7 +1496,7 @@ func TestResolvePackageMember(t *testing.T) {
 			Property: prop,
 		}
 
-		result := h.Resolver.resolvePackageMember(context.Background(), h.Context, "", prop, member, ast_domain.Location{}, 0)
+		result := h.Resolver.resolvePackageMember(t.Context(), h.Context, "", prop, member, ast_domain.Location{}, 0)
 
 		require.NotNil(t, result)
 		assert.False(t, h.HasDiagnostics())
@@ -1520,7 +1522,7 @@ func TestResolvePackageMember(t *testing.T) {
 			Property: prop,
 		}
 
-		result := h.Resolver.resolvePackageMember(context.Background(), h.Context, "fmt", prop, member, ast_domain.Location{}, 0)
+		result := h.Resolver.resolvePackageMember(t.Context(), h.Context, "fmt", prop, member, ast_domain.Location{}, 0)
 
 		require.NotNil(t, result)
 		assert.False(t, h.HasDiagnostics())
@@ -1547,7 +1549,7 @@ func TestResolvePackageMember(t *testing.T) {
 			Property: prop,
 		}
 
-		result := h.Resolver.resolvePackageMember(context.Background(), h.Context, "os", prop, member, ast_domain.Location{}, 0)
+		result := h.Resolver.resolvePackageMember(t.Context(), h.Context, "os", prop, member, ast_domain.Location{}, 0)
 
 		require.NotNil(t, result)
 		assert.False(t, h.HasDiagnostics())
@@ -1563,7 +1565,7 @@ func TestResolvePackageMember(t *testing.T) {
 			Property: prop,
 		}
 
-		result := h.Resolver.resolvePackageMember(context.Background(), h.Context, "mypkg", prop, member, ast_domain.Location{}, 0)
+		result := h.Resolver.resolvePackageMember(t.Context(), h.Context, "mypkg", prop, member, ast_domain.Location{}, 0)
 
 		require.NotNil(t, result)
 		require.True(t, h.HasDiagnostics())
@@ -1836,7 +1838,7 @@ func TestDispatchExpressionType(t *testing.T) {
 			Collection: &ast_domain.Identifier{Name: "items"},
 		}
 
-		result := h.Resolver.dispatchExpressionType(context.Background(), h.Context, forInExpr, ast_domain.Location{}, 0)
+		result := h.Resolver.dispatchExpressionType(t.Context(), h.Context, forInExpr, ast_domain.Location{}, 0)
 
 		require.NotNil(t, result)
 	})
@@ -1851,7 +1853,7 @@ func TestDispatchExpressionType(t *testing.T) {
 			},
 		}
 
-		result := h.Resolver.dispatchExpressionType(context.Background(), h.Context, objLit, ast_domain.Location{}, 0)
+		result := h.Resolver.dispatchExpressionType(t.Context(), h.Context, objLit, ast_domain.Location{}, 0)
 		require.NotNil(t, result)
 	})
 }
@@ -1942,7 +1944,7 @@ func TestValidateSingleArgument_MatchingTypes(t *testing.T) {
 		location:   ast_domain.Location{},
 	}
 
-	validateSingleArgument(context.Background(), params)
+	validateSingleArgument(t.Context(), params)
 
 	assert.False(t, h.HasDiagnostics(), "matching types should not produce diagnostics")
 }
@@ -1973,7 +1975,7 @@ func TestValidateSingleArgument_MismatchedTypes(t *testing.T) {
 		location:   ast_domain.Location{},
 	}
 
-	validateSingleArgument(context.Background(), params)
+	validateSingleArgument(t.Context(), params)
 
 	assert.True(t, h.HasDiagnostics(), "mismatched types should produce a diagnostic")
 	messages := h.GetDiagnosticMessages()
@@ -2009,7 +2011,7 @@ func TestValidateSingleArgument_VariadicFunction(t *testing.T) {
 		location:   ast_domain.Location{},
 	}
 
-	validateSingleArgument(context.Background(), params)
+	validateSingleArgument(t.Context(), params)
 
 	assert.False(t, h.HasDiagnostics(), "variadic string argument should match ...string param")
 }
@@ -2045,7 +2047,7 @@ func TestValidateSingleArgument_WithBaseAnnotation(t *testing.T) {
 		location:   ast_domain.Location{},
 	}
 
-	validateSingleArgument(context.Background(), params)
+	validateSingleArgument(t.Context(), params)
 
 	assert.False(t, h.HasDiagnostics())
 }
@@ -2062,7 +2064,7 @@ func TestResolveReturnTypeCanonicalPath(t *testing.T) {
 		return ""
 	}
 
-	result := h.Resolver.resolveReturnTypeCanonicalPath(context.Background(), h.Context, goast.NewIdent("MyType"), "mypkg", nil)
+	result := h.Resolver.resolveReturnTypeCanonicalPath(t.Context(), h.Context, goast.NewIdent("MyType"), "mypkg", nil)
 
 	assert.Equal(t, "github.com/example/mypkg", result)
 }
@@ -2072,7 +2074,7 @@ func TestResolveReturnTypeCanonicalPath_EmptyAlias(t *testing.T) {
 
 	h := newTypeResolverTestHarness()
 
-	result := h.Resolver.resolveReturnTypeCanonicalPath(context.Background(), h.Context, goast.NewIdent("int"), "", nil)
+	result := h.Resolver.resolveReturnTypeCanonicalPath(t.Context(), h.Context, goast.NewIdent("int"), "", nil)
 
 	assert.Empty(t, result)
 }
@@ -2094,7 +2096,7 @@ func TestResolveReturnTypeCanonicalPath_WithMethodInfo(t *testing.T) {
 		DefinitionFilePath:   "/method/file.go",
 	}
 
-	result := h.Resolver.resolveReturnTypeCanonicalPath(context.Background(), h.Context, goast.NewIdent("Foo"), "otherpkg", methodInfo)
+	result := h.Resolver.resolveReturnTypeCanonicalPath(t.Context(), h.Context, goast.NewIdent("Foo"), "otherpkg", methodInfo)
 
 	assert.Equal(t, "github.com/method/pkg", result)
 }
@@ -2104,7 +2106,7 @@ func TestResolveReturnTypeCanonicalPath_UnknownPackage(t *testing.T) {
 
 	h := newTypeResolverTestHarness()
 
-	result := h.Resolver.resolveReturnTypeCanonicalPath(context.Background(), h.Context, goast.NewIdent("Type"), "unknown", nil)
+	result := h.Resolver.resolveReturnTypeCanonicalPath(t.Context(), h.Context, goast.NewIdent("Type"), "unknown", nil)
 
 	assert.Empty(t, result)
 }
@@ -2216,7 +2218,7 @@ func TestTypeResolver_PackageVariableAnnotationPlacesTheDeclaration(t *testing.T
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
-			annotation := tr.packageVariableAnnotation(context.Background(), &AnalysisContext{}, testCase.variable, "card", "my-module/dist/partials/card_abc", testCase.variable.Name, ast_domain.Location{Line: 3, Column: 1})
+			annotation := tr.packageVariableAnnotation(t.Context(), &AnalysisContext{}, testCase.variable, "card", "my-module/dist/partials/card_abc", testCase.variable.Name, ast_domain.Location{Line: 3, Column: 1})
 
 			require.NotNil(t, annotation.GeneratedSourcePath)
 			assert.Equal(t, testCase.wantPath, *annotation.GeneratedSourcePath)
@@ -2273,4 +2275,102 @@ func TestTypeResolver_ResolveLogsToTheComponentLogSession(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestTypeResolver_ClassifyCollectionKind(t *testing.T) {
+	t.Parallel()
+
+	resolver := NewTypeResolver(nil, nil, nil)
+
+	testCases := []struct {
+		name           string
+		typeExpr       string
+		underlying     string
+		expectedResult ast_domain.CollectionKind
+	}{
+		{name: "slice type", typeExpr: "[]string", expectedResult: ast_domain.CollectionPositional},
+		{name: "fixed array type", typeExpr: "[4]int", expectedResult: ast_domain.CollectionPositional},
+		{name: "pointer to array", typeExpr: "*[4]int", expectedResult: ast_domain.CollectionPositional},
+		{name: "int range type", typeExpr: "int", expectedResult: ast_domain.CollectionPositional},
+		{name: "uint64 range type", typeExpr: "uint64", expectedResult: ast_domain.CollectionPositional},
+		{name: "named integer type", typeExpr: "Count", underlying: "int", expectedResult: ast_domain.CollectionPositional},
+		{name: "map type", typeExpr: "map[string]int", expectedResult: ast_domain.CollectionMap},
+		{name: "pointer to map type", typeExpr: "*map[string]int", expectedResult: ast_domain.CollectionMap},
+		{name: "string type is unknown", typeExpr: "string", expectedResult: ast_domain.CollectionUnknown},
+		{name: "struct type is unknown", typeExpr: "User", expectedResult: ast_domain.CollectionUnknown},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			parsed, err := goparser.ParseExpr(testCase.typeExpr)
+			require.NoError(t, err)
+			kind := resolver.classifyCollectionKind(t.Context(), nil, &ast_domain.ResolvedTypeInfo{
+				TypeExpression:       parsed,
+				UnderlyingTypeString: testCase.underlying,
+			})
+			assert.Equal(t, testCase.expectedResult, kind)
+		})
+	}
+
+	t.Run("array literal expression is positional", func(t *testing.T) {
+		t.Parallel()
+		annotation := &ast_domain.GoGeneratorAnnotation{}
+		resolver.stampCollectionKind(t.Context(), nil, &ast_domain.ArrayLiteral{}, annotation)
+		assert.Equal(t, ast_domain.CollectionPositional, annotation.CollectionKind)
+	})
+
+	t.Run("nil resolved type is unknown", func(t *testing.T) {
+		t.Parallel()
+		assert.Equal(t, ast_domain.CollectionUnknown, resolver.classifyCollectionKind(t.Context(), nil, nil))
+	})
+}
+
+func TestIterationTypes_NamedCollections(t *testing.T) {
+	t.Parallel()
+
+	namedTypes := map[string]*inspector_dto.Type{
+		"Tags":        testNamedType("Tags", "map[string]int"),
+		"LevelLabels": testNamedType("LevelLabels", "map[Level]string"),
+		"Names":       testNamedType("Names", "[]string"),
+	}
+
+	testCases := []struct {
+		name          string
+		typeName      string
+		expectedIndex string
+		expectedItem  string
+		expectedKind  ast_domain.CollectionKind
+	}{
+		{name: "named map", typeName: "Tags", expectedIndex: "string", expectedItem: "int", expectedKind: ast_domain.CollectionMap},
+		{name: "named map with named key", typeName: "LevelLabels", expectedIndex: "Level", expectedItem: "string", expectedKind: ast_domain.CollectionMap},
+		{name: "named slice", typeName: "Names", expectedIndex: "int", expectedItem: "string", expectedKind: ast_domain.CollectionPositional},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			h := newNamedTypeHarness(t, namedTypes)
+			collection := &ast_domain.Identifier{Name: "collection"}
+
+			index := h.Resolver.DetermineIterationIndexType(t.Context(), h.Context, namedTypeInfo(testCase.typeName))
+			item := h.Resolver.DetermineIterationItemType(t.Context(), h.Context, collection, namedTypeInfo(testCase.typeName))
+			kind := h.Resolver.classifyCollectionKind(t.Context(), h.Context, namedTypeInfo(testCase.typeName))
+
+			assert.Equal(t, testCase.expectedIndex, goastutil.ASTToTypeString(index.TypeExpression))
+			assert.Equal(t, testCase.expectedItem, goastutil.ASTToTypeString(item.TypeExpression))
+			assert.Equal(t, testCase.expectedKind, kind)
+		})
+	}
+
+	t.Run("named struct is not a collection", func(t *testing.T) {
+		t.Parallel()
+		h := newNamedTypeHarness(t, map[string]*inspector_dto.Type{"User": testNamedType("User", "struct{...}")})
+
+		item := h.Resolver.DetermineIterationItemType(t.Context(), h.Context, &ast_domain.Identifier{Name: "user"}, namedTypeInfo("User"))
+		kind := h.Resolver.classifyCollectionKind(t.Context(), h.Context, namedTypeInfo("User"))
+
+		assert.Equal(t, "any", goastutil.ASTToTypeString(item.TypeExpression))
+		assert.Equal(t, ast_domain.CollectionUnknown, kind)
+	})
 }

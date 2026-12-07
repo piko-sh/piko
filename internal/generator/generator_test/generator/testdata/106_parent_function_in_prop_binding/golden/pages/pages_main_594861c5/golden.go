@@ -48,7 +48,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -67,7 +67,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_card_bfc4a3cfData_card_formatted_price_formatprice_state_price_0e16e292, partials_card_bfc4a3cfMeta_card_formatted_price_formatprice_state_price_0e16e292, partials_card_bfc4a3cfErr_card_formatted_price_formatprice_state_price_0e16e292 := partials_card_bfc4a3cf.Render(r, props_card_formatted_price_formatprice_state_price_0e16e292)
 	if partials_card_bfc4a3cfErr_card_formatted_price_formatprice_state_price_0e16e292 != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_card_bfc4a3cfErr_card_formatted_price_formatprice_state_price_0e16e292.Error(), "R002", "", "Partial Render() error for partials_card_bfc4a3cf", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_card_bfc4a3cfErr_card_formatted_price_formatprice_state_price_0e16e292}, diagnostics
 	}
 	_ = partials_card_bfc4a3cfData_card_formatted_price_formatprice_state_price_0e16e292
 	_ = partials_card_bfc4a3cfMeta_card_formatted_price_formatprice_state_price_0e16e292

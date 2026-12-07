@@ -19,6 +19,7 @@
 package ast_domain
 
 import (
+	"fmt"
 	"path/filepath"
 	"reflect"
 )
@@ -39,21 +40,26 @@ import (
 // Takes basePath (string) which is the base path for making paths relative.
 //
 // Returns *TemplateAST which is a sanitised deep clone of the input tree.
-func SanitiseForEncoding(tree *TemplateAST, basePath string) *TemplateAST {
+// Returns error which wraps ErrDirectBodyNotSerialisable when the tree has a compiled
+// DirectBody, which cannot be encoded.
+func SanitiseForEncoding(tree *TemplateAST, basePath string) (*TemplateAST, error) {
 	if tree == nil {
-		return nil
+		return nil, nil
 	}
 
-	sanitisedAST := tree.DeepClone()
+	sanitisedAST, err := tree.DeepClone()
+	if err != nil {
+		return nil, fmt.Errorf("sanitising template for encoding: %w", err)
+	}
 	sanitisedAST.Diagnostics = nil
 
 	if basePath == "" {
-		return sanitisedAST
+		return sanitisedAST, nil
 	}
 
 	absBasePath, err := filepath.Abs(basePath)
 	if err != nil {
-		return sanitisedAST
+		return sanitisedAST, nil
 	}
 
 	sanitisedAST.Walk(func(node *TemplateNode) bool {
@@ -61,7 +67,7 @@ func SanitiseForEncoding(tree *TemplateAST, basePath string) *TemplateAST {
 		return true
 	})
 
-	return sanitisedAST
+	return sanitisedAST, nil
 }
 
 // isNil checks whether a value is nil, including typed nil values.

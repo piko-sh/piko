@@ -383,8 +383,10 @@ function applyParentScopesToTree(node: Node, parentScopes: string[]): void {
         const el = node as HTMLElement;
         const currentPartial = el.getAttribute('partial');
         if (currentPartial) {
-            const selfScope = currentPartial.split(/\s+/)[0];
-            el.setAttribute('partial', mergePartialScopes(selfScope, parentScopes));
+            const selfScope = currentPartial.trim().split(/\s+/)[0];
+            if (selfScope) {
+                el.setAttribute('partial', mergePartialScopes(selfScope, parentScopes));
+            }
         }
     }
 
@@ -410,6 +412,12 @@ function extractParentScopesFromChildren(container: HTMLElement): string[] {
     const partialAttr = childWithPartial?.getAttribute('partial');
     if (partialAttr) {
         return extractParentScopes(partialAttr);
+    }
+    if (container.hasAttribute('partial_name') || container.hasAttribute('partial_src')) {
+        const containerPartial = container.getAttribute('partial');
+        if (containerPartial) {
+            return extractParentScopes(containerPartial);
+        }
     }
     return [];
 }
@@ -540,7 +548,10 @@ function handlePartialScopePreservation(
         return false;
     }
     const parentScopes = extractParentScopes(existingPartial);
-    const selfScope = newPartial.split(/\s+/)[0];
+    const selfScope = newPartial.trim().split(/\s+/)[0];
+    if (!selfScope) {
+        return false;
+    }
     fromEl.setAttribute('partial', mergePartialScopes(selfScope, parentScopes));
     return true;
 }
@@ -773,19 +784,24 @@ interface ChildMatchState {
     unkeyedFromIndex: number;
     /** Unkeyed entries that were skipped past during matching and need to be discarded. */
     skippedUnkeyed: Node[];
+    /** toKeys reserves target keys during positional matching. */
+    toKeys: Set<NodeKey>;
+    /** Counts unmatched unkeyed targets by tag. */
+    remainingUnkeyedToByName: Map<string, number>;
 }
 
 /**
- * Find the best matching from-node for a given to-child, consuming it from
- * the keyed map or the unkeyed array as appropriate.
+ * Claims a live node for the target child.
  *
  * @param toChild - The target child node to match.
+ * @param cursor - The first live element at or after the current position.
  * @param state - The mutable match state.
  * @param getNodeKey - The key extractor function.
  * @returns The matched from-node, or null if no match was found.
  */
 function findFromMatch(
     toChild: Node,
+    cursor: Node | null,
     state: ChildMatchState,
     getNodeKey: (node: Node) => NodeKey
 ): Node | null {
@@ -800,7 +816,17 @@ function findFromMatch(
             }
             return match;
         }
-        return null;
+        return toChild.nodeType === ELEMENT_NODE ? takeUnkeyedCursor(toChild, cursor, state) : null;
+    }
+
+    if (toChild.nodeType === ELEMENT_NODE) {
+        const tagName = toChild.nodeName.toUpperCase();
+        const remaining = state.remainingUnkeyedToByName.get(tagName) ?? 0;
+        if (remaining > 1) {
+            state.remainingUnkeyedToByName.set(tagName, remaining - 1);
+        } else {
+            state.remainingUnkeyedToByName.delete(tagName);
+        }
     }
 
     for (let i = state.unkeyedFromIndex; i < state.unkeyedFromNodes.length; i++) {
@@ -814,7 +840,145 @@ function findFromMatch(
         }
     }
 
-    return null;
+    return toChild.nodeType === ELEMENT_NODE ? takeUnclaimedKeyedCursor(toChild, cursor, state, getNodeKey) : null;
+}
+
+/**
+ * Checks whether taking the cursor leaves enough unkeyed
+ * elements of its tag for later targets.
+ *
+ * @param state - The mutable match state.
+ * @param cursor - The live element candidate.
+ * @param neededCount - Number of later unmatched unkeyed target elements of the same tag.
+ * @returns True when taking cursor still leaves enough matching unkeyed live elements.
+ */
+function hasSurplusUnkeyedFromNodes(state: ChildMatchState, cursor: Node, neededCount: number): boolean {
+    let availableFromCount = 0;
+    for (let i = state.unkeyedFromIndex; i < state.unkeyedFromNodes.length; i++) {
+        if (!compareNodeNames(state.unkeyedFromNodes[i], cursor)) {
+            continue;
+        }
+        availableFromCount++;
+        if (availableFromCount > neededCount) {
+            return true;
+        }
+    }
+    return false;
+}
+
+/**
+ * Claims an unkeyed element for a target whose key has no match.
+ * The tag and partial must match, and enough unkeyed nodes must remain for later targets.
+ *
+ * @param toChild - The target element that found no keyed match.
+ * @param cursor - The live element at the current position.
+ * @param state - The mutable match state.
+ * @returns The cursor element when it is taken, or null.
+ */
+function takeUnkeyedCursor(toChild: Node, cursor: Node | null, state: ChildMatchState): Node | null {
+    if (cursor === null || !compareNodeNames(toChild, cursor) || !sharesPartial(toChild, cursor)) {
+        return null;
+    }
+    const index = state.unkeyedFromNodes.indexOf(cursor, state.unkeyedFromIndex);
+    if (index < 0) {
+        return null;
+    }
+    const tagName = cursor.nodeName.toUpperCase();
+    const remainingTargetCount = state.remainingUnkeyedToByName.get(tagName) ?? 0;
+    if (remainingTargetCount > 0 && !hasSurplusUnkeyedFromNodes(state, cursor, remainingTargetCount)) {
+        return null;
+    }
+    state.unkeyedFromNodes.splice(index, 1);
+    return cursor;
+}
+
+/**
+ * Claims a keyed element for an unmatched unkeyed target.
+ * The tag and partial must match, and no target child may use the key.
+ *
+ * @param toChild - The target element that found no unkeyed match.
+ * @param cursor - The live element at the current position.
+ * @param state - The mutable match state.
+ * @param getNodeKey - The key extractor function.
+ * @returns The cursor element when it is taken, or null.
+ */
+function takeUnclaimedKeyedCursor(
+    toChild: Node,
+    cursor: Node | null,
+    state: ChildMatchState,
+    getNodeKey: (node: Node) => NodeKey
+): Node | null {
+    if (cursor === null || !compareNodeNames(toChild, cursor) || !sharesPartial(toChild, cursor)) {
+        return null;
+    }
+    const cursorKey = getNodeKey(cursor) as NodeKey;
+    if (cursorKey === null || state.toKeys.has(cursorKey)) {
+        return null;
+    }
+    const matches = state.fromNodesByKey.get(cursorKey);
+    const index = matches ? matches.indexOf(cursor) : -1;
+    if (!matches || index < 0) {
+        return null;
+    }
+    matches.splice(index, 1);
+    if (matches.length === 0) {
+        state.fromNodesByKey.delete(cursorKey);
+    }
+    return cursor;
+}
+
+/**
+ * Reports whether both nodes belong to the same named partial or neither
+ * does.
+ *
+ * @param first - One element.
+ * @param second - The other element.
+ * @returns True when both carry the same partial_name, or neither carries one.
+ */
+function sharesPartial(first: Node, second: Node): boolean {
+    return (first as Element).getAttribute('partial_name') === (second as Element).getAttribute('partial_name');
+}
+
+/**
+ * Finds the first element at or after `node` among its siblings.
+ *
+ * @param node - The node to start from.
+ * @returns The element, or null when there is none.
+ */
+function nextElement(node: Node | null): Node | null {
+    let current = node;
+    while (current && current.nodeType !== ELEMENT_NODE) {
+        current = current.nextSibling;
+    }
+    return current;
+}
+
+/**
+ * Collects target keys and counts unkeyed children by tag.
+ *
+ * @param toEl - The target parent element.
+ * @param getNodeKey - The key extractor function.
+ * @returns The keys in use and counts of unkeyed element targets by tag name.
+ */
+function collectToChildInfo(
+    toEl: HTMLElement,
+    getNodeKey: (node: Node) => NodeKey
+): {toKeys: Set<NodeKey>; remainingUnkeyedToByName: Map<string, number>} {
+    const toKeys = new Set<NodeKey>();
+    const remainingUnkeyedToByName = new Map<string, number>();
+    for (const child of Array.from(toEl.childNodes)) {
+        if (!isSignificantNode(child)) {
+            continue;
+        }
+        const key = getNodeKey(child) as NodeKey;
+        if (key !== null) {
+            toKeys.add(key);
+        } else if (child.nodeType === ELEMENT_NODE) {
+            const name = child.nodeName.toUpperCase();
+            remainingUnkeyedToByName.set(name, (remainingUnkeyedToByName.get(name) ?? 0) + 1);
+        }
+    }
+    return {toKeys, remainingUnkeyedToByName};
 }
 
 /**
@@ -828,7 +992,15 @@ function findFromMatch(
 function morphChildren(fromEl: HTMLElement, toEl: HTMLElement, isParentPreserved: boolean, options: MorphOptions) {
     const getNodeKey = options.getNodeKey ?? defaultGetNodeKey;
     const {fromNodesByKey, unkeyedFromNodes} = buildFromNodeMaps(fromEl, getNodeKey);
-    const state: ChildMatchState = {fromNodesByKey, unkeyedFromNodes, unkeyedFromIndex: 0, skippedUnkeyed: []};
+    const {toKeys, remainingUnkeyedToByName} = collectToChildInfo(toEl, getNodeKey);
+    const state: ChildMatchState = {
+        fromNodesByKey,
+        unkeyedFromNodes,
+        unkeyedFromIndex: 0,
+        skippedUnkeyed: [],
+        toKeys,
+        remainingUnkeyedToByName,
+    };
 
     let fromChild = fromEl.firstChild;
 
@@ -843,7 +1015,7 @@ function morphChildren(fromEl: HTMLElement, toEl: HTMLElement, isParentPreserved
             continue;
         }
 
-        const fromMatch = findFromMatch(toChild, state, getNodeKey);
+        const fromMatch = findFromMatch(toChild, nextElement(fromChild), state, getNodeKey);
 
         if (fromMatch) {
             const cursorWasMatch = fromChild === fromMatch;
@@ -953,7 +1125,9 @@ function replaceIncompatibleNode(from: Node, to: Node, currentOptions: MorphOpti
  */
 function addTargetNode(to: Node, options: MorphOptions, insert: (newNode: Node) => void): Node | null {
     const newNode = to.cloneNode(true);
-    applyPageCSPTokenToTree(newNode, document);
+    if (doc) {
+        applyPageCSPTokenToTree(newNode, doc);
+    }
     if (options._parentScopesToInherit) {
         applyParentScopesToTree(newNode, options._parentScopesToInherit);
     }

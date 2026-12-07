@@ -34,4 +34,7 @@ type ExpansionResult struct {
 	// PotentialInvocations holds all unique partial invocations found during expansion. The
 	// keys and props in these invocations are not yet in their final form.
 	PotentialInvocations []*PartialInvocation
+
+	// ScopedCSSSummary records which component scopes received at least one scoped CSS rule.
+	ScopedCSSSummary ScopedCSSSummary
 }

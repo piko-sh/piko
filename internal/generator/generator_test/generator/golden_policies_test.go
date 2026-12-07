@@ -19,8 +19,8 @@
 package generator_test
 
 import (
-	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/midend/midend_dto"
 )
 
 const (
@@ -29,10 +29,11 @@ const (
 
 func productionGoldenSettings() generator_dto.EmissionSettings {
 	return generator_dto.EmissionSettings{
-		StaticHoisting:      config.CompilerEnableStaticHoisting,
-		Prerendering:        true,
-		FoldClassObjects:    true,
-		FoldStyleObjects:    true,
+		StaticHoisting:      midend_dto.AllKinds,
+		Prerendering:        midend_dto.KindsOf(midend_dto.ComponentPage, midend_dto.ComponentPartial),
+		FoldClassObjects:    midend_dto.AllKinds,
+		FoldStyleObjects:    midend_dto.AllKinds,
+		ElideHydrationKeys:  midend_dto.KindsOf(midend_dto.ComponentEmail, midend_dto.ComponentPDF),
 		StripHTMLComments:   false,
 		DwarfLineDirectives: false,
 		FormatGeneratedCode: false,

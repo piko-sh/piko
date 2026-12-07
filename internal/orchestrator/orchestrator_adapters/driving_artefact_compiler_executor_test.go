@@ -257,7 +257,7 @@ func TestFindVariantByID_Comprehensive(t *testing.T) {
 			{VariantID: "v1", SizeBytes: 100},
 			{VariantID: "v2", SizeBytes: 200},
 		}
-		v := findVariantByID(variants, "v1")
+		v := registry_dto.ActiveVariantByID(variants, "v1")
 		require.NotNil(t, v)
 		assert.Equal(t, "v1", v.VariantID)
 		assert.Equal(t, int64(100), v.SizeBytes)
@@ -270,7 +270,7 @@ func TestFindVariantByID_Comprehensive(t *testing.T) {
 			{VariantID: "v2"},
 			{VariantID: "v3", SizeBytes: 300},
 		}
-		v := findVariantByID(variants, "v3")
+		v := registry_dto.ActiveVariantByID(variants, "v3")
 		require.NotNil(t, v)
 		assert.Equal(t, "v3", v.VariantID)
 		assert.Equal(t, int64(300), v.SizeBytes)
@@ -281,7 +281,7 @@ func TestFindVariantByID_Comprehensive(t *testing.T) {
 		variants := []registry_dto.Variant{
 			{VariantID: "v1", SizeBytes: 100},
 		}
-		v := findVariantByID(variants, "v1")
+		v := registry_dto.ActiveVariantByID(variants, "v1")
 		require.NotNil(t, v)
 		v.SizeBytes = 999
 		assert.Equal(t, int64(999), variants[0].SizeBytes)
@@ -292,7 +292,7 @@ func TestFindVariantByID_Comprehensive(t *testing.T) {
 		variants := []registry_dto.Variant{
 			{VariantID: "only"},
 		}
-		v := findVariantByID(variants, "only")
+		v := registry_dto.ActiveVariantByID(variants, "only")
 		require.NotNil(t, v)
 		assert.Equal(t, "only", v.VariantID)
 	})
@@ -302,7 +302,7 @@ func TestFindVariantByID_Comprehensive(t *testing.T) {
 		variants := []registry_dto.Variant{
 			{VariantID: "only"},
 		}
-		v := findVariantByID(variants, "other")
+		v := registry_dto.ActiveVariantByID(variants, "other")
 		assert.Nil(t, v)
 	})
 }

@@ -176,15 +176,16 @@ func initialiseConfiguredLogger(ctx context.Context, container *Container) {
 	}
 }
 
-// Daemon performs the second phase of initialisation. It takes a fully configured
-// container and assembles the final, runnable daemon service.
+// Daemon assembles the runnable daemon service.
 //
 // Takes runMode (string) which specifies the operating mode for builder selection.
 // Takes container (*Container) which provides the fully configured container.
 // Takes dependencies (*Dependencies) which supplies the required dependencies.
 //
 // Returns daemon_domain.DaemonService which is the assembled daemon ready to run.
-// Returns error when the run mode is unknown or daemon assembly fails.
+// Returns error when the run mode is unknown, daemon assembly fails, or the embedded
+// release conflicts with a different build published under the same release id outside a
+// development run mode.
 func Daemon(ctx context.Context, runMode string, container *Container, dependencies *Dependencies) (daemon_domain.DaemonService, error) {
 	ctx, l := logger_domain.From(ctx, log)
 	l.Internal(ctx, "Bootstrap Phase 2: Assembling daemon services...", logger_domain.String(logKeyRunMode, runMode))
@@ -197,12 +198,16 @@ func Daemon(ctx context.Context, runMode string, container *Container, dependenc
 	}
 
 	container.SetSEOProductionMode(runMode == runModeProd)
+	container.setRunMode(runMode)
 
 	l.Internal(ctx, "Selected builder, assembling daemon...", logger_domain.String(logKeyRunMode, runMode))
 	daemon, err := builder(ctx, container, dependencies)
 	if err != nil {
 		l.Error(ctx, "Daemon assembly failed", logger_domain.Error(err), logger_domain.String(logKeyRunMode, runMode))
 		return nil, fmt.Errorf("failed to build daemon for mode %s: %w", runMode, err)
+	}
+	if err := container.verifyReleaseHasNoConflict(ctx); err != nil {
+		return nil, err
 	}
 
 	l.Notice(ctx, "Daemon successfully bootstrapped and ready to run.")

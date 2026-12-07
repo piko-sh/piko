@@ -43,7 +43,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := Props{}
 	if propsData != nil {
@@ -62,7 +62,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_level5_subtext_a77f881bData_subtext_user_avatar_username_props_username_4cc3d99a_36a79c2a, partials_level5_subtext_a77f881bMeta_subtext_user_avatar_username_props_username_4cc3d99a_36a79c2a, partials_level5_subtext_a77f881bErr_subtext_user_avatar_username_props_username_4cc3d99a_36a79c2a := partials_level5_subtext_a77f881b.Render(r, props_subtext_user_avatar_username_props_username_4cc3d99a_36a79c2a)
 	if partials_level5_subtext_a77f881bErr_subtext_user_avatar_username_props_username_4cc3d99a_36a79c2a != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_level5_subtext_a77f881bErr_subtext_user_avatar_username_props_username_4cc3d99a_36a79c2a.Error(), "R002", "", "Partial Render() error for partials_level5_subtext_a77f881b", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_level5_subtext_a77f881bErr_subtext_user_avatar_username_props_username_4cc3d99a_36a79c2a}, diagnostics
 	}
 	_ = partials_level5_subtext_a77f881bData_subtext_user_avatar_username_props_username_4cc3d99a_36a79c2a
 	_ = partials_level5_subtext_a77f881bMeta_subtext_user_avatar_username_props_username_4cc3d99a_36a79c2a
@@ -71,7 +71,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_level4_avatar_dd5bb04fData_user_avatar_username_props_username_4cc3d99a, partials_level4_avatar_dd5bb04fMeta_user_avatar_username_props_username_4cc3d99a, partials_level4_avatar_dd5bb04fErr_user_avatar_username_props_username_4cc3d99a := partials_level4_avatar_dd5bb04f.Render(r, props_user_avatar_username_props_username_4cc3d99a)
 	if partials_level4_avatar_dd5bb04fErr_user_avatar_username_props_username_4cc3d99a != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_level4_avatar_dd5bb04fErr_user_avatar_username_props_username_4cc3d99a.Error(), "R002", "", "Partial Render() error for partials_level4_avatar_dd5bb04f", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_level4_avatar_dd5bb04fErr_user_avatar_username_props_username_4cc3d99a}, diagnostics
 	}
 	_ = partials_level4_avatar_dd5bb04fData_user_avatar_username_props_username_4cc3d99a
 	_ = partials_level4_avatar_dd5bb04fMeta_user_avatar_username_props_username_4cc3d99a
@@ -171,6 +171,7 @@ func init() {
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_level3_profile_9f247195"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeText
+	staticNode_1.IsHoisted = true
 	staticNode_1.TextContent = "Welcome, "
 	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_level3_profile_9f247195"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0:1"}}
 	staticAttrs_4 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_level4_avatar_dd5bb04f"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "level4_avatar"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "avatar"}}

@@ -693,4 +693,52 @@ describe('PageContext', () => {
             expect(ctx.hasFunction('fn')).toBe(false);
         });
     });
+
+    describe('whenModulesLoaded', () => {
+        it('should return undefined when no module is loading', () => {
+            expect(createPageContext().whenModulesLoaded()).toBeUndefined();
+        });
+
+        it('should settle after the module in flight registers its exports', async () => {
+            const ctx = createPageContext();
+            const loading = ctx.loadModule('./__fixtures__/test-module-no-id.ts');
+
+            const modulesLoaded = ctx.whenModulesLoaded();
+            expect(modulesLoaded).toBeInstanceOf(Promise);
+            await modulesLoaded;
+
+            expect(ctx.hasFunction('noIdFunc')).toBe(true);
+            expect(ctx.whenModulesLoaded()).toBeUndefined();
+            await loading;
+        });
+
+        it('should settle once the wait limit passes, even when a load never finishes', async () => {
+            vi.useFakeTimers();
+            try {
+                const ctx = createPageContext({moduleLoadWaitMs: 50});
+                const loadFailed = vi.fn();
+                void ctx.loadModule('data:text/javascript,await new Promise(() => {});').catch(loadFailed);
+                const modulesLoaded = ctx.whenModulesLoaded();
+                const settled = vi.fn();
+                void modulesLoaded?.then(settled);
+
+                await vi.advanceTimersByTimeAsync(49);
+                expect(settled).not.toHaveBeenCalled();
+                await vi.advanceTimersByTimeAsync(1);
+
+                expect(settled).toHaveBeenCalledOnce();
+            } finally {
+                vi.useRealTimers();
+            }
+        });
+
+        it('should settle when the module in flight fails to load', async () => {
+            const ctx = createPageContext({onError: vi.fn()});
+            void ctx.loadModule('http://nonexistent.invalid/module.js');
+
+            await ctx.whenModulesLoaded();
+
+            expect(ctx.whenModulesLoaded()).toBeUndefined();
+        });
+    });
 });

@@ -21,8 +21,15 @@
 package pdfwriter_domain
 
 import (
+	"bytes"
+	"compress/zlib"
+	"context"
+	"errors"
+	"io"
+	"runtime"
 	"strings"
 	"testing"
+	"weak"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -284,4 +291,172 @@ func TestWriteStreamObject_CompressionFallbackCount(t *testing.T) {
 
 	assert.Zero(t, writer.CompressionFallbackCount(), "expected 0 compression fallbacks for a normal write")
 	assert.Contains(t, string(writer.Bytes()), "/Filter /FlateDecode", "expected the stream to be FlateDecode compressed")
+}
+
+func TestNormaliseStreamCompressionLevel(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name     string
+		level    int
+		expected int
+	}{
+		{name: "zero selects the default", level: 0, expected: defaultStreamCompressionLevel},
+		{name: "negative selects the default", level: -1, expected: defaultStreamCompressionLevel},
+		{name: "too high selects the default", level: 10, expected: defaultStreamCompressionLevel},
+		{name: "fastest is kept", level: zlib.BestSpeed, expected: zlib.BestSpeed},
+		{name: "smallest is kept", level: zlib.BestCompression, expected: zlib.BestCompression},
+		{name: "middle is kept", level: 5, expected: 5},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, testCase.expected, normaliseStreamCompressionLevel(testCase.level))
+		})
+	}
+}
+
+func TestPdfDocumentWriter_SetCompressionLevel(t *testing.T) {
+	t.Parallel()
+
+	writer := &PdfDocumentWriter{}
+	assert.Equal(t, defaultStreamCompressionLevel, writer.streamCompressionLevel())
+
+	writer.setCompressionLevel(zlib.BestCompression)
+	assert.Equal(t, zlib.BestCompression, writer.streamCompressionLevel())
+
+	writer.setCompressionLevel(42)
+	assert.Equal(t, defaultStreamCompressionLevel, writer.streamCompressionLevel())
+}
+
+func TestAcquireZlibWriter_RoundTripsAtEveryLevel(t *testing.T) {
+	t.Parallel()
+
+	content := []byte(strings.Repeat("BT /F1 12 Tf (hello) Tj ET\n", 64))
+	for _, level := range []int{-5, 0, zlib.BestSpeed, 5, zlib.BestCompression, 99} {
+		for range 2 {
+			var buffer bytes.Buffer
+			zlibWriter := acquireZlibWriter(&buffer, level)
+			require.NotNil(t, zlibWriter)
+			require.NoError(t, writeAndCloseZlib(zlibWriter, content))
+			releaseZlibWriter(zlibWriter, level)
+
+			reader, err := zlib.NewReader(&buffer)
+			require.NoError(t, err)
+			decoded, err := io.ReadAll(reader)
+			require.NoError(t, err)
+			require.NoError(t, reader.Close())
+			assert.Equal(t, content, decoded)
+		}
+	}
+}
+
+func TestReleaseZlibWriter_IgnoresNil(t *testing.T) {
+	t.Parallel()
+
+	assert.NotPanics(t, func() { releaseZlibWriter(nil, zlib.BestSpeed) })
+}
+
+func TestWriteFlateStreamObject_MatchesWriteStreamObject(t *testing.T) {
+	t.Parallel()
+
+	content := []byte("q 1 0 0 1 0 0 cm Q")
+
+	sequential := &PdfDocumentWriter{}
+	sequential.WriteStreamObject(sequential.AllocateObject(), "", content)
+
+	var compressed bytes.Buffer
+	zlibWriter := acquireZlibWriter(&compressed, defaultStreamCompressionLevel)
+	require.NoError(t, writeAndCloseZlib(zlibWriter, content))
+	releaseZlibWriter(zlibWriter, defaultStreamCompressionLevel)
+
+	precompressed := &PdfDocumentWriter{}
+	precompressed.writeFlateStreamObject(precompressed.AllocateObject(), "", compressed.Bytes())
+
+	assert.Equal(t, sequential.Bytes(), precompressed.Bytes())
+}
+
+func TestWriteFlateStreamObject_IgnoresUnallocatedNumber(t *testing.T) {
+	t.Parallel()
+
+	writer := &PdfDocumentWriter{}
+	writer.writeFlateStreamObject(1, "", []byte("x"))
+	writer.writeFlateStreamObject(0, "", []byte("x"))
+
+	assert.Empty(t, writer.Bytes())
+}
+
+func TestReleaseZlibWriter_ReleasesDestinationBuffer(t *testing.T) {
+	var weakBuf weak.Pointer[bytes.Buffer]
+	func() {
+		buffer := &bytes.Buffer{}
+		weakBuf = weak.Make(buffer)
+		zlibWriter := acquireZlibWriter(buffer, defaultStreamCompressionLevel)
+		require.NoError(t, writeAndCloseZlib(zlibWriter, []byte("payload to compress")))
+		releaseZlibWriter(zlibWriter, defaultStreamCompressionLevel)
+	}()
+
+	for range 10 {
+		runtime.GC()
+		if weakBuf.Value() == nil {
+			break
+		}
+	}
+	assert.Nil(t, weakBuf.Value(), "pooled zlib writer must not pin caller output buffer")
+}
+
+func TestCompressPageStreams_HonoursContextCancellation(t *testing.T) {
+	t.Parallel()
+
+	streams := make([]*ContentStream, 32)
+	for index := range streams {
+		stream := &ContentStream{}
+		stream.ShowText(strings.Repeat("page content ", 200))
+		streams[index] = stream
+	}
+
+	cause := errors.New("stop compression")
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cancel(cause)
+
+	compressed, err := compressPageStreams(ctx, streams, defaultStreamCompressionLevel)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, cause)
+	assert.Nil(t, compressed)
+}
+
+func TestCompressPageStreams_ReturnsErrorWhenCancelledAfterScheduling(t *testing.T) {
+	t.Parallel()
+
+	stream := &ContentStream{}
+	stream.ShowText(strings.Repeat("page content ", 100))
+	streams := []*ContentStream{stream}
+
+	cause := errors.New("cancelled after scheduling")
+	ctx := newCancelAfterErrChecksContext(1, cause)
+
+	compressed, err := compressPageStreams(ctx, streams, defaultStreamCompressionLevel)
+	require.Error(t, err)
+	assert.ErrorIs(t, err, cause)
+	assert.Nil(t, compressed)
+}
+
+func TestWritePageTree_ReturnsErrorWhenCancelledAfterScheduling(t *testing.T) {
+	t.Parallel()
+
+	writer := &PdfDocumentWriter{}
+	writer.WriteHeader()
+	pagesNumber := writer.AllocateObject()
+	pageObjs := allocatePageObjects(writer, 1)
+
+	stream := &ContentStream{}
+	stream.ShowText(strings.Repeat("page content ", 100))
+
+	cause := errors.New("cancelled during page compression")
+	ctx := newCancelAfterErrChecksContext(1, cause)
+
+	err := writePageTree(ctx, writer, pagesNumber, pageObjs, []*ContentStream{stream})
+	require.Error(t, err)
+	assert.ErrorIs(t, err, cause)
 }

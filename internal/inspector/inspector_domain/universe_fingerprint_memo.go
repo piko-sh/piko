@@ -36,6 +36,9 @@ import (
 const (
 	// maxUniverseMemoEntries bounds how many module roots the memo remembers.
 	maxUniverseMemoEntries = 64
+
+	// fingerprintFieldSeparator separates the fields of a fingerprint identity.
+	fingerprintFieldSeparator = "\x1f"
 )
 
 // universeMemoEntry is one module's memoised fingerprint and what validates it.
@@ -183,7 +186,7 @@ func (f *UniverseFingerprinter) goCommandIdentity() string {
 	if err != nil {
 		return ""
 	}
-	return goBinary + "\x1f" + fileStatIdentity(goBinary)
+	return goBinary + fingerprintFieldSeparator + fileStatIdentity(goBinary)
 }
 
 // writeModuleFileIdentities writes the identity of go.mod, go.sum and the vendor manifest
@@ -213,7 +216,7 @@ func writeModuleFileIdentities(hasher *xxhash.Digest, baseDir string, factory sa
 		if err != nil {
 			return err
 		}
-		_, _ = hasher.WriteString(name + "\x1f" + identity + "\x1e")
+		_, _ = hasher.WriteString(name + fingerprintFieldSeparator + identity + "\x1e")
 	}
 	return nil
 }
@@ -233,7 +236,7 @@ func moduleFileIdentity(sandbox safedisk.Sandbox, name string) (string, error) {
 	if err != nil {
 		return "", fmt.Errorf("statting %s: %w", name, err)
 	}
-	return strconv.FormatInt(info.Size(), 10) + "\x1f" + strconv.FormatInt(info.ModTime().UnixNano(), 10), nil
+	return strconv.FormatInt(info.Size(), 10) + fingerprintFieldSeparator + strconv.FormatInt(info.ModTime().UnixNano(), 10), nil
 }
 
 // fileStatIdentity describes a file outside any module by size and modification time.
@@ -246,5 +249,5 @@ func fileStatIdentity(path string) string {
 	if err != nil {
 		return ""
 	}
-	return strconv.FormatInt(info.Size(), 10) + "\x1f" + strconv.FormatInt(info.ModTime().UnixNano(), 10)
+	return strconv.FormatInt(info.Size(), 10) + fingerprintFieldSeparator + strconv.FormatInt(info.ModTime().UnixNano(), 10)
 }

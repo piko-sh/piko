@@ -19,6 +19,7 @@
 package render_domain
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -43,9 +44,18 @@ const (
 	// buffers are dropped on release.
 	csrfBufMaxRetainedCapacity = 4 * 1024
 
-	// renderContextDiagSliceCap caps the pool-retained length of the renderContext
-	// diagnostic and link-header slices.
+	// renderContextDiagSliceCap caps the pool-retained capacity of renderContext diagnostic,
+	// link-header, SVG symbol, and frozen-buffer slices.
 	renderContextDiagSliceCap = 256
+
+	// renderContextMapMaxRetainedEntries caps the number of entries a pooled map on
+	// renderContext may hold before reset drops it to nil instead of keeping oversized
+	// buckets in sync.Pool.
+	renderContextMapMaxRetainedEntries = 256
+
+	// svgSymbolLinearScanLimit sets the symbol count at which registration starts using a
+	// map.
+	svgSymbolLinearScanLimit = 16
 )
 
 var (
@@ -57,14 +67,14 @@ var (
 //
 // Takes request (*http.Request) which provides the request context containing the locale
 // value. If request is nil, returns without changing state.
-func (rctx *renderContext) populateLocaleFromRequest(request *http.Request) {
+func (rc *renderContext) populateLocaleFromRequest(request *http.Request) {
 	if request == nil {
 		return
 	}
-	if pctx := daemon_dto.PikoRequestCtxFromContext(request.Context()); pctx != nil {
-		rctx.currentLocale = pctx.Locale
+	if requestCarrier := daemon_dto.PikoRequestCtxFromContext(request.Context()); requestCarrier != nil {
+		rc.currentLocale = requestCarrier.Locale
 	} else {
-		rctx.currentLocale = ""
+		rc.currentLocale = ""
 	}
 }
 
@@ -73,135 +83,199 @@ func (rctx *renderContext) populateLocaleFromRequest(request *http.Request) {
 //
 // Takes siteConfig (*config.WebsiteConfig) which provides the i18n settings to use. When
 // nil, the strategy and locale are cleared.
-func (rctx *renderContext) populateI18nFromConfig(siteConfig *config.WebsiteConfig) {
+func (rc *renderContext) populateI18nFromConfig(siteConfig *config.WebsiteConfig) {
 	if siteConfig != nil {
-		rctx.i18nStrategy = siteConfig.I18n.Strategy
-		rctx.defaultLocale = siteConfig.I18n.DefaultLocale
+		rc.i18nStrategy = siteConfig.I18n.Strategy
+		rc.defaultLocale = siteConfig.I18n.DefaultLocale
 	} else {
-		rctx.i18nStrategy = ""
-		rctx.defaultLocale = ""
+		rc.i18nStrategy = ""
+		rc.defaultLocale = ""
 	}
 }
 
-// writePrerenderedHTML writes prerendered bytes for a page.
+// initRenderContext populates renderCtx for a single HTTP render request using this
+// orchestrator's registry, CSRF service, and comment-stripping setting.
 //
-// Email rendering requires the original nodes for CSS inlining and PML transformation.
-//
-// Takes node (*ast_domain.TemplateNode) which carries the prerendered bytes.
-// Takes qw (*qt.Writer) which receives the bytes.
-// Takes rctx (*renderContext) which holds the render's mode.
-//
-// Returns error which wraps errPrerenderedHTMLInEmail when the render is an email render.
-func writePrerenderedHTML(node *ast_domain.TemplateNode, qw *qt.Writer, rctx *renderContext) error {
-	if rctx.isEmailMode {
-		return fmt.Errorf("rendering a <%s> node of %s: %w", node.TagName, rctx.pageID, errPrerenderedHTMLInEmail)
-	}
-	qw.N().Z(node.PrerenderedHTML)
-	return nil
+// Takes renderCtx (*renderContext) which holds the request's render state.
+// Takes pageID (string) which identifies the rendered page.
+// Takes response (http.ResponseWriter) which provides the HTTP response headers.
+// Takes request (*http.Request) which supplies the incoming HTTP request.
+// Takes siteConfig (*config.WebsiteConfig) which supplies the site's rendering settings.
+func (ro *RenderOrchestrator) initRenderContext(
+	ctx context.Context,
+	renderCtx *renderContext,
+	pageID string,
+	response http.ResponseWriter,
+	request *http.Request,
+	siteConfig *config.WebsiteConfig,
+) {
+	renderCtx.originalCtx = ctx
+	renderCtx.pageID = pageID
+	renderCtx.registry = ro.registry
+	renderCtx.csrfService = ro.csrfService
+	renderCtx.httpRequest = request
+	renderCtx.httpResponse = response
+	renderCtx.stripHTMLComments = ro.stripHTMLComments
+
+	renderCtx.populateLocaleFromRequest(request)
+	renderCtx.populateI18nFromConfig(siteConfig)
+	renderCtx.clearCaches()
+	renderCtx.resetDiagnosticsAndCSRF()
 }
 
 // clearCaches resets all cached data so the context can be reused.
-func (rctx *renderContext) clearCaches() {
-	for k := range rctx.collectedCustomComponents {
-		delete(rctx.collectedCustomComponents, k)
-	}
-	for k := range rctx.linkHeaderSet {
-		delete(rctx.linkHeaderSet, k)
-	}
-	rctx.collectedLinkHeaders = rctx.collectedLinkHeaders[:0]
-	rctx.requiredSvgSymbols = rctx.requiredSvgSymbols[:0]
-	for k := range rctx.customTags {
-		delete(rctx.customTags, k)
-	}
-	for k := range rctx.mergedAttrsCache {
-		delete(rctx.mergedAttrsCache, k)
-	}
-	for k := range rctx.registeredDynamicAssets {
-		delete(rctx.registeredDynamicAssets, k)
-	}
-	for k := range rctx.srcsetCache {
-		delete(rctx.srcsetCache, k)
-	}
-	for k := range rctx.collectedCaptchaScripts {
-		delete(rctx.collectedCaptchaScripts, k)
-	}
+func (rc *renderContext) clearCaches() {
+	clearMapIfNonEmpty(rc.linkHeaderSet)
+	rc.collectedLinkHeaders = rc.collectedLinkHeaders[:0]
+	clear(rc.requiredSvgSymbols)
+	rc.requiredSvgSymbols = rc.requiredSvgSymbols[:0]
+	clearMapIfNonEmpty(rc.svgSymbolSeen)
+	clearMapIfNonEmpty(rc.mergedAttrsCache)
+	clearMapIfNonEmpty(rc.registeredDynamicAssets)
+	clearMapIfNonEmpty(rc.srcsetCache)
+	clearMapIfNonEmpty(rc.collectedCaptchaScripts)
 }
 
 // resetDiagnosticsAndCSRF clears all warnings, errors, and CSRF state to prepare for a
 // new request.
-func (rctx *renderContext) resetDiagnosticsAndCSRF() {
-	rctx.diagnostics.Warnings = rctx.diagnostics.Warnings[:0]
-	rctx.diagnostics.Errors = rctx.diagnostics.Errors[:0]
-	rctx.csrfPair = nil
-	rctx.csrfPairStorage = security_dto.CSRFPair{}
-	rctx.csrfOnce = sync.Once{}
-	rctx.csrfError = nil
+func (rc *renderContext) resetDiagnosticsAndCSRF() {
+	rc.diagnostics.Warnings = rc.diagnostics.Warnings[:0]
+	rc.diagnostics.Errors = rc.diagnostics.Errors[:0]
+	rc.csrfPair = nil
+	rc.csrfPairStorage = security_dto.CSRFPair{}
+	rc.csrfOnce = sync.Once{}
+	rc.csrfError = nil
 }
 
-// putRenderContext returns a render context to the pool after clearing its fields.
+// putRenderContext returns a render context to its owning pool after clearing its fields.
 //
-// Takes rctx (*renderContext) which is the context to clear and return.
-func (*RenderOrchestrator) putRenderContext(rctx *renderContext) {
-	rctx.originalCtx = nil
-	rctx.httpRequest = nil
-	rctx.httpResponse = nil
-
-	rctx.currentLocale = ""
-	rctx.i18nStrategy = ""
-	rctx.defaultLocale = ""
-	rctx.isEmailMode = false
-
-	if rctx.probeData != nil {
-		render_dto.ReleaseProbeData(rctx.probeData)
-		rctx.probeData = nil
+// Takes renderCtx (*renderContext) which is the context to clear and return.
+func (*RenderOrchestrator) putRenderContext(renderCtx *renderContext) {
+	if renderCtx.carrier != nil {
+		renderCtx.carrier.release()
+		return
 	}
-	rctx.componentMetadata = nil
-	rctx.csrfPair = nil
-	rctx.csrfPairStorage = security_dto.CSRFPair{}
-	rctx.csrfError = nil
+	renderCtx.resetForPool()
+	renderContextPool.Put(renderCtx)
+}
 
-	for k := range rctx.registeredDynamicAssets {
-		delete(rctx.registeredDynamicAssets, k)
+// resetForPool clears all references, releases pooled buffers, and bounds retained map
+// and slice capacities on the render context before returning it to a pool.
+func (rc *renderContext) resetForPool() {
+	rc.resetReferences()
+	rc.clearPooledCollections()
+	rc.releasePooledBuffers()
+}
+
+// resetReferences clears request-scoped pointers and scalar fields on the render context.
+func (rc *renderContext) resetReferences() {
+	rc.originalCtx = nil
+	rc.httpRequest = nil
+	rc.httpResponse = nil
+	rc.registry = nil
+	rc.csrfService = nil
+
+	rc.pageID = ""
+	rc.currentLocale = ""
+	rc.i18nStrategy = ""
+	rc.defaultLocale = ""
+	rc.isEmailMode = false
+	rc.stripHTMLComments = false
+
+	if rc.probeData != nil {
+		render_dto.ReleaseProbeData(rc.probeData)
+		rc.probeData = nil
+	}
+	rc.componentMetadata = nil
+	rc.csrfPair = nil
+	rc.csrfPairStorage = security_dto.CSRFPair{}
+	rc.csrfOnce = sync.Once{}
+	rc.csrfError = nil
+}
+
+// clearPooledCollections empties maps and zeroes slice elements so nothing stays pinned
+// while the render context sits idle in a pool, dropping any map or slice that exceeded
+// its retained capacity cap.
+func (rc *renderContext) clearPooledCollections() {
+	resetPooledMap(&rc.linkHeaderSet)
+	resetPooledMap(&rc.svgSymbolSeen)
+	resetPooledMap(&rc.mergedAttrsCache)
+	resetPooledMap(&rc.registeredDynamicAssets)
+	resetPooledMap(&rc.srcsetCache)
+	resetPooledMap(&rc.collectedCaptchaScripts)
+
+	rc.collectedLinkHeaders = resetPooledSlice(rc.collectedLinkHeaders)
+	rc.requiredSvgSymbols = resetPooledSlice(rc.requiredSvgSymbols)
+	rc.diagnostics.Warnings = resetPooledSlice(rc.diagnostics.Warnings)
+	rc.diagnostics.Errors = resetPooledSlice(rc.diagnostics.Errors)
+}
+
+// recordSVGSymbol retains the first entry for each ID in registration order.
+//
+// Takes entry (svgSymbolEntry) which is the symbol entry to record.
+func (rc *renderContext) recordSVGSymbol(entry svgSymbolEntry) {
+	if rc.svgSymbolSeen != nil || len(rc.requiredSvgSymbols) >= svgSymbolLinearScanLimit {
+		rc.recordSVGSymbolMapped(entry)
+		return
 	}
 
-	for k := range rctx.srcsetCache {
-		delete(rctx.srcsetCache, k)
+	for existingIndex := range rc.requiredSvgSymbols {
+		if rc.requiredSvgSymbols[existingIndex].id == entry.id {
+			return
+		}
 	}
+	rc.requiredSvgSymbols = append(rc.requiredSvgSymbols, entry)
+}
 
-	for _, buffer := range rctx.frozenBuffers {
+// recordSVGSymbolMapped indexes existing symbols before adding a previously unseen ID.
+//
+// Takes entry (svgSymbolEntry) which is the symbol entry to record.
+func (rc *renderContext) recordSVGSymbolMapped(entry svgSymbolEntry) {
+	if rc.svgSymbolSeen == nil {
+		rc.svgSymbolSeen = make(map[string]struct{}, len(rc.requiredSvgSymbols)+1)
+	}
+	if len(rc.svgSymbolSeen) < len(rc.requiredSvgSymbols) {
+		for existingIndex := range rc.requiredSvgSymbols {
+			rc.svgSymbolSeen[rc.requiredSvgSymbols[existingIndex].id] = struct{}{}
+		}
+	}
+	if _, exists := rc.svgSymbolSeen[entry.id]; exists {
+		return
+	}
+	rc.svgSymbolSeen[entry.id] = struct{}{}
+	rc.requiredSvgSymbols = append(rc.requiredSvgSymbols, entry)
+}
+
+// releasePooledBuffers returns reusable byte and CSRF buffers to their pools and zeroes
+// the frozenBuffers slice so oversized buffers can be reclaimed by GC.
+func (rc *renderContext) releasePooledBuffers() {
+	for _, buffer := range rc.frozenBuffers {
 		if cap(*buffer) > byteBufferMaxRetainedCapacity {
 			continue
 		}
 		*buffer = (*buffer)[:0]
 		byteBufferPool.Put(buffer)
 	}
-	rctx.frozenBuffers = rctx.frozenBuffers[:0]
+	rc.frozenBuffers = resetPooledSlice(rc.frozenBuffers)
 
-	if rctx.csrfBuf != nil {
-		rctx.csrfBuf.Reset()
-		if rctx.csrfBuf.Cap() <= csrfBufMaxRetainedCapacity {
-			csrfBufPool.Put(rctx.csrfBuf)
+	if rc.csrfBuf != nil {
+		rc.csrfBuf.Reset()
+		if rc.csrfBuf.Cap() <= csrfBufMaxRetainedCapacity {
+			csrfBufPool.Put(rc.csrfBuf)
 		}
-		rctx.csrfBuf = nil
+		rc.csrfBuf = nil
 	}
-
-	if cap(rctx.diagnostics.Warnings) > renderContextDiagSliceCap ||
-		cap(rctx.diagnostics.Errors) > renderContextDiagSliceCap ||
-		cap(rctx.collectedLinkHeaders) > renderContextDiagSliceCap {
-		return
-	}
-	renderContextPool.Put(rctx)
 }
 
 // getBuffer retrieves a reusable byte buffer from the pool. The buffer should be returned
 // via freezeToString for safe zero-copy conversion.
 //
 // Returns *[]byte which is a buffer from the pool ready for use.
-func (rctx *renderContext) getBuffer() *[]byte {
+func (rc *renderContext) getBuffer() *[]byte {
 	if buffer, ok := byteBufferPool.Get().(*[]byte); ok {
 		return buffer
 	}
-	ctx, l := logger_domain.From(rctx.originalCtx, log)
+	ctx, l := logger_domain.From(rc.originalCtx, log)
 	l.Error(ctx, "byteBufferPool returned unexpected type, allocating new instance")
 	return new(make([]byte, 0, byteBufferInitialCapacity))
 }
@@ -218,7 +292,67 @@ func (rctx *renderContext) getBuffer() *[]byte {
 //
 // SAFETY: The buffer must be obtained from getBuffer and must not be modified after this
 // call.
-func (rctx *renderContext) freezeToString(buffer *[]byte) string {
-	rctx.frozenBuffers = append(rctx.frozenBuffers, buffer)
+func (rc *renderContext) freezeToString(buffer *[]byte) string {
+	rc.frozenBuffers = append(rc.frozenBuffers, buffer)
 	return mem.String(*buffer)
+}
+
+// writePrerenderedHTML writes prerendered bytes for a page.
+//
+// Email rendering requires the original nodes for CSS inlining and PML transformation.
+//
+// Takes node (*ast_domain.TemplateNode) which carries the prerendered bytes.
+// Takes qw (*qt.Writer) which receives the bytes.
+// Takes renderCtx (*renderContext) which holds the render's mode.
+//
+// Returns error which wraps errPrerenderedHTMLInEmail when the render is an email render.
+func writePrerenderedHTML(node *ast_domain.TemplateNode, qw *qt.Writer, renderCtx *renderContext) error {
+	if renderCtx.isEmailMode {
+		return fmt.Errorf("rendering a <%s> node of %s: %w", node.TagName, renderCtx.pageID, errPrerenderedHTMLInEmail)
+	}
+	qw.N().Z(node.PrerenderedHTML)
+	return nil
+}
+
+// clearMapIfNonEmpty clears map target only when it holds entries, avoiding extra work on
+// empty maps.
+//
+// Takes target (map[K]V) which is the map to empty.
+func clearMapIfNonEmpty[K comparable, V any](target map[K]V) {
+	if len(target) > 0 {
+		clear(target)
+	}
+}
+
+// resetPooledMap clears target in place when small, or drops it to nil when its entry
+// count exceeded renderContextMapMaxRetainedEntries so oversized map buckets are
+// reclaimed by GC.
+//
+// Takes target (*map[K]V) which points to the map to reset.
+func resetPooledMap[K comparable, V any](target *map[K]V) {
+	if len(*target) == 0 {
+		return
+	}
+	if len(*target) > renderContextMapMaxRetainedEntries {
+		*target = nil
+		return
+	}
+	clear(*target)
+}
+
+// resetPooledSlice zeroes every active element of target and drops the backing array to
+// nil if its capacity grew beyond renderContextDiagSliceCap.
+//
+// Takes target ([]T) which is the slice to clear for reuse.
+//
+// Returns []T which has length zero and is nil when the backing array exceeded the
+// retention limit.
+func resetPooledSlice[T any](target []T) []T {
+	if len(target) > 0 {
+		clear(target)
+	}
+	if cap(target) > renderContextDiagSliceCap {
+		return nil
+	}
+	return target[:0]
 }

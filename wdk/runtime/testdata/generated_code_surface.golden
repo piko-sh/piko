@@ -21,6 +21,7 @@ var EncodeActionPayloadBytes3Arena func(arena *ast_domain.RenderArena, function 
 const Error pagecontract_dto.Severity = 3
 var EvaluateCoalesce func(left any, right any) any
 var EvaluateLooseEquality func(a any, b any) bool
+var EvaluateStringTruthiness func(v string) bool
 var EvaluateTruthiness func(value any) bool
 var F func(value any) *i18n_domain.FormatBuilder
   returns method i18n_domain.FormatBuilder.DateOnly() *i18n_domain.FormatBuilder
@@ -47,11 +48,12 @@ var GetArena func() *ast_domain.RenderArena
 var GetContentAST func(collectionData any) *ast_domain.TemplateAST
   returns method ast_domain.TemplateAST.Accept(ctx context.Context, v ast_domain.Visitor) error
   returns method ast_domain.TemplateAST.AcceptWithError(v ast_domain.VisitorWithError) error
-  returns method ast_domain.TemplateAST.Clone() *ast_domain.TemplateAST
-  returns method ast_domain.TemplateAST.DeepClone() *ast_domain.TemplateAST
+  returns method ast_domain.TemplateAST.Clone() (*ast_domain.TemplateAST, error)
+  returns method ast_domain.TemplateAST.DeepClone() (*ast_domain.TemplateAST, error)
   returns method ast_domain.TemplateAST.DeepCloneChecked() (*ast_domain.TemplateAST, error)
   returns method ast_domain.TemplateAST.Find(predicate func(node *ast_domain.TemplateNode) bool) *ast_domain.TemplateNode
   returns method ast_domain.TemplateAST.FindAll(predicate func(node *ast_domain.TemplateNode) bool) []*ast_domain.TemplateNode
+  returns method ast_domain.TemplateAST.HoldUntilRelease(resource ast_domain.RenderResource) error
   returns method ast_domain.TemplateAST.InvalidateQueryContext()
   returns method ast_domain.TemplateAST.NewIterator() *ast_domain.Iterator
   returns method ast_domain.TemplateAST.NewPostOrderIterator() *ast_domain.PostOrderIterator
@@ -59,19 +61,23 @@ var GetContentAST func(collectionData any) *ast_domain.TemplateAST
   returns method ast_domain.TemplateAST.NodesWithParent() iter.Seq2[*ast_domain.TemplateNode, *ast_domain.TemplateNode]
   returns method ast_domain.TemplateAST.ParallelWalk(ctx context.Context, numWorkers int, f ast_domain.ParallelWalkFunc) error
   returns method ast_domain.TemplateAST.RemoveNodes(nodesToRemove []*ast_domain.TemplateNode)
+  returns method ast_domain.TemplateAST.RequireTree() error
   returns method ast_domain.TemplateAST.Reset()
   returns method ast_domain.TemplateAST.RewriteAnnotations(rewrite ast_domain.AnnotationRewrite)
   returns method ast_domain.TemplateAST.SetArena(arena *ast_domain.RenderArena)
+  returns method ast_domain.TemplateAST.SetDirectBody(body ast_domain.DirectBodyFunc, release ast_domain.DirectBodyReleaseFunc)
   returns method ast_domain.TemplateAST.StreamNodes(ctx context.Context) <-chan *ast_domain.TemplateNode
   returns method ast_domain.TemplateAST.Walk(f ast_domain.WalkFunc)
+  returns method ast_domain.TemplateAST.WriteDirectBody(emitContext *ast_domain.DirectEmitContext)
 func GetStaticCollectionItem(ctx context.Context, collectionName string, route string) (metadata map[string]any, contentAST *TemplateAST, excerptAST *TemplateAST, err error)
   returns method ast_domain.TemplateAST.Accept(ctx context.Context, v ast_domain.Visitor) error
   returns method ast_domain.TemplateAST.AcceptWithError(v ast_domain.VisitorWithError) error
-  returns method ast_domain.TemplateAST.Clone() *ast_domain.TemplateAST
-  returns method ast_domain.TemplateAST.DeepClone() *ast_domain.TemplateAST
+  returns method ast_domain.TemplateAST.Clone() (*ast_domain.TemplateAST, error)
+  returns method ast_domain.TemplateAST.DeepClone() (*ast_domain.TemplateAST, error)
   returns method ast_domain.TemplateAST.DeepCloneChecked() (*ast_domain.TemplateAST, error)
   returns method ast_domain.TemplateAST.Find(predicate func(node *ast_domain.TemplateNode) bool) *ast_domain.TemplateNode
   returns method ast_domain.TemplateAST.FindAll(predicate func(node *ast_domain.TemplateNode) bool) []*ast_domain.TemplateNode
+  returns method ast_domain.TemplateAST.HoldUntilRelease(resource ast_domain.RenderResource) error
   returns method ast_domain.TemplateAST.InvalidateQueryContext()
   returns method ast_domain.TemplateAST.NewIterator() *ast_domain.Iterator
   returns method ast_domain.TemplateAST.NewPostOrderIterator() *ast_domain.PostOrderIterator
@@ -79,18 +85,22 @@ func GetStaticCollectionItem(ctx context.Context, collectionName string, route s
   returns method ast_domain.TemplateAST.NodesWithParent() iter.Seq2[*ast_domain.TemplateNode, *ast_domain.TemplateNode]
   returns method ast_domain.TemplateAST.ParallelWalk(ctx context.Context, numWorkers int, f ast_domain.ParallelWalkFunc) error
   returns method ast_domain.TemplateAST.RemoveNodes(nodesToRemove []*ast_domain.TemplateNode)
+  returns method ast_domain.TemplateAST.RequireTree() error
   returns method ast_domain.TemplateAST.Reset()
   returns method ast_domain.TemplateAST.RewriteAnnotations(rewrite ast_domain.AnnotationRewrite)
   returns method ast_domain.TemplateAST.SetArena(arena *ast_domain.RenderArena)
+  returns method ast_domain.TemplateAST.SetDirectBody(body ast_domain.DirectBodyFunc, release ast_domain.DirectBodyReleaseFunc)
   returns method ast_domain.TemplateAST.StreamNodes(ctx context.Context) <-chan *ast_domain.TemplateNode
   returns method ast_domain.TemplateAST.Walk(f ast_domain.WalkFunc)
+  returns method ast_domain.TemplateAST.WriteDirectBody(emitContext *ast_domain.DirectEmitContext)
   returns method ast_domain.TemplateAST.Accept(ctx context.Context, v ast_domain.Visitor) error
   returns method ast_domain.TemplateAST.AcceptWithError(v ast_domain.VisitorWithError) error
-  returns method ast_domain.TemplateAST.Clone() *ast_domain.TemplateAST
-  returns method ast_domain.TemplateAST.DeepClone() *ast_domain.TemplateAST
+  returns method ast_domain.TemplateAST.Clone() (*ast_domain.TemplateAST, error)
+  returns method ast_domain.TemplateAST.DeepClone() (*ast_domain.TemplateAST, error)
   returns method ast_domain.TemplateAST.DeepCloneChecked() (*ast_domain.TemplateAST, error)
   returns method ast_domain.TemplateAST.Find(predicate func(node *ast_domain.TemplateNode) bool) *ast_domain.TemplateNode
   returns method ast_domain.TemplateAST.FindAll(predicate func(node *ast_domain.TemplateNode) bool) []*ast_domain.TemplateNode
+  returns method ast_domain.TemplateAST.HoldUntilRelease(resource ast_domain.RenderResource) error
   returns method ast_domain.TemplateAST.InvalidateQueryContext()
   returns method ast_domain.TemplateAST.NewIterator() *ast_domain.Iterator
   returns method ast_domain.TemplateAST.NewPostOrderIterator() *ast_domain.PostOrderIterator
@@ -98,11 +108,14 @@ func GetStaticCollectionItem(ctx context.Context, collectionName string, route s
   returns method ast_domain.TemplateAST.NodesWithParent() iter.Seq2[*ast_domain.TemplateNode, *ast_domain.TemplateNode]
   returns method ast_domain.TemplateAST.ParallelWalk(ctx context.Context, numWorkers int, f ast_domain.ParallelWalkFunc) error
   returns method ast_domain.TemplateAST.RemoveNodes(nodesToRemove []*ast_domain.TemplateNode)
+  returns method ast_domain.TemplateAST.RequireTree() error
   returns method ast_domain.TemplateAST.Reset()
   returns method ast_domain.TemplateAST.RewriteAnnotations(rewrite ast_domain.AnnotationRewrite)
   returns method ast_domain.TemplateAST.SetArena(arena *ast_domain.RenderArena)
+  returns method ast_domain.TemplateAST.SetDirectBody(body ast_domain.DirectBodyFunc, release ast_domain.DirectBodyReleaseFunc)
   returns method ast_domain.TemplateAST.StreamNodes(ctx context.Context) <-chan *ast_domain.TemplateNode
   returns method ast_domain.TemplateAST.Walk(f ast_domain.WalkFunc)
+  returns method ast_domain.TemplateAST.WriteDirectBody(emitContext *ast_domain.DirectEmitContext)
 type HTMLAttribute = ast_domain.HTMLAttribute
   field Name string
   field Value string
@@ -136,22 +149,25 @@ type RuntimeDiagnostic = pagecontract_dto.RuntimeDiagnostic
   field Severity pagecontract_dto.Severity
   field Line int
   field Column int
+func SortedMapKeys[K comparable, V any](m map[K]V) []K
 var StyleDeclarations2Arena func(arena *ast_domain.RenderArena, name1 string, value1 string, name2 string, value2 string) *[]byte
 type TemplateAST = ast_domain.TemplateAST
   field SourcePath *string
-  field ExpiresAtUnixNano *int64
+  field DirectBody ast_domain.DirectBodyFunc
   field Metadata *string
+  field ExpiresAtUnixNano *int64
   field RootNodes []*ast_domain.TemplateNode
   field Diagnostics []*ast_domain.Diagnostic
   field SourceSize int64
   field Tidied bool
   method ast_domain.TemplateAST.Accept(ctx context.Context, v ast_domain.Visitor) error
   method ast_domain.TemplateAST.AcceptWithError(v ast_domain.VisitorWithError) error
-  method ast_domain.TemplateAST.Clone() *ast_domain.TemplateAST
-  method ast_domain.TemplateAST.DeepClone() *ast_domain.TemplateAST
+  method ast_domain.TemplateAST.Clone() (*ast_domain.TemplateAST, error)
+  method ast_domain.TemplateAST.DeepClone() (*ast_domain.TemplateAST, error)
   method ast_domain.TemplateAST.DeepCloneChecked() (*ast_domain.TemplateAST, error)
   method ast_domain.TemplateAST.Find(predicate func(node *ast_domain.TemplateNode) bool) *ast_domain.TemplateNode
   method ast_domain.TemplateAST.FindAll(predicate func(node *ast_domain.TemplateNode) bool) []*ast_domain.TemplateNode
+  method ast_domain.TemplateAST.HoldUntilRelease(resource ast_domain.RenderResource) error
   method ast_domain.TemplateAST.InvalidateQueryContext()
   method ast_domain.TemplateAST.NewIterator() *ast_domain.Iterator
   method ast_domain.TemplateAST.NewPostOrderIterator() *ast_domain.PostOrderIterator
@@ -159,11 +175,14 @@ type TemplateAST = ast_domain.TemplateAST
   method ast_domain.TemplateAST.NodesWithParent() iter.Seq2[*ast_domain.TemplateNode, *ast_domain.TemplateNode]
   method ast_domain.TemplateAST.ParallelWalk(ctx context.Context, numWorkers int, f ast_domain.ParallelWalkFunc) error
   method ast_domain.TemplateAST.RemoveNodes(nodesToRemove []*ast_domain.TemplateNode)
+  method ast_domain.TemplateAST.RequireTree() error
   method ast_domain.TemplateAST.Reset()
   method ast_domain.TemplateAST.RewriteAnnotations(rewrite ast_domain.AnnotationRewrite)
   method ast_domain.TemplateAST.SetArena(arena *ast_domain.RenderArena)
+  method ast_domain.TemplateAST.SetDirectBody(body ast_domain.DirectBodyFunc, release ast_domain.DirectBodyReleaseFunc)
   method ast_domain.TemplateAST.StreamNodes(ctx context.Context) <-chan *ast_domain.TemplateNode
   method ast_domain.TemplateAST.Walk(f ast_domain.WalkFunc)
+  method ast_domain.TemplateAST.WriteDirectBody(emitContext *ast_domain.DirectEmitContext)
 type TemplateNode = ast_domain.TemplateNode
   field Key ast_domain.Expression
   field GoAnnotations *ast_domain.GoGeneratorAnnotation

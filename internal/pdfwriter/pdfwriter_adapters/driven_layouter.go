@@ -22,6 +22,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"sync"
 
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/layouter/layouter_adapters"
@@ -48,6 +49,25 @@ type LayouterAdapter struct {
 
 	// imageResolver provides intrinsic dimensions for replaced elements.
 	imageResolver layouter_domain.ImageResolverPort
+}
+
+// layoutStageInput holds the per-layout values shared by the CSS, box tree, layout and
+// pagination stages.
+type layoutStageInput struct {
+	// limits tracks the layout limits across every stage.
+	limits *layouter_domain.LimitTracker
+
+	// arena serves the allocations of every stage.
+	arena *layouter_domain.LayoutArena
+
+	// rootFontSize is the root font size in points.
+	rootFontSize float64
+
+	// contentWidth is the page content width in points.
+	contentWidth float64
+
+	// layoutHeight is the viewport height in points.
+	layoutHeight float64
 }
 
 // NewLayouterAdapter creates a new layouter adapter with the given font metrics and image
@@ -101,15 +121,64 @@ func (adapter *LayouterAdapter) Layout(
 		return nil, err
 	}
 
-	cssAdapter := layouter_adapters.NewCSSResolutionAdapter(rootFontSize)
-	cssAdapter.SetViewportDimensions(contentWidth, layoutHeight)
-	cssAdapter.SetLimitTracker(limits)
+	arena := layouter_domain.GetLayoutArena()
+	arenaHandedOff := false
+	defer func() {
+		if !arenaHandedOff {
+			layouter_domain.PutLayoutArena(arena)
+		}
+	}()
+
+	result, err = adapter.layoutWithArena(ctx, tree, styling, config, layoutStageInput{
+		limits:       limits,
+		arena:        arena,
+		rootFontSize: rootFontSize,
+		contentWidth: contentWidth,
+		layoutHeight: layoutHeight,
+	})
+	if err != nil {
+		return nil, err
+	}
+
+	var releaseOnce sync.Once
+	result.Release = func() {
+		releaseOnce.Do(func() {
+			layouter_domain.PutLayoutArena(arena)
+		})
+	}
+	arenaHandedOff = true
+	return result, nil
+}
+
+// layoutWithArena runs CSS resolution, box tree construction, layout and pagination with
+// every allocation served from the given arena. The caller owns the arena.
+//
+// Takes tree (*ast_domain.TemplateAST) which is the template AST to lay out.
+// Takes styling (string) which is the CSS from the template's style block.
+// Takes config (layouter_dto.LayoutConfig) which specifies page dimensions and
+// stylesheets.
+// Takes input (layoutStageInput) which holds the limits, arena and viewport sizes.
+//
+// Returns *layouter_dto.LayoutResult which holds the positioned box tree, without a
+// Release hook.
+// Returns error when any stage fails or a layout limit is breached.
+func (adapter *LayouterAdapter) layoutWithArena(
+	ctx context.Context,
+	tree *ast_domain.TemplateAST,
+	styling string,
+	config layouter_dto.LayoutConfig,
+	input layoutStageInput,
+) (*layouter_dto.LayoutResult, error) {
+	cssAdapter := layouter_adapters.NewCSSResolutionAdapter(input.rootFontSize)
+	cssAdapter.SetViewportDimensions(input.contentWidth, input.layoutHeight)
+	cssAdapter.SetLimitTracker(input.limits)
+	cssAdapter.SetArena(input.arena)
 
 	styleMap, pseudoStyleMap, err := cssAdapter.ResolveStyles(ctx, tree, styling, config.Stylesheets)
 	if err != nil {
 		return nil, fmt.Errorf("CSS resolution failed: %w", err)
 	}
-	if err := cssStageError(ctx, limits); err != nil {
+	if err := cssStageError(ctx, input.limits); err != nil {
 		return nil, err
 	}
 
@@ -118,20 +187,21 @@ func (adapter *LayouterAdapter) Layout(
 		Styles:         styleMap,
 		PseudoStyles:   pseudoStyleMap,
 		ImageResolver:  adapter.imageResolver,
-		Limits:         limits,
-		ViewportWidth:  contentWidth,
-		ViewportHeight: layoutHeight,
+		Limits:         input.limits,
+		Arena:          input.arena,
+		ViewportWidth:  input.contentWidth,
+		ViewportHeight: input.layoutHeight,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("box tree construction failed: %w", err)
 	}
 
-	fragment, err := layouter_domain.LayoutBoxTree(ctx, rootBox, adapter.fontMetrics, limits)
+	fragment, err := layouter_domain.LayoutBoxTree(ctx, rootBox, adapter.fontMetrics, input.limits)
 	if err != nil {
 		return nil, fmt.Errorf("box tree layout failed: %w", err)
 	}
 
-	pages, err := buildPages(ctx, rootBox, config, limits)
+	pages, err := buildPages(ctx, rootBox, config, input.limits)
 	if err != nil {
 		return nil, fmt.Errorf("pagination failed: %w", err)
 	}
@@ -141,6 +211,7 @@ func (adapter *LayouterAdapter) Layout(
 		RootFragment:    fragment,
 		Pages:           pages,
 		DiagnosticCount: 0,
+		Release:         nil,
 	}, nil
 }
 
@@ -160,8 +231,9 @@ type rawHTMLExpander struct {
 	nodeCount int
 }
 
-// expandList returns the node list with any raw HTML expanded in place, recursing into
-// children.
+// expandList returns the node list with any raw HTML expanded, recursing into children.
+// When no node in the list or its descendants changes, it returns the original slice
+// without allocating and without mutating hoisted nodes.
 //
 // It checks ctx and the limits before every list so neither a deeply nested template nor
 // hostile raw HTML can perform unbounded work; once expansion stops the remaining nodes
@@ -171,31 +243,62 @@ type rawHTMLExpander struct {
 // Takes depth (int) which is the nesting depth of the nodes in the list.
 //
 // Returns []*ast_domain.TemplateNode which is the node list with raw HTML expanded.
-func (e *rawHTMLExpander) expandList(ctx context.Context, nodes []*ast_domain.TemplateNode, depth int) []*ast_domain.TemplateNode {
-	if !e.canExpand(ctx, depth) {
-		return nodes
+// Returns bool which is true when the returned slice differs from nodes.
+func (e *rawHTMLExpander) expandList(ctx context.Context, nodes []*ast_domain.TemplateNode, depth int) ([]*ast_domain.TemplateNode, bool) {
+	if len(nodes) == 0 || !e.canExpand(ctx, depth) {
+		return nodes, false
 	}
-	out := make([]*ast_domain.TemplateNode, 0, len(nodes))
-	for _, node := range nodes {
+
+	var out []*ast_domain.TemplateNode
+	for index, node := range nodes {
 		if node == nil {
+			out = ensureCopiedPrefix(out, nodes, index)
 			continue
 		}
 		if !e.countNode() {
-			return nodes
+			return outOrOriginal(out, nodes)
 		}
-		switch {
-		case node.NodeType == ast_domain.NodeRawHTML && node.InnerHTML != "":
+		if node.NodeType == ast_domain.NodeRawHTML && node.InnerHTML != "" {
+			out = ensureCopiedPrefix(out, nodes, index)
 			out = append(out, e.parseFragment(ctx, node.InnerHTML, depth)...)
 			continue
-		case node.NodeType == ast_domain.NodeElement && node.InnerHTML != "" && len(node.Children) == 0:
-			node.Children = e.parseFragment(ctx, node.InnerHTML, depth+1)
-			node.InnerHTML = ""
-		default:
-			node.Children = e.expandList(ctx, node.Children, depth+1)
 		}
-		out = append(out, node)
+
+		target := e.expandNonRawNode(ctx, node, depth)
+		if target != node {
+			out = ensureCopiedPrefix(out, nodes, index)
+		}
+		if out != nil {
+			out = append(out, target)
+		}
 	}
-	return out
+
+	return outOrOriginal(out, nodes)
+}
+
+// expandNonRawNode expands an element's InnerHTML or recursively expands its children,
+// cloning hoisted nodes before mutating them.
+//
+// Takes node (*ast_domain.TemplateNode) which is the template node to expand.
+// Takes depth (int) which tracks the current nesting depth.
+//
+// Returns *ast_domain.TemplateNode which is the expanded node, or the original node when
+// no expansion was needed.
+func (e *rawHTMLExpander) expandNonRawNode(ctx context.Context, node *ast_domain.TemplateNode, depth int) *ast_domain.TemplateNode {
+	if node.NodeType == ast_domain.NodeElement && node.InnerHTML != "" && len(node.Children) == 0 {
+		parsedChildren := e.parseFragment(ctx, node.InnerHTML, depth+1)
+		target := ast_domain.CloneIfHoisted(node)
+		target.Children = parsedChildren
+		target.InnerHTML = ""
+		return target
+	}
+	expandedChildren, childChanged := e.expandList(ctx, node.Children, depth+1)
+	if !childChanged {
+		return node
+	}
+	target := ast_domain.CloneIfHoisted(node)
+	target.Children = expandedChildren
+	return target
 }
 
 // canExpand reports whether expansion may continue into a list at the given depth,
@@ -267,7 +370,8 @@ func (e *rawHTMLExpander) parseFragment(ctx context.Context, raw string, depth i
 	if err != nil || parsed == nil {
 		return nil
 	}
-	return e.expandList(ctx, parsed.RootNodes, depth)
+	expanded, _ := e.expandList(ctx, parsed.RootNodes, depth)
+	return expanded
 }
 
 // expandRawHTMLNodes walks the template AST and materialises raw HTML into real child
@@ -288,7 +392,10 @@ func expandRawHTMLNodes(ctx context.Context, tree *ast_domain.TemplateAST, limit
 		rawBytes:  0,
 		nodeCount: 0,
 	}
-	tree.RootNodes = expander.expandList(ctx, tree.RootNodes, 0)
+	expanded, changed := expander.expandList(ctx, tree.RootNodes, 0)
+	if changed {
+		tree.RootNodes = expanded
+	}
 	return expander.err
 }
 
@@ -377,4 +484,35 @@ func layoutViewportHeight(page layouter_dto.PageConfig) float64 {
 		return autoHeightSentinel
 	}
 	return page.ContentAreaHeight()
+}
+
+// ensureCopiedPrefix lazily allocates out and copies nodes[:index] into it on first
+// change.
+//
+// Takes out ([]*ast_domain.TemplateNode) which is the optional copied slice so far.
+// Takes nodes ([]*ast_domain.TemplateNode) which is the original sibling slice.
+// Takes index (int) which is the first index that changed.
+//
+// Returns []*ast_domain.TemplateNode which contains nodes[:index] ready for appending.
+func ensureCopiedPrefix(out, nodes []*ast_domain.TemplateNode, index int) []*ast_domain.TemplateNode {
+	if out != nil {
+		return out
+	}
+	out = make([]*ast_domain.TemplateNode, 0, len(nodes))
+	return append(out, nodes[:index]...)
+}
+
+// outOrOriginal returns out with changed=true when allocated, or nodes with
+// changed=false.
+//
+// Takes out ([]*ast_domain.TemplateNode) which is the modified slice, or nil.
+// Takes nodes ([]*ast_domain.TemplateNode) which is the original slice.
+//
+// Returns []*ast_domain.TemplateNode which is the resulting slice.
+// Returns bool which is true when out replaced nodes.
+func outOrOriginal(out, nodes []*ast_domain.TemplateNode) ([]*ast_domain.TemplateNode, bool) {
+	if out == nil {
+		return nodes, false
+	}
+	return out, true
 }

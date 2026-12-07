@@ -20,6 +20,8 @@ package daemon_adapters
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"strings"
@@ -82,13 +84,43 @@ func (w *compressedResponseWriter) Write(p []byte) (int, error) {
 
 // Flush sends any buffered compressed data to the client. Required for HTTP/2 features
 // such as 103 Early Hints that need to flush intermediate responses before the main body.
+//
+// A writer that cannot flush is ignored. Any other failure is logged at trace level,
+// because http.Flusher has no way to report it; callers that need the error use
+// http.ResponseController, which calls FlushError.
 func (w *compressedResponseWriter) Flush() {
+	if err := w.FlushError(); err != nil && !errors.Is(err, http.ErrNotSupported) {
+		ctx, l := logger_domain.From(context.Background(), log)
+		l.Trace(ctx, "Flushing a compressed response failed", logger_domain.Error(err))
+	}
+}
+
+// FlushError sends any buffered compressed data to the client and reports any failure.
+//
+// The flush reaches net/http through http.ResponseController, which follows the Unwrap
+// chain, so it passes through wrappers that do not implement http.Flusher themselves,
+// such as PikoRequestCtx and the throttle writer.
+//
+// Returns error when the compressor or the response cannot be flushed; it wraps
+// http.ErrNotSupported when the response cannot flush at all.
+func (w *compressedResponseWriter) FlushError() error {
 	if flusher, ok := w.compressor.(interface{ Flush() error }); ok {
-		_ = flusher.Flush()
+		if err := flusher.Flush(); err != nil {
+			return fmt.Errorf("flushing the compressor: %w", err)
+		}
 	}
-	if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
-		flusher.Flush()
+	if err := http.NewResponseController(w.ResponseWriter).Flush(); err != nil {
+		return fmt.Errorf("flushing the response: %w", err)
 	}
+	return nil
+}
+
+// Unwrap returns the wrapped response writer so http.ResponseController can reach the
+// underlying connection.
+//
+// Returns http.ResponseWriter which is the wrapped writer.
+func (w *compressedResponseWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
 }
 
 // determineCompression determines the encoding and capability based on the
@@ -102,10 +134,10 @@ func (w *compressedResponseWriter) Flush() {
 // Returns capabilities_dto.Capability which indicates the compression capability to use.
 func determineCompression(acceptEncoding string) (string, capabilities_dto.Capability) {
 	if strings.Contains(acceptEncoding, encodingBrotli) {
-		return "br", capabilities_dto.CapabilityCompressBrotli
+		return encodingBrotli, capabilities_dto.CapabilityCompressBrotli
 	}
-	if strings.Contains(acceptEncoding, "gzip") {
-		return "gzip", capabilities_dto.CapabilityCompressGzip
+	if strings.Contains(acceptEncoding, encodingGzip) {
+		return encodingGzip, capabilities_dto.CapabilityCompressGzip
 	}
 	return "", ""
 }
@@ -193,6 +225,27 @@ func releaseCompressor(compressor io.WriteCloser, isBrotli bool) {
 	}
 }
 
+// newStreamingCompressor picks a pooled streaming compressor for the encodings the client
+// accepts and sets the Content-Encoding header on w to match.
+//
+// Takes w (http.ResponseWriter) which receives the compressed bytes and the header.
+// Takes acceptEncoding (string) which is the client's Accept-Encoding header.
+//
+// Returns io.WriteCloser which compresses into w, or nil when the client accepts no
+// supported encoding or a pooled writer cannot be obtained. Pass it to releaseCompressor
+// when done.
+// Returns bool which is true when the compressor is a Brotli writer.
+func newStreamingCompressor(ctx context.Context, w http.ResponseWriter, acceptEncoding string) (io.WriteCloser, bool) {
+	switch {
+	case strings.Contains(acceptEncoding, encodingBrotli):
+		return setupBrotliCompressor(ctx, w), true
+	case strings.Contains(acceptEncoding, encodingGzip):
+		return setupGzipCompressor(ctx, w), false
+	default:
+		return nil, false
+	}
+}
+
 // handleNonCacheableStream serves a response with streaming compression.
 //
 // When the client accepts Brotli or Gzip encoding, the response is compressed on the fly.
@@ -202,22 +255,7 @@ func releaseCompressor(compressor io.WriteCloser, isBrotli bool) {
 // Takes r (*http.Request) which provides the incoming request and headers.
 // Takes next (http.Handler) which is the handler to serve the actual content.
 func handleNonCacheableStream(w http.ResponseWriter, r *http.Request, next http.Handler) {
-	acceptEncoding := r.Header.Get("Accept-Encoding")
-
-	var compressor io.WriteCloser
-	var isBrotli bool
-
-	switch {
-	case strings.Contains(acceptEncoding, encodingBrotli):
-		compressor = setupBrotliCompressor(r.Context(), w)
-		isBrotli = true
-	case strings.Contains(acceptEncoding, encodingGzip):
-		compressor = setupGzipCompressor(r.Context(), w)
-	default:
-		next.ServeHTTP(w, r)
-		return
-	}
-
+	compressor, isBrotli := newStreamingCompressor(r.Context(), w, r.Header.Get(headerAcceptEncoding))
 	if compressor == nil {
 		next.ServeHTTP(w, r)
 		return

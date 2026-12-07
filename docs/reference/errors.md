@@ -117,6 +117,10 @@ Piko maps common action and page errors to HTTP statuses:
 
 The action dispatcher can reject invalid input before `Call` runs. See [server action error handling](server-actions.md#error-handling) for its response codes.
 
+### Partial render errors
+
+A partial fetched on its own uses the same status mapping when its `Render` returns an error before any output is written. In development mode Piko sends the development error page. Check the response status before inserting a partial response into the page.
+
 ## Error-page context
 
 `GetErrorContext(r)` returns the error details that a custom error page can use:

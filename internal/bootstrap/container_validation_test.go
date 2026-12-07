@@ -20,6 +20,7 @@ package bootstrap
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -28,6 +29,7 @@ import (
 	cache_provider_mock "piko.sh/piko/internal/cache/cache_adapters/provider_mock"
 	"piko.sh/piko/internal/cache/cache_domain"
 	email_mock "piko.sh/piko/internal/email/email_adapters/provider_mock"
+	"piko.sh/piko/internal/midend/midend_dto"
 	storage_mock "piko.sh/piko/internal/storage/storage_adapters/provider_mock"
 )
 
@@ -326,4 +328,38 @@ func TestValidateProviderConfiguration_PMLBreakpoint(t *testing.T) {
 			require.NoError(t, err)
 		})
 	}
+}
+
+func TestValidateProviderConfiguration_OptimisationKindsNotDuplicated(t *testing.T) {
+	t.Parallel()
+
+	t.Run("sentinel error alone appears once", func(t *testing.T) {
+		t.Parallel()
+
+		c := NewContainer()
+		c.optimisationKinds = map[midend_dto.PassID]midend_dto.ComponentKinds{
+			midend_dto.PassID("bogus_pass"): midend_dto.AllKinds,
+		}
+
+		err := c.ValidateProviderConfiguration()
+		require.Error(t, err)
+		require.ErrorIs(t, err, ErrUnsupportedOptimisationKindsPass)
+		assert.Equal(t, 1, strings.Count(err.Error(), "bogus_pass"), "error text must not repeat the optimisation failure: %s", err.Error())
+	})
+
+	t.Run("sentinel error alongside provider error appears once", func(t *testing.T) {
+		t.Parallel()
+
+		c := NewContainer()
+		c.SetEmailDefaultProvider("missing-email")
+		c.optimisationKinds = map[midend_dto.PassID]midend_dto.ComponentKinds{
+			midend_dto.PassID("bogus_pass"): midend_dto.AllKinds,
+		}
+
+		err := c.ValidateProviderConfiguration()
+		require.Error(t, err)
+		require.ErrorIs(t, err, ErrUnsupportedOptimisationKindsPass)
+		assert.Contains(t, err.Error(), "missing-email")
+		assert.Equal(t, 1, strings.Count(err.Error(), "bogus_pass"), "error text must not repeat the optimisation failure: %s", err.Error())
+	})
 }

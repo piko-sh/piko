@@ -94,7 +94,7 @@ func (c *entryResultCollector) diagnosticsOf(hashedName string) ([]*ast_domain.D
 	return diagnostics, ok
 }
 
-// entryReusePlan records which components of a fast-path full build are served from the
+// entryReusePlan records which components of a full build are served from the
 // entry-result cache and which are annotated afresh.
 type entryReusePlan struct {
 	// stages completes the composed result.
@@ -117,41 +117,6 @@ type entryReusePlan struct {
 	durable bool
 }
 
-// entryKeyStamp returns a stamp holding the plan's entry keys.
-//
-// Returns *entryKeyStamp which is nil for a nil plan.
-func (p *entryReusePlan) entryKeyStamp() *entryKeyStamp {
-	if p == nil {
-		return nil
-	}
-	return newEntryKeyStamp(p.keys)
-}
-
-// recordEntryKeys sets the plan's entry keys on the build's result, so a consumer can key
-// per-component work by them.
-//
-// Takes result (*annotator_dto.ProjectAnnotationResult) which receives the keys.
-func (p *entryReusePlan) recordEntryKeys(result *annotator_dto.ProjectAnnotationResult) {
-	if p == nil || result == nil {
-		return
-	}
-	result.EntryKeys = p.keys
-}
-
-// annotationOptions returns the options that select the components to re-annotate and
-// collect their events.
-//
-// Returns []annotator_domain.AnnotationOption which is empty for a nil plan.
-func (p *entryReusePlan) annotationOptions() []annotator_domain.AnnotationOption {
-	if p == nil {
-		return nil
-	}
-	return []annotator_domain.AnnotationOption{
-		annotator_domain.WithDeferredCompletion(p.reannotate),
-		annotator_domain.WithAnnotatedComponentSink(p.collector.sink()),
-	}
-}
-
 // entryReuseStages returns the project-wide stages for full non-editor builds that can
 // reuse cached component results.
 //
@@ -165,37 +130,6 @@ func (s *coordinatorService) entryReuseStages(request *coordinator_dto.BuildRequ
 	}
 	stages, ok := s.annotator.(annotator_domain.ProjectWideStagesPort)
 	return stages, ok
-}
-
-// planEntryReuse looks up every component of a fast-path full build in the entry-result
-// cache.
-//
-// Takes request (*coordinator_dto.BuildRequest) which is the build request.
-// Takes introspectionEntry (*IntrospectionCacheEntry) which holds the cached components.
-// Takes tier1Key (string) which is the introspection key, used when the entry surface key
-// cannot be computed.
-// Takes contents (map[string][]byte) which holds the build's source contents.
-// Takes snapshot (*sourceSnapshot) which is the build's source snapshot.
-//
-// Returns *entryReusePlan which is nil when the request does not take part.
-func (s *coordinatorService) planEntryReuse(
-	ctx context.Context,
-	request *coordinator_dto.BuildRequest,
-	introspectionEntry *IntrospectionCacheEntry,
-	tier1Key string,
-	contents map[string][]byte,
-	snapshot *sourceSnapshot,
-) *entryReusePlan {
-	stages, ok := s.entryReuseStages(request)
-	if !ok || introspectionEntry == nil || introspectionEntry.VirtualModule == nil || namesASubset(request, introspectionEntry) {
-		return nil
-	}
-	virtualModule := introspectionEntry.VirtualModule
-	keys, durable := s.entryKeysFor(ctx, request, snapshot, virtualModule, typeFactsOf(introspectionEntry.TypeResolver), tier1Key, contents)
-	keySet := entryKeySet{keys: keys, durable: durable, usedOnce: request.Lifetime.UsedOnce(), treeDemand: request.TreeDemand}
-	persister := s.newEagerEntryPersister(ctx, request, contents, snapshot)
-	persister.setKeys(keySet)
-	return s.planEntries(ctx, stages, newEntryResultCollector(persister), keySet, virtualModule, contents, snapshot)
 }
 
 // entryKeySet holds a build's entry-result keys and whether they are durable.
@@ -481,11 +415,17 @@ func (s *coordinatorService) storeEntryResults(
 		if !ok {
 			continue
 		}
+		seam := entrySeamFactsOf(result.VirtualModule, hashedName)
 		entry := &entryResult{
-			result:          componentResult,
-			styleDigests:    styleDigests,
-			assetIdentities: assetIdentities,
-			diagnostics:     diagnostics,
+			result:              componentResult,
+			styleDigests:        styleDigests,
+			assetIdentities:     assetIdentities,
+			shortScopeID:        seam.shortScopeID,
+			closureFingerprint:  seam.closureFingerprint,
+			diagnostics:         diagnostics,
+			pureRenderSummary:   seam.pureRenderSummary,
+			renderPurity:        seam.renderPurity,
+			clientRuntimeActive: seam.clientRuntimeActive,
 		}
 		s.entryResults.put(key, entry)
 		if keys.durable {
@@ -624,7 +564,9 @@ func (r *slowPathEntryReuse) recordEntryKeys(ctx context.Context, phase1Result *
 	if r == nil || phase1Result == nil || phase1Result.Annotations == nil {
 		return
 	}
-	r.keys = r.keysFor(ctx, phase1Result).keys
+	keySet := r.keysFor(ctx, phase1Result)
+	r.keys = keySet.keys
+	r.durable = keySet.durable
 	phase1Result.Annotations.EntryKeys = r.keys
 }
 
@@ -708,6 +650,89 @@ func (r *slowPathEntryReuse) keysFor(ctx context.Context, phase1Result *annotato
 	}
 	keys, durable := r.service.entryKeysFor(ctx, r.request, r.snapshot, phase1Result.VirtualModule,
 		typeFactsOf(phase1Result.TypeResolver), r.tier1Key, r.contents)
+	return entryKeySet{keys: keys, durable: durable, usedOnce: r.request.Lifetime.UsedOnce(), treeDemand: r.request.TreeDemand}
+}
+
+// newFastPathEntryReuse prepares callback-driven entry reuse for a fast-path full build.
+// Reuse planning runs inside the annotator after refreshChangedComponentData updates
+// ClientRuntimeActive and component metadata on the forked virtual module.
+//
+// Takes request (*coordinator_dto.BuildRequest) which is the build request.
+// Takes introspectionEntry (*IntrospectionCacheEntry) which holds the cached components.
+// Takes snapshot (*sourceSnapshot) which is the build's source snapshot.
+// Takes contents (map[string][]byte) which holds the build's source contents.
+// Takes tier1Key (string) which is the build's introspection key.
+//
+// Returns *slowPathEntryReuse which is nil when the request does not take part.
+func (s *coordinatorService) newFastPathEntryReuse(
+	ctx context.Context,
+	request *coordinator_dto.BuildRequest,
+	introspectionEntry *IntrospectionCacheEntry,
+	snapshot *sourceSnapshot,
+	contents map[string][]byte,
+	tier1Key string,
+) *slowPathEntryReuse {
+	if introspectionEntry == nil || introspectionEntry.VirtualModule == nil || namesASubset(request, introspectionEntry) {
+		return nil
+	}
+	return s.newSlowPathEntryReuse(ctx, request, snapshot, contents, tier1Key)
+}
+
+// recordEntryKeysForSnapshot sets the build's entry keys on result using the refreshed
+// introspection snapshot when the planner was not consulted.
+//
+// Takes result (*annotator_dto.ProjectAnnotationResult) which receives the keys.
+// Takes snapshot (*annotator_domain.IntrospectionSnapshot) which is the refreshed fork,
+// or nil.
+// Takes fallback (*IntrospectionCacheEntry) which supplies cached introspection when
+// snapshot is nil.
+func (r *slowPathEntryReuse) recordEntryKeysForSnapshot(
+	ctx context.Context,
+	result *annotator_dto.ProjectAnnotationResult,
+	snapshot *annotator_domain.IntrospectionSnapshot,
+	fallback *IntrospectionCacheEntry,
+) {
+	if r == nil || result == nil {
+		return
+	}
+	keySet := r.keysForSnapshot(ctx, snapshot, fallback)
+	r.keys = keySet.keys
+	r.durable = keySet.durable
+	result.EntryKeys = r.keys
+}
+
+// keysForSnapshot returns the entry-result keys to store a fast-path build's annotated
+// components under, falling back to snapshot or cached introspection when the planner was
+// not consulted.
+//
+// Takes snapshot (*annotator_domain.IntrospectionSnapshot) which is the refreshed fork,
+// or nil.
+// Takes fallback (*IntrospectionCacheEntry) which supplies cached introspection when
+// snapshot is nil.
+//
+// Returns entryKeySet which maps hashed names to keys and says whether they are durable.
+func (r *slowPathEntryReuse) keysForSnapshot(
+	ctx context.Context,
+	snapshot *annotator_domain.IntrospectionSnapshot,
+	fallback *IntrospectionCacheEntry,
+) entryKeySet {
+	if r.keys != nil {
+		return entryKeySet{keys: r.keys, durable: r.durable, usedOnce: r.request.Lifetime.UsedOnce(), treeDemand: r.request.TreeDemand}
+	}
+	var virtualModule *annotator_dto.VirtualModule
+	var typeResolver *annotator_domain.TypeResolver
+	if snapshot != nil && snapshot.VirtualModule != nil {
+		virtualModule = snapshot.VirtualModule
+		typeResolver = snapshot.TypeResolver
+	} else if fallback != nil {
+		virtualModule = fallback.VirtualModule
+		typeResolver = fallback.TypeResolver
+	}
+	if virtualModule == nil {
+		return entryKeySet{keys: nil, durable: false, usedOnce: r.request.Lifetime.UsedOnce(), treeDemand: r.request.TreeDemand}
+	}
+	keys, durable := r.service.entryKeysFor(ctx, r.request, r.snapshot, virtualModule,
+		typeFactsOf(typeResolver), r.tier1Key, r.contents)
 	return entryKeySet{keys: keys, durable: durable, usedOnce: r.request.Lifetime.UsedOnce(), treeDemand: r.request.TreeDemand}
 }
 

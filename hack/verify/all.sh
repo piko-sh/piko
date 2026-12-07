@@ -72,6 +72,7 @@ run_all_checks() {
     run_check "Script Linting (shellcheck)" "${HACK_DIR}/lint/scripts.sh"
     run_check "Licence Compatibility" "${HACK_DIR}/lint/licences.sh"
     run_check "Go Module Verification" "${HACK_DIR}/go/mod-verify.sh"
+    run_check "Generated Code Freshness" "${HACK_DIR}/verify/generated.sh"
 }
 
 # print_summary displays verification results.

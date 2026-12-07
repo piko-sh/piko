@@ -9,8 +9,13 @@ const ClientScriptPage ClientScriptKind = 1
 const ClientScriptPartial ClientScriptKind = 2
 type ClientScriptTarget struct
   field PartialName string
+  field ScopeToken string
   field Kind ClientScriptKind
   method ClientScriptTarget.Validate() error
+  method ClientScriptTarget.WithScopeToken(token string) ClientScriptTarget
+func ComponentKindOf(request GenerateRequest) midend_dto.ComponentKind
+  returns method midend_dto.ComponentKind.String() string
+func DefaultProductionEmissionSettings() EmissionSettings
 const EmbedBuildConstraint untyped string = "//go:build piko_embed && !piko_analysis\n\n"
 type EmissionOrigin uint8
   method EmissionOrigin.String() string
@@ -20,10 +25,16 @@ type EmissionPolicy struct
   method EmissionPolicy.DifferencesFrom(reference EmissionPolicy) []string
   method EmissionPolicy.Validate() error
 type EmissionSettings struct
-  field StaticHoisting bool
-  field Prerendering bool
-  field FoldClassObjects bool
-  field FoldStyleObjects bool
+  field DisabledPasses midend_dto.DisabledPasses
+  field StaticHoisting midend_dto.ComponentKinds
+  field Prerendering midend_dto.ComponentKinds
+  field FoldClassObjects midend_dto.ComponentKinds
+  field FoldStyleObjects midend_dto.ComponentKinds
+  field ElideHydrationKeys midend_dto.ComponentKinds
+  field ElideScopeAttributes midend_dto.ComponentKinds
+  field ShortenScopes midend_dto.ComponentKinds
+  field PruneTreeOffline midend_dto.ComponentKinds
+  field Targets midend_dto.TargetSelection
   field StripHTMLComments bool
   field DwarfLineDirectives bool
   field FormatGeneratedCode bool
@@ -35,6 +46,10 @@ type EmissionStats struct
   field StaticAttributeSlices int
   field PooledAttributeSlices int
   field PrivateWalkerCalls int
+  field HTMLIslands int
+  field HTMLIslandNodes int
+  field HTMLLoweredNodes int
+  field HTMLCachePolicyFallbacks int
   method EmissionStats.Add(other EmissionStats) EmissionStats
 var ErrInvalidClientScriptTarget error
 var ErrNoEmissionPolicy error
@@ -50,10 +65,11 @@ type GenerateRequest struct
   field CollectionParamName string
   field ModuleName string
   field VirtualInstances []VirtualPageInstanceData
+  field Policy EmissionPolicy
   field IsPage bool
   field IsEmail bool
   field IsPdf bool
-  field Policy EmissionPolicy
+  field I18nEnabled bool
 type GeneratedArtefact struct
   field SuggestedPath string
   field JSArtefactID string
@@ -67,6 +83,7 @@ func InterpretedPolicy(settings EmissionSettings) EmissionPolicy
   returns method EmissionPolicy.Validate() error
 func ModuleScriptTarget() ClientScriptTarget
   returns method ClientScriptTarget.Validate() error
+  returns method ClientScriptTarget.WithScopeToken(token string) ClientScriptTarget
 const OriginInterpreted EmissionOrigin = 2
 const OriginPlayground EmissionOrigin = 3
 const OriginProduction EmissionOrigin = 1
@@ -96,8 +113,10 @@ type PageMetadata struct
   field IsPage bool
 func PageScriptTarget() ClientScriptTarget
   returns method ClientScriptTarget.Validate() error
+  returns method ClientScriptTarget.WithScopeToken(token string) ClientScriptTarget
 func PartialScriptTarget(partialName string) ClientScriptTarget
   returns method ClientScriptTarget.Validate() error
+  returns method ClientScriptTarget.WithScopeToken(token string) ClientScriptTarget
 func PlaygroundPolicy() EmissionPolicy
   returns method EmissionPolicy.DifferencesFrom(reference EmissionPolicy) []string
   returns method EmissionPolicy.Validate() error

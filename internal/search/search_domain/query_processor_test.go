@@ -19,14 +19,39 @@
 package search_domain_test
 
 import (
+	"cmp"
 	"context"
+	"fmt"
+	"math/rand/v2"
+	"slices"
+	"strings"
 	"testing"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko/internal/collection/collection_dto"
 	"piko.sh/piko/internal/search/search_domain"
 	"piko.sh/piko/internal/search/search_dto"
 	"piko.sh/piko/internal/search/search_schema/search_schema_gen"
 )
+
+const (
+	determinismRepeats          = 12
+	determinismMaximumDocuments = 24
+)
+
+var (
+	determinismVocabulary = []string{
+		"routing", "router", "route", "routes", "rooting", "render", "renderer", "rendering",
+		"template", "templates", "partial", "partials", "cache", "caches", "cached", "search",
+	}
+)
+
+type rankedResult struct {
+	route string
+	score float64
+}
 
 func TestQueryProcessor_Pagination_EdgeCases(t *testing.T) {
 	t.Parallel()
@@ -436,5 +461,175 @@ func TestIndexBuilder_PlainContentField(t *testing.T) {
 
 	if len(results) > 0 && results[0].DocumentID != 0 {
 		t.Errorf("Expected documentID 0, got %d", results[0].DocumentID)
+	}
+}
+
+func generateDeterminismCorpus(seed uint64) []collection_dto.ContentItem {
+	random := rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15))
+	count := random.IntN(determinismMaximumDocuments) + 2
+	documents := make([]collection_dto.ContentItem, 0, count)
+	for index := range count {
+		words := make([]string, random.IntN(12)+3)
+		for wordIndex := range words {
+			words[wordIndex] = determinismVocabulary[random.IntN(len(determinismVocabulary))]
+		}
+		if index > 0 && random.IntN(3) == 0 {
+			documents = append(documents, collection_dto.ContentItem{
+				URL:        fmt.Sprintf("/docs/%02d", index),
+				Metadata:   documents[index-1].Metadata,
+				RawContent: documents[index-1].RawContent,
+			})
+			continue
+		}
+		documents = append(documents, collection_dto.ContentItem{
+			URL:        fmt.Sprintf("/docs/%02d", index),
+			Metadata:   map[string]any{"title": strings.Join(words[:len(words)/2+1], " ")},
+			RawContent: strings.Join(words, " "),
+		})
+	}
+	return documents
+}
+
+func searchRanked(
+	t *testing.T,
+	documents []collection_dto.ContentItem,
+	mode search_schema_gen.SearchMode,
+	config search_dto.SearchConfig,
+	query string,
+) []rankedResult {
+	t.Helper()
+	reader := buildTestIndex(t, documents, mode, search_domain.DefaultIndexBuildConfig())
+	results := runRankedQuery(t, reader, config, query)
+	return results
+}
+
+func runRankedQuery(t *testing.T, reader search_domain.IndexReaderPort, config search_dto.SearchConfig, query string) []rankedResult {
+	t.Helper()
+	processor := search_domain.NewQueryProcessorForIndex(reader)
+	scorer := search_domain.NewBM25Scorer(search_domain.BM25DefaultK1, search_domain.BM25DefaultB)
+	results, err := processor.Search(context.Background(), query, reader, scorer, config)
+	require.NoError(t, err)
+	ranked := make([]rankedResult, 0, len(results))
+	for _, result := range results {
+		metadata, metadataErr := reader.GetDocMetadata(result.DocumentID)
+		require.NoError(t, metadataErr)
+		ranked = append(ranked, rankedResult{route: metadata.Route, score: result.Score})
+	}
+	return ranked
+}
+
+func scoresByRoute(results []rankedResult) map[string]float64 {
+	scores := make(map[string]float64, len(results))
+	for _, result := range results {
+		scores[result.route] = result.score
+	}
+	return scores
+}
+
+func rankedScores(results []rankedResult) []float64 {
+	scores := make([]float64, 0, len(results))
+	for _, result := range results {
+		scores = append(scores, result.score)
+	}
+	return scores
+}
+
+func assertSearchIsDeterministic(t *testing.T, seed uint64, query string, smart bool, limit int) []rankedResult {
+	t.Helper()
+	documents := generateDeterminismCorpus(seed)
+	mode := search_schema_gen.SearchModeFast
+	if smart {
+		mode = search_schema_gen.SearchModeSmart
+	}
+	config := search_dto.SearchConfig{
+		Fields: []search_dto.SearchField{
+			{Name: "title", Weight: search_domain.DefaultFieldWeightTitle},
+			{Name: "content", Weight: search_domain.DefaultFieldWeightContent},
+		},
+		Limit:                    limit,
+		EnableFuzzyFallback:      smart,
+		FuzzySimilarityThreshold: 0.6,
+		FuzzyMaxResults:          3,
+	}
+
+	reader := buildTestIndex(t, documents, mode, search_domain.DefaultIndexBuildConfig())
+	first := runRankedQuery(t, reader, config, query)
+	for range determinismRepeats {
+		require.Equal(t, first, runRankedQuery(t, reader, config, query), "a repeated query must return the same ranking")
+	}
+
+	unlimited := config
+	unlimited.Limit = 0
+	unshuffled := searchRanked(t, documents, mode, unlimited, query)
+	shuffled := slices.Clone(documents)
+	rand.New(rand.NewPCG(seed, ^seed)).Shuffle(len(shuffled), func(i, j int) { shuffled[i], shuffled[j] = shuffled[j], shuffled[i] })
+	reordered := searchRanked(t, shuffled, mode, unlimited, query)
+
+	assert.Equal(t, scoresByRoute(unshuffled), scoresByRoute(reordered), "a document's score must not depend on the order the corpus was indexed in")
+	assert.True(t, slices.IsSortedFunc(rankedScores(reordered), func(a, b float64) int { return cmp.Compare(b, a) }), "results must be ranked by descending score")
+	return first
+}
+
+func TestQueryProcessor_SearchIsDeterministic(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name  string
+		query string
+		seed  uint64
+		limit int
+		smart bool
+	}{
+		{name: "single term over tied documents", query: "routing", seed: 1, limit: 4},
+		{name: "several terms summed in a fixed order", query: "render cache routing template partial", seed: 2, limit: 5},
+		{name: "repeated terms", query: "cache cache routing cache", seed: 3, limit: 3},
+		{name: "fuzzy fallback with similarity ties", query: "rooter rendr", seed: 4, limit: 2, smart: true},
+		{name: "smart mode without a limit", query: "templat partials cached", seed: 5, smart: true},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			assert.NotEmpty(t, assertSearchIsDeterministic(t, testCase.seed, testCase.query, testCase.smart, testCase.limit), "the query must match documents for the check to mean anything")
+		})
+	}
+}
+
+func FuzzQueryProcessor_SearchIsDeterministic(f *testing.F) {
+	f.Add(uint64(1), "routing", false, uint8(4))
+	f.Add(uint64(2), "render cache routing template partial", false, uint8(5))
+	f.Add(uint64(3), "cache cache routing cache", false, uint8(3))
+	f.Add(uint64(4), "rooter rendr", true, uint8(2))
+	f.Add(uint64(5), "templat partials cached", true, uint8(0))
+	f.Add(uint64(6), "Route-ROUTES   routers!", true, uint8(1))
+	f.Add(uint64(7), "", false, uint8(0))
+
+	f.Fuzz(func(t *testing.T, seed uint64, query string, smart bool, limit uint8) {
+		if len(query) > 256 {
+			t.Skip("long queries add nothing over short ones")
+		}
+		_ = assertSearchIsDeterministic(t, seed, query, smart, int(limit%8))
+	})
+}
+
+func TestCompareQueryResults_BreaksScoreTiesByDocumentID(t *testing.T) {
+	t.Parallel()
+
+	results := []search_domain.QueryResult{
+		{DocumentID: 9, Score: 1.5},
+		{DocumentID: 3, Score: 2.0},
+		{DocumentID: 7, Score: 1.5},
+		{DocumentID: 1, Score: 1.5},
+	}
+	for range 20 {
+		shuffled := slices.Clone(results)
+		slices.Reverse(shuffled)
+		slices.SortFunc(shuffled, search_domain.CompareQueryResults)
+		ids := make([]uint32, 0, len(shuffled))
+		for _, result := range shuffled {
+			ids = append(ids, result.DocumentID)
+		}
+		assert.Equal(t, []uint32{3, 1, 7, 9}, ids)
+		results[0], results[2] = results[2], results[0]
 	}
 }

@@ -1,0 +1,7 @@
+{
+  "description": "p-for over slices, nested slices, an empty slice, and map[string]T, which renders in sorted key order. The outer row variable is also used in an attribute: when it is used only as the inner loop's collection, the generated code drops it (undefined: row) in both variants.",
+  "requestURL": "/main",
+  "expectedStatus": 200,
+  "shouldError": false,
+  "isFragment": false
+}

@@ -41,6 +41,10 @@ type compilerOrchestrator struct {
 	// Used to resolve @/ aliases in asset paths.
 	moduleName string
 
+	// artefactServePath is the URL path prefix assets are served under; empty means
+	// assetpath.DefaultServePath.
+	artefactServePath string
+
 	// cssPreProcessor resolves CSS @import statements before CSS is embedded into compiled
 	// output. When nil, raw CSS is used as-is.
 	cssPreProcessor CSSPreProcessorPort
@@ -198,6 +202,19 @@ func WithOrchestratorModuleName(moduleName string) OrchestratorOption {
 	}
 }
 
+// WithOrchestratorArtefactServePath sets the URL path prefix assets are served under, for
+// the compiler the orchestrator creates.
+//
+// Takes servePath (string) which is the configured serve path; empty keeps
+// assetpath.DefaultServePath.
+//
+// Returns OrchestratorOption which applies the serve path.
+func WithOrchestratorArtefactServePath(servePath string) OrchestratorOption {
+	return func(o *compilerOrchestrator) {
+		o.artefactServePath = servePath
+	}
+}
+
 // WithOrchestratorCSSPreProcessor sets an optional CSS pre-processor that resolves
 // @import statements before CSS is embedded into compiled output. When not set, raw CSS
 // from style blocks is used as-is.
@@ -222,17 +239,18 @@ func WithOrchestratorCSSPreProcessor(p CSSPreProcessorPort) OrchestratorOption {
 // Returns CompilerService which is the configured orchestrator ready for use.
 func NewCompilerOrchestrator(inputReader InputReaderPort, transformSteps []TransformationPort, opts ...OrchestratorOption) CompilerService {
 	o := &compilerOrchestrator{
-		inputReader:     inputReader,
-		transformSteps:  transformSteps,
-		sfcCompiler:     nil,
-		moduleName:      "",
-		cssPreProcessor: nil,
+		inputReader:       inputReader,
+		transformSteps:    transformSteps,
+		sfcCompiler:       nil,
+		moduleName:        "",
+		artefactServePath: "",
+		cssPreProcessor:   nil,
 	}
 	for _, opt := range opts {
 		opt(o)
 	}
 	if o.sfcCompiler == nil {
-		o.sfcCompiler = NewSFCCompiler(o.moduleName, o.cssPreProcessor)
+		o.sfcCompiler = NewSFCCompiler(o.moduleName, o.cssPreProcessor, WithSFCArtefactServePath(o.artefactServePath))
 	}
 	return o
 }

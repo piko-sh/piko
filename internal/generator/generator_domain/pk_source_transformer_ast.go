@@ -75,6 +75,9 @@ const (
 	// for a page, to create the instance for the current DOM.
 	jsFuncReinit = "__reinit__"
 
+	// jsConstPartialID is the exported constant name that holds the component's scope token.
+	jsConstPartialID = "__PARTIAL_ID__"
+
 	// jsFuncCreatePKContext is the runtime function that creates the pk context of a partial
 	// instance.
 	jsFuncCreatePKContext = "_createPKContext"
@@ -129,6 +132,22 @@ func (b *pkTransformBuilder) buildImportStmt(identifiers []string) parsejs.IStmt
 func (b *pkTransformBuilder) buildInstancesDecl() parsejs.IStmt {
 	return b.ast.newConstDecl(jsVarInstances,
 		b.ast.newNew(b.ast.newIdentifier("WeakMap")))
+}
+
+// buildPartialIDExport creates the exported __PARTIAL_ID__ constant statement for a
+// component scope token.
+//
+// It generates the code below.
+//
+//	export const __PARTIAL_ID__ = "<scopeToken>";
+//
+// Takes scopeToken (string) which is the component's scope token.
+//
+// Returns parsejs.IStmt which is the exported constant statement.
+func (b *pkTransformBuilder) buildPartialIDExport(scopeToken string) parsejs.IStmt {
+	return &parsejs.ExportStmt{
+		Decl: b.ast.newConstDecl(jsConstPartialID, b.ast.newStringLiteral(scopeToken)),
+	}
 }
 
 // buildGetScopeFunc creates the __getScope__ function that finds the scope element for
@@ -403,6 +422,9 @@ func (b *pkTransformBuilder) buildFullTransform(
 	var builder strings.Builder
 
 	b.writeStatements(&builder, b.buildActionImportStmt(), b.buildImportStmt(filterFrameworkImports(imports)), b.buildInstancesDecl())
+	if scopeToken := target.partialID(); scopeToken != "" {
+		b.writeStatements(&builder, b.buildPartialIDExport(scopeToken))
+	}
 	if len(functions) > 0 {
 		b.writeStatements(&builder, target.helperFunctions(b)...)
 		b.writeStatements(&builder, target.getInstanceFunction(b))

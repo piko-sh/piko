@@ -19,6 +19,8 @@
 package ast_domain
 
 import (
+	"hash/fnv"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -378,4 +380,61 @@ func TestGetFNVAnyBuf(t *testing.T) {
 				"GetFNVAnyBuf and AppendFNVAny should produce identical output")
 		})
 	}
+}
+
+func TestFNV1a32_MatchesStandardLibrary(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name  string
+		input string
+	}{
+		{name: "empty", input: ""},
+		{name: "ascii", input: "hello world"},
+		{name: "unicode", input: "caf\u00e9 \u65e5\u672c \U0001F600"},
+		{name: "long", input: strings.Repeat("abcdefghij", 1000)},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			hasher := fnv.New32a()
+			_, err := hasher.Write([]byte(testCase.input))
+			require.NoError(t, err)
+			want := hasher.Sum32()
+
+			assert.Equal(t, want, fnv1a32Bytes([]byte(testCase.input)))
+			assert.Equal(t, want, fnv1a32String(testCase.input))
+		})
+	}
+}
+
+func TestAppendFNVAny_TypedNilStringerAndPointerStability(t *testing.T) {
+	t.Parallel()
+
+	t.Run("typed-nil fmt.Stringer does not panic", func(t *testing.T) {
+		t.Parallel()
+		var nilStringer *escapePointerStringer
+		assert.NotPanics(t, func() {
+			got := AppendFNVAny(nil, nilStringer)
+			assert.Len(t, got, fnvHexBufSize)
+			buf := GetFNVAnyBuf(nilStringer)
+			defer buf.Release()
+			assert.Equal(t, string(got), string(buf.Bytes()))
+		})
+	})
+
+	t.Run("pointers and nested pointers hash by value instead of heap address", func(t *testing.T) {
+		t.Parallel()
+		first, second := "same", "same"
+		assert.Equal(t,
+			string(AppendFNVAny(nil, &first)),
+			string(AppendFNVAny(nil, &second)),
+		)
+		assert.Equal(t,
+			string(AppendFNVAny(nil, escapeStructWithPointer{Ref: &first, Name: "a"})),
+			string(AppendFNVAny(nil, escapeStructWithPointer{Ref: &second, Name: "a"})),
+		)
+	})
 }

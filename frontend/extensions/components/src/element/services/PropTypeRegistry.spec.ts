@@ -18,6 +18,7 @@
 
 import { describe, it, expect } from "vitest";
 import {
+  attributeNamesForProperty,
   createPropTypeRegistry,
   propertyToAttributeName,
 } from "./PropTypeRegistry";
@@ -229,6 +230,71 @@ describe("PropTypeRegistry", () => {
         const registry = createPropTypeRegistry({ propTypes: samplePropTypes });
 
         expect(registry.attributeToPropertyName("some-other-attr")).toBe("someOtherAttr");
+      });
+
+      it.each([
+        ["supporting-text", "supportingText"],
+        ["supportingtext", "supportingText"],
+        ["supportingText", "supportingText"],
+        ["supporting_text", "supportingText"],
+        ["prefix_text", "prefix_text"],
+        ["prefix-text", "prefix_text"],
+        ["prefixtext", "prefix_text"],
+        ["prefixText", "prefix_text"],
+      ])("should map the authored attribute %s to the prop %s", (attributeName, propertyName) => {
+        const registry = createPropTypeRegistry({
+          propTypes: {
+            supportingText: { type: "string" },
+            prefix_text: { type: "string" },
+          },
+        });
+
+        expect(registry.attributeToPropertyName(attributeName)).toBe(propertyName);
+      });
+
+      it("should not map an alias two props share, but keep each reflected name", () => {
+        const registry = createPropTypeRegistry({
+          propTypes: {
+            fooBar: { type: "string" },
+            foo_bar: { type: "string" },
+          },
+        });
+
+        expect(registry.attributeToPropertyName("foo-bar")).toBe("fooBar");
+        expect(registry.attributeToPropertyName("foo_bar")).toBe("foo_bar");
+        expect(registry.attributeToPropertyName("foobar")).toBe("foobar");
+        expect(registry.deriveObservedAttributes()).not.toContain("foobar");
+      });
+    });
+
+    describe("attribute aliases", () => {
+      it("should list the reflected name first, then every authored form", () => {
+        expect(attributeNamesForProperty("supportingText")).toEqual([
+          "supporting-text",
+          "supportingtext",
+          "supporting_text",
+        ]);
+        expect(attributeNamesForProperty("error_text")).toEqual([
+          "error_text",
+          "error-text",
+          "errortext",
+        ]);
+        expect(attributeNamesForProperty("label")).toEqual(["label"]);
+      });
+
+      it("should observe the lowercased camelCase form the HTML parser produces", () => {
+        const registry = createPropTypeRegistry({
+          propTypes: {
+            supportingText: { type: "string" },
+            error_text: { type: "string" },
+          },
+        });
+
+        const observed = registry.deriveObservedAttributes();
+        expect(observed).toContain("supporting-text");
+        expect(observed).toContain("supportingtext");
+        expect(observed).toContain("errortext");
+        expect(observed).toContain("error-text");
       });
     });
   });

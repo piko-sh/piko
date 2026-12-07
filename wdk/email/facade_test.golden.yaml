@@ -113,6 +113,8 @@ PremailerOptions: |- # Kind: Struct
       // Field
       Theme map[string]string
       // Field
+      RuleSetCache *premailer.RuleSetCache
+      // Field
       ExternalCSS string
       // Field
       KeepBangImportant bool

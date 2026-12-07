@@ -40,7 +40,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -59,7 +59,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_child_card_c2888b08Data_child_card_a782cde7, partials_child_card_c2888b08Meta_child_card_a782cde7, partials_child_card_c2888b08Err_child_card_a782cde7 := partials_child_card_c2888b08.Render(r, props_child_card_a782cde7)
 	if partials_child_card_c2888b08Err_child_card_a782cde7 != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_child_card_c2888b08Err_child_card_a782cde7.Error(), "R002", "", "Partial Render() error for partials_child_card_c2888b08", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_child_card_c2888b08Err_child_card_a782cde7}, diagnostics
 	}
 	_ = partials_child_card_c2888b08Data_child_card_a782cde7
 	_ = partials_child_card_c2888b08Meta_child_card_a782cde7
@@ -110,10 +110,12 @@ func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "parent-wrapper"}, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_parent_container_52817534"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "parent_container"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("<div partial=\"partials_parent_container_52817534\" p-key=\"r.0:0\" class=\"card\"><span partial=\"partials_parent_container_52817534\" p-key=\"r.0:0:0\" class=\"title\">Parent Card Title</span><button partial=\"partials_parent_container_52817534\" p-key=\"r.0:0:1\" class=\"btn primary\">Click Me</button></div>")
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_child_card_c2888b08"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "child_card"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "child-wrapper"}}
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
+	staticNode_2.IsHoisted = true
 	staticNode_2.PrerenderedHTML = []byte("<div partial=\"partials_child_card_c2888b08\" p-key=\"r.0:1:0\" class=\"card\"><span partial=\"partials_child_card_c2888b08\" p-key=\"r.0:1:0:0\" class=\"title\">Child Card Title</span></div>")
 }
 func init() {

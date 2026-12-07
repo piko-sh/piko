@@ -66,6 +66,9 @@ const (
 
 	// blankParamName is the blank identifier used for discarded parameters.
 	blankParamName = "_"
+
+	// wrapperTypeFileUpload is the piko.FileUpload type name in generated wrappers.
+	wrapperTypeFileUpload = "FileUpload"
 )
 
 // bindReturnStyle selects the return statement a generated bind failure branch emits, so
@@ -484,7 +487,7 @@ func (e *ActionWrapperEmitter) buildOptionalParamExtraction(
 func paramValueTypeExpr(naming *actionNaming, param *annotator_dto.ParamSpec) ast.Expr {
 	switch {
 	case param.IsFileUpload:
-		return goastutil.SelectorExpr(wrapperIdentPiko, "FileUpload")
+		return goastutil.SelectorExpr(wrapperIdentPiko, wrapperTypeFileUpload)
 	case param.IsRawBody:
 		return goastutil.SelectorExpr(wrapperIdentPiko, "RawBody")
 	case param.Struct != nil:
@@ -714,7 +717,7 @@ func (e *ActionWrapperEmitter) buildGenericParamExtraction(varName, jsonKey, goT
 // if-statement that extracts the file header and creates a new FileUpload.
 func (*ActionWrapperEmitter) buildFileUploadExtraction(varName, jsonKey string) []ast.Stmt {
 	return []ast.Stmt{
-		goastutil.VarDecl(varName, goastutil.SelectorExpr(wrapperIdentPiko, "FileUpload")),
+		goastutil.VarDecl(varName, goastutil.SelectorExpr(wrapperIdentPiko, wrapperTypeFileUpload)),
 		goastutil.IfStmt(
 			goastutil.DefineStmtMulti(
 				[]string{wrapperIdentFileHeader, wrapperIdentOK},
@@ -746,7 +749,7 @@ func (*ActionWrapperEmitter) buildFileUploadExtraction(varName, jsonKey string) 
 // Returns []ast.Stmt which contains the variable declaration and conditional extraction
 // logic.
 func (*ActionWrapperEmitter) buildFileUploadSliceExtraction(varName, jsonKey string) []ast.Stmt {
-	fileUploadSliceType := &ast.ArrayType{Elt: goastutil.SelectorExpr(wrapperIdentPiko, "FileUpload")}
+	fileUploadSliceType := &ast.ArrayType{Elt: goastutil.SelectorExpr(wrapperIdentPiko, wrapperTypeFileUpload)}
 	fileHeaderSliceType := &ast.ArrayType{Elt: goastutil.StarExpr(goastutil.SelectorExpr(actionMultipartPackageAlias, "FileHeader"))}
 
 	return []ast.Stmt{
@@ -765,7 +768,7 @@ func (*ActionWrapperEmitter) buildFileUploadSliceExtraction(varName, jsonKey str
 					goastutil.CachedIdent(varName),
 					goastutil.CallExpr(
 						goastutil.CachedIdent("make"),
-						&ast.ArrayType{Elt: goastutil.SelectorExpr(wrapperIdentPiko, "FileUpload")},
+						&ast.ArrayType{Elt: goastutil.SelectorExpr(wrapperIdentPiko, wrapperTypeFileUpload)},
 						goastutil.CallExpr(goastutil.CachedIdent("len"), goastutil.CachedIdent("fhs")),
 					),
 				),

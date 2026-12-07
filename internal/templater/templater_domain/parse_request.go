@@ -20,9 +20,11 @@ package templater_domain
 
 import (
 	"fmt"
+	"mime"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 
 	"github.com/go-chi/chi/v5"
 	"piko.sh/piko/internal/daemon/daemon_dto"
@@ -30,6 +32,16 @@ import (
 )
 
 const (
+	// queryLocaleKey is the query parameter that selects a locale.
+	queryLocaleKey = "locale"
+
+	// customParamsKey is the query parameter that carries extra path parameters.
+	customParamsKey = "params"
+
+	// fastQueryParamsCeiling caps direct query parsing at the standard library's default
+	// limit.
+	fastQueryParamsCeiling = 10000
+
 	// fallbackDefaultLocale is the locale used when no locale is provided.
 	fallbackDefaultLocale = "en_GB"
 
@@ -48,9 +60,28 @@ var (
 	// bodies into memory. It is a variable so tests can override it for regression coverage.
 	DefaultMaxURLEncodedFormBytes int64 = 8 << 20
 
-	// emptyQueryParams is a package-level empty url.Values to avoid allocation when requests
-	// have no query string.
-	emptyQueryParams = make(url.Values)
+	// maxFastQueryParams returns the largest parameter count, up to fastQueryParamsCeiling,
+	// that url.ParseQuery accepts in this process.
+	//
+	// The standard library caps the number of query parameters (10000 by default, adjustable
+	// through GODEBUG=urlmaxqueryparams), and rejects a longer query outright. Probing
+	// url.ParseQuery once keeps ForEachQueryValue identical to it whatever the setting.
+	maxFastQueryParams = sync.OnceValue(func() int {
+		accepts := func(params int) bool {
+			_, err := url.ParseQuery(strings.Repeat("&", params-1))
+			return err == nil
+		}
+		low, high := 0, fastQueryParamsCeiling
+		for low < high {
+			middle := (low + high + 1) / 2
+			if accepts(middle) {
+				low = middle
+			} else {
+				high = middle - 1
+			}
+		}
+		return low
+	})
 )
 
 // ParseRequestData builds a RequestData object from an HTTP request using the package
@@ -72,33 +103,25 @@ func ParseRequestData(r *http.Request, defaultLocale string) (*templater_dto.Req
 	return ParseRequestDataWithLimit(r, defaultLocale, DefaultMaxMultipartFormBytes)
 }
 
-// ParseRequestDataWithLimit is the explicit form of ParseRequestData that accepts a
-// caller-supplied cap on multipart form size. Action handlers should pass their
-// configured maxMultipartFormBytes here so the templater honours daemon-level limits
-// rather than the hard-coded default.
+// ParseRequestDataWithLimit parses a request with a caller-specified multipart limit.
 //
-// Takes r (*http.Request) which is the HTTP request to parse.
-// Takes defaultLocale (string) which sets the fallback locale.
-// Takes maxMultipartBytes (int64) which is the maximum in-memory size for multipart form
-// data; values <= 0 fall back to DefaultMaxMultipartFormBytes.
+// Takes r (*http.Request) which is the request to parse.
+// Takes defaultLocale (string) which supplies the fallback locale.
+// Takes maxMultipartBytes (int64) which caps multipart body size and in-memory form data.
+// Values at or below zero use DefaultMaxMultipartFormBytes.
 //
-// Returns *templater_dto.RequestData which contains the extracted request information.
+// Returns *templater_dto.RequestData which holds the parsed request.
 // Returns error when form data cannot be parsed.
 func ParseRequestDataWithLimit(r *http.Request, defaultLocale string, maxMultipartBytes int64) (*templater_dto.RequestData, error) {
 	if r == nil {
 		return buildDefaultRequestData(defaultLocale), nil
 	}
 
-	var queryParams url.Values
-	if r.URL.RawQuery != "" {
-		queryParams = r.URL.Query()
-	} else {
-		queryParams = emptyQueryParams
-	}
-
-	b := buildBaseRequestDataBuilder(r, defaultLocale, queryParams)
+	cookies := r.Cookies()
+	b := buildBaseRequestDataBuilder(r, defaultLocale, cookies)
 	extractPathParams(r, b)
-	extractQueryParamsFromParsed(queryParams, b)
+	queryLocale := extractQueryParams(r.URL.RawQuery, b)
+	b.WithLocale(detectLocale(r, queryLocale, cookies))
 
 	if err := parseAndExtractFormData(r, b, maxMultipartBytes); err != nil {
 		return nil, fmt.Errorf("parsing form data: %w", err)
@@ -116,30 +139,24 @@ func ParseRequestDataWithLimit(r *http.Request, defaultLocale string, maxMultipa
 // Returns *templater_dto.RequestData which contains the extracted request metadata
 // including path parameters, query parameters, and existing form data.
 func NewRequestDataFromAction(r *http.Request) *templater_dto.RequestData {
-	var queryParams url.Values
-	if r.URL.RawQuery != "" {
-		queryParams = r.URL.Query()
-	} else {
-		queryParams = emptyQueryParams
-	}
-
+	cookies := r.Cookies()
 	b := templater_dto.NewRequestDataBuilder().
 		WithContext(r.Context()).
 		WithMethod(r.Method).
 		WithHost(r.Host).
 		WithURL(r.URL).
 		WithDefaultLocale(fallbackDefaultLocale).
-		WithLocale(detectLocale(r, queryParams)).
-		WithCookies(r.Cookies())
+		WithCookies(cookies)
 
-	routeCtx := chi.RouteContext(r.Context())
-	for i, key := range routeCtx.URLParams.Keys {
-		b.AddPathParam(key, routeCtx.URLParams.Values[i])
-	}
-
-	for key, values := range queryParams {
-		b.AddQueryParam(key, values)
-	}
+	queryLocale := ""
+	ForEachQueryValue(r.URL.RawQuery, func(key, value string) {
+		b.AddQueryParamValue(key, value)
+		if key == queryLocaleKey && queryLocale == "" {
+			queryLocale = value
+		}
+	})
+	b.WithLocale(detectLocale(r, queryLocale, cookies))
+	extractPathParams(r, b)
 
 	if r.PostForm != nil {
 		for key, values := range r.PostForm {
@@ -155,31 +172,38 @@ func NewRequestDataFromAction(r *http.Request) *templater_dto.RequestData {
 	return b.Build()
 }
 
-// detectLocale finds the user's locale by checking several sources in order: route
-// context, query parameter, cookie, Accept-Language header, or a default value.
+// detectLocale selects the request locale in priority order.
 //
-// Takes r (*http.Request) which provides context, cookies, and headers.
-// Takes queryParams (url.Values) which provides pre-parsed query parameters.
+// The route locale takes precedence over the query locale and the first piko_locale
+// cookie. If all three are empty, the first Accept-Language entry or the fallback default
+// supplies the locale.
+//
+// Takes r (*http.Request) which provides context and headers.
+// Takes queryLocale (string) which is the first locale query parameter, or "".
+// Takes cookies ([]*http.Cookie) which are the already-parsed request cookies.
 //
 // Returns string which is the detected locale code.
-func detectLocale(r *http.Request, queryParams url.Values) string {
+func detectLocale(r *http.Request, queryLocale string, cookies []*http.Cookie) string {
 	if pctx := daemon_dto.PikoRequestCtxFromContext(r.Context()); pctx != nil && pctx.Locale != "" {
 		return pctx.Locale
 	}
 
-	if queryLocale := queryParams.Get("locale"); queryLocale != "" {
+	if queryLocale != "" {
 		return queryLocale
 	}
 
-	if cookie, err := r.Cookie("piko_locale"); err == nil && cookie.Value != "" {
-		return cookie.Value
+	for _, cookie := range cookies {
+		if cookie.Name == "piko_locale" {
+			if cookie.Value != "" {
+				return cookie.Value
+			}
+			break
+		}
 	}
 
 	if acceptLang := r.Header.Get("Accept-Language"); acceptLang != "" {
-		if primary, _, found := strings.Cut(acceptLang, ","); found {
-			return primary
-		}
-		return acceptLang
+		primary, _, _ := strings.Cut(acceptLang, ",")
+		return primary
 	}
 
 	return fallbackDefaultLocale
@@ -208,12 +232,12 @@ func buildDefaultRequestData(defaultLocale string) *templater_dto.RequestData {
 //
 // Takes r (*http.Request) which provides the HTTP request to extract data from.
 // Takes defaultLocale (string) which specifies the fallback locale when none is detected.
-// Takes queryParams (url.Values) which contains pre-parsed query parameters to avoid
-// parsing them again.
+// Takes cookies ([]*http.Cookie) which are the already-parsed request cookies.
 //
 // Returns *templater_dto.RequestDataBuilder which is set up with the request context,
-// method, host, URL, and locale settings.
-func buildBaseRequestDataBuilder(r *http.Request, defaultLocale string, queryParams url.Values) *templater_dto.RequestDataBuilder {
+// method, host, URL and default locale. The caller sets the locale once the query has
+// been read.
+func buildBaseRequestDataBuilder(r *http.Request, defaultLocale string, cookies []*http.Cookie) *templater_dto.RequestDataBuilder {
 	if defaultLocale == "" {
 		defaultLocale = fallbackDefaultLocale
 	}
@@ -223,8 +247,7 @@ func buildBaseRequestDataBuilder(r *http.Request, defaultLocale string, queryPar
 		WithHost(r.Host).
 		WithURL(r.URL).
 		WithDefaultLocale(defaultLocale).
-		WithLocale(detectLocale(r, queryParams)).
-		WithCookies(r.Cookies())
+		WithCookies(cookies)
 }
 
 // extractPathParams gets path parameters from the chi router context and adds them to the
@@ -234,75 +257,166 @@ func buildBaseRequestDataBuilder(r *http.Request, defaultLocale string, queryPar
 // Takes b (*templater_dto.RequestDataBuilder) which receives the path parameters.
 func extractPathParams(r *http.Request, b *templater_dto.RequestDataBuilder) {
 	routeCtx := chi.RouteContext(r.Context())
+	if routeCtx == nil {
+		return
+	}
 	for i, key := range routeCtx.URLParams.Keys {
-		b.AddPathParam(key, routeCtx.URLParams.Values[i])
+		if i < len(routeCtx.URLParams.Values) {
+			b.AddPathParam(key, routeCtx.URLParams.Values[i])
+		}
 	}
 }
 
-// extractQueryParamsFromParsed gets query parameters from parsed url.Values and adds them
-// to the request builder. It skips the special "params" key, which it parses separately
-// and adds as path parameters.
+// extractQueryParams reads the raw query once and adds each parameter to the request
+// builder, without building an intermediate url.Values map. It skips the special "params"
+// key, whose first value it parses separately and adds as path parameters, after the
+// route's own path parameters.
 //
-// Takes queryParams (url.Values) which contains the parsed query string.
+// Takes rawQuery (string) which is the URL's raw query.
 // Takes b (*templater_dto.RequestDataBuilder) which receives the parameters.
-func extractQueryParamsFromParsed(queryParams url.Values, b *templater_dto.RequestDataBuilder) {
-	for key, values := range queryParams {
-		if key == "params" {
-			continue
+//
+// Returns string which is the first locale query parameter, or "".
+func extractQueryParams(rawQuery string, b *templater_dto.RequestDataBuilder) string {
+	queryLocale := ""
+	customParams := ""
+	hasCustomParams := false
+	ForEachQueryValue(rawQuery, func(key, value string) {
+		if key == customParamsKey {
+			if !hasCustomParams {
+				customParams = value
+				hasCustomParams = true
+			}
+			return
 		}
-		b.AddQueryParam(key, values)
-	}
-
-	if queryParams.Has("params") {
-		rawParams := queryParams.Get("params")
-		parseCustomParamsCallback(rawParams, func(k, v string) {
+		b.AddQueryParamValue(key, value)
+		if key == queryLocaleKey && queryLocale == "" {
+			queryLocale = value
+		}
+	})
+	if hasCustomParams {
+		parseCustomParamsCallback(customParams, func(k, v string) {
 			b.AddPathParam(k, v)
 		})
 	}
+	return queryLocale
 }
 
-// parseAndExtractFormData reads form data from a request and adds the values to the
-// builder.
+// ForEachQueryValue visits each decoded key and value in a URL query.
 //
-// The function checks the Content-Type header to find the correct parser. It handles
-// multipart form data and URL-encoded form data.
+// Within the direct parsing limit, valid pairs are visited in query order. Empty pairs
+// and pairs with raw semicolons or invalid escapes are skipped. Unescaped keys and values
+// share the rawQuery string's storage. Larger queries use url.ParseQuery and visit values
+// grouped by key in unspecified key order. A parse error in that path prevents all
+// visits.
 //
-// Takes r (*http.Request) which provides the request with form data.
-// Takes b (*templater_dto.RequestDataBuilder) which receives the parsed data.
-// Takes maxMultipartBytes (int64) which caps the in-memory size for multipart form data;
-// values <= 0 fall back to DefaultMaxMultipartFormBytes.
+// Takes rawQuery (string) which is the URL query without the leading '?'.
+// Takes visit (func(key, value string)) which receives each valid pair.
+func ForEachQueryValue(rawQuery string, visit func(key, value string)) {
+	if rawQuery == "" {
+		return
+	}
+	if strings.Count(rawQuery, "&")+1 > maxFastQueryParams() {
+		forEachParsedQueryValue(rawQuery, visit)
+		return
+	}
+	for rawQuery != "" {
+		var pair string
+		pair, rawQuery, _ = strings.Cut(rawQuery, "&")
+		if pair == "" || strings.Contains(pair, ";") {
+			continue
+		}
+		rawKey, rawValue, _ := strings.Cut(pair, "=")
+		key, err := url.QueryUnescape(rawKey)
+		if err != nil {
+			continue
+		}
+		value, err := url.QueryUnescape(rawValue)
+		if err != nil {
+			continue
+		}
+		visit(key, value)
+	}
+}
+
+// forEachParsedQueryValue visits all decoded query values when the entire query parses
+// successfully.
 //
-// Returns error when the form data cannot be parsed.
+// Takes rawQuery (string) which contains the encoded query string.
+// Takes visit (func(key, value string)) which receives each decoded key and value.
+func forEachParsedQueryValue(rawQuery string, visit func(key, value string)) {
+	values, err := url.ParseQuery(rawQuery)
+	if err != nil {
+		return
+	}
+	for key, keyValues := range values {
+		for _, value := range keyValues {
+			visit(key, value)
+		}
+	}
+}
+
+// parseAndExtractFormData adds multipart or URL-encoded form values to a request builder.
+//
+// Takes r (*http.Request) which supplies the form and its Content-Type.
+// Takes b (*templater_dto.RequestDataBuilder) which receives the parsed values.
+// Takes maxMultipartBytes (int64) which caps multipart data size. Values at or below zero
+// use DefaultMaxMultipartFormBytes.
+//
+// Returns error when the form cannot be parsed.
 func parseAndExtractFormData(r *http.Request, b *templater_dto.RequestDataBuilder, maxMultipartBytes int64) error {
 	contentType := r.Header.Get("Content-Type")
+	if contentType == "" {
+		return nil
+	}
 
-	if strings.HasPrefix(contentType, "multipart/form-data") {
+	mediaType, _, err := mime.ParseMediaType(contentType)
+	if err != nil {
+		mediaType, _, _ = strings.Cut(contentType, ";")
+		mediaType = strings.TrimSpace(mediaType)
+	}
+
+	switch {
+	case strings.EqualFold(mediaType, "multipart/form-data"):
 		return parseMultipartFormData(r, b, maxMultipartBytes)
-	}
-	if strings.HasPrefix(contentType, "application/x-www-form-urlencoded") {
+	case strings.EqualFold(mediaType, "application/x-www-form-urlencoded"):
 		return parseURLEncodedFormData(r, b, 0)
+	default:
+		return nil
 	}
-	return nil
 }
 
-// parseMultipartFormData parses multipart form data and adds it to the builder.
+// parseMultipartFormData adds multipart form values to a request builder.
 //
-// Takes r (*http.Request) which contains the multipart form data to parse.
-// Takes b (*templater_dto.RequestDataBuilder) which receives the parsed form values.
-// Takes maxMultipartBytes (int64) which caps the in-memory size for multipart form data;
-// values <= 0 fall back to DefaultMaxMultipartFormBytes.
+// The body limit bounds disk use. Temporary files are removed once parsing and copying
+// finish, including on a parse error.
 //
-// Returns error when the multipart form cannot be parsed.
+// Takes r (*http.Request) which supplies the multipart form.
+// Takes b (*templater_dto.RequestDataBuilder) which receives the parsed values.
+// Takes maxMultipartBytes (int64) which caps the body and in-memory form data. Values at
+// or below zero use DefaultMaxMultipartFormBytes.
+//
+// Returns error when the form cannot be parsed or the body exceeds the limit.
 func parseMultipartFormData(r *http.Request, b *templater_dto.RequestDataBuilder, maxMultipartBytes int64) error {
 	if maxMultipartBytes <= 0 {
 		maxMultipartBytes = DefaultMaxMultipartFormBytes
 	}
-	if err := r.ParseMultipartForm(maxMultipartBytes); err != nil { //nolint:gosec // size capped by maxMultipartBytes argument
+	if r.Body != nil {
+		r.Body = http.MaxBytesReader(nil, r.Body, maxMultipartBytes)
+	}
+	if err := r.ParseMultipartForm(maxMultipartBytes); err != nil { //nolint:gosec // body capped by MaxBytesReader
+		if r.MultipartForm != nil {
+			_ = r.MultipartForm.RemoveAll()
+		}
 		return fmt.Errorf("parsing multipart form data: %w", err)
 	}
-	if r.MultipartForm != nil && r.MultipartForm.Value != nil {
-		for key, values := range r.MultipartForm.Value {
-			b.AddFormData(key, values)
+	if r.MultipartForm != nil {
+		defer func() {
+			_ = r.MultipartForm.RemoveAll()
+		}()
+		if r.MultipartForm.Value != nil {
+			for key, values := range r.MultipartForm.Value {
+				b.AddFormData(key, values)
+			}
 		}
 	}
 	return nil

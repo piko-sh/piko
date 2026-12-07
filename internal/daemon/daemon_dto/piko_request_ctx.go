@@ -24,6 +24,7 @@ import (
 	"net/http"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"unicode/utf8"
 
 	"piko.sh/piko/wdk/maths"
@@ -52,6 +53,11 @@ type PikoRequestCtx struct {
 	// CachedAuth stores the resolved authentication context (as AuthContext). Nil when no
 	// provider is registered or the request is unauthenticated.
 	CachedAuth any
+
+	// CookieAccumulator holds the per-request response cookie accumulator (as
+	// *templater_dto.CookieAccumulator) while a page or partial is rendering. Nil outside a
+	// render pass and cleared before the accumulator is returned to its pool.
+	CookieAccumulator any
 
 	// ResponseWriter holds the original http.ResponseWriter for the current request. Nil
 	// when analytics is not enabled.
@@ -115,6 +121,11 @@ type PikoRequestCtx struct {
 	// generated ID.
 	RequestIDCounter uint64
 
+	// CookieAccumulatorGeneration is the generation CookieAccumulator had when it was
+	// attached. A cookie is only added while the accumulator still has this generation, so
+	// an accumulator that was reused by another request is never written to.
+	CookieAccumulatorGeneration uint64
+
 	// ResponseStatusCode is the HTTP status code written by downstream handlers, set by
 	// WriteHeader when ResponseWriter is non-nil (zero means WriteHeader was not called
 	// explicitly).
@@ -141,6 +152,18 @@ type PikoRequestCtx struct {
 	// detached marks an unpooled snapshot made by DetachRequestContext, which is never
 	// returned to the pool and so may be shared by any number of background goroutines.
 	detached bool
+
+	// loggerOverridden records that logger_domain.WithLogger was called on a child context
+	// derived from this carrier, so From checks loggerCtxKey before the cached logger.
+	loggerOverridden atomic.Bool
+
+	// hasCachedLogger publishes that cachedLogger has been written and may be read without
+	// taking mu.
+	hasCachedLogger atomic.Bool
+
+	// hasPinnedRunner publishes that pinnedRunner has been written and may be read without
+	// taking mu.
+	hasPinnedRunner atomic.Bool
 
 	// mu guards the cached logger, the analytics fields and the memoised User-Agent
 	// classification.
@@ -196,49 +219,47 @@ func (p *PikoRequestCtx) Write(b []byte) (int, error) {
 	return p.ResponseWriter.Write(b)
 }
 
-// WriteHeader captures the status code and delegates to the underlying ResponseWriter.
+// WriteHeader captures the first final status code and delegates to the underlying
+// ResponseWriter. Interim 1xx status codes are forwarded without recording a final
+// status.
 //
 // Takes code (int) which is the HTTP status code.
 func (p *PikoRequestCtx) WriteHeader(code int) {
-	p.ResponseStatusCode = code
+	if !IsInterimStatusCode(code) && p.ResponseStatusCode == 0 {
+		p.ResponseStatusCode = code
+	}
 	p.ResponseWriter.WriteHeader(code)
 }
 
-// Flush delegates to the underlying ResponseWriter if it implements http.Flusher.
-func (p *PikoRequestCtx) Flush() {
-	if f, ok := p.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
+// WriteWholePage captures the status code and forwards a three-segment page write when
+// the underlying ResponseWriter supports it. A zero statusCode preserves any
+// already-recorded status code or records 200 OK if no status was written yet.
+//
+// Takes statusCode (int) which sets the HTTP status, or zero to use the writer's current
+// status.
+// Takes header ([]byte) which holds the leading page segment.
+// Takes body ([]byte) which holds the rendered body segment.
+// Takes footer ([]byte) which holds the trailing page segment.
+//
+// Returns error which reports the first write failure.
+func (p *PikoRequestCtx) WriteWholePage(statusCode int, header, body, footer []byte) error {
+	if p.ResponseStatusCode == 0 {
+		if statusCode == 0 {
+			p.ResponseStatusCode = http.StatusOK
+		} else if !IsInterimStatusCode(statusCode) {
+			p.ResponseStatusCode = statusCode
+		}
 	}
+	return ForwardWholePage(p.ResponseWriter, statusCode, header, body, footer)
 }
 
 // Unwrap returns the underlying ResponseWriter so that middleware further down the chain
-// can access optional interfaces (Hijacker, Pusher, etc.) via http.ResponseController.
+// can access optional interfaces (Flusher, Hijacker, Pusher, etc.) via
+// http.ResponseController.
 //
 // Returns http.ResponseWriter which is the wrapped response writer.
 func (p *PikoRequestCtx) Unwrap() http.ResponseWriter {
 	return p.ResponseWriter
-}
-
-// ctxKeyPikoRequestCtx is the context key for the per-request carrier.
-type ctxKeyPikoRequestCtx struct{}
-
-var (
-	// pikoRequestCtxPool provides reusable PikoRequestCtx instances.
-	pikoRequestCtxPool = sync.Pool{
-		New: func() any { return &PikoRequestCtx{} },
-	}
-)
-
-// AcquirePikoRequestCtx returns a zeroed PikoRequestCtx from the pool.
-//
-// Returns *PikoRequestCtx which is a reset instance ready for use.
-func AcquirePikoRequestCtx() *PikoRequestCtx {
-	pctx, ok := pikoRequestCtxPool.Get().(*PikoRequestCtx)
-	if !ok {
-		return &PikoRequestCtx{}
-	}
-	pctx.reset()
-	return pctx
 }
 
 // SetAnalyticsProperty records a custom analytics property, keeping the map within limit
@@ -314,14 +335,14 @@ func (p *PikoRequestCtx) SetAnalyticsRevenue(revenue *maths.Money) {
 
 // PinnedRunnerValue returns the manifest runner pinned for this request, or nil.
 //
-// Returns any which is the runner, typed by the templater.
+// Readers can access the published runner concurrently without taking mu.
 //
-// Concurrency: The request mutex protects the runner lookup.
+// Returns any which holds the published runner, or nil before publication.
 func (p *PikoRequestCtx) PinnedRunnerValue() any {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-
-	return p.pinnedRunner
+	if p.hasPinnedRunner.Load() {
+		return p.pinnedRunner
+	}
+	return nil
 }
 
 // StorePinnedRunner pins the first runner supplied for the request.
@@ -330,30 +351,50 @@ func (p *PikoRequestCtx) PinnedRunnerValue() any {
 //
 // Returns any which is the runner the request uses.
 //
-// Concurrency: The request mutex serialises callers so the first runner stays pinned.
+// Concurrency: The request mutex serialises writers so the first non-nil runner stays
+// pinned and is published via hasPinnedRunner.
 func (p *PikoRequestCtx) StorePinnedRunner(runner any) any {
+	if p.hasPinnedRunner.Load() {
+		return p.pinnedRunner
+	}
+
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
 	if p.pinnedRunner != nil {
 		return p.pinnedRunner
 	}
-	p.pinnedRunner = runner
+	if runner != nil {
+		p.pinnedRunner = runner
+		p.hasPinnedRunner.Store(true)
+	}
 
 	return runner
 }
 
+// MarkLoggerOverride records that a child context carries an explicit logger override.
+func (p *PikoRequestCtx) MarkLoggerOverride() {
+	p.loggerOverridden.Store(true)
+}
+
+// HasLoggerOverride reports whether any child context may carry an explicit logger
+// override.
+//
+// Returns bool which is true when logger_domain.WithLogger was called under this carrier.
+func (p *PikoRequestCtx) HasLoggerOverride() bool {
+	return p.loggerOverridden.Load()
+}
+
 // CachedLoggerValue returns the request-scoped logger cached on the carrier.
 //
-// Returns any which is the cached logger (as *logger_domain.Logger), or nil when none has
-// been cached yet.
+// Callers may read the logger without a lock while another goroutine publishes it.
 //
-// Concurrency: Reads are safe while another goroutine stores the logger.
+// Returns any which holds a *logger_domain.Logger, or nil before publication.
 func (p *PikoRequestCtx) CachedLoggerValue() any {
-	p.mu.Lock()
-	defer p.mu.Unlock()
-
-	return p.cachedLogger
+	if p.hasCachedLogger.Load() {
+		return p.cachedLogger
+	}
+	return nil
 }
 
 // StoreCachedLogger caches candidate as the request-scoped logger unless another
@@ -363,15 +404,23 @@ func (p *PikoRequestCtx) CachedLoggerValue() any {
 //
 // Returns any which is either candidate or the logger cached before this call.
 //
-// Concurrency: Concurrent calls return the first cached logger.
+// Concurrency: Concurrent calls return the first non-nil cached logger, published via
+// hasCachedLogger.
 func (p *PikoRequestCtx) StoreCachedLogger(candidate any) any {
+	if p.hasCachedLogger.Load() {
+		return p.cachedLogger
+	}
+
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
 	if p.cachedLogger != nil {
 		return p.cachedLogger
 	}
-	p.cachedLogger = candidate
+	if candidate != nil {
+		p.cachedLogger = candidate
+		p.hasCachedLogger.Store(true)
+	}
 
 	return candidate
 }
@@ -429,9 +478,13 @@ func (p *PikoRequestCtx) reset() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
 
+	p.hasCachedLogger.Store(false)
+	p.hasPinnedRunner.Store(false)
 	p.cachedLogger = nil
 	p.pinnedRunner = nil
 	p.CachedAuth = nil
+	p.CookieAccumulator = nil
+	p.CookieAccumulatorGeneration = 0
 	p.ResponseWriter = nil
 	p.ErrorPage = nil
 	p.Locale = ""
@@ -453,10 +506,11 @@ func (p *PikoRequestCtx) reset() {
 	p.userAgentClass = useragent.Classification{}
 	p.userAgentClassified = false
 	p.detached = false
+	p.loggerOverridden.Store(false)
 }
 
 // snapshot copies the carrier into a new, unpooled carrier that owns its maps and
-// pointers and has no ResponseWriter.
+// pointers and has no ResponseWriter or CookieAccumulator.
 //
 // Returns *PikoRequestCtx which is marked detached.
 //
@@ -493,22 +547,45 @@ func (p *PikoRequestCtx) snapshot() *PikoRequestCtx {
 	copied.DevelopmentMode = p.DevelopmentMode
 	copied.userAgentClassified = p.userAgentClassified
 	copied.detached = true
+	copied.loggerOverridden.Store(p.loggerOverridden.Load())
 
 	return copied
+}
+
+// ctxKeyPikoRequestCtx is the context key for the per-request carrier.
+type ctxKeyPikoRequestCtx struct{}
+
+var (
+	// pikoRequestCtxPool provides reusable PikoRequestCtx instances.
+	pikoRequestCtxPool = sync.Pool{
+		New: func() any { return &PikoRequestCtx{} },
+	}
+)
+
+// AcquirePikoRequestCtx returns a zeroed PikoRequestCtx from the pool.
+//
+// Returns *PikoRequestCtx which is a reset instance ready for use.
+func AcquirePikoRequestCtx() *PikoRequestCtx {
+	requestCarrier, ok := pikoRequestCtxPool.Get().(*PikoRequestCtx)
+	if !ok {
+		return &PikoRequestCtx{}
+	}
+	requestCarrier.reset()
+	return requestCarrier
 }
 
 // ReleasePikoRequestCtx clears a PikoRequestCtx and returns it to the pool. The caller
 // must not use the struct after this call, and neither may any goroutine still holding
 // the request context; such work must run under DetachRequestContext.
 //
-// Takes pctx (*PikoRequestCtx) which is the instance to return. A detached snapshot is
-// never pooled, so passing one is a no-op.
-func ReleasePikoRequestCtx(pctx *PikoRequestCtx) {
-	if pctx == nil || pctx.detached {
+// Takes requestCarrier (*PikoRequestCtx) which is the instance to return. A detached
+// snapshot is never pooled, so passing one is a no-op.
+func ReleasePikoRequestCtx(requestCarrier *PikoRequestCtx) {
+	if requestCarrier == nil || requestCarrier.detached {
 		return
 	}
-	pctx.reset()
-	pikoRequestCtxPool.Put(pctx)
+	requestCarrier.reset()
+	pikoRequestCtxPool.Put(requestCarrier)
 }
 
 // DetachRequestContext prepares a request context for work that outlives the request.
@@ -522,26 +599,26 @@ func ReleasePikoRequestCtx(pctx *PikoRequestCtx) {
 // instead.
 //
 // Returns context.Context which is safe to use after the request has finished. Without a
-// carrier it is context.WithoutCancel(ctx); a context already detached keeps its
-// snapshot, which is safe to share.
+// carrier it is a cancellation-free copy of the context; a context already detached keeps
+// its snapshot, which is safe to share.
 func DetachRequestContext(ctx context.Context) context.Context {
 	detached := context.WithoutCancel(ctx)
 
-	pctx := PikoRequestCtxFromContext(ctx)
-	if pctx == nil || pctx.detached {
+	requestCarrier := PikoRequestCtxFromContext(ctx)
+	if requestCarrier == nil || requestCarrier.detached {
 		return detached
 	}
 
-	return WithPikoRequestCtx(detached, pctx.snapshot())
+	return WithPikoRequestCtx(detached, requestCarrier.snapshot())
 }
 
 // WithPikoRequestCtx returns a new context carrying the given PikoRequestCtx.
 //
-// Takes pctx (*PikoRequestCtx) which is the carrier to store.
+// Takes requestCarrier (*PikoRequestCtx) which is the carrier to store.
 //
 // Returns context.Context which contains the PikoRequestCtx.
-func WithPikoRequestCtx(ctx context.Context, pctx *PikoRequestCtx) context.Context {
-	return context.WithValue(ctx, ctxKeyPikoRequestCtx{}, pctx)
+func WithPikoRequestCtx(ctx context.Context, requestCarrier *PikoRequestCtx) context.Context {
+	return context.WithValue(ctx, ctxKeyPikoRequestCtx{}, requestCarrier)
 }
 
 // PikoRequestCtxFromContext retrieves the PikoRequestCtx from the context, or nil if not
@@ -549,11 +626,11 @@ func WithPikoRequestCtx(ctx context.Context, pctx *PikoRequestCtx) context.Conte
 //
 // Returns *PikoRequestCtx which is the carrier, or nil if absent.
 func PikoRequestCtxFromContext(ctx context.Context) *PikoRequestCtx {
-	pctx, ok := ctx.Value(ctxKeyPikoRequestCtx{}).(*PikoRequestCtx)
+	requestCarrier, ok := ctx.Value(ctxKeyPikoRequestCtx{}).(*PikoRequestCtx)
 	if !ok {
 		return nil
 	}
-	return pctx
+	return requestCarrier
 }
 
 // ClampAnalyticsName shortens a caller-supplied analytics name to maxAnalyticsNameLength,

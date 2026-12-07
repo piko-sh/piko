@@ -22,23 +22,14 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 
 	qt "github.com/valyala/quicktemplate"
 
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/logger/logger_domain"
-)
-
-var (
-	// internalAttributeNames lists attributes used internally by Piko that should never
-	// appear in final rendered output. These are used for tracking during rendering but are
-	// not valid HTML attributes.
-	internalAttributeNames = []string{
-		"p-key",
-		"partial",
-		"p-ref",
-	}
+	"piko.sh/safeconv"
 )
 
 // writeTextNode writes text content to the output.
@@ -70,6 +61,10 @@ func writeCommentNode(content string, qw *qt.Writer) {
 //
 // Takes rctx (*renderContext) which holds the collected diagnostics to log.
 func logCollectedDiagnostics(ctx context.Context, rctx *renderContext) {
+	if len(rctx.diagnostics.Warnings) == 0 && len(rctx.diagnostics.Errors) == 0 {
+		return
+	}
+
 	_, l := logger_domain.From(ctx, log)
 
 	if len(rctx.diagnostics.Warnings) > 0 {
@@ -143,9 +138,9 @@ var (
 	writerPartHandlers = [ast_domain.WriterPartEscapeBytes + 1]func(*ast_domain.WriterPart, *qt.Writer){
 		ast_domain.WriterPartString:       func(p *ast_domain.WriterPart, qw *qt.Writer) { qw.N().S(p.StringValue) },
 		ast_domain.WriterPartEscapeString: func(p *ast_domain.WriterPart, qw *qt.Writer) { qw.E().S(p.StringValue) },
-		ast_domain.WriterPartInt:          func(p *ast_domain.WriterPart, qw *qt.Writer) { qw.N().DL(p.IntValue) },
-		ast_domain.WriterPartUint:         func(p *ast_domain.WriterPart, qw *qt.Writer) { qw.N().DUL(p.UintValue) },
-		ast_domain.WriterPartFloat:        func(p *ast_domain.WriterPart, qw *qt.Writer) { qw.N().FPrec(p.FloatValue, -1) },
+		ast_domain.WriterPartInt:          writePartInt,
+		ast_domain.WriterPartUint:         func(p *ast_domain.WriterPart, qw *qt.Writer) { qw.N().DUL(p.NumValue) },
+		ast_domain.WriterPartFloat:        writePartFloat,
 		ast_domain.WriterPartBool:         func(p *ast_domain.WriterPart, qw *qt.Writer) { writePartBool(p.BoolValue, qw) },
 		ast_domain.WriterPartAny:          func(p *ast_domain.WriterPart, qw *qt.Writer) { writePartAny(p.AnyValue, qw) },
 		ast_domain.WriterPartFNVString:    writePartFNVString,
@@ -166,12 +161,30 @@ func writePartFNVString(p *ast_domain.WriterPart, qw *qt.Writer) {
 	buffer.Release()
 }
 
+// writePartInt writes a signed integer part, whose value is stored bit-for-bit in
+// NumValue.
+//
+// Takes p (*ast_domain.WriterPart) which contains the integer value.
+// Takes qw (*qt.Writer) which receives the output.
+func writePartInt(p *ast_domain.WriterPart, qw *qt.Writer) {
+	qw.N().DL(safeconv.Uint64ToInt64Reinterpret(p.NumValue))
+}
+
+// writePartFloat writes a float part, whose value is stored as math.Float64bits in
+// NumValue, in its shortest round-trip form.
+//
+// Takes p (*ast_domain.WriterPart) which contains the float value.
+// Takes qw (*qt.Writer) which receives the output.
+func writePartFloat(p *ast_domain.WriterPart, qw *qt.Writer) {
+	qw.N().FPrec(math.Float64frombits(p.NumValue), -1)
+}
+
 // writePartFNVFloat writes the FNV-32 hash of a float value to the output.
 //
 // Takes p (*ast_domain.WriterPart) which contains the float value to hash.
 // Takes qw (*qt.Writer) which receives the hashed output.
 func writePartFNVFloat(p *ast_domain.WriterPart, qw *qt.Writer) {
-	buffer := ast_domain.GetFNVFloatBuf(p.FloatValue)
+	buffer := ast_domain.GetFNVFloatBuf(math.Float64frombits(p.NumValue))
 	qw.N().SZ(buffer.Bytes())
 	buffer.Release()
 }
@@ -242,7 +255,10 @@ func writePartFNVAny(v any, qw *qt.Writer) {
 // fields to render as attributes.
 // Takes qw (*qt.Writer) which is the output target for rendered content.
 func writeAttributeWriters(writers []*ast_domain.DirectWriter, qw *qt.Writer) {
-	writeAttributeWritersExcluding(writers, qw, "")
+	if len(writers) == 0 {
+		return
+	}
+	writeAttributeWritersExcluding(writers, qw)
 }
 
 // writeAttributeWritersExcluding writes attribute writers to the output, skipping any
@@ -258,7 +274,7 @@ func writeAttributeWritersExcluding(writers []*ast_domain.DirectWriter, qw *qt.W
 		if dw == nil || dw.Len() == 0 || dw.Name == "" {
 			continue
 		}
-		if shouldExcludeAttribute(dw.Name, excludeNames) {
+		if len(excludeNames) > 0 && shouldExcludeAttribute(dw.Name, excludeNames) {
 			continue
 		}
 		qw.N().Z(space)
@@ -280,16 +296,6 @@ func shouldExcludeAttribute(name string, excludeNames []string) bool {
 	return slices.Contains(excludeNames, name)
 }
 
-// isInternalAttribute checks whether an attribute name is internal to Piko and should be
-// excluded from rendered output.
-//
-// Takes name (string) which is the attribute name to check.
-//
-// Returns bool which is true if the attribute is internal, false otherwise.
-func isInternalAttribute(name string) bool {
-	return slices.Contains(internalAttributeNames, name)
-}
-
 // writeNodeAndFragmentAttributes writes node and fragment attributes to the output,
 // merging them with clear priority rules.
 //
@@ -300,6 +306,9 @@ func isInternalAttribute(name string) bool {
 // In email mode (rctx.isEmailMode), internal attributes like p-key and partial are
 // filtered out as they are only used for web rendering.
 //
+// The attributes are built in a pooled buffer by ast_domain.AppendElementAttributes and
+// written with one call, rather than five writer calls per attribute.
+//
 // Takes nodeAttrs ([]ast_domain.HTMLAttribute) which provides the main attributes from
 // the node.
 // Takes fragmentAttrs ([]ast_domain.HTMLAttribute) which provides fallback attributes
@@ -308,89 +317,19 @@ func isInternalAttribute(name string) bool {
 // bindings that replace static attributes.
 // Takes qw (*qt.Writer) which is the output writer for the rendered HTML.
 // Takes rctx (*renderContext) which provides the rendering mode; may be nil.
-//
-// Note: uses linear search rather than a map for small attribute counts (typically 3-8).
-// Linear search is faster because it avoids hash work, has better cache use, and needs no
-// memory allocation.
 func writeNodeAndFragmentAttributes(nodeAttrs, fragmentAttrs []ast_domain.HTMLAttribute, attributeWriters []*ast_domain.DirectWriter, qw *qt.Writer, rctx *renderContext) {
-	hasWriters := len(attributeWriters) > 0
-	filterInternal := rctx != nil && rctx.isEmailMode
-
-	writeNodeAttrs(nodeAttrs, attributeWriters, hasWriters, filterInternal, qw)
-	writeFragmentAttrs(fragmentAttrs, nodeAttrs, attributeWriters, hasWriters, filterInternal, qw)
-}
-
-// writeNodeAttrs writes node-level attributes, skipping internal attributes in email mode
-// and attributes that have a dynamic writer override.
-//
-// Takes attrs ([]ast_domain.HTMLAttribute) which provides the node attributes.
-// Takes writers ([]*ast_domain.DirectWriter) which provides dynamic overrides.
-// Takes hasWriters (bool) which indicates whether any dynamic writers exist.
-// Takes filterInternal (bool) which indicates whether internal attributes should be
-// filtered.
-// Takes qw (*qt.Writer) which receives the rendered output.
-func writeNodeAttrs(attrs []ast_domain.HTMLAttribute, writers []*ast_domain.DirectWriter, hasWriters, filterInternal bool, qw *qt.Writer) {
-	for i := range attrs {
-		attr := &attrs[i]
-		if filterInternal && isInternalAttribute(attr.Name) {
-			continue
-		}
-		if hasWriters && hasAttributeWriter(writers, attr.Name) {
-			continue
-		}
-		qw.N().Z(space)
-		qw.N().S(attr.Name)
-		qw.N().Z(equalsQuote)
-		qw.N().S(attr.Value)
-		qw.N().Z(quote)
+	if len(nodeAttrs) == 0 && len(fragmentAttrs) == 0 {
+		return
 	}
-}
-
-// writeFragmentAttrs writes fragment-level attributes that are not already present as
-// node attributes, skipping internal attributes in email mode and attributes that have a
-// dynamic writer override.
-//
-// Takes attrs ([]ast_domain.HTMLAttribute) which provides the fragment attributes.
-// Takes nodeAttrs ([]ast_domain.HTMLAttribute) which provides node attributes used to
-// check for duplicates.
-// Takes writers ([]*ast_domain.DirectWriter) which provides dynamic overrides.
-// Takes hasWriters (bool) which indicates whether any dynamic writers exist.
-// Takes filterInternal (bool) which indicates whether internal attributes should be
-// filtered.
-// Takes qw (*qt.Writer) which receives the rendered output.
-func writeFragmentAttrs(attrs, nodeAttrs []ast_domain.HTMLAttribute, writers []*ast_domain.DirectWriter, hasWriters, filterInternal bool, qw *qt.Writer) {
-	for i := range attrs {
-		attr := &attrs[i]
-		if filterInternal && isInternalAttribute(attr.Name) {
-			continue
-		}
-		if hasAttrByName(nodeAttrs, attr.Name) {
-			continue
-		}
-		if hasWriters && hasAttributeWriter(writers, attr.Name) {
-			continue
-		}
-		qw.N().Z(space)
-		qw.N().S(attr.Name)
-		qw.N().Z(equalsQuote)
-		qw.N().S(attr.Value)
-		qw.N().Z(quote)
+	buffer, ok := byteBufferPool.Get().(*[]byte)
+	if !ok {
+		buffer = new(make([]byte, 0, byteBufferInitialCapacity))
 	}
-}
-
-// hasAttrByName checks if an attribute with the given name exists in the slice. For small
-// slices (typically 3-8 attributes), linear search is faster than a map lookup because
-// there is no hash calculation, better cache use, and no memory allocation.
-//
-// Takes attrs ([]ast_domain.HTMLAttribute) which is the slice to search.
-// Takes name (string) which is the attribute name to find.
-//
-// Returns bool which is true if an attribute with the given name exists.
-func hasAttrByName(attrs []ast_domain.HTMLAttribute, name string) bool {
-	for i := range attrs {
-		if attrs[i].Name == name {
-			return true
-		}
+	*buffer = ast_domain.AppendElementAttributes((*buffer)[:0], nodeAttrs, fragmentAttrs, attributeWriters, rctx != nil && rctx.isEmailMode)
+	qw.N().Z(*buffer)
+	if cap(*buffer) > byteBufferMaxRetainedCapacity {
+		return
 	}
-	return false
+	*buffer = (*buffer)[:0]
+	byteBufferPool.Put(buffer)
 }

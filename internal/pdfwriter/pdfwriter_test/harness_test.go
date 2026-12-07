@@ -70,7 +70,7 @@ func (*realFSReader) StatFile(_ context.Context, filePath string) (fs.FileInfo, 
 
 func runPdfPaintTest(t *testing.T, testDirectory string) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 
 	specPath := filepath.Join(testDirectory, "testspec.json")
 	specBytes, err := os.ReadFile(specPath)
@@ -164,6 +164,7 @@ func runPdfPaintTest(t *testing.T, testDirectory string) {
 	if err != nil {
 		t.Fatalf("layout failed: %v", err)
 	}
+	defer layouter_dto.ReleaseArena(layoutResult)
 
 	painter := pdfwriter_domain.NewPdfPainter(pageConfig.Width, pageConfig.Height, fontEntries, nil)
 	var buffer bytes.Buffer

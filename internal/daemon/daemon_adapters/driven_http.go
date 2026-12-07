@@ -524,7 +524,7 @@ func (builder *HTTPRouterBuilder) resolveVariant(
 	}
 
 	if lookup.foundByStorageKey {
-		variant := findVariantByStorageKey(artefact.ActualVariants, artefactID)
+		variant := artefact.SelectVariantByStorageKey(artefactID)
 		if variant == nil {
 			err := fmt.Errorf("variant with storage key %q not found for artefact %s", artefactID, artefact.ID)
 			l.ReportError(ctx, vrc.span, err, "Consistency error: Artefact found by storage key but variant missing")
@@ -807,7 +807,7 @@ func (*HTTPRouterBuilder) serveVideoMasterPlaylist(
 // instead of the long-lived one.
 //
 // Returns http.HandlerFunc which builds and serves the variant M3U8 playlist.
-func (*HTTPRouterBuilder) serveVideoVariantPlaylist(
+func (builder *HTTPRouterBuilder) serveVideoVariantPlaylist(
 	registryService registry_domain.RegistryService,
 	disableHTTPCache bool,
 ) http.HandlerFunc {
@@ -837,7 +837,7 @@ func (*HTTPRouterBuilder) serveVideoVariantPlaylist(
 			return
 		}
 
-		variant := findVariantByID(artefact.ActualVariants, variantID)
+		variant := artefact.ServableVariantByID(variantID, builder.instanceRelease)
 		if variant == nil {
 			l.Warn(ctx, msgVariantNotFound, logger_domain.String("variantID", variantID))
 			http.NotFound(w, r)
@@ -859,7 +859,7 @@ func (*HTTPRouterBuilder) serveVideoVariantPlaylist(
 // chunk data.
 //
 // Returns http.HandlerFunc which sends the chunk data to the client.
-func (*HTTPRouterBuilder) serveVideoChunk(
+func (builder *HTTPRouterBuilder) serveVideoChunk(
 	registryService registry_domain.RegistryService,
 ) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
@@ -881,7 +881,7 @@ func (*HTTPRouterBuilder) serveVideoChunk(
 			return
 		}
 
-		variant, chunk, err := lookupArtefactChunk(ctx, registryService, artefactID, quality, chunkID)
+		variant, chunk, err := lookupArtefactChunk(ctx, registryService, artefactID, quality, chunkID, builder.instanceRelease)
 		if err != nil {
 			http.NotFound(w, r)
 			return
@@ -1001,29 +1001,44 @@ func fetchStaticArtefact(
 // selectStaticVariant picks the best variant from an artefact based on the given
 // settings.
 //
+// The base is the preferred type's variant when one exists, otherwise the source. With
+// compression enabled, the base's own encoding is chosen for the request (see
+// findBestCompressedVariant), so a compressed body always matches the base.
+//
 // Takes r (*http.Request) which provides Accept-Encoding headers for choosing a
 // compressed variant.
 // Takes artefact (*registry_dto.ArtefactMeta) which holds the available variants.
 // Takes config (staticArtefactConfig) which sets compression and type options.
 //
-// Returns *registry_dto.Variant which is the best matching variant, or the source variant
-// if no better match is found.
+// Returns *registry_dto.Variant which is the best matching variant, or nil when the
+// artefact has neither the preferred type nor a source.
 func selectStaticVariant(
 	r *http.Request,
 	artefact *registry_dto.ArtefactMeta,
 	config staticArtefactConfig,
 ) *registry_dto.Variant {
+	base := selectStaticBaseVariant(artefact, config.preferredType)
 	if config.useCompression {
-		if v := findBestCompressedVariant(r, artefact, config.preferredType); v != nil {
+		return findBestCompressedVariant(r, artefact, base)
+	}
+	return base
+}
+
+// selectStaticBaseVariant returns the uncompressed variant a static artefact serves.
+//
+// Takes artefact (*registry_dto.ArtefactMeta) which holds the available variants.
+// Takes preferredType (string) which is the type tag to prefer, or empty or "source" for
+// the source.
+//
+// Returns *registry_dto.Variant which is the preferred type's servable variant, else the
+// servable source, or nil when neither exists.
+func selectStaticBaseVariant(artefact *registry_dto.ArtefactMeta, preferredType string) *registry_dto.Variant {
+	if preferredType != "" && preferredType != variantSource {
+		if v := findVariantByTag(artefact, "type", preferredType); v != nil {
 			return v
 		}
 	}
-	if config.preferredType != "" && config.preferredType != variantSource {
-		if v := findVariantByTag(artefact, "type", config.preferredType); v != nil {
-			return v
-		}
-	}
-	return findVariantByID(artefact.ActualVariants, variantSource)
+	return artefact.ServableVariantByID(variantSource, "")
 }
 
 // writeStaticVariantResponse writes a variant to the response with the correct headers.
@@ -1285,10 +1300,7 @@ func serveVariantResponse(
 ) {
 	ctx, l := logger_domain.From(ctx, log)
 
-	bestVariant := findBestCompressedVariant(vrc.r, artefact, requestedVariant.VariantID)
-	if bestVariant == nil {
-		bestVariant = requestedVariant
-	}
+	bestVariant := findBestCompressedVariant(vrc.r, artefact, requestedVariant)
 
 	etag := bestVariant.MetadataTags.Get(registry_dto.TagEtag)
 	cacheControl := cacheControlForArtefact(vrc.disableHTTPCache, vrc.foundByStorageKey, bestVariant)
@@ -1331,41 +1343,45 @@ func serveVariantResponse(
 	}
 }
 
-// findBestCompressedVariant selects the best compressed variant based on the client's
-// Accept-Encoding header.
+// findBestCompressedVariant selects the encoding of base to serve for the client's
+// Accept-Encoding header, preferring brotli over gzip.
+//
+// A compressed variant is only chosen when it carries base's bytes, by the registry's
+// lineage rule (registry_dto.ArtefactMeta.SelectEncodedVariant). An artefact can hold
+// several chains at once, such as the previous build's and the one the dev server
+// compiled after an edit, and a content-addressed URL must get its own bytes in every
+// encoding. When base has no acceptable encoding, base itself is served.
 //
 // Takes r (*http.Request) which provides the Accept-Encoding header.
 // Takes artefact (*registry_dto.ArtefactMeta) which contains available variants.
-// Takes baseVariantID (string) which identifies the base variant to match.
+// Takes base (*registry_dto.Variant) which is the variant being served.
 //
-// Returns *registry_dto.Variant which is the best matching compressed variant, or the
-// base variant if no compressed version is available.
-func findBestCompressedVariant(r *http.Request, artefact *registry_dto.ArtefactMeta, baseVariantID string) *registry_dto.Variant {
+// Returns *registry_dto.Variant which is the encoded variant, base when none applies, or
+// nil when base is nil.
+func findBestCompressedVariant(r *http.Request, artefact *registry_dto.ArtefactMeta, base *registry_dto.Variant) *registry_dto.Variant {
+	if base == nil {
+		return nil
+	}
 	acceptEncoding := r.Header.Get(headerAcceptEncoding)
 
-	if strings.Contains(acceptEncoding, "br") {
-		if v := findVariantByID(artefact.ActualVariants, baseVariantID+"_br"); v != nil {
-			return v
-		}
-		if v := findVariantByTag(artefact, "contentEncoding", "br"); v != nil {
+	if strings.Contains(acceptEncoding, encodingBrotli) {
+		if v := artefact.SelectEncodedVariant(base, encodingBrotli); v != nil {
 			return v
 		}
 	}
 
-	if strings.Contains(acceptEncoding, "gz") || strings.Contains(acceptEncoding, "gzip") {
-		if v := findVariantByID(artefact.ActualVariants, baseVariantID+"_gzip"); v != nil {
-			return v
-		}
-		if v := findVariantByTag(artefact, "contentEncoding", "gzip"); v != nil {
+	if strings.Contains(acceptEncoding, encodingGzip) {
+		if v := artefact.SelectEncodedVariant(base, encodingGzip); v != nil {
 			return v
 		}
 	}
 
-	return findVariantByID(artefact.ActualVariants, baseVariantID)
+	return base
 }
 
 // generateMissingVariants generates each named profile that the registry does not yet
-// hold for the artefact.
+// hold a valid variant for (registry_dto.ArtefactMeta.SelectVariant). A variant made from
+// a source that has since been replaced does not count, so it is regenerated.
 //
 // Takes registryService (registry_domain.RegistryService) which fetches fresh artefact
 // state.
@@ -1384,8 +1400,8 @@ func generateMissingVariants(
 
 	for _, profileName := range profileNames {
 		freshArtefact, err := registryService.GetArtefact(ctx, artefact.ID)
-		if err == nil && variantExistsInArtefact(freshArtefact, profileName) {
-			l.Trace(ctx, "Variant already exists, skipping background generation",
+		if err == nil && freshArtefact.SelectVariant(profileName, "") != nil {
+			l.Trace(ctx, "Valid variant already exists, skipping background generation",
 				logger_domain.String(logFieldProfileName, profileName))
 			continue
 		}
@@ -1503,14 +1519,17 @@ func buildVariantPlaylist(variant *registry_dto.Variant) string {
 // Takes artefactID (string) which identifies the video artefact.
 // Takes quality (string) which identifies the quality variant to find.
 // Takes chunkID (string) which identifies the chunk to find.
+// Takes preferRelease (string) which is this instance's release, preferred when set.
 //
-// Returns *registry_dto.Variant which is the matched quality variant.
+// Returns *registry_dto.Variant which is the servable quality variant, chosen by the
+// registry's rule (registry_dto.ArtefactMeta.ServableVariantByID) so a segment request
+// resolves to the same rendition the variant playlist listed.
 // Returns *registry_dto.VariantChunk which is the requested chunk.
 // Returns error when the artefact, variant, or chunk cannot be found.
 func lookupArtefactChunk(
 	ctx context.Context,
 	registryService registry_domain.RegistryService,
-	artefactID, quality, chunkID string,
+	artefactID, quality, chunkID, preferRelease string,
 ) (*registry_dto.Variant, *registry_dto.VariantChunk, error) {
 	ctx, l := logger_domain.From(ctx, log)
 
@@ -1521,7 +1540,7 @@ func lookupArtefactChunk(
 		return nil, nil, fmt.Errorf("getting video artefact %q: %w", artefactID, err)
 	}
 
-	variant := findVariantByID(artefact.ActualVariants, variantID)
+	variant := artefact.ServableVariantByID(variantID, preferRelease)
 	if variant == nil {
 		l.Warn(ctx, msgVariantNotFound, logger_domain.String("variantID", variantID))
 		return nil, nil, fmt.Errorf("variant not found: %s", variantID)

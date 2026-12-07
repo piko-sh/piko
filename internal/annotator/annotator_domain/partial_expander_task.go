@@ -319,6 +319,9 @@ func (t *partialExpansionTask) processScopedStyleBlock(
 		return ""
 	}
 	t.handleCSSDiagnostics(scoped.diagnostics)
+	if scoped.styledScopeApplied {
+		t.ec.recordStyledScope(t.targetHashedName, scoped.selectorFilter)
+	}
 	return scoped.css
 }
 
@@ -368,7 +371,19 @@ func (t *partialExpansionTask) expandBodies(ctx context.Context) {
 	}
 	t.groupedSlotContent = groupContentBySlot(expandedSlotContent)
 
-	partialBodyToExpand := t.loadedPartial.Template.DeepClone()
+	partialBodyToExpand, err := t.loadedPartial.Template.DeepClone()
+	if err != nil {
+		t.ec.diagnostics = append(t.ec.diagnostics, ast_domain.NewDiagnosticWithCode(
+			ast_domain.Error,
+			fmt.Sprintf("Partial '%s' cannot be expanded: %v", t.userAlias, err),
+			t.userAlias,
+			annotator_dto.CodePartialLoadError,
+			t.invokerNode.Location,
+			t.invokerComponent.SourcePath,
+		))
+		t.hasError = true
+		return
+	}
 	stampNodesWithPackage(partialBodyToExpand.RootNodes, t.targetHashedName, t.loadedPartial.SourcePath)
 	contentForFilling := make(map[string][]*ast_domain.TemplateNode)
 	for name, content := range t.groupedSlotContent {

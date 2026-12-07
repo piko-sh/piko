@@ -44,7 +44,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -63,7 +63,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_list_31e141afData_list_page_state_page_per_page_state_perpage_title_state_title_c1349c99, partials_list_31e141afMeta_list_page_state_page_per_page_state_perpage_title_state_title_c1349c99, partials_list_31e141afErr_list_page_state_page_per_page_state_perpage_title_state_title_c1349c99 := partials_list_31e141af.Render(r, props_list_page_state_page_per_page_state_perpage_title_state_title_c1349c99)
 	if partials_list_31e141afErr_list_page_state_page_per_page_state_perpage_title_state_title_c1349c99 != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_list_31e141afErr_list_page_state_page_per_page_state_perpage_title_state_title_c1349c99.Error(), "R002", "", "Partial Render() error for partials_list_31e141af", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_list_31e141afErr_list_page_state_page_per_page_state_perpage_title_state_title_c1349c99}, diagnostics
 	}
 	_ = partials_list_31e141afData_list_page_state_page_per_page_state_perpage_title_state_title_c1349c99
 	_ = partials_list_31e141afMeta_list_page_state_page_per_page_state_perpage_title_state_title_c1349c99
@@ -156,6 +156,7 @@ func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("<h1 partial=\"pages_main_594861c5\" p-key=\"r.0:0\">Listing</h1>")
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_list_31e141af"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "list"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "list"}}
 	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_list_31e141af"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:0"}}

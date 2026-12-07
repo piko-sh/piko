@@ -298,7 +298,8 @@ func assertNode(t *testing.T, linkedAST *ast_domain.TemplateAST, assertion NodeA
 
 func generateAndCheckGoldenFiles(t *testing.T, tc testCase, fullAst *ast_domain.TemplateAST, srcRootPath string) {
 	t.Helper()
-	sanitisedAST := ast_domain.SanitiseForEncoding(fullAst, srcRootPath)
+	sanitisedAST, sanitiseErr := ast_domain.SanitiseForEncoding(fullAst, srcRootPath)
+	require.NoError(t, sanitiseErr)
 	ast_domain.SortAttributesByName(sanitisedAST)
 	actualASTDump := ast_domain.DumpAST(context.Background(), sanitisedAST)
 	actualASTCompile := ast_domain.SerialiseASTToGoFileContent(sanitisedAST, "test")

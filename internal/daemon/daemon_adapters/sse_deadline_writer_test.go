@@ -25,7 +25,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"piko.sh/piko/internal/daemon/daemon_dto"
 )
 
 type recordingResponseWriter struct {
@@ -89,4 +91,27 @@ func TestSSEDeadlineWriter_NonPositiveTimeoutIsPassthrough(t *testing.T) {
 	writer := newSSEDeadlineWriter(recorder, 0)
 
 	require.Same(t, recorder, writer, "expected zero timeout to return the writer unchanged")
+}
+
+func TestSSEDeadlineWriter_OmitsFlusherForNonFlusher(t *testing.T) {
+	t.Parallel()
+
+	writer := newSSEDeadlineWriter(&nonFlushWriter{}, 100*time.Millisecond)
+	_, implementsFlusher := writer.(http.Flusher)
+	assert.False(t, implementsFlusher)
+	assert.False(t, daemon_dto.SupportsFlushing(writer))
+	assert.ErrorIs(t, http.NewResponseController(writer).Flush(), http.ErrNotSupported)
+}
+
+func TestSSEDeadlineWriter_DetectsFlusherThroughUnwrap(t *testing.T) {
+	t.Parallel()
+
+	recorder := httptest.NewRecorder()
+	wrapped := &daemon_dto.PikoRequestCtx{ResponseWriter: recorder}
+	writer := newSSEDeadlineWriter(wrapped, 100*time.Millisecond)
+
+	flusher, ok := writer.(http.Flusher)
+	require.True(t, ok)
+	flusher.Flush()
+	assert.True(t, recorder.Flushed)
 }

@@ -134,7 +134,8 @@ func renderStaticPicture(ro *RenderOrchestrator, node *ast_domain.TemplateNode, 
 }
 
 // registerPictureProfile creates and registers the asset profile for a static picture
-// element. Returns nil when no profile is configured or no registry is available.
+// element. Returns nil when no profile is configured, no registry is available, or the
+// src is not a pipeline asset (see isPipelineImageSource).
 //
 // Takes ro (*RenderOrchestrator) which provides asset registration.
 // Takes rctx (*renderContext) which provides rendering state and diagnostics.
@@ -151,16 +152,7 @@ func registerPictureProfile(ro *RenderOrchestrator, rctx *renderContext, attrs *
 	defer putAssetProfile(profile)
 	profile.Formats = ensureFallbackFormat(formats, fallbackFormat)
 
-	if rctx.registry == nil {
-		rctx.diagnostics.AddWarning(
-			"renderPikoPicture",
-			"No image provider configured; responsive image features disabled",
-			map[string]string{"src": attrs.src},
-		)
-		return nil
-	}
-
-	return ro.registerDynamicAsset(rctx.originalCtx, attrs.src, profile, rctx)
+	return ro.registerImageVariants(rctx, "renderPikoPicture", ast_domain.TagPikoPicture, attrs.src, profile)
 }
 
 // writePictureOpen writes the opening <picture> tag.

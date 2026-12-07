@@ -397,7 +397,7 @@ func validateLenCapArgs(
 	if argAnn == nil || argAnn.ResolvedType == nil {
 		return
 	}
-	if !tr.isLenable(ctx, argAnn.ResolvedType) {
+	if !tr.isLenable(ctx, analysisContext, argAnn.ResolvedType) {
 		typeName := goastutil.ASTToTypeString(argAnn.ResolvedType.TypeExpression, argAnn.ResolvedType.PackageAlias)
 		message := fmt.Sprintf("Invalid argument for '%s': type '%s' is not an array, slice, map, or string", functionName, typeName)
 		finalLocation := baseLocation.Add(callExpr.Args[0].GetRelativeLocation())
@@ -499,7 +499,7 @@ func validateAppendArgs(
 		return
 	}
 	sliceAnn := argAnns[0]
-	sliceElementType, ok := tr.getSliceElementType(ctx, sliceAnn.ResolvedType)
+	sliceElementType, ok := tr.getSliceElementType(ctx, analysisContext, sliceAnn.ResolvedType)
 	if !ok {
 		typeName := goastutil.ASTToTypeString(sliceAnn.ResolvedType.TypeExpression, sliceAnn.ResolvedType.PackageAlias)
 		message := fmt.Sprintf("Invalid first argument for 'append': type '%s' is not a slice", typeName)
@@ -521,10 +521,15 @@ func validateAppendArgs(
 
 // isLenable reports whether the given type supports the len built-in.
 //
+// A named type, such as `type Tags map[string]int`, is checked through its underlying
+// type.
+//
+// Takes analysisContext (*AnalysisContext) which supplies the current file context.
 // Takes typeInfo (*ast_domain.ResolvedTypeInfo) which describes the type to check.
 //
-// Returns bool which is true for arrays, maps, and strings.
-func (tr *TypeResolver) isLenable(ctx context.Context, typeInfo *ast_domain.ResolvedTypeInfo) bool {
+// Returns bool which is true for arrays, slices, maps, and strings.
+func (tr *TypeResolver) isLenable(ctx context.Context, analysisContext *AnalysisContext, typeInfo *ast_domain.ResolvedTypeInfo) bool {
+	typeInfo = tr.rangeTypeInfo(ctx, analysisContext, typeInfo)
 	if typeInfo == nil || typeInfo.TypeExpression == nil {
 		return false
 	}
@@ -540,11 +545,15 @@ func (tr *TypeResolver) isLenable(ctx context.Context, typeInfo *ast_domain.Reso
 
 // getSliceElementType extracts the element type from a slice type.
 //
+// A named slice type, such as `type Names []string`, is read through its underlying type.
+//
+// Takes analysisContext (*AnalysisContext) which supplies the current file context.
 // Takes typeInfo (*ast_domain.ResolvedTypeInfo) which describes the type to inspect.
 //
 // Returns *ast_domain.ResolvedTypeInfo which describes the slice element type.
 // Returns bool which indicates whether typeInfo was a slice type.
-func (tr *TypeResolver) getSliceElementType(ctx context.Context, typeInfo *ast_domain.ResolvedTypeInfo) (*ast_domain.ResolvedTypeInfo, bool) {
+func (tr *TypeResolver) getSliceElementType(ctx context.Context, analysisContext *AnalysisContext, typeInfo *ast_domain.ResolvedTypeInfo) (*ast_domain.ResolvedTypeInfo, bool) {
+	typeInfo = tr.rangeTypeInfo(ctx, analysisContext, typeInfo)
 	if typeInfo == nil || typeInfo.TypeExpression == nil {
 		return nil, false
 	}

@@ -28,7 +28,6 @@ import (
 	"piko.sh/piko/internal/ast/ast_adapters"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/config"
-	"piko.sh/piko/internal/daemon/daemon_adapters"
 	"piko.sh/piko/internal/daemon/daemon_domain"
 	"piko.sh/piko/internal/i18n/i18n_domain"
 	"piko.sh/piko/internal/logger/logger_domain"
@@ -150,7 +149,7 @@ func (b *prodDaemonBuilder) buildTemplater(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("failed to create manifest provider for production: %w", err)
 	}
-	store, err := templater_adapters.NewManifestStore(
+	store, err := templater_adapters.LoadManifestStore(
 		ctx,
 		manifestProvider,
 		templater_adapters.WithBaseDir(deref(b.c.serverConfig.Paths.BaseDir, ".")),
@@ -199,7 +198,7 @@ func (b *prodDaemonBuilder) buildRouter(ctx context.Context) error {
 // Returns daemon_domain.DaemonService which is the configured production daemon.
 // Returns error when health probe setup or lifecycle service creation fails.
 func (b *prodDaemonBuilder) buildFinalDaemon(ctx context.Context) (daemon_domain.DaemonService, error) {
-	_, l := logger_domain.From(ctx, log)
+	ctx, l := logger_domain.From(ctx, log)
 	seoService, err := b.c.GetSEOService()
 	if err != nil {
 		l.Internal(ctx, "Failed to initialise SEO service, continuing without SEO features", logger_domain.Error(err))
@@ -311,8 +310,8 @@ func (b *prodDaemonBuilder) buildMainServer(ctx context.Context) error {
 	return nil
 }
 
-// buildMainServerAdapter creates the main server adapter and registers its readiness
-// probe.
+// buildMainServerAdapter creates the main server adapter from the configured
+// HTTPServerProvider and registers its readiness probe.
 //
 // Takes daemonConfig (*daemon_domain.DaemonConfig) which supplies the TLS settings.
 //
@@ -322,17 +321,12 @@ func (b *prodDaemonBuilder) buildMainServerAdapter(
 	ctx context.Context,
 	daemonConfig *daemon_domain.DaemonConfig,
 ) (daemon_domain.ServerAdapter, error) {
-	serverAdapter, tlsCleanup, err := daemon_adapters.NewServerAdapterFromTLSConfig(
-		ctx,
-		daemonConfig.TLS,
-		daemon_adapters.ServerPurposeMain,
-		b.c.createSandbox,
-	)
+	serverAdapter, tlsCleanup, err := b.c.newMainServerAdapter(ctx, daemonConfig)
 	if err != nil {
-		return nil, fmt.Errorf("initialising server TLS: %w", err)
+		return nil, err
 	}
 
-	shutdown.Register(ctx, "TLSCertificateLoader", func(_ context.Context) error {
+	shutdown.Register(b.c.GetAppContext(), "TLSCertificateLoader", func(_ context.Context) error {
 		return tlsCleanup()
 	})
 

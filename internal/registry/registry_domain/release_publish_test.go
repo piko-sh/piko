@@ -533,3 +533,47 @@ func TestRetireRelease_SharedBlobSurvivesWithPositiveCount(t *testing.T) {
 	assert.Equal(t, 1, store.refCounts["shared-key"], "the surviving release must keep its reference")
 	assert.Empty(t, store.gcHints, "a blob another release still references must not be hinted")
 }
+
+func TestReplaceRelease_PreservesSharedBlobsAndHintsReplacedBlobs(t *testing.T) {
+	t.Parallel()
+
+	store := newFakeReleaseStore()
+	sharedOld := makeUnstampedArtefact("shared")
+	sharedOld.ActualVariants[0].StorageKey = "shared-key"
+	replacedOld := makeUnstampedArtefact("replaced")
+	replacedOld.ActualVariants[0].StorageKey = "old-only-key"
+
+	_, err := PublishRelease(t.Context(), store, "rel-dev", "digest-1", []*registry_dto.ArtefactMeta{sharedOld, replacedOld}, time.Unix(100, 0))
+	require.NoError(t, err)
+
+	sharedNew := makeUnstampedArtefact("shared")
+	sharedNew.ActualVariants[0].StorageKey = "shared-key"
+	addedNew := makeUnstampedArtefact("added")
+	addedNew.ActualVariants[0].StorageKey = "new-only-key"
+
+	outcome, err := ReplaceRelease(t.Context(), store, "rel-dev", "digest-2", []*registry_dto.ArtefactMeta{sharedNew, addedNew}, time.Unix(200, 0))
+	require.NoError(t, err)
+	assert.Equal(t, PublishOutcomePublished, outcome)
+
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	assert.Equal(t, 1, store.refCounts["shared-key"], "shared blob must stay referenced and never dip to zero")
+	assert.Equal(t, 0, store.refCounts["old-only-key"], "replaced blob must drop to zero references")
+	assert.Equal(t, 1, store.refCounts["new-only-key"], "new blob must be referenced once")
+	require.Len(t, store.gcHints, 1, "only the unreferenced old blob must be hinted for garbage collection")
+	assert.Equal(t, "old-only-key", store.gcHints[0].StorageKey)
+	assert.Equal(t, "digest-2", store.leases["rel-dev"].PublishDigest)
+	assert.Equal(t, ReleaseStatePublished, store.leases["rel-dev"].State)
+}
+
+func TestReplaceRelease_ValidationAndUnsupportedOverlay(t *testing.T) {
+	t.Parallel()
+
+	outcome, err := ReplaceRelease(t.Context(), &MockMetadataStore{}, "rel-dev", "digest-1", nil, time.Unix(100, 0))
+	require.NoError(t, err)
+	assert.Equal(t, PublishOutcomeUnsupported, outcome)
+
+	outcome, err = ReplaceRelease(t.Context(), newFakeReleaseStore(), "", "digest-1", nil, time.Unix(100, 0))
+	require.Error(t, err)
+	assert.Equal(t, PublishOutcomeUnsupported, outcome)
+}

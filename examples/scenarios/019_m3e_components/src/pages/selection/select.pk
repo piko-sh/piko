@@ -85,13 +85,13 @@
                 <section class="demo-section">
                     <h3 class="demo-subtitle">Filled - Pre-selected</h3>
                     <div class="demo-preview">
-                        <m3e-select variant="filled" label="Colour" value="green" displayText="Green">
+                        <m3e-select variant="filled" label="Colour" value="green" display_text="Green">
                             <m3e-menu-item value="red">Red</m3e-menu-item>
                             <m3e-menu-item value="green" selected>Green</m3e-menu-item>
                             <m3e-menu-item value="blue">Blue</m3e-menu-item>
                         </m3e-select>
                     </div>
-                    <pre class="demo-code"><code>&lt;m3e-select variant="filled" label="Colour" value="green" displayText="Green"&gt;
+                    <pre class="demo-code"><code>&lt;m3e-select variant="filled" label="Colour" value="green" display_text="Green"&gt;
   &lt;m3e-menu-item value="red"&gt;Red&lt;/m3e-menu-item&gt;
   &lt;m3e-menu-item value="green" selected&gt;Green&lt;/m3e-menu-item&gt;
   &lt;m3e-menu-item value="blue"&gt;Blue&lt;/m3e-menu-item&gt;
@@ -102,13 +102,13 @@
                 <section class="demo-section">
                     <h3 class="demo-subtitle">Outlined - Pre-selected</h3>
                     <div class="demo-preview">
-                        <m3e-select variant="outlined" label="Size" value="medium" displayText="Medium">
+                        <m3e-select variant="outlined" label="Size" value="medium" display_text="Medium">
                             <m3e-menu-item value="small">Small</m3e-menu-item>
                             <m3e-menu-item value="medium" selected>Medium</m3e-menu-item>
                             <m3e-menu-item value="large">Large</m3e-menu-item>
                         </m3e-select>
                     </div>
-                    <pre class="demo-code"><code>&lt;m3e-select variant="outlined" label="Size" value="medium" displayText="Medium"&gt;
+                    <pre class="demo-code"><code>&lt;m3e-select variant="outlined" label="Size" value="medium" display_text="Medium"&gt;
   &lt;m3e-menu-item value="small"&gt;Small&lt;/m3e-menu-item&gt;
   &lt;m3e-menu-item value="medium" selected&gt;Medium&lt;/m3e-menu-item&gt;
   &lt;m3e-menu-item value="large"&gt;Large&lt;/m3e-menu-item&gt;
@@ -119,13 +119,13 @@
                 <section class="demo-section">
                     <h3 class="demo-subtitle">Error State</h3>
                     <div class="demo-preview">
-                        <m3e-select variant="filled" label="Colour" error errorText="Please select a colour">
+                        <m3e-select variant="filled" label="Colour" error error_text="Please select a colour">
                             <m3e-menu-item value="red">Red</m3e-menu-item>
                             <m3e-menu-item value="green">Green</m3e-menu-item>
                             <m3e-menu-item value="blue">Blue</m3e-menu-item>
                         </m3e-select>
                     </div>
-                    <pre class="demo-code"><code>&lt;m3e-select variant="filled" label="Colour" error errorText="Please select a colour"&gt;
+                    <pre class="demo-code"><code>&lt;m3e-select variant="filled" label="Colour" error error_text="Please select a colour"&gt;
   &lt;m3e-menu-item value="red"&gt;Red&lt;/m3e-menu-item&gt;
   &lt;m3e-menu-item value="green"&gt;Green&lt;/m3e-menu-item&gt;
   &lt;m3e-menu-item value="blue"&gt;Blue&lt;/m3e-menu-item&gt;
@@ -136,13 +136,13 @@
                 <section class="demo-section">
                     <h3 class="demo-subtitle">Supporting Text</h3>
                     <div class="demo-preview">
-                        <m3e-select variant="outlined" label="Size" supportingText="Choose your preferred size">
+                        <m3e-select variant="outlined" label="Size" supporting_text="Choose your preferred size">
                             <m3e-menu-item value="small">Small</m3e-menu-item>
                             <m3e-menu-item value="medium">Medium</m3e-menu-item>
                             <m3e-menu-item value="large">Large</m3e-menu-item>
                         </m3e-select>
                     </div>
-                    <pre class="demo-code"><code>&lt;m3e-select variant="outlined" label="Size" supportingText="Choose your preferred size"&gt;
+                    <pre class="demo-code"><code>&lt;m3e-select variant="outlined" label="Size" supporting_text="Choose your preferred size"&gt;
   &lt;m3e-menu-item value="small"&gt;Small&lt;/m3e-menu-item&gt;
   &lt;m3e-menu-item value="medium"&gt;Medium&lt;/m3e-menu-item&gt;
   &lt;m3e-menu-item value="large"&gt;Large&lt;/m3e-menu-item&gt;

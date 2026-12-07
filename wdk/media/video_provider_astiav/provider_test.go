@@ -32,11 +32,6 @@ import (
 	"piko.sh/piko/wdk/media"
 )
 
-// captureProviderLog captures provider logs until test cleanup.
-//
-// Takes t (*testing.T) which restores logging during cleanup.
-//
-// Returns *bytes.Buffer which holds the captured logs.
 func captureProviderLog(t *testing.T) *bytes.Buffer {
 	t.Helper()
 

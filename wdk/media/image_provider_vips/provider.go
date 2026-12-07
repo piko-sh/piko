@@ -119,26 +119,72 @@ type Provider struct {
 	// config holds security settings for input checking and resource limits.
 	config media.ImageServiceConfig
 
-	// shutdownOnce guards single execution of the vips shutdown.
+	// shutdownOnce makes sure this provider releases its hold on vips only once.
 	shutdownOnce sync.Once
+}
+
+// vipsLifecycle tracks the providers that share the process-wide libvips instance.
+//
+// The first provider starts libvips, and the last provider to close shuts it down.
+// Opening a provider after shutdown returns ErrVipsShutDown.
+type vipsLifecycle struct {
+	// startup starts the vips library.
+	//
+	// Takes config (*vips.Config) which configures libvips.
+	//
+	// Returns error which reports a startup failure.
+	startup func(config *vips.Config) error
+
+	// shutdown stops the vips library.
+	shutdown func()
+
+	// openProviders is the number of providers that have not been closed yet.
+	openProviders int
+
+	// mu guards openProviders and shutDown, and serialises startup and shutdown, because
+	// govips reads its configuration during startup without a lock.
+	mu sync.Mutex
+
+	// shutDown is true once vips has been shut down for good.
+	shutDown bool
 }
 
 var (
 	_ media.ImageTransformerPort = (*Provider)(nil)
+
+	// vipsLoggingOnce installs the vips log handler once per process. govips stores the
+	// handler and level in unguarded package variables that Startup and its log callback
+	// read, so setting them again while another provider starts would race.
+	vipsLoggingOnce sync.Once
+
+	// sharedVipsLifecycle tracks the providers that share the process-wide vips library.
+	sharedVipsLifecycle = &vipsLifecycle{
+		startup:       vips.Startup,
+		shutdown:      vips.Shutdown,
+		openProviders: 0,
+		mu:            sync.Mutex{},
+		shutDown:      false,
+	}
 )
 
 // NewProvider creates a new transformer and initialises the underlying vips library.
 //
 // It is critical to call the returned Close method on application shutdown to free
-// resources.
+// resources. Providers may be created concurrently: the vips log handler is installed
+// once per process and Startup is serialised across providers. vips starts with the first
+// provider's VipsConfig and stops when the last open provider closes; the VipsConfig of
+// later providers is ignored while vips is running.
 //
 // Takes config (Config) which specifies the provider configuration.
 //
 // Returns *Provider which is ready to perform image transformations.
-// Returns error when the transformer cannot be created.
+// Returns error when the transformer cannot be created, wrapping ErrVipsShutDown when
+// every earlier provider has closed and vips cannot start again.
 func NewProvider(config Config) (*Provider, error) {
-	vips.LoggingSettings(vipsLogger, vips.LogLevelWarning)
-	if err := vips.Startup(config.VipsConfig); err != nil {
+	vipsLoggingOnce.Do(func() {
+		vips.LoggingSettings(vipsLogger, vips.LogLevelWarning)
+	})
+	if err := sharedVipsLifecycle.acquire(config.VipsConfig); err != nil {
 		return nil, fmt.Errorf("vips startup: %w", err)
 	}
 
@@ -289,13 +335,13 @@ func (*Provider) GetDimensions(_ context.Context, input io.Reader) (width int, h
 	return img.Width(), img.Height(), nil
 }
 
-// Close releases resources held by the underlying libvips library.
+// Close releases the provider and shuts libvips down if no providers remain.
 //
-// Returns error which is always nil as shutdown cannot fail.
+// Calls to Close on the same provider release it only once.
+//
+// Returns error which is always nil.
 func (p *Provider) Close() error {
-	p.shutdownOnce.Do(func() {
-		vips.Shutdown()
-	})
+	p.shutdownOnce.Do(sharedVipsLifecycle.release)
 	return nil
 }
 
@@ -469,6 +515,48 @@ func (*Provider) export(img *vips.ImageRef, spec media.TransformationSpec) ([]by
 	}
 
 	return nil, "", fmt.Errorf("unhandled export format: %s", spec.Format)
+}
+
+// acquire registers a new provider, starting vips when it is the first one.
+//
+// Takes config (*vips.Config) which configures the library, or is nil for its defaults.
+// It is used only when this call starts vips.
+//
+// Returns error which reports a startup failure or ErrVipsShutDown.
+//
+// Concurrency: Serialises startup and provider registration with shutdown.
+func (l *vipsLifecycle) acquire(config *vips.Config) error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	if l.shutDown {
+		return ErrVipsShutDown
+	}
+	if l.openProviders == 0 {
+		if err := l.startup(config); err != nil {
+			return err
+		}
+	}
+	l.openProviders++
+	return nil
+}
+
+// release removes one provider and shuts libvips down when no providers remain.
+//
+// Concurrency: Serialises provider removal and shutdown with registration.
+func (l *vipsLifecycle) release() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+
+	if l.openProviders == 0 {
+		return
+	}
+	l.openProviders--
+	if l.openProviders > 0 {
+		return
+	}
+	l.shutdown()
+	l.shutDown = true
 }
 
 // vipsLogger handles log messages from the govips library.

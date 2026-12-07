@@ -19,9 +19,18 @@
 package pdfwriter_domain
 
 import (
+	"bytes"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
+)
+
+const (
+	// glyphWidthEntryScratchCapacity is the initial capacity of the reused scratch buffer
+	// that formats one " glyphID [width]" element of the PDF width array; it comfortably
+	// holds the space, both decimal numbers, and the brackets without reallocating.
+	glyphWidthEntryScratchCapacity = 24
 )
 
 // embeddedFontState holds the mutable state for a single registered font.
@@ -51,6 +60,27 @@ type FontEmbedder struct {
 
 	// nextFontIndex holds the counter for generating the next resource name.
 	nextFontIndex int
+}
+
+// fontObjectParams groups the parameters for writing PDF font objects.
+type fontObjectParams struct {
+	// descriptorInfo holds the extracted font metrics and flags.
+	descriptorInfo *FontDescriptorInfo
+
+	// state holds the mutable font state including used glyphs.
+	state *embeddedFontState
+
+	// resourceName holds the PDF resource name (e.g. "F1").
+	resourceName string
+
+	// postScriptName holds the sanitised PostScript font name.
+	postScriptName string
+
+	// fontData holds the potentially subsetted font bytes.
+	fontData []byte
+
+	// fontStreamNumber holds the object number of the FontFile2 stream.
+	fontStreamNumber int
 }
 
 // NewFontEmbedder creates a new FontEmbedder.
@@ -112,6 +142,25 @@ func (embedder *FontEmbedder) RecordGlyph(resourceName string, glyphID uint16, c
 	state.usedGlyphs[glyphID] = characters
 }
 
+// RecordGlyphRunes records a glyph cluster supplied as runes.
+//
+// A string is built only when the stored text would change. As with RecordGlyph, the last
+// recorded text wins.
+//
+// Takes resourceName (string) which is the font resource name.
+// Takes glyphID (uint16) which is the glyph ID.
+// Takes cluster ([]rune) which is the cluster text mapped to the glyph.
+func (embedder *FontEmbedder) RecordGlyphRunes(resourceName string, glyphID uint16, cluster []rune) {
+	state, exists := embedder.fonts[resourceName]
+	if !exists {
+		return
+	}
+	if existing, seen := state.usedGlyphs[glyphID]; seen && runesEqualString(cluster, existing) {
+		return
+	}
+	state.usedGlyphs[glyphID] = string(cluster)
+}
+
 // RecordGlyphWidth stores a variation-aware advance width for a glyph, overriding the
 // default hmtx value in the PDF width array. Used for variable font instances.
 //
@@ -165,17 +214,18 @@ func (embedder *FontEmbedder) WriteObjects(writer *PdfDocumentWriter) string {
 	slices.Sort(sortedNames)
 
 	fontStreamCache := make(map[string]int)
+	compressionLevel := writer.streamCompressionLevel()
 	var entries strings.Builder
 
 	for _, resourceName := range sortedNames {
 		state := embedder.fonts[resourceName]
 
-		fontData, postScriptName, descriptorInfo := prepareFontForEmbedding(state)
+		fontData, postScriptName, descriptorInfo, subsetEntry := prepareFontForEmbedding(state, compressionLevel)
 		if descriptorInfo == nil {
 			continue
 		}
 
-		fontStreamNumber := resolveFontStream(writer, state, fontData, fontStreamCache)
+		fontStreamNumber := resolveFontStream(writer, state, fontData, subsetEntry, fontStreamCache)
 		writeFontObjects(writer, &entries, fontObjectParams{
 			resourceName:     resourceName,
 			fontData:         fontData,
@@ -190,32 +240,85 @@ func (embedder *FontEmbedder) WriteObjects(writer *PdfDocumentWriter) string {
 }
 
 // prepareFontForEmbedding extracts descriptor info, optionally subsets the font, and
-// returns the font data, PostScript name, and descriptor.
+// returns the font data, PostScript name, and descriptor. When the same glyph set was
+// prepared before, the subset and compressed stream come from the process-wide font
+// subset cache.
 //
 // Takes state (*embeddedFontState) which holds the raw font data and used glyph set.
+// Takes compressionLevel (int) which is the flate level the font stream will use.
 //
 // Returns []byte which is the potentially subsetted font data.
 // Returns string which is the sanitised PostScript name.
 // Returns *FontDescriptorInfo which holds the descriptor metrics, or nil on error.
-func prepareFontForEmbedding(state *embeddedFontState) ([]byte, string, *FontDescriptorInfo) {
+// Returns *fontSubsetEntry which carries the pre-compressed stream, or nil when the font
+// was not subsetted.
+func prepareFontForEmbedding(state *embeddedFontState, compressionLevel int) ([]byte, string, *FontDescriptorInfo, *fontSubsetEntry) {
 	fontData := state.rawData
 	descriptorInfo, descriptorError := ExtractFontDescriptor(fontData)
 	if descriptorError != nil {
-		return nil, "", nil
+		return nil, "", nil, nil
 	}
 
 	postScriptName := SanitisePostScriptName(descriptorInfo.PostScriptName)
 
 	if !HasFvarTable(fontData) {
 		glyphs := buildSingleRuneMap(state)
-		subsetData, subsetError := SubsetTrueTypeFont(fontData, glyphs)
-		if subsetError == nil {
-			fontData = subsetData
-			postScriptName = GenerateSubsetTag(glyphs) + "+" + postScriptName
+		if entry := subsetAndCompressFont(fontData, glyphs, compressionLevel); entry != nil {
+			return entry.subset, entry.tag + "+" + postScriptName, descriptorInfo, entry
 		}
 	}
 
-	return fontData, postScriptName, descriptorInfo
+	return fontData, postScriptName, descriptorInfo, nil
+}
+
+// subsetAndCompressFont returns the subset and compressed font for the given glyph set at
+// the given flate level, serving repeats from the process-wide cache.
+//
+// On a miss it subsets, compresses and caches the result. When subsetting fails it
+// returns nil and the caller embeds the full font.
+//
+// Takes rawFont ([]byte) which holds the original font bytes.
+// Takes glyphs (map[uint16]rune) which maps each used glyph ID to its first rune.
+// Takes compressionLevel (int) which is the flate level for the stream.
+//
+// Returns *fontSubsetEntry which holds the subset products, or nil on subset failure.
+func subsetAndCompressFont(rawFont []byte, glyphs map[uint16]rune, compressionLevel int) *fontSubsetEntry {
+	key := fontSubsetCacheKey(rawFont, glyphs, compressionLevel)
+	cache := getFontSubsetCache()
+	if cached, ok := cache.GetIfPresent(key); ok {
+		return cached
+	}
+
+	subsetData, subsetError := SubsetTrueTypeFont(rawFont, glyphs)
+	if subsetError != nil {
+		return nil
+	}
+
+	entry := &fontSubsetEntry{
+		tag:        GenerateSubsetTag(glyphs),
+		subset:     subsetData,
+		compressed: compressFontStream(subsetData, compressionLevel),
+	}
+	cache.Set(key, entry)
+	return entry
+}
+
+// compressFontStream deflates font bytes for a FontFile2 stream.
+//
+// Takes fontData ([]byte) which is the font to compress.
+// Takes compressionLevel (int) which is the flate level to use.
+//
+// Returns []byte which holds the zlib stream, or nil when compression fails so the caller
+// writes the stream through WriteStreamObject instead.
+func compressFontStream(fontData []byte, compressionLevel int) []byte {
+	var compressed bytes.Buffer
+	zlibWriter := acquireZlibWriter(&compressed, compressionLevel)
+	zlibError := writeAndCloseZlib(zlibWriter, fontData)
+	if zlibError != nil {
+		return nil
+	}
+	releaseZlibWriter(zlibWriter, compressionLevel)
+	return compressed.Bytes()
 }
 
 // buildSingleRuneMap creates a glyph-ID-to-first-rune map for subsetting.
@@ -242,6 +345,7 @@ func buildSingleRuneMap(state *embeddedFontState) map[uint16]rune {
 // Takes state (*embeddedFontState) which holds the raw font data for variable font
 // identity checks.
 // Takes fontData ([]byte) which is the potentially subsetted font bytes.
+// Takes subsetEntry (*fontSubsetEntry) which carries the pre-compressed stream, or nil.
 // Takes cache (map[string]int) which maps data identities to existing stream object
 // numbers for deduplication.
 //
@@ -250,11 +354,12 @@ func resolveFontStream(
 	writer *PdfDocumentWriter,
 	state *embeddedFontState,
 	fontData []byte,
+	subsetEntry *fontSubsetEntry,
 	cache map[string]int,
 ) int {
 	isVariable := HasFvarTable(state.rawData)
 	if isVariable {
-		dataIdentity := fmt.Sprintf("len:%d", len(state.rawData))
+		dataIdentity := variableFontStreamIdentity(state.rawData)
 		if cached, ok := cache[dataIdentity]; ok {
 			return cached
 		}
@@ -264,29 +369,25 @@ func resolveFontStream(
 		return number
 	}
 	number := writer.AllocateObject()
-	writer.WriteStreamObject(number, fmt.Sprintf("/Length1 %d", len(fontData)), fontData)
+	writeFontStream(writer, number, fontData, subsetEntry)
 	return number
 }
 
-// fontObjectParams groups the parameters for writing PDF font objects.
-type fontObjectParams struct {
-	// descriptorInfo holds the extracted font metrics and flags.
-	descriptorInfo *FontDescriptorInfo
-
-	// state holds the mutable font state including used glyphs.
-	state *embeddedFontState
-
-	// resourceName holds the PDF resource name (e.g. "F1").
-	resourceName string
-
-	// postScriptName holds the sanitised PostScript font name.
-	postScriptName string
-
-	// fontData holds the potentially subsetted font bytes.
-	fontData []byte
-
-	// fontStreamNumber holds the object number of the FontFile2 stream.
-	fontStreamNumber int
+// writeFontStream writes the FontFile2 stream, reusing the cached compressed bytes when
+// they exist. A cache hit goes through the same flate object writer as WriteStreamObject,
+// so a hit and a fresh compression give the same output.
+//
+// Takes writer (*PdfDocumentWriter) which receives the stream object.
+// Takes number (int) which is the allocated object number.
+// Takes fontData ([]byte) which is the uncompressed font bytes for /Length1.
+// Takes subsetEntry (*fontSubsetEntry) which carries the pre-compressed stream, or nil.
+func writeFontStream(writer *PdfDocumentWriter, number int, fontData []byte, subsetEntry *fontSubsetEntry) {
+	dictionary := fmt.Sprintf("/Length1 %d", len(fontData))
+	if subsetEntry != nil && subsetEntry.compressed != nil {
+		writer.writeFlateStreamObject(number, dictionary, subsetEntry.compressed)
+		return
+	}
+	writer.WriteStreamObject(number, dictionary, fontData)
 }
 
 // writeFontObjects emits the FontDescriptor, CIDFont, ToUnicode, and Type0 PDF objects
@@ -356,30 +457,77 @@ func buildPDFWidthArray(state *embeddedFontState, rawFont []byte, unitsPerEm int
 	}
 	slices.Sort(sortedGlyphIDs)
 
+	if unitsPerEm <= 0 {
+		unitsPerEm = defaultUnitsPerEm
+	}
+
+	metrics, err := ParseFontHorizontalMetrics(rawFont)
+	if err != nil {
+		metrics = nil
+	}
+
 	var result strings.Builder
 	result.WriteByte('[')
+	scratch := make([]byte, 0, glyphWidthEntryScratchCapacity)
 	for _, glyphID := range sortedGlyphIDs {
-		advanceDesignUnits := resolveGlyphWidth(state, rawFont, glyphID)
+		advanceDesignUnits := resolveGlyphWidth(state, metrics, rawFont, glyphID)
 		width := advanceDesignUnits * pdfGlyphScale / unitsPerEm
-		fmt.Fprintf(&result, " %d [%d]", glyphID, width)
+		scratch = append(scratch[:0], ' ')
+		scratch = strconv.AppendInt(scratch, int64(glyphID), decimalBase)
+		scratch = append(scratch, ' ', '[')
+		scratch = strconv.AppendInt(scratch, int64(width), decimalBase)
+		scratch = append(scratch, ']')
+		_, _ = result.Write(scratch)
 	}
 	result.WriteString(" ]")
 	return result.String()
 }
 
 // resolveGlyphWidth returns the advance width for a glyph, preferring the variation
-// override if present.
+// override when one is recorded.
 //
 // Takes state (*embeddedFontState) which holds the width overrides map.
-// Takes rawFont ([]byte) which is the raw font data for hmtx lookup.
+// Takes metrics (*FontHorizontalMetrics) which holds the parsed hmtx view, or nil when
+// the font could not be parsed.
+// Takes rawFont ([]byte) which is the raw font data used when metrics is nil.
 // Takes glyphID (uint16) which is the glyph to look up.
 //
 // Returns int which is the advance width in font design units.
-func resolveGlyphWidth(state *embeddedFontState, rawFont []byte, glyphID uint16) int {
-	if state.widthOverrides != nil {
-		if override, ok := state.widthOverrides[glyphID]; ok {
-			return override
-		}
+func resolveGlyphWidth(state *embeddedFontState, metrics *FontHorizontalMetrics, rawFont []byte, glyphID uint16) int {
+	if override, exists := state.widthOverrides[glyphID]; exists {
+		return override
+	}
+	if metrics != nil {
+		return metrics.AdvanceWidth(glyphID)
 	}
 	return GlyphAdvanceWidth(rawFont, glyphID)
+}
+
+// variableFontStreamIdentity returns the key used to share one FontFile2 stream between
+// resources that embed the same variable font. It holds the font length and its header
+// and table directory, whose per-table checksums tell apart two different fonts of the
+// same length.
+//
+// Takes rawFont ([]byte) which holds the variable font bytes.
+//
+// Returns string which is the identity key.
+func variableFontStreamIdentity(rawFont []byte) string {
+	return strconv.Itoa(len(rawFont)) + ":" + string(fontDirectoryFingerprint(rawFont))
+}
+
+// runesEqualString reports whether the rune slice spells exactly the given string.
+//
+// Takes cluster ([]rune) which is the rune sequence to compare.
+// Takes text (string) which is the string to compare against.
+//
+// Returns bool which is true when both hold the same rune sequence.
+func runesEqualString(cluster []rune, text string) bool {
+	index := 0
+	for _, character := range text {
+		if index >= len(cluster) || cluster[index] != character {
+			return false
+		}
+		index++
+	}
+	return index == len(cluster)
 }

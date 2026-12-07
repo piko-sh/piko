@@ -19,6 +19,7 @@
 package bootstrap
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
@@ -29,6 +30,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/bootstrap/runtimeservices"
 	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/coordinator/coordinator_adapters"
 	"piko.sh/piko/internal/coordinator/coordinator_domain"
@@ -281,4 +284,38 @@ func TestBuildResultCacheOptions_OnlyTheEditorKeepsAHistory(t *testing.T) {
 	assert.Len(t, (&Container{typeOrigin: typeOriginEditor}).buildResultCacheOptions(), 1)
 	assert.Empty(t, (&Container{typeOrigin: typeOriginBuild}).buildResultCacheOptions())
 	assert.Empty(t, (&Container{}).buildResultCacheOptions())
+}
+
+type stubBodyRenderer struct{}
+
+func (stubBodyRenderer) RenderDirectBodyToString(context.Context, *ast_domain.TemplateAST, string) (string, error) {
+	return "", nil
+}
+
+func TestWithdrawRuntimeBodyRenderer(t *testing.T) {
+	testCases := []struct {
+		name         string
+		global       bool
+		wantRenderer bool
+	}{
+		{name: "the global container withdraws its renderer on shutdown", global: true, wantRenderer: false},
+		{name: "a container that is not the global one leaves the renderer alone", global: false, wantRenderer: true},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			c := NewContainer()
+			installGlobalContainer(t, nil)
+			if testCase.global {
+				installGlobalContainer(t, c)
+			}
+			runtimeservices.SetBodyRendererSource(func() runtimeservices.BodyRenderer { return stubBodyRenderer{} })
+			t.Cleanup(func() { runtimeservices.SetBodyRendererSource(nil) })
+
+			require.NoError(t, c.withdrawRuntimeBodyRenderer(t.Context()))
+
+			_, published := runtimeservices.AppBodyRenderer()
+			assert.Equal(t, testCase.wantRenderer, published)
+		})
+	}
 }

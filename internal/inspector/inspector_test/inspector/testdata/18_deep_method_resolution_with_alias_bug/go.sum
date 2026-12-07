@@ -36,3 +36,5 @@ piko.sh/safedisk v0.3.0 h1:qQZdhppiUeeuLCmIZBCH/8Zb7PdsIvfT6pOsNlIy/Qg=
 piko.sh/safedisk v0.3.0/go.mod h1:9Z3rpNdYrlEUQEMPg28+mXkBOR6t2lwl9nhtMkam4eo=
 piko.sh/sharded v0.2.0 h1:9spTqqizGJcwUJb9vMzjs4NWUePnO7XbvsdPlvK0iqc=
 piko.sh/sharded v0.2.0/go.mod h1:4K/DYnhperyFVeLTiNXplS2JQUbFZSdECOwEngcfqzE=
+piko.sh/stablepool v0.3.0 h1:vbHdRe/BP9cslgM43NkHJx18JLHdNrw/hqAaMXJKkY4=
+piko.sh/stablepool v0.3.0/go.mod h1:ixKrSj5x1POYtMS22eKXbnox2z4RqvqcZcm0dyZhcL0=

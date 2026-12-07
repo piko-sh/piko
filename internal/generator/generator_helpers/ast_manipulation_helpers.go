@@ -20,10 +20,10 @@ package generator_helpers
 
 import (
 	"fmt"
+	"reflect"
 	"strconv"
 
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/wdk/maths"
 )
 
 const (
@@ -88,56 +88,26 @@ func GetContentAST(collectionData any) *ast_domain.TemplateAST {
 
 // ValueToString converts a value to its string form.
 //
-// It handles common Go types such as strings, numbers, and booleans in a fast way. For
-// other types, it uses the Stringer interface if available, or falls back to fmt.Sprintf.
+// It delegates to ast_domain.FormatValueText, the single value-to-text owner shared with
+// the HTML target's runtime formatter, so the tree and HTML targets render the same text
+// for the same value.
 //
 // Takes value (any) which is the value to convert.
 //
-// Returns string which is the string form of the value, or an empty string if value is
-// nil.
+// Returns string which is empty for nil and for every nil pointer.
 func ValueToString(value any) string {
-	if value == nil {
-		return ""
-	}
-	switch v := value.(type) {
-	case string:
-		return v
-	case []byte:
-		return string(v)
-	case bool:
-		return strconv.FormatBool(v)
-	case int:
-		return strconv.Itoa(v)
-	case int8, int16, int32, int64:
-		return signedIntToString(value)
-	case uint:
-		return strconv.FormatUint(uint64(v), baseDecimal)
-	case uint8, uint16, uint32, uint64:
-		return unsignedIntToString(value)
-	case float32:
-		return strconv.FormatFloat(float64(v), 'f', -1, 32)
-	case float64:
-		return strconv.FormatFloat(v, 'f', -1, 64)
-	case maths.Decimal, *maths.Decimal, maths.BigInt, *maths.BigInt, maths.Money, *maths.Money:
-		return mathsTypeToString(value)
-	}
-
-	if stringer, ok := value.(fmt.Stringer); ok {
-		return stringer.String()
-	}
-
-	return fmt.Sprintf("%v", value)
+	return ast_domain.FormatValueText(value)
 }
 
 // PointerValueToString converts a pointer value to its string representation.
 //
-// It safely dereferences common pointer types and returns an empty string for nil. This
-// is used by the template engine for rendering optional/nullable fields.
+// Pointers to string, int, int64, bool and float64 render as their underlying values.
+// Other pointer types retain an & prefix for each non-nil pointer.
 //
 // Takes value (any) which is the pointer value to convert.
 //
-// Returns string which is the dereferenced value as a string, or an empty string if value
-// is nil.
+// Returns string which is empty for nil and nil pointers of the five types above. Other
+// nil pointers render as <nil>.
 func PointerValueToString(value any) string {
 	if value == nil {
 		return ""
@@ -169,80 +139,9 @@ func PointerValueToString(value any) string {
 		}
 		return strconv.FormatFloat(*v, 'f', -1, 64)
 	default:
+		if ast_domain.TypeHasPointer(reflect.TypeOf(value)) {
+			return ast_domain.FormatDereferenced(value)
+		}
 		return fmt.Sprintf("%v", value)
-	}
-}
-
-// signedIntToString converts a signed integer value to its string form.
-//
-// Takes value (any) which is an int8, int16, int32, or int64 value.
-//
-// Returns string which is the decimal string representation.
-func signedIntToString(value any) string {
-	switch v := value.(type) {
-	case int8:
-		return strconv.FormatInt(int64(v), baseDecimal)
-	case int16:
-		return strconv.FormatInt(int64(v), baseDecimal)
-	case int32:
-		return strconv.FormatInt(int64(v), baseDecimal)
-	case int64:
-		return strconv.FormatInt(v, baseDecimal)
-	default:
-		return ""
-	}
-}
-
-// unsignedIntToString converts an unsigned integer value to its string form.
-//
-// Takes value (any) which is a uint8, uint16, uint32, or uint64 value.
-//
-// Returns string which is the decimal string representation.
-func unsignedIntToString(value any) string {
-	switch v := value.(type) {
-	case uint8:
-		return strconv.FormatUint(uint64(v), baseDecimal)
-	case uint16:
-		return strconv.FormatUint(uint64(v), baseDecimal)
-	case uint32:
-		return strconv.FormatUint(uint64(v), baseDecimal)
-	case uint64:
-		return strconv.FormatUint(v, baseDecimal)
-	default:
-		return ""
-	}
-}
-
-// mathsTypeToString converts a maths.Decimal, maths.BigInt, or maths.Money value (or
-// pointer) to its string form.
-//
-// Takes value (any) which is a maths type value or pointer.
-//
-// Returns string which is the formatted string, or empty for nil pointers.
-func mathsTypeToString(value any) string {
-	switch v := value.(type) {
-	case maths.Decimal:
-		return v.MustString()
-	case *maths.Decimal:
-		if v == nil {
-			return ""
-		}
-		return v.MustString()
-	case maths.BigInt:
-		return v.MustString()
-	case *maths.BigInt:
-		if v == nil {
-			return ""
-		}
-		return v.MustString()
-	case maths.Money:
-		return v.MustString()
-	case *maths.Money:
-		if v == nil {
-			return ""
-		}
-		return v.MustString()
-	default:
-		return ""
 	}
 }

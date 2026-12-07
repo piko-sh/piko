@@ -125,9 +125,7 @@ func (qp *QueryProcessor) Search(
 		scoredResults = qp.filterByMinScore(scoredResults, config.MinScore)
 	}
 
-	slices.SortFunc(scoredResults, func(a, b QueryResult) int {
-		return cmp.Compare(b.Score, a.Score)
-	})
+	slices.SortFunc(scoredResults, compareQueryResults)
 
 	scoredResults = qp.applyPagination(scoredResults, config.Limit, config.Offset)
 
@@ -574,4 +572,20 @@ func addPostingsToCandidates(postings []PostingInfo, candidates map[uint32]bool)
 	for _, posting := range postings {
 		candidates[posting.DocumentID] = true
 	}
+}
+
+// compareQueryResults orders results by descending score, breaking ties by ascending
+// document ID, so equal scores always come back in the same order whatever order the
+// candidates were scored in.
+//
+// Takes a (QueryResult) which is the first result.
+// Takes b (QueryResult) which is the second result.
+//
+// Returns int which is negative when a sorts first, positive when b does, and zero only
+// for the same document.
+func compareQueryResults(a, b QueryResult) int {
+	if byScore := cmp.Compare(b.Score, a.Score); byScore != 0 {
+		return byScore
+	}
+	return cmp.Compare(a.DocumentID, b.DocumentID)
 }

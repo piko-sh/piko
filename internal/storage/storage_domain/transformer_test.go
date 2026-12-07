@@ -995,6 +995,101 @@ func TestTransformerWrapper_Get_ReplaysRecordedOrderAfterPriorityChange(t *testi
 	assert.Equal(t, "payload", string(data), "reads must reverse the recorded order, not the current priorities")
 }
 
+func strictPrefixTransformer(name string, priority int, prefix string) *mockTransformer {
+	transformer := prefixTransformer(name, priority, prefix)
+	transformer.reverseFunction = func(_ context.Context, input io.Reader, _ any) (io.Reader, error) {
+		data, err := io.ReadAll(input)
+		if err != nil {
+			return nil, err
+		}
+		trimmed, found := strings.CutPrefix(string(data), prefix)
+		if !found {
+			return nil, errors.New("invalid header: missing prefix " + prefix)
+		}
+		return strings.NewReader(trimmed), nil
+	}
+	return transformer
+}
+
+func readThroughWrapper(t *testing.T, wrapper *storage_domain.TransformerWrapper, params storage_dto.GetParams) (string, error) {
+	t.Helper()
+
+	result, err := wrapper.Get(t.Context(), params)
+	if err != nil {
+		return "", err
+	}
+	defer func() { _ = result.Close() }()
+
+	data, err := io.ReadAll(result)
+	return string(data), err
+}
+
+func TestTransformerWrapper_Get_RecordedOrderOverridesConfiguredOrder(t *testing.T) {
+	mockProvider := provider_mock.NewMockStorageProvider()
+
+	writeRegistry := storage_domain.NewTransformerRegistry()
+	require.NoError(t, writeRegistry.Register(strictPrefixTransformer("strictA", 100, "A-")))
+	require.NoError(t, writeRegistry.Register(strictPrefixTransformer("strictB", 200, "B-")))
+	writer := storage_domain.NewTransformerWrapper(mockProvider, writeRegistry, &storage_dto.TransformConfig{
+		EnabledTransformers: []string{"strictA", "strictB"},
+		TransformerOptions:  make(map[string]any),
+	}, "test-provider")
+
+	require.NoError(t, writer.Put(t.Context(), &storage_dto.PutParams{
+		Repository:  "repo",
+		Key:         "configured.txt",
+		Reader:      strings.NewReader("payload"),
+		Size:        int64(len("payload")),
+		ContentType: "text/plain",
+	}))
+
+	stored, found := mockProvider.GetObjectData("repo", "configured.txt")
+	require.True(t, found)
+	require.Equal(t, "B-A-payload", string(stored))
+
+	swappedConfig := &storage_dto.TransformConfig{
+		EnabledTransformers: []string{"strictB", "strictA"},
+		TransformerOptions:  make(map[string]any),
+	}
+	readRegistry := storage_domain.NewTransformerRegistry()
+	require.NoError(t, readRegistry.Register(strictPrefixTransformer("strictA", 200, "A-")))
+	require.NoError(t, readRegistry.Register(strictPrefixTransformer("strictB", 100, "B-")))
+	reader := storage_domain.NewTransformerWrapper(mockProvider, readRegistry, swappedConfig, "test-provider")
+
+	data, err := readThroughWrapper(t, reader, storage_dto.GetParams{Repository: "repo", Key: "configured.txt"})
+	require.NoError(t, err, "a swapped default configuration must not change how a recorded object is reversed")
+	assert.Equal(t, "payload", data)
+
+	data, err = readThroughWrapper(t, reader, storage_dto.GetParams{
+		Repository:      "repo",
+		Key:             "configured.txt",
+		TransformConfig: swappedConfig,
+	})
+	require.NoError(t, err, "a swapped per-request configuration must not change how a recorded object is reversed")
+	assert.Equal(t, "payload", data)
+}
+
+func TestTransformerWrapper_Get_RecordedOrderIsNotResortedByPriority(t *testing.T) {
+	wrapper, mockProvider, _ := newTestWrapperSetup(t,
+		strictPrefixTransformer("strictA", 100, "A-"),
+		strictPrefixTransformer("strictB", 200, "B-"),
+	)
+
+	require.NoError(t, mockProvider.Put(t.Context(), &storage_dto.PutParams{
+		Repository: "repo",
+		Key:        "mislabelled.txt",
+		Reader:     strings.NewReader("B-A-payload"),
+		Size:       int64(len("B-A-payload")),
+		Metadata:   map[string]string{"x-piko-transformers": `["strictB","strictA"]`},
+	}))
+
+	_, err := readThroughWrapper(t, wrapper, storage_dto.GetParams{Repository: "repo", Key: "mislabelled.txt"})
+	require.Error(t, err,
+		"the recorded order is authoritative; re-sorting it by priority would mask metadata that disagrees with the bytes")
+	assert.Contains(t, err.Error(), "strictA",
+		"the reverse must start from the last recorded transformer, strictA")
+}
+
 func TestTransformerWrapper_Get_RecordedUnknownTransformer(t *testing.T) {
 	wrapper, mockProvider, _ := newTestWrapperSetup(t, uppercaseTransformer("upper", 100))
 

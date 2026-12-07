@@ -21,11 +21,36 @@
 package image_provider_vips
 
 import (
+	"fmt"
+	"os"
 	"testing"
 
 	"go.uber.org/goleak"
 )
 
 func TestMain(m *testing.M) {
-	goleak.VerifyTestMain(m)
+	os.Exit(runTests(m))
+}
+
+func runTests(m *testing.M) int {
+	keepAlive, err := NewProvider(Config{})
+	if err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "starting the shared vips provider: %v\n", err)
+		return 1
+	}
+
+	exitCode := m.Run()
+
+	if err := keepAlive.Close(); err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "closing the shared vips provider: %v\n", err)
+		return 1
+	}
+	if exitCode != 0 {
+		return exitCode
+	}
+	if err := goleak.Find(); err != nil {
+		_, _ = fmt.Fprintf(os.Stderr, "goleak: %v\n", err)
+		return 1
+	}
+	return 0
 }

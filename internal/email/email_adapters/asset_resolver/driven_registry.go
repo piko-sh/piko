@@ -63,7 +63,7 @@ func (a *adapter) ResolveAsset(ctx context.Context, request *email_dto.EmailAsse
 		return nil, fmt.Errorf("fetching artefact for email asset: %w", err)
 	}
 
-	matchingVariant, fallbackUsed, err := a.selectVariant(artefact.ActualVariants, request)
+	matchingVariant, fallbackUsed, err := a.selectVariant(artefact, request)
 	if err != nil {
 		l.ReportError(ctx, span, err, "No variants available")
 		return nil, fmt.Errorf("selecting variant for email asset: %w", err)
@@ -159,8 +159,7 @@ func (a *adapter) fetchArtefact(
 
 // selectVariant finds the best matching variant using the fallback strategy.
 //
-// Takes variants ([]registry_dto.Variant) which contains the available variants to choose
-// from.
+// Takes artefact (*registry_dto.ArtefactMeta) which holds the available variants.
 // Takes request (*email_dto.EmailAssetRequest) which specifies the desired profile,
 // width, and density.
 //
@@ -168,10 +167,10 @@ func (a *adapter) fetchArtefact(
 // Returns string which describes the fallback used, or empty if exact match.
 // Returns error when no usable variants are available.
 func (a *adapter) selectVariant(
-	variants []registry_dto.Variant,
+	artefact *registry_dto.ArtefactMeta,
 	request *email_dto.EmailAssetRequest,
 ) (*registry_dto.Variant, string, error) {
-	matchingVariant, fallbackUsed := a.findBestMatchingVariant(variants, request)
+	matchingVariant, fallbackUsed := a.findBestMatchingVariant(artefact, request)
 
 	if matchingVariant == nil {
 		err := fmt.Errorf("no usable variants found for asset '%s' (tried profile, source, and any available variant)", request.SourcePath)
@@ -217,49 +216,50 @@ func (a *adapter) fetchVariantContent(
 // findBestMatchingVariant selects the most suitable variant for an email asset request
 // using a step-by-step fallback strategy.
 //
-// Takes variants ([]registry_dto.Variant) which contains the available image variants to
-// choose from.
+// Takes artefact (*registry_dto.ArtefactMeta) which holds the variants to search.
 // Takes request (*email_dto.EmailAssetRequest) which specifies the desired profile,
 // width, and density.
 //
-// Returns *registry_dto.Variant which is the best matching variant, or nil if variants is
-// empty.
+// Returns *registry_dto.Variant which is the best matching variant, or nil if the
+// artefact has no variants.
 // Returns string which describes the fallback used, or empty if an exact match is found.
 //
 // Fallback strategy: 1. Exact match: profile + width + density (if all specified). 2.
 // Profile + width: ignore density mismatch. 3. Profile only: ignore width and density
 // mismatches. 4. Width + density: ignore profile (use any variant with matching size). 5.
 // Source variant: the original unmodified file. 6. Any available variant: last resort
-// (e.g., compressed versions).
+// (e.g., compressed versions). Within each step the choice among matching variants is the
+// registry's (registry_dto.ArtefactMeta.ServableVariantMatching), so a variant made from
+// a replaced source never wins over one made from the source the registry serves.
 func (*adapter) findBestMatchingVariant(
-	variants []registry_dto.Variant,
+	artefact *registry_dto.ArtefactMeta,
 	request *email_dto.EmailAssetRequest,
 ) (*registry_dto.Variant, string) {
-	if len(variants) == 0 {
+	if len(artefact.ActualVariants) == 0 {
 		return nil, ""
 	}
 
-	if variant := findExactMatch(variants, request); variant != nil {
+	if variant := findExactMatch(artefact, request); variant != nil {
 		return variant, ""
 	}
 
-	if variant := findProfileAndWidthMatch(variants, request); variant != nil {
+	if variant := findProfileAndWidthMatch(artefact, request); variant != nil {
 		return variant, fmt.Sprintf("profile and width match, but density '%s' not available", request.Density)
 	}
 
-	if variant := findProfileOnlyMatch(variants, request); variant != nil {
+	if variant := findProfileOnlyMatch(artefact, request); variant != nil {
 		return variant, "profile matches, but requested width/density not available"
 	}
 
-	if variant := findDimensionMatch(variants, request); variant != nil {
+	if variant := findDimensionMatch(artefact, request); variant != nil {
 		return variant, fmt.Sprintf("width/density match, but profile '%s' not configured", request.Profile)
 	}
 
-	if variant := findSourceVariant(variants); variant != nil {
+	if variant := findSourceVariant(artefact); variant != nil {
 		return variant, "using source variant (no matching responsive variants found)"
 	}
 
-	return &variants[0], "using first available variant (no source or matching variants found)"
+	return &artefact.ActualVariants[0], "using first available variant (no source or matching variants found)"
 }
 
 // New creates a new asset resolver adapter that wraps the registry service.
@@ -370,111 +370,85 @@ func extractFilename(sourcePath string) string {
 
 // findExactMatch searches for a variant that matches profile, width, and density exactly.
 //
-// Takes variants ([]registry_dto.Variant) which is the list of variants to search
-// through.
+// Takes artefact (*registry_dto.ArtefactMeta) which holds the variants to search.
 // Takes request (*email_dto.EmailAssetRequest) which specifies the profile, width, and
 // density to match.
 //
-// Returns *registry_dto.Variant which is the first matching variant, or nil if no exact
-// match is found.
-func findExactMatch(variants []registry_dto.Variant, request *email_dto.EmailAssetRequest) *registry_dto.Variant {
-	for i := range variants {
-		v := &variants[i]
-		if variantMatchesProfile(v, request.Profile) &&
+// Returns *registry_dto.Variant which is the servable matching variant, or nil if no
+// exact match is found.
+func findExactMatch(artefact *registry_dto.ArtefactMeta, request *email_dto.EmailAssetRequest) *registry_dto.Variant {
+	return artefact.ServableVariantMatching(func(v *registry_dto.Variant) bool {
+		return variantMatchesProfile(v, request.Profile) &&
 			variantMatchesWidth(v, request.Width) &&
-			variantMatchesDensity(v, request.Density) {
-			return v
-		}
-	}
-	return nil
+			variantMatchesDensity(v, request.Density)
+	}, "")
 }
 
 // findProfileAndWidthMatch finds a variant that matches the profile and width, ignoring
 // density. This only applies when density was requested.
 //
-// Takes variants ([]registry_dto.Variant) which provides the list of variants to search.
+// Takes artefact (*registry_dto.ArtefactMeta) which holds the variants to search.
 // Takes request (*email_dto.EmailAssetRequest) which specifies the profile and width to
 // match.
 //
-// Returns *registry_dto.Variant which is the first matching variant, or nil if no match
-// is found or density was not requested.
-func findProfileAndWidthMatch(variants []registry_dto.Variant, request *email_dto.EmailAssetRequest) *registry_dto.Variant {
+// Returns *registry_dto.Variant which is the servable matching variant, or nil if no
+// match is found or density was not requested.
+func findProfileAndWidthMatch(artefact *registry_dto.ArtefactMeta, request *email_dto.EmailAssetRequest) *registry_dto.Variant {
 	if request.Density == "" {
 		return nil
 	}
 
-	for i := range variants {
-		v := &variants[i]
-		if variantMatchesProfile(v, request.Profile) && variantMatchesWidth(v, request.Width) {
-			return v
-		}
-	}
-	return nil
+	return artefact.ServableVariantMatching(func(v *registry_dto.Variant) bool {
+		return variantMatchesProfile(v, request.Profile) && variantMatchesWidth(v, request.Width)
+	}, "")
 }
 
 // findProfileOnlyMatch searches for a variant that matches only the profile, without
 // checking dimensions. This is used as a fallback when width or density was requested but
 // no exact match was found.
 //
-// Takes variants ([]registry_dto.Variant) which contains the available variants to search
-// through.
+// Takes artefact (*registry_dto.ArtefactMeta) which holds the variants to search.
 // Takes request (*email_dto.EmailAssetRequest) which specifies the profile and dimension
 // criteria.
 //
-// Returns *registry_dto.Variant which is the first matching variant, or nil if no match
-// is found or no dimensions were requested.
-func findProfileOnlyMatch(variants []registry_dto.Variant, request *email_dto.EmailAssetRequest) *registry_dto.Variant {
+// Returns *registry_dto.Variant which is the servable matching variant, or nil if no
+// match is found or no dimensions were requested.
+func findProfileOnlyMatch(artefact *registry_dto.ArtefactMeta, request *email_dto.EmailAssetRequest) *registry_dto.Variant {
 	if request.Width == 0 && request.Density == "" {
 		return nil
 	}
 
-	for i := range variants {
-		v := &variants[i]
-		if variantMatchesProfile(v, request.Profile) {
-			return v
-		}
-	}
-	return nil
+	return artefact.ServableVariantMatching(func(v *registry_dto.Variant) bool {
+		return variantMatchesProfile(v, request.Profile)
+	}, "")
 }
 
 // findDimensionMatch searches for a variant that matches the requested width and density,
 // without checking the profile. This only runs if a profile was originally requested.
 //
-// Takes variants ([]registry_dto.Variant) which contains the image variants to search
-// through.
+// Takes artefact (*registry_dto.ArtefactMeta) which holds the variants to search.
 // Takes request (*email_dto.EmailAssetRequest) which specifies the desired width,
 // density, and profile values.
 //
-// Returns *registry_dto.Variant which is the first matching variant, or nil if no match
-// is found or if no profile was requested.
-func findDimensionMatch(variants []registry_dto.Variant, request *email_dto.EmailAssetRequest) *registry_dto.Variant {
+// Returns *registry_dto.Variant which is the servable matching variant, or nil if no
+// match is found or if no profile was requested.
+func findDimensionMatch(artefact *registry_dto.ArtefactMeta, request *email_dto.EmailAssetRequest) *registry_dto.Variant {
 	if request.Profile == "" {
 		return nil
 	}
 
-	for i := range variants {
-		v := &variants[i]
-		if variantMatchesWidth(v, request.Width) && variantMatchesDensity(v, request.Density) {
-			return v
-		}
-	}
-	return nil
+	return artefact.ServableVariantMatching(func(v *registry_dto.Variant) bool {
+		return variantMatchesWidth(v, request.Width) && variantMatchesDensity(v, request.Density)
+	}, "")
 }
 
 // findSourceVariant searches for the source variant in a list of variants.
 //
-// Takes variants ([]registry_dto.Variant) which is the list of variants to search
-// through.
+// Takes artefact (*registry_dto.ArtefactMeta) which holds the variants to search.
 //
-// Returns *registry_dto.Variant which is the source variant, or nil if not found.
-func findSourceVariant(variants []registry_dto.Variant) *registry_dto.Variant {
-	for i := range variants {
-		v := &variants[i]
-		if v.VariantID == "source" {
-			return v
-		}
-	}
-	return nil
+// Returns *registry_dto.Variant which is the served source variant, or nil if not found.
+func findSourceVariant(artefact *registry_dto.ArtefactMeta) *registry_dto.Variant {
+	return artefact.ServableVariantByID("source", "")
 }
 
 // variantMatchesProfile checks if a variant's ID matches the given profile.

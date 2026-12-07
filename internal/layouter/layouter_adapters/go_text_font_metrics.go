@@ -23,7 +23,9 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strings"
 	"sync"
+	"unicode/utf8"
 
 	"github.com/go-text/typesetting/di"
 	"github.com/go-text/typesetting/font"
@@ -43,6 +45,28 @@ const (
 	// variableWeightStep is the increment between weight stops when registering a variable
 	// font's weight axis.
 	variableWeightStep = 100
+
+	// shapeCacheMaxEntries limits the size of shapeCache. When it is full the whole cache is
+	// emptied instead of removing single entries, which keeps the fast path simple.
+	shapeCacheMaxEntries = 8192
+
+	// shapeCacheInitialCapacity is the starting capacity of shapeCache.
+	shapeCacheInitialCapacity = shapeCacheMaxEntries / 8
+
+	// shapeCacheMaxTextBytes is the longest text, in bytes, that shapeCache stores. Line
+	// breaking repeats short words and segments, while long texts are rarely shaped twice
+	// and would make each entry costly to keep.
+	shapeCacheMaxTextBytes = 1024
+
+	// defaultShapeCacheMaxBytes is the default byte budget for shapeCache entries (text keys
+	// plus positioned glyph slices).
+	defaultShapeCacheMaxBytes = 32 << 20
+
+	// shapeCacheEntryOverheadBytes approximates per-entry map and struct overhead.
+	shapeCacheEntryOverheadBytes = 128
+
+	// shapeCacheGlyphBytes approximates the memory size of one GlyphPosition element.
+	shapeCacheGlyphBytes = 64
 
 	// fallbackAdvanceFraction is the fraction of the font size used as the advance width
 	// when no matching font is found.
@@ -149,20 +173,70 @@ type shapingSession struct {
 // GoTextFontMetrics implements FontMetricsPort using the go-text/typesetting library for
 // HarfBuzz-based text shaping with full GSUB/GPOS support.
 //
-// It is safe for concurrent use. The registered fonts are immutable after construction;
-// shaping runs on pooled per-goroutine sessions, so concurrent renders never wait on one
-// another.
+// It is safe for concurrent use. The registered fonts do not change after construction,
+// and shaping runs on pooled per-goroutine sessions, so concurrent renders do not wait on
+// one another while shaping. Only writes to the shared shape cache take an exclusive
+// lock.
 type GoTextFontMetrics struct {
+	// sessions pools the per-goroutine shaping state.
+	sessions sync.Pool
+
 	// fonts maps font keys to their parsed records.
 	fonts map[fontKey]*fontRecord
 
-	// sessions pools the per-goroutine shaping state.
-	sessions sync.Pool
+	// shapeCache stores ShapeAndMeasureText results.
+	//
+	// Line breaking shapes the same strings many times while it looks for break points, and
+	// each shape runs a full HarfBuzz pass. The result for a given font, size, direction and
+	// text never changes, so it is safe to reuse. The cache is emptied when it reaches
+	// shapeCacheMaxEntries, and texts longer than shapeCacheMaxTextBytes are not stored, so
+	// large documents cannot grow it without limit. Cached glyph slices are shared between
+	// callers and must not be changed. Guarded by shapeCacheMu.
+	shapeCache map[shapeCacheKey]shapeCacheEntry
 
 	// fallback lists every font record in registration order. It is the deterministic order
 	// used when resolving descriptors without an exact match and when searching for a font
 	// that covers a character.
 	fallback []*fontRecord
+
+	// shapeCacheBytes tracks the estimated byte size currently held in shapeCache. Guarded
+	// by shapeCacheMu.
+	shapeCacheBytes int
+
+	// shapeCacheMaxBytes limits cached shaping data in estimated bytes under shapeCacheMu.
+	shapeCacheMaxBytes int
+
+	// shapeCacheMu guards shapeCache, shapeCacheBytes, and shapeCacheMaxBytes.
+	//
+	// Shaping runs outside the lock on pooled sessions. Lookups share a read lock, so only a
+	// cache write makes other callers wait.
+	shapeCacheMu sync.RWMutex
+}
+
+// shapeCacheKey identifies one ShapeAndMeasureText computation.
+type shapeCacheKey struct {
+	// record is the resolved font record. Comparing by pointer is correct because each
+	// record is created once, when the adapter is built.
+	record *fontRecord
+
+	// text is the shaped text. It is cloned before the key is stored, so a long-lived cache
+	// entry never shares memory with a pooled layout arena.
+	text string
+
+	// size is the font size in points.
+	size float64
+
+	// direction is the text direction.
+	direction layouter_domain.DirectionType
+}
+
+// shapeCacheEntry holds one memoised ShapeAndMeasureText result.
+type shapeCacheEntry struct {
+	// glyphs holds the positioned glyphs, shared read-only between callers.
+	glyphs []layouter_domain.GlyphPosition
+
+	// width is the total advance width in points.
+	width float64
 }
 
 // NewGoTextFontMetrics creates a new GoTextFontMetrics from a slice of font registration
@@ -188,11 +262,15 @@ func NewGoTextFontMetrics(entries []layouter_dto.FontEntry) (*GoTextFontMetrics,
 	}
 
 	return &GoTextFontMetrics{
-		fonts: fonts,
 		sessions: sync.Pool{
 			New: func() any { return newShapingSession() },
 		},
-		fallback: fallback,
+		fonts:              fonts,
+		shapeCache:         make(map[shapeCacheKey]shapeCacheEntry, shapeCacheInitialCapacity),
+		fallback:           fallback,
+		shapeCacheBytes:    0,
+		shapeCacheMaxBytes: defaultShapeCacheMaxBytes,
+		shapeCacheMu:       sync.RWMutex{},
 	}, nil
 }
 
@@ -219,7 +297,7 @@ func (s *shapingSession) shape(
 		RunEnd:    len(runes),
 		Direction: mapDirection(direction),
 		Face:      state.face,
-		Size:      fixed.Int26_6(cssPixelSize * fixedPointScale),
+		Size:      cssPixelsToFixedSize(cssPixelSize),
 		Script:    script,
 		Language:  lang,
 	})
@@ -328,10 +406,10 @@ func (m *GoTextFontMetrics) ShapeText(
 // total advance width, giving the same results as ShapeText and MeasureText without
 // shaping the text twice.
 //
-// Takes fontDescriptor (FontDescriptor) which identifies the typeface.
+// Takes fontDescriptor (layouter_domain.FontDescriptor) which identifies the typeface.
 // Takes size (float64) which is the font size in points.
 // Takes text (string) which is the text to shape.
-// Takes direction (DirectionType) which is the text direction.
+// Takes direction (layouter_domain.DirectionType) which is the text direction.
 //
 // Returns []layouter_domain.GlyphPosition which holds one position per output glyph.
 // Returns float64 which is the total advance width in points.
@@ -345,20 +423,39 @@ func (m *GoTextFontMetrics) ShapeAndMeasureText(
 ) ([]layouter_domain.GlyphPosition, float64) {
 	record := m.resolveFont(fontDescriptor)
 	if record == nil {
-		return fallbackShapeText(size, text), float64(len([]rune(text))) * size * fallbackAdvanceFraction
+		return fallbackShapeText(size, text), float64(utf8.RuneCountInString(text)) * size * fallbackAdvanceFraction
+	}
+
+	if text == "" {
+		return nil, 0
+	}
+
+	invalidSize := math.IsNaN(size) || math.IsInf(size, 0) || size <= 0
+	cacheKey := shapeCacheKey{record: record, text: text, size: size, direction: direction}
+	cacheable := !invalidSize && len(text) <= shapeCacheMaxTextBytes
+	if cacheable {
+		if entry, cached := m.lookupShapeResult(cacheKey); cached {
+			return entry.glyphs, entry.width
+		}
 	}
 
 	runes := []rune(text)
-	if len(runes) == 0 {
-		return nil, 0
-	}
 	replaceControlCharacters(runes)
 
 	session := m.acquireSession()
 	output := session.shape(record, runes, size/layouter_domain.PixelsToPoints, direction)
 	m.sessions.Put(session)
 
-	return convertGlyphs(output.Glyphs), fixedToFloat(output.Advance) * layouter_domain.PixelsToPoints
+	entry := shapeCacheEntry{
+		glyphs: convertGlyphs(output.Glyphs),
+		width:  fixedToFloat(output.Advance) * layouter_domain.PixelsToPoints,
+	}
+
+	if cacheable {
+		m.storeShapeResult(cacheKey, entry)
+	}
+
+	return entry.glyphs, entry.width
 }
 
 // GetMetrics returns the vertical metrics (ascent, descent, line gap, cap height,
@@ -493,11 +590,12 @@ func (*GoTextFontMetrics) SplitGraphemeClusters(text string) []string {
 		return nil
 	}
 
+	runes := []rune(text)
 	var seg segmenter.Segmenter
-	seg.Init([]rune(text))
+	seg.Init(runes)
 	iter := seg.GraphemeIterator()
 
-	var clusters []string
+	clusters := make([]string, 0, len(runes))
 	for iter.Next() {
 		clusters = append(clusters, string(iter.Grapheme().Text))
 	}
@@ -513,6 +611,61 @@ func (m *GoTextFontMetrics) acquireSession() *shapingSession {
 		return session
 	}
 	return newShapingSession()
+}
+
+// lookupShapeResult returns the cached shaping result for key, if there is one.
+//
+// Takes key (shapeCacheKey) which identifies the result.
+//
+// Returns shapeCacheEntry which is the cached result.
+// Returns bool which is true when the result was found.
+//
+// Safe for concurrent use. Acquires shapeCacheMu for reading. The returned glyph slice is
+// shared and must not be modified.
+func (m *GoTextFontMetrics) lookupShapeResult(key shapeCacheKey) (shapeCacheEntry, bool) {
+	m.shapeCacheMu.RLock()
+	defer m.shapeCacheMu.RUnlock()
+	entry, found := m.shapeCache[key]
+	return entry, found
+}
+
+// storeShapeResult adds a shaping result to shapeCache, emptying the cache first when
+// either the entry cap or byte budget would be exceeded.
+//
+// The key's text is cloned first. The caller's string may share memory with a pooled
+// layout arena that is reused once the document is released, which would corrupt this
+// long-lived cache. The lookup in ShapeAndMeasureText can use the caller's string because
+// it stays valid for that call.
+//
+// Takes key (shapeCacheKey) which identifies the result.
+// Takes entry (shapeCacheEntry) which is the result to store.
+//
+// Safe for concurrent use. Acquires shapeCacheMu for writing. The stored glyph slice is
+// shared and must not be modified after publication.
+func (m *GoTextFontMetrics) storeShapeResult(key shapeCacheKey, entry shapeCacheEntry) {
+	entryBytes := shapeCacheEntryBytes(key, entry)
+	key.text = strings.Clone(key.text)
+	m.shapeCacheMu.Lock()
+	defer m.shapeCacheMu.Unlock()
+	maxBytes := m.shapeCacheMaxBytes
+	if maxBytes <= 0 {
+		maxBytes = defaultShapeCacheMaxBytes
+	}
+	if entryBytes > maxBytes {
+		return
+	}
+	if m.shapeCache == nil {
+		m.shapeCache = make(map[shapeCacheKey]shapeCacheEntry, shapeCacheInitialCapacity)
+	}
+	if _, exists := m.shapeCache[key]; exists {
+		return
+	}
+	if len(m.shapeCache) >= shapeCacheMaxEntries || m.shapeCacheBytes+entryBytes > maxBytes {
+		clear(m.shapeCache)
+		m.shapeCacheBytes = 0
+	}
+	m.shapeCache[key] = entry
+	m.shapeCacheBytes += entryBytes
 }
 
 // resolveFont looks up the best matching fontRecord for the given descriptor, falling
@@ -758,4 +911,31 @@ func replaceControlCharacters(runes []rune) {
 			runes[i] = ' '
 		}
 	}
+}
+
+// cssPixelsToFixedSize converts a CSS pixel size into go-text's fixed.Int26_6 scale,
+// clamping invalid or overflowing values safely.
+//
+// Takes cssPixelSize (float64) which is the font size in CSS pixels.
+//
+// Returns fixed.Int26_6 which is safe to pass to HarfBuzz shaping.
+func cssPixelsToFixedSize(cssPixelSize float64) fixed.Int26_6 {
+	if math.IsNaN(cssPixelSize) || math.IsInf(cssPixelSize, 0) || cssPixelSize <= 0 {
+		return 0
+	}
+	scaled := cssPixelSize * fixedPointScale
+	if scaled >= float64(math.MaxInt32) {
+		return fixed.Int26_6(math.MaxInt32)
+	}
+	return fixed.Int26_6(safeconv.Int64ToInt32(int64(scaled)))
+}
+
+// shapeCacheEntryBytes estimates the memory footprint of one shapeCache entry in bytes.
+//
+// Takes key (shapeCacheKey) which holds the cached text string.
+// Takes entry (shapeCacheEntry) which holds the cached glyph slice.
+//
+// Returns int which is the estimated byte size of the entry.
+func shapeCacheEntryBytes(key shapeCacheKey, entry shapeCacheEntry) int {
+	return shapeCacheEntryOverheadBytes + len(key.text) + len(entry.glyphs)*shapeCacheGlyphBytes
 }

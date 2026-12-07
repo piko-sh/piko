@@ -280,7 +280,7 @@ func buildPositionedFragment(
 		replacements = childResult.replacements
 	}
 
-	fragment := &Fragment{
+	fragment := newFragmentIn(box.arena, Fragment{
 		Box:           box,
 		Children:      children,
 		OffsetX:       contentX - containingBlock.ContentX,
@@ -291,7 +291,7 @@ func buildPositionedFragment(
 		Border:        ctx.edges.Border,
 		Margin:        ctx.margin,
 		replacements:  replacements,
-	}
+	})
 	writeFragmentsToBoxTree(fragment, containingBlock.ContentX, containingBlock.ContentY)
 }
 

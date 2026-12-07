@@ -40,7 +40,7 @@
 
 <script lang="ts">
     const state = {
-        selectedIndex: 0 as number,
+        selected_index: 0 as number,
         alignment: 'middle' as string,
         has_menu: false as boolean,
         has_fab: false as boolean,
@@ -57,7 +57,7 @@
     function needsSync() {
         const items = pkc.querySelectorAll('[data-nav-item]');
         for (let i = 0; i < items.length; i++) {
-            if (items[i].hasAttribute('data-active') !== (i === state.selectedIndex)) return true;
+            if (items[i].hasAttribute('data-active') !== (i === state.selected_index)) return true;
             if (!items[i].querySelector('[data-nav-indicator]')) return true;
         }
         return false;
@@ -86,7 +86,7 @@
     });
 
     pkc.onUpdated((changedProps) => {
-        if (changedProps.has('selectedIndex')) {
+        if (changedProps.has('selected_index')) {
             syncItems();
         }
     });
@@ -102,7 +102,7 @@
         });
 
         if (index >= 0) {
-            state.selectedIndex = index;
+            state.selected_index = index;
             syncItems();
             pkc.dispatchEvent(new CustomEvent('change', {
                 detail: { index: index },
@@ -145,8 +145,8 @@
     function syncItems() {
         const items = pkc.querySelectorAll('[data-nav-item]');
         items.forEach((item, i) => {
-            item.tabIndex = i === state.selectedIndex ? 0 : -1;
-            if (i === state.selectedIndex) {
+            item.tabIndex = i === state.selected_index ? 0 : -1;
+            if (i === state.selected_index) {
                 item.setAttribute('data-active', '');
             } else {
                 item.removeAttribute('data-active');

@@ -338,7 +338,7 @@ func TestBuildCacheMiddlewareConfig(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			config := buildCacheMiddlewareConfig(testCase.cspConfig, testCase.persistenceDisabled, testCase.coreRuntimeBuild)
+			config := buildCacheMiddlewareConfig(testCase.cspConfig, testCase.persistenceDisabled, testCase.coreRuntimeBuild, 0)
 
 			assert.Equal(t, testCase.wantCSPUsesRequestTokens, config.CSPUsesRequestTokens)
 			assert.Equal(t, testCase.coreRuntimeBuild, config.CoreRuntimeBuild)

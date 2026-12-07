@@ -122,10 +122,16 @@ func (s *coordinatorService) persistEntryOfEvent(
 	if !ok {
 		return
 	}
+	seam := entrySeamFactsOf(result.VirtualModule, event.HashedName)
 	s.annotationPersistence.persist(ctx, key, &entryResult{
-		result:          result,
-		styleDigests:    styleDigests,
-		assetIdentities: assetIdentities,
-		diagnostics:     slices.Clone(event.Diagnostics),
+		result:              result,
+		styleDigests:        styleDigests,
+		assetIdentities:     assetIdentities,
+		shortScopeID:        seam.shortScopeID,
+		closureFingerprint:  seam.closureFingerprint,
+		diagnostics:         slices.Clone(event.Diagnostics),
+		pureRenderSummary:   seam.pureRenderSummary,
+		renderPurity:        seam.renderPurity,
+		clientRuntimeActive: seam.clientRuntimeActive,
 	})
 }

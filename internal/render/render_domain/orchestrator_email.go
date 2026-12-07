@@ -87,10 +87,13 @@ func (ro *RenderOrchestrator) RenderEmail(
 	if err != nil {
 		return []*email_dto.EmailAssetRequest{}, fmt.Errorf("copying the email template %q: %w", opts.PageID, err)
 	}
+	defer ast_domain.PutTree(workingTemplate)
+
 	preservedBlocks := ro.extractPreservedBlocks(workingTemplate)
 	l.Trace(ctx, "Extracted preserved blocks", logger_domain.Int("preserved_blocks_count", len(preservedBlocks)))
 
 	pipelineResult := ro.processEmailPipeline(ctx, workingTemplate, opts.Styling, opts.PremailerOptions, opts.IsPreviewMode, span)
+	defer pipelineResult.release(workingTemplate)
 
 	renderCtx := ro.getRenderContext(ctx, opts.PageID, nil, request, nil)
 	renderCtx.isEmailMode = true
@@ -118,6 +121,10 @@ type emailPipelineResult struct {
 	// HTMLAST holds the parsed HTML template as an abstract syntax tree.
 	HTMLAST *ast_domain.TemplateAST
 
+	// premailedAST holds the pre-inlined AST so the caller can release any distinct tree
+	// only after rendering finishes.
+	premailedAST *ast_domain.TemplateAST
+
 	// BodyInlineStyles contains CSS rules to be added directly to HTML body elements.
 	BodyInlineStyles string
 
@@ -126,6 +133,20 @@ type emailPipelineResult struct {
 
 	// AssetRequests lists the assets requested by Content-ID and is always non-nil.
 	AssetRequests []*email_dto.EmailAssetRequest
+}
+
+// release returns any distinct trees created during the email pipeline to their pools
+// without touching sourceAST.
+//
+// Takes sourceAST (*ast_domain.TemplateAST) which is the caller-owned working template
+// passed into processEmailPipeline.
+func (r emailPipelineResult) release(sourceAST *ast_domain.TemplateAST) {
+	if r.HTMLAST != nil && r.HTMLAST != sourceAST {
+		ast_domain.PutTree(r.HTMLAST)
+	}
+	if r.premailedAST != nil && r.premailedAST != sourceAST && r.premailedAST != r.HTMLAST {
+		ast_domain.PutTree(r.premailedAST)
+	}
 }
 
 // processEmailPipeline runs the premailer and PML transformation pipeline.
@@ -147,21 +168,17 @@ func (ro *RenderOrchestrator) processEmailPipeline(
 ) emailPipelineResult {
 	ctx, l := logger_domain.From(ctx, log)
 	premailedAST, premailerLeftoverCSS := ro.performPremailerPass(ctx, tmplAST, styling, premailerOptions, span)
-	if premailedAST != nil && premailedAST != tmplAST {
-		defer ast_domain.PutTree(premailedAST)
-	}
 
 	htmlAST, pmlGeneratedCSS, assetRequests := ro.performPmlTransformation(ctx, premailedAST, isPreviewMode)
 	if htmlAST == nil {
 		l.Warn(ctx, "PikoML transformation returned nil AST, using pre-inlined AST as fallback")
 		htmlAST = premailedAST
-	} else if htmlAST != premailedAST {
-		defer ast_domain.PutTree(htmlAST)
 	}
 
 	bodyInlineStyles, finalCombinedCSS := combineEmailCSS(ctx, premailerLeftoverCSS, pmlGeneratedCSS)
 	return emailPipelineResult{
 		HTMLAST:          htmlAST,
+		premailedAST:     premailedAST,
 		BodyInlineStyles: bodyInlineStyles,
 		FinalCSS:         finalCombinedCSS,
 		AssetRequests:    assetRequests,

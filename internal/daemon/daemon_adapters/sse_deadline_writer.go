@@ -21,11 +21,14 @@ package daemon_adapters
 import (
 	"net/http"
 	"time"
+
+	"piko.sh/piko/internal/daemon/daemon_dto"
 )
 
 // sseDeadlineWriter wraps an http.ResponseWriter and applies a per-write deadline before
-// each Write call so a slow consumer cannot hold the connection open indefinitely. The
-// wrapper preserves http.Flusher semantics for SSE streaming.
+// each Write call so a slow consumer cannot hold the connection open indefinitely. It
+// omits http.Flusher so non-flushing engines are never masked; flush-capable writers are
+// wrapped in sseDeadlineFlusherWriter.
 type sseDeadlineWriter struct {
 	// ResponseWriter is the underlying writer the deadline is applied to.
 	http.ResponseWriter
@@ -37,23 +40,10 @@ type sseDeadlineWriter struct {
 	timeout time.Duration
 }
 
-// newSSEDeadlineWriter wraps w so each subsequent Write call is preceded by
-// SetWriteDeadline(now + timeout). When timeout is non-positive the wrapper is returned
-// unmodified for callers that prefer to disable the deadline.
-//
-// Takes w (http.ResponseWriter) which is the underlying writer for the SSE response.
-// Takes timeout (time.Duration) which bounds individual write durations.
-//
-// Returns http.ResponseWriter which applies the deadline before each write.
-func newSSEDeadlineWriter(w http.ResponseWriter, timeout time.Duration) http.ResponseWriter {
-	if timeout <= 0 {
-		return w
-	}
-	return &sseDeadlineWriter{
-		ResponseWriter: w,
-		controller:     http.NewResponseController(w),
-		timeout:        timeout,
-	}
+// sseDeadlineFlusherWriter extends sseDeadlineWriter with http.Flusher for underlying
+// response writers that genuinely support flushing.
+type sseDeadlineFlusherWriter struct {
+	sseDeadlineWriter
 }
 
 // Write applies the configured write deadline to the underlying connection and forwards
@@ -69,19 +59,39 @@ func (w *sseDeadlineWriter) Write(p []byte) (int, error) {
 	return w.ResponseWriter.Write(p)
 }
 
-// Flush forwards Flush to the underlying writer's controller so SSE clients receive
-// events immediately.
-//
-// Returns nothing; flush errors are ignored, mirroring the standard http.Flusher
-// contract.
-func (w *sseDeadlineWriter) Flush() {
-	_ = w.controller.Flush()
-}
-
 // Unwrap exposes the wrapped writer for response controllers that walk wrappers via the
 // Unwrap convention.
 //
 // Returns http.ResponseWriter which is the wrapped writer.
 func (w *sseDeadlineWriter) Unwrap() http.ResponseWriter {
 	return w.ResponseWriter
+}
+
+// Flush sends buffered SSE events and ignores flush errors, as http.Flusher does.
+func (w *sseDeadlineFlusherWriter) Flush() {
+	_ = w.controller.Flush()
+}
+
+// newSSEDeadlineWriter wraps w so each subsequent Write call is preceded by
+// SetWriteDeadline(now + timeout). When timeout is non-positive the writer is returned
+// unmodified for callers that prefer to disable the deadline.
+//
+// Takes w (http.ResponseWriter) which is the underlying writer for the SSE response.
+// Takes timeout (time.Duration) which bounds individual write durations.
+//
+// Returns http.ResponseWriter which applies the deadline before each write, implementing
+// http.Flusher only when w supports flushing.
+func newSSEDeadlineWriter(w http.ResponseWriter, timeout time.Duration) http.ResponseWriter {
+	if timeout <= 0 {
+		return w
+	}
+	base := sseDeadlineWriter{
+		ResponseWriter: w,
+		controller:     http.NewResponseController(w),
+		timeout:        timeout,
+	}
+	if daemon_dto.SupportsFlushing(w) {
+		return &sseDeadlineFlusherWriter{sseDeadlineWriter: base}
+	}
+	return &base
 }

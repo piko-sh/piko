@@ -324,6 +324,7 @@ describe('BrowserAPIs', () => {
                 locationReload: vi.fn(),
                 historyPushState: vi.fn(),
                 historyReplaceState: vi.fn(),
+                historyBack: vi.fn(),
                 getHistoryState: vi.fn(),
                 addEventListener: vi.fn(),
                 removeEventListener: vi.fn(),

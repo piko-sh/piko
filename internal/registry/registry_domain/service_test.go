@@ -374,9 +374,8 @@ func TestRegistryService_UpsertArtefact(t *testing.T) {
 		f.metaStore.GetArtefactFunc = func(_ context.Context, _ string) (*registry_dto.ArtefactMeta, error) {
 			return existingArtefact, nil
 		}
-		f.blobStore.PutFunc = func(_ context.Context, _ string, r io.Reader) error {
-			_, _ = io.Copy(io.Discard, r)
-			return nil
+		f.blobStore.ExistsFunc = func(_ context.Context, key string) (bool, error) {
+			return key == expectedFinalKey, nil
 		}
 		var capturedActions []registry_dto.AtomicAction
 		f.metaStore.AtomicUpdateFunc = func(_ context.Context, actions []registry_dto.AtomicAction) error {
@@ -396,7 +395,9 @@ func TestRegistryService_UpsertArtefact(t *testing.T) {
 		assert.Equal(t, artefactID, art.ID)
 		require.Len(t, art.DesiredProfiles, 1)
 		assert.Equal(t, "minified", art.DesiredProfiles[0].Name)
+		assert.Equal(t, int64(0), f.blobStore.PutCallCount.Load(), "stored content is reused, not written again")
 		assert.Equal(t, int64(0), f.blobStore.RenameCallCount.Load())
+		assert.Equal(t, int64(0), f.metaStore.IncrementBlobRefCountCallCount.Load())
 		assert.Equal(t, int64(1), f.eventBus.PublishCallCount.Load())
 	})
 
@@ -784,8 +785,14 @@ func TestRegistryService_UpsertArtefact_ErrorHandling(t *testing.T) {
 	t.Run("MetaStore GetArtefact Failure", func(t *testing.T) {
 		f := setupTest()
 		metaStoreErr := errors.New("database connection lost")
+		wireNewArtefactUpsertMocks(&f)
 		f.metaStore.GetArtefactFunc = func(_ context.Context, _ string) (*registry_dto.ArtefactMeta, error) {
 			return nil, metaStoreErr
+		}
+		var capturedActions []registry_dto.AtomicAction
+		f.metaStore.AtomicUpdateFunc = func(_ context.Context, actions []registry_dto.AtomicAction) error {
+			capturedActions = append(capturedActions, actions...)
+			return nil
 		}
 
 		artefact, err := f.service.UpsertArtefact(f.testContext, artefactID, sourcePath, strings.NewReader(sourceData), storageBackendID, desiredProfiles)
@@ -793,7 +800,14 @@ func TestRegistryService_UpsertArtefact_ErrorHandling(t *testing.T) {
 		require.Error(t, err)
 		assert.ErrorIs(t, err, metaStoreErr)
 		assert.Nil(t, artefact)
-		assert.Equal(t, int64(0), f.blobStore.PutCallCount.Load())
+		assert.Equal(t, int64(1), f.blobStore.PutCallCount.Load(), "the blob is stored before the lock is taken")
+		assert.Equal(t, int64(0), f.metaStore.IncrementBlobRefCountCallCount.Load())
+		require.Len(t, capturedActions, 1, "the stored blob is handed to the collector")
+		assert.Equal(t, registry_dto.ActionTypeAddGCHints, capturedActions[0].Type)
+		require.Len(t, capturedActions[0].GCHints, 1)
+		assert.Equal(t, storageBackendID, capturedActions[0].GCHints[0].BackendID)
+		assert.Contains(t, capturedActions[0].GCHints[0].StorageKey, "source/")
+		assert.Equal(t, int64(0), f.eventBus.PublishCallCount.Load())
 	})
 
 	t.Run("AtomicUpdate Failure", func(t *testing.T) {
@@ -1490,7 +1504,7 @@ func TestFindVariantByID(t *testing.T) {
 	}
 
 	t.Run("Found", func(t *testing.T) {
-		result := registry_domain.FindVariantByID(variants, "minified")
+		result := registry_dto.ActiveVariantByID(variants, "minified")
 
 		require.NotNil(t, result)
 		assert.Equal(t, "minified", result.VariantID)
@@ -1498,13 +1512,13 @@ func TestFindVariantByID(t *testing.T) {
 	})
 
 	t.Run("Not Found", func(t *testing.T) {
-		result := registry_domain.FindVariantByID(variants, "nonexistent")
+		result := registry_dto.ActiveVariantByID(variants, "nonexistent")
 
 		assert.Nil(t, result)
 	})
 
 	t.Run("Empty Slice", func(t *testing.T) {
-		result := registry_domain.FindVariantByID([]registry_dto.Variant{}, "source")
+		result := registry_dto.ActiveVariantByID([]registry_dto.Variant{}, "source")
 
 		assert.Nil(t, result)
 	})
@@ -1824,7 +1838,7 @@ func TestAddVariant_DefaultVariantOrigin(t *testing.T) {
 		artefact, err := service.AddVariant(context.Background(), artefactID, newVariant)
 		require.NoError(t, err)
 		require.NotNil(t, artefact)
-		v := registry_domain.FindVariantByID(artefact.ActualVariants, "min")
+		v := registry_dto.ActiveVariantByID(artefact.ActualVariants, "min")
 		require.NotNil(t, v)
 		return *v
 	}

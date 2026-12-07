@@ -21,7 +21,6 @@
 package pml_test_bench
 
 import (
-	"context"
 	"os"
 	"path/filepath"
 	"testing"
@@ -33,8 +32,9 @@ import (
 	"piko.sh/piko/internal/pml/pml_dto"
 )
 
-func setupEngine() (pml_domain.Transformer, error) {
-	registry, err := pml_components.RegisterBuiltIns(context.Background())
+func setupEngine(b *testing.B) (pml_domain.Transformer, error) {
+	b.Helper()
+	registry, err := pml_components.RegisterBuiltIns(b.Context())
 	if err != nil {
 		return nil, err
 	}
@@ -56,14 +56,16 @@ func loadTemplate(filename string) (string, error) {
 }
 
 func parseAndTransform(b *testing.B, engine pml_domain.Transformer, templateContent string) {
+	b.Helper()
 	config := pml_dto.DefaultConfig()
+	ctx := b.Context()
 
-	ast, err := ast_domain.Parse(context.Background(), templateContent, "benchmark.pk", nil)
+	ast, err := ast_domain.Parse(ctx, templateContent, "benchmark.pk", nil)
 	if err != nil {
 		b.Fatalf("Failed to parse template: %v", err)
 	}
 
-	_, _, diagnostics := engine.Transform(context.Background(), ast, config)
+	_, _, diagnostics := engine.Transform(ctx, ast, config)
 	if len(diagnostics) > 0 {
 		for _, diagnostic := range diagnostics {
 			if diagnostic.Severity == pml_domain.SeverityError {
@@ -74,7 +76,7 @@ func parseAndTransform(b *testing.B, engine pml_domain.Transformer, templateCont
 }
 
 func BenchmarkTransform_SimpleEmail(b *testing.B) {
-	engine, err := setupEngine()
+	engine, err := setupEngine(b)
 	if err != nil {
 		b.Fatalf("Failed to setup engine: %v", err)
 	}
@@ -84,14 +86,13 @@ func BenchmarkTransform_SimpleEmail(b *testing.B) {
 		b.Fatalf("Failed to load template: %v", err)
 	}
 
-	b.ResetTimer()
 	for b.Loop() {
 		parseAndTransform(b, engine, templateContent)
 	}
 }
 
 func BenchmarkTransform_MediumEmail(b *testing.B) {
-	engine, err := setupEngine()
+	engine, err := setupEngine(b)
 	if err != nil {
 		b.Fatalf("Failed to setup engine: %v", err)
 	}
@@ -101,14 +102,13 @@ func BenchmarkTransform_MediumEmail(b *testing.B) {
 		b.Fatalf("Failed to load template: %v", err)
 	}
 
-	b.ResetTimer()
 	for b.Loop() {
 		parseAndTransform(b, engine, templateContent)
 	}
 }
 
 func BenchmarkTransform_ComplexEmail(b *testing.B) {
-	engine, err := setupEngine()
+	engine, err := setupEngine(b)
 	if err != nil {
 		b.Fatalf("Failed to setup engine: %v", err)
 	}
@@ -118,7 +118,6 @@ func BenchmarkTransform_ComplexEmail(b *testing.B) {
 		b.Fatalf("Failed to load template: %v", err)
 	}
 
-	b.ResetTimer()
 	for b.Loop() {
 		parseAndTransform(b, engine, templateContent)
 	}
@@ -129,10 +128,10 @@ func BenchmarkParse_SimpleEmail(b *testing.B) {
 	if err != nil {
 		b.Fatalf("Failed to load template: %v", err)
 	}
+	ctx := b.Context()
 
-	b.ResetTimer()
 	for b.Loop() {
-		_, err := ast_domain.Parse(context.Background(), templateContent, "benchmark.pk", nil)
+		_, err := ast_domain.Parse(ctx, templateContent, "benchmark.pk", nil)
 		if err != nil {
 			b.Fatalf("Parse failed: %v", err)
 		}
@@ -144,10 +143,10 @@ func BenchmarkParse_ComplexEmail(b *testing.B) {
 	if err != nil {
 		b.Fatalf("Failed to load template: %v", err)
 	}
+	ctx := b.Context()
 
-	b.ResetTimer()
 	for b.Loop() {
-		_, err := ast_domain.Parse(context.Background(), templateContent, "benchmark.pk", nil)
+		_, err := ast_domain.Parse(ctx, templateContent, "benchmark.pk", nil)
 		if err != nil {
 			b.Fatalf("Parse failed: %v", err)
 		}
@@ -155,7 +154,7 @@ func BenchmarkParse_ComplexEmail(b *testing.B) {
 }
 
 func BenchmarkTransformOnly_SimpleEmail(b *testing.B) {
-	engine, err := setupEngine()
+	engine, err := setupEngine(b)
 	if err != nil {
 		b.Fatalf("Failed to setup engine: %v", err)
 	}
@@ -165,17 +164,23 @@ func BenchmarkTransformOnly_SimpleEmail(b *testing.B) {
 		b.Fatalf("Failed to load template: %v", err)
 	}
 
-	ast, err := ast_domain.Parse(context.Background(), templateContent, "benchmark.pk", nil)
+	ctx := b.Context()
+	ast, err := ast_domain.Parse(ctx, templateContent, "benchmark.pk", nil)
 	if err != nil {
 		b.Fatalf("Failed to parse template: %v", err)
 	}
 
 	config := pml_dto.DefaultConfig()
 
-	b.ResetTimer()
 	for b.Loop() {
+		b.StopTimer()
+		workingAST, err := ast.DeepClone()
+		if err != nil {
+			b.Fatalf("DeepClone failed: %v", err)
+		}
+		b.StartTimer()
 
-		_, _, diagnostics := engine.Transform(context.Background(), ast, config)
+		_, _, diagnostics := engine.Transform(ctx, workingAST, config)
 		if len(diagnostics) > 0 {
 			for _, diagnostic := range diagnostics {
 				if diagnostic.Severity == pml_domain.SeverityError {
@@ -187,7 +192,7 @@ func BenchmarkTransformOnly_SimpleEmail(b *testing.B) {
 }
 
 func BenchmarkTransformOnly_ComplexEmail(b *testing.B) {
-	engine, err := setupEngine()
+	engine, err := setupEngine(b)
 	if err != nil {
 		b.Fatalf("Failed to setup engine: %v", err)
 	}
@@ -197,17 +202,23 @@ func BenchmarkTransformOnly_ComplexEmail(b *testing.B) {
 		b.Fatalf("Failed to load template: %v", err)
 	}
 
-	ast, err := ast_domain.Parse(context.Background(), templateContent, "benchmark.pk", nil)
+	ctx := b.Context()
+	ast, err := ast_domain.Parse(ctx, templateContent, "benchmark.pk", nil)
 	if err != nil {
 		b.Fatalf("Failed to parse template: %v", err)
 	}
 
 	config := pml_dto.DefaultConfig()
 
-	b.ResetTimer()
 	for b.Loop() {
+		b.StopTimer()
+		workingAST, err := ast.DeepClone()
+		if err != nil {
+			b.Fatalf("DeepClone failed: %v", err)
+		}
+		b.StartTimer()
 
-		_, _, diagnostics := engine.Transform(context.Background(), ast, config)
+		_, _, diagnostics := engine.Transform(ctx, workingAST, config)
 		if len(diagnostics) > 0 {
 			for _, diagnostic := range diagnostics {
 				if diagnostic.Severity == pml_domain.SeverityError {
@@ -219,9 +230,8 @@ func BenchmarkTransformOnly_ComplexEmail(b *testing.B) {
 }
 
 func BenchmarkEngineSetup(b *testing.B) {
-	b.ResetTimer()
 	for b.Loop() {
-		_, err := setupEngine()
+		_, err := setupEngine(b)
 		if err != nil {
 			b.Fatalf("Failed to setup engine: %v", err)
 		}

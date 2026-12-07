@@ -20,6 +20,8 @@ package annotator_domain
 
 import (
 	"context"
+	"encoding/binary"
+	"encoding/hex"
 	"fmt"
 	"maps"
 	"slices"
@@ -35,6 +37,17 @@ import (
 const (
 	// configurationKeyFieldSeparator separates the fields hashed into a configuration key.
 	configurationKeyFieldSeparator = "\x1f"
+
+	// annotationSeamVersion identifies the annotator seam fact schema folded into durable
+	// annotation keys.
+	annotationSeamVersion = "3"
+
+	// seamKeySecondSeed seeds the second half of the 128-bit AnnotationSeamKey digest,
+	// matching coordinator_domain's durableKeySecondSeed.
+	seamKeySecondSeed uint64 = 0x9e3779b97f4a7c15
+
+	// seamKeyHalfBytes is the byte length of each 64-bit half of a 128-bit seam digest.
+	seamKeyHalfBytes = 8
 )
 
 // AnnotationConfigurationKey hashes the service settings that affect annotation.
@@ -62,6 +75,7 @@ func (s *AnnotatorService) AnnotationConfigurationKey(ctx context.Context) (stri
 	}
 	hasher := xxhash.New()
 	for _, field := range []string{
+		"seam-version", annotationSeamVersion,
 		"paths", string(paths),
 		"assets", string(assets),
 		"translations", strings.Join(slices.Sorted(maps.Keys(s.globalTranslationKeys)), "\n"),
@@ -73,6 +87,36 @@ func (s *AnnotatorService) AnnotationConfigurationKey(ctx context.Context) (stri
 		_, _ = hasher.WriteString(configurationKeyFieldSeparator)
 	}
 	return fmt.Sprintf("%016x", hasher.Sum64()), true
+}
+
+// AnnotationSeamKey deterministically folds the annotator seam version, a component's
+// scope closure fingerprint, and the project-wide ClientRuntimeActive flag into a base
+// configuration or surface key.
+//
+// Takes baseKey (string) which is the base configuration or surface key.
+// Takes closureFingerprint (string) which digests the closure's short scope tokens.
+// Takes clientRuntimeActive (bool) which reports whether the project activates the client
+// runtime.
+//
+// Returns string which is the 128-bit hex digest covering all seam inputs.
+func AnnotationSeamKey(baseKey, closureFingerprint string, clientRuntimeActive bool) string {
+	first := xxhash.New()
+	second := xxhash.NewWithSeed(seamKeySecondSeed)
+	for _, field := range []string{
+		"base", baseKey,
+		"seam-version", annotationSeamVersion,
+		"closure-fingerprint", closureFingerprint,
+		"client-runtime-active", strconv.FormatBool(clientRuntimeActive),
+	} {
+		_, _ = first.WriteString(field)
+		_, _ = first.WriteString(configurationKeyFieldSeparator)
+		_, _ = second.WriteString(field)
+		_, _ = second.WriteString(configurationKeyFieldSeparator)
+	}
+	var digest [2 * seamKeyHalfBytes]byte
+	binary.BigEndian.PutUint64(digest[:seamKeyHalfBytes], first.Sum64())
+	binary.BigEndian.PutUint64(digest[seamKeyHalfBytes:], second.Sum64())
+	return hex.EncodeToString(digest[:])
 }
 
 // registeredTagsOf lists a registry's component tags, lower-cased and sorted.

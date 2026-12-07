@@ -107,8 +107,12 @@ func (c *Container) SetStoragePublicBaseURL(baseURL string) {
 // Takes service (storage_domain.Service) which is the custom storage service to use
 // instead of the default.
 func (c *Container) SetStorageService(service storage_domain.Service) {
-	c.storageServiceOverride = service
-	c.storageService = service
+	if !c.applyServiceOverride(serviceNameStorage, service, func() {
+		c.storageServiceOverride = service
+		c.storageService = service
+	}) {
+		return
+	}
 	registerCloseableForShutdown(c.GetAppContext(), "StorageService", service)
 }
 
@@ -119,6 +123,7 @@ func (c *Container) SetStorageService(service storage_domain.Service) {
 // Returns error when the default storage service cannot be created.
 func (c *Container) GetStorageService() (storage_domain.Service, error) {
 	c.storageOnce.Do(func() {
+		c.markServiceResolved(serviceNameStorage)
 		ctx, l := logger_domain.From(c.GetAppContext(), log)
 		if c.storageServiceOverride != nil {
 			l.Internal(ctx, "Using provided StorageService override.")

@@ -38,7 +38,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -78,6 +78,7 @@ var (
 func init() {
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("<div partial=\"pages_main_594861c5\" p-key=\"r.0\"><h1 partial=\"pages_main_594861c5\" p-key=\"r.0:0\">Action Template Invocation Test</h1><form partial=\"pages_main_594861c5\" p-key=\"r.0:1\"><input partial=\"pages_main_594861c5\" p-key=\"r.0:1:0\" type=\"text\" name=\"name\" placeholder=\"Your name\" /><textarea partial=\"pages_main_594861c5\" p-key=\"r.0:1:1\" name=\"message\" placeholder=\"Your message\"></textarea><button partial=\"pages_main_594861c5\" p-key=\"r.0:1:2\" type=\"submit\">Send</button></form></div>")
 }
 func init() {

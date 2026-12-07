@@ -111,3 +111,31 @@ func hasProfileNamed(profiles []registry_dto.NamedProfile, name string) bool {
 	}
 	return false
 }
+
+// keepRenderRegisteredProfiles adds to a build's replacement profiles the existing
+// profiles a render registered that the build does not name.
+//
+// Builds own the profiles they register, so a build upsert replaces them and drops the
+// ones it no longer uses. A profile a render registered belongs to the page that rendered
+// it; no build registers it again and the renderer registers it only once per process, so
+// dropping it would leave its srcset variants never built.
+//
+// Takes existing ([]registry_dto.NamedProfile) which are the artefact's current profiles.
+// Takes incoming ([]registry_dto.NamedProfile) which are the build's profiles.
+//
+// Returns []registry_dto.NamedProfile which is incoming followed by the kept render
+// profiles, or incoming unchanged when none are kept.
+func keepRenderRegisteredProfiles(existing, incoming []registry_dto.NamedProfile) []registry_dto.NamedProfile {
+	var kept []registry_dto.NamedProfile
+	for i := range existing {
+		if registry_dto.IsRenderRegistered(&existing[i].Profile) && !hasProfileNamed(incoming, existing[i].Name) {
+			kept = append(kept, existing[i])
+		}
+	}
+	if len(kept) == 0 {
+		return incoming
+	}
+	merged := make([]registry_dto.NamedProfile, 0, len(incoming)+len(kept))
+	merged = append(merged, incoming...)
+	return append(merged, kept...)
+}

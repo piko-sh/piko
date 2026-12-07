@@ -29,6 +29,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
+	"piko.sh/piko/internal/generator/generator_dto"
 )
 
 func noPropsTypeExpr() goast.Expr {
@@ -568,4 +569,47 @@ func mustParseGoSource(t *testing.T, source string) *goast.File {
 	file, err := parser.ParseFile(fset, "test.go", source, parser.ParseComments)
 	require.NoError(t, err, "failed to parse Go source")
 	return file
+}
+
+func TestBuildInitialRenderCall_CollectionFallbacksNeedCollectionItems(t *testing.T) {
+	t.Parallel()
+
+	result := &annotator_dto.AnnotationResult{
+		VirtualModule: &annotator_dto.VirtualModule{
+			ComponentsByHash: map[string]*annotator_dto.VirtualComponent{
+				"blog_slug": {
+					HashedName: "blog_slug",
+					Source:     &annotator_dto.ParsedComponent{Script: &annotator_dto.ParsedScript{}},
+					RewrittenScriptAST: mustParseGoSource(t, `
+						package main
+						type Props struct {
+							Title string `+"`prop:\"Title\"`"+`
+						}
+						func Render(r *RequestData, props Props) {}
+					`),
+				},
+			},
+		},
+	}
+	readsMetadata := func(request generator_dto.GenerateRequest) bool {
+		statements, diagnostics := createTestAstBuilder().buildInitialRenderCall(request, result)
+		require.Empty(t, diagnostics)
+		found := false
+		for _, statement := range statements {
+			goast.Inspect(statement, func(node goast.Node) bool {
+				if identifier, ok := node.(*goast.Ident); ok && identifier.Name == metadataVarName {
+					found = true
+				}
+				return !found
+			})
+		}
+		return found
+	}
+
+	partialBuild := generator_dto.GenerateRequest{HashedName: "blog_slug", CollectionName: "blog"}
+	assert.False(t, readsMetadata(partialBuild), "a build with no collection items never declares __metadata, so it must not read it")
+
+	pageBuild := partialBuild
+	pageBuild.VirtualInstances = []generator_dto.VirtualPageInstanceData{{}}
+	assert.True(t, readsMetadata(pageBuild), "the collection page build reads the item's metadata")
 }

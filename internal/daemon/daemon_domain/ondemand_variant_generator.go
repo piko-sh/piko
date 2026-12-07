@@ -258,11 +258,15 @@ func (g *onDemandVariantGeneratorImpl) isAllowedFormat(format string) bool {
 
 // checkExistingVariant checks if the variant was created while waiting for the lock.
 //
+// Only a valid variant counts (registry_dto.ArtefactMeta.SelectVariant): one generated
+// from a source that has since been replaced is outdated and must be regenerated, not
+// returned as if another request had just made it.
+//
 // Takes artefactID (string) which identifies the artefact to check.
 // Takes profileName (string) which specifies the variant profile to look for.
 //
-// Returns *registry_dto.Variant which is the existing variant if found, or nil if not
-// found or on error.
+// Returns *registry_dto.Variant which is the existing valid variant, or nil if there is
+// none or on error.
 func (g *onDemandVariantGeneratorImpl) checkExistingVariant(ctx context.Context, artefactID, profileName string) *registry_dto.Variant {
 	ctx, l := logger_domain.From(ctx, log)
 	refreshedArtefact, err := g.registryService.GetArtefact(ctx, artefactID)
@@ -270,13 +274,11 @@ func (g *onDemandVariantGeneratorImpl) checkExistingVariant(ctx context.Context,
 		return nil
 	}
 
-	for i := range refreshedArtefact.ActualVariants {
-		if refreshedArtefact.ActualVariants[i].VariantID == profileName {
-			l.Trace(ctx, "Variant was created by another request while waiting")
-			return &refreshedArtefact.ActualVariants[i]
-		}
+	existing := refreshedArtefact.SelectVariant(profileName, "")
+	if existing != nil {
+		l.Trace(ctx, "Variant was created by another request while waiting")
 	}
-	return nil
+	return existing
 }
 
 // executeVariantGeneration performs the actual variant generation pipeline.
@@ -363,18 +365,17 @@ func (g *onDemandVariantGeneratorImpl) transformImage(
 	return outputStream, sourceStream, nil
 }
 
-// findSourceVariant finds the source variant for an artefact.
+// findSourceVariant returns the source the registry serves for an artefact, the one an
+// on-demand variant must be generated from.
+//
+// The choice is the registry's rule (registry_dto.ArtefactMeta.ServableVariantByID), so a
+// runtime replacement wins over an earlier build source listed before it.
 //
 // Takes artefact (*registry_dto.ArtefactMeta) which contains the variants to search.
 //
-// Returns *registry_dto.Variant which is the source variant, or nil if not found.
+// Returns *registry_dto.Variant which is the served source variant, or nil if none.
 func (*onDemandVariantGeneratorImpl) findSourceVariant(artefact *registry_dto.ArtefactMeta) *registry_dto.Variant {
-	for i := range artefact.ActualVariants {
-		if artefact.ActualVariants[i].VariantID == "source" {
-			return &artefact.ActualVariants[i]
-		}
-	}
-	return nil
+	return artefact.ServableVariantByID("source", "")
 }
 
 // storeVariant stores the generated variant data and adds it to the registry.

@@ -110,7 +110,7 @@ func (*testResolver) FindModuleBoundary(_ context.Context, _ string) (string, st
 }
 
 func simpleParse(t *testing.T, html string) *ast_domain.TemplateAST {
-	ast, err := ast_domain.Parse(context.Background(), html, "test.pk", nil)
+	ast, err := ast_domain.Parse(t.Context(), html, "test.pk", nil)
 	require.NoError(t, err)
 	return ast
 }
@@ -262,7 +262,7 @@ func TestCSSProcessor_Process(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := t.Context()
 			fsReader := newTestFSReader()
 			resolver := newTestResolver()
 
@@ -434,7 +434,7 @@ func TestCSSProcessor_ProcessAndScope(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := t.Context()
 			fsReader := newTestFSReader()
 			resolver := newTestResolver()
 			processor := NewCSSProcessor(config.LoaderLocalCSS, &config.Options{
@@ -463,7 +463,7 @@ func TestCSSProcessor_ProcessAndScope(t *testing.T) {
 }
 
 func TestCSSProcessor_ProcessAndScope_WithImports(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	fsReader := newTestFSReader()
 	resolver := newTestResolver()
 	scopeID := "p-xyz789"
@@ -499,7 +499,7 @@ func TestCSSProcessor_ProcessAndScope_WithImports(t *testing.T) {
 }
 
 func TestCSSProcessor_ProcessAndScope_ExternalImport(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	fsReader := newTestFSReader()
 	resolver := newTestResolver()
 	scopeID := "p-ext456"
@@ -540,7 +540,7 @@ func TestCSSProcessor_ProcessAndScope_ExternalImport(t *testing.T) {
 }
 
 func TestCSSProcessor_ProcessAndScope_Errors(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	fsReader := newTestFSReader()
 	resolver := newTestResolver()
 	scopeID := "p-abc123"
@@ -626,7 +626,7 @@ func TestCSSProcessor_DiagnosticLocations(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			ctx := context.Background()
+			ctx := t.Context()
 			fsReader := newTestFSReader()
 			resolver := newTestResolver()
 
@@ -648,7 +648,7 @@ func TestCSSProcessor_DiagnosticLocations(t *testing.T) {
 }
 
 func TestCSSProcessor_ProcessAndScope_MultipleClassSelectorsWithMediaQuery(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	fsReader := newTestFSReader()
 	resolver := newTestResolver()
 	scopeID := "partial_layout"
@@ -715,7 +715,7 @@ func TestCSSProcessor_ProcessAndScope_MultipleClassSelectorsWithMediaQuery(t *te
 }
 
 func TestCSSProcessor_ProcessAndScope_PseudoClassSelectorInMediaQuery(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	fsReader := newTestFSReader()
 	resolver := newTestResolver()
 	scopeID := "partial_layout"
@@ -764,7 +764,7 @@ func TestCSSProcessor_ProcessAndScope_PseudoClassSelectorInMediaQuery(t *testing
 }
 
 func TestCSSProcessor_ProcessAndScope_ImportWithNestedMediaQuery(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	fsReader := newTestFSReader()
 	resolver := newTestResolver()
 	scopeID := "partial_layout"
@@ -854,7 +854,7 @@ func TestCSSProcessor_ProcessAndScope_ImportWithNestedMediaQuery(t *testing.T) {
 
 func TestCSSProcessor_EdgeCases_MultipleMediaQueries(t *testing.T) {
 
-	ctx := context.Background()
+	ctx := t.Context()
 	fsReader := newTestFSReader()
 	resolver := newTestResolver()
 	scopeID := "test-scope"
@@ -905,7 +905,7 @@ func TestCSSProcessor_EdgeCases_MultipleMediaQueries(t *testing.T) {
 
 func TestCSSProcessor_EdgeCases_NestedAtRules(t *testing.T) {
 
-	ctx := context.Background()
+	ctx := t.Context()
 	fsReader := newTestFSReader()
 	resolver := newTestResolver()
 	scopeID := "test-scope"
@@ -951,7 +951,7 @@ func TestCSSProcessor_EdgeCases_NestedAtRules(t *testing.T) {
 
 func TestCSSProcessor_EdgeCases_ComplexSelectors(t *testing.T) {
 
-	ctx := context.Background()
+	ctx := t.Context()
 	fsReader := newTestFSReader()
 	resolver := newTestResolver()
 	scopeID := "test-scope"
@@ -995,7 +995,7 @@ func TestCSSProcessor_EdgeCases_ComplexSelectors(t *testing.T) {
 
 func TestCSSProcessor_EdgeCases_IDSelectors(t *testing.T) {
 
-	ctx := context.Background()
+	ctx := t.Context()
 	fsReader := newTestFSReader()
 	resolver := newTestResolver()
 	scopeID := "test-scope"
@@ -1036,7 +1036,7 @@ func TestCSSProcessor_EdgeCases_IDSelectors(t *testing.T) {
 
 func TestCSSProcessor_EdgeCases_AttributeSelectors(t *testing.T) {
 
-	ctx := context.Background()
+	ctx := t.Context()
 	fsReader := newTestFSReader()
 	resolver := newTestResolver()
 	scopeID := "test-scope"
@@ -1077,7 +1077,7 @@ func TestCSSProcessor_EdgeCases_AttributeSelectors(t *testing.T) {
 
 func TestCSSProcessor_EdgeCases_PseudoClasses(t *testing.T) {
 
-	ctx := context.Background()
+	ctx := t.Context()
 	fsReader := newTestFSReader()
 	resolver := newTestResolver()
 	scopeID := "test-scope"
@@ -1119,7 +1119,7 @@ func TestCSSProcessor_EdgeCases_PseudoClasses(t *testing.T) {
 
 func TestCSSProcessor_EdgeCases_PseudoElements(t *testing.T) {
 
-	ctx := context.Background()
+	ctx := t.Context()
 	fsReader := newTestFSReader()
 	resolver := newTestResolver()
 	scopeID := "test-scope"
@@ -1161,7 +1161,7 @@ func TestCSSProcessor_EdgeCases_PseudoElements(t *testing.T) {
 
 func TestCSSProcessor_EdgeCases_ChainedImports(t *testing.T) {
 
-	ctx := context.Background()
+	ctx := t.Context()
 	fsReader := newTestFSReader()
 	resolver := newTestResolver()
 	scopeID := "test-scope"
@@ -1216,7 +1216,7 @@ func TestCSSProcessor_EdgeCases_ChainedImports(t *testing.T) {
 
 func TestCSSProcessor_EdgeCases_MultipleClassesOnSelector(t *testing.T) {
 
-	ctx := context.Background()
+	ctx := t.Context()
 	fsReader := newTestFSReader()
 	resolver := newTestResolver()
 	scopeID := "test-scope"
@@ -1259,7 +1259,7 @@ func TestCSSProcessor_EdgeCases_MultipleClassesOnSelector(t *testing.T) {
 
 func TestCSSProcessor_EdgeCases_EmptyMediaQuery(t *testing.T) {
 
-	ctx := context.Background()
+	ctx := t.Context()
 	fsReader := newTestFSReader()
 	resolver := newTestResolver()
 	scopeID := "test-scope"
@@ -1295,7 +1295,7 @@ func TestCSSProcessor_EdgeCases_EmptyMediaQuery(t *testing.T) {
 
 func TestCSSProcessor_EdgeCases_ManyClassSelectors(t *testing.T) {
 
-	ctx := context.Background()
+	ctx := t.Context()
 	fsReader := newTestFSReader()
 	resolver := newTestResolver()
 	scopeID := "test-scope"
@@ -1351,7 +1351,7 @@ func TestCSSProcessor_EdgeCases_ManyClassSelectors(t *testing.T) {
 
 func TestCSSProcessor_EdgeCases_NestedCSSNesting(t *testing.T) {
 
-	ctx := context.Background()
+	ctx := t.Context()
 	fsReader := newTestFSReader()
 	resolver := newTestResolver()
 	scopeID := "test-scope"
@@ -1403,7 +1403,7 @@ func TestCSSProcessor_EdgeCases_NestedCSSNesting(t *testing.T) {
 
 func TestCSSProcessor_EdgeCases_CSSVariables(t *testing.T) {
 
-	ctx := context.Background()
+	ctx := t.Context()
 	fsReader := newTestFSReader()
 	resolver := newTestResolver()
 	scopeID := "test-scope"
@@ -1456,7 +1456,7 @@ func TestCSSProcessor_EdgeCases_CSSVariables(t *testing.T) {
 
 func TestCSSProcessor_EdgeCases_CalcExpressions(t *testing.T) {
 
-	ctx := context.Background()
+	ctx := t.Context()
 	fsReader := newTestFSReader()
 	resolver := newTestResolver()
 	scopeID := "test-scope"
@@ -1499,7 +1499,7 @@ func TestCSSProcessor_EdgeCases_CalcExpressions(t *testing.T) {
 
 func TestCSSProcessor_EdgeCases_ContainerQueries(t *testing.T) {
 
-	ctx := context.Background()
+	ctx := t.Context()
 	fsReader := newTestFSReader()
 	resolver := newTestResolver()
 	scopeID := "test-scope"
@@ -1546,7 +1546,7 @@ func TestCSSProcessor_EdgeCases_ContainerQueries(t *testing.T) {
 
 func TestCSSProcessor_EdgeCases_MediaQueryRanges(t *testing.T) {
 
-	ctx := context.Background()
+	ctx := t.Context()
 	fsReader := newTestFSReader()
 	resolver := newTestResolver()
 	scopeID := "test-scope"
@@ -1594,7 +1594,7 @@ func TestCSSProcessor_EdgeCases_MediaQueryRanges(t *testing.T) {
 
 func TestCSSProcessor_EdgeCases_MixedMediaTypes(t *testing.T) {
 
-	ctx := context.Background()
+	ctx := t.Context()
 	fsReader := newTestFSReader()
 	resolver := newTestResolver()
 	scopeID := "test-scope"
@@ -1639,7 +1639,7 @@ func TestCSSProcessor_EdgeCases_MixedMediaTypes(t *testing.T) {
 
 func TestCSSProcessor_EdgeCases_PreferenceMediaQueries(t *testing.T) {
 
-	ctx := context.Background()
+	ctx := t.Context()
 	fsReader := newTestFSReader()
 	resolver := newTestResolver()
 	scopeID := "test-scope"
@@ -1684,7 +1684,7 @@ func TestCSSProcessor_EdgeCases_PreferenceMediaQueries(t *testing.T) {
 
 func TestCSSProcessor_EdgeCases_SameClassDifferentContexts(t *testing.T) {
 
-	ctx := context.Background()
+	ctx := t.Context()
 	fsReader := newTestFSReader()
 	resolver := newTestResolver()
 	scopeID := "test-scope"
@@ -1727,7 +1727,7 @@ func TestCSSProcessor_EdgeCases_SameClassDifferentContexts(t *testing.T) {
 
 func TestCSSProcessor_EdgeCases_OrientationMediaQuery(t *testing.T) {
 
-	ctx := context.Background()
+	ctx := t.Context()
 	fsReader := newTestFSReader()
 	resolver := newTestResolver()
 	scopeID := "test-scope"
@@ -1768,7 +1768,7 @@ func TestCSSProcessor_EdgeCases_OrientationMediaQuery(t *testing.T) {
 
 func TestCSSProcessor_EdgeCases_KeyframeNamesAfterImport(t *testing.T) {
 
-	ctx := context.Background()
+	ctx := t.Context()
 	fsReader := newTestFSReader()
 	resolver := newTestResolver()
 	scopeID := "test-scope"
@@ -1829,7 +1829,7 @@ func TestCSSProcessor_EdgeCases_KeyframeNamesAfterImport(t *testing.T) {
 
 func TestCSSProcessor_EdgeCases_HasAndNotPseudoClassSelectors(t *testing.T) {
 
-	ctx := context.Background()
+	ctx := t.Context()
 	fsReader := newTestFSReader()
 	resolver := newTestResolver()
 	scopeID := "test-scope"
@@ -1914,7 +1914,7 @@ func TestCSSProcessor_EdgeCases_HasAndNotPseudoClassSelectors(t *testing.T) {
 }
 
 func TestCSSProcessor_SymbolReindex_SSHash_IDSelectors(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	fsReader := newTestFSReader()
 	resolver := newTestResolver()
 	scopeID := "test-scope"
@@ -1968,7 +1968,7 @@ func TestCSSProcessor_SymbolReindex_SSHash_IDSelectors(t *testing.T) {
 }
 
 func TestCSSProcessor_SymbolReindex_SSClass_ClassSelectors(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	fsReader := newTestFSReader()
 	resolver := newTestResolver()
 	scopeID := "test-scope"
@@ -2018,7 +2018,7 @@ func TestCSSProcessor_SymbolReindex_SSClass_ClassSelectors(t *testing.T) {
 }
 
 func TestCSSProcessor_SymbolReindex_SSPseudoClass_Is(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	fsReader := newTestFSReader()
 	resolver := newTestResolver()
 	scopeID := "test-scope"
@@ -2068,7 +2068,7 @@ func TestCSSProcessor_SymbolReindex_SSPseudoClass_Is(t *testing.T) {
 }
 
 func TestCSSProcessor_SymbolReindex_SSPseudoClass_Where(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	fsReader := newTestFSReader()
 	resolver := newTestResolver()
 	scopeID := "test-scope"
@@ -2116,7 +2116,7 @@ func TestCSSProcessor_SymbolReindex_SSPseudoClass_Where(t *testing.T) {
 }
 
 func TestCSSProcessor_SymbolReindex_NestedPseudoClasses(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	fsReader := newTestFSReader()
 	resolver := newTestResolver()
 	scopeID := "test-scope"
@@ -2169,7 +2169,7 @@ func TestCSSProcessor_SymbolReindex_NestedPseudoClasses(t *testing.T) {
 }
 
 func TestCSSProcessor_SymbolReindex_URLTokens(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	fsReader := newTestFSReader()
 	resolver := newTestResolver()
 	scopeID := "test-scope"
@@ -2217,7 +2217,7 @@ func TestCSSProcessor_SymbolReindex_URLTokens(t *testing.T) {
 }
 
 func TestCSSProcessor_SymbolReindex_ChainedImports(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	fsReader := newTestFSReader()
 	resolver := newTestResolver()
 	scopeID := "test-scope"
@@ -2283,7 +2283,7 @@ func TestCSSProcessor_SymbolReindex_ChainedImports(t *testing.T) {
 }
 
 func TestCSSProcessor_SymbolReindex_CombinedIDAndClass(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	fsReader := newTestFSReader()
 	resolver := newTestResolver()
 	scopeID := "test-scope"
@@ -2331,7 +2331,7 @@ func TestCSSProcessor_SymbolReindex_CombinedIDAndClass(t *testing.T) {
 }
 
 func TestCSSProcessor_SymbolReindex_KeyframesWithAnimationProperty(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	fsReader := newTestFSReader()
 	resolver := newTestResolver()
 	scopeID := "test-scope"
@@ -2396,7 +2396,7 @@ func TestCSSProcessor_SymbolReindex_KeyframesWithAnimationProperty(t *testing.T)
 }
 
 func TestCSSProcessor_SymbolReindex_ComplexSelectorCombinations(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	fsReader := newTestFSReader()
 	resolver := newTestResolver()
 	scopeID := "test-scope"
@@ -3522,5 +3522,79 @@ func TestCSSProcessor_RejectsDeeplyNestedSelectors(t *testing.T) {
 	case <-done:
 	case <-time.After(2 * time.Second):
 		t.Fatal("transform did not return promptly - depth cap missing or broken")
+	}
+}
+
+func TestCSSProcessor_ProcessAndScopeWithSummary(t *testing.T) {
+	t.Parallel()
+
+	template, err := ast_domain.Parse(t.Context(), `<div class="card"><span>hi</span></div>`, "partials/card.pk", nil)
+	require.NoError(t, err)
+
+	processor := NewCSSProcessor(config.LoaderLocalCSS, &config.Options{MinifyWhitespace: true}, nil)
+
+	testCases := []struct {
+		name           string
+		css            string
+		expectedStyled bool
+	}{
+		{
+			name:           "standard scoped selector marks scope as styled",
+			css:            `.card { color: red; }`,
+			expectedStyled: true,
+		},
+		{
+			name:           "deep selector marks scope as styled",
+			css:            `:deep(.child) { font-weight: bold; }`,
+			expectedStyled: true,
+		},
+		{
+			name:           "nested media query scoped rule marks scope as styled",
+			css:            `@media (min-width: 600px) { .card { display: flex; } }`,
+			expectedStyled: true,
+		},
+		{
+			name:           "global only rule does not mark scope as styled",
+			css:            `:global(.outside) { color: blue; }`,
+			expectedStyled: false,
+		},
+		{
+			name:           "root html body only rules do not mark scope as styled",
+			css:            `:root { --accent: red; } html { margin: 0; } body { padding: 0; }`,
+			expectedStyled: false,
+		},
+		{
+			name:           "keyframes only block does not mark scope as styled",
+			css:            `@keyframes fade { from { opacity: 0; } to { opacity: 1; } }`,
+			expectedStyled: false,
+		},
+		{
+			name:           "empty rule stripped during cleanup does not mark scope as styled",
+			css:            `.card {}`,
+			expectedStyled: false,
+		},
+		{
+			name:           "whitespace only CSS does not mark scope as styled",
+			css:            `   `,
+			expectedStyled: false,
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			cssBlock := testCase.css
+			styled, diagnostics, procErr := processor.processAndScopeWithSummary(t.Context(), &processAndScopeParams{
+				template:      template,
+				cssBlock:      &cssBlock,
+				scopeID:       "partials_card_1234",
+				sourcePath:    "partials/card.pk",
+				startLocation: ast_domain.Location{Line: 1, Column: 1},
+				fsReader:      nil,
+			})
+			require.NoError(t, procErr)
+			assert.Empty(t, diagnostics)
+			assert.Equal(t, testCase.expectedStyled, styled)
+		})
 	}
 }

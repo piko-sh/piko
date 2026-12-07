@@ -21,6 +21,7 @@ package generator_domain
 import (
 	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/config/config_domain"
+	"piko.sh/piko/internal/i18n/i18n_domain"
 )
 
 var (
@@ -28,6 +29,18 @@ var (
 	// strategy.
 	ErrInvalidWebsiteConfig = config_domain.ErrInvalidWebsiteConfig
 )
+
+// IsI18nEnabled reports whether i18nConfig activates locale routing for <piko:a> links.
+//
+// Takes i18nConfig (config.I18nConfig) which holds the website's locale settings.
+//
+// Returns bool which is true when locale routing is enabled and not explicitly disabled.
+func IsI18nEnabled(i18nConfig config.I18nConfig) bool {
+	if i18nConfig.Strategy == i18n_domain.StrategyDisabled {
+		return false
+	}
+	return len(i18nConfig.Locales) > 0 || i18nConfig.Strategy != ""
+}
 
 // WithWebsiteConfig gives the generator the website configuration bootstrap resolved for
 // the process, so the manifest's locale route patterns follow it.

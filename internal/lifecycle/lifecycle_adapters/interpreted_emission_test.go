@@ -30,20 +30,21 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"piko.sh/piko/internal/annotator/annotator_domain"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/coordinator/coordinator_dto"
+	"piko.sh/piko/internal/generator/generator_adapters/driven_code_emitter_go_stream"
 	"piko.sh/piko/internal/generator/generator_domain"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/midend/midend_domain"
+	"piko.sh/piko/internal/midend/midend_dto"
 )
 
 type diagnosticEmitter struct {
 	diagnostics []*ast_domain.Diagnostic
 }
 
-func (e diagnosticEmitter) EmitCode(context.Context, *annotator_dto.AnnotationResult, *optimisation.Result, generator_dto.GenerateRequest) ([]byte, []*ast_domain.Diagnostic, error) {
+func (e diagnosticEmitter) EmitCode(context.Context, *annotator_dto.AnnotationResult, *midend_dto.CompileResult, generator_dto.GenerateRequest) ([]byte, []*ast_domain.Diagnostic, error) {
 	return []byte("package page\n"), e.diagnostics, nil
 }
 
@@ -178,7 +179,7 @@ func (f scriptGatedEmitterFactory) NewEmitter() generator_domain.CodeEmitterPort
 
 type scriptGatedEmitter scriptGatedEmitterFactory
 
-func (e scriptGatedEmitter) EmitCode(_ context.Context, annotation *annotator_dto.AnnotationResult, _ *optimisation.Result, _ generator_dto.GenerateRequest) ([]byte, []*ast_domain.Diagnostic, error) {
+func (e scriptGatedEmitter) EmitCode(_ context.Context, annotation *annotator_dto.AnnotationResult, _ *midend_dto.CompileResult, _ generator_dto.GenerateRequest) ([]byte, []*ast_domain.Diagnostic, error) {
 	if gate, ok := e.gates[annotation.ClientScript]; ok {
 		<-gate
 	}
@@ -220,7 +221,7 @@ func TestInterpretedEmission_ErrorDiagnosticsFailTheGeneration(t *testing.T) {
 
 	_, err := emission.Emit(t.Context(), newEmissionTestResult(), build(1))
 
-	var semanticErr *annotator_domain.SemanticError
+	var semanticErr *annotator_dto.SemanticError
 	require.ErrorAs(t, err, &semanticErr, "an error diagnostic fails emission instead of producing an empty artefact")
 }
 
@@ -278,10 +279,10 @@ func TestInterpretedBuild_EmissionErrorKeepsThePreviousGeneration(t *testing.T) 
 	require.NotNil(t, manifestBefore)
 
 	broken := newProjectResult(newTestArtefact(projectRoot, moduleName, "pages/a.pk", "package a // broken\n"))
-	seedEmissionError(broken, annotator_domain.NewSemanticError([]*ast_domain.Diagnostic{{Severity: ast_domain.Error, Message: "bad"}}))
+	seedEmissionError(broken, annotator_dto.NewSemanticError([]*ast_domain.Diagnostic{{Severity: ast_domain.Error, Message: "bad"}}))
 
 	for _, mark := range []func(context.Context, *annotator_dto.ProjectAnnotationResult, coordinator_dto.BuildGeneration) error{orchestrator.MarkDirty, orchestrator.MarkComponentsDirty} {
-		var semanticErr *annotator_domain.SemanticError
+		var semanticErr *annotator_dto.SemanticError
 		require.ErrorAs(t, mark(t.Context(), broken, build(2)), &semanticErr)
 	}
 	_, err = orchestrator.BuildRunner(t.Context(), broken, build(2))
@@ -304,7 +305,7 @@ func (f gatedEmitterFactory) NewEmitter() generator_domain.CodeEmitterPort {
 
 type gatedEmitter gatedEmitterFactory
 
-func (e gatedEmitter) EmitCode(context.Context, *annotator_dto.AnnotationResult, *optimisation.Result, generator_dto.GenerateRequest) ([]byte, []*ast_domain.Diagnostic, error) {
+func (e gatedEmitter) EmitCode(context.Context, *annotator_dto.AnnotationResult, *midend_dto.CompileResult, generator_dto.GenerateRequest) ([]byte, []*ast_domain.Diagnostic, error) {
 	e.started <- struct{}{}
 	<-e.release
 	return []byte("package page\n"), nil, nil
@@ -408,4 +409,59 @@ func TestInterpretedEmission_ANewerBuildReleasesThePreviousOne(t *testing.T) {
 		}
 	}, 10*time.Second, 10*time.Millisecond, "the previous build's annotation and artefacts are collectable")
 	assert.Nil(t, previous)
+}
+
+type staticCataloguePortForTest struct {
+	snapshot *midend_dto.SVGCatalogueSnapshot
+}
+
+func (p staticCataloguePortForTest) Snapshot() *midend_dto.SVGCatalogueSnapshot { return p.snapshot }
+func (p staticCataloguePortForTest) IsEnabled() bool                            { return p.snapshot != nil }
+
+var (
+	_ midend_domain.SVGCataloguePort = staticCataloguePortForTest{}
+)
+
+func TestInterpretedEmission_EmitsDynamicSVGCatalogueHelper(t *testing.T) {
+	t.Parallel()
+
+	snapshot := &midend_dto.SVGCatalogueSnapshot{
+		DynamicDirectories: map[string]midend_dto.SVGDynamicDirectoryEntry{
+			"icons/": {
+				DirectoryPrefix: "icons/",
+				HelperName:      "LookupSVG_icons",
+				Entries: []midend_dto.SVGAssetEntry{
+					{
+						AssetID:      "icons/star.svg",
+						EscapedID:    "icons-star",
+						SymbolMarkup: `<symbol id="icons-star"><path d="M0 0"/></symbol>`,
+						OpenTagAttrs: `viewBox="0 0 24 24"`,
+						ViewBox:      "0 0 24 24",
+						Valid:        true,
+					},
+				},
+			},
+		},
+	}
+
+	builder := newEmissionTestBuilder(t, diagnosticEmitterFactory{}).
+		WithSVGCatalogue(staticCataloguePortForTest{snapshot: snapshot}).
+		WithSVGCatalogueHelperEmitter(driven_code_emitter_go_stream.EmitSVGCatalogueHelper)
+	emission := NewInterpretedEmission(
+		builder,
+		newRecordingScriptStore(),
+		generator_dto.InterpretedPolicy(generator_dto.EmissionSettings{}),
+	)
+
+	artefacts, supportFiles, err := emission.EmitWithSupportFiles(t.Context(), newEmissionTestResult(), build(1))
+	require.NoError(t, err)
+	require.Len(t, artefacts, 1)
+	require.Len(t, supportFiles, 1)
+	assert.Equal(t, "dist/svgcatalogue/svg_catalogue_gen.go", supportFiles[0].Path)
+	assert.Contains(t, string(supportFiles[0].Content), "package svgcatalogue")
+	assert.Contains(t, string(supportFiles[0].Content), "icons/star.svg")
+
+	packages := supportFilesToPackages(supportFiles)
+	require.Contains(t, packages, "dist/svgcatalogue")
+	assert.Contains(t, packages["dist/svgcatalogue"]["svg_catalogue_gen.go"], "package svgcatalogue")
 }

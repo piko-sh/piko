@@ -21,12 +21,14 @@ package render_domain
 import (
 	"bytes"
 	"context"
+	"html"
 	"io"
 	"net/http"
 	"net/http/httptest"
 	"sync"
 
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/boundedmemo"
 	"piko.sh/piko/internal/captcha/captcha_domain"
 	"piko.sh/piko/internal/pml/pml_domain"
 	"piko.sh/piko/internal/registry/registry_dto"
@@ -110,28 +112,26 @@ func (b *TestRenderContextBuilder) Build() *TestRenderContext {
 		response = httptest.NewRecorder()
 	}
 	return &renderContext{
-		originalCtx:               b.ctx,
-		registry:                  b.registry,
-		csrfService:               b.csrfService,
-		httpRequest:               b.httpRequest,
-		httpResponse:              response,
-		collectedCustomComponents: make(map[string]struct{}, 16),
-		requiredSvgSymbols:        make([]svgSymbolEntry, 0, 16),
-		customTags:                make(map[string]struct{}, 16),
-		mergedAttrsCache:          make(map[svgCacheKey]string, 16),
-		registeredDynamicAssets:   make(map[string]*registry_dto.ArtefactMeta, 8),
-		srcsetCache:               make(map[srcsetCacheKey]string, 8),
-		linkHeaderSet:             make(map[linkHeaderKey]struct{}, 16),
-		collectedLinkHeaders:      make([]render_dto.LinkHeader, 0, 16),
-		frozenBuffers:             make([]*[]byte, 0, 8),
-		pageID:                    b.pageID,
-		currentLocale:             b.locale,
-		i18nStrategy:              b.i18nStrategy,
-		defaultLocale:             b.defaultLocale,
-		diagnostics:               renderDiagnostics{},
-		muCollectedLinkHeaders:    sync.Mutex{},
-		muDiagnostics:             sync.Mutex{},
-		csrfOnce:                  sync.Once{},
+		originalCtx:             b.ctx,
+		registry:                b.registry,
+		csrfService:             b.csrfService,
+		httpRequest:             b.httpRequest,
+		httpResponse:            response,
+		requiredSvgSymbols:      make([]svgSymbolEntry, 0, 16),
+		mergedAttrsCache:        make(map[svgCacheKey]string, 16),
+		registeredDynamicAssets: make(map[string]*registry_dto.ArtefactMeta, 8),
+		srcsetCache:             make(map[srcsetCacheKey]string, 8),
+		linkHeaderSet:           make(map[linkHeaderKey]struct{}, 16),
+		collectedLinkHeaders:    make([]render_dto.LinkHeader, 0, 16),
+		frozenBuffers:           make([]*[]byte, 0, 8),
+		pageID:                  b.pageID,
+		currentLocale:           b.locale,
+		i18nStrategy:            b.i18nStrategy,
+		defaultLocale:           b.defaultLocale,
+		diagnostics:             renderDiagnostics{},
+		muCollectedLinkHeaders:  sync.Mutex{},
+		muDiagnostics:           sync.Mutex{},
+		csrfOnce:                sync.Once{},
 	}
 }
 
@@ -197,6 +197,9 @@ func (b *TestOrchestratorBuilder) Build() *RenderOrchestrator {
 		pmlEngine:         b.pmlEngine,
 		stripHTMLComments: b.stripHTMLComments,
 		cssResetCSS:       b.cssResetCSS,
+		nonPipelineImageSources: boundedmemo.New(
+			boundedmemo.WithMaxEntries[string, struct{}](maxRememberedNonPipelineImageSources),
+		),
 	}
 }
 
@@ -265,8 +268,9 @@ func newTestRegistryBuilder() *testRegistryBuilder {
 
 func (b *testRegistryBuilder) withSVG(id, innerHTML string, attrs ...ast_domain.HTMLAttribute) *testRegistryBuilder {
 	parsedData := &ParsedSvgData{
-		InnerHTML:  innerHTML,
-		Attributes: attrs,
+		InnerHTML:         innerHTML,
+		Attributes:        attrs,
+		EscapedArtefactID: html.EscapeString(id),
 	}
 	parsedData.CachedSymbol, parsedData.CachedDefs, _ = ComputeSymbolAndDefs(id, parsedData)
 	b.svgData[id] = parsedData

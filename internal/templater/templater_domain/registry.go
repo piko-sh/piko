@@ -35,6 +35,16 @@ import (
 // and any runtime diagnostics.
 type ASTFunc func(r *templater_dto.RequestData, propsData any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic)
 
+// DirectRenderFunc runs a compiled component's prelude and writes its body directly.
+//
+// Takes r (*templater_dto.RequestData) which provides the request data.
+// Takes propsData (any) which supplies the component's props.
+// Takes ec (*ast_domain.DirectEmitContext) which receives the HTML body.
+//
+// Returns templater_dto.InternalMetadata which holds the component metadata.
+// Returns []*pagecontract_dto.RuntimeDiagnostic which reports runtime problems.
+type DirectRenderFunc func(r *templater_dto.RequestData, propsData any, ec *ast_domain.DirectEmitContext) (templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic)
+
 // CachePolicyFunc is a function type that sets the cache policy for a component. It
 // receives request data to allow dynamic policies based on the request.
 type CachePolicyFunc func(r *templater_dto.RequestData) templater_dto.CachePolicy
@@ -55,10 +65,10 @@ type AuthPolicyFunc func(r *templater_dto.RequestData) daemon_dto.AuthPolicy
 // preview scenarios with sample props for dev-mode rendering.
 type PreviewFunc func() []templater_dto.PreviewScenario
 
-// FunctionRegistry provides access to registered template functions. It supports both
-// global and isolated instances: the global registry is used in production where
-// templates register via init(), while isolated instances enable parallel testing without
-// shared state.
+// FunctionRegistry stores generated template functions by package path.
+//
+// Templates register with the shared instance during initialisation. Isolated registries
+// allow tests to register functions independently.
 type FunctionRegistry interface {
 	// RegisterASTFunc registers a BuildAST function for a component.
 	//
@@ -74,6 +84,22 @@ type FunctionRegistry interface {
 	// Returns ASTFunc which is the function used to build the AST.
 	// Returns bool which indicates whether the function was found.
 	GetASTFunc(packagePath string) (ASTFunc, bool)
+
+	// RegisterDirectRenderFunc registers a RenderDirect function for a component.
+	//
+	// Takes packagePath (string) which identifies the package to associate with the
+	// function.
+	// Takes registryFunction (DirectRenderFunc) which renders the component body straight
+	// into a DirectEmitContext.
+	RegisterDirectRenderFunc(packagePath string, registryFunction DirectRenderFunc)
+
+	// GetDirectRenderFunc retrieves the RenderDirect function for a component.
+	//
+	// Takes packagePath (string) which identifies the package to look up.
+	//
+	// Returns DirectRenderFunc which is the direct render function for the package.
+	// Returns bool which indicates whether the function was found.
+	GetDirectRenderFunc(packagePath string) (DirectRenderFunc, bool)
 
 	// RegisterCachePolicyFunc registers a cache policy function for a package.
 	//
@@ -171,6 +197,9 @@ type globalFunctionRegistry struct {
 	// astFuncs maps package paths to their AST analysis functions.
 	astFuncs map[string]ASTFunc
 
+	// directRenderFuncs maps package paths to their direct render functions.
+	directRenderFuncs map[string]DirectRenderFunc
+
 	// cachePolicyFuncs maps package paths to their cache policy functions.
 	cachePolicyFuncs map[string]CachePolicyFunc
 
@@ -218,6 +247,33 @@ func (r *globalFunctionRegistry) GetASTFunc(packagePath string) (ASTFunc, bool) 
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 	registryFunction, ok := r.astFuncs[packagePath]
+	return registryFunction, ok
+}
+
+// RegisterDirectRenderFunc stores a RenderDirect function by package path.
+//
+// Takes packagePath (string) which identifies the owning package.
+// Takes registryFunction (DirectRenderFunc) which is the function to store.
+//
+// Concurrency: Calls are safe while other goroutines use the registry.
+func (r *globalFunctionRegistry) RegisterDirectRenderFunc(packagePath string, registryFunction DirectRenderFunc) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.directRenderFuncs[packagePath] = registryFunction
+}
+
+// GetDirectRenderFunc finds a registered RenderDirect function by package path.
+//
+// Takes packagePath (string) which identifies the package.
+//
+// Returns DirectRenderFunc which is the registered function, or nil when missing.
+// Returns bool which reports whether the function was found.
+//
+// Concurrency: Calls are safe while other goroutines use the registry.
+func (r *globalFunctionRegistry) GetDirectRenderFunc(packagePath string) (DirectRenderFunc, bool) {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	registryFunction, ok := r.directRenderFuncs[packagePath]
 	return registryFunction, ok
 }
 
@@ -380,15 +436,16 @@ func (r *globalFunctionRegistry) GetPreviewFunc(packagePath string) (PreviewFunc
 	return registryFunction, ok
 }
 
-// Unregister removes all registered functions for the given package path.
+// Unregister removes all registered functions for a package path.
 //
-// Takes packagePath (string) which identifies the package to unregister.
+// Takes packagePath (string) which identifies the package to remove.
 //
-// Safe for concurrent use; protected by mu.
+// Concurrency: Calls are safe while other goroutines use the registry.
 func (r *globalFunctionRegistry) Unregister(packagePath string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	delete(r.astFuncs, packagePath)
+	delete(r.directRenderFuncs, packagePath)
 	delete(r.cachePolicyFuncs, packagePath)
 	delete(r.middlewareFuncs, packagePath)
 	delete(r.supportedLocalesFuncs, packagePath)
@@ -396,13 +453,14 @@ func (r *globalFunctionRegistry) Unregister(packagePath string) {
 	delete(r.previewFuncs, packagePath)
 }
 
-// Clear removes all registered functions from the registry.
+// Clear removes all functions from the registry.
 //
-// Safe for concurrent use; protected by mu.
+// Concurrency: Calls are safe while other goroutines use the registry.
 func (r *globalFunctionRegistry) Clear() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	clear(r.astFuncs)
+	clear(r.directRenderFuncs)
 	clear(r.cachePolicyFuncs)
 	clear(r.middlewareFuncs)
 	clear(r.supportedLocalesFuncs)
@@ -410,18 +468,20 @@ func (r *globalFunctionRegistry) Clear() {
 	clear(r.previewFuncs)
 }
 
-// List returns all registered package paths from the function registry.
+// List returns the unique package paths across all function types in the registry.
 //
-// Returns []string which contains the unique package paths across all registered function
-// types.
+// Returns []string which lists the registered package paths.
 //
-// Safe for concurrent use; protected by mu.
+// Concurrency: Calls are safe while other goroutines use the registry.
 func (r *globalFunctionRegistry) List() []string {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
 	pkgMap := make(map[string]struct{})
 	for packagePath := range r.astFuncs {
+		pkgMap[packagePath] = struct{}{}
+	}
+	for packagePath := range r.directRenderFuncs {
 		pkgMap[packagePath] = struct{}{}
 	}
 	for packagePath := range r.cachePolicyFuncs {
@@ -442,6 +502,7 @@ var (
 	// themselves here via init() functions.
 	defaultRegistry = &globalFunctionRegistry{
 		astFuncs:              make(map[string]ASTFunc),
+		directRenderFuncs:     make(map[string]DirectRenderFunc),
 		cachePolicyFuncs:      make(map[string]CachePolicyFunc),
 		middlewareFuncs:       make(map[string]MiddlewareFunc),
 		supportedLocalesFuncs: make(map[string]SupportedLocalesFunc),
@@ -457,6 +518,15 @@ var (
 // Takes registryFunction (ASTFunc) which provides the AST building function to register.
 func RegisterASTFunc(packagePath string, registryFunction ASTFunc) {
 	defaultRegistry.RegisterASTFunc(packagePath, registryFunction)
+}
+
+// RegisterDirectRenderFunc registers a direct render function for a component package.
+//
+// Takes packagePath (string) which identifies the component package path.
+// Takes registryFunction (DirectRenderFunc) which provides the direct render function to
+// register.
+func RegisterDirectRenderFunc(packagePath string, registryFunction DirectRenderFunc) {
+	defaultRegistry.RegisterDirectRenderFunc(packagePath, registryFunction)
 }
 
 // RegisterCachePolicyFunc registers a cache policy function for a given component
@@ -528,6 +598,16 @@ func GetASTFunc(packagePath string) (ASTFunc, bool) {
 	return defaultRegistry.GetASTFunc(packagePath)
 }
 
+// GetDirectRenderFunc retrieves the direct render function for a given package path.
+//
+// Takes packagePath (string) which specifies the package path to look up.
+//
+// Returns DirectRenderFunc which is the function linked to the package path.
+// Returns bool which indicates whether the function was found.
+func GetDirectRenderFunc(packagePath string) (DirectRenderFunc, bool) {
+	return defaultRegistry.GetDirectRenderFunc(packagePath)
+}
+
 // GetCachePolicyFunc retrieves the cache policy function for a given package path.
 //
 // Takes packagePath (string) which specifies the package path to look up.
@@ -582,6 +662,7 @@ func GetDefaultRegistry() FunctionRegistry {
 func NewIsolatedRegistry() FunctionRegistry {
 	return &globalFunctionRegistry{
 		astFuncs:              make(map[string]ASTFunc),
+		directRenderFuncs:     make(map[string]DirectRenderFunc),
 		cachePolicyFuncs:      make(map[string]CachePolicyFunc),
 		middlewareFuncs:       make(map[string]MiddlewareFunc),
 		supportedLocalesFuncs: make(map[string]SupportedLocalesFunc),

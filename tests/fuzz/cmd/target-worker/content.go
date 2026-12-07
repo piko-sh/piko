@@ -452,36 +452,32 @@ func checkAssets(ctx context.Context, choices *tape.Tape, _ *casefile.Case) erro
 	return err
 }
 
-// assetContent reads an asset and checks its bytes and media type.
+// assetContent reads an asset's served source and checks its bytes and media type.
 //
-// Takes service (registry_domain.RegistryService) which is the production service under
-// test.
+// Takes service (registry_domain.RegistryService) which serves the registered asset.
 // Takes key (string) which identifies the asset in the registry.
-// Takes expected (string) which holds the independently expected result.
+// Takes expected (string) which holds the expected asset contents.
 // Takes mediaType (string) which is the expected resource media type.
 //
-// Returns string which is the content-addressed asset identity.
-// Returns error which reports an asset lookup, byte-content or media-type mismatch, or
-// nil on success.
+// Returns string which is the served source variant's storage key.
+// Returns error which reports a lookup failure, missing source, or content or type
+// mismatch.
 func assetContent(ctx context.Context, service registry_domain.RegistryService, key, expected, mediaType string) (string, error) {
 	metadata, err := service.GetArtefact(ctx, key)
 	if err != nil {
 		return "", fmt.Errorf("reading asset metadata %s: %w", key, err)
 	}
-	for index := range metadata.ActualVariants {
-		variant := &metadata.ActualVariants[index]
-		if variant.VariantID != "source" {
-			continue
-		}
-		if variant.MimeType != mediaType {
-			return "", property("mime", "%s has MIME %q, want %q", key, variant.MimeType, mediaType)
-		}
-		if err := checkVariantContent(ctx, service, key, variant, expected); err != nil {
-			return "", err
-		}
-		return variant.StorageKey, nil
+	variant := metadata.ServableVariantByID("source", "")
+	if variant == nil {
+		return "", property("source-variant", "asset %s has no source variant", key)
 	}
-	return "", property("source-variant", "asset %s has no source variant", key)
+	if variant.MimeType != mediaType {
+		return "", property("mime", "%s has MIME %q, want %q", key, variant.MimeType, mediaType)
+	}
+	if err := checkVariantContent(ctx, service, key, variant, expected); err != nil {
+		return "", err
+	}
+	return variant.StorageKey, nil
 }
 
 // checkVariantContent reads a variant's bytes and compares them with the expected text.

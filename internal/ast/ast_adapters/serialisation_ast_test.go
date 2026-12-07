@@ -19,12 +19,15 @@
 package ast_adapters
 
 import (
-	"context"
 	"testing"
 
+	flatbuffers "github.com/google/flatbuffers/go"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/ast/ast_schema"
+	"piko.sh/piko/internal/ast/ast_schema/ast_schema_gen"
+	"piko.sh/piko/internal/fbs"
 )
 
 func TestEncodeDecodeAST_EmptyAST(t *testing.T) {
@@ -44,7 +47,7 @@ func TestEncodeDecodeAST_EmptyAST(t *testing.T) {
 		require.NoError(t, err)
 		require.NotEmpty(t, encoded)
 
-		decoded, err := DecodeAST(context.Background(), encoded)
+		decoded, err := DecodeAST(t.Context(), encoded)
 		require.NoError(t, err)
 		require.NotNil(t, decoded)
 		assert.Empty(t, decoded.RootNodes)
@@ -109,13 +112,13 @@ func TestEncodeDecodeAST_BasicFields(t *testing.T) {
 
 func TestDecodeAST_EmptyData(t *testing.T) {
 	t.Run("empty byte slice returns error", func(t *testing.T) {
-		_, err := DecodeAST(context.Background(), []byte{})
+		_, err := DecodeAST(t.Context(), []byte{})
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "cannot decode empty byte slice")
 	})
 
 	t.Run("nil byte slice returns error", func(t *testing.T) {
-		_, err := DecodeAST(context.Background(), nil)
+		_, err := DecodeAST(t.Context(), nil)
 		require.Error(t, err)
 	})
 }
@@ -339,6 +342,81 @@ func TestEncodeDecodeAST_DynamicAttributes(t *testing.T) {
 		assert.NotNil(t, ternary.Consequent)
 		assert.NotNil(t, ternary.Alternate)
 	})
+}
+
+func TestEncodeDecodeAST_DirectWriterPartTypes(t *testing.T) {
+	makeWriter := func(name string, build func(dw *ast_domain.DirectWriter)) *ast_domain.DirectWriter {
+		dw := ast_domain.GetDirectWriter()
+		dw.SetName(name)
+		build(dw)
+		return dw
+	}
+
+	original := &ast_domain.TemplateAST{
+		RootNodes: []*ast_domain.TemplateNode{
+			{
+				NodeType: ast_domain.NodeElement,
+				TagName:  "div",
+				AttributeWriters: []*ast_domain.DirectWriter{
+					makeWriter("data-string", func(dw *ast_domain.DirectWriter) { dw.AppendString("hello") }),
+					makeWriter("data-escape", func(dw *ast_domain.DirectWriter) { dw.AppendEscapeString(`a<b>&"'`) }),
+					makeWriter("data-int", func(dw *ast_domain.DirectWriter) { dw.AppendInt(-42) }),
+					makeWriter("data-uint", func(dw *ast_domain.DirectWriter) { dw.AppendUint(99) }),
+					makeWriter("data-float", func(dw *ast_domain.DirectWriter) { dw.AppendFloat(3.5) }),
+					makeWriter("data-bool", func(dw *ast_domain.DirectWriter) { dw.AppendBool(true) }),
+					makeWriter("data-fnvfloat", func(dw *ast_domain.DirectWriter) { dw.AppendFNVFloat(0.30000000000000004) }),
+					makeWriter("style", func(dw *ast_domain.DirectWriter) {
+						dw.AppendEscapeBytes([]byte(`background:radial-gradient(circle, #fff, #abc)`))
+					}),
+					makeWriter("data-bytes", func(dw *ast_domain.DirectWriter) { dw.AppendBytes([]byte("rawbytes")) }),
+					makeWriter("data-fnvstring", func(dw *ast_domain.DirectWriter) { dw.AppendFNVString("some-key-value") }),
+					makeWriter("p-key", func(dw *ast_domain.DirectWriter) {
+						dw.AppendString("r")
+						dw.AppendInt(3)
+						dw.AppendFNVString("variant")
+					}),
+				},
+			},
+		},
+	}
+
+	writers := original.RootNodes[0].AttributeWriters
+	want := make([]string, len(writers))
+	for i, w := range writers {
+		want[i] = w.Name + "=" + w.String()
+	}
+
+	decoded := mustRoundTrip(t, original)
+
+	gotWriters := decoded.RootNodes[0].AttributeWriters
+	require.Len(t, gotWriters, len(want))
+	for i, w := range gotWriters {
+		assert.Equal(t, want[i], w.Name+"="+w.String(), "writer %d (%s) did not round-trip", i, w.Name)
+	}
+}
+
+func TestEncodeAST_RefusesArbitraryValueParts(t *testing.T) {
+	testCases := []struct {
+		build func(dw *ast_domain.DirectWriter)
+		name  string
+	}{
+		{name: "AppendAny", build: func(dw *ast_domain.DirectWriter) { dw.AppendAny(struct{ X int }{X: 1}) }},
+		{name: "AppendFNVAny", build: func(dw *ast_domain.DirectWriter) { dw.AppendFNVAny(struct{ X int }{X: 1}) }},
+	}
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			dw := ast_domain.GetDirectWriter()
+			dw.SetName("data-any")
+			tc.build(dw)
+			original := &ast_domain.TemplateAST{
+				RootNodes: []*ast_domain.TemplateNode{
+					{NodeType: ast_domain.NodeElement, TagName: "div", AttributeWriters: []*ast_domain.DirectWriter{dw}},
+				},
+			}
+			_, err := EncodeAST(original)
+			require.ErrorIs(t, err, errUnserialisableWriterPart)
+		})
+	}
 }
 
 func TestEncodeDecodeAST_ControlFlowDirectives(t *testing.T) {
@@ -1073,7 +1151,7 @@ func mustRoundTrip(t *testing.T, original *ast_domain.TemplateAST) *ast_domain.T
 	require.NoError(t, err, "EncodeAST failed")
 	require.NotEmpty(t, encoded, "EncodeAST returned empty bytes")
 
-	decoded, err := DecodeAST(context.Background(), encoded)
+	decoded, err := DecodeAST(t.Context(), encoded)
 	require.NoError(t, err, "DecodeAST failed")
 	require.NotNil(t, decoded, "DecodeAST returned nil")
 
@@ -1136,4 +1214,123 @@ func TestRoundTrip_DiagnosticDataSurvives(t *testing.T) {
 
 	require.Len(t, decoded.Diagnostics, 1)
 	assert.Equal(t, diagnostic.Data, decoded.Diagnostics[0].Data)
+}
+
+func TestDecodeAST_RejectsUnknownWriterPartType(t *testing.T) {
+	t.Parallel()
+
+	builder := flatbuffers.NewBuilder(256)
+	nameOff := builder.CreateString("class")
+	ast_schema_gen.WriterPartFBStart(builder)
+	ast_schema_gen.WriterPartFBAddType(builder, ast_schema_gen.WriterPartTypeFB(250))
+	partOff := ast_schema_gen.WriterPartFBEnd(builder)
+
+	ast_schema_gen.DirectWriterFBStartPartsVector(builder, 1)
+	builder.PrependUOffsetT(partOff)
+	partsVec := builder.EndVector(1)
+
+	ast_schema_gen.DirectWriterFBStart(builder)
+	ast_schema_gen.DirectWriterFBAddName(builder, nameOff)
+	ast_schema_gen.DirectWriterFBAddParts(builder, partsVec)
+	dwOff := ast_schema_gen.DirectWriterFBEnd(builder)
+
+	ast_schema_gen.TemplateNodeFBStartAttributeWritersVector(builder, 1)
+	builder.PrependUOffsetT(dwOff)
+	writersVec := builder.EndVector(1)
+
+	tagOff := builder.CreateString("div")
+	ast_schema_gen.TemplateNodeFBStart(builder)
+	ast_schema_gen.TemplateNodeFBAddNodeType(builder, ast_schema_gen.NodeTypeELEMENT)
+	ast_schema_gen.TemplateNodeFBAddTagName(builder, tagOff)
+	ast_schema_gen.TemplateNodeFBAddAttributeWriters(builder, writersVec)
+	nodeOff := ast_schema_gen.TemplateNodeFBEnd(builder)
+
+	ast_schema_gen.TemplateASTFBStartRootNodesVector(builder, 1)
+	builder.PrependUOffsetT(nodeOff)
+	rootsVec := builder.EndVector(1)
+
+	ast_schema_gen.TemplateASTFBStart(builder)
+	ast_schema_gen.TemplateASTFBAddRootNodes(builder, rootsVec)
+	rootOff := ast_schema_gen.TemplateASTFBEnd(builder)
+	builder.Finish(rootOff)
+
+	payload := builder.FinishedBytes()
+	packed := make([]byte, fbs.PackedSize(len(payload)))
+	ast_schema.PackInto(packed, payload)
+
+	decoded, err := DecodeAST(t.Context(), packed)
+	require.ErrorIs(t, err, errCorruptAST)
+	assert.Nil(t, decoded)
+}
+
+func TestDecodeAST_RejectsOversizedPayload(t *testing.T) {
+	t.Parallel()
+
+	oversized := make([]byte, maxDecodeBytes+1)
+	decoded, err := DecodeAST(t.Context(), oversized)
+	require.ErrorIs(t, err, errCorruptAST)
+	assert.Nil(t, decoded)
+}
+
+func TestRoundTrip_KeyElidedIfElseChainPreservesChainID(t *testing.T) {
+	t.Parallel()
+
+	ifNode := (&ast_domain.TemplateNode{NodeType: ast_domain.NodeElement, TagName: "div"}).
+		SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{Type: ast_domain.DirectiveIf, ChainID: 7})
+	elseIfNode := (&ast_domain.TemplateNode{NodeType: ast_domain.NodeElement, TagName: "div"}).
+		SetDirective(ast_domain.DirectiveElseIf, &ast_domain.Directive{Type: ast_domain.DirectiveElseIf, ChainID: 7})
+	elseNode := (&ast_domain.TemplateNode{NodeType: ast_domain.NodeElement, TagName: "div"}).
+		SetDirective(ast_domain.DirectiveElse, &ast_domain.Directive{Type: ast_domain.DirectiveElse, ChainID: 7})
+
+	original := &ast_domain.TemplateAST{
+		RootNodes: []*ast_domain.TemplateNode{ifNode, elseIfNode, elseNode},
+	}
+
+	encoded, err := EncodeAST(original)
+	require.NoError(t, err)
+
+	decoded, err := DecodeAST(t.Context(), encoded)
+	require.NoError(t, err)
+	require.Len(t, decoded.RootNodes, 3)
+
+	ifChainID := decoded.RootNodes[0].GetDirective(ast_domain.DirectiveIf).ChainID
+	elseIfChainID := decoded.RootNodes[1].GetDirective(ast_domain.DirectiveElseIf).ChainID
+	elseChainID := decoded.RootNodes[2].GetDirective(ast_domain.DirectiveElse).ChainID
+
+	assert.NotZero(t, ifChainID)
+	assert.Equal(t, ifChainID, elseIfChainID)
+	assert.Equal(t, ifChainID, elseChainID)
+}
+
+func TestRoundTrip_DirectWriterBytesPartsUseByteString(t *testing.T) {
+	t.Parallel()
+
+	writer := ast_domain.GetDirectWriter()
+	defer ast_domain.PutDirectWriter(writer)
+	writer.SetName("data-bin")
+	writer.AppendBytes([]byte{0x01, 'a', 'b', 0xff})
+	writer.AppendEscapeBytes([]byte("<tag & 'q'>"))
+
+	original := &ast_domain.TemplateAST{
+		RootNodes: []*ast_domain.TemplateNode{
+			{
+				NodeType:          ast_domain.NodeElement,
+				TagName:           "div",
+				TextContentWriter: writer,
+			},
+		},
+	}
+
+	encoded, err := EncodeAST(original)
+	require.NoError(t, err)
+
+	decoded, err := DecodeAST(t.Context(), encoded)
+	require.NoError(t, err)
+	require.Len(t, decoded.RootNodes, 1)
+	require.NotNil(t, decoded.RootNodes[0].TextContentWriter)
+	defer ast_domain.PutDirectWriter(decoded.RootNodes[0].TextContentWriter)
+
+	require.Equal(t, 2, decoded.RootNodes[0].TextContentWriter.Len())
+	assert.Equal(t, []byte{0x01, 'a', 'b', 0xff}, decoded.RootNodes[0].TextContentWriter.Part(0).BytesValue)
+	assert.Equal(t, []byte("<tag & 'q'>"), decoded.RootNodes[0].TextContentWriter.Part(1).BytesValue)
 }

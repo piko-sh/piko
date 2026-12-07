@@ -53,36 +53,36 @@
                 <section class="demo-section">
                     <h3 class="demo-subtitle">Filled with Supporting Text</h3>
                     <div class="demo-preview">
-                        <m3e-text-field variant="filled" label="Name" supportingText="Enter your full name"></m3e-text-field>
+                        <m3e-text-field variant="filled" label="Name" supporting_text="Enter your full name"></m3e-text-field>
                     </div>
-                    <pre class="demo-code"><code>&lt;m3e-text-field variant="filled" label="Name" supportingText="Enter your full name"&gt;&lt;/m3e-text-field&gt;</code></pre>
+                    <pre class="demo-code"><code>&lt;m3e-text-field variant="filled" label="Name" supporting_text="Enter your full name"&gt;&lt;/m3e-text-field&gt;</code></pre>
                 </section>
 
                 <!-- Outlined with Supporting Text -->
                 <section class="demo-section">
                     <h3 class="demo-subtitle">Outlined with Supporting Text</h3>
                     <div class="demo-preview">
-                        <m3e-text-field variant="outlined" label="Email" supportingText="We'll never share your email"></m3e-text-field>
+                        <m3e-text-field variant="outlined" label="Email" supporting_text="We'll never share your email"></m3e-text-field>
                     </div>
-                    <pre class="demo-code"><code>&lt;m3e-text-field variant="outlined" label="Email" supportingText="We'll never share your email"&gt;&lt;/m3e-text-field&gt;</code></pre>
+                    <pre class="demo-code"><code>&lt;m3e-text-field variant="outlined" label="Email" supporting_text="We'll never share your email"&gt;&lt;/m3e-text-field&gt;</code></pre>
                 </section>
 
                 <!-- Filled - Error -->
                 <section class="demo-section">
                     <h3 class="demo-subtitle">Filled - Error</h3>
                     <div class="demo-preview">
-                        <m3e-text-field variant="filled" label="Username" error errorText="Username is required"></m3e-text-field>
+                        <m3e-text-field variant="filled" label="Username" error error_text="Username is required"></m3e-text-field>
                     </div>
-                    <pre class="demo-code"><code>&lt;m3e-text-field variant="filled" label="Username" error errorText="Username is required"&gt;&lt;/m3e-text-field&gt;</code></pre>
+                    <pre class="demo-code"><code>&lt;m3e-text-field variant="filled" label="Username" error error_text="Username is required"&gt;&lt;/m3e-text-field&gt;</code></pre>
                 </section>
 
                 <!-- Outlined - Error -->
                 <section class="demo-section">
                     <h3 class="demo-subtitle">Outlined - Error</h3>
                     <div class="demo-preview">
-                        <m3e-text-field variant="outlined" label="Email" error errorText="Invalid email address"></m3e-text-field>
+                        <m3e-text-field variant="outlined" label="Email" error error_text="Invalid email address"></m3e-text-field>
                     </div>
-                    <pre class="demo-code"><code>&lt;m3e-text-field variant="outlined" label="Email" error errorText="Invalid email address"&gt;&lt;/m3e-text-field&gt;</code></pre>
+                    <pre class="demo-code"><code>&lt;m3e-text-field variant="outlined" label="Email" error error_text="Invalid email address"&gt;&lt;/m3e-text-field&gt;</code></pre>
                 </section>
 
                 <!-- Filled with Max Length -->

@@ -69,7 +69,7 @@ func FuzzParseAndTransform(f *testing.F) {
 		ast, _ := ParseAndTransform(context.Background(), input, "fuzz_test.piko")
 
 		if ast != nil {
-			_ = ast.DeepClone()
+			_, _ = ast.DeepClone()
 		}
 	})
 }
@@ -215,10 +215,10 @@ func FuzzCloneTemplateAST(f *testing.F) {
 			return
 		}
 
-		_ = ast.Clone()
+		_, _ = ast.Clone()
 
-		deepClone := ast.DeepClone()
-		if deepClone == nil {
+		deepClone, err := ast.DeepClone()
+		if err != nil || deepClone == nil {
 			return
 		}
 
@@ -384,6 +384,6 @@ func FuzzDeeplyNestedHTML(f *testing.F) {
 		ast.Walk(func(node *TemplateNode) bool {
 			return true
 		})
-		_ = ast.DeepClone()
+		_, _ = ast.DeepClone()
 	})
 }

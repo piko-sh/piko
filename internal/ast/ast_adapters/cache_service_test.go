@@ -64,7 +64,10 @@ func (m *mockL2Cache) Get(ctx context.Context, key string) (*ast_domain.Template
 func (m *mockL2Cache) Set(ctx context.Context, key string, ast *ast_domain.TemplateAST) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	clone := ast.DeepClone()
+	clone, err := ast.DeepClone()
+	if err != nil {
+		return err
+	}
 	clone.ExpiresAtUnixNano = nil
 	m.storage[key] = clone
 	return nil
@@ -73,7 +76,10 @@ func (m *mockL2Cache) Set(ctx context.Context, key string, ast *ast_domain.Templ
 func (m *mockL2Cache) SetWithTTL(ctx context.Context, key string, ast *ast_domain.TemplateAST, ttl time.Duration) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	clone := ast.DeepClone()
+	clone, err := ast.DeepClone()
+	if err != nil {
+		return err
+	}
 	clone.ExpiresAtUnixNano = new(time.Now().Add(ttl).UnixNano())
 	m.storage[key] = clone
 	return nil

@@ -26,7 +26,7 @@ import (
 	"piko.sh/piko/internal/registry/registry_dto"
 )
 
-func BenchmarkExtractTagContent(b *testing.B) {
+func BenchmarkParseRawSVGData(b *testing.B) {
 	testCases := []struct {
 		name    string
 		rawHTML string
@@ -51,10 +51,11 @@ func BenchmarkExtractTagContent(b *testing.B) {
 
 	for _, tc := range testCases {
 		b.Run(tc.name, func(b *testing.B) {
+			rawBytes := []byte(tc.rawHTML)
 			b.ReportAllocs()
 
 			for b.Loop() {
-				_, _ = extractTagContent(tc.rawHTML, "svg")
+				_ = parseRawSVGData(b.Context(), "bench-icon", rawBytes)
 			}
 		})
 	}
@@ -89,9 +90,10 @@ func BenchmarkFindJSVariant(b *testing.B) {
 	}
 
 	b.Run("Found", func(b *testing.B) {
+		artefact := &registry_dto.ArtefactMeta{ActualVariants: variants}
 		b.ReportAllocs()
 		for b.Loop() {
-			_ = findJSVariant(variants)
+			_ = findJSVariant(artefact)
 		}
 	})
 
@@ -106,9 +108,10 @@ func BenchmarkFindJSVariant(b *testing.B) {
 			},
 		}
 
+		artefact := &registry_dto.ArtefactMeta{ActualVariants: noJSVariants}
 		b.ReportAllocs()
 		for b.Loop() {
-			_ = findJSVariant(noJSVariants)
+			_ = findJSVariant(artefact)
 		}
 	})
 }

@@ -44,7 +44,7 @@ func decodeStaticPayload(t *testing.T, encoded string) string {
 	return string(decoded)
 }
 
-func TestEncodeStaticActionPayload_MapKeysSorted(t *testing.T) {
+func TestEncodeActionPayloadString_MapKeysSorted(t *testing.T) {
 	t.Parallel()
 
 	payload := newMapArgumentPayload(map[string]any{
@@ -60,11 +60,11 @@ func TestEncodeStaticActionPayload_MapKeysSorted(t *testing.T) {
 	want := `{"f":"save","a":[{"t":"s","v":{"alpha":"a","beta":{"x":1,"y":2,"z":3},"delta":null,"epsilon":true,"eta":2.5,"gamma":["g"],"theta":"t","zeta":1}}]}`
 
 	for range actionEncoderDeterminismRuns {
-		require.Equal(t, want, decodeStaticPayload(t, EncodeStaticActionPayload(payload)))
+		require.Equal(t, want, decodeStaticPayload(t, encodeActionPayloadString(payload)))
 	}
 }
 
-func TestEncodeStaticActionPayload_ReflectMapKeysSorted(t *testing.T) {
+func TestEncodeActionPayloadString_ReflectMapKeysSorted(t *testing.T) {
 	t.Parallel()
 
 	payload := newMapArgumentPayload(map[string]string{
@@ -80,6 +80,6 @@ func TestEncodeStaticActionPayload_ReflectMapKeysSorted(t *testing.T) {
 	want := `{"f":"save","a":[{"t":"s","v":{"alpha":"a","beta":"b","delta":"d","epsilon":"e","eta":"h","gamma":"g","theta":"t","zeta":"z"}}]}`
 
 	for range actionEncoderDeterminismRuns {
-		require.Equal(t, want, decodeStaticPayload(t, EncodeStaticActionPayload(payload)))
+		require.Equal(t, want, decodeStaticPayload(t, encodeActionPayloadString(payload)))
 	}
 }

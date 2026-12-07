@@ -9,6 +9,12 @@
 HACK_DIR := ./hack
 BIN_DIR := ./bin
 
+# FUZZ_PR_PACKAGES selects the packages checked by fuzz-pr.
+FUZZ_PR_PACKAGES ?= internal/midend/midend_test internal/generator/generator_helpers \
+	internal/registry/registry_dto internal/render/render_adapters internal/daemon/daemon_adapters \
+	internal/generator/generator_adapters internal/premailer internal/render/render_domain \
+	internal/search/search_domain
+
 # Go settings
 GO ?= go
 GOFLAGS ?=
@@ -162,6 +168,38 @@ soak-orchestrator: ## Soak the orchestrator under steady load (SOAK_DURATION=5m 
 test-integration-suite: ## Run one integration suite under -race and a memory cap (SUITE=orchestrator_pipeline CAP=8G)
 	@cd tests/integration/$(SUITE) && ../../../hack/test/run-capped.sh $(or $(CAP),8G) go test -race -count=1 -tags integration ./...
 
+.PHONY: test-goldens
+test-goldens: ## Check golden files. Set SUITES to select suites
+	@$(HACK_DIR)/test/goldens.sh $(SUITES)
+
+.PHONY: budget-generation
+budget-generation: ## Check generator allocations and SVG reads against the baseline
+	@$(HACK_DIR)/test/generation-budget.sh check
+
+.PHONY: budget-generation-record
+budget-generation-record: ## Record the generation budget baseline on this machine
+	@$(HACK_DIR)/test/generation-budget.sh record
+
+.PHONY: fuzz-list
+fuzz-list: ## List every native Go fuzz target
+	@$(HACK_DIR)/fuzz/native.sh list
+
+.PHONY: fuzz-seeds
+fuzz-seeds: ## Run fuzz seed corpora. Set PACKAGES to select packages
+	@$(HACK_DIR)/fuzz/native.sh seeds $(PACKAGES)
+
+.PHONY: fuzz-live
+fuzz-live: ## Fuzz targets under a memory cap. Set PACKAGES and FUZZ_TIME
+	@$(HACK_DIR)/fuzz/native.sh live $(PACKAGES)
+
+.PHONY: fuzz-pr
+fuzz-pr: ## Fuzz the pull-request targets for 30 seconds each by default
+	@FUZZ_TIME=$(or $(FUZZ_TIME),30s) FUZZ_SKIP_SLOW=1 $(HACK_DIR)/fuzz/native.sh live $(FUZZ_PR_PACKAGES)
+
+.PHONY: test-integration-lane
+test-integration-lane: ## Run the integration lane. Filter with INTEGRATION_MODULES
+	@$(HACK_DIR)/test/integration-lane.sh $(INTEGRATION_MODULES)
+
 .PHONY: alloc-budgets
 alloc-budgets: ## Check hot-path allocation budgets (no race detector)
 	@go test -count=1 -run 'AllocBudget' ./internal/... ./wdk/...
@@ -230,6 +268,18 @@ go-packages-list: ## List all Go packages (excludes generated/test-only)
 .PHONY: verify-all
 verify-all: ## Run all verification checks
 	@$(HACK_DIR)/verify/all.sh
+
+.PHONY: verify-generated
+verify-generated: ## Check generated files, the frontend bundle and golden tests
+	@$(HACK_DIR)/verify/generated.sh
+
+.PHONY: verify-generated-fast
+verify-generated-fast: ## Check interpreter symbols, diagnostics docs and DAL code
+	@$(HACK_DIR)/verify/generated.sh --fast
+
+.PHONY: verify-frontend-bundle
+verify-frontend-bundle: ## Check the embedded bundle against a fresh frontend build
+	@$(HACK_DIR)/verify/frontend-bundle.sh
 
 ##@ Analysis
 
@@ -372,9 +422,10 @@ plugin-zed-clean: ## Clean Zed extension build artefacts
 ##@ Pre-submit
 
 .PHONY: check
-check: ## Run local validation (vet, lint, tests) before pushing
+check: ## Run vet, lint, fast generated-file checks and short Go tests
 	$(GO) vet -tags "vips integration ffmpeg" $$($(GO) list -tags "vips integration ffmpeg" piko.sh/piko/... | grep -vE '^piko.sh/piko/tmp/')
 	@$(MAKE) lint-go-all
+	@$(MAKE) verify-generated-fast
 	$(GO) test -race -count=1 -shuffle=on piko.sh/piko/... -short
 
 ##@ Development

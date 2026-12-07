@@ -28,6 +28,7 @@ import (
 	"sync"
 	"time"
 
+	"piko.sh/piko/internal/daemon/daemon_dto"
 	"piko.sh/piko/internal/monitoring/monitoring_domain"
 	"piko.sh/piko/internal/orchestrator/orchestrator_domain"
 	"piko.sh/piko/wdk/goroutine"
@@ -210,7 +211,7 @@ func (b *DevEventBroadcaster) SetOrchestratorInspector(p orchestrator_domain.Orc
 // Takes w (http.ResponseWriter) which is the response writer for the SSE stream.
 // Takes r (*http.Request) which is the incoming HTTP request.
 func (b *DevEventBroadcaster) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	baseFlusher, ok := w.(http.Flusher)
+	baseFlusher, ok := daemon_dto.ResolveFlusher(w)
 	if !ok {
 		http.Error(w, "streaming unsupported", http.StatusInternalServerError)
 		return

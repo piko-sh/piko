@@ -466,8 +466,8 @@ func TestInterpretedBuildOrchestrator_WithoutAnEmitterFailsInsteadOfPanicking(t 
 	orchestrator := NewInterpretedBuildOrchestrator(&InterpretedBuildOrchestratorDependencies{})
 	result := newEmissionTestResult()
 
-	_, buildErr := orchestrator.extractArtefacts(t.Context(), result, anyBuild)
-	_, markErr := orchestrator.extractMarkDirtyArtefacts(t.Context(), result, anyBuild)
+	_, _, buildErr := orchestrator.extractArtefacts(t.Context(), result, anyBuild)
+	_, _, markErr := orchestrator.extractMarkDirtyArtefacts(t.Context(), result, anyBuild)
 
 	require.ErrorIs(t, buildErr, errNoEmission)
 	require.ErrorIs(t, markErr, errNoEmission)

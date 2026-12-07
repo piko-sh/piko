@@ -179,7 +179,7 @@ func TestComposeEntryResults_ErrorsFollowTheRequestsFaultTolerance(t *testing.T)
 		return err
 	}
 
-	_, isSemantic := errors.AsType[*annotator_domain.SemanticError](compose(false))
+	_, isSemantic := errors.AsType[*annotator_dto.SemanticError](compose(false))
 	assert.True(t, isSemantic)
 	assert.NoError(t, compose(true))
 }
@@ -246,6 +246,84 @@ func TestStoreEntryResults_SkipsInvalidatedBuildsAndEditorScopes(t *testing.T) {
 	assert.Equal(t, 0, service.entryResults.size(), "invalidation clears per-entry results")
 }
 
+type durableConfigMockAnnotator struct {
+	stagedMockAnnotator
+	configKey string
+}
+
+func (a durableConfigMockAnnotator) AnnotationConfigurationKey(context.Context) (string, bool) {
+	return a.configKey, true
+}
+
+func TestRecordEntryKeys_PreservesDurabilityForPersistence(t *testing.T) {
+	t.Parallel()
+
+	directory := t.TempDir()
+	require.NoError(t, os.WriteFile(filepath.Join(directory, "go.mod"), []byte("module example.com/test\n\ngo 1.26\n"), 0o600))
+	pagePath := filepath.Join(directory, "main.pk")
+	pageSource := []byte("<div>hello</div>")
+	require.NoError(t, os.WriteFile(pagePath, pageSource, 0o600))
+
+	resolver := resolver_adapters.NewLocalModuleResolver(directory)
+	require.NoError(t, resolver.DetectLocalModule(t.Context()))
+
+	store := newMemoryEntryStore()
+	persistence, err := PersistAnnotations(store)
+	require.NoError(t, err)
+
+	annotator := durableConfigMockAnnotator{
+		stagedMockAnnotator: stagedMockAnnotator{
+			mockAnnotator: &mockAnnotator{},
+			stages:        annotator_domain.NewAnnotatorService(&annotator_domain.AnnotatorServiceConfig{}),
+		},
+		configKey: "stable-config-key",
+	}
+	reader := &overlayReader{overrides: make(map[string][]byte), mu: sync.Mutex{}}
+	service := newCoordinatorService(annotator, newMockCache(), newMockIntrospectionCache(), reader, resolver,
+		applyCoordinatorOptions(WithAnnotationPersistence(persistence)))
+
+	request := &coordinator_dto.BuildRequest{
+		EntryPoints: []annotator_dto.EntryPoint{{Path: "example.com/test/main.pk", IsPage: true}},
+	}
+	prepared, err := service.prepareSources(t.Context(), request)
+	require.NoError(t, err)
+	contents := map[string][]byte{pagePath: pageSource}
+
+	entryReuse := service.newSlowPathEntryReuse(t.Context(), request, prepared.snapshot, contents, "tier1")
+	require.NotNil(t, entryReuse)
+
+	module := &annotator_dto.VirtualModule{
+		ComponentsByHash: map[string]*annotator_dto.VirtualComponent{
+			"page_main": {
+				HashedName: "page_main",
+				Source:     &annotator_dto.ParsedComponent{SourcePath: pagePath},
+			},
+		},
+	}
+	phase1Result := &annotator_domain.Phase1Result{
+		VirtualModule: module,
+		Annotations: &annotator_dto.ProjectAnnotationResult{
+			VirtualModule: module,
+			ComponentResults: map[string]*annotator_dto.AnnotationResult{
+				"page_main": {AnnotatedAST: &ast_domain.TemplateAST{}},
+			},
+		},
+	}
+
+	entryReuse.recordEntryKeys(t.Context(), phase1Result)
+	require.NotEmpty(t, entryReuse.keys["page_main"])
+	assert.True(t, entryReuse.durable, "recordEntryKeys must preserve durable flag from keysFor")
+	assert.Equal(t, entryReuse.keys, phase1Result.Annotations.EntryKeys)
+
+	collector := newEntryResultCollector(nil)
+	collector.deliver(&annotator_dto.AnnotatedComponentEvent{HashedName: "page_main"})
+	service.storeEntryResults(t.Context(), entryReuse.keysFor(t.Context(), phase1Result), collector, phase1Result.Annotations, contents, 0, prepared.snapshot)
+
+	_, stores, persisted := store.counts()
+	assert.Equal(t, 1, stores, "durable keys recorded by recordEntryKeys must be persisted to the store")
+	assert.Equal(t, 1, persisted)
+}
+
 func TestPlanEntryReuse_OnlyFullBuildsWithProjectWideStagesTakePart(t *testing.T) {
 	t.Parallel()
 
@@ -254,25 +332,149 @@ func TestPlanEntryReuse_OnlyFullBuildsWithProjectWideStagesTakePart(t *testing.T
 	contents := map[string][]byte{"/project/pages/a.pk": []byte("a"), "/project/pages/b.pk": []byte("b")}
 
 	plain := newTargetedTestService(&mockAnnotator{})
-	assert.Nil(t, plain.planEntryReuse(t.Context(), &coordinator_dto.BuildRequest{}, entry, "tier1", contents, nil))
+	assert.Nil(t, plain.newFastPathEntryReuse(t.Context(), &coordinator_dto.BuildRequest{}, entry, nil, contents, "tier1"))
 
 	staged := newTargetedTestService(&mockAnnotator{})
 	staged.annotator = stagedMockAnnotator{mockAnnotator: &mockAnnotator{}, stages: annotator_domain.NewAnnotatorService(&annotator_domain.AnnotatorServiceConfig{})}
 	editor := &coordinator_dto.BuildRequest{Kind: coordinator_dto.RequestEditor}
-	assert.Nil(t, staged.planEntryReuse(t.Context(), editor, entry, "tier1", contents, nil))
+	assert.Nil(t, staged.newFastPathEntryReuse(t.Context(), editor, entry, nil, contents, "tier1"))
 
-	request := &coordinator_dto.BuildRequest{}
-	cold := staged.planEntryReuse(t.Context(), request, entry, "tier1", contents, nil)
-	require.NotNil(t, cold)
-	assert.Equal(t, []string{"page_a", "page_b"}, cold.reannotate)
+	request := &coordinator_dto.BuildRequest{
+		EntryPoints: []annotator_dto.EntryPoint{
+			{Path: "pages/a.pk", IsPage: true},
+			{Path: "pages/b.pk", IsPage: true},
+		},
+	}
+	coldReuse := staged.newFastPathEntryReuse(t.Context(), request, entry, nil, contents, "tier1")
+	require.NotNil(t, coldReuse)
+	reannotate, reusedAny := coldReuse.planEntries(t.Context(), module, nil)
+	assert.False(t, reusedAny)
+	assert.Nil(t, reannotate)
+	require.NotEmpty(t, coldReuse.keys["page_b"])
 
-	staged.entryResults.put(cold.keys["page_b"], &entryResult{result: &annotator_dto.AnnotationResult{}})
-	warm := staged.planEntryReuse(t.Context(), request, entry, "tier1", contents, nil)
-	require.NotNil(t, warm)
-	assert.Equal(t, []string{"page_a"}, warm.reannotate)
-	assert.Contains(t, warm.reused, "page_b")
-	assert.Len(t, warm.annotationOptions(), 2)
-	assert.Nil(t, (*entryReusePlan)(nil).annotationOptions())
+	staged.entryResults.put(coldReuse.keys["page_b"], &entryResult{result: &annotator_dto.AnnotationResult{}})
+	warmReuse := staged.newFastPathEntryReuse(t.Context(), request, entry, nil, contents, "tier1")
+	require.NotNil(t, warmReuse)
+	reannotate, reusedAny = warmReuse.planEntries(t.Context(), module, nil)
+	assert.True(t, reusedAny)
+	assert.Equal(t, []string{"page_a"}, reannotate)
+	require.NotNil(t, warmReuse.plan)
+	assert.Contains(t, warmReuse.plan.reused, "page_b")
+	assert.Len(t, warmReuse.annotationOptions(), 1)
+	assert.Nil(t, (*slowPathEntryReuse)(nil).annotationOptions())
+}
+
+type refreshingFastPathAnnotator struct {
+	stagedMockAnnotator
+	refreshedModule *annotator_dto.VirtualModule
+}
+
+func (a refreshingFastPathAnnotator) AnnotateProjectWithCachedIntrospection(
+	_ context.Context,
+	cachedGraph *annotator_dto.ComponentGraph,
+	_ *annotator_dto.VirtualModule,
+	cachedTypeResolver *annotator_domain.TypeResolver,
+	_ ...annotator_domain.AnnotationOption,
+) (*annotator_dto.ProjectAnnotationResult, *annotator_domain.IntrospectionSnapshot, *annotator_domain.CompilationLogStore, error) {
+	refreshedSnapshot := &annotator_domain.IntrospectionSnapshot{
+		ComponentGraph: cachedGraph,
+		VirtualModule:  a.refreshedModule,
+		TypeResolver:   cachedTypeResolver,
+	}
+	return &annotator_dto.ProjectAnnotationResult{
+		VirtualModule: a.refreshedModule,
+		ComponentResults: map[string]*annotator_dto.AnnotationResult{
+			"page_a": {VirtualModule: a.refreshedModule},
+			"page_b": {VirtualModule: a.refreshedModule},
+		},
+	}, refreshedSnapshot, nil, nil
+}
+
+func TestExecutePartialBuild_ClientRuntimeToggleRefreshesEntryKeys(t *testing.T) {
+	t.Parallel()
+
+	cachedModule := composeTestModule()
+	cachedModule.ClientRuntimeActive = false
+	refreshedModule := composeTestModule()
+	refreshedModule.ClientRuntimeActive = true
+
+	contents := map[string][]byte{
+		"/project/pages/a.pk": []byte("a"),
+		"/project/pages/b.pk": []byte("b"),
+	}
+
+	service := newTargetedTestService(&mockAnnotator{})
+	service.annotator = refreshingFastPathAnnotator{
+		stagedMockAnnotator: stagedMockAnnotator{
+			mockAnnotator: &mockAnnotator{},
+			stages:        annotator_domain.NewAnnotatorService(&annotator_domain.AnnotatorServiceConfig{}),
+		},
+		refreshedModule: refreshedModule,
+	}
+
+	request := &coordinator_dto.BuildRequest{
+		EntryPoints: []annotator_dto.EntryPoint{
+			{Path: "pages/a.pk", IsPage: true},
+			{Path: "pages/b.pk", IsPage: true},
+		},
+	}
+	cachedEntry := &IntrospectionCacheEntry{
+		ComponentGraph: &annotator_dto.ComponentGraph{Components: map[string]*annotator_dto.ParsedComponent{
+			"page_a": cachedModule.ComponentsByHash["page_a"].Source,
+			"page_b": cachedModule.ComponentsByHash["page_b"].Source,
+		}},
+		VirtualModule: cachedModule,
+		TypeResolver:  &annotator_domain.TypeResolver{},
+	}
+
+	staleKeys, _ := service.entryKeysFor(t.Context(), request, nil, cachedModule, nil, "tier1", contents)
+	freshKeys, _ := service.entryKeysFor(t.Context(), request, nil, refreshedModule, nil, "tier1", contents)
+	require.NotEqual(t, staleKeys["page_a"], freshKeys["page_a"])
+	require.NotEqual(t, staleKeys["page_b"], freshKeys["page_b"])
+
+	staleEntryA := &entryResult{result: &annotator_dto.AnnotationResult{StyleBlock: "stale-a"}}
+	staleEntryB := &entryResult{result: &annotator_dto.AnnotationResult{StyleBlock: "stale-b"}}
+	service.entryResults.put(staleKeys["page_a"], staleEntryA)
+	service.entryResults.put(staleKeys["page_b"], staleEntryB)
+
+	reuse := service.newFastPathEntryReuse(t.Context(), request, cachedEntry, nil, contents, "tier1")
+	require.NotNil(t, reuse)
+	_, reusedAny := reuse.planEntries(t.Context(), refreshedModule, nil)
+	assert.False(t, reusedAny, "entries cached under ClientRuntimeActive=false must not be reused when refreshed module activates client runtime")
+	assert.Equal(t, freshKeys, reuse.keys)
+
+	result, err := service.executePartialBuild(
+		t.Context(),
+		tier1CacheResult{entry: cachedEntry, introspectionHash: "tier1", useFastPath: true},
+		request,
+		contents,
+		"full-hash",
+		service.invalidationEpoch.Load(),
+		nil,
+	)
+	require.NoError(t, err)
+	require.NotNil(t, result)
+	assert.Equal(t, freshKeys, result.EntryKeys)
+
+	reuse.collector.deliver(&annotator_dto.AnnotatedComponentEvent{HashedName: "page_a"})
+	reuse.collector.deliver(&annotator_dto.AnnotatedComponentEvent{HashedName: "page_b"})
+	service.storeEntryResults(
+		t.Context(),
+		reuse.keysForSnapshot(t.Context(), &annotator_domain.IntrospectionSnapshot{VirtualModule: refreshedModule}, cachedEntry),
+		reuse.collector,
+		result,
+		contents,
+		service.invalidationEpoch.Load(),
+		nil,
+	)
+
+	cachedFreshA, ok := service.entryResults.get(freshKeys["page_a"])
+	require.True(t, ok)
+	assert.True(t, cachedFreshA.clientRuntimeActive)
+
+	cachedStaleA, ok := service.entryResults.get(staleKeys["page_a"])
+	require.True(t, ok)
+	assert.Equal(t, "stale-a", cachedStaleA.result.StyleBlock, "stale key must not be poisoned by fresh build")
 }
 
 const (
@@ -415,6 +617,30 @@ func TestEntryReuse_TemplateEditReannotatesOnlyAffectedEntries(t *testing.T) {
 	composed, edited = harness.build(t, service)
 	assert.Equal(t, 1, edited)
 	assertEquivalentToColdBuild(t, harness, composed)
+}
+
+func TestEntryReuse_TemplateEditTogglingClientRuntimeReannotatesAllEntries(t *testing.T) {
+	if testing.Short() {
+		t.Skip("type-checks a fixture module")
+	}
+	harness := newEntryReuseHarness(t)
+	service := harness.newCoordinator()
+
+	initial, cold := harness.build(t, service)
+	assert.Equal(t, 3, cold)
+	require.False(t, initial.VirtualModule.ClientRuntimeActive)
+
+	harness.reader.edit(t, filepath.Join(harness.baseDir, "about.pk"),
+		"<p>This is the about page.</p>",
+		`<p>This is the about page.</p><piko:a href="/">Home</piko:a>`)
+
+	toggled, edited := harness.build(t, service)
+	require.True(t, toggled.VirtualModule.ClientRuntimeActive)
+	assert.Equal(t, 3, edited, "toggling ClientRuntimeActive on fast path must re-annotate every component")
+	for hashedName, oldKey := range initial.EntryKeys {
+		assert.NotEqual(t, oldKey, toggled.EntryKeys[hashedName], "entry key must change when ClientRuntimeActive toggles")
+	}
+	assertEquivalentToColdBuild(t, harness, toggled)
 }
 
 func assertEquivalentToColdBuild(t *testing.T, harness *entryReuseHarness, composed *annotator_dto.ProjectAnnotationResult) {

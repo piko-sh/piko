@@ -219,6 +219,7 @@ func MegaComplexPageAST() *ast_domain.TemplateAST {
 									Location:       ast_domain.Location{},
 									NameLocation:   ast_domain.Location{},
 									AttributeRange: ast_domain.Range{},
+									ChainID:        0,
 									IsStaticEvent:  false,
 								},
 							},
@@ -282,6 +283,7 @@ func MegaComplexPageAST() *ast_domain.TemplateAST {
 					Location:       ast_domain.Location{},
 					NameLocation:   ast_domain.Location{},
 					AttributeRange: ast_domain.Range{},
+					ChainID:        0,
 					IsStaticEvent:  false,
 				}).SetOnEvents(map[string][]ast_domain.Directive{
 					"click": {
@@ -297,6 +299,7 @@ func MegaComplexPageAST() *ast_domain.TemplateAST {
 							Location:       ast_domain.Location{},
 							NameLocation:   ast_domain.Location{},
 							AttributeRange: ast_domain.Range{},
+							ChainID:        0,
 							IsStaticEvent:  false,
 						},
 					},

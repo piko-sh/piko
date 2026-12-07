@@ -39,7 +39,11 @@ const (
 
 	// typeCacheHeaderFixedSize is the size of the magic, the encoder version and the module
 	// root length.
-	typeCacheHeaderFixedSize = len(typeCacheHeaderMagic) + 4 + 4
+	typeCacheHeaderFixedSize = len(typeCacheHeaderMagic) + typeCacheHeaderFieldSize + typeCacheHeaderFieldSize
+
+	// typeCacheHeaderFieldSize is the size in bytes of each little-endian uint32 field in
+	// the fixed header.
+	typeCacheHeaderFieldSize = 4
 
 	// maxTypeCacheModuleRootLength bounds the module root a header may carry.
 	maxTypeCacheModuleRootLength = 64 * 1024
@@ -421,7 +425,7 @@ func parseFixedTypeCacheHeader(data []byte) (encoderVersion int, moduleRootLengt
 	}
 	offset := len(typeCacheHeaderMagic)
 	encoderVersion = int(binary.LittleEndian.Uint32(data[offset:]))
-	moduleRootLength = int(binary.LittleEndian.Uint32(data[offset+4:]))
+	moduleRootLength = int(binary.LittleEndian.Uint32(data[offset+typeCacheHeaderFieldSize:]))
 	if moduleRootLength > maxTypeCacheModuleRootLength {
 		return 0, 0, fmt.Errorf("%w: module root length %d out of range", errCorruptTypeData, moduleRootLength)
 	}

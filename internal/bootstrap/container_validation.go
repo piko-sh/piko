@@ -33,49 +33,47 @@ import (
 //
 // Returns error when a default provider is set but not registered.
 func (c *Container) ValidateProviderConfiguration() error {
+	validators := []func() string{
+		c.validateEmailProviders,
+		c.validateStorageProviders,
+		c.validateCacheProviders,
+		func() string {
+			return c.validateNamedCacheProvider("rate limiter cache provider", c.rateLimiterCacheProvider)
+		},
+		func() string {
+			return c.validateNamedCacheProvider("LLM cache provider", c.llmCacheProvider)
+		},
+		c.validateCryptoProviders,
+		c.validateNotificationProviders,
+		c.validateImageProviders,
+		c.validateVideoProviders,
+		c.validateLLMProviders,
+		c.validatePMLBreakpoint,
+		c.validateOptionValues,
+	}
+
 	var errs []string
-
-	if err := c.validateEmailProviders(); err != "" {
-		errs = append(errs, err)
-	}
-	if err := c.validateStorageProviders(); err != "" {
-		errs = append(errs, err)
-	}
-	if err := c.validateCacheProviders(); err != "" {
-		errs = append(errs, err)
-	}
-	if err := c.validateNamedCacheProvider("rate limiter cache provider", c.rateLimiterCacheProvider); err != "" {
-		errs = append(errs, err)
-	}
-	if err := c.validateNamedCacheProvider("LLM cache provider", c.llmCacheProvider); err != "" {
-		errs = append(errs, err)
-	}
-	if err := c.validateCryptoProviders(); err != "" {
-		errs = append(errs, err)
-	}
-	if err := c.validateNotificationProviders(); err != "" {
-		errs = append(errs, err)
-	}
-	if err := c.validateImageProviders(); err != "" {
-		errs = append(errs, err)
-	}
-	if err := c.validateVideoProviders(); err != "" {
-		errs = append(errs, err)
-	}
-	if err := c.validateLLMProviders(); err != "" {
-		errs = append(errs, err)
-	}
-	if err := c.validatePMLBreakpoint(); err != "" {
-		errs = append(errs, err)
-	}
-	if err := c.validateOptionValues(); err != "" {
-		errs = append(errs, err)
+	for _, validate := range validators {
+		if message := validate(); message != "" {
+			errs = append(errs, message)
+		}
 	}
 
-	if len(errs) > 0 {
-		return fmt.Errorf("provider configuration errors:\n  - %s", strings.Join(errs, "\n  - "))
+	var sentinelErr error
+	if err := c.validateOptimisationKinds(); err != nil {
+		sentinelErr = err
 	}
-	return nil
+
+	if len(errs) == 0 && sentinelErr == nil {
+		return nil
+	}
+	if sentinelErr != nil {
+		if len(errs) == 0 {
+			return fmt.Errorf("provider configuration errors:\n  - %w", sentinelErr)
+		}
+		return fmt.Errorf("provider configuration errors:\n  - %s\n  - %w", strings.Join(errs, "\n  - "), sentinelErr)
+	}
+	return fmt.Errorf("provider configuration errors:\n  - %s", strings.Join(errs, "\n  - "))
 }
 
 // validateEmailProviders checks the email provider settings.

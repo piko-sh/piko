@@ -268,6 +268,19 @@ func (e *ImageEmbedder) writePNGXObject(writer *PdfDocumentWriter, state *embedd
 		}
 	}
 
+	config, configError := png.DecodeConfig(bytes.NewReader(state.data))
+	if configError != nil {
+		objectNumber := writer.AllocateObject()
+		writer.WriteObject(objectNumber, "<< /Type /XObject /Subtype /Image /Width 1 /Height 1 /ColorSpace /DeviceRGB /BitsPerComponent 8 >>")
+		return objectNumber, nil
+	}
+	if config.Width <= 0 || config.Height <= 0 {
+		return 0, fmt.Errorf("%w: width %d, height %d", ErrImageDimensionsTooLarge, config.Width, config.Height)
+	}
+	if int64(config.Width)*int64(config.Height) > int64(e.maxPixels) {
+		return 0, fmt.Errorf("%w: %d x %d pixels exceeds cap of %d", ErrImageDimensionsTooLarge, config.Width, config.Height, e.maxPixels)
+	}
+
 	img, decodeError := png.Decode(bytes.NewReader(state.data))
 	if decodeError != nil {
 		objectNumber := writer.AllocateObject()
@@ -288,11 +301,14 @@ func (e *ImageEmbedder) writePNGXObject(writer *PdfDocumentWriter, state *embedd
 
 	rgbPixels, alphaPixels, hasAlpha := extractPNGChannels(img, bounds, width, height)
 
+	level := writer.streamCompressionLevel()
 	var rgbCompressed bytes.Buffer
-	zlibWriter := zlib.NewWriter(&rgbCompressed)
-	if rgbError := writeAndCloseZlib(zlibWriter, rgbPixels); rgbError != nil {
+	zlibWriter := acquireZlibWriter(&rgbCompressed, level)
+	rgbError := writeAndCloseZlib(zlibWriter, rgbPixels)
+	if rgbError != nil {
 		return 0, fmt.Errorf("compressing RGB pixels: %w", rgbError)
 	}
+	releaseZlibWriter(zlibWriter, level)
 
 	smaskRef, smaskError := writePNGSMaskObject(writer, alphaPixels, width, height, hasAlpha)
 	if smaskError != nil {
@@ -360,11 +376,14 @@ func writePNGSMaskObject(writer *PdfDocumentWriter, alphaPixels []byte, width, h
 		return "", nil
 	}
 	smaskNumber := writer.AllocateObject()
+	level := writer.streamCompressionLevel()
 	var alphaCompressed bytes.Buffer
-	alphaZlibWriter := zlib.NewWriter(&alphaCompressed)
-	if alphaError := writeAndCloseZlib(alphaZlibWriter, alphaPixels); alphaError != nil {
+	alphaZlibWriter := acquireZlibWriter(&alphaCompressed, level)
+	alphaError := writeAndCloseZlib(alphaZlibWriter, alphaPixels)
+	if alphaError != nil {
 		return "", fmt.Errorf("compressing alpha channel: %w", alphaError)
 	}
+	releaseZlibWriter(alphaZlibWriter, level)
 
 	smaskDict := fmt.Sprintf(
 		"<< /Type /XObject /Subtype /Image /Width %d /Height %d /ColorSpace /DeviceGray /BitsPerComponent 8 /Filter /FlateDecode /Length %d >>",

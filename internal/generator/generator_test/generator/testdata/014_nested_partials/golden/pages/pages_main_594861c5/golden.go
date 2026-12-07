@@ -38,7 +38,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -57,7 +57,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_top_menu_a438e068Data_main_menu_page_layout_e3c2e26e_c62474ae, partials_top_menu_a438e068Meta_main_menu_page_layout_e3c2e26e_c62474ae, partials_top_menu_a438e068Err_main_menu_page_layout_e3c2e26e_c62474ae := partials_top_menu_a438e068.Render(r, props_main_menu_page_layout_e3c2e26e_c62474ae)
 	if partials_top_menu_a438e068Err_main_menu_page_layout_e3c2e26e_c62474ae != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_top_menu_a438e068Err_main_menu_page_layout_e3c2e26e_c62474ae.Error(), "R002", "", "Partial Render() error for partials_top_menu_a438e068", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_top_menu_a438e068Err_main_menu_page_layout_e3c2e26e_c62474ae}, diagnostics
 	}
 	_ = partials_top_menu_a438e068Data_main_menu_page_layout_e3c2e26e_c62474ae
 	_ = partials_top_menu_a438e068Meta_main_menu_page_layout_e3c2e26e_c62474ae
@@ -66,7 +66,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_layout_ee037d9aData_page_layout_e3c2e26e, partials_layout_ee037d9aMeta_page_layout_e3c2e26e, partials_layout_ee037d9aErr_page_layout_e3c2e26e := partials_layout_ee037d9a.Render(r, props_page_layout_e3c2e26e)
 	if partials_layout_ee037d9aErr_page_layout_e3c2e26e != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_layout_ee037d9aErr_page_layout_e3c2e26e.Error(), "R002", "", "Partial Render() error for partials_layout_ee037d9a", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_layout_ee037d9aErr_page_layout_e3c2e26e}, diagnostics
 	}
 	_ = partials_layout_ee037d9aData_page_layout_e3c2e26e
 	_ = partials_layout_ee037d9aMeta_page_layout_e3c2e26e
@@ -132,15 +132,19 @@ func init() {
 	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_top_menu_a438e068"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "top_menu"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0:0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "top-navigation"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("<a partial=\"partials_top_menu_a438e068\" p-key=\"r.0:0:0:0\" href=\"/\">Home</a>")
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
+	staticNode_2.IsHoisted = true
 	staticNode_2.PrerenderedHTML = []byte("<a partial=\"partials_top_menu_a438e068\" p-key=\"r.0:0:0:1\" href=\"/about\">About</a>")
 	staticNode_3 = &pikoruntime.TemplateNode{}
 	staticNode_3.NodeType = pikoruntime.NodeElement
+	staticNode_3.IsHoisted = true
 	staticNode_3.PrerenderedHTML = []byte("<a partial=\"partials_top_menu_a438e068\" p-key=\"r.0:0:0:2\" href=\"/contact\">Contact</a>")
 	staticNode_4 = &pikoruntime.TemplateNode{}
 	staticNode_4.NodeType = pikoruntime.NodeElement
+	staticNode_4.IsHoisted = true
 	staticNode_4.PrerenderedHTML = []byte("<main partial=\"partials_layout_ee037d9a\" p-key=\"r.0:1\" class=\"content\"><h1 partial=\"partials_layout_ee037d9a pages_main_594861c5\" p-key=\"r.0:1:0\">Welcome to the Nested Partials Test</h1><p partial=\"partials_layout_ee037d9a pages_main_594861c5\" p-key=\"r.0:1:1\">This content should appear inside the layout, after the top menu.</p></main>")
 }
 func init() {

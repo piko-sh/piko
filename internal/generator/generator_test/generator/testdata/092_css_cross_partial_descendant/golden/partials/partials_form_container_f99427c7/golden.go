@@ -36,7 +36,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -55,7 +55,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_input_fields_e97d8559Data_input_fields_c8540647, partials_input_fields_e97d8559Meta_input_fields_c8540647, partials_input_fields_e97d8559Err_input_fields_c8540647 := partials_input_fields_e97d8559.Render(r, props_input_fields_c8540647)
 	if partials_input_fields_e97d8559Err_input_fields_c8540647 != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_input_fields_e97d8559Err_input_fields_c8540647.Error(), "R002", "", "Partial Render() error for partials_input_fields_e97d8559", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_input_fields_e97d8559Err_input_fields_c8540647}, diagnostics
 	}
 	_ = partials_input_fields_e97d8559Data_input_fields_c8540647
 	_ = partials_input_fields_e97d8559Meta_input_fields_c8540647
@@ -117,9 +117,11 @@ func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "form"}, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_form_container_f99427c7"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "form_container"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("<h2 partial=\"partials_form_container_f99427c7\" p-key=\"r.0:0\" class=\"form-title\">Contact Form</h2>")
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
+	staticNode_2.IsHoisted = true
 	staticNode_2.TagName = "div"
 	staticNode_2.Attributes = make([]pikoruntime.HTMLAttribute, 0, 5)
 	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_input_fields_e97d8559"})
@@ -130,6 +132,7 @@ func init() {
 	staticNode_2.Children = make([]*pikoruntime.TemplateNode, 0, 2)
 	staticNode_2_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_2_child_0.NodeType = pikoruntime.NodeElement
+	staticNode_2_child_0.IsHoisted = true
 	staticNode_2_child_0.TagName = "label"
 	staticNode_2_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
 	staticNode_2_child_0.Attributes = append(staticNode_2_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_input_fields_e97d8559"})
@@ -137,11 +140,13 @@ func init() {
 	staticNode_2_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_2_child_0_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_2_child_0_child_0.NodeType = pikoruntime.NodeText
+	staticNode_2_child_0_child_0.IsHoisted = true
 	staticNode_2_child_0_child_0.TextContent = "Name"
 	staticNode_2_child_0.Children = append(staticNode_2_child_0.Children, staticNode_2_child_0_child_0)
 	staticNode_2.Children = append(staticNode_2.Children, staticNode_2_child_0)
 	staticNode_2_child_1 = &pikoruntime.TemplateNode{}
 	staticNode_2_child_1.NodeType = pikoruntime.NodeElement
+	staticNode_2_child_1.IsHoisted = true
 	staticNode_2_child_1.TagName = "input"
 	staticNode_2_child_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
 	staticNode_2_child_1.Attributes = append(staticNode_2_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_input_fields_e97d8559"})
@@ -150,6 +155,7 @@ func init() {
 	staticNode_2.Children = append(staticNode_2.Children, staticNode_2_child_1)
 	staticNode_3 = &pikoruntime.TemplateNode{}
 	staticNode_3.NodeType = pikoruntime.NodeElement
+	staticNode_3.IsHoisted = true
 	staticNode_3.TagName = "div"
 	staticNode_3.Attributes = make([]pikoruntime.HTMLAttribute, 0, 5)
 	staticNode_3.Attributes = append(staticNode_3.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_input_fields_e97d8559"})
@@ -160,6 +166,7 @@ func init() {
 	staticNode_3.Children = make([]*pikoruntime.TemplateNode, 0, 2)
 	staticNode_3_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_3_child_0.NodeType = pikoruntime.NodeElement
+	staticNode_3_child_0.IsHoisted = true
 	staticNode_3_child_0.TagName = "label"
 	staticNode_3_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
 	staticNode_3_child_0.Attributes = append(staticNode_3_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_input_fields_e97d8559"})
@@ -167,11 +174,13 @@ func init() {
 	staticNode_3_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_3_child_0_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_3_child_0_child_0.NodeType = pikoruntime.NodeText
+	staticNode_3_child_0_child_0.IsHoisted = true
 	staticNode_3_child_0_child_0.TextContent = "Email"
 	staticNode_3_child_0.Children = append(staticNode_3_child_0.Children, staticNode_3_child_0_child_0)
 	staticNode_3.Children = append(staticNode_3.Children, staticNode_3_child_0)
 	staticNode_3_child_1 = &pikoruntime.TemplateNode{}
 	staticNode_3_child_1.NodeType = pikoruntime.NodeElement
+	staticNode_3_child_1.IsHoisted = true
 	staticNode_3_child_1.TagName = "input"
 	staticNode_3_child_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
 	staticNode_3_child_1.Attributes = append(staticNode_3_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_input_fields_e97d8559"})
@@ -180,6 +189,7 @@ func init() {
 	staticNode_3.Children = append(staticNode_3.Children, staticNode_3_child_1)
 	staticNode_4 = &pikoruntime.TemplateNode{}
 	staticNode_4.NodeType = pikoruntime.NodeElement
+	staticNode_4.IsHoisted = true
 	staticNode_4.PrerenderedHTML = []byte("<button partial=\"partials_form_container_f99427c7\" p-key=\"r.0:2\" class=\"submit\">Submit</button>")
 }
 func init() {

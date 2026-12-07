@@ -414,6 +414,7 @@ func (h *DevPreviewHandler) renderPdfRaw(w http.ResponseWriter, r *http.Request,
 		Stylesheets:       nil,
 		DefaultFontSize:   0,
 		DefaultLineHeight: 0,
+		CompressionLevel:  0,
 	})
 	if err != nil {
 		http.Error(w, fmt.Sprintf("PDF render failed: %v", err), http.StatusInternalServerError)
@@ -472,6 +473,7 @@ func (h *DevPreviewHandler) renderComponentPreview(w http.ResponseWriter, r *htt
 		Styling:        styling,
 		Config:         nil,
 		ProbeData:      nil,
+		Body:           nil,
 	})
 	if renderErr != nil {
 		http.Error(w, fmt.Sprintf("render failed: %v", renderErr), http.StatusInternalServerError)

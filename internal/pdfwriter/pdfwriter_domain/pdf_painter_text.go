@@ -194,7 +194,7 @@ func (painter *PdfPainter) paintSVGVector(ctx context.Context, stream *ContentSt
 			if !resolved.found {
 				return ""
 			}
-			key := fontInstanceKey(resolved.key)
+			key := painter.fontInstanceKeyFor(resolved.key)
 			return painter.fontEmbedder.RegisterFont(resolved.data, key)
 		},
 
@@ -358,13 +358,10 @@ func (painter *PdfPainter) paintShadowWithEmbeddedFont(
 	resolved resolvedFont,
 	sp textShadowRenderParams,
 ) {
-	resourceName := painter.fontEmbedder.RegisterFont(resolved.data, fontInstanceKey(resolved.key))
-	unitsPerEm := float64(FontUnitsPerEm(resolved.data))
+	resourceName := painter.fontEmbedder.RegisterFont(resolved.data, painter.fontInstanceKeyFor(resolved.key))
+	unitsPerEm := float64(painter.fontUnitsPerEm(resolved.key, resolved.data))
 
-	runes := []rune(box.Text)
-	glyphIDs := make([]uint16, len(box.Glyphs))
-	shapedAdvances := make([]float64, len(box.Glyphs))
-	defaultAdvances := make([]float64, len(box.Glyphs))
+	runes, glyphIDs, shapedAdvances, defaultAdvances := painter.textRunScratch(box)
 	for index, glyph := range box.Glyphs {
 		glyphIDs[index] = glyph.GlyphID
 		shapedAdvances[index] = glyph.XAdvance
@@ -373,10 +370,13 @@ func (painter *PdfPainter) paintShadowWithEmbeddedFont(
 		if clusterRuneIndex < 0 || clusterRuneIndex >= len(runes) {
 			clusterRuneIndex = index
 		}
-		runeCount := max(glyph.RuneCount, 1)
-		clusterEnd := min(clusterRuneIndex+runeCount, len(runes))
-		clusterText := string(runes[clusterRuneIndex:clusterEnd])
-		painter.fontEmbedder.RecordGlyph(resourceName, glyph.GlyphID, clusterText)
+		var glyphRunes []rune
+		if clusterRuneIndex < len(runes) {
+			runeCount := max(glyph.RuneCount, 1)
+			clusterEnd := min(clusterRuneIndex+runeCount, len(runes))
+			glyphRunes = runes[clusterRuneIndex:clusterEnd]
+		}
+		painter.fontEmbedder.RecordGlyphRunes(resourceName, glyph.GlyphID, glyphRunes)
 	}
 	if painter.isVariableFont(resolved.key) && painter.glyphWidthFunc != nil {
 		for _, glyph := range box.Glyphs {
@@ -491,13 +491,10 @@ func (painter *PdfPainter) paintTextWithEmbeddedFont(
 	syntheticBold := needsSyntheticBold(requested, resolved.key)
 	syntheticItalic := needsSyntheticItalic(requested, resolved.key)
 
-	resourceName := painter.fontEmbedder.RegisterFont(resolved.data, fontInstanceKey(resolved.key))
-	unitsPerEm := float64(FontUnitsPerEm(resolved.data))
+	resourceName := painter.fontEmbedder.RegisterFont(resolved.data, painter.fontInstanceKeyFor(resolved.key))
+	unitsPerEm := float64(painter.fontUnitsPerEm(resolved.key, resolved.data))
 
-	runes := []rune(box.Text)
-	glyphIDs := make([]uint16, len(box.Glyphs))
-	shapedAdvances := make([]float64, len(box.Glyphs))
-	defaultAdvances := make([]float64, len(box.Glyphs))
+	runes, glyphIDs, shapedAdvances, defaultAdvances := painter.textRunScratch(box)
 	wordSpacing := box.Style.WordSpacing
 	for index, glyph := range box.Glyphs {
 		glyphIDs[index] = glyph.GlyphID
@@ -514,10 +511,13 @@ func (painter *PdfPainter) paintTextWithEmbeddedFont(
 		shapedAdvances[index] = advance
 		defaultAdvances[index] = float64(painter.glyphAdvanceWidth(resolved.key, resolved.data, glyph.GlyphID)) * box.Style.FontSize / unitsPerEm
 
-		runeCount := max(glyph.RuneCount, 1)
-		clusterEnd := min(clusterRuneIndex+runeCount, len(runes))
-		clusterText := string(runes[clusterRuneIndex:clusterEnd])
-		painter.fontEmbedder.RecordGlyph(resourceName, glyph.GlyphID, clusterText)
+		var glyphRunes []rune
+		if clusterRuneIndex < len(runes) {
+			runeCount := max(glyph.RuneCount, 1)
+			clusterEnd := min(clusterRuneIndex+runeCount, len(runes))
+			glyphRunes = runes[clusterRuneIndex:clusterEnd]
+		}
+		painter.fontEmbedder.RecordGlyphRunes(resourceName, glyph.GlyphID, glyphRunes)
 	}
 	if painter.isVariableFont(resolved.key) && painter.glyphWidthFunc != nil {
 		for _, glyph := range box.Glyphs {
@@ -542,6 +542,100 @@ func (painter *PdfPainter) paintTextWithEmbeddedFont(
 	}
 	stream.ShowGlyphs(glyphIDs, shapedAdvances, defaultAdvances, box.Style.FontSize)
 	stream.EndText()
+}
+
+// horizontalMetricsFor returns the cached horizontal metrics for a font, and parses them
+// on first use.
+//
+// The painter asks for one width per glyph, and parsing the TTF table directory
+// allocates, so the font is parsed once rather than once per glyph. It returns nil when
+// the font cannot be parsed. Callers then fall back to the per-call readers, which fail
+// in the same way.
+//
+// Takes key (pdfFontKey) which identifies the font in the cache.
+// Takes fontData ([]byte) which is the raw font to parse on a cache miss.
+//
+// Returns *FontHorizontalMetrics which answers metric queries, or nil when unparseable.
+func (painter *PdfPainter) horizontalMetricsFor(key pdfFontKey, fontData []byte) *FontHorizontalMetrics {
+	if metrics, exists := painter.fontHorizontalMetrics[key]; exists {
+		return metrics
+	}
+	metrics, err := ParseFontHorizontalMetrics(fontData)
+	if err != nil {
+		metrics = nil
+	}
+	if painter.fontHorizontalMetrics == nil {
+		painter.fontHorizontalMetrics = make(map[pdfFontKey]*FontHorizontalMetrics, defaultFontMetricsCacheCapacity)
+	}
+	painter.fontHorizontalMetrics[key] = metrics
+	return metrics
+}
+
+// fontUnitsPerEm returns the font's unitsPerEm via the painter's parsed-metrics cache,
+// falling back to the per-call reader when the font cannot be parsed. A font whose head
+// table gives zero gets defaultUnitsPerEm instead, because callers divide by this value.
+//
+// Takes key (pdfFontKey) which identifies the font in the cache.
+// Takes fontData ([]byte) which is the raw font bytes.
+//
+// Returns int which is the unitsPerEm value, always above zero.
+func (painter *PdfPainter) fontUnitsPerEm(key pdfFontKey, fontData []byte) int {
+	var unitsPerEm int
+	if metrics := painter.horizontalMetricsFor(key, fontData); metrics != nil {
+		unitsPerEm = metrics.UnitsPerEm()
+	} else {
+		unitsPerEm = FontUnitsPerEm(fontData)
+	}
+	if unitsPerEm <= 0 {
+		return defaultUnitsPerEm
+	}
+	return unitsPerEm
+}
+
+// fontInstanceKeyFor returns the cached instance-key string for a font key, building it
+// on first use.
+//
+// Takes key (pdfFontKey) which identifies the font.
+//
+// Returns string which is the font's instance key.
+func (painter *PdfPainter) fontInstanceKeyFor(key pdfFontKey) string {
+	if cached, exists := painter.fontInstanceKeys[key]; exists {
+		return cached
+	}
+	if painter.fontInstanceKeys == nil {
+		painter.fontInstanceKeys = make(map[pdfFontKey]string, defaultFontMetricsCacheCapacity)
+	}
+	instanceKey := fontInstanceKey(key)
+	painter.fontInstanceKeys[key] = instanceKey
+	return instanceKey
+}
+
+// textRunScratch returns the painter's reusable text-run buffers sized for the given box:
+// the box text as runes plus glyph-ID, shaped-advance, and default-advance slices of
+// glyph length. The contents are valid until the next call.
+//
+// Takes box (*layouter_domain.LayoutBox) which is the text run being painted.
+//
+// Returns []rune which is the box text decoded into the reusable rune buffer.
+// Returns []uint16 which is the glyph-ID buffer.
+// Returns []float64 which is the shaped-advance buffer.
+// Returns []float64 which is the default-advance buffer.
+func (painter *PdfPainter) textRunScratch(box *layouter_domain.LayoutBox) (runes []rune, glyphIDs []uint16, shapedAdvances []float64, defaultAdvances []float64) {
+	painter.runeScratch = painter.runeScratch[:0]
+	for _, r := range box.Text {
+		painter.runeScratch = append(painter.runeScratch, r)
+	}
+
+	glyphCount := len(box.Glyphs)
+	if cap(painter.glyphIDScratch) < glyphCount {
+		painter.glyphIDScratch = make([]uint16, glyphCount)
+		painter.shapedScratch = make([]float64, glyphCount)
+		painter.defaultScratch = make([]float64, glyphCount)
+	}
+	return painter.runeScratch,
+		painter.glyphIDScratch[:glyphCount],
+		painter.shapedScratch[:glyphCount],
+		painter.defaultScratch[:glyphCount]
 }
 
 // emitTextRenderingMode sets text rendering mode and stroke properties.

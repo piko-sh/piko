@@ -20,18 +20,15 @@ package security_adapters
 
 import (
 	"crypto/rand"
-	"encoding/base64"
 	"net/http"
 	"strings"
+	"sync"
 
 	"piko.sh/piko/internal/daemon/daemon_dto"
 	"piko.sh/piko/internal/security/security_dto"
 )
 
 const (
-	// tokenByteLength is the number of random bytes used for CSP tokens.
-	tokenByteLength = 16
-
 	// requestTokenPlaceholder is the marker text replaced with the actual CSP token.
 	requestTokenPlaceholder = "{{REQUEST_TOKEN}}"
 
@@ -39,6 +36,16 @@ const (
 	// configured. This allows the staticHeaders array to be embedded directly in the struct
 	// with no separate backing array allocation.
 	maxStaticHeaders = 9
+)
+
+var (
+	// headerStripperWriterPool reuses per-request header stripping wrappers for non-flushing
+	// response writers.
+	headerStripperWriterPool = sync.Pool{New: func() any { return &headerStripperWriter{} }}
+
+	// headerStripperFlusherWriterPool reuses per-request header stripping wrappers for
+	// flush-capable response writers.
+	headerStripperFlusherWriterPool = sync.Pool{New: func() any { return &headerStripperFlusherWriter{} }}
 )
 
 // staticHeader is a pre-computed header entry with a reusable []string value. By
@@ -84,11 +91,118 @@ type SecurityHeadersMiddleware struct {
 	// per-request tokens. Nil when tokens are enabled.
 	staticCSPValue []string
 
+	// cspPolicyParts holds cspConfig.Policy pre-split around requestTokenPlaceholder when
+	// per-request tokens are enabled, avoiding repeated scanning on every request.
+	cspPolicyParts []string
+
+	// cspStaticBytes is the sum of byte lengths across cspPolicyParts.
+	cspStaticBytes int
+
 	// staticHeaderCount tracks how many entries in staticHeaders are populated.
 	staticHeaderCount int
 
 	// forceHTTPS enables the HSTS header when set to true.
 	forceHTTPS bool
+}
+
+// headerStripperWriter wraps http.ResponseWriter to remove sensitive headers before they
+// reach the client. It intentionally omits http.Flusher so non-flushing engines are never
+// masked; flush-capable writers are wrapped in headerStripperFlusherWriter.
+type headerStripperWriter struct {
+	http.ResponseWriter
+
+	// stripServer controls whether to remove the Server header from responses.
+	stripServer bool
+
+	// stripPoweredBy controls whether to remove the X-Powered-By header.
+	stripPoweredBy bool
+
+	// wroteHeader indicates whether the HTTP headers have been written.
+	wroteHeader bool
+}
+
+// headerStripperFlusherWriter extends headerStripperWriter with http.Flusher for
+// underlying response writers that genuinely support flushing.
+type headerStripperFlusherWriter struct {
+	headerStripperWriter
+}
+
+// WriteHeader writes the HTTP status code after removing any headers that should be
+// stripped. Later calls are ignored.
+//
+// Takes statusCode (int) which specifies the HTTP status code to write.
+func (w *headerStripperWriter) WriteHeader(statusCode int) {
+	if w.wroteHeader {
+		return
+	}
+	if daemon_dto.IsInterimStatusCode(statusCode) {
+		w.ResponseWriter.WriteHeader(statusCode)
+		return
+	}
+	w.wroteHeader = true
+	w.stripHeaders()
+	w.ResponseWriter.WriteHeader(statusCode)
+}
+
+// Write calls WriteHeader before writing the body.
+//
+// Takes b ([]byte) which contains the data to write to the response.
+//
+// Returns int which is the number of bytes written.
+// Returns error when the underlying writer fails.
+func (w *headerStripperWriter) Write(b []byte) (int, error) {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+// WriteWholePage strips configured headers for zero or non-interim status codes and
+// forwards a three-segment page write when the underlying writer supports it.
+//
+// Takes statusCode (int) which sets the HTTP status, or zero to use the writer's current
+// status.
+// Takes header ([]byte) which holds the leading page segment.
+// Takes body ([]byte) which holds the rendered body segment.
+// Takes footer ([]byte) which holds the trailing page segment.
+//
+// Returns error which reports the first write failure.
+func (w *headerStripperWriter) WriteWholePage(statusCode int, header, body, footer []byte) error {
+	if !w.wroteHeader && (statusCode == 0 || !daemon_dto.IsInterimStatusCode(statusCode)) {
+		w.wroteHeader = true
+		w.stripHeaders()
+	}
+	return daemon_dto.ForwardWholePage(w.ResponseWriter, statusCode, header, body, footer)
+}
+
+// Unwrap returns the underlying ResponseWriter for middleware that needs it.
+//
+// Returns http.ResponseWriter which is the wrapped response writer.
+func (w *headerStripperWriter) Unwrap() http.ResponseWriter {
+	return w.ResponseWriter
+}
+
+// stripHeaders removes the Server and X-Powered-By headers selected for stripping.
+func (w *headerStripperWriter) stripHeaders() {
+	if !w.stripServer && !w.stripPoweredBy {
+		return
+	}
+	headers := w.Header()
+	if w.stripServer {
+		delete(headers, "Server")
+	}
+	if w.stripPoweredBy {
+		delete(headers, "X-Powered-By")
+	}
+}
+
+// Flush strips configured headers before forwarding the flush to the underlying writer so
+// streaming responses cannot leak stripped headers on an implicit 200 commit.
+func (w *headerStripperFlusherWriter) Flush() {
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	_ = http.NewResponseController(w.ResponseWriter).Flush()
 }
 
 // NewSecurityHeadersMiddleware creates a new security headers middleware instance.
@@ -97,7 +211,8 @@ type SecurityHeadersMiddleware struct {
 // apply.
 // Takes forceHTTPS (bool) which controls whether the Strict-Transport-Security header is
 // included.
-// Takes cspConfig (CSPRuntimeConfig) which provides the computed CSP settings.
+// Takes cspConfig (security_dto.CSPRuntimeConfig) which provides the computed CSP
+// settings.
 // Takes reportingValues (ReportingValues) which provides the pre-built
 // Reporting-Endpoints header value.
 //
@@ -111,6 +226,8 @@ func NewSecurityHeadersMiddleware(config SecurityHeadersValues, forceHTTPS bool,
 		cspHeaderName:     "",
 		staticHeaders:     [maxStaticHeaders]staticHeader{},
 		staticCSPValue:    nil,
+		cspPolicyParts:    nil,
+		cspStaticBytes:    0,
 		staticHeaderCount: 0,
 	}
 
@@ -152,13 +269,7 @@ func NewSecurityHeadersMiddleware(config SecurityHeadersValues, forceHTTPS bool,
 	m.staticHeaderCount = n
 
 	if cspConfig.Policy != "" {
-		m.cspHeaderName = "Content-Security-Policy"
-		if cspConfig.ReportOnly {
-			m.cspHeaderName = "Content-Security-Policy-Report-Only"
-		}
-		if !cspConfig.UsesRequestTokens {
-			m.staticCSPValue = []string{cspConfig.Policy}
-		}
+		m.initCSPPolicy(cspConfig)
 	}
 
 	return m
@@ -171,156 +282,167 @@ func NewSecurityHeadersMiddleware(config SecurityHeadersValues, forceHTTPS bool,
 // Returns http.Handler which wraps the next handler and adds security headers.
 func (m *SecurityHeadersMiddleware) Handler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		headers := w.Header()
 		if m.config.StripServerHeader {
-			w.Header().Del("Server")
+			delete(headers, "Server")
 		}
 		if m.config.StripPoweredByHeader {
-			w.Header().Del("X-Powered-By")
+			delete(headers, "X-Powered-By")
 		}
 
+		token := ""
 		if m.cspConfig.UsesRequestTokens {
-			token := m.tokenGenerator()
-			if pctx := daemon_dto.PikoRequestCtxFromContext(r.Context()); pctx != nil {
-				pctx.CSPToken = token
+			if requestCarrier := daemon_dto.PikoRequestCtxFromContext(r.Context()); requestCarrier != nil {
+				token = m.tokenGenerator()
+				requestCarrier.CSPToken = token
 			}
 		}
 
-		m.setSecurityHeaders(w, r)
+		m.setSecurityHeadersWithToken(headers, r, token)
 
-		wrapped := &headerStripperWriter{
-			ResponseWriter: w,
-			stripServer:    m.config.StripServerHeader,
-			stripPoweredBy: m.config.StripPoweredByHeader,
-			wroteHeader:    false,
+		if !m.config.StripServerHeader && !m.config.StripPoweredByHeader {
+			next.ServeHTTP(w, r)
+			return
 		}
 
+		wrapped := acquireHeaderStripperWriter(w, m.config.StripServerHeader, m.config.StripPoweredByHeader)
+		defer releaseHeaderStripperWriter(wrapped)
 		next.ServeHTTP(wrapped, r)
 	})
 }
 
-// setSecurityHeaders assigns all pre-computed static headers to the response and sets the
-// CSP header (which may be dynamic when request tokens are used).
+// initCSPPolicy pre-computes static or pre-split dynamic CSP header parts at startup.
 //
-// Static headers are assigned directly to the header map, bypassing Header.Set() and its
-// per-call []string + CanonicalMIMEHeaderKey allocations.
-//
-// Takes w (http.ResponseWriter) which receives the security headers.
-// Takes r (*http.Request) which provides request context for CSP handling.
-func (m *SecurityHeadersMiddleware) setSecurityHeaders(w http.ResponseWriter, r *http.Request) {
-	h := w.Header()
-	for i := range m.staticHeaderCount {
-		h[m.staticHeaders[i].key] = m.staticHeaders[i].value
+// Takes cspConfig (security_dto.CSPRuntimeConfig) which supplies the CSP settings.
+func (m *SecurityHeadersMiddleware) initCSPPolicy(cspConfig security_dto.CSPRuntimeConfig) {
+	m.cspHeaderName = "Content-Security-Policy"
+	if cspConfig.ReportOnly {
+		m.cspHeaderName = "Content-Security-Policy-Report-Only"
 	}
-	m.setCSPHeader(h, r)
+	if !cspConfig.UsesRequestTokens {
+		m.staticCSPValue = []string{cspConfig.Policy}
+		return
+	}
+	parts := strings.Split(cspConfig.Policy, requestTokenPlaceholder)
+	if len(parts) <= 1 {
+		m.staticCSPValue = []string{cspConfig.Policy}
+		return
+	}
+	m.cspPolicyParts = parts
+	for _, part := range parts {
+		m.cspStaticBytes += len(part)
+	}
 }
 
-// setCSPHeader sets the Content-Security-Policy header, reusing a pre-allocated value for
-// static policies and substituting per-request tokens for dynamic ones.
+// setSecurityHeadersWithToken writes the configured static headers and CSP policy.
 //
-// Takes h (http.Header) which receives the CSP header.
-// Takes r (*http.Request) which provides context for token replacement.
-func (m *SecurityHeadersMiddleware) setCSPHeader(h http.Header, r *http.Request) {
+// Takes headers (http.Header) which receives the rendered security headers.
+// Takes r (*http.Request) which supplies the incoming request.
+// Takes token (string) which provides the request's CSP token.
+func (m *SecurityHeadersMiddleware) setSecurityHeadersWithToken(headers http.Header, r *http.Request, token string) {
+	for i := range m.staticHeaderCount {
+		headers[m.staticHeaders[i].key] = m.staticHeaders[i].value
+	}
+	m.setCSPHeaderWithToken(headers, r, token)
+}
+
+// setCSPHeaderWithToken writes the configured CSP header.
+//
+// A dynamic policy uses the supplied token or the token from the request context. Without
+// either token, the header is left alone.
+//
+// Takes headers (http.Header) which receives the CSP header.
+// Takes r (*http.Request) which supplies the incoming request.
+// Takes token (string) which provides the request's CSP token.
+func (m *SecurityHeadersMiddleware) setCSPHeaderWithToken(headers http.Header, r *http.Request, token string) {
 	if m.cspHeaderName == "" {
 		return
 	}
 
 	if m.staticCSPValue != nil {
-		h[m.cspHeaderName] = m.staticCSPValue
+		headers[m.cspHeaderName] = m.staticCSPValue
 		return
 	}
 
-	token := daemon_dto.CSPTokenFromContext(r.Context())
-	if token != "" {
-		policy := strings.ReplaceAll(m.cspConfig.Policy, requestTokenPlaceholder, formatCSPToken(token))
-		h[m.cspHeaderName] = []string{policy}
+	if token == "" {
+		token = daemon_dto.CSPTokenFromContext(r.Context())
 	}
-}
-
-// headerStripperWriter wraps http.ResponseWriter to remove sensitive headers before they
-// reach the client. It implements io.Writer.
-type headerStripperWriter struct {
-	http.ResponseWriter
-
-	// stripServer controls whether to remove the Server header from responses.
-	stripServer bool
-
-	// stripPoweredBy controls whether to remove the X-Powered-By header.
-	stripPoweredBy bool
-
-	// wroteHeader indicates whether the HTTP headers have been written.
-	wroteHeader bool
-}
-
-// WriteHeader writes the HTTP status code after removing any headers that should be
-// stripped. Later calls are ignored.
-//
-// Takes statusCode (int) which specifies the HTTP status code to write.
-func (w *headerStripperWriter) WriteHeader(statusCode int) {
-	if w.wroteHeader {
+	if token == "" {
 		return
 	}
-	w.wroteHeader = true
-	if w.stripServer {
-		w.Header().Del("Server")
-	}
-	if w.stripPoweredBy {
-		w.Header().Del("X-Powered-By")
-	}
-	w.ResponseWriter.WriteHeader(statusCode)
+	headers[m.cspHeaderName] = []string{m.buildDynamicCSP(token)}
 }
 
-// Write calls WriteHeader before writing the body.
+// buildDynamicCSP stitches the pre-split CSP policy parts around the formatted token in a
+// single sized allocation.
 //
-// Takes b ([]byte) which contains the data to write to the response.
+// Takes token (string) which provides the request's CSP token.
 //
-// Returns int which is the number of bytes written.
-// Returns error when the underlying writer fails.
-func (w *headerStripperWriter) Write(b []byte) (int, error) {
-	if !w.wroteHeader {
-		w.WriteHeader(http.StatusOK)
+// Returns string which contains the CSP header value for the token.
+func (m *SecurityHeadersMiddleware) buildDynamicCSP(token string) string {
+	const tokenWrapperLen = len("'nonce-'")
+	var builder strings.Builder
+	builder.Grow(m.cspStaticBytes + (len(m.cspPolicyParts)-1)*(tokenWrapperLen+len(token)))
+	builder.WriteString(m.cspPolicyParts[0])
+	for _, part := range m.cspPolicyParts[1:] {
+		builder.WriteString("'nonce-")
+		builder.WriteString(token)
+		builder.WriteByte('\'')
+		builder.WriteString(part)
 	}
-	return w.ResponseWriter.Write(b)
+	return builder.String()
 }
 
-// Flush implements http.Flusher by forwarding to the underlying writer. This is required
-// for Server-Sent Events and other streaming responses that need to flush buffered data
-// to the client immediately.
-func (w *headerStripperWriter) Flush() {
-	if flusher, ok := w.ResponseWriter.(http.Flusher); ok {
-		if !w.wroteHeader {
-			w.WriteHeader(http.StatusOK)
+// acquireHeaderStripperWriter takes a pooled wrapper for w, selecting the flush-capable
+// variant only when w supports flushing.
+//
+// Takes w (http.ResponseWriter) which is the writer to wrap.
+// Takes stripServer (bool) which removes the Server header.
+// Takes stripPoweredBy (bool) which removes the X-Powered-By header.
+//
+// Returns http.ResponseWriter which is ready for one request.
+func acquireHeaderStripperWriter(w http.ResponseWriter, stripServer, stripPoweredBy bool) http.ResponseWriter {
+	if daemon_dto.SupportsFlushing(w) {
+		wrapped, ok := headerStripperFlusherWriterPool.Get().(*headerStripperFlusherWriter)
+		if !ok {
+			wrapped = &headerStripperFlusherWriter{}
 		}
-		flusher.Flush()
+		wrapped.ResponseWriter = w
+		wrapped.stripServer = stripServer
+		wrapped.stripPoweredBy = stripPoweredBy
+		wrapped.wroteHeader = false
+		return wrapped
+	}
+	wrapped, ok := headerStripperWriterPool.Get().(*headerStripperWriter)
+	if !ok {
+		wrapped = &headerStripperWriter{}
+	}
+	wrapped.ResponseWriter = w
+	wrapped.stripServer = stripServer
+	wrapped.stripPoweredBy = stripPoweredBy
+	wrapped.wroteHeader = false
+	return wrapped
+}
+
+// releaseHeaderStripperWriter clears a wrapper and returns it to its pool. It is called
+// once the handler has returned, after which net/http forbids any use of the writer.
+//
+// Takes wrapped (http.ResponseWriter) which is the wrapper acquired for the request.
+func releaseHeaderStripperWriter(wrapped http.ResponseWriter) {
+	switch typed := wrapped.(type) {
+	case *headerStripperFlusherWriter:
+		typed.ResponseWriter = nil
+		headerStripperFlusherWriterPool.Put(typed)
+	case *headerStripperWriter:
+		typed.ResponseWriter = nil
+		headerStripperWriterPool.Put(typed)
 	}
 }
 
-// Unwrap returns the underlying ResponseWriter for middleware that needs it.
+// generateSecureToken creates a random token for CSP using crypto/rand.Text, providing
+// 128 bits of cryptographic entropy encoded in the URL-safe base32 alphabet.
 //
-// Returns http.ResponseWriter which is the wrapped response writer.
-func (w *headerStripperWriter) Unwrap() http.ResponseWriter {
-	return w.ResponseWriter
-}
-
-// generateSecureToken creates a random token for CSP using secure random bytes.
-//
-// Returns string which is a base64-encoded token.
-//
-// Panics if crypto/rand fails, since this indicates a catastrophic system problem (no
-// entropy source) that would compromise all security guarantees.
+// Returns string which is a random CSP token.
 func generateSecureToken() string {
-	b := make([]byte, tokenByteLength)
-	if _, err := rand.Read(b); err != nil {
-		panic("security: crypto/rand failed: " + err.Error())
-	}
-	return base64.StdEncoding.EncodeToString(b)
-}
-
-// formatCSPToken formats a per-request token for use in a CSP header. The CSP
-// specification requires the format 'nonce-<base64value>'.
-//
-// Takes token (string) which is the base64-encoded per-request token value.
-//
-// Returns string which is the formatted CSP token directive.
-func formatCSPToken(token string) string {
-	return "'nonce-" + token + "'"
+	return rand.Text()
 }

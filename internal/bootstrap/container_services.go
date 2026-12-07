@@ -26,6 +26,7 @@ import (
 	"maps"
 	"strings"
 
+	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/binder"
 	"piko.sh/piko/internal/component/component_dto"
 	"piko.sh/piko/internal/config"
@@ -251,6 +252,7 @@ func (c *Container) GetReportingConfig() config.ReportingConfig {
 // Returns pml_domain.Transformer which is the configured transformer instance.
 func (c *Container) GetPMLTransformer() pml_domain.Transformer {
 	c.pmlTransformerOnce.Do(func() {
+		c.markServiceResolved(serviceNamePMLTransformer)
 		ctx, l := logger_domain.From(c.GetAppContext(), log)
 		if c.pmlTransformerOverride != nil {
 			l.Internal(ctx, "Using provided PML Transformer override.")
@@ -290,8 +292,12 @@ func (c *Container) createDefaultPMLTransformer() {
 // Takes transformer (pml_domain.Transformer) which provides the custom transformation
 // logic.
 func (c *Container) SetPMLTransformer(transformer pml_domain.Transformer) {
-	c.pmlTransformerOverride = transformer
-	c.pmlTransformer = transformer
+	if !c.applyServiceOverride(serviceNamePMLTransformer, transformer, func() {
+		c.pmlTransformerOverride = transformer
+		c.pmlTransformer = transformer
+	}) {
+		return
+	}
 }
 
 // SetPMLBreakpoint sets the screen width at which PML email layouts switch to their
@@ -357,6 +363,10 @@ func (c *Container) createDefaultRenderer() {
 		l.Internal(ctx, "CSRF service not available for renderer", logger_domain.Error(csrfErr))
 	}
 
+	if c.renderArenaRetainedBytes != nil {
+		ast_domain.SetArenaRetainedBytes(*c.renderArenaRetainedBytes)
+	}
+
 	c.renderer = render_domain.NewRenderOrchestrator(
 		c.GetPMLTransformer(),
 		[]render_domain.TransformationPort{},
@@ -369,11 +379,12 @@ func (c *Container) createDefaultRenderer() {
 // pageRenderOptions returns the renderer options that come from the app's page settings.
 //
 // Returns []render_domain.RenderOrchestratorOption which holds the comment stripping,
-// core runtime build, View Transitions and CSS reset settings.
+// core runtime build, page body cap, View Transitions and CSS reset settings.
 func (c *Container) pageRenderOptions() []render_domain.RenderOrchestratorOption {
 	options := []render_domain.RenderOrchestratorOption{
 		render_domain.WithStripHTMLComments(c.emissionSettings().StripHTMLComments),
 		render_domain.WithCoreRuntimeBuild(c.coreRuntimeBuild),
+		render_domain.WithMaxPageBodyBytes(deref(c.serverConfig.Network.MaxPageBodyBytes, render_domain.DefaultMaxPageBodyBytes)),
 	}
 
 	if c.viewTransitionsOff {
@@ -392,6 +403,7 @@ func (c *Container) pageRenderOptions() []render_domain.RenderOrchestratorOption
 // Returns error when the service cannot be created.
 func (c *Container) GetI18nService() (i18n_domain.Service, error) {
 	c.i18nOnce.Do(func() {
+		c.markServiceResolved(serviceNameI18n)
 		ctx, l := logger_domain.From(c.GetAppContext(), log)
 		if c.i18nServiceOverride != nil {
 			l.Internal(ctx, "Using provided I18nService override.")
@@ -428,6 +440,7 @@ func (c *Container) createDefaultI18nService() {
 // Returns error when creating the default service fails.
 func (c *Container) GetImageService() (image_domain.Service, error) {
 	c.imageOnce.Do(func() {
+		c.markServiceResolved(serviceNameImage)
 		ctx, l := logger_domain.From(c.GetAppContext(), log)
 		if c.imageServiceOverride != nil {
 			l.Internal(ctx, "Using provided ImageService override.")
@@ -446,8 +459,12 @@ func (c *Container) GetImageService() (image_domain.Service, error) {
 //
 // Takes service (image_domain.Service) which provides the image service to use.
 func (c *Container) SetImageService(service image_domain.Service) {
-	c.imageServiceOverride = service
-	c.imageService = service
+	if !c.applyServiceOverride(serviceNameImage, service, func() {
+		c.imageServiceOverride = service
+		c.imageService = service
+	}) {
+		return
+	}
 	registerCloseableForShutdown(c.GetAppContext(), "ImageService", service)
 }
 
@@ -487,6 +504,7 @@ func (c *Container) createDefaultImageService() {
 // Returns error when the default service creation fails.
 func (c *Container) GetVideoService() (video_domain.Service, error) {
 	c.videoOnce.Do(func() {
+		c.markServiceResolved(serviceNameVideo)
 		ctx, l := logger_domain.From(c.GetAppContext(), log)
 		if c.videoServiceOverride != nil {
 			l.Internal(ctx, "Using provided VideoService override.")
@@ -505,8 +523,12 @@ func (c *Container) GetVideoService() (video_domain.Service, error) {
 //
 // Takes service (video_domain.Service) which provides the video service to use.
 func (c *Container) SetVideoService(service video_domain.Service) {
-	c.videoServiceOverride = service
-	c.videoService = service
+	if !c.applyServiceOverride(serviceNameVideo, service, func() {
+		c.videoServiceOverride = service
+		c.videoService = service
+	}) {
+		return
+	}
 	registerCloseableForShutdown(c.GetAppContext(), "VideoService", service)
 }
 
@@ -676,6 +698,7 @@ func (c *Container) createDefaultVideoService() {
 // Returns error when the default SEO service could not be created.
 func (c *Container) GetSEOService() (seo_domain.SEOService, error) {
 	c.seoOnce.Do(func() {
+		c.markServiceResolved(serviceNameSEO)
 		ctx, l := logger_domain.From(c.GetAppContext(), log)
 		if c.seoServiceOverride != nil {
 			l.Internal(ctx, "Using provided SEOService override.")
@@ -885,8 +908,12 @@ func (c *Container) GetAssetsConfig() *config.AssetsConfig {
 //
 // Takes service (seo_domain.SEOService) which is the SEO service to use.
 func (c *Container) SetSEOService(service seo_domain.SEOService) {
-	c.seoServiceOverride = service
-	c.seoService = service
+	if !c.applyServiceOverride(serviceNameSEO, service, func() {
+		c.seoServiceOverride = service
+		c.seoService = service
+	}) {
+		return
+	}
 	registerCloseableForShutdown(c.GetAppContext(), "SEOService", service)
 }
 

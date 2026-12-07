@@ -20,9 +20,12 @@ package ast_domain
 
 import (
 	"fmt"
+	"math"
 	"strconv"
 	"sync"
 	"sync/atomic"
+
+	"piko.sh/safeconv"
 )
 
 // WriterPartType discriminates between part types in a DirectWriter. Each type maps to a
@@ -117,6 +120,16 @@ const (
 
 	// fnvHexLen is the length of an FNV-32 hash when shown in hexadecimal.
 	fnvHexLen = 8
+
+	// maxPooledDirectWriterBufCap caps byte and string buffers retained in DirectWriter
+	// pools, matching the render arena byte buffer cap.
+	maxPooledDirectWriterBufCap = 64 * 1024
+
+	// maxRetainedOverflowParts caps the overflow slice capacity kept across resets.
+	maxRetainedOverflowParts = 64
+
+	// minInt64Len is the decimal length of math.MinInt64 ("-9223372036854775808").
+	minInt64Len = 20
 )
 
 // WriterPart represents one segment of a DirectWriter. Only one value field is used based
@@ -131,14 +144,13 @@ type WriterPart struct {
 	// BytesValue holds raw bytes for WriterPartBytes, written via qw.N().SZ().
 	BytesValue []byte
 
-	// IntValue holds the integer value when this part represents a number.
-	IntValue int64
-
-	// UintValue holds the unsigned integer value when Type is WriterPartUint.
-	UintValue uint64
-
-	// FloatValue stores the floating-point number for float and FNV float parts.
-	FloatValue float64
+	// NumValue holds the number for Int, Uint, Float, and FNVFloat parts.
+	//
+	// A part has only one of these types, so they share one field. Int values are stored
+	// with their bits reinterpreted as uint64, Uint values as they are, and Float and
+	// FNVFloat values as math.Float64bits. One shared field keeps WriterPart small, which
+	// makes appends cheaper and fits more parts in each cache line.
+	NumValue uint64
 
 	// BoolValue holds the boolean value when the part type is WriterPartBool.
 	BoolValue bool
@@ -197,47 +209,23 @@ func init() {
 	byteBufPool.Store(newByteBufPool())
 }
 
-// newDirectWriterPool builds a fresh sync.Pool whose New func returns a zero-valued
-// DirectWriter. Used by init and ResetDirectWriterPool.
-//
-// Returns *sync.Pool which is the freshly constructed pool.
-func newDirectWriterPool() *sync.Pool {
-	return &sync.Pool{
-		New: func() any {
-			return &DirectWriter{}
-		},
-	}
-}
-
-// newByteBufPool builds a fresh sync.Pool whose New func returns a pointer to an empty
-// []byte with capacity defaultByteBufCapacity. Used by init and ResetByteBufPool.
-//
-// Returns *sync.Pool which is the freshly constructed pool.
-func newByteBufPool() *sync.Pool {
-	return &sync.Pool{
-		New: func() any {
-			return new(make([]byte, 0, defaultByteBufCapacity))
-		},
-	}
-}
-
-// Reset clears the writer's state so it can be reused.
-// Returns any borrowed byte buffers to the pool.
-//
-// The parts array is not zeroed because append() in AppendString, AppendInt, and similar
-// methods fully sets all WriterPart fields. This saves about 5% CPU time per profile as
-// WriterPart has 8 fields.
-//
-// The switch statement is unrolled for common buffer counts (0-2) to avoid loop overhead.
-// String fields are only cleared when non-empty to avoid unnecessary writes. These
-// changes improve performance by 5-18%.
+// Reset clears the writer's state so it can be reused. Returns any borrowed byte buffers
+// to the pool and clears pointer-bearing part slots so pooled writers do not retain
+// request objects across renders.
 func (dw *DirectWriter) Reset() {
-	if dw.len == 0 && dw.Name == "" && len(dw.borrowedBufs) == 0 {
+	if dw.len == 0 && dw.Name == "" && len(dw.borrowedBufs) == 0 && len(dw.overflow) == 0 {
 		return
 	}
 
+	inlineCount := min(dw.len, directWriterPartsCapacity)
+	clear(dw.parts[:inlineCount])
+	clear(dw.overflow)
+	if cap(dw.overflow) > maxRetainedOverflowParts {
+		dw.overflow = nil
+	} else {
+		dw.overflow = dw.overflow[:0]
+	}
 	dw.len = 0
-	dw.overflow = dw.overflow[:0]
 
 	switch len(dw.borrowedBufs) {
 	case 0:
@@ -251,12 +239,13 @@ func (dw *DirectWriter) Reset() {
 			PutByteBuf(bufferPointer)
 		}
 	}
+	clear(dw.borrowedBufs)
 	dw.borrowedBufs = dw.borrowedBufs[:0]
 
 	if dw.Name != "" {
 		dw.Name = ""
 	}
-	dw.cachedString.Store(nil)
+	dw.clearCachedString()
 }
 
 // AppendString adds a string to the output buffer.
@@ -267,9 +256,7 @@ func (dw *DirectWriter) AppendString(s string) {
 		Type:        WriterPartString,
 		StringValue: s,
 		AnyValue:    nil,
-		IntValue:    0,
-		UintValue:   0,
-		FloatValue:  0,
+		NumValue:    0,
 		BoolValue:   false,
 		BytesValue:  nil,
 	})
@@ -283,9 +270,7 @@ func (dw *DirectWriter) AppendInt(i int64) {
 		Type:        WriterPartInt,
 		StringValue: "",
 		AnyValue:    nil,
-		IntValue:    i,
-		UintValue:   0,
-		FloatValue:  0,
+		NumValue:    safeconv.Int64ToUint64Reinterpret(i),
 		BoolValue:   false,
 		BytesValue:  nil,
 	})
@@ -299,9 +284,7 @@ func (dw *DirectWriter) AppendUint(u uint64) {
 		Type:        WriterPartUint,
 		StringValue: "",
 		AnyValue:    nil,
-		IntValue:    0,
-		UintValue:   u,
-		FloatValue:  0,
+		NumValue:    u,
 		BoolValue:   false,
 		BytesValue:  nil,
 	})
@@ -315,9 +298,7 @@ func (dw *DirectWriter) AppendFloat(f float64) {
 		Type:        WriterPartFloat,
 		StringValue: "",
 		AnyValue:    nil,
-		IntValue:    0,
-		UintValue:   0,
-		FloatValue:  f,
+		NumValue:    math.Float64bits(f),
 		BoolValue:   false,
 		BytesValue:  nil,
 	})
@@ -331,9 +312,7 @@ func (dw *DirectWriter) AppendBool(b bool) {
 		Type:        WriterPartBool,
 		StringValue: "",
 		AnyValue:    nil,
-		IntValue:    0,
-		UintValue:   0,
-		FloatValue:  0,
+		NumValue:    0,
 		BoolValue:   b,
 		BytesValue:  nil,
 	})
@@ -350,9 +329,7 @@ func (dw *DirectWriter) AppendAny(v any) {
 		Type:        WriterPartAny,
 		StringValue: "",
 		AnyValue:    v,
-		IntValue:    0,
-		UintValue:   0,
-		FloatValue:  0,
+		NumValue:    0,
 		BoolValue:   false,
 		BytesValue:  nil,
 	})
@@ -371,9 +348,7 @@ func (dw *DirectWriter) AppendPooledBytes(bufferPointer *[]byte) {
 		BytesValue:  *bufferPointer,
 		StringValue: "",
 		AnyValue:    nil,
-		IntValue:    0,
-		UintValue:   0,
-		FloatValue:  0,
+		NumValue:    0,
 		BoolValue:   false,
 	})
 	dw.borrowedBufs = append(dw.borrowedBufs, bufferPointer)
@@ -394,12 +369,44 @@ func (dw *DirectWriter) AppendEscapePooledBytes(bufferPointer *[]byte) {
 		BytesValue:  *bufferPointer,
 		StringValue: "",
 		AnyValue:    nil,
-		IntValue:    0,
-		UintValue:   0,
-		FloatValue:  0,
+		NumValue:    0,
 		BoolValue:   false,
 	})
 	dw.borrowedBufs = append(dw.borrowedBufs, bufferPointer)
+}
+
+// AppendBytes appends bytes to write without HTML escaping.
+//
+// The caller owns the slice and must keep its bytes unchanged while the writer uses them.
+// Reset releases the writer's reference.
+//
+// Takes data ([]byte) which supplies the bytes to write.
+func (dw *DirectWriter) AppendBytes(data []byte) {
+	dw.append(WriterPart{
+		Type:        WriterPartBytes,
+		BytesValue:  data,
+		StringValue: "",
+		AnyValue:    nil,
+		NumValue:    0,
+		BoolValue:   false,
+	})
+}
+
+// AppendEscapeBytes appends bytes to escape as HTML when rendering.
+//
+// The caller owns the slice and must keep its bytes unchanged while the writer uses them.
+// Reset releases the writer's reference.
+//
+// Takes data ([]byte) which supplies the bytes to escape.
+func (dw *DirectWriter) AppendEscapeBytes(data []byte) {
+	dw.append(WriterPart{
+		Type:        WriterPartEscapeBytes,
+		BytesValue:  data,
+		StringValue: "",
+		AnyValue:    nil,
+		NumValue:    0,
+		BoolValue:   false,
+	})
 }
 
 // AppendEscapeString adds a string part that will be HTML-escaped at render time.
@@ -413,9 +420,7 @@ func (dw *DirectWriter) AppendEscapeString(s string) {
 		Type:        WriterPartEscapeString,
 		StringValue: s,
 		AnyValue:    nil,
-		IntValue:    0,
-		UintValue:   0,
-		FloatValue:  0,
+		NumValue:    0,
 		BoolValue:   false,
 		BytesValue:  nil,
 	})
@@ -432,9 +437,7 @@ func (dw *DirectWriter) AppendFNVString(s string) {
 		Type:        WriterPartFNVString,
 		StringValue: s,
 		AnyValue:    nil,
-		IntValue:    0,
-		UintValue:   0,
-		FloatValue:  0,
+		NumValue:    0,
 		BoolValue:   false,
 		BytesValue:  nil,
 	})
@@ -451,9 +454,7 @@ func (dw *DirectWriter) AppendFNVFloat(f float64) {
 		Type:        WriterPartFNVFloat,
 		StringValue: "",
 		AnyValue:    nil,
-		IntValue:    0,
-		UintValue:   0,
-		FloatValue:  f,
+		NumValue:    math.Float64bits(f),
 		BoolValue:   false,
 		BytesValue:  nil,
 	})
@@ -470,9 +471,7 @@ func (dw *DirectWriter) AppendFNVAny(v any) {
 		Type:        WriterPartFNVAny,
 		StringValue: "",
 		AnyValue:    v,
-		IntValue:    0,
-		UintValue:   0,
-		FloatValue:  0,
+		NumValue:    0,
 		BoolValue:   false,
 		BytesValue:  nil,
 	})
@@ -509,12 +508,14 @@ func (dw *DirectWriter) String() string {
 	buffer := *bufferPointer
 	buffer = dw.WriteTo(buffer)
 
-	rendered := string(buffer)
-	dw.cachedString.Store(&rendered)
+	rendered := new(string(buffer))
+	dw.cachedString.Store(rendered)
 
-	*bufferPointer = buffer[:0]
-	stringBufPool.Put(bufferPointer)
-	return rendered
+	if cap(buffer) <= maxPooledDirectWriterBufCap {
+		*bufferPointer = buffer[:0]
+		stringBufPool.Put(bufferPointer)
+	}
+	return *rendered
 }
 
 // StringRaw returns the combined string content without HTML escaping. Used by premailer
@@ -535,8 +536,10 @@ func (dw *DirectWriter) StringRaw() string {
 	buffer = dw.WriteToRaw(buffer)
 
 	result := string(buffer)
-	*bufferPointer = buffer[:0]
-	stringBufPool.Put(bufferPointer)
+	if cap(buffer) <= maxPooledDirectWriterBufCap {
+		*bufferPointer = buffer[:0]
+		stringBufPool.Put(bufferPointer)
+	}
 	return result
 }
 
@@ -643,13 +646,13 @@ func (dw *DirectWriter) WriteTo(buffer []byte) []byte {
 		case WriterPartString:
 			buffer = append(buffer, part.StringValue...)
 		case WriterPartEscapeString:
-			buffer = appendHTMLEscape(buffer, part.StringValue)
+			buffer = AppendHTMLEscaped(buffer, part.StringValue)
 		case WriterPartInt:
-			buffer = strconv.AppendInt(buffer, part.IntValue, decimalBase)
+			buffer = strconv.AppendInt(buffer, safeconv.Uint64ToInt64Reinterpret(part.NumValue), decimalBase)
 		case WriterPartUint:
-			buffer = strconv.AppendUint(buffer, part.UintValue, decimalBase)
+			buffer = strconv.AppendUint(buffer, part.NumValue, decimalBase)
 		case WriterPartFloat:
-			buffer = strconv.AppendFloat(buffer, part.FloatValue, 'f', -1, float64BitSize)
+			buffer = strconv.AppendFloat(buffer, math.Float64frombits(part.NumValue), 'f', -1, float64BitSize)
 		case WriterPartBool:
 			buffer = strconv.AppendBool(buffer, part.BoolValue)
 		case WriterPartAny:
@@ -657,13 +660,13 @@ func (dw *DirectWriter) WriteTo(buffer []byte) []byte {
 		case WriterPartFNVString:
 			buffer = AppendFNVString(buffer, part.StringValue)
 		case WriterPartFNVFloat:
-			buffer = AppendFNVFloat(buffer, part.FloatValue)
+			buffer = AppendFNVFloat(buffer, math.Float64frombits(part.NumValue))
 		case WriterPartFNVAny:
 			buffer = AppendFNVAny(buffer, part.AnyValue)
 		case WriterPartBytes:
 			buffer = append(buffer, part.BytesValue...)
 		case WriterPartEscapeBytes:
-			buffer = appendHTMLEscapeBytes(buffer, part.BytesValue)
+			buffer = AppendHTMLEscapedBytes(buffer, part.BytesValue)
 		}
 	}
 	return buffer
@@ -686,11 +689,11 @@ func (dw *DirectWriter) WriteToRaw(buffer []byte) []byte {
 		case WriterPartString, WriterPartEscapeString:
 			buffer = append(buffer, part.StringValue...)
 		case WriterPartInt:
-			buffer = strconv.AppendInt(buffer, part.IntValue, decimalBase)
+			buffer = strconv.AppendInt(buffer, safeconv.Uint64ToInt64Reinterpret(part.NumValue), decimalBase)
 		case WriterPartUint:
-			buffer = strconv.AppendUint(buffer, part.UintValue, decimalBase)
+			buffer = strconv.AppendUint(buffer, part.NumValue, decimalBase)
 		case WriterPartFloat:
-			buffer = strconv.AppendFloat(buffer, part.FloatValue, 'f', -1, float64BitSize)
+			buffer = strconv.AppendFloat(buffer, math.Float64frombits(part.NumValue), 'f', -1, float64BitSize)
 		case WriterPartBool:
 			buffer = strconv.AppendBool(buffer, part.BoolValue)
 		case WriterPartAny:
@@ -698,7 +701,7 @@ func (dw *DirectWriter) WriteToRaw(buffer []byte) []byte {
 		case WriterPartFNVString:
 			buffer = AppendFNVString(buffer, part.StringValue)
 		case WriterPartFNVFloat:
-			buffer = AppendFNVFloat(buffer, part.FloatValue)
+			buffer = AppendFNVFloat(buffer, math.Float64frombits(part.NumValue))
 		case WriterPartFNVAny:
 			buffer = AppendFNVAny(buffer, part.AnyValue)
 		case WriterPartBytes, WriterPartEscapeBytes:
@@ -751,32 +754,46 @@ func (dw *DirectWriter) Clone() *DirectWriter {
 }
 
 // resetForArena clears the DirectWriter without returning byte buffers to the global
-// pool. This is used when the arena manages buffer lifecycle, so we just clear our
-// references without calling PutByteBuf.
-//
-// The parts array is not zeroed because append in AppendString, AppendInt, and similar
-// methods fully sets all WriterPart fields.
+// pool. This is used when the arena manages buffer lifecycle, so we clear pointer-bearing
+// fields without calling PutByteBuf.
 func (dw *DirectWriter) resetForArena() {
-	if dw.len == 0 && dw.Name == "" && len(dw.borrowedBufs) == 0 {
+	if dw.len == 0 && dw.Name == "" && len(dw.borrowedBufs) == 0 && len(dw.overflow) == 0 {
 		return
 	}
 
+	inlineCount := min(dw.len, directWriterPartsCapacity)
+	clear(dw.parts[:inlineCount])
+	clear(dw.overflow)
+	if cap(dw.overflow) > maxRetainedOverflowParts {
+		dw.overflow = nil
+	} else {
+		dw.overflow = dw.overflow[:0]
+	}
 	dw.len = 0
-	dw.overflow = dw.overflow[:0]
 
+	clear(dw.borrowedBufs)
 	dw.borrowedBufs = dw.borrowedBufs[:0]
 
 	if dw.Name != "" {
 		dw.Name = ""
 	}
-	dw.cachedString.Store(nil)
+	dw.clearCachedString()
+}
+
+// clearCachedString drops the cached String result. The cache is almost always empty, so
+// the store, which is atomic and carries a write barrier, runs only when there is a value
+// to clear.
+func (dw *DirectWriter) clearCachedString() {
+	if dw.cachedString.Load() != nil {
+		dw.cachedString.Store(nil)
+	}
 }
 
 // append adds a writer part to the buffer.
 //
 // Takes p (WriterPart) which is the part to add.
 func (dw *DirectWriter) append(p WriterPart) {
-	dw.cachedString.Store(nil)
+	dw.clearCachedString()
 	if dw.len < directWriterPartsCapacity {
 		dw.parts[dw.len] = p
 	} else {
@@ -798,11 +815,12 @@ func GetByteBuf() *[]byte {
 	return bufferPointer
 }
 
-// PutByteBuf returns a byte buffer to the pool for reuse.
+// PutByteBuf returns a byte buffer to the pool for reuse unless its capacity exceeds the
+// retention limit.
 //
 // Takes bufferPointer (*[]byte) which is the buffer to return to the pool.
 func PutByteBuf(bufferPointer *[]byte) {
-	if bufferPointer == nil {
+	if bufferPointer == nil || cap(*bufferPointer) > maxPooledDirectWriterBufCap {
 		return
 	}
 	*bufferPointer = (*bufferPointer)[:0]
@@ -847,6 +865,30 @@ func ResetDirectWriterPool() {
 	directWriterPool.Store(newDirectWriterPool())
 }
 
+// newDirectWriterPool builds a fresh sync.Pool whose New func returns a zero-valued
+// DirectWriter. Used by init and ResetDirectWriterPool.
+//
+// Returns *sync.Pool which is the freshly constructed pool.
+func newDirectWriterPool() *sync.Pool {
+	return &sync.Pool{
+		New: func() any {
+			return &DirectWriter{}
+		},
+	}
+}
+
+// newByteBufPool builds a fresh sync.Pool whose New func returns a pointer to an empty
+// []byte with capacity defaultByteBufCapacity. Used by init and ResetByteBufPool.
+//
+// Returns *sync.Pool which is the freshly constructed pool.
+func newByteBufPool() *sync.Pool {
+	return &sync.Pool{
+		New: func() any {
+			return new(make([]byte, 0, defaultByteBufCapacity))
+		},
+	}
+}
+
 // partRenderedLen returns the rendered length of a single part.
 //
 // Takes part (*WriterPart) which specifies the writer part to measure.
@@ -859,9 +901,9 @@ func partRenderedLen(part *WriterPart) int {
 	case WriterPartBytes, WriterPartEscapeBytes:
 		return len(part.BytesValue)
 	case WriterPartInt:
-		return intLen(part.IntValue)
+		return intLen(safeconv.Uint64ToInt64Reinterpret(part.NumValue))
 	case WriterPartUint:
-		return uintLen(part.UintValue)
+		return uintLen(part.NumValue)
 	case WriterPartFloat, WriterPartAny:
 		return estimatedFloatLen
 	case WriterPartBool:
@@ -884,6 +926,9 @@ func partRenderedLen(part *WriterPart) int {
 func intLen(v int64) int {
 	if v == 0 {
 		return 1
+	}
+	if v == math.MinInt64 {
+		return minInt64Len
 	}
 	n := 0
 	if v < 0 {
@@ -912,60 +957,6 @@ func uintLen(v uint64) int {
 		v /= decimalBase
 	}
 	return n
-}
-
-// appendHTMLEscape appends the string s to buffer with HTML special characters escaped.
-// The escaped characters are: < > & " '.
-//
-// Takes buffer ([]byte) which is the buffer to append to.
-// Takes s (string) which is the string to escape.
-//
-// Returns []byte which is the buffer with the escaped string added.
-func appendHTMLEscape(buffer []byte, s string) []byte {
-	for i := range len(s) {
-		switch s[i] {
-		case '<':
-			buffer = append(buffer, "&lt;"...)
-		case '>':
-			buffer = append(buffer, "&gt;"...)
-		case '&':
-			buffer = append(buffer, "&amp;"...)
-		case '"':
-			buffer = append(buffer, "&quot;"...)
-		case '\'':
-			buffer = append(buffer, "&#39;"...)
-		default:
-			buffer = append(buffer, s[i])
-		}
-	}
-	return buffer
-}
-
-// appendHTMLEscapeBytes appends b to buffer with HTML special characters escaped,
-// handling byte slice input for < > & " '.
-//
-// Takes buffer ([]byte) which is the buffer to append to.
-// Takes b ([]byte) which is the byte slice to escape.
-//
-// Returns []byte which is the buffer with the escaped bytes added.
-func appendHTMLEscapeBytes(buffer []byte, b []byte) []byte {
-	for _, c := range b {
-		switch c {
-		case '<':
-			buffer = append(buffer, "&lt;"...)
-		case '>':
-			buffer = append(buffer, "&gt;"...)
-		case '&':
-			buffer = append(buffer, "&amp;"...)
-		case '"':
-			buffer = append(buffer, "&quot;"...)
-		case '\'':
-			buffer = append(buffer, "&#39;"...)
-		default:
-			buffer = append(buffer, c)
-		}
-	}
-	return buffer
 }
 
 // appendAnyValue converts a value to a string and appends it to the buffer.

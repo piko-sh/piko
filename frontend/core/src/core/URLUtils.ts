@@ -72,6 +72,84 @@ export function addFragmentQuery(urlValue: string): string {
 }
 
 /**
+ * Removes `_f` from the final response URL and adds the requested hash.
+ *
+ * @param responseUrl - The final URL of the fragment response.
+ * @param requestedUrl - The URL the navigation asked for.
+ * @returns The landed URL, or null when the response URL is empty or invalid.
+ */
+export function landedPageUrl(responseUrl: string, requestedUrl: string): string | null {
+    if (!responseUrl) {
+        return null;
+    }
+    let landed: URL;
+    try {
+        landed = new URL(responseUrl);
+    } catch {
+        return null;
+    }
+    landed.search = withoutFragmentParameter(landed.search);
+    const hashIndex = requestedUrl.indexOf('#');
+    landed.hash = hashIndex >= 0 ? requestedUrl.slice(hashIndex) : '';
+    return landed.toString();
+}
+
+/**
+ * Removes `_f` without re-encoding other query parameters.
+ *
+ * @param search - The query string, with or without its leading `?`.
+ * @returns The query string without `_f`, with a leading `?` when anything is left.
+ */
+function withoutFragmentParameter(search: string): string {
+    const query = search.startsWith('?') ? search.slice(1) : search;
+    const kept = query.split('&').filter(part => part !== '' && queryPartName(part) !== '_f');
+    return kept.length > 0 ? `?${kept.join('&')}` : '';
+}
+
+/**
+ * Decodes a query parameter name.
+ *
+ * @param part - The query string part.
+ * @returns The decoded name, or the raw name when it is not valid percent-encoding.
+ */
+function queryPartName(part: string): string {
+    const equalsIndex = part.indexOf('=');
+    const rawName = (equalsIndex >= 0 ? part.slice(0, equalsIndex) : part).replace(/\+/g, ' ');
+    try {
+        return decodeURIComponent(rawName);
+    } catch {
+        return rawName;
+    }
+}
+
+/**
+ * Compares the origin, path and sorted query parameters of two URLs.
+ * The comparison ignores `_f` and the hash.
+ *
+ * @param first - The first absolute URL.
+ * @param second - The second absolute URL.
+ * @returns Whether both URLs name the same page.
+ */
+export function isSamePageUrl(first: URL, second: URL): boolean {
+    return first.origin === second.origin &&
+        first.pathname === second.pathname &&
+        pageQuery(first) === pageQuery(second);
+}
+
+/**
+ * Serialises parameters in key order and omits `_f`.
+ *
+ * @param url - The URL.
+ * @returns The sorted query string.
+ */
+function pageQuery(url: URL): string {
+    const params = new URLSearchParams(url.search);
+    params.delete('_f');
+    params.sort();
+    return params.toString();
+}
+
+/**
  * Builds a URL with query parameters for remote rendering.
  *
  * Automatically adds the fragment query parameter and any provided arguments.

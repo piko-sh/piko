@@ -47,7 +47,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := Props{}
 	if propsData != nil {
@@ -66,7 +66,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_inner_8c3dbfddData_inner_value_props_value_0d660cd6, partials_inner_8c3dbfddMeta_inner_value_props_value_0d660cd6, partials_inner_8c3dbfddErr_inner_value_props_value_0d660cd6 := partials_inner_8c3dbfdd.Render(r, props_inner_value_props_value_0d660cd6)
 	if partials_inner_8c3dbfddErr_inner_value_props_value_0d660cd6 != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_inner_8c3dbfddErr_inner_value_props_value_0d660cd6.Error(), "R002", "", "Partial Render() error for partials_inner_8c3dbfdd", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_inner_8c3dbfddErr_inner_value_props_value_0d660cd6}, diagnostics
 	}
 	_ = partials_inner_8c3dbfddData_inner_value_props_value_0d660cd6
 	_ = partials_inner_8c3dbfddMeta_inner_value_props_value_0d660cd6

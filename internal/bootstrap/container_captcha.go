@@ -80,6 +80,7 @@ func (c *Container) SetCaptchaDefaultProvider(name string) {
 // Returns error when the default captcha service fails to initialise.
 func (c *Container) GetCaptchaService() (captcha_domain.CaptchaServicePort, error) {
 	c.captchaOnce.Do(func() {
+		c.markServiceResolved(serviceNameCaptcha)
 		c.createDefaultCaptchaService()
 	})
 	return c.captchaService, c.captchaErr
@@ -297,7 +298,9 @@ func (c *Container) buildCaptchaService(
 // Takes service (captcha_domain.CaptchaServicePort) which is the captcha service to use.
 func (c *Container) SetCaptchaService(service captcha_domain.CaptchaServicePort) {
 	c.captchaOnce.Do(func() {})
-	c.captchaService = service
+	if !c.applyServiceOverride(serviceNameCaptcha, service, func() { c.captchaService = service }) {
+		return
+	}
 	registerCloseableForShutdown(c.GetAppContext(), "CaptchaService", service)
 }
 

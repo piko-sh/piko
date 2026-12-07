@@ -19,7 +19,6 @@
 package driven_code_emitter_go_literal
 
 import (
-	"context"
 	goast "go/ast"
 	"go/parser"
 	"go/token"
@@ -36,7 +35,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
+	"piko.sh/piko/internal/midend/midend_dto"
 	"piko.sh/piko/internal/pml/pml_domain"
 	"piko.sh/piko/internal/render/render_domain"
 	"piko.sh/piko/internal/render/render_dto"
@@ -68,7 +67,7 @@ func TestNewStaticEmitter(t *testing.T) {
 }
 
 func TestRegisterStaticNode_SimpleTextNode(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	em := createTestEmitter()
 	se := newStaticEmitter(em)
 
@@ -100,7 +99,7 @@ func TestRegisterStaticNode_SimpleTextNode(t *testing.T) {
 }
 
 func TestRegisterStaticNode_Deduplication(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	em := createTestEmitter()
 	se := newStaticEmitter(em)
 
@@ -179,7 +178,7 @@ func TestRegisterStaticNode_LowersTheFormTheStageLeft(t *testing.T) {
 }
 
 func TestRegisterStaticNode_DifferentNodes(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	em := createTestEmitter()
 	se := newStaticEmitter(em)
 
@@ -208,7 +207,7 @@ func TestRegisterStaticNode_DifferentNodes(t *testing.T) {
 }
 
 func TestRegisterStaticNode_ElementWithAttributes(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	em := createTestEmitter()
 	se := newStaticEmitter(em)
 
@@ -250,7 +249,7 @@ func TestRegisterStaticNode_ElementWithAttributes(t *testing.T) {
 }
 
 func TestRegisterStaticNode_ElementWithChildren(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	em := createTestEmitter()
 	se := newStaticEmitter(em)
 
@@ -281,7 +280,7 @@ func TestRegisterStaticNode_ElementWithChildren(t *testing.T) {
 }
 
 func TestRegisterStaticNode_WithKey(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	em := createTestEmitter()
 	se := newStaticEmitter(em)
 
@@ -332,7 +331,7 @@ func TestRegisterStaticNode_WithKey(t *testing.T) {
 }
 
 func TestRegisterStaticNode_WithInvalidKey(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	em := createTestEmitter()
 	se := newStaticEmitter(em)
 
@@ -370,7 +369,7 @@ func TestRegisterStaticNode_WithInvalidKey(t *testing.T) {
 }
 
 func TestBuildDeclarations(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	em := createTestEmitter()
 	se := newStaticEmitter(em)
 
@@ -416,7 +415,7 @@ func TestBuildDeclarations_Empty(t *testing.T) {
 }
 
 func TestBuildInitFunction(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	em := createTestEmitter()
 	se := newStaticEmitter(em)
 
@@ -551,14 +550,14 @@ func TestComputeAttrHash(t *testing.T) {
 	t.Run("empty attrs returns empty string", func(t *testing.T) {
 		t.Parallel()
 
-		result := computeAttrHash([]optimisation.AttributeEntry{})
+		result := computeAttrHash([]midend_dto.AttributeEntry{})
 		assert.Empty(t, result)
 	})
 
 	t.Run("single attr returns non-empty string", func(t *testing.T) {
 		t.Parallel()
 
-		result := computeAttrHash([]optimisation.AttributeEntry{
+		result := computeAttrHash([]midend_dto.AttributeEntry{
 			{Name: "class", Value: "container"},
 		})
 		assert.NotEmpty(t, result)
@@ -567,7 +566,7 @@ func TestComputeAttrHash(t *testing.T) {
 	t.Run("same attrs return same hash", func(t *testing.T) {
 		t.Parallel()
 
-		attrs := []optimisation.AttributeEntry{
+		attrs := []midend_dto.AttributeEntry{
 			{Name: "class", Value: "container"},
 			{Name: "id", Value: "main"},
 		}
@@ -579,10 +578,10 @@ func TestComputeAttrHash(t *testing.T) {
 	t.Run("different attrs return different hash", func(t *testing.T) {
 		t.Parallel()
 
-		attrs1 := []optimisation.AttributeEntry{
+		attrs1 := []midend_dto.AttributeEntry{
 			{Name: "class", Value: "container"},
 		}
-		attrs2 := []optimisation.AttributeEntry{
+		attrs2 := []midend_dto.AttributeEntry{
 			{Name: "class", Value: "wrapper"},
 		}
 		result1 := computeAttrHash(attrs1)
@@ -824,8 +823,8 @@ func TestStaticPrerender_RefScopeAndKeyMatchHoistedEmission(t *testing.T) {
 			partialScopeID: "partial_abc",
 			componentHash:  "partial_abc",
 			wantContains: []string{
-				`<section partial="partial_abc" p-key="r.0:x" p-ref="cardx" data-pk-partial="partial_abc" class="card" title="x">`,
-				`<p partial="partial_abc" p-key="r.0:0" p-ref="intro" data-pk-partial="partial_abc" id="intro">`,
+				`<section partial="partial_abc" p-key="r.0:x" p-ref="cardx" class="card" title="x">`,
+				`<p partial="partial_abc" p-key="r.0:0" p-ref="intro" id="intro">`,
 			},
 		},
 		{

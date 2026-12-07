@@ -38,6 +38,7 @@ import (
 	"piko.sh/piko/internal/render/render_dto"
 	"piko.sh/piko/internal/templater/templater_domain"
 	"piko.sh/piko/internal/templater/templater_dto"
+	"piko.sh/piko/internal/testutil/allocbudget"
 )
 
 func TestNewTemplaterService(t *testing.T) {
@@ -45,9 +46,7 @@ func TestNewTemplaterService(t *testing.T) {
 
 	fixture := NewTestFixture(t)
 
-	if fixture.Service == nil {
-		t.Fatal("service should not be nil")
-	}
+	require.NotNil(t, fixture.Service, "service should not be nil")
 }
 
 func TestTemplaterService_SetRunner(t *testing.T) {
@@ -58,7 +57,7 @@ func TestTemplaterService_SetRunner(t *testing.T) {
 
 	fixture.Service.SetRunner(newRunner)
 
-	ctx := context.Background()
+	ctx := t.Context()
 	page := NewTestPageDefinition("pages/home.pk")
 	request := NewTestRequest("GET", "/")
 	response := NewTestResponseWriter()
@@ -95,19 +94,15 @@ func TestTemplaterService_SetRunner(t *testing.T) {
 		WebsiteConfig: websiteConfig,
 	})
 
-	if err != nil {
-		t.Fatalf("expected no error but got: %v", err)
-	}
-	if runPageCalled.Load() == 0 {
-		t.Fatal("expected RunPage to be called on the new runner")
-	}
+	require.NoError(t, err)
+	require.Positive(t, runPageCalled.Load(), "expected RunPage to be called on the new runner")
 }
 
 func TestTemplaterService_RenderPage_Success(t *testing.T) {
 	t.Parallel()
 
 	fixture := NewTestFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	page := NewTestPageDefinition("pages/home.pk")
 	request := NewTestRequest("GET", "/")
 	response := NewTestResponseWriter()
@@ -125,18 +120,10 @@ func TestTemplaterService_RenderPage_Success(t *testing.T) {
 	}
 
 	fixture.MockRenderer.RenderPageFunc = func(_ context.Context, params templater_domain.RenderPageParams) error {
-		if params.TemplateAST != ast {
-			t.Error("expected TemplateAST to match")
-		}
-		if params.Styling != "body { color: red; }" {
-			t.Errorf("expected styling %q, got %q", "body { color: red; }", params.Styling)
-		}
-		if params.IsFragment {
-			t.Error("expected IsFragment to be false")
-		}
-		if params.PageDefinition.OriginalPath != "pages/home.pk" {
-			t.Errorf("expected OriginalPath %q, got %q", "pages/home.pk", params.PageDefinition.OriginalPath)
-		}
+		assert.Same(t, ast, params.TemplateAST, "expected TemplateAST to match")
+		assert.Equal(t, "body { color: red; }", params.Styling)
+		assert.False(t, params.IsFragment, "expected IsFragment to be false")
+		assert.Equal(t, "pages/home.pk", params.PageDefinition.OriginalPath)
 		return nil
 	}
 
@@ -150,22 +137,16 @@ func TestTemplaterService_RenderPage_Success(t *testing.T) {
 		WebsiteConfig: websiteConfig,
 	})
 
-	if err != nil {
-		t.Fatalf("expected no error but got: %v", err)
-	}
-	if fixture.MockRunner.RunPageCallCount.Load() == 0 {
-		t.Fatal("expected RunPage to be called")
-	}
-	if fixture.MockRenderer.RenderPageCallCount.Load() == 0 {
-		t.Fatal("expected RenderPage to be called")
-	}
+	require.NoError(t, err)
+	require.Positive(t, fixture.MockRunner.RunPageCallCount.Load(), "expected RunPage to be called")
+	require.Positive(t, fixture.MockRenderer.RenderPageCallCount.Load(), "expected RenderPage to be called")
 }
 
 func TestTemplaterService_RenderPage_RunnerError(t *testing.T) {
 	t.Parallel()
 
 	fixture := NewTestFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	page := NewTestPageDefinition("pages/home.pk")
 	request := NewTestRequest("GET", "/")
 	response := NewTestResponseWriter()
@@ -198,7 +179,7 @@ func TestTemplaterService_RenderPage_ServerRedirect(t *testing.T) {
 	t.Parallel()
 
 	fixture := NewTestFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	page := NewTestPageDefinition("pages/home.pk")
 	request := NewTestRequest("GET", "/")
 	response := NewTestResponseWriter()
@@ -229,19 +210,15 @@ func TestTemplaterService_RenderPage_ServerRedirect(t *testing.T) {
 
 	AssertError(t, err)
 	redirectErr, ok := errors.AsType[*templater_dto.RedirectRequired](err)
-	if !ok {
-		t.Fatal("error should be RedirectRequired")
-	}
-	if redirectErr.Metadata.ServerRedirect != "/new-location" {
-		t.Errorf("expected ServerRedirect %q, got %q", "/new-location", redirectErr.Metadata.ServerRedirect)
-	}
+	require.True(t, ok, "error should be RedirectRequired")
+	assert.Equal(t, "/new-location", redirectErr.Metadata.ServerRedirect)
 }
 
 func TestTemplaterService_RenderPage_ClientRedirect(t *testing.T) {
 	t.Parallel()
 
 	fixture := NewTestFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	page := NewTestPageDefinition("pages/home.pk")
 	request := NewTestRequest("GET", "/")
 	response := NewTestResponseWriter()
@@ -272,19 +249,15 @@ func TestTemplaterService_RenderPage_ClientRedirect(t *testing.T) {
 
 	AssertError(t, err)
 	redirectErr, ok := errors.AsType[*templater_dto.RedirectRequired](err)
-	if !ok {
-		t.Fatal("error should be RedirectRequired")
-	}
-	if redirectErr.Metadata.ClientRedirect != "https://example.com/login" {
-		t.Errorf("expected ClientRedirect %q, got %q", "https://example.com/login", redirectErr.Metadata.ClientRedirect)
-	}
+	require.True(t, ok, "error should be RedirectRequired")
+	assert.Equal(t, "https://example.com/login", redirectErr.Metadata.ClientRedirect)
 }
 
 func TestTemplaterService_RenderPage_Fragment(t *testing.T) {
 	t.Parallel()
 
 	fixture := NewTestFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	page := NewTestPageDefinition("pages/home.pk")
 	request := NewTestRequest("GET", "/")
 	response := NewTestResponseWriter()
@@ -302,9 +275,7 @@ func TestTemplaterService_RenderPage_Fragment(t *testing.T) {
 	}
 
 	fixture.MockRenderer.RenderPageFunc = func(_ context.Context, params templater_domain.RenderPageParams) error {
-		if !params.IsFragment {
-			t.Error("expected IsFragment to be true")
-		}
+		assert.True(t, params.IsFragment, "expected IsFragment to be true")
 		return nil
 	}
 
@@ -325,7 +296,7 @@ func TestTemplaterService_RenderPage_RendererError(t *testing.T) {
 	t.Parallel()
 
 	fixture := NewTestFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	page := NewTestPageDefinition("pages/home.pk")
 	request := NewTestRequest("GET", "/")
 	response := NewTestResponseWriter()
@@ -364,7 +335,7 @@ func TestTemplaterService_RenderPartial_Success(t *testing.T) {
 	t.Parallel()
 
 	fixture := NewTestFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	partial := NewTestPartialDefinition("partials/header.pk")
 	request := NewTestRequest("GET", "/")
 	response := NewTestResponseWriter()
@@ -382,15 +353,9 @@ func TestTemplaterService_RenderPartial_Success(t *testing.T) {
 	}
 
 	fixture.MockRenderer.RenderPartialFunc = func(_ context.Context, params templater_domain.RenderPageParams) error {
-		if params.TemplateAST != ast {
-			t.Error("expected TemplateAST to match")
-		}
-		if params.Styling != "h1 { font-size: 2rem; }" {
-			t.Errorf("expected styling %q, got %q", "h1 { font-size: 2rem; }", params.Styling)
-		}
-		if params.PageDefinition.OriginalPath != "partials/header.pk" {
-			t.Errorf("expected OriginalPath %q, got %q", "partials/header.pk", params.PageDefinition.OriginalPath)
-		}
+		assert.Same(t, ast, params.TemplateAST, "expected TemplateAST to match")
+		assert.Equal(t, "h1 { font-size: 2rem; }", params.Styling)
+		assert.Equal(t, "partials/header.pk", params.PageDefinition.OriginalPath)
 		return nil
 	}
 
@@ -405,19 +370,15 @@ func TestTemplaterService_RenderPartial_Success(t *testing.T) {
 	})
 
 	AssertNoError(t, err)
-	if fixture.MockRunner.RunPartialCallCount.Load() == 0 {
-		t.Fatal("expected RunPartial to be called")
-	}
-	if fixture.MockRenderer.RenderPartialCallCount.Load() == 0 {
-		t.Fatal("expected RenderPartial to be called")
-	}
+	require.Positive(t, fixture.MockRunner.RunPartialCallCount.Load(), "expected RunPartial to be called")
+	require.Positive(t, fixture.MockRenderer.RenderPartialCallCount.Load(), "expected RenderPartial to be called")
 }
 
 func TestTemplaterService_RenderPartial_RunnerError(t *testing.T) {
 	t.Parallel()
 
 	fixture := NewTestFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	partial := NewTestPartialDefinition("partials/header.pk")
 	request := NewTestRequest("GET", "/")
 	response := NewTestResponseWriter()
@@ -449,7 +410,7 @@ func TestTemplaterService_RenderPartial_Redirect(t *testing.T) {
 	t.Parallel()
 
 	fixture := NewTestFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	partial := NewTestPartialDefinition("partials/header.pk")
 	request := NewTestRequest("GET", "/")
 	response := NewTestResponseWriter()
@@ -479,16 +440,15 @@ func TestTemplaterService_RenderPartial_Redirect(t *testing.T) {
 	})
 
 	AssertError(t, err)
-	if _, ok := errors.AsType[*templater_dto.RedirectRequired](err); !ok {
-		t.Fatal("error should be RedirectRequired")
-	}
+	_, ok := errors.AsType[*templater_dto.RedirectRequired](err)
+	require.True(t, ok, "error should be RedirectRequired")
 }
 
 func TestTemplaterService_ProbePage_Success(t *testing.T) {
 	t.Parallel()
 
 	fixture := NewTestFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	page := NewTestPageDefinition("pages/home.pk")
 	request := NewTestRequest("GET", "/")
 	websiteConfig := NewTestConfig()
@@ -505,9 +465,7 @@ func TestTemplaterService_ProbePage_Success(t *testing.T) {
 	}
 
 	fixture.MockRunner.GetPageEntryFunc = func(_ context.Context, manifestKey string) (templater_domain.PageEntryView, error) {
-		if manifestKey != "pages/home.pk" {
-			t.Errorf("expected manifestKey %q, got %q", "pages/home.pk", manifestKey)
-		}
+		assert.Equal(t, "pages/home.pk", manifestKey)
 		return mockEntry, nil
 	}
 
@@ -526,19 +484,15 @@ func TestTemplaterService_ProbePage_Success(t *testing.T) {
 	result, err := fixture.Service.ProbePage(ctx, page, request, websiteConfig)
 
 	AssertNoError(t, err)
-	if len(result.LinkHeaders) != 1 {
-		t.Fatalf("expected 1 link header, got %d", len(result.LinkHeaders))
-	}
-	if result.LinkHeaders[0].URL != "/assets/style.css" {
-		t.Errorf("expected URL %q, got %q", "/assets/style.css", result.LinkHeaders[0].URL)
-	}
+	require.Len(t, result.LinkHeaders, 1)
+	assert.Equal(t, "/assets/style.css", result.LinkHeaders[0].URL)
 }
 
 func TestTemplaterService_ProbePage_NotFound(t *testing.T) {
 	t.Parallel()
 
 	fixture := NewTestFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	page := NewTestPageDefinition("pages/nonexistent.pk")
 	request := NewTestRequest("GET", "/")
 	websiteConfig := NewTestConfig()
@@ -558,7 +512,7 @@ func TestTemplaterService_ProbePage_NotFoundReturns404(t *testing.T) {
 	t.Parallel()
 
 	fixture := NewTestFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	page := NewTestPageDefinition("pages/scan.pk")
 	request := NewTestRequest("GET", "/")
 	websiteConfig := NewTestConfig()
@@ -572,20 +526,16 @@ func TestTemplaterService_ProbePage_NotFoundReturns404(t *testing.T) {
 	AssertError(t, err)
 	assert.Zero(t, result, "a failed probe returns the zero result")
 
-	var actionError daemon_dto.ActionError
-	if !errors.As(err, &actionError) {
-		t.Fatalf("expected error to satisfy daemon_dto.ActionError, got %T", err)
-	}
-	if actionError.StatusCode() != http.StatusNotFound {
-		t.Errorf("expected status code %d, got %d", http.StatusNotFound, actionError.StatusCode())
-	}
+	actionError, ok := errors.AsType[daemon_dto.ActionError](err)
+	require.True(t, ok, "expected error to satisfy daemon_dto.ActionError, got %T", err)
+	assert.Equal(t, http.StatusNotFound, actionError.StatusCode())
 }
 
 func TestTemplaterService_ProbePage_MetadataCollectionError(t *testing.T) {
 	t.Parallel()
 
 	fixture := NewTestFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	page := NewTestPageDefinition("pages/home.pk")
 	request := NewTestRequest("GET", "/")
 	websiteConfig := NewTestConfig()
@@ -620,7 +570,7 @@ func TestTemplaterService_ProbePartial_Success(t *testing.T) {
 	t.Parallel()
 
 	fixture := NewTestFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	partial := NewTestPartialDefinition("partials/header.pk")
 	request := NewTestRequest("GET", "/")
 	websiteConfig := NewTestConfig()
@@ -655,7 +605,7 @@ func TestTemplaterService_ProbePartial_NotFound(t *testing.T) {
 	t.Parallel()
 
 	fixture := NewTestFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	partial := NewTestPartialDefinition("partials/missing.pk")
 	request := NewTestRequest("GET", "/")
 	websiteConfig := NewTestConfig()
@@ -675,7 +625,7 @@ func TestHasRedirect_NoRedirect(t *testing.T) {
 	t.Parallel()
 
 	fixture := NewTestFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	page := NewTestPageDefinition("pages/home.pk")
 	request := NewTestRequest("GET", "/")
 	response := NewTestResponseWriter()
@@ -707,16 +657,14 @@ func TestHasRedirect_NoRedirect(t *testing.T) {
 	})
 
 	AssertNoError(t, err)
-	if fixture.MockRenderer.RenderPageCallCount.Load() == 0 {
-		t.Fatal("expected RenderPage to be called")
-	}
+	require.Positive(t, fixture.MockRenderer.RenderPageCallCount.Load(), "expected RenderPage to be called")
 }
 
 func TestTemplaterService_RenderPage_PassesAllParamsToRenderer(t *testing.T) {
 	t.Parallel()
 
 	fixture := NewTestFixture(t)
-	ctx := context.Background()
+	ctx := t.Context()
 	page := NewTestPageDefinition("pages/home.pk")
 	request := httptest.NewRequestWithContext(t.Context(), "GET", "/home", nil)
 	response := NewTestResponseWriter()
@@ -751,30 +699,14 @@ func TestTemplaterService_RenderPage_PassesAllParamsToRenderer(t *testing.T) {
 	})
 
 	AssertNoError(t, err)
-	if capturedParams.Writer != &buffer {
-		t.Error("expected Writer to match")
-	}
-	if capturedParams.ResponseWriter != response {
-		t.Error("expected ResponseWriter to match")
-	}
-	if capturedParams.Request != request {
-		t.Error("expected Request to match")
-	}
-	if capturedParams.TemplateAST != ast {
-		t.Error("expected TemplateAST to match")
-	}
-	if capturedParams.Styling != styling {
-		t.Errorf("expected Styling %q, got %q", styling, capturedParams.Styling)
-	}
-	if !capturedParams.IsFragment {
-		t.Error("expected IsFragment to be true")
-	}
-	if capturedParams.Config != websiteConfig {
-		t.Error("expected Config to match")
-	}
-	if capturedParams.PageDefinition != page {
-		t.Error("expected PageDefinition to match")
-	}
+	assert.Same(t, &buffer, capturedParams.Writer, "expected Writer to match")
+	assert.Equal(t, response, capturedParams.ResponseWriter, "expected ResponseWriter to match")
+	assert.Same(t, request, capturedParams.Request, "expected Request to match")
+	assert.Same(t, ast, capturedParams.TemplateAST, "expected TemplateAST to match")
+	assert.Equal(t, styling, capturedParams.Styling)
+	assert.True(t, capturedParams.IsFragment, "expected IsFragment to be true")
+	assert.Same(t, websiteConfig, capturedParams.Config, "expected Config to match")
+	assert.Equal(t, page, capturedParams.PageDefinition, "expected PageDefinition to match")
 }
 
 func TestTemplaterService_RenderPage_RobotsHeader(t *testing.T) {
@@ -804,7 +736,7 @@ func TestTemplaterService_RenderPage_RobotsHeader(t *testing.T) {
 		}
 
 		var buffer bytes.Buffer
-		require.NoError(t, fixture.Service.RenderPage(context.Background(), templater_domain.RenderRequest{
+		require.NoError(t, fixture.Service.RenderPage(t.Context(), templater_domain.RenderRequest{
 			Page:          NewTestPageDefinition("pages/home.pk"),
 			Writer:        &buffer,
 			Response:      response,
@@ -835,4 +767,220 @@ func TestTemplaterService_RenderPage_RobotsHeader(t *testing.T) {
 		require.Equal(t, []string{"noindex, nofollow", "index, follow"}, response.Header().Values("X-Robots-Tag"),
 			"a page rule must not erase a site-wide block")
 	})
+}
+
+func TestTemplaterService_RenderPage_CookieAccumulatorViaPikoRequestCtx(t *testing.T) {
+	t.Parallel()
+
+	t.Run("reuses request pointer without WithContext copy and clears carrier after render", func(t *testing.T) {
+		t.Parallel()
+
+		fixture := NewTestFixture(t)
+		carrier := daemon_dto.AcquirePikoRequestCtx()
+		defer daemon_dto.ReleasePikoRequestCtx(carrier)
+
+		ctx := daemon_dto.WithPikoRequestCtx(t.Context(), carrier)
+		request := httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
+		response := NewTestResponseWriter()
+
+		var receivedRequest *http.Request
+		fixture.MockRunner.RunPageFunc = func(
+			_ context.Context,
+			_ templater_dto.PageDefinition,
+			runReq *http.Request,
+		) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, string, error) {
+			receivedRequest = runReq
+			acc := templater_dto.CookieAccumulatorFromContext(runReq.Context())
+			require.NotNil(t, acc)
+			acc.Add(&http.Cookie{Name: "session", Value: "tok123"})
+			return NewTestAST(), NewTestMetadata(), "", nil
+		}
+		fixture.MockRenderer.RenderPageFunc = func(_ context.Context, _ templater_domain.RenderPageParams) error {
+			return nil
+		}
+
+		var buffer bytes.Buffer
+		err := fixture.Service.RenderPage(ctx, templater_domain.RenderRequest{
+			Page:          NewTestPageDefinition("pages/home.pk"),
+			Writer:        &buffer,
+			Response:      response,
+			Request:       request,
+			WebsiteConfig: NewTestConfig(),
+		})
+		require.NoError(t, err)
+
+		assert.Same(t, request, receivedRequest, "request must not be copied via WithContext when PikoRequestCtx is present")
+		assert.Equal(t, []string{"session=tok123"}, response.Header().Values("Set-Cookie"))
+		assert.Nil(t, carrier.CookieAccumulator, "carrier.CookieAccumulator must be cleared before returning to pool")
+	})
+
+	t.Run("clears carrier when runner returns an error", func(t *testing.T) {
+		t.Parallel()
+
+		fixture := NewTestFixture(t)
+		carrier := daemon_dto.AcquirePikoRequestCtx()
+		defer daemon_dto.ReleasePikoRequestCtx(carrier)
+
+		ctx := daemon_dto.WithPikoRequestCtx(t.Context(), carrier)
+		request := httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
+		response := NewTestResponseWriter()
+
+		fixture.MockRunner.RunPageFunc = func(
+			_ context.Context,
+			_ templater_dto.PageDefinition,
+			_ *http.Request,
+		) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, string, error) {
+			return nil, templater_dto.InternalMetadata{}, "", errors.New("boom")
+		}
+
+		var buffer bytes.Buffer
+		err := fixture.Service.RenderPage(ctx, templater_domain.RenderRequest{
+			Page:          NewTestPageDefinition("pages/home.pk"),
+			Writer:        &buffer,
+			Response:      response,
+			Request:       request,
+			WebsiteConfig: NewTestConfig(),
+		})
+		require.Error(t, err)
+		assert.Nil(t, carrier.CookieAccumulator)
+	})
+
+	t.Run("clears carrier on redirect", func(t *testing.T) {
+		t.Parallel()
+
+		fixture := NewTestFixture(t)
+		carrier := daemon_dto.AcquirePikoRequestCtx()
+		defer daemon_dto.ReleasePikoRequestCtx(carrier)
+
+		ctx := daemon_dto.WithPikoRequestCtx(t.Context(), carrier)
+		request := httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
+		response := NewTestResponseWriter()
+
+		fixture.MockRunner.RunPageFunc = func(
+			_ context.Context,
+			_ templater_dto.PageDefinition,
+			runReq *http.Request,
+		) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, string, error) {
+			templater_dto.CookieAccumulatorFromContext(runReq.Context()).Add(&http.Cookie{Name: "flash", Value: "bye"})
+			return NewTestAST(), templater_dto.InternalMetadata{ClientRedirect: "/login"}, "", nil
+		}
+
+		var buffer bytes.Buffer
+		err := fixture.Service.RenderPage(ctx, templater_domain.RenderRequest{
+			Page:          NewTestPageDefinition("pages/home.pk"),
+			Writer:        &buffer,
+			Response:      response,
+			Request:       request,
+			WebsiteConfig: NewTestConfig(),
+		})
+		_, isRedirect := templater_dto.IsRedirect(err)
+		require.True(t, isRedirect)
+		assert.Equal(t, []string{"flash=bye"}, response.Header().Values("Set-Cookie"))
+		assert.Nil(t, carrier.CookieAccumulator)
+	})
+}
+
+func TestTemplaterService_RenderPage_CookieAccumulatorFallbackWithoutCarrier(t *testing.T) {
+	t.Parallel()
+
+	fixture := NewTestFixture(t)
+	request := NewTestRequest(http.MethodGet, "/")
+	response := NewTestResponseWriter()
+
+	var receivedRequest *http.Request
+	fixture.MockRunner.RunPageFunc = func(
+		_ context.Context,
+		_ templater_dto.PageDefinition,
+		runReq *http.Request,
+	) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, string, error) {
+		receivedRequest = runReq
+		acc := templater_dto.CookieAccumulatorFromContext(runReq.Context())
+		require.NotNil(t, acc)
+		acc.Add(&http.Cookie{Name: "fallback", Value: "ok"})
+		return NewTestAST(), NewTestMetadata(), "", nil
+	}
+	fixture.MockRenderer.RenderPageFunc = func(_ context.Context, _ templater_domain.RenderPageParams) error {
+		return nil
+	}
+
+	var buffer bytes.Buffer
+	err := fixture.Service.RenderPage(t.Context(), templater_domain.RenderRequest{
+		Page:          NewTestPageDefinition("pages/home.pk"),
+		Writer:        &buffer,
+		Response:      response,
+		Request:       request,
+		WebsiteConfig: NewTestConfig(),
+	})
+	require.NoError(t, err)
+
+	assert.NotSame(t, request, receivedRequest, "fallback path attaches accumulator via WithContext")
+	assert.Nil(t, templater_dto.CookieAccumulatorFromContext(request.Context()), "original request context must remain untouched")
+	assert.Equal(t, []string{"fallback=ok"}, response.Header().Values("Set-Cookie"))
+}
+
+func TestTemplaterService_RenderPage_CookieAccumulatorViaCarrierZeroAllocs(t *testing.T) {
+	allocbudget.SkipIfUnmeasurable(t)
+
+	ast := NewTestAST()
+	metadata := NewTestMetadata()
+	runner := &templater_domain.MockManifestRunnerPort{
+		RunPageFunc: func(
+			_ context.Context,
+			_ templater_dto.PageDefinition,
+			runReq *http.Request,
+		) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, string, error) {
+			if templater_dto.CookieAccumulatorFromContext(runReq.Context()) == nil {
+				return nil, templater_dto.InternalMetadata{}, "", errors.New("missing accumulator")
+			}
+			return ast, metadata, "", nil
+		},
+	}
+	renderer := &templater_domain.MockRendererPort{
+		RenderPageFunc: func(_ context.Context, _ templater_domain.RenderPageParams) error {
+			return nil
+		},
+	}
+	service := templater_domain.NewTemplaterService(runner, renderer, nil)
+
+	carrier := daemon_dto.AcquirePikoRequestCtx()
+	defer daemon_dto.ReleasePikoRequestCtx(carrier)
+
+	ctx := daemon_dto.WithPikoRequestCtx(t.Context(), carrier)
+	request := httptest.NewRequestWithContext(ctx, http.MethodGet, "/", nil)
+	response := httptest.NewRecorder()
+	var buffer bytes.Buffer
+	renderRequest := templater_domain.RenderRequest{
+		Page:          NewTestPageDefinition("pages/home.pk"),
+		Writer:        &buffer,
+		Response:      response,
+		Request:       request,
+		WebsiteConfig: NewTestConfig(),
+	}
+
+	require.NoError(t, service.RenderPage(ctx, renderRequest))
+
+	var carrierErr error
+	allocsWithCarrier := testing.AllocsPerRun(100, func() {
+		if err := service.RenderPage(ctx, renderRequest); err != nil {
+			carrierErr = err
+		}
+	})
+	require.NoError(t, carrierErr)
+	assert.LessOrEqual(t, allocsWithCarrier, float64(1),
+		"RenderPage with PikoRequestCtx should only allocate internalMeta (no CookieAccumulator, context.WithValue, or http.Request copy)")
+	assert.Nil(t, carrier.CookieAccumulator)
+
+	plainCtx := t.Context()
+	plainRequest := renderRequest
+	plainRequest.Request = httptest.NewRequestWithContext(plainCtx, http.MethodGet, "/", nil)
+	require.NoError(t, service.RenderPage(plainCtx, plainRequest))
+	var plainErr error
+	allocsWithoutCarrier := testing.AllocsPerRun(100, func() {
+		if err := service.RenderPage(plainCtx, plainRequest); err != nil {
+			plainErr = err
+		}
+	})
+	require.NoError(t, plainErr)
+	assert.GreaterOrEqual(t, allocsWithoutCarrier-allocsWithCarrier, float64(2),
+		"carrier path must save at least the context.WithValue and http.Request copy allocations")
 }

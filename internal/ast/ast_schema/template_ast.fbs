@@ -40,7 +40,8 @@ enum BinaryOperatorFB : ubyte {
 }
 
 enum WriterPartTypeFB : ubyte {
-  STRING = 0, INT = 1, UINT = 2, FLOAT = 3, BOOL = 4, ANY = 5, ESCAPE_STRING = 6
+  STRING = 0, INT = 1, UINT = 2, FLOAT = 3, BOOL = 4, ANY = 5, ESCAPE_STRING = 6,
+  FNV_STRING = 7, FNV_FLOAT = 8, FNV_ANY = 9, BYTES = 10, ESCAPE_BYTES = 11
 }
 
 enum FormatHintFB : byte { AUTO = 0, INLINE = 1, BLOCK = 2 }
@@ -50,6 +51,11 @@ table RangeFB { start:LocationFB; end:LocationFB; }
 
 table WriterPartFB {
   type:WriterPartTypeFB;
+  // s holds the UTF-8 text for STRING, ESCAPE_STRING and FNV_STRING, and the raw bytes for
+  // BYTES and ESCAPE_BYTES. A FlatBuffers string is a byte vector with a length prefix, so
+  // bytes are read back through the []byte accessor. INT uses i, UINT uses u, FLOAT and
+  // FNV_FLOAT use f, and BOOL uses b. ANY and FNV_ANY hold arbitrary Go values, so they are
+  // refused when encoding and are never cached.
   s:string;
   i:int64;
   u:uint64;
@@ -166,6 +172,7 @@ table GoGeneratorAnnotationFB {
   is_map_access:bool = false;
   is_fully_prerenderable:bool = false;
   is_type_instantiation:bool = false;
+  collection_kind:ubyte = 0;
 }
 
 table HTMLAttributeFB { name:string; value:string; location:LocationFB; name_location:LocationFB; attribute_range:RangeFB; }
@@ -193,6 +200,7 @@ table DirectiveFB {
   go_annotations:GoGeneratorAnnotationFB;
   event_modifiers:[string];
   is_static_event:bool;
+  chain_id:uint32 = 0;
 }
 
 table TextPartFB {

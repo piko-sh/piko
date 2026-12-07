@@ -19,6 +19,7 @@
 package compiler_domain
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -33,6 +34,7 @@ import (
 	"go.opentelemetry.io/otel/trace"
 	"golang.org/x/text/cases"
 	"golang.org/x/text/language"
+	"piko.sh/piko/internal/assetpath"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/compiler/compiler_dto"
 	"piko.sh/piko/internal/daemon/daemon_frontend"
@@ -65,7 +67,14 @@ type sfcCompiler struct {
 
 	// moduleName is the Go module name from go.mod, such as a GitHub-hosted module path.
 	moduleName string
+
+	// artefactServePath is the URL path prefix assets are served under; empty means
+	// assetpath.DefaultServePath.
+	artefactServePath string
 }
+
+// SFCCompilerOption configures optional behaviour of the compiler NewSFCCompiler creates.
+type SFCCompilerOption func(*sfcCompiler)
 
 const (
 	// noMergedImportRecord marks a rebuilt statement that carries no import record of its
@@ -107,7 +116,7 @@ var (
 // Returns *compiler_dto.CompiledArtefact which contains the compiled output.
 // Returns error when compilation fails.
 func (c *sfcCompiler) CompileSFC(ctx context.Context, sourceID string, rawSFC []byte) (*compiler_dto.CompiledArtefact, error) {
-	return compileSFC(ctx, sourceID, rawSFC, c.moduleName, c.cssPreProcessor)
+	return compileSFC(ctx, sourceID, rawSFC, c.moduleName, c.cssPreProcessor, c.artefactServePath)
 }
 
 // sfcCompilationContext holds the state needed during SFC compilation.
@@ -117,6 +126,9 @@ type sfcCompilationContext struct {
 
 	// moduleName is the Go module name from go.mod, such as a GitHub-hosted module path.
 	moduleName string
+
+	// artefactServePath is the URL path prefix assets are served under.
+	artefactServePath string
 
 	// cssPreProcessor resolves CSS @import statements before CSS is embedded into compiled
 	// output. When nil, raw CSS is used as-is.
@@ -499,6 +511,8 @@ func (cc *sfcCompilationContext) processTemplate(ctx context.Context) error {
 
 	cc.diagnostics = append(cc.diagnostics,
 		findUnresolvedComponentRefs(cc.scriptCode, cc.scriptLocation, tAST, cc.sourceFilename)...)
+	cc.diagnostics = append(cc.diagnostics,
+		findNonPipelineImageSources(tAST, cc.sfcParseResult.TemplateContentLocation, cc.sourceFilename, cc.artefactServePath)...)
 	cc.buildScaffoldHTML(ctx, tAST)
 	return cc.buildVDOMRenderMethod(ctx, tAST, cc.moduleName)
 }
@@ -535,10 +549,11 @@ func (cc *sfcCompilationContext) buildVDOMRenderMethod(ctx context.Context, tAST
 	events := newEventBindingCollection(cc.registry)
 	vdomBuilder := NewVDOMBuilder()
 	buildContext := &nodeBuildContext{
-		events:       events,
-		loopVars:     nil,
-		booleanProps: cc.reactiveTransformResult.BooleanProperties,
-		moduleName:   moduleName,
+		events:            events,
+		loopVars:          nil,
+		booleanProps:      cc.reactiveTransformResult.BooleanProperties,
+		moduleName:        moduleName,
+		artefactServePath: cc.artefactServePath,
 	}
 	renderMethod, err := vdomBuilder.BuildRenderVDOM(ctx, tAST, buildContext)
 	if err != nil {
@@ -645,15 +660,34 @@ func (cc *sfcCompilationContext) buildArtefact(ctx context.Context) (*compiler_d
 	}, nil
 }
 
+// WithSFCArtefactServePath sets the URL path prefix assets are served under, so asset
+// URLs and responsive variants match the server's configured serve path.
+//
+// Takes servePath (string) which is the configured serve path; empty keeps
+// assetpath.DefaultServePath.
+//
+// Returns SFCCompilerOption which applies the serve path.
+func WithSFCArtefactServePath(servePath string) SFCCompilerOption {
+	return func(c *sfcCompiler) {
+		c.artefactServePath = servePath
+	}
+}
+
 // NewSFCCompiler creates a new compiler for single-file components.
 //
 // Takes moduleName (string) which is the Go module name for @/ alias resolution.
 // Takes cssPreProcessor (CSSPreProcessorPort) which resolves CSS @import statements, or
 // nil when not needed.
+// Takes opts (...SFCCompilerOption) which configure optional behaviour such as the asset
+// serve path.
 //
 // Returns SFCCompiler which is ready to compile single-file components.
-func NewSFCCompiler(moduleName string, cssPreProcessor CSSPreProcessorPort) SFCCompiler {
-	return &sfcCompiler{moduleName: moduleName, cssPreProcessor: cssPreProcessor}
+func NewSFCCompiler(moduleName string, cssPreProcessor CSSPreProcessorPort, opts ...SFCCompilerOption) SFCCompiler {
+	c := &sfcCompiler{moduleName: moduleName, cssPreProcessor: cssPreProcessor, artefactServePath: ""}
+	for _, opt := range opts {
+		opt(c)
+	}
+	return c
 }
 
 // getStmtsFromAST extracts all statements from an esbuild AST.
@@ -715,10 +749,19 @@ func appendStatementToAST(tree *js_ast.AST, statement js_ast.Stmt) {
 // Takes moduleName (string) which is the Go module name for @/ alias resolution.
 // Takes cssPreProcessor (CSSPreProcessorPort) which resolves CSS @import statements, or
 // nil when not needed.
+// Takes artefactServePath (string) which is the asset serve path; empty means
+// assetpath.DefaultServePath.
 //
 // Returns *compiler_dto.CompiledArtefact which contains the compiled output.
 // Returns error when SFC parsing or template processing fails.
-func compileSFC(ctx context.Context, sourceID string, rawSFC []byte, moduleName string, cssPreProcessor CSSPreProcessorPort) (*compiler_dto.CompiledArtefact, error) {
+func compileSFC(
+	ctx context.Context,
+	sourceID string,
+	rawSFC []byte,
+	moduleName string,
+	cssPreProcessor CSSPreProcessorPort,
+	artefactServePath string,
+) (*compiler_dto.CompiledArtefact, error) {
 	ctx, l := logger_domain.From(ctx, log)
 	ctx, span, l := l.Span(ctx, "compileSFC",
 		logger_domain.Int("rawSFCSize", len(rawSFC)),
@@ -732,6 +775,7 @@ func compileSFC(ctx context.Context, sourceID string, rawSFC []byte, moduleName 
 	cc := &sfcCompilationContext{}
 	cc.registry = NewRegistryContext()
 	cc.moduleName = moduleName
+	cc.artefactServePath = cmp.Or(artefactServePath, assetpath.DefaultServePath)
 	cc.cssPreProcessor = cssPreProcessor
 	cc.sourceFilename = sourceID
 

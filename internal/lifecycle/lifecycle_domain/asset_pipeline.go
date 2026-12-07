@@ -250,7 +250,7 @@ func (p *AssetPipelineOrchestrator) ProcessBuildResult(ctx context.Context, resu
 			names = make(map[string]struct{})
 			produced[asset.SourcePath] = names
 		}
-		profiles := p.processManifestAsset(ctx, asset, referenced[asset.SourcePath])
+		profiles := p.processManifestAsset(ctx, asset, referenced[asset.SourcePath], len(names) > 0)
 		for i := range profiles {
 			names[profiles[i].Name] = struct{}{}
 		}
@@ -270,12 +270,17 @@ func (p *AssetPipelineOrchestrator) ProcessBuildResult(ctx context.Context, resu
 // process.
 // Takes srcsetKeys ([]string) which names the variants generated srcsets reference for
 // the asset, to build as well.
+// Takes alreadyRegistered (bool) which reports that an earlier manifest entry of this
+// build registered profiles for the same source. The first registration of a source in a
+// build replaces its profiles, dropping ones no longer used; later ones add to them, as
+// replacing would drop profiles whose tasks the earlier registration already queued.
 //
 // Returns []registry_dto.NamedProfile which holds the profiles generated for the asset.
 func (p *AssetPipelineOrchestrator) processManifestAsset(
 	ctx context.Context,
 	asset *annotator_dto.FinalAssetDependency,
 	srcsetKeys []string,
+	alreadyRegistered bool,
 ) []registry_dto.NamedProfile {
 	ctx, l := logger_domain.From(ctx, log)
 	l.Trace(ctx, "Processing asset", logger_domain.String(fieldAssetPath, asset.SourcePath), logger_domain.String("asset_type", asset.AssetType))
@@ -309,6 +314,10 @@ func (p *AssetPipelineOrchestrator) processManifestAsset(
 		logger_domain.String(fieldAssetPath, asset.SourcePath),
 	)
 
+	var upsertOptions []registry_domain.UpsertOption
+	if alreadyRegistered {
+		upsertOptions = append(upsertOptions, registry_domain.WithProfileMerge())
+	}
 	if _, err := p.registryService.UpsertArtefact(
 		ctx,
 		asset.SourcePath,
@@ -316,6 +325,7 @@ func (p *AssetPipelineOrchestrator) processManifestAsset(
 		sourceData,
 		defaultStorageBackendID,
 		desiredProfiles,
+		upsertOptions...,
 	); err != nil {
 		l.Error(ctx, "Failed to upsert asset with generated profiles", logger_domain.Error(err), logger_domain.String(fieldAssetPath, asset.SourcePath))
 	}

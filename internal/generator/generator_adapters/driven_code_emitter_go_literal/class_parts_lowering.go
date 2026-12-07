@@ -23,7 +23,7 @@ import (
 	"go/token"
 
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
+	"piko.sh/piko/internal/midend/midend_dto"
 )
 
 const (
@@ -42,11 +42,11 @@ const (
 // literal.
 //
 // Takes nodeVar (*goast.Ident) which is the node to append AttributeWriters to.
-// Takes folded (*optimisation.ClassParts) which is the folded class.
+// Takes folded (*midend_dto.ClassParts) which is the folded class.
 //
 // Returns []goast.Stmt which contains the statements to emit.
 // Returns []*ast_domain.Diagnostic which contains any diagnostics from the conditions.
-func (ae *attributeEmitter) emitClassPartsWriter(nodeVar *goast.Ident, folded *optimisation.ClassParts) ([]goast.Stmt, []*ast_domain.Diagnostic) {
+func (ae *attributeEmitter) emitClassPartsWriter(nodeVar *goast.Ident, folded *midend_dto.ClassParts) ([]goast.Stmt, []*ast_domain.Diagnostic) {
 	parts := make([]goast.Expr, 0, len(folded.Parts)+2)
 	if folded.Static != "" {
 		parts = append(parts, strLit(folded.Static))

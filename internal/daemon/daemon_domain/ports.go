@@ -20,7 +20,9 @@ package daemon_domain
 
 import (
 	"context"
+	"crypto/tls"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"piko.sh/piko/internal/analytics/analytics_domain"
@@ -91,6 +93,58 @@ type ServerAdapter interface {
 	// Takes callback (func(address string)) which is invoked with the resolved listen
 	// address.
 	SetOnBound(func(address string))
+}
+
+// ServerOptions holds the engine-neutral settings for building a ServerAdapter.
+//
+// It uses only standard library types, so an HTTP engine provider in a separate module
+// (such as fasthttp) can read it without depending on piko internals. The bootstrap layer
+// resolves TLS into a *tls.Config with GetCertificate wired for hot reload. A nil
+// TLSConfig means plain HTTP. A zero duration or size selects the engine's default.
+type ServerOptions struct {
+	// TLSConfig is the resolved TLS configuration, or nil for plain HTTP. Providers must not
+	// modify it; clone it to change engine-specific fields such as NextProtos.
+	TLSConfig *tls.Config
+
+	// Purpose names the server role ("main" or "health") for logging.
+	Purpose string
+
+	// ReadTimeout limits the time to read a whole request.
+	ReadTimeout time.Duration
+
+	// WriteTimeout limits the time to write a response.
+	WriteTimeout time.Duration
+
+	// IdleTimeout limits how long a keep-alive connection waits for the next request.
+	IdleTimeout time.Duration
+
+	// ReadHeaderTimeout limits the time to read request headers.
+	ReadHeaderTimeout time.Duration
+
+	// MaxHeaderBytes is the largest request header size allowed.
+	MaxHeaderBytes int
+
+	// MaxRequestBodyBytes is the largest request body an engine accepts before the handler
+	// runs.
+	//
+	// The net/http engine ignores it because per-route limits apply there. Engines that need
+	// a fixed limit per connection (such as fasthttp) use it.
+	MaxRequestBodyBytes int
+}
+
+// HTTPServerProvider builds the main ServerAdapter for a chosen HTTP engine.
+//
+// The default provider serves on net/http. An opt-in provider, set with the application's
+// WithHTTPServerProvider option, may serve on another engine such as fasthttp. The
+// adapter is given a standard http.Handler in ListenAndServe, so the chi router,
+// middleware chain and render path are the same on every engine.
+type HTTPServerProvider interface {
+	// NewServerAdapter builds a ServerAdapter configured from opts.
+	//
+	// Takes opts (ServerOptions) which holds the server settings and resolved TLS.
+	//
+	// Returns ServerAdapter which serves requests using the chosen HTTP engine.
+	NewServerAdapter(opts ServerOptions) ServerAdapter
 }
 
 // RouterDependencies groups all dependencies needed to build the HTTP router. This

@@ -20,6 +20,7 @@ import {partial, type PartialHandle, type ReloadMode} from './partial';
 import {debounce} from './utils';
 import {applyLoadingIndicator, removeLoadingIndicator} from './loadingState';
 import {reportDiagnostic} from '@/services/DiagnosticReporter';
+import {undoPartialHistory, writePartialHistory, type PartialHistoryMode, type PartialHistoryWrite} from '@/core/partialHistory';
 
 /** Base delay in milliseconds for exponential backoff retry. */
 const RETRY_BACKOFF_BASE_MS = 1000;
@@ -38,7 +39,10 @@ export interface ReloadOptions {
     onError?: (error: Error) => void;
     /** Number of retry attempts (default: 0). */
     retry?: number;
-    /** Debounce in milliseconds. */
+    /**
+     * Sets the delay in milliseconds before a reload runs.
+     * The most recent call for the same partial supplies the arguments and options.
+     */
     debounce?: number;
     /**
      * How the live partial root reconciles with the server response.
@@ -54,6 +58,13 @@ export interface ReloadOptions {
     ownedAttrs?: string[];
     /** Attribute names that must never be modified on the live partial root. */
     preserveAttrs?: string[];
+    /**
+     * Records `args` in the URL so Back and Forward can reload the partial.
+     *
+     * Other query parameters are kept. Invalid history arguments produce a warning and
+     * the reload still runs. Omit `history` to leave the URL unchanged.
+     */
+    history?: PartialHistoryMode;
 }
 
 /** Configuration options for reloadGroup(). */
@@ -119,8 +130,16 @@ export interface CascadeOptions {
     preserveAttrs?: string[];
 }
 
-/** Registry of debounced reload functions, keyed by partial name. */
-const debounceRegistry = new Map<string, ReturnType<typeof debounce>>();
+/** Tracks the timer and most recent reload for one partial. */
+interface DebouncedReload {
+    /** Restarts the timer after a call. */
+    trigger: () => void;
+    /** Runs the most recent reload when the timer fires. */
+    latest: () => Promise<void>;
+}
+
+/** Maps partial names to their pending debounced reloads. */
+const debounceRegistry = new Map<string, DebouncedReload>();
 
 /**
  * Returns a promise that resolves after the specified number of milliseconds.
@@ -280,9 +299,52 @@ async function executeReload(
 }
 
 /**
- * Reloads a single partial with enhanced options.
+ * Writes the arguments to the URL before fetching the partial.
  *
- * @param nameOrElement - The partial name (matches partial_name attribute) or a partial root element.
+ * Writing before the request keeps history in reload order. A partial without a
+ * `partial_name` cannot be restored, so the write is skipped with a warning.
+ *
+ * @param handle - The partial handle.
+ * @param name - The partial name.
+ * @param mode - Whether to push or replace the history entry.
+ * @param args - The reload arguments.
+ * @returns The write, so a failed reload can undo it, or null when nothing was written.
+ */
+function recordReloadHistory(
+    handle: PartialHandle,
+    name: string,
+    mode: PartialHistoryMode,
+    args: Record<string, unknown> | undefined
+): PartialHistoryWrite | null {
+    const partialName = handle.element?.getAttribute('partial_name');
+    if (!partialName) {
+        console.warn(`[pk] reloadPartial: history for partial "${name}" skipped: the partial has no partial_name`);
+        return null;
+    }
+    return writePartialHistory({
+        mode,
+        name: partialName,
+        args,
+        baseline: handle.element?.getAttribute('partial_props') ?? ''
+    });
+}
+
+/**
+ * Ends the rejection chain of a debounced reload. By then executeReload has logged the
+ * failure and called onError, and no caller is left to handle it.
+ */
+function ignoreReportedFailure(): void {
+    return undefined;
+}
+
+/**
+ * Reloads one partial and applies the configured loading and retry options.
+ *
+ * History is written after debouncing and before the request. A failed reload undoes the
+ * write if its entry is still current.
+ *
+ * @param nameOrElement - The partial name (matches partial_name attribute) or a partial
+ * root element.
  * @param options - Reload options.
  */
 export async function reloadPartial(nameOrElement: string | Element, options: ReloadOptions = {}): Promise<void> {
@@ -297,21 +359,35 @@ export async function reloadPartial(nameOrElement: string | Element, options: Re
         return;
     }
 
-    const {retry = 0, debounce: debounceMs, ...reloadOpts} = options;
+    const {retry = 0, debounce: debounceMs, history, ...reloadOpts} = options;
+    const run = async (): Promise<void> => {
+        const historyWrite = history ? recordReloadHistory(handle, name, history, reloadOpts.args) : null;
+        try {
+            await executeReload(handle, reloadOpts, retry, retry);
+        } catch (error) {
+            if (historyWrite) {
+                undoPartialHistory(historyWrite);
+            }
+            throw error;
+        }
+    };
 
     if (debounceMs && debounceMs > 0) {
-        let debouncedFn = debounceRegistry.get(name);
-        if (!debouncedFn) {
-            debouncedFn = debounce(async () => {
-                await executeReload(handle, reloadOpts, retry, retry);
+        let debounced = debounceRegistry.get(name);
+        if (!debounced) {
+            const created: DebouncedReload = {latest: run, trigger: () => undefined};
+            created.trigger = debounce(() => {
+                created.latest().catch(ignoreReportedFailure);
             }, debounceMs);
-            debounceRegistry.set(name, debouncedFn);
+            debounced = created;
+            debounceRegistry.set(name, debounced);
         }
-        debouncedFn();
+        debounced.latest = run;
+        debounced.trigger();
         return;
     }
 
-    return executeReload(handle, reloadOpts, retry, retry);
+    return run();
 }
 
 /**

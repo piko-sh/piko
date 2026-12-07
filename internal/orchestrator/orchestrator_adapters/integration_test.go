@@ -1203,39 +1203,6 @@ func (f *failingHandlerEventBus) SubscribeWithHandler(_ context.Context, _ strin
 	return assert.AnError
 }
 
-func TestCompilerExecutor_Execute_DesiredProfileNotFound(t *testing.T) {
-	t.Parallel()
-
-	reg := &registry_domain.MockRegistryService{
-		GetArtefactFunc: func(_ context.Context, _ string) (*registry_dto.ArtefactMeta, error) {
-			return &registry_dto.ArtefactMeta{
-				ID: "art-1",
-				DesiredProfiles: []registry_dto.NamedProfile{
-					{Name: "other", Profile: registry_dto.DesiredProfile{}},
-				},
-				ActualVariants: []registry_dto.Variant{
-					{VariantID: "source", Status: registry_dto.VariantStatusReady},
-				},
-			}, nil
-		},
-	}
-
-	executor := NewCompilerExecutor(reg, nil)
-	ctx := t.Context()
-
-	payload := map[string]any{
-		"artefactID":         "art-1",
-		"sourceVariantID":    "source",
-		"desiredProfileName": "thumb",
-		"capabilityToRun":    "resize",
-		"taskID":             "task-1",
-	}
-
-	_, err := executor.Execute(ctx, payload)
-	require.Error(t, err)
-	assert.Contains(t, err.Error(), "fetching task metadata")
-}
-
 func TestCompilerExecutor_Execute_CapabilityFatalError(t *testing.T) {
 	t.Parallel()
 
@@ -1418,4 +1385,37 @@ func TestCompilerExecutor_Execute_NonFatalCapabilityError(t *testing.T) {
 
 	assert.False(t, orchestrator_domain.IsFatalError(err),
 		"non-fatal capability error should not become orchestrator fatal")
+}
+
+func TestCompilerExecutor_Execute_ProfileNoLongerWantedIsSkippedWithoutError(t *testing.T) {
+	t.Parallel()
+
+	reg := &registry_domain.MockRegistryService{
+		GetArtefactFunc: func(_ context.Context, _ string) (*registry_dto.ArtefactMeta, error) {
+			return &registry_dto.ArtefactMeta{
+				ID: "lib/img/banner.png",
+				DesiredProfiles: []registry_dto.NamedProfile{
+					{Name: "image_w640_webp", Profile: registry_dto.DesiredProfile{CapabilityName: "image-transform"}},
+				},
+				ActualVariants: []registry_dto.Variant{
+					{VariantID: "source", Status: registry_dto.VariantStatusReady},
+				},
+			}, nil
+		},
+	}
+	capService := &capabilities_domain.MockCapabilityService{}
+
+	executor := NewCompilerExecutor(reg, capService)
+	result, err := executor.Execute(t.Context(), map[string]any{
+		"artefactID":         "lib/img/banner.png",
+		"sourceVariantID":    "source",
+		"desiredProfileName": "image_w320_webp",
+		"capabilityToRun":    "image-transform",
+		"taskID":             "task-1",
+	})
+
+	require.NoError(t, err, "a task for a profile the artefact no longer wants can never succeed, so it must not fail and retry")
+	assert.Equal(t, "SKIPPED", result["status"])
+	assert.Zero(t, capService.ExecuteCallCount.Load(), "the capability must not run for a dropped profile")
+	assert.Zero(t, reg.GetVariantDataCallCount.Load())
 }

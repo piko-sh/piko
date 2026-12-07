@@ -17,6 +17,26 @@
 // strip others of their rights and dignity.
 
 import {reportDiagnostic} from '@/services/DiagnosticReporter';
+import {escapeCSSAttrValue} from '@/pk/utils';
+
+/**
+ * Finds the first partial ID on the element or its nearest ancestor.
+ *
+ * @param scope - The element to start searching from.
+ * @returns The first whitespace-delimited partial ID, or undefined when none is set.
+ */
+function findNearestPartialId(scope: Element): string | undefined {
+    let current: Element | null = scope;
+    while (current) {
+        const rawPartial = current.getAttribute('partial');
+        const token = rawPartial?.trim().split(/\s+/)[0];
+        if (token) {
+            return token;
+        }
+        current = current.parentElement;
+    }
+    return undefined;
+}
 
 /**
  * Creates a proxy-based refs object that lazily queries elements by p-ref attribute.
@@ -31,7 +51,8 @@ import {reportDiagnostic} from '@/services/DiagnosticReporter';
  * @returns A proxy that returns elements by their p-ref name.
  */
 export function createRefs(scope: Element = document.body): Record<string, HTMLElement | null> {
-    const partialId = scope.getAttribute('partial') ?? scope.closest('[partial]')?.getAttribute('partial');
+    const partialId = findNearestPartialId(scope);
+    const escapedPartialId = partialId ? escapeCSSAttrValue(partialId) : undefined;
 
     return new Proxy({} as Record<string, HTMLElement | null>, {
         get(_, name: string | symbol) {
@@ -39,13 +60,14 @@ export function createRefs(scope: Element = document.body): Record<string, HTMLE
                 return undefined;
             }
 
+            const escapedName = escapeCSSAttrValue(name);
             let el: HTMLElement | null;
 
-            if (partialId) {
-                el = document.querySelector(`[partial~="${partialId}"][p-ref="${name}"]`) as HTMLElement | null;
+            if (escapedPartialId) {
+                el = document.querySelector(`[partial~="${escapedPartialId}"][p-ref="${escapedName}"]`) as HTMLElement | null;
             }
 
-            el ??= scope.querySelector(`[p-ref="${name}"]`) as HTMLElement | null;
+            el ??= scope.querySelector(`[p-ref="${escapedName}"]`) as HTMLElement | null;
 
             if (!el) {
                 console.warn(`[pk] ref "${name}" not found in scope`);

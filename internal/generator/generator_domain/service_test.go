@@ -29,13 +29,13 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/sync/syncmap"
-	"piko.sh/piko/internal/annotator/annotator_domain"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/collection/collection_dto"
 	"piko.sh/piko/internal/coordinator/coordinator_dto"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/midend/midend_domain"
+	"piko.sh/piko/internal/midend/midend_dto"
 	"piko.sh/piko/internal/resolver/resolver_domain"
 	"piko.sh/piko/internal/seo/seo_dto"
 	"piko.sh/safedisk"
@@ -48,7 +48,7 @@ func completeTestPorts(baseSandbox safedisk.Sandbox) GeneratorPorts {
 		Resolver:           &resolver_domain.MockResolver{},
 		RegisterEmitter:    &mockRegisterEmitter{},
 		CodeEmitterFactory: &mockCodeEmitterFactory{},
-		StaticRenderer:     stubStaticRenderer{},
+		StaticRenderer:     newPrerenderingStaticRenderer(),
 		CollectionEmitter:  DisabledCollectionEmitter(),
 		SearchIndexEmitter: DisabledSearchIndexEmitter(),
 		PKJSEmitter:        &mockPKJSEmitter{},
@@ -62,7 +62,7 @@ func completeTestPorts(baseSandbox safedisk.Sandbox) GeneratorPorts {
 }
 
 func testProductionPolicy() generator_dto.EmissionPolicy {
-	return generator_dto.ProductionPolicy(generator_dto.EmissionSettings{StaticHoisting: true})
+	return generator_dto.ProductionPolicy(generator_dto.EmissionSettings{StaticHoisting: midend_dto.AllKinds})
 }
 
 func TestNewGeneratorService(t *testing.T) {
@@ -108,8 +108,8 @@ func TestNewGeneratorService(t *testing.T) {
 		t.Parallel()
 		_, err := NewGeneratorService(GeneratorPathsConfig{BaseDir: "/test"}, "",
 			completeTestPorts(safedisk.NewMockSandbox("/test", safedisk.ModeReadWrite)),
-			generator_dto.ProductionPolicy(generator_dto.EmissionSettings{Prerendering: true}))
-		require.ErrorIs(t, err, optimisation.ErrPassRequirement)
+			generator_dto.ProductionPolicy(generator_dto.EmissionSettings{Prerendering: midend_dto.KindsOf(midend_dto.ComponentPage, midend_dto.ComponentPartial)}))
+		require.ErrorIs(t, err, midend_domain.ErrPassRequirement)
 		assert.ErrorContains(t, err, "prerender-static-subtrees requires hoist-static-subtrees")
 	})
 
@@ -118,8 +118,8 @@ func TestNewGeneratorService(t *testing.T) {
 		ports := completeTestPorts(safedisk.NewMockSandbox("/test", safedisk.ModeReadWrite))
 		ports.StaticRenderer = nil
 		_, err := NewGeneratorService(GeneratorPathsConfig{BaseDir: "/test"}, "", ports,
-			generator_dto.ProductionPolicy(generator_dto.EmissionSettings{StaticHoisting: true, Prerendering: true}))
-		require.ErrorIs(t, err, optimisation.ErrMissingStaticRenderer)
+			generator_dto.ProductionPolicy(generator_dto.EmissionSettings{StaticHoisting: midend_dto.AllKinds, Prerendering: midend_dto.KindsOf(midend_dto.ComponentPage, midend_dto.ComponentPartial)}))
+		require.ErrorIs(t, err, midend_domain.ErrMissingStaticRenderer)
 	})
 
 	t.Run("accepts a policy that never prerenders without a static renderer", func(t *testing.T) {
@@ -185,22 +185,25 @@ func TestNewGeneratorService_OutputReuseOnlyForProductionAndInterpreted(t *testi
 	t.Parallel()
 	reuse, err := NewPageOutputReuse(newFakePageOutputStore(), "build")
 	require.NoError(t, err)
-	policies := map[generator_dto.EmissionPolicy]error{
-		testProductionPolicy(): nil,
-		generator_dto.InterpretedPolicy(generator_dto.EmissionSettings{}): nil,
-		generator_dto.PlaygroundPolicy():                                  errOutputReuseOutsideItsOrigins,
+	policies := []struct {
+		want   error
+		policy generator_dto.EmissionPolicy
+	}{
+		{policy: testProductionPolicy(), want: nil},
+		{policy: generator_dto.InterpretedPolicy(generator_dto.EmissionSettings{}), want: nil},
+		{policy: generator_dto.PlaygroundPolicy(), want: errOutputReuseOutsideItsOrigins},
 	}
-	for policy, want := range policies {
+	for _, entry := range policies {
 		ports := completeTestPorts(safedisk.NewMockSandbox("/test", safedisk.ModeReadWrite))
 		ports.OutputReuse = reuse
 
-		_, err := NewGeneratorService(GeneratorPathsConfig{BaseDir: "/test"}, "", ports, policy, WithInMemoryMode())
+		_, err := NewGeneratorService(GeneratorPathsConfig{BaseDir: "/test"}, "", ports, entry.policy, WithInMemoryMode())
 
-		if want == nil {
-			require.NoError(t, err, policy.Origin.String())
+		if entry.want == nil {
+			require.NoError(t, err, entry.policy.Origin.String())
 			continue
 		}
-		require.ErrorIs(t, err, want, policy.Origin.String())
+		require.ErrorIs(t, err, entry.want, entry.policy.Origin.String())
 	}
 }
 
@@ -243,10 +246,25 @@ func TestGeneratorServiceEnsureDistPackage(t *testing.T) {
 		assert.ErrorIs(t, baseErr, fs.ErrNotExist)
 	})
 
-	t.Run("creates a sandbox on the base directory when none is given", func(t *testing.T) {
+	t.Run("rejects missing sandbox and factory outside in-memory mode", func(t *testing.T) {
 		t.Parallel()
 		baseDir := t.TempDir()
-		service, err := NewGeneratorService(GeneratorPathsConfig{BaseDir: baseDir}, "", newPorts(nil), testProductionPolicy())
+		_, err := NewGeneratorService(GeneratorPathsConfig{BaseDir: baseDir}, "", newPorts(nil), testProductionPolicy())
+		require.ErrorIs(t, err, errMissingBaseSandbox)
+	})
+
+	t.Run("creates a sandbox through the factory when base sandbox is nil", func(t *testing.T) {
+		t.Parallel()
+		baseDir := t.TempDir()
+		factory, factoryErr := safedisk.NewFactory(safedisk.FactoryConfig{
+			CWD:          baseDir,
+			AllowedPaths: []string{baseDir},
+			Enabled:      true,
+		})
+		require.NoError(t, factoryErr)
+		ports := newPorts(nil)
+		ports.SandboxFactory = factory
+		service, err := NewGeneratorService(GeneratorPathsConfig{BaseDir: baseDir}, "", ports, testProductionPolicy())
 		require.NoError(t, err)
 		_, statErr := os.Stat(filepath.Join(baseDir, "dist", "generated.go"))
 		require.ErrorIs(t, statErr, fs.ErrNotExist)
@@ -691,8 +709,8 @@ func TestEmitClientSideJS_PassesTargetToEmitter(t *testing.T) {
 
 	tests := []struct {
 		component *annotator_dto.VirtualComponent
-		want      generator_dto.ClientScriptTarget
 		name      string
+		want      generator_dto.ClientScriptTarget
 	}{
 		{
 			name:      "page",
@@ -908,7 +926,7 @@ func TestRunAnnotationPhase(t *testing.T) {
 						return &annotator_dto.ProjectAnnotationResult{
 								AllSourceContents: map[string][]byte{},
 							},
-							annotator_domain.NewSemanticError([]*ast_domain.Diagnostic{diagnostic})
+							annotator_dto.NewSemanticError([]*ast_domain.Diagnostic{diagnostic})
 					},
 				}
 			},
@@ -1209,7 +1227,7 @@ func TestAggregateArtefactsAndDiagnostics(t *testing.T) {
 		{
 			name: "semantic error unwraps diagnostics",
 			storeItems: map[string]any{
-				"/test/pages/broken.pk": annotator_domain.NewSemanticError([]*ast_domain.Diagnostic{
+				"/test/pages/broken.pk": annotator_dto.NewSemanticError([]*ast_domain.Diagnostic{
 					ast_domain.NewDiagnostic(ast_domain.Error, "type mismatch", "", ast_domain.Location{}, "/test/pages/broken.pk"),
 				}),
 			},
@@ -1591,10 +1609,11 @@ func TestEnsureDistPackageExists(t *testing.T) {
 			},
 		},
 		{
-			name: "nil sandbox creates NoOpSandbox and succeeds",
+			name: "nil sandbox and nil factory returns error",
 			setup: func() safedisk.Sandbox {
 				return nil
 			},
+			wantErr: errMissingBaseSandbox.Error(),
 		},
 	}
 	for _, tc := range tests {

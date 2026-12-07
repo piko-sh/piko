@@ -184,8 +184,20 @@ func (rcv *DirectiveFB) MutateIsStaticEvent(n bool) bool {
 	return rcv._tab.MutateBoolSlot(26, n)
 }
 
+func (rcv *DirectiveFB) ChainId() uint32 {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(28))
+	if o != 0 {
+		return rcv._tab.GetUint32(o + rcv._tab.Pos)
+	}
+	return 0
+}
+
+func (rcv *DirectiveFB) MutateChainId(n uint32) bool {
+	return rcv._tab.MutateUint32Slot(28, n)
+}
+
 func DirectiveFBStart(builder *flatbuffers.Builder) {
-	builder.StartObject(12)
+	builder.StartObject(13)
 }
 func DirectiveFBAddType(builder *flatbuffers.Builder, type_ DirectiveType) {
 	builder.PrependUint16Slot(0, uint16(type_), 0)
@@ -225,6 +237,9 @@ func DirectiveFBStartEventModifiersVector(builder *flatbuffers.Builder, numElems
 }
 func DirectiveFBAddIsStaticEvent(builder *flatbuffers.Builder, isStaticEvent bool) {
 	builder.PrependBoolSlot(11, isStaticEvent, false)
+}
+func DirectiveFBAddChainId(builder *flatbuffers.Builder, chainId uint32) {
+	builder.PrependUint32Slot(12, chainId, 0)
 }
 func DirectiveFBEnd(builder *flatbuffers.Builder) flatbuffers.UOffsetT {
 	return builder.EndObject()

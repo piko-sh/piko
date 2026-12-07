@@ -63,6 +63,7 @@ func (c *Container) SetCacheDefaultProvider(name string) {
 // Returns error when the cache service could not be initialised.
 func (c *Container) GetCacheService() (cache_domain.Service, error) {
 	c.cacheOnce.Do(func() {
+		c.markServiceResolved(serviceNameCache)
 		c.createDefaultCacheService()
 	})
 	return c.cacheService, c.cacheErr
@@ -153,6 +154,8 @@ func (c *Container) registerDefaultOtterProvider() error {
 //
 // Takes service (cache_domain.Service) which is the cache service to use.
 func (c *Container) SetCacheService(service cache_domain.Service) {
-	c.cacheService = service
+	if !c.applyServiceOverride(serviceNameCache, service, func() { c.cacheService = service }) {
+		return
+	}
 	registerCloseableForShutdown(c.GetAppContext(), "CacheService", service)
 }

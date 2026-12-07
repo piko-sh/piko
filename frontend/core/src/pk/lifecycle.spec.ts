@@ -1569,6 +1569,10 @@ describe('lifecycle (page visits)', () => {
     });
 
     describe('debug API', () => {
+        afterEach(() => {
+            delete window.__pikoScopeTable;
+        });
+
         it('lists the page script lifecycles of the current visit', () => {
             const lifecycle = _createPageLifecycle(pageRoot);
             lifecycle.add('onConnected', () => lifecycle.addCleanup(vi.fn()));
@@ -1579,6 +1583,55 @@ describe('lifecycle (page visits)', () => {
 
             expect(before).toEqual([{connectedOnce: true, registeredCallbacks: ['onConnected', 'onUpdated'], cleanupCount: 1}]);
             expect(window.__pikoDebug!.getPageScripts()).toEqual([]);
+        });
+
+        it('resolves scope tokens registered via registerScopeTable', () => {
+            window.__pikoDebug!.registerScopeTable({
+                s4k9a: 'partials/widgets/card',
+                p7m2q: 'pages/checkout',
+            });
+
+            expect(window.__pikoDebug!.resolveScope('s4k9a')).toBe('partials/widgets/card');
+            expect(window.__pikoDebug!.resolveScope('p7m2q')).toBe('pages/checkout');
+            expect(window.__pikoDebug!.resolveScope('unknown-token')).toBeUndefined();
+        });
+
+        it('falls back to window.__pikoScopeTable when token is not in the registered map', () => {
+            window.__pikoScopeTable = {
+                w9z3x: 'partials/nav/header',
+            };
+
+            expect(window.__pikoDebug!.resolveScope('w9z3x')).toBe('partials/nav/header');
+            expect(window.__pikoDebug!.resolveScope('missing-token')).toBeUndefined();
+        });
+
+        it('prefers registered entries over window.__pikoScopeTable and ignores prototype keys', () => {
+            window.__pikoScopeTable = {
+                ov123: 'partials/old',
+            };
+            window.__pikoDebug!.registerScopeTable({
+                ov123: 'partials/new',
+            });
+
+            expect(window.__pikoDebug!.resolveScope('ov123')).toBe('partials/new');
+            expect(window.__pikoDebug!.resolveScope('toString')).toBeUndefined();
+            expect(window.__pikoDebug!.resolveScope('constructor')).toBeUndefined();
+        });
+
+        it('bounds the runtime scope table and trims excess entries on page visit end', () => {
+            const batch: Record<string, string> = {};
+            for (let index = 0; index < 1100; index++) {
+                batch[`tok-${index}`] = `components/item-${index}`;
+            }
+            window.__pikoDebug!.registerScopeTable(batch);
+
+            expect(window.__pikoDebug!.resolveScope('tok-0')).toBeUndefined();
+            expect(window.__pikoDebug!.resolveScope('tok-1099')).toBe('components/item-1099');
+
+            _endPageVisit();
+
+            expect(window.__pikoDebug!.resolveScope('tok-500')).toBeUndefined();
+            expect(window.__pikoDebug!.resolveScope('tok-1099')).toBe('components/item-1099');
         });
     });
 

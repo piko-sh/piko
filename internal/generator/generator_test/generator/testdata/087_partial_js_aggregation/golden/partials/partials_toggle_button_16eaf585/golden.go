@@ -35,7 +35,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -75,6 +75,7 @@ var (
 func init() {
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("<div p-key=\"r.0\" class=\"toggle-container\" partial=\"partials_toggle_button_16eaf585\" partial_name=\"toggle-button\"><button partial=\"partials_toggle_button_16eaf585\" p-key=\"r.0:0\" class=\"toggle-btn\" p-on:click=\"eyJmIjoidG9nZ2xlIiwiYSI6W119\">Toggle</button><div partial=\"partials_toggle_button_16eaf585\" p-key=\"r.0:1\" class=\"toggle-content\"><p partial=\"partials_toggle_button_16eaf585\" p-key=\"r.0:1:0\">This content can be toggled.</p></div></div>")
 }
 func init() {

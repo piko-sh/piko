@@ -115,7 +115,7 @@ func TestShutdown_NilServer_ReturnsNil(t *testing.T) {
 	t.Parallel()
 
 	adapter := &driverHTTPServerAdapter{purpose: serverPurposeMain}
-	err := adapter.Shutdown(context.Background())
+	err := adapter.Shutdown(t.Context())
 	assert.NoError(t, err)
 }
 
@@ -124,7 +124,7 @@ func TestRecordServerCompletion_NilError_SetsOkStatus(t *testing.T) {
 
 	span := newNoopSpan()
 
-	recordServerCompletion(context.Background(), span, nil)
+	recordServerCompletion(t.Context(), span, nil)
 
 	assert.True(t, span.statusSet)
 	assert.Equal(t, codes.Ok, span.statusCode)
@@ -136,7 +136,7 @@ func TestRecordServerCompletion_ServerClosedError_SetsOkStatus(t *testing.T) {
 
 	span := newNoopSpan()
 
-	recordServerCompletion(context.Background(), span, http.ErrServerClosed)
+	recordServerCompletion(t.Context(), span, http.ErrServerClosed)
 
 	assert.True(t, span.statusSet)
 	assert.Equal(t, codes.Ok, span.statusCode)
@@ -148,7 +148,7 @@ func TestRecordServerCompletion_OtherError_SetsErrorStatus(t *testing.T) {
 
 	span := newNoopSpan()
 
-	recordServerCompletion(context.Background(), span, errors.New("bind failed"))
+	recordServerCompletion(t.Context(), span, errors.New("bind failed"))
 
 	assert.True(t, span.statusSet)
 	assert.Equal(t, codes.Error, span.statusCode)
@@ -226,7 +226,7 @@ func TestDriverHTTPServerAdapter_BuildServerConfiguresHTTP2(t *testing.T) {
 		t.Parallel()
 
 		adapter := &driverHTTPServerAdapter{}
-		server := adapter.buildServer(context.Background(), ":0", handler)
+		server := adapter.buildServer(t.Context(), ":0", handler)
 
 		require.NotNil(t, server.Protocols, "protocols must be configured")
 		assert.True(t, server.Protocols.UnencryptedHTTP2(),
@@ -238,8 +238,8 @@ func TestDriverHTTPServerAdapter_BuildServerConfiguresHTTP2(t *testing.T) {
 	t.Run("with TLS negotiates HTTP/2 over ALPN only", func(t *testing.T) {
 		t.Parallel()
 
-		adapter := &driverHTTPServerAdapter{tlsConfig: &TLSAdapterConfig{}}
-		server := adapter.buildServer(context.Background(), ":0", handler)
+		adapter := &driverHTTPServerAdapter{tlsConfig: &tls.Config{}}
+		server := adapter.buildServer(t.Context(), ":0", handler)
 
 		require.NotNil(t, server.Protocols, "protocols must be configured")
 		assert.False(t, server.Protocols.UnencryptedHTTP2(),
@@ -251,7 +251,7 @@ func TestDriverHTTPServerAdapter_BuildServerConfiguresHTTP2(t *testing.T) {
 		t.Parallel()
 
 		adapter := &driverHTTPServerAdapter{}
-		server := adapter.buildServer(context.Background(), ":0", handler)
+		server := adapter.buildServer(t.Context(), ":0", handler)
 
 		assert.Equal(t, defaultReadTimeout, server.ReadTimeout)
 		assert.Equal(t, defaultWriteTimeout, server.WriteTimeout)
@@ -265,7 +265,7 @@ func TestDriverHTTPServerAdapter_BuildServerConfiguresHTTP2(t *testing.T) {
 		t.Parallel()
 
 		adapter := &driverHTTPServerAdapter{}
-		server := adapter.buildServer(context.Background(), ":0", handler)
+		server := adapter.buildServer(t.Context(), ":0", handler)
 
 		require.NotNil(t, server.HTTP2, "HTTP/2 configuration must be set")
 		assert.Equal(t, http2MaxConcurrentStreams, server.HTTP2.MaxConcurrentStreams)
@@ -276,7 +276,7 @@ func TestDriverHTTPServerAdapter_BuildServerConfiguresHTTP2(t *testing.T) {
 	t.Run("counts protocol errors after the starting context is cancelled", func(t *testing.T) {
 		t.Parallel()
 
-		ctx, cancel := context.WithCancel(context.Background())
+		ctx, cancel := context.WithCancel(t.Context())
 		adapter := &driverHTTPServerAdapter{}
 		server := adapter.buildServer(ctx, ":0", handler)
 		cancel()
@@ -291,14 +291,14 @@ func TestDriverHTTPServerAdapter_CreateListener(t *testing.T) {
 	t.Parallel()
 
 	testCases := []struct {
-		tlsConfig *TLSAdapterConfig
+		tlsConfig *tls.Config
 		name      string
 		address   string
 		purpose   serverPurpose
 		wantErr   bool
 	}{
 		{name: "plain listener", address: "127.0.0.1:0", purpose: serverPurposeMain},
-		{name: "TLS listener", address: "127.0.0.1:0", purpose: serverPurposeMain, tlsConfig: &TLSAdapterConfig{MinVersion: tls.VersionTLS13}},
+		{name: "TLS listener", address: "127.0.0.1:0", purpose: serverPurposeMain, tlsConfig: &tls.Config{MinVersion: tls.VersionTLS13}},
 		{name: "health listener", address: "127.0.0.1:0", purpose: serverPurposeHealth},
 		{name: "unbindable address", address: "127.0.0.1:-1", purpose: serverPurposeMain, wantErr: true},
 	}
@@ -311,7 +311,7 @@ func TestDriverHTTPServerAdapter_CreateListener(t *testing.T) {
 			adapter.purpose = tc.purpose
 			adapter.tlsConfig = tc.tlsConfig
 
-			listener, err := adapter.createListener(context.Background(), tc.address)
+			listener, err := adapter.createListener(t.Context(), tc.address)
 			if tc.wantErr {
 				require.Error(t, err)
 				assert.Contains(t, err.Error(), "binding to address")
@@ -320,7 +320,7 @@ func TestDriverHTTPServerAdapter_CreateListener(t *testing.T) {
 			require.NoError(t, err)
 			t.Cleanup(func() { _ = listener.Close() })
 
-			adapter.logServerReady(context.Background(), listener.Addr().String())
+			adapter.logServerReady(t.Context(), listener.Addr().String())
 			assert.NotEmpty(t, listener.Addr().String())
 		})
 	}
@@ -528,7 +528,7 @@ func TestDriverHTTPServerAdapter_RecordServerSpanAttributes(t *testing.T) {
 
 	handler := http.NotFoundHandler()
 
-	for _, tlsConfig := range []*TLSAdapterConfig{nil, {MinVersion: tls.VersionTLS13}} {
+	for _, tlsConfig := range []*tls.Config{nil, {MinVersion: tls.VersionTLS13}} {
 		adapter := &driverHTTPServerAdapter{tlsConfig: tlsConfig}
 		server := adapter.buildServer(t.Context(), ":0", handler)
 

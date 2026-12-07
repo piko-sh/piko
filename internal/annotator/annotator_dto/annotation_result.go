@@ -94,6 +94,9 @@ type AnnotationResult struct {
 	// the order checked, so a cached result can be verified against the files.
 	CheckedAssets []AssetCheck
 
+	// ScopedCSSSummary records which component scopes actually received scoped CSS rules.
+	ScopedCSSSummary ScopedCSSSummary
+
 	// Identity identifies the annotation that produced this result, including copies made
 	// after tree release. Zero denotes a result annotated outside this process.
 	Identity uint64

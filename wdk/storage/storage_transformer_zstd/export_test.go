@@ -18,6 +18,5 @@
 package storage_transformer_zstd
 
 var (
-	// ErrInvalidLevel exposes errInvalidLevel to the external test package.
 	ErrInvalidLevel = errInvalidLevel
 )

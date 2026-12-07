@@ -27,6 +27,7 @@ import {createHookManager, HookEvent, type HookManager} from '@/services/HookMan
 import type {DOMOperations, WindowOperations, HTTPOperations} from '@/core/BrowserAPIs';
 import {resetGlobalPageContext, getGlobalPageContext} from '@/services/PageContext';
 import {createRuntimeVersionGate, RUNTIME_VERSION_HEADER, type RuntimeVersionGate} from '@/core/RuntimeVersion';
+import {beginRemoteRender, remoteRenderKey} from '@/core/partialHistory';
 
 describe('RemoteRenderer', () => {
     let remoteRenderer: RemoteRenderer;
@@ -109,6 +110,7 @@ describe('RemoteRenderer', () => {
             locationReload: vi.fn(),
             historyPushState: vi.fn(),
             historyReplaceState: vi.fn(),
+            historyBack: vi.fn(),
             getHistoryState: () => window.history.state,
             addEventListener: vi.fn(),
             removeEventListener: vi.fn(),
@@ -1388,6 +1390,210 @@ describe('RemoteRenderer', () => {
             await remoteRenderer.render({src: '/partial/step2', patchLocation});
 
             expect(loadModuleSpy).toHaveBeenCalledWith(step2Script);
+        });
+    });
+
+    describe('render result', () => {
+        beforeEach(() => {
+            vi.spyOn(console, 'error').mockImplementation(() => undefined);
+        });
+
+        it('should resolve to true once the content is patched in', async () => {
+            document.body.innerHTML = '<div id="results">old</div>';
+            mockFetch.mockResolvedValueOnce(createMockResponse({body: '<div id="app"><p>new</p></div>'}));
+
+            await expect(remoteRenderer.render({src: '/search', patchLocation: document.getElementById('results')!})).resolves.toBe(true);
+        });
+
+        it('should resolve to false on a network error', async () => {
+            document.body.innerHTML = '<div id="results">old</div>';
+            mockFetch.mockRejectedValueOnce(new Error('Network failure'));
+
+            await expect(remoteRenderer.render({src: '/search', patchLocation: document.getElementById('results')!})).resolves.toBe(false);
+        });
+
+        it('should resolve to false on a response that is not OK', async () => {
+            document.body.innerHTML = '<div id="results">old</div>';
+            mockFetch.mockResolvedValueOnce(createMockResponse({ok: false, status: 500, statusText: 'Internal Server Error'}));
+
+            await expect(remoteRenderer.render({src: '/search', patchLocation: document.getElementById('results')!})).resolves.toBe(false);
+        });
+    });
+
+    describe('renders of the same target', () => {
+        it('should abort the older request and patch only the newer content', async () => {
+            document.body.innerHTML = '<div id="results">old</div>';
+            const patchLocation = document.getElementById('results')!;
+            let firstSignal: AbortSignal | undefined;
+            mockFetch.mockImplementationOnce((_url: string, init: RequestInit) => {
+                firstSignal = init.signal ?? undefined;
+                return new Promise((_resolve, reject) => {
+                    init.signal?.addEventListener('abort', () => reject(init.signal?.reason as Error));
+                });
+            });
+            mockFetch.mockResolvedValueOnce(createMockResponse({body: '<div id="app"><p>newer</p></div>'}));
+
+            const older = remoteRenderer.render({src: '/search', args: {q: 'a'}, patchLocation});
+            const newer = remoteRenderer.render({src: '/search', args: {q: 'b'}, patchLocation});
+
+            await expect(older).resolves.toBe(true);
+            await expect(newer).resolves.toBe(true);
+            expect(firstSignal?.aborted).toBe(true);
+            expect(patchLocation.textContent).toBe('newer');
+        });
+
+        it('should not abort a render of another target', async () => {
+            document.body.innerHTML = '<div id="first">old</div><div id="second">old</div>';
+            let firstSignal: AbortSignal | undefined;
+            mockFetch.mockImplementation((_url: string, init: RequestInit) => {
+                firstSignal ??= init.signal ?? undefined;
+                return Promise.resolve(createMockResponse({}));
+            });
+
+            await Promise.all([
+                remoteRenderer.render({src: '/a', patchLocation: document.getElementById('first')!}),
+                remoteRenderer.render({src: '/b', patchLocation: document.getElementById('second')!})
+            ]);
+
+            expect(firstSignal?.aborted).toBe(false);
+        });
+
+        it('should record what the target shows so a restore with the same args can skip it', async () => {
+            document.body.innerHTML = '<div id="results">old</div>';
+            const patchLocation = document.getElementById('results')!;
+            mockFetch.mockResolvedValueOnce(createMockResponse({}));
+
+            await remoteRenderer.render({src: '/search', args: {q: 'shoes'}, patchLocation});
+
+            expect(beginRemoteRender(patchLocation)).toBe(remoteRenderKey('/search', {q: 'shoes'}));
+        });
+
+        it('should keep what the target showed before a failed render', async () => {
+            vi.spyOn(console, 'error').mockImplementation(() => undefined);
+            document.body.innerHTML = '<div id="results">old</div>';
+            const patchLocation = document.getElementById('results')!;
+            mockFetch.mockResolvedValueOnce(createMockResponse({}));
+            await remoteRenderer.render({src: '/search', args: {q: 'shoes'}, patchLocation});
+            mockFetch.mockRejectedValueOnce(new Error('Network failure'));
+
+            await remoteRenderer.render({src: '/search', args: {q: 'hats'}, patchLocation});
+
+            expect(beginRemoteRender(patchLocation)).toBe(remoteRenderKey('/search', {q: 'shoes'}));
+        });
+    });
+
+    describe('history after a failed render', () => {
+        let currentHref: string;
+
+        beforeEach(() => {
+            vi.spyOn(console, 'error').mockImplementation(() => undefined);
+            currentHref = 'http://localhost:3000/';
+            mockWindowOps.getLocationHref = () => currentHref;
+            vi.mocked(mockWindowOps.historyPushState).mockImplementation((_data, _unused, url) => {
+                currentHref = url;
+            });
+            vi.mocked(mockWindowOps.historyReplaceState).mockImplementation((_data, _unused, url) => {
+                currentHref = url;
+            });
+        });
+
+        it('should go back when a pushed render fails', async () => {
+            document.body.innerHTML = '<div id="results">old</div>';
+            mockFetch.mockRejectedValueOnce(new Error('Network failure'));
+
+            await remoteRenderer.render({src: '/search', args: {q: 'shoes'}, patchLocation: document.getElementById('results')!, history: 'push'});
+
+            expect(mockWindowOps.historyBack).toHaveBeenCalledTimes(1);
+        });
+
+        it('should put the previous URL back when a replacing render fails', async () => {
+            document.body.innerHTML = '<div id="results">old</div>';
+            mockFetch.mockResolvedValueOnce(createMockResponse({ok: false, status: 500}));
+
+            await remoteRenderer.render({src: '/search', args: {q: 'shoes'}, patchLocation: document.getElementById('results')!, history: 'replace'});
+
+            expect(currentHref).toBe('http://localhost:3000/');
+            expect(mockWindowOps.historyBack).not.toHaveBeenCalled();
+        });
+
+        it('should leave history alone when the render succeeds', async () => {
+            document.body.innerHTML = '<div id="results">old</div>';
+            mockFetch.mockResolvedValueOnce(createMockResponse({}));
+
+            await remoteRenderer.render({src: '/search', args: {q: 'shoes'}, patchLocation: document.getElementById('results')!, history: 'push'});
+
+            expect(mockWindowOps.historyBack).not.toHaveBeenCalled();
+            expect(currentHref).toBe('http://localhost:3000/?q=shoes');
+        });
+    });
+
+    describe('history option', () => {
+        it('should push the args into the query string with a remote record', async () => {
+            document.body.innerHTML = '<div id="results">old</div>';
+            mockFetch.mockResolvedValue(createMockResponse({body: '<div id="app"><p>new</p></div>'}));
+
+            await remoteRenderer.render({
+                src: '/search',
+                args: {q: 'shoes', page: 2},
+                patchLocation: document.getElementById('results')!,
+                patchMethod: 'morph',
+                history: 'push'
+            });
+
+            expect(mockWindowOps.historyPushState).toHaveBeenCalledTimes(1);
+            const [state, , url] = vi.mocked(mockWindowOps.historyPushState).mock.calls[0];
+            expect(url).toBe('http://localhost:3000/?q=shoes&page=2');
+            expect(state).toEqual(expect.objectContaining({
+                pkPartials: [{name: 'results', keys: ['q', 'page'], remote: {src: '/search', by: 'id', patchMethod: 'morph', querySelector: undefined, childrenOnly: undefined}}]
+            }));
+        });
+
+        it('should replace the current entry when history is replace', async () => {
+            document.body.innerHTML = '<div partial_name="results">old</div>';
+            mockFetch.mockResolvedValue(createMockResponse({}));
+
+            await remoteRenderer.render({
+                src: '/search',
+                args: {q: 'hats'},
+                patchLocation: document.querySelector<HTMLElement>('[partial_name="results"]')!,
+                childrenOnly: true,
+                history: 'replace'
+            });
+
+            expect(mockWindowOps.historyPushState).not.toHaveBeenCalled();
+            expect(mockWindowOps.historyReplaceState).toHaveBeenCalledWith(
+                expect.objectContaining({pkPartials: [expect.objectContaining({name: 'results', remote: expect.objectContaining({by: 'partial'})})]}),
+                '',
+                'http://localhost:3000/?q=hats'
+            );
+        });
+
+        it('should skip history for a target that cannot be found again', async () => {
+            const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+            document.body.innerHTML = '<div class="anonymous">old</div>';
+            mockFetch.mockResolvedValue(createMockResponse({}));
+
+            await remoteRenderer.render({
+                src: '/search',
+                args: {q: 'hats'},
+                patchLocation: document.querySelector<HTMLElement>('.anonymous')!,
+                history: 'push'
+            });
+
+            expect(mockWindowOps.historyPushState).not.toHaveBeenCalled();
+            expect(mockWindowOps.historyReplaceState).not.toHaveBeenCalled();
+            expect(mockFetch).toHaveBeenCalledTimes(1);
+            expect(warn).toHaveBeenCalled();
+        });
+
+        it('should leave history alone when the option is omitted', async () => {
+            document.body.innerHTML = '<div id="results">old</div>';
+            mockFetch.mockResolvedValue(createMockResponse({}));
+
+            await remoteRenderer.render({src: '/search', args: {q: 'x'}, patchLocation: document.getElementById('results')!});
+
+            expect(mockWindowOps.historyPushState).not.toHaveBeenCalled();
+            expect(mockWindowOps.historyReplaceState).not.toHaveBeenCalled();
         });
     });
 });

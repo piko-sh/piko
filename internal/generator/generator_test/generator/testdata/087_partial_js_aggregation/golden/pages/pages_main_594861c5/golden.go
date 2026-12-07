@@ -41,7 +41,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -60,7 +60,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_accordion_panel_192a8185Data_accordion_panel_ff238cba, partials_accordion_panel_192a8185Meta_accordion_panel_ff238cba, partials_accordion_panel_192a8185Err_accordion_panel_ff238cba := partials_accordion_panel_192a8185.Render(r, props_accordion_panel_ff238cba)
 	if partials_accordion_panel_192a8185Err_accordion_panel_ff238cba != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_accordion_panel_192a8185Err_accordion_panel_ff238cba.Error(), "R002", "", "Partial Render() error for partials_accordion_panel_192a8185", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_accordion_panel_192a8185Err_accordion_panel_ff238cba}, diagnostics
 	}
 	_ = partials_accordion_panel_192a8185Data_accordion_panel_ff238cba
 	_ = partials_accordion_panel_192a8185Meta_accordion_panel_ff238cba
@@ -69,7 +69,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_counter_widget_19b82542Data_counter_widget_7967c426, partials_counter_widget_19b82542Meta_counter_widget_7967c426, partials_counter_widget_19b82542Err_counter_widget_7967c426 := partials_counter_widget_19b82542.Render(r, props_counter_widget_7967c426)
 	if partials_counter_widget_19b82542Err_counter_widget_7967c426 != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_counter_widget_19b82542Err_counter_widget_7967c426.Error(), "R002", "", "Partial Render() error for partials_counter_widget_19b82542", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_counter_widget_19b82542Err_counter_widget_7967c426}, diagnostics
 	}
 	_ = partials_counter_widget_19b82542Data_counter_widget_7967c426
 	_ = partials_counter_widget_19b82542Meta_counter_widget_7967c426
@@ -78,7 +78,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_toggle_button_16eaf585Data_toggle_button_7d533b6b, partials_toggle_button_16eaf585Meta_toggle_button_7d533b6b, partials_toggle_button_16eaf585Err_toggle_button_7d533b6b := partials_toggle_button_16eaf585.Render(r, props_toggle_button_7d533b6b)
 	if partials_toggle_button_16eaf585Err_toggle_button_7d533b6b != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_toggle_button_16eaf585Err_toggle_button_7d533b6b.Error(), "R002", "", "Partial Render() error for partials_toggle_button_16eaf585", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_toggle_button_16eaf585Err_toggle_button_7d533b6b}, diagnostics
 	}
 	_ = partials_toggle_button_16eaf585Data_toggle_button_7d533b6b
 	_ = partials_toggle_button_16eaf585Meta_toggle_button_7d533b6b
@@ -163,36 +163,46 @@ func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("<h1 partial=\"pages_main_594861c5\" p-key=\"r.0:0\">Partial JS Aggregation Test</h1>")
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
+	staticNode_2.IsHoisted = true
 	staticNode_2.PrerenderedHTML = []byte("<p partial=\"pages_main_594861c5\" p-key=\"r.0:1\">This page embeds multiple partials, each with their own client-side JavaScript.</p>")
 	staticNode_3 = &pikoruntime.TemplateNode{}
 	staticNode_3.NodeType = pikoruntime.NodeElement
+	staticNode_3.IsHoisted = true
 	staticNode_3.PrerenderedHTML = []byte("<p partial=\"pages_main_594861c5\" p-key=\"r.0:2\">The goal is to verify all partial JS artefact IDs are collected in the manifest.</p>")
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_counter_widget_19b82542"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "counter-widget"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:3"}, pikoruntime.HTMLAttribute{Name: "class", Value: "counter-widget"}}
 	staticNode_4 = &pikoruntime.TemplateNode{}
 	staticNode_4.NodeType = pikoruntime.NodeElement
+	staticNode_4.IsHoisted = true
 	staticNode_4.PrerenderedHTML = []byte("<span partial=\"partials_counter_widget_19b82542\" p-key=\"r.0:3:0\" class=\"count\">0</span>")
 	staticNode_5 = &pikoruntime.TemplateNode{}
 	staticNode_5.NodeType = pikoruntime.NodeElement
+	staticNode_5.IsHoisted = true
 	staticNode_5.PrerenderedHTML = []byte("<button partial=\"partials_counter_widget_19b82542\" p-key=\"r.0:3:1\" p-on:click=\"eyJmIjoiaW5jcmVtZW50IiwiYSI6W119\">+</button>")
 	staticNode_6 = &pikoruntime.TemplateNode{}
 	staticNode_6.NodeType = pikoruntime.NodeElement
+	staticNode_6.IsHoisted = true
 	staticNode_6.PrerenderedHTML = []byte("<button partial=\"partials_counter_widget_19b82542\" p-key=\"r.0:3:2\" p-on:click=\"eyJmIjoiZGVjcmVtZW50IiwiYSI6W119\">-</button>")
 	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_toggle_button_16eaf585"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "toggle-button"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:4"}, pikoruntime.HTMLAttribute{Name: "class", Value: "toggle-container"}}
 	staticNode_7 = &pikoruntime.TemplateNode{}
 	staticNode_7.NodeType = pikoruntime.NodeElement
+	staticNode_7.IsHoisted = true
 	staticNode_7.PrerenderedHTML = []byte("<button partial=\"partials_toggle_button_16eaf585\" p-key=\"r.0:4:0\" class=\"toggle-btn\" p-on:click=\"eyJmIjoidG9nZ2xlIiwiYSI6W119\">Toggle</button>")
 	staticNode_8 = &pikoruntime.TemplateNode{}
 	staticNode_8.NodeType = pikoruntime.NodeElement
+	staticNode_8.IsHoisted = true
 	staticNode_8.PrerenderedHTML = []byte("<div partial=\"partials_toggle_button_16eaf585\" p-key=\"r.0:4:1\" class=\"toggle-content\"><p partial=\"partials_toggle_button_16eaf585\" p-key=\"r.0:4:1:0\">This content can be toggled.</p></div>")
 	staticAttrs_4 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_accordion_panel_192a8185"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "accordion-panel"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:5"}, pikoruntime.HTMLAttribute{Name: "class", Value: "accordion"}}
 	staticNode_9 = &pikoruntime.TemplateNode{}
 	staticNode_9.NodeType = pikoruntime.NodeElement
+	staticNode_9.IsHoisted = true
 	staticNode_9.PrerenderedHTML = []byte("<button partial=\"partials_accordion_panel_192a8185\" p-key=\"r.0:5:0\" class=\"accordion-header\" p-on:click=\"eyJmIjoidG9nZ2xlUGFuZWwiLCJhIjpbXX0\"> Click to expand </button>")
 	staticNode_10 = &pikoruntime.TemplateNode{}
 	staticNode_10.NodeType = pikoruntime.NodeElement
+	staticNode_10.IsHoisted = true
 	staticNode_10.PrerenderedHTML = []byte("<div partial=\"partials_accordion_panel_192a8185\" p-key=\"r.0:5:1\" class=\"accordion-body\"><p partial=\"partials_accordion_panel_192a8185\" p-key=\"r.0:5:1:0\">This is the accordion content that shows when expanded.</p></div>")
 }
 func init() {

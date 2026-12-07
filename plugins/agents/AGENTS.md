@@ -70,6 +70,8 @@ For each artefact, include:
 - complete file content following framework conventions
 - required imports (Go partials, piko SDK, domain packages)
 
+Use snake_case for `.pkc` state keys, such as `is_open`. Each key is also the name of its HTML attribute and can be used unchanged in `setAttribute` and CSS selectors.
+
 ## 5) Validate before finalising
 
 Provide the appropriate command sequence:

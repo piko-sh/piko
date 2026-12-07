@@ -209,7 +209,7 @@ func TestBuildDataVarDecl(t *testing.T) {
 
 	typeIdent, ok := valueSpec.Type.(*goast.Ident)
 	require.True(t, ok)
-	assert.Equal(t, EmptyInterfaceTypeName, typeIdent.Name)
+	assert.Equal(t, goTypeAny, typeIdent.Name)
 }
 
 func TestBuildCollectionDataCallExpr(t *testing.T) {

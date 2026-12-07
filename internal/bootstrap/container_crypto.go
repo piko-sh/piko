@@ -67,13 +67,20 @@ func (c *Container) SetCryptoDefaultProvider(name string) {
 // Returns error when the default crypto service fails to initialise.
 func (c *Container) GetCryptoService() (crypto_domain.CryptoServicePort, error) {
 	c.cryptoOnce.Do(func() {
+		c.markServiceResolved(serviceNameCrypto)
 		c.createDefaultCryptoService()
 	})
 	return c.cryptoService, c.cryptoErr
 }
 
 // createDefaultCryptoService sets up the crypto service using default settings.
+//
+// A service already supplied through SetCryptoService is kept as it is, so a
+// user-provided implementation is never replaced by the default.
 func (c *Container) createDefaultCryptoService() {
+	if c.cryptoService != nil {
+		return
+	}
 	ctx := c.GetAppContext()
 	ctx, l := logger_domain.From(ctx, log)
 	l.Internal(ctx, "Creating default CryptoService...")
@@ -312,6 +319,8 @@ func (*Container) buildCryptoService(
 // Takes service (crypto_domain.CryptoServicePort) which is the crypto service to use.
 // Allows builders to provide their own implementation.
 func (c *Container) SetCryptoService(service crypto_domain.CryptoServicePort) {
-	c.cryptoService = service
+	if !c.applyServiceOverride(serviceNameCrypto, service, func() { c.cryptoService = service }) {
+		return
+	}
 	registerCloseableForShutdown(c.GetAppContext(), "CryptoService", service)
 }

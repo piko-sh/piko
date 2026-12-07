@@ -34,7 +34,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string = []string{"my-button", "my-card"}
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -83,6 +83,7 @@ var (
 func init() {
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.TagName = "div"
 	staticNode_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
 	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
@@ -90,6 +91,7 @@ func init() {
 	staticNode_1.Children = make([]*pikoruntime.TemplateNode, 0, 4)
 	staticNode_1_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_1_child_0.NodeType = pikoruntime.NodeElement
+	staticNode_1_child_0.IsHoisted = true
 	staticNode_1_child_0.TagName = "h1"
 	staticNode_1_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
 	staticNode_1_child_0.Attributes = append(staticNode_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
@@ -97,11 +99,13 @@ func init() {
 	staticNode_1_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_1_child_0_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_1_child_0_child_0.NodeType = pikoruntime.NodeText
+	staticNode_1_child_0_child_0.IsHoisted = true
 	staticNode_1_child_0_child_0.TextContent = "Component Registry Test"
 	staticNode_1_child_0.Children = append(staticNode_1_child_0.Children, staticNode_1_child_0_child_0)
 	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_0)
 	staticNode_1_child_1 = &pikoruntime.TemplateNode{}
 	staticNode_1_child_1.NodeType = pikoruntime.NodeElement
+	staticNode_1_child_1.IsHoisted = true
 	staticNode_1_child_1.TagName = "my-button"
 	staticNode_1_child_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
 	staticNode_1_child_1.Attributes = append(staticNode_1_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
@@ -109,11 +113,13 @@ func init() {
 	staticNode_1_child_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_1_child_1_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_1_child_1_child_0.NodeType = pikoruntime.NodeText
+	staticNode_1_child_1_child_0.IsHoisted = true
 	staticNode_1_child_1_child_0.TextContent = "Click me"
 	staticNode_1_child_1.Children = append(staticNode_1_child_1.Children, staticNode_1_child_1_child_0)
 	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_1)
 	staticNode_1_child_2 = &pikoruntime.TemplateNode{}
 	staticNode_1_child_2.NodeType = pikoruntime.NodeElement
+	staticNode_1_child_2.IsHoisted = true
 	staticNode_1_child_2.TagName = "my-card"
 	staticNode_1_child_2.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
 	staticNode_1_child_2.Attributes = append(staticNode_1_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
@@ -121,6 +127,7 @@ func init() {
 	staticNode_1_child_2.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_1_child_2_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_1_child_2_child_0.NodeType = pikoruntime.NodeElement
+	staticNode_1_child_2_child_0.IsHoisted = true
 	staticNode_1_child_2_child_0.TagName = "p"
 	staticNode_1_child_2_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
 	staticNode_1_child_2_child_0.Attributes = append(staticNode_1_child_2_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
@@ -128,12 +135,14 @@ func init() {
 	staticNode_1_child_2_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_1_child_2_child_0_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_1_child_2_child_0_child_0.NodeType = pikoruntime.NodeText
+	staticNode_1_child_2_child_0_child_0.IsHoisted = true
 	staticNode_1_child_2_child_0_child_0.TextContent = "Card content"
 	staticNode_1_child_2_child_0.Children = append(staticNode_1_child_2_child_0.Children, staticNode_1_child_2_child_0_child_0)
 	staticNode_1_child_2.Children = append(staticNode_1_child_2.Children, staticNode_1_child_2_child_0)
 	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_2)
 	staticNode_1_child_3 = &pikoruntime.TemplateNode{}
 	staticNode_1_child_3.NodeType = pikoruntime.NodeElement
+	staticNode_1_child_3.IsHoisted = true
 	staticNode_1_child_3.TagName = "div"
 	staticNode_1_child_3.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
 	staticNode_1_child_3.Attributes = append(staticNode_1_child_3.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
@@ -142,6 +151,7 @@ func init() {
 	staticNode_1_child_3.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_1_child_3_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_1_child_3_child_0.NodeType = pikoruntime.NodeElement
+	staticNode_1_child_3_child_0.IsHoisted = true
 	staticNode_1_child_3_child_0.TagName = "piko:slot"
 	staticNode_1_child_3_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
 	staticNode_1_child_3_child_0.Attributes = append(staticNode_1_child_3_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})

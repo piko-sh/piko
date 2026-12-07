@@ -184,22 +184,34 @@ type DynamicAttribute struct {
 // TemplateAST is the root of a parsed template file. It contains the root nodes of the
 // tree and all diagnostics found during parsing and transformation.
 type TemplateAST struct {
-	// SourcePath is the file path of the template source; nil if parsed from a string.
-	SourcePath *string
-
-	// ExpiresAtUnixNano is the cache expiry time in nanoseconds since the Unix epoch. Nil
-	// means no expiry is set.
-	ExpiresAtUnixNano *int64
-
-	// Metadata is the optional YAML front matter from the template.
-	Metadata *string
+	// heldResource keeps request data alive until PutTree has released the compiled body.
+	heldResource RenderResource
 
 	// queryContext caches the query state for CSS selector searches; not cloned.
 	queryContext *QueryContext
 
+	// SourcePath is the file path of the template source; nil if parsed from a string.
+	SourcePath *string
+
 	// arena is the RenderArena that owns all nodes in this AST. When set, PutTree releases
 	// the arena instead of doing recursive node cleanup.
 	arena *RenderArena
+
+	// DirectBody renders a compiled HTML page or partial in place of RootNodes.
+	//
+	// A template with a compiled body cannot be cloned or serialised.
+	DirectBody DirectBodyFunc
+
+	// Metadata is the optional YAML front matter from the template.
+	Metadata *string
+
+	// releaseDirectBody returns the compiled body's resources to their owner, or is nil when
+	// there are none.
+	releaseDirectBody DirectBodyReleaseFunc
+
+	// ExpiresAtUnixNano is the cache expiry time in nanoseconds since the Unix epoch. Nil
+	// means no expiry is set.
+	ExpiresAtUnixNano *int64
 
 	// RootNodes holds the top-level nodes of the parsed template tree.
 	RootNodes []*TemplateNode
@@ -216,6 +228,96 @@ type TemplateAST struct {
 
 	// isPooled indicates whether this AST came from a sync.Pool.
 	isPooled bool
+}
+
+// RenderResource is per-request state a template keeps alive until PutTree releases it.
+type RenderResource interface {
+	// Release returns the resource to its owner. It is called once.
+	Release()
+}
+
+// DirectBodyFunc is the compiled body of an html-target page or partial.
+//
+// Takes emitContext (*DirectEmitContext) which receives the body's markup.
+type DirectBodyFunc func(emitContext *DirectEmitContext)
+
+// DirectBodyReleaseFunc releases resources owned by a compiled body.
+type DirectBodyReleaseFunc func()
+
+// directBodyResources are what a template with a compiled body releases once it is no
+// longer in use.
+type directBodyResources struct {
+	// held is the resource held with HoldUntilRelease, or nil.
+	held RenderResource
+
+	// releaseBody releases the compiled body's state, or is nil.
+	releaseBody DirectBodyReleaseFunc
+}
+
+// SetDirectBody installs a compiled body and an optional release callback.
+//
+// After installing the replacement, SetDirectBody calls the previous release callback if
+// one was set. PutTree calls the current release callback after the arena and before any
+// resource held with HoldUntilRelease. A nil receiver ignores the call.
+//
+// Takes body (DirectBodyFunc) which writes the body.
+// Takes release (DirectBodyReleaseFunc) which releases the body's resources, or nil.
+func (t *TemplateAST) SetDirectBody(body DirectBodyFunc, release DirectBodyReleaseFunc) {
+	if t == nil {
+		return
+	}
+	previousRelease := t.releaseDirectBody
+	t.DirectBody = body
+	t.releaseDirectBody = release
+	if previousRelease != nil {
+		previousRelease()
+	}
+}
+
+// WriteDirectBody runs the compiled body with emitContext.
+//
+// If the template or body is missing, a non-nil context records ErrDirectBodyMissing
+// unless an earlier abort already supplied an error.
+//
+// Takes emitContext (*DirectEmitContext) which receives the body's markup.
+func (t *TemplateAST) WriteDirectBody(emitContext *DirectEmitContext) {
+	if t == nil || t.DirectBody == nil {
+		if emitContext != nil {
+			emitContext.Abort(ErrDirectBodyMissing)
+		}
+		return
+	}
+	t.DirectBody(emitContext)
+}
+
+// HoldUntilRelease makes PutTree release resource after the template's arena and body
+// state. A template holds at most one resource.
+//
+// Takes resource (RenderResource) which is the state the template's DirectBody reads.
+//
+// Returns error when the template is nil or already holds a resource, since the first
+// resource would otherwise never be released.
+func (t *TemplateAST) HoldUntilRelease(resource RenderResource) error {
+	if t == nil {
+		return ErrNilTemplateAST
+	}
+	if t.heldResource != nil {
+		return ErrRenderResourceAlreadyHeld
+	}
+	t.heldResource = resource
+	return nil
+}
+
+// RequireTree reports whether the template is a TemplateNode tree, for consumers that
+// walk or copy RootNodes.
+//
+// Returns error which wraps ErrDirectBodyNotSerialisable when the template has a compiled
+// DirectBody.
+func (t *TemplateAST) RequireTree() error {
+	if t != nil && t.DirectBody != nil {
+		return fmt.Errorf("template has no node tree: %w", ErrDirectBodyNotSerialisable)
+	}
+	return nil
 }
 
 // PropValue represents a property value passed to a partial component. It holds the
@@ -564,6 +666,28 @@ func (n *TemplateNode) distributeDirectivesRecursively() {
 // Takes arena (*RenderArena) which is the arena that owns all nodes in this AST.
 func (t *TemplateAST) SetArena(arena *RenderArena) {
 	t.arena = arena
+}
+
+// takeDirectBody drops the template's compiled body and hands back what it releases, for
+// the caller to release once the template is no longer in use. The arena owns a pooled
+// template's memory, so they are taken before it is released.
+//
+// Returns directBodyResources which holds the body release callback and the held
+// resource.
+func (t *TemplateAST) takeDirectBody() directBodyResources {
+	resources := directBodyResources{held: t.heldResource, releaseBody: t.releaseDirectBody}
+	t.DirectBody, t.releaseDirectBody, t.heldResource = nil, nil, nil
+	return resources
+}
+
+// release runs the body release callback, then releases the held resource.
+func (resources directBodyResources) release() {
+	if resources.releaseBody != nil {
+		resources.releaseBody()
+	}
+	if resources.held != nil {
+		resources.held.Release()
+	}
 }
 
 // isSingleInstance checks if a directive type may only appear once per element.

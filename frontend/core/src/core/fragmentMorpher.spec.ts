@@ -3288,6 +3288,145 @@ describe('fragmentMorpher', () => {
             expect((fromEl.querySelector('#s') as HTMLElement).getAttribute('pk-sync-bound')).toBe('true');
         });
     });
+
+    describe('Positional Cursor Fallback And Empty Reloadable Containers', () => {
+        it('matches a keyed target against an unkeyed live sibling at the cursor in the same partial', () => {
+            setup('<div><section>old</section></div>');
+            const originalSection = fromEl.querySelector('section');
+
+            fragmentMorpher(fromEl, '<div><section p-key="r.0:0">new</section></div>', {
+                getNodeKey,
+            });
+
+            const morphed = fromEl.querySelector('section');
+            expect(morphed).toBe(originalSection);
+            expect(morphed?.textContent).toBe('new');
+            expect(morphed?.getAttribute('p-key')).toBe('r.0:0');
+        });
+
+        it('matches an unkeyed target against an unclaimed keyed live sibling at the cursor', () => {
+            setup('<div><section p-key="r.0:0">old</section></div>');
+            const originalSection = fromEl.querySelector('section');
+
+            fragmentMorpher(fromEl, '<div><section>new</section></div>', {
+                getNodeKey,
+            });
+
+            const morphed = fromEl.querySelector('section');
+            expect(morphed).toBe(originalSection);
+            expect(morphed?.textContent).toBe('new');
+            expect(morphed?.hasAttribute('p-key')).toBe(false);
+        });
+
+        it('does not steal a keyed live sibling when another target child claims that key', () => {
+            setup('<div><p p-key="keep">first</p></div>');
+            const kept = fromEl.querySelector('p');
+
+            fragmentMorpher(fromEl, '<div><span>inserted</span><p p-key="keep">moved</p></div>', {
+                getNodeKey,
+            });
+
+            expect(fromEl.children).toHaveLength(2);
+            expect(fromEl.children[0].tagName).toBe('SPAN');
+            expect(fromEl.children[1]).toBe(kept);
+            expect(kept?.textContent).toBe('moved');
+        });
+
+        it('inherits parent scopes from an empty reloadable partial container', () => {
+            setup('<div partial="sSelf sParent sLayout" partial_name="feed"></div>');
+
+            fragmentMorpher(fromEl, '<div partial="sSelf" partial_name="feed"><p partial="sItem">loaded</p></div>', {
+                childrenOnly: true,
+                preservePartialScopes: true,
+            });
+
+            expect(fromEl.querySelector('p')?.getAttribute('partial')).toBe('sItem sParent sLayout');
+        });
+
+        it('preserves an unkeyed input DOM node, focus, and value when prepending a keyed div', () => {
+            setup('<div><input type="text" value="initial" /></div>');
+            const input = fromEl.querySelector('input') as HTMLInputElement;
+            input.value = 'typed by user';
+            input.focus();
+
+            fragmentMorpher(
+                fromEl,
+                '<div><div p-key="alert-banner">Alert</div><input type="text" value="initial" /></div>',
+                {getNodeKey}
+            );
+
+            expect(fromEl.children).toHaveLength(2);
+            expect(fromEl.children[0].tagName).toBe('DIV');
+            expect(fromEl.children[0].textContent).toBe('Alert');
+            expect(fromEl.children[1]).toBe(input);
+            expect(input.value).toBe('typed by user');
+            expect(document.activeElement).toBe(input);
+        });
+
+        it('does not steal an unkeyed sibling when a later unkeyed target child of the same tag needs it', () => {
+            setup('<div><div class="existing">keep me</div></div>');
+            const existing = fromEl.querySelector('.existing');
+
+            fragmentMorpher(
+                fromEl,
+                '<div><div p-key="banner">Banner</div><div class="existing">keep me</div></div>',
+                {getNodeKey}
+            );
+
+            expect(fromEl.children).toHaveLength(2);
+            expect(fromEl.children[0].textContent).toBe('Banner');
+            expect(fromEl.children[1]).toBe(existing);
+        });
+
+        it('trims leading whitespace in partial attributes and ignores whitespace-only partial values', () => {
+            setup('<div partial="sSelf sParent"><span partial="sChild sParent">old</span></div>');
+
+            fragmentMorpher(
+                fromEl,
+                '<div partial="  sSelf  "><span partial="  sChild  ">updated</span><em partial="   ">blank</em></div>',
+                {preservePartialScopes: true}
+            );
+
+            expect(fromEl.getAttribute('partial')).toBe('sSelf sParent');
+            expect(fromEl.querySelector('span')?.getAttribute('partial')).toBe('sChild sParent');
+            expect(fromEl.querySelector('em')?.getAttribute('partial')).toBe('   ');
+        });
+
+        it('does not steal a different-tag keyed cursor when a later unkeyed matching tag exists', () => {
+            setup('<div><section p-key="old-section">old</section></div>');
+            const originalSection = fromEl.querySelector('section');
+
+            fragmentMorpher(
+                fromEl,
+                '<div><span>inserted</span><section>updated</section></div>',
+                {getNodeKey}
+            );
+
+            expect(fromEl.children).toHaveLength(2);
+            expect(fromEl.children[0].tagName).toBe('SPAN');
+            expect(fromEl.children[0].textContent).toBe('inserted');
+            expect(fromEl.children[1]).toBe(originalSection);
+            expect(originalSection?.textContent).toBe('updated');
+            expect(originalSection?.hasAttribute('p-key')).toBe(false);
+        });
+
+        it('does not suppress inserting a new target when onBeforeNodeDiscarded returns false on a different-tag keyed cursor', () => {
+            setup('<div><section p-key="leaving">old</section></div>');
+            const leaving = fromEl.querySelector('section') as HTMLElement;
+
+            fragmentMorpher(
+                fromEl,
+                '<div><span>replacement</span></div>',
+                {
+                    getNodeKey,
+                    onBeforeNodeDiscarded: (node) => node !== leaving,
+                }
+            );
+
+            expect(fromEl.querySelector('span')?.textContent).toBe('replacement');
+            expect(fromEl.querySelector('section')).toBe(leaving);
+        });
+    });
 });
 
 function toElement(html: string): Node {

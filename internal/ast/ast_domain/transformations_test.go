@@ -139,7 +139,7 @@ func TestLinkIfElseChains(t *testing.T) {
 			<div p-else>C</div>
 		`
 		tree := parseForValidation(t, source)
-		TidyAST(context.Background(), tree)
+		TidyAST(t.Context(), tree)
 
 		require.Empty(t, tree.Diagnostics)
 		require.Len(t, tree.RootNodes, 3)
@@ -170,7 +170,7 @@ func TestLinkIfElseChains(t *testing.T) {
 			<div p-else>C</div>
 		`
 		tree := parseForValidation(t, source)
-		TidyAST(context.Background(), tree)
+		TidyAST(t.Context(), tree)
 
 		require.Len(t, tree.RootNodes, 3)
 		elseNode := tree.RootNodes[2]
@@ -189,7 +189,7 @@ func TestLinkIfElseChains(t *testing.T) {
 			<div p-else>C</div>
 		`
 		tree := parseForValidation(t, source)
-		TidyAST(context.Background(), tree)
+		TidyAST(t.Context(), tree)
 
 		require.Len(t, tree.RootNodes, 3)
 		ifNode := tree.RootNodes[0]
@@ -457,10 +457,10 @@ func TestReportExpressionParseFailure(t *testing.T) {
 
 	cancelledCause := errors.New("superseded")
 	testCases := []struct {
-		name            string
 		cause           error
 		err             error
 		wantErr         error
+		name            string
 		wantDiagnostics int
 	}{
 		{name: "a finished parse reports nothing", cause: nil, err: nil, wantErr: nil, wantDiagnostics: 0},
@@ -521,4 +521,30 @@ func TestClearLoopItemMarks(t *testing.T) {
 	ClearLoopItemMarks(nil)
 
 	assert.Zero(t, markedParts())
+}
+
+func TestAssignIfElseChainIDs_PreservesPreExistingChainIDsWithoutKeys(t *testing.T) {
+	t.Parallel()
+
+	ifNode := (&TemplateNode{NodeType: NodeElement, TagName: "div"}).
+		SetDirective(DirectiveIf, &Directive{Type: DirectiveIf, ChainID: 10})
+	elseIfNode := (&TemplateNode{NodeType: NodeElement, TagName: "div"}).
+		SetDirective(DirectiveElseIf, &Directive{Type: DirectiveElseIf, ChainID: 10})
+	elseNode := (&TemplateNode{NodeType: NodeElement, TagName: "div"}).
+		SetDirective(DirectiveElse, &Directive{Type: DirectiveElse, ChainID: 10})
+
+	unlinkedIf := (&TemplateNode{NodeType: NodeElement, TagName: "span"}).
+		SetDirective(DirectiveIf, &Directive{Type: DirectiveIf, ChainID: 20})
+	orphanElse := (&TemplateNode{NodeType: NodeElement, TagName: "span"}).
+		SetDirective(DirectiveElse, &Directive{Type: DirectiveElse, ChainID: 99})
+
+	roots := []*TemplateNode{ifNode, elseIfNode, elseNode, unlinkedIf, orphanElse}
+	AssignIfElseChainIDs(roots)
+
+	assert.Equal(t, uint32(1), ifNode.GetDirective(DirectiveIf).ChainID)
+	assert.Equal(t, uint32(1), elseIfNode.GetDirective(DirectiveElseIf).ChainID)
+	assert.Equal(t, uint32(1), elseNode.GetDirective(DirectiveElse).ChainID)
+
+	assert.Equal(t, uint32(2), unlinkedIf.GetDirective(DirectiveIf).ChainID)
+	assert.Equal(t, uint32(99), orphanElse.GetDirective(DirectiveElse).ChainID, "mismatched ChainID must not be linked into the preceding chain")
 }

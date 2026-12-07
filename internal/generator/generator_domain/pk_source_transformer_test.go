@@ -696,8 +696,8 @@ func TestTransformPKSource_InvalidTarget(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		target generator_dto.ClientScriptTarget
 		name   string
+		target generator_dto.ClientScriptTarget
 	}{
 		{name: "zero value", target: generator_dto.ClientScriptTarget{}},
 		{name: "partial without a name", target: generator_dto.PartialScriptTarget("")},
@@ -881,4 +881,113 @@ func TestTransformPKSource_PartialNameSelector(t *testing.T) {
 		assert.Contains(t, result, `document.querySelector("[partial_name='it\\'s\\\\\"odd\"']")`)
 		assert.NotEmpty(t, transpileForTest(t, result))
 	})
+}
+
+func TestTransformPKSource_ScopeToken(t *testing.T) {
+	t.Parallel()
+
+	withFunctions := `export function handleClick() {
+    pk.refs.button.click();
+}`
+	withoutFunctions := `pk.onConnected(() => {
+    pk.refs.button.focus();
+});`
+	importsOnly := `console.log("ready");`
+
+	tests := []struct {
+		target         generator_dto.ClientScriptTarget
+		name           string
+		source         string
+		wantTranspiled string
+		wantContains   []string
+		wantNotContain []string
+	}{
+		{
+			name:           "partial with functions exports __PARTIAL_ID__",
+			target:         generator_dto.PartialScriptTarget("widgets/card").WithScopeToken("s4k9a"),
+			source:         withFunctions,
+			wantContains:   []string{`export const __PARTIAL_ID__ = "s4k9a";`},
+			wantTranspiled: `export const __PARTIAL_ID__ = "s4k9a";`,
+		},
+		{
+			name:           "partial without functions exports __PARTIAL_ID__",
+			target:         generator_dto.PartialScriptTarget("widgets/card").WithScopeToken("s4k9a"),
+			source:         withoutFunctions,
+			wantContains:   []string{"export const __PARTIAL_ID__ = \"s4k9a\";\n{"},
+			wantTranspiled: `export const __PARTIAL_ID__ = "s4k9a";`,
+		},
+		{
+			name:           "partial imports only exports __PARTIAL_ID__",
+			target:         generator_dto.PartialScriptTarget("widgets/card").WithScopeToken("s4k9a"),
+			source:         importsOnly,
+			wantContains:   []string{`export const __PARTIAL_ID__ = "s4k9a";`, importsOnly},
+			wantTranspiled: `export const __PARTIAL_ID__ = "s4k9a";`,
+		},
+		{
+			name:           "page with functions exports __PARTIAL_ID__",
+			target:         generator_dto.PageScriptTarget().WithScopeToken("p7m2q"),
+			source:         withFunctions,
+			wantContains:   []string{`export const __PARTIAL_ID__ = "p7m2q";`},
+			wantTranspiled: `export const __PARTIAL_ID__ = "p7m2q";`,
+		},
+		{
+			name:           "page without functions exports __PARTIAL_ID__",
+			target:         generator_dto.PageScriptTarget().WithScopeToken("p7m2q"),
+			source:         withoutFunctions,
+			wantContains:   []string{`export const __PARTIAL_ID__ = "p7m2q";`},
+			wantTranspiled: `export const __PARTIAL_ID__ = "p7m2q";`,
+		},
+		{
+			name:           "page imports only exports __PARTIAL_ID__",
+			target:         generator_dto.PageScriptTarget().WithScopeToken("p7m2q"),
+			source:         importsOnly,
+			wantContains:   []string{`export const __PARTIAL_ID__ = "p7m2q";`, importsOnly},
+			wantTranspiled: `export const __PARTIAL_ID__ = "p7m2q";`,
+		},
+		{
+			name:           "empty scope token omits __PARTIAL_ID__ for partial",
+			target:         generator_dto.PartialScriptTarget("widgets/card"),
+			source:         withFunctions,
+			wantNotContain: []string{"__PARTIAL_ID__"},
+		},
+		{
+			name:           "empty scope token omits __PARTIAL_ID__ for page",
+			target:         generator_dto.PageScriptTarget(),
+			source:         importsOnly,
+			wantNotContain: []string{"__PARTIAL_ID__"},
+		},
+		{
+			name:           "module target does not inject __PARTIAL_ID__",
+			target:         generator_dto.ModuleScriptTarget().WithScopeToken("m1x2y"),
+			source:         actionsModuleWithFunctions,
+			wantContains:   []string{actionsModuleWithFunctions},
+			wantNotContain: []string{"__PARTIAL_ID__"},
+		},
+		{
+			name:           "special characters in scope token are escaped as a JS string literal",
+			target:         generator_dto.PartialScriptTarget("widgets/card").WithScopeToken("s4\"k\\9\na"),
+			source:         withFunctions,
+			wantContains:   []string{`export const __PARTIAL_ID__ = "s4\"k\\9\na";`},
+			wantTranspiled: `export const __PARTIAL_ID__ = 's4"k\\9\na';`,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+
+			result := transformForTest(t, tt.source, tt.target)
+			for _, want := range tt.wantContains {
+				assert.Contains(t, result, want)
+			}
+			for _, notWant := range tt.wantNotContain {
+				assert.NotContains(t, result, notWant)
+			}
+
+			code := transpileForTest(t, result)
+			if tt.wantTranspiled != "" {
+				assert.Contains(t, code, tt.wantTranspiled)
+			}
+		})
+	}
 }

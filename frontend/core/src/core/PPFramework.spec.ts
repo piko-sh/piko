@@ -570,6 +570,64 @@ describe('PPFramework', () => {
       expect(skipTransition).toHaveBeenCalled();
     });
 
+    it('holds the transition until the new page components are defined', async () => {
+      let updateSettled = false;
+      startViewTransition.mockImplementationOnce((update: () => void) => {
+        const updateDone = Promise.resolve(update() as unknown as Promise<void>).then(() => {
+          updateSettled = true;
+        });
+        return {updateCallbackDone: updateDone, ready: Promise.resolve(), finished: Promise.resolve(), skipTransition: vi.fn()};
+      });
+      PPFramework.init();
+      mockSuccessfulFetch('<html><body><div id="app"><pk-late-card></pk-late-card></div><script type="module" src="/_piko/test/pk-late-card.js"></script></body></html>');
+
+      const navigation = PPFramework.navigateTo('/component-page');
+      await vi.waitFor(() => expect(appRoot.querySelector('pk-late-card')).not.toBeNull());
+      await new Promise(resolve => setTimeout(resolve, 20));
+      expect(updateSettled).toBe(false);
+
+      customElements.define('pk-late-card', class extends HTMLElement {});
+      await navigation;
+
+      expect(updateSettled).toBe(true);
+    });
+
+    it('stops holding the transition when a component is never defined', async () => {
+      let updateSettled = false;
+      startViewTransition.mockImplementationOnce((update: () => void) => {
+        const updateDone = Promise.resolve(update() as unknown as Promise<void>).then(() => {
+          updateSettled = true;
+        });
+        return {updateCallbackDone: updateDone, ready: Promise.resolve(), finished: Promise.resolve(), skipTransition: vi.fn()};
+      });
+      PPFramework.init();
+      mockSuccessfulFetch('<html><body><div id="app"><pk-never-defined></pk-never-defined></div><script type="module" src="/_piko/test/pk-never-defined.js"></script></body></html>');
+
+      await PPFramework.navigateTo('/never-defined-page');
+
+      expect(updateSettled).toBe(true);
+      expect(appRoot.querySelector('pk-never-defined')).not.toBeNull();
+    });
+
+    it('does not hold the transition for a component no framework script is loading', async () => {
+      let updateSettled = false;
+      startViewTransition.mockImplementationOnce((update: () => void) => {
+        const updateDone = Promise.resolve(update() as unknown as Promise<void>).then(() => {
+          updateSettled = true;
+        });
+        return {updateCallbackDone: updateDone, ready: Promise.resolve(), finished: Promise.resolve(), skipTransition: vi.fn()};
+      });
+      PPFramework.init();
+      mockSuccessfulFetch('<html><body><div id="app"><pk-third-party-widget></pk-third-party-widget></div></body></html>');
+
+      const navigation = PPFramework.navigateTo('/third-party-page');
+      await vi.waitFor(() => expect(appRoot.querySelector('pk-third-party-widget')).not.toBeNull());
+      await new Promise(resolve => setTimeout(resolve, 20));
+
+      expect(updateSettled).toBe(true);
+      await navigation;
+    });
+
     it('leaves no unhandled rejection when the transition is skipped', async () => {
       const unhandledReasons: unknown[] = [];
       const recordUnhandled = (reason: unknown): void => {

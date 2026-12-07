@@ -101,3 +101,16 @@ func TestAnnotationConfigurationKey_IgnoresTagCaseAndOrder(t *testing.T) {
 
 	assert.Equal(t, first, second)
 }
+
+func TestAnnotationSeamKey_DeterministicAndSensitiveToInputs(t *testing.T) {
+	t.Parallel()
+
+	base := AnnotationSeamKey("cfg-1", "fp-aaa", false)
+	again := AnnotationSeamKey("cfg-1", "fp-aaa", false)
+	assert.Equal(t, base, again)
+	assert.Len(t, base, 32, "seam key must be a 128-bit hex digest")
+
+	assert.NotEqual(t, base, AnnotationSeamKey("cfg-2", "fp-aaa", false), "base key change must alter seam key")
+	assert.NotEqual(t, base, AnnotationSeamKey("cfg-1", "fp-bbb", false), "closure fingerprint change must alter seam key")
+	assert.NotEqual(t, base, AnnotationSeamKey("cfg-1", "fp-aaa", true), "ClientRuntimeActive toggle must alter seam key")
+}

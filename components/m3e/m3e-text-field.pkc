@@ -80,9 +80,9 @@
             </div>
             <div class="active-indicator" p-if="state.variant == 'filled'"></div>
         </div>
-        <div class="supporting" p-if="state.supportingText || (state.error && state.errorText)">
+        <div class="supporting" p-if="state.supporting_text || (state.error && state.error_text)">
             <span class="supporting-text"
-                  p-text="state.error && state.errorText ? state.errorText : state.supportingText"></span>
+                  p-text="state.error && state.error_text ? state.error_text : state.supporting_text"></span>
             <span class="counter"
                   p-if="state.maxlength > 0"
                   p-text="state.value.length + '/' + state.maxlength"></span>
@@ -98,8 +98,8 @@
         value: '' as string,
         type: 'text' as string,
         error: false as boolean,
-        errorText: '' as string,
-        supportingText: '' as string,
+        error_text: '' as string,
+        supporting_text: '' as string,
         maxlength: 0 as number,
         multiline: false as boolean,
         rows: 3 as number,

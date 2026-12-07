@@ -39,7 +39,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -58,7 +58,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_modal_a_7198b43fData_modal_a_270ad47b, partials_modal_a_7198b43fMeta_modal_a_270ad47b, partials_modal_a_7198b43fErr_modal_a_270ad47b := partials_modal_a_7198b43f.Render(r, props_modal_a_270ad47b)
 	if partials_modal_a_7198b43fErr_modal_a_270ad47b != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_modal_a_7198b43fErr_modal_a_270ad47b.Error(), "R002", "", "Partial Render() error for partials_modal_a_7198b43f", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_modal_a_7198b43fErr_modal_a_270ad47b}, diagnostics
 	}
 	_ = partials_modal_a_7198b43fData_modal_a_270ad47b
 	_ = partials_modal_a_7198b43fMeta_modal_a_270ad47b
@@ -67,7 +67,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_modal_b_d21b688dData_modal_b_09f10b7c, partials_modal_b_d21b688dMeta_modal_b_09f10b7c, partials_modal_b_d21b688dErr_modal_b_09f10b7c := partials_modal_b_d21b688d.Render(r, props_modal_b_09f10b7c)
 	if partials_modal_b_d21b688dErr_modal_b_09f10b7c != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_modal_b_d21b688dErr_modal_b_09f10b7c.Error(), "R002", "", "Partial Render() error for partials_modal_b_d21b688d", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_modal_b_d21b688dErr_modal_b_09f10b7c}, diagnostics
 	}
 	_ = partials_modal_b_d21b688dData_modal_b_09f10b7c
 	_ = partials_modal_b_d21b688dMeta_modal_b_09f10b7c
@@ -145,38 +145,49 @@ func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("<h1 partial=\"pages_main_594861c5\" p-key=\"r.0:0\">Scoped Partial JS Functions Test</h1>")
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
+	staticNode_2.IsHoisted = true
 	staticNode_2.PrerenderedHTML = []byte("<p partial=\"pages_main_594861c5\" p-key=\"r.0:1\">This page tests that multiple partials with the same exported function names are scoped correctly.</p>")
 	staticNode_3 = &pikoruntime.TemplateNode{}
 	staticNode_3.NodeType = pikoruntime.NodeElement
+	staticNode_3.IsHoisted = true
 	staticNode_3.PrerenderedHTML = []byte("<p partial=\"pages_main_594861c5\" p-key=\"r.0:2\">Both modal-a and modal-b export an &quot;open()&quot; function - they should not collide.</p>")
 	staticNode_4 = &pikoruntime.TemplateNode{}
 	staticNode_4.NodeType = pikoruntime.NodeElement
+	staticNode_4.IsHoisted = true
 	staticNode_4.PrerenderedHTML = []byte("<h2 partial=\"pages_main_594861c5\" p-key=\"r.0:3\">Modal A</h2>")
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_modal_a_7198b43f"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "modal-a"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:4"}, pikoruntime.HTMLAttribute{Name: "class", Value: "modal-a-wrapper"}}
 	staticNode_5 = &pikoruntime.TemplateNode{}
 	staticNode_5.NodeType = pikoruntime.NodeElement
+	staticNode_5.IsHoisted = true
 	staticNode_5.PrerenderedHTML = []byte("<p partial=\"partials_modal_a_7198b43f\" p-key=\"r.0:4:0\">Modal A content. This partial has its own open() function.</p>")
 	staticNode_6 = &pikoruntime.TemplateNode{}
 	staticNode_6.NodeType = pikoruntime.NodeElement
+	staticNode_6.IsHoisted = true
 	staticNode_6.PrerenderedHTML = []byte("<button partial=\"partials_modal_a_7198b43f\" p-key=\"r.0:4:1\" class=\"open-a-btn\" p-on:click=\"eyJmIjoib3BlbiIsImEiOltdfQ\"> Open Modal A (local call) </button>")
 	staticNode_7 = &pikoruntime.TemplateNode{}
 	staticNode_7.NodeType = pikoruntime.NodeElement
+	staticNode_7.IsHoisted = true
 	staticNode_7.PrerenderedHTML = []byte("<div partial=\"partials_modal_a_7198b43f\" p-key=\"r.0:4:2\" class=\"modal-a-status\" id=\"modal-a-status\">Closed</div>")
 	staticNode_8 = &pikoruntime.TemplateNode{}
 	staticNode_8.NodeType = pikoruntime.NodeElement
+	staticNode_8.IsHoisted = true
 	staticNode_8.PrerenderedHTML = []byte("<h2 partial=\"pages_main_594861c5\" p-key=\"r.0:5\">Modal B</h2>")
 	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_modal_b_d21b688d"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "modal-b"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:6"}, pikoruntime.HTMLAttribute{Name: "class", Value: "modal-b-wrapper"}}
 	staticNode_9 = &pikoruntime.TemplateNode{}
 	staticNode_9.NodeType = pikoruntime.NodeElement
+	staticNode_9.IsHoisted = true
 	staticNode_9.PrerenderedHTML = []byte("<p partial=\"partials_modal_b_d21b688d\" p-key=\"r.0:6:0\">Modal B content. This partial also has its own open() function.</p>")
 	staticNode_10 = &pikoruntime.TemplateNode{}
 	staticNode_10.NodeType = pikoruntime.NodeElement
+	staticNode_10.IsHoisted = true
 	staticNode_10.PrerenderedHTML = []byte("<button partial=\"partials_modal_b_d21b688d\" p-key=\"r.0:6:1\" class=\"open-b-btn\" p-on:click=\"eyJmIjoib3BlbiIsImEiOltdfQ\"> Open Modal B (local call) </button>")
 	staticNode_11 = &pikoruntime.TemplateNode{}
 	staticNode_11.NodeType = pikoruntime.NodeElement
+	staticNode_11.IsHoisted = true
 	staticNode_11.PrerenderedHTML = []byte("<div partial=\"partials_modal_b_d21b688d\" p-key=\"r.0:6:2\" class=\"modal-b-status\" id=\"modal-b-status\">Closed</div>")
 }
 func init() {

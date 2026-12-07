@@ -24,6 +24,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 
 	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/logger/logger_domain"
@@ -38,6 +39,22 @@ type htmlLinksCache struct {
 
 	// faviconLinks stores the cached favicon link HTML elements.
 	faviconLinks []byte
+}
+
+// cachedSiteLinks holds one orchestrator's last-seen site configuration and its
+// pre-computed font and favicon bytes so repeated requests avoid sync.Map lookups.
+type cachedSiteLinks struct {
+	// config is the WebsiteConfig pointer these bytes were generated from.
+	config *config.WebsiteConfig
+
+	// fontLinks stores the pre-rendered HTML link tags for web fonts.
+	fontLinks []byte
+
+	// faviconLinks stores the cached favicon link HTML elements.
+	faviconLinks []byte
+
+	// generation records htmlLinksGeneration when this entry was populated.
+	generation uint64
 }
 
 const (
@@ -198,12 +215,24 @@ p {
   outline-offset: 2px;
 }
 `
+
+	// maxCachedHTMLLinksEntries bounds the number of website configurations cached in
+	// cachedHTMLLinks so repeated dynamic configs cannot grow the global map unboundedly.
+	maxCachedHTMLLinksEntries = 1024
 )
 
 var (
 	// cachedHTMLLinks provides thread-safe caching for font and favicon HTML. The map key is
 	// the config pointer address, which is stable for a deployment.
 	cachedHTMLLinks sync.Map
+
+	// cachedHTMLLinksCount tracks the approximate number of entries stored in
+	// cachedHTMLLinks.
+	cachedHTMLLinksCount atomic.Int64
+
+	// htmlLinksGeneration increments whenever ClearHTMLLinksCache runs so per-orchestrator
+	// fast slots stay in sync with cache resets.
+	htmlLinksGeneration atomic.Uint64
 )
 
 // BuildThemeCSS generates CSS content from the website theme configuration. It creates
@@ -266,18 +295,41 @@ func (ro *RenderOrchestrator) getCachedHTMLLinks(websiteConfig *config.WebsiteCo
 		return nil, nil
 	}
 
+	generation := htmlLinksGeneration.Load()
+	if fast := ro.lastSiteLinks.Load(); fast != nil && fast.config == websiteConfig && fast.generation == generation {
+		return fast.fontLinks, fast.faviconLinks
+	}
+
 	if cached, ok := cachedHTMLLinks.Load(websiteConfig); ok {
-		if c, cok := cached.(*htmlLinksCache); cok {
-			return c.fontLinks, c.faviconLinks
+		if entry, entryOK := cached.(*htmlLinksCache); entryOK {
+			ro.lastSiteLinks.Store(&cachedSiteLinks{
+				config:       websiteConfig,
+				fontLinks:    entry.fontLinks,
+				faviconLinks: entry.faviconLinks,
+				generation:   generation,
+			})
+			return entry.fontLinks, entry.faviconLinks
 		}
 	}
 
 	fontLinks = ro.buildFontLinksUncached(websiteConfig)
 	faviconLinks = ro.buildFaviconLinksUncached(websiteConfig)
 
-	cachedHTMLLinks.Store(websiteConfig, &htmlLinksCache{
+	if _, loaded := cachedHTMLLinks.LoadOrStore(websiteConfig, &htmlLinksCache{
 		fontLinks:    fontLinks,
 		faviconLinks: faviconLinks,
+	}); !loaded {
+		if cachedHTMLLinksCount.Add(1) > maxCachedHTMLLinksEntries {
+			cachedHTMLLinks.Clear()
+			cachedHTMLLinksCount.Store(0)
+			htmlLinksGeneration.Add(1)
+		}
+	}
+	ro.lastSiteLinks.Store(&cachedSiteLinks{
+		config:       websiteConfig,
+		fontLinks:    fontLinks,
+		faviconLinks: faviconLinks,
+		generation:   generation,
 	})
 
 	return fontLinks, faviconLinks
@@ -393,7 +445,9 @@ func (*RenderOrchestrator) buildFontLinksUncached(websiteConfig *config.WebsiteC
 // ClearHTMLLinksCache resets the cached HTML links to an empty state. This is intended
 // for test isolation between iterations.
 func ClearHTMLLinksCache() {
-	cachedHTMLLinks = sync.Map{}
+	cachedHTMLLinks.Clear()
+	cachedHTMLLinksCount.Store(0)
+	htmlLinksGeneration.Add(1)
 }
 
 // writeThemeVariables writes CSS custom properties to a :root block from theme settings.

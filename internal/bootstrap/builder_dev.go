@@ -191,7 +191,7 @@ func (b *devDaemonBuilder) buildTemplater(ctx context.Context) error {
 		return fmt.Errorf("failed to create manifest provider for dev mode: %w", err)
 	}
 
-	store, err := templater_adapters.NewManifestStore(
+	store, err := templater_adapters.LoadManifestStore(
 		ctx,
 		manifestProvider,
 		templater_adapters.WithBaseDir(deref(b.c.serverConfig.Paths.BaseDir, ".")),
@@ -351,16 +351,11 @@ func (b *devDaemonBuilder) buildLifecycleService(fsWatcher lifecycle_domain.File
 // Returns daemon_domain.ServerAdapter which is the configured server adapter.
 // Returns error when TLS initialisation fails.
 func (b *devDaemonBuilder) setupTLSServerAdapter(ctx context.Context, daemonConfig *daemon_domain.DaemonConfig) (daemon_domain.ServerAdapter, error) {
-	serverAdapter, tlsCleanup, err := daemon_adapters.NewServerAdapterFromTLSConfig(
-		ctx,
-		daemonConfig.TLS,
-		daemon_adapters.ServerPurposeMain,
-		b.c.createSandbox,
-	)
+	serverAdapter, tlsCleanup, err := b.c.newMainServerAdapter(ctx, daemonConfig)
 	if err != nil {
-		return nil, fmt.Errorf("initialising server TLS: %w", err)
+		return nil, err
 	}
-	shutdown.Register(ctx, "TLSCertificateLoader", func(_ context.Context) error {
+	shutdown.Register(b.c.GetAppContext(), "TLSCertificateLoader", func(_ context.Context) error {
 		return tlsCleanup()
 	})
 	return serverAdapter, nil

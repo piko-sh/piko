@@ -28,9 +28,9 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/inspector/inspector_dto"
+	"piko.sh/piko/internal/midend/midend_dto"
 )
 
 func TestEmitClassAttribute_LowersBoolObjectToSortedClassParts(t *testing.T) {
@@ -92,7 +92,7 @@ func TestEmitClassAttribute_LowersBoolObjectToSortedClassParts(t *testing.T) {
 				GoAnnotations: createMockAnnotationWithTypeExpr(&goast.MapType{Key: cachedIdent("string"), Value: cachedIdent("bool")}, inspector_dto.StringableNone),
 			}})
 
-			statements, diagnostics := ae.emitClassAttribute(cachedIdent("node"), materialised(t, node, optimisation.Input{Passes: passesFor(t, foldingSettings)}))
+			statements, diagnostics := ae.emitClassAttribute(cachedIdent("node"), materialised(t, node, midend_dto.CompileRequest{Policy: policyForSettings(foldingSettings)}))
 
 			assert.Empty(t, diagnostics)
 			require.NotEmpty(t, statements)
@@ -120,7 +120,7 @@ func TestEmitClassAttribute_WithoutTheFoldKeepsTheRuntimeMerge(t *testing.T) {
 		GoAnnotations: createMockAnnotationWithTypeExpr(&goast.MapType{Key: cachedIdent("string"), Value: cachedIdent("bool")}, inspector_dto.StringableNone),
 	}})
 
-	statements, diagnostics := ae.emitClassAttribute(cachedIdent("node"), materialised(t, node, optimisation.Input{Passes: passesFor(t, generator_dto.EmissionSettings{FoldStyleObjects: true})}))
+	statements, diagnostics := ae.emitClassAttribute(cachedIdent("node"), materialised(t, node, midend_dto.CompileRequest{Policy: policyForSettings(generator_dto.EmissionSettings{FoldStyleObjects: midend_dto.AllKinds})}))
 
 	assert.Empty(t, diagnostics)
 	assert.True(t, slicesContainHelperCall(statements, mergeClassesBytesArenaHelper))

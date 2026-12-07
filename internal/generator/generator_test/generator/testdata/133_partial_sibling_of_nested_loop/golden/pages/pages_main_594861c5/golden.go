@@ -54,7 +54,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -108,7 +108,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 			partials_row_actions_c2843091Data_row_actions_category_name_state_categoryname_container_id_state_containerid_row_id_row_id_row_title_row_title_839351af, partials_row_actions_c2843091Meta_row_actions_category_name_state_categoryname_container_id_state_containerid_row_id_row_id_row_title_row_title_839351af, partials_row_actions_c2843091Err_row_actions_category_name_state_categoryname_container_id_state_containerid_row_id_row_id_row_title_row_title_839351af := partials_row_actions_c2843091.Render(r, props_row_actions_category_name_state_categoryname_container_id_state_containerid_row_id_row_id_row_title_row_title_839351af)
 			if partials_row_actions_c2843091Err_row_actions_category_name_state_categoryname_container_id_state_containerid_row_id_row_id_row_title_row_title_839351af != nil {
 				diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_row_actions_c2843091Err_row_actions_category_name_state_categoryname_container_id_state_containerid_row_id_row_id_row_title_row_title_839351af.Error(), "R002", "", "Partial Render() error for partials_row_actions_c2843091", 0, 0)
-				return nil, pikoruntime.InternalMetadata{}, diagnostics
+				return nil, pikoruntime.InternalMetadata{RenderError: partials_row_actions_c2843091Err_row_actions_category_name_state_categoryname_container_id_state_containerid_row_id_row_id_row_title_row_title_839351af}, diagnostics
 			}
 			_ = partials_row_actions_c2843091Data_row_actions_category_name_state_categoryname_container_id_state_containerid_row_id_row_id_row_title_row_title_839351af
 			_ = partials_row_actions_c2843091Meta_row_actions_category_name_state_categoryname_container_id_state_containerid_row_id_row_id_row_title_row_title_839351af

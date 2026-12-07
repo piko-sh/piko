@@ -7,7 +7,6 @@ require (
 	piko.sh/piko/wdk/captcha/captcha_provider_hcaptcha v0.0.0
 	piko.sh/piko/wdk/captcha/captcha_provider_recaptcha_v3 v0.0.0
 	piko.sh/piko/wdk/captcha/captcha_provider_turnstile v0.0.0
-	piko.sh/safeconv v0.1.0
 )
 
 require (
@@ -52,8 +51,10 @@ require (
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 	piko.sh/goastutil v0.2.0 // indirect
 	piko.sh/json v0.1.1 // indirect
+	piko.sh/safeconv v0.1.0 // indirect
 	piko.sh/safedisk v0.3.0 // indirect
 	piko.sh/sharded v0.2.0 // indirect
+	piko.sh/stablepool v0.3.0 // indirect
 	piko.sh/vectormaths v0.4.0 // indirect
 )
 

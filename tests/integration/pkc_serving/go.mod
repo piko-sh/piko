@@ -77,6 +77,7 @@ require (
 	piko.sh/safeconv v0.1.0 // indirect
 	piko.sh/safedisk v0.3.0 // indirect
 	piko.sh/sharded v0.2.0 // indirect
+	piko.sh/stablepool v0.3.0 // indirect
 	piko.sh/vectormaths v0.4.0 // indirect
 	seagull.sh/seagull v0.0.0-alpha.7 // indirect
 )

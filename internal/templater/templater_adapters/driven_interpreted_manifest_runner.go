@@ -145,7 +145,7 @@ func (r *InterpretedManifestRunner) RunPartialWithProps(
 		return nil, templater_dto.InternalMetadata{}, "", os.ErrNotExist
 	}
 
-	reqData, err := r.prepareRequestData(request, pageDef.NormalisedPath, pageEntry)
+	requestData, err := r.prepareRequestData(request, pageDef.NormalisedPath, pageEntry)
 	if err != nil {
 		InterpretedManifestRunnerRunPageErrorCount.Add(ctx, 1)
 		return nil, templater_dto.InternalMetadata{}, "", fmt.Errorf("preparing request data for %q: %w", pageDef.NormalisedPath, err)
@@ -153,16 +153,18 @@ func (r *InterpretedManifestRunner) RunPartialWithProps(
 
 	l.Trace(ctx, "Executing interpreted BuildAST function with props",
 		logger_domain.String("path", pageDef.OriginalPath))
-	astRoot, internalMeta := pageEntry.GetASTRootWithProps(reqData, props)
+	astRoot, internalMeta := pageEntry.GetASTRootWithProps(requestData, props)
+	if err := releaseOrHold(astRoot, requestData); err != nil {
+		return nil, templater_dto.InternalMetadata{}, "", err
+	}
 
 	internalMeta.JSScriptMetas = pageEntry.GetJSScriptMetas()
 
 	if internalMeta.RenderError != nil {
-		reqData.Release()
+		releaseUnrendered(astRoot)
 		return nil, templater_dto.InternalMetadata{}, "", internalMeta.RenderError
 	}
 
-	reqData.Release()
 	return astRoot, internalMeta, pageEntry.GetStyling(), nil
 }
 
@@ -362,23 +364,27 @@ func (r *InterpretedManifestRunner) runPageWithRedirectLoop(
 		return nil, templater_dto.InternalMetadata{}, "", os.ErrNotExist
 	}
 
-	reqData, err := r.prepareRequestData(request, pageDef.NormalisedPath, pageEntry)
+	requestData, err := r.prepareRequestData(request, pageDef.NormalisedPath, pageEntry)
 	if err != nil {
 		InterpretedManifestRunnerRunPageErrorCount.Add(ctx, 1)
 		return nil, templater_dto.InternalMetadata{}, "", fmt.Errorf("preparing request data for %q: %w", pageDef.NormalisedPath, err)
 	}
-	defer reqData.Release()
 
 	l.Trace(ctx, "Executing interpreted BuildAST function",
 		logger_domain.String("path", pageDef.OriginalPath))
-	astRoot, internalMeta := pageEntry.GetASTRoot(reqData)
+	astRoot, internalMeta := pageEntry.GetASTRoot(requestData)
+	if err := releaseOrHold(astRoot, requestData); err != nil {
+		return nil, templater_dto.InternalMetadata{}, "", err
+	}
 	internalMeta.JSScriptMetas = pageEntry.GetJSScriptMetas()
 
 	if internalMeta.RenderError != nil {
+		releaseUnrendered(astRoot)
 		return nil, templater_dto.InternalMetadata{}, "", internalMeta.RenderError
 	}
 
 	if internalMeta.ServerRedirect != "" {
+		releaseUnrendered(astRoot)
 		return r.handleServerRedirect(ctx, internalMeta.ServerRedirect, request, hopCount)
 	}
 
@@ -454,18 +460,18 @@ func (r *InterpretedManifestRunner) prepareRequestData(
 	normalisedPath string,
 	pageEntry *PageEntry,
 ) (*templater_dto.RequestData, error) {
-	reqData, err := templater_domain.ParseRequestData(request, r.defaultLocale)
+	requestData, err := templater_domain.ParseRequestData(request, r.defaultLocale)
 	if err != nil {
 		return nil, fmt.Errorf("bad request for %s: %w", normalisedPath, err)
 	}
 
 	if r.i18nService != nil {
 		if store := r.i18nService.GetStore(); store != nil {
-			reqData.SetI18n(store, pageEntry.GetLocalStore(), r.i18nService.GetStrBufPool())
+			requestData.SetI18n(store, pageEntry.GetLocalStore(), r.i18nService.GetStrBufPool())
 		}
 	}
 
-	return reqData, nil
+	return requestData, nil
 }
 
 // handleServerRedirect processes a server-side redirect by fetching the target page.

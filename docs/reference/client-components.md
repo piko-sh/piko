@@ -105,6 +105,8 @@ State field names map to HTML attributes as follows:
 
 `snake_case` field names round-trip unchanged, and `camelCase` field names become `kebab-case` attribute names.
 
+When reading attributes, the component accepts kebab-case, snake_case and the lowercased spelling of a field name. For example, HTML reads `itemCount="3"` as `itemcount`. Each field writes back under its reflected name. If two fields share an alias such as `itemcount`, use the reflected names to select the fields.
+
 For the reasoning, see [About reactivity](../explanation/about-reactivity.md).
 
 ### Type annotations

@@ -22,11 +22,18 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"errors"
 	"fmt"
 
 	qt "github.com/valyala/quicktemplate"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/render/render_dto"
+)
+
+var (
+	// errStaticPrerenderDiagnostics is returned when a static subtree rendered but reported
+	// warnings or errors, such as an unresolved piko:svg asset.
+	errStaticPrerenderDiagnostics = errors.New("static node render reported problems")
 )
 
 // RenderStaticNode renders a static subtree to HTML at build time.
@@ -54,6 +61,10 @@ func (ro *RenderOrchestrator) RenderStaticNode(ctx context.Context, node *ast_do
 
 	if err := ro.renderNode(ctx, node, qw, rctx); err != nil {
 		return nil, fmt.Errorf("rendering static node: %w", err)
+	}
+	if count := len(rctx.diagnostics.Errors) + len(rctx.diagnostics.Warnings); count > 0 {
+		return nil, fmt.Errorf("rendering static node: %w (%d reported, first: %s)",
+			errStaticPrerenderDiagnostics, count, rctx.diagnostics.firstProblem())
 	}
 
 	if err := bufWriter.Flush(); err != nil {

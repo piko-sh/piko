@@ -22,6 +22,7 @@ import (
 	"strconv"
 	"strings"
 
+	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/pdfwriter/pdfwriter_domain"
 )
 
@@ -185,7 +186,9 @@ func parseGradientStops(node *Node) []pdfwriter_domain.ResolvedStop {
 // Returns blue (float64) which is the updated blue component.
 // Returns alpha (float64) which is the updated alpha component.
 func applyInlineStopStyle(styleAttr string, r, g, b, a float64) (red float64, green float64, blue float64, alpha float64) {
-	for decl := range strings.SplitSeq(styleAttr, ";") {
+	for remaining := styleAttr; remaining != ""; {
+		decl, rest, _ := ast_domain.CutStyleDeclaration(remaining)
+		remaining = rest
 		decl = strings.TrimSpace(decl)
 		key, val, found := strings.Cut(decl, ":")
 		if !found {

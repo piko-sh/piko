@@ -22,7 +22,7 @@ import (
 	goast "go/ast"
 
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
+	"piko.sh/piko/internal/midend/midend_dto"
 )
 
 const (
@@ -57,12 +57,12 @@ type styleDeclaration struct {
 // the object set follow its sorted key order, so their prerequisites run in the order the
 // map literal evaluates them.
 //
-// Takes folded (*optimisation.StyleDeclarations) which is the folded style.
+// Takes folded (*midend_dto.StyleDeclarations) which is the folded style.
 //
 // Returns goast.Expr which is the *[]byte style expression.
 // Returns []goast.Stmt which holds the value prerequisites.
 // Returns []*ast_domain.Diagnostic which holds any diagnostics from the values.
-func (ae *attributeEmitter) emitStyleDeclarations(folded *optimisation.StyleDeclarations) (goast.Expr, []goast.Stmt, []*ast_domain.Diagnostic) {
+func (ae *attributeEmitter) emitStyleDeclarations(folded *midend_dto.StyleDeclarations) (goast.Expr, []goast.Stmt, []*ast_domain.Diagnostic) {
 	declarations := make([]styleDeclaration, 0, len(folded.Declarations))
 	var prereqs []goast.Stmt
 	var diagnostics []*ast_domain.Diagnostic

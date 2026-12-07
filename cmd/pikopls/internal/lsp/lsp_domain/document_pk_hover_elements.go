@@ -81,7 +81,7 @@ var (
 				"Comma-separated widths for srcset",
 				"Output formats (webp, avif, jpg)",
 			),
-			Example:      `<piko:img src="/images/hero.jpg" alt="Hero image" sizes="100vw" widths="400,800,1200" />`,
+			Example:      `<piko:img src="@/lib/images/hero.jpg" alt="Hero image" sizes="100vw" widths="400,800,1200" />`,
 			DocumentsURL: "/docs/api/tags/piko-img",
 		},
 		"piko:picture": {
@@ -93,7 +93,7 @@ var (
 				"Comma-separated widths for srcset generation",
 				`Output formats in preference order (e.g. "avif, webp"); default: webp`,
 			),
-			Example:      `<piko:picture src="/images/hero.jpg" alt="Hero" sizes="100vw" widths="640,1280" formats="avif, webp" />`,
+			Example:      `<piko:picture src="@/lib/images/hero.jpg" alt="Hero" sizes="100vw" widths="640,1280" formats="avif, webp" />`,
 			DocumentsURL: "/docs/api/tags/piko-picture",
 		},
 		"piko:svg": {

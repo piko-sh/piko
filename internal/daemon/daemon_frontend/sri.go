@@ -22,15 +22,29 @@ import (
 	"crypto/sha512"
 	"encoding/base64"
 	"sync"
+	"sync/atomic"
 )
 
 var (
 	// sriEnabled holds the flag that controls whether SRI integrity attributes are emitted.
-	sriEnabled bool
+	sriEnabled atomic.Bool
 
 	// sriHashes holds the cached SRI hashes keyed by asset path.
 	sriHashes sync.Map
+
+	// assetsGeneration increments whenever SRI flags, SRI hashes, module HTML, or dev widget
+	// HTML change so renderers can validate cached page shell chunks with a single atomic
+	// load.
+	assetsGeneration atomic.Uint64
 )
+
+// AssetsGeneration returns a monotonic counter that increments whenever frontend shell
+// assets (SRI configuration, SRI hashes, module HTML, or dev widget HTML) change.
+//
+// Returns uint64 which is the current asset configuration generation.
+func AssetsGeneration() uint64 {
+	return assetsGeneration.Load()
+}
 
 // SetSRIEnabled controls whether SRI integrity attributes are included in generated HTML.
 // Enabled by default in production mode, disabled in development mode where assets change
@@ -38,14 +52,15 @@ var (
 //
 // Takes enabled (bool) which activates SRI when true.
 func SetSRIEnabled(enabled bool) {
-	sriEnabled = enabled
+	sriEnabled.Store(enabled)
+	assetsGeneration.Add(1)
 }
 
 // IsSRIEnabled reports whether SRI integrity attributes should be emitted.
 //
 // Returns bool which is true when SRI is active.
 func IsSRIEnabled() bool {
-	return sriEnabled
+	return sriEnabled.Load()
 }
 
 // ComputeSRIHash computes a SHA-384 Subresource Integrity hash for the given content
@@ -70,6 +85,7 @@ func ComputeSRIHash(content []byte) string {
 // Takes hash (string) which is the SRI hash to store.
 func SetSRIHash(assetPath, hash string) {
 	sriHashes.Store(assetPath, hash)
+	assetsGeneration.Add(1)
 }
 
 // GetSRIHash returns the SRI hash for the given asset path.
@@ -79,7 +95,7 @@ func SetSRIHash(assetPath, hash string) {
 // Returns string which is the SRI hash, or empty when SRI is disabled or no hash exists
 // for the path.
 func GetSRIHash(assetPath string) string {
-	if !sriEnabled {
+	if !sriEnabled.Load() {
 		return ""
 	}
 	if v, ok := sriHashes.Load(assetPath); ok {
@@ -99,7 +115,7 @@ func GetSRIHash(assetPath string) string {
 //
 // Returns string which is the hash unchanged when SRI is enabled, or empty when disabled.
 func FilterSRIHash(hash string) string {
-	if !sriEnabled {
+	if !sriEnabled.Load() {
 		return ""
 	}
 	return hash
@@ -108,6 +124,7 @@ func FilterSRIHash(hash string) string {
 // ResetSRIState clears all cached SRI hashes and resets the enabled flag. This is
 // intended for use in tests only.
 func ResetSRIState() {
-	sriEnabled = false
-	sriHashes = sync.Map{}
+	sriEnabled.Store(false)
+	sriHashes.Clear()
+	assetsGeneration.Add(1)
 }

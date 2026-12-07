@@ -20,7 +20,7 @@ import { describe, it, expect, beforeEach, afterEach, vi, MockInstance } from 'v
 import { PPElement, PropTypeDefinition } from '@/element';
 import { dom } from '@/vdom';
 import type { VirtualNode } from '@/vdom';
-import { makeReactive } from '@/reactivity';
+import { makeReactive, type ReactiveContext } from '@/reactivity';
 
 vi.mock('@/core/PPFramework', () => ({
   PPFramework: {
@@ -379,4 +379,123 @@ describe('PPElement defaultProps fallback', () => {
   it('should still fall back to type-empty when neither propTypes default nor defaultProps has the key', () => {
     expect(element.testTranslateAttributeValue('string', null, 'unknownProp')).toBe('');
   });
+});
+
+interface FieldState {
+  label: string;
+  error: boolean;
+  error_text: string;
+  supportingText: string;
+}
+
+class AliasFieldTestElement extends PPElement {
+  static override get propTypes(): Record<string, PropTypeDefinition> | undefined {
+    return {
+      label: {type: 'string'},
+      error: {type: 'boolean'},
+      error_text: {type: 'string'},
+      supportingText: {type: 'string'},
+    };
+  }
+
+  override connectedCallback(): void {
+    if (!this.$$ctx) {
+      const initialState: FieldState = {label: '', error: false, error_text: '', supportingText: ''};
+      this.init({
+        state: makeReactive(initialState, this as unknown as ReactiveContext) as unknown as Record<string, unknown>,
+        $$initialState: {...initialState},
+      });
+    }
+    super.connectedCallback();
+  }
+
+  override renderVDOM(): VirtualNode {
+    const state = this.state as unknown as FieldState;
+    const text = state.error && state.error_text ? state.error_text : state.supportingText;
+    return dom.el('span', 'r.0', {class: 'supporting'}, [dom.txt(String(text), 'r.0:txt')]);
+  }
+}
+customElements.define('alias-field-test-element', AliasFieldTestElement);
+
+function mountServerMarkup(html: string): AliasFieldTestElement {
+  document.body.innerHTML = html;
+  return document.body.firstElementChild as AliasFieldTestElement;
+}
+
+function stateOf(element: AliasFieldTestElement): FieldState {
+  return element.state as unknown as FieldState;
+}
+
+function renderedText(element: AliasFieldTestElement): string {
+  return element.shadowRoot?.querySelector('.supporting')?.textContent ?? '';
+}
+
+describe('PPElement attribute aliases', () => {
+  afterEach(() => {
+    document.body.innerHTML = '';
+  });
+
+  describe('authoring forms', () => {
+    it.each([
+      ['camelCase', '<alias-field-test-element supportingText="Hint" error_text="Bad"></alias-field-test-element>'],
+      ['lowercased camelCase', '<alias-field-test-element supportingtext="Hint" errortext="Bad"></alias-field-test-element>'],
+      ['kebab-case', '<alias-field-test-element supporting-text="Hint" error-text="Bad"></alias-field-test-element>'],
+      ['snake_case', '<alias-field-test-element supporting_text="Hint" error_text="Bad"></alias-field-test-element>'],
+    ])('should map %s attributes to the props', (_label, html) => {
+      const element = mountServerMarkup(html);
+
+      expect(stateOf(element).supportingText).toBe('Hint');
+      expect(stateOf(element).error_text).toBe('Bad');
+    });
+
+    it('should reflect the authored value, not an empty string, to the canonical attribute', () => {
+      const element = mountServerMarkup('<alias-field-test-element supportingText="Hint"></alias-field-test-element>');
+
+      expect(element.getAttribute('supporting-text')).toBe('Hint');
+      expect(element.getAttribute('supportingtext')).toBe('Hint');
+    });
+
+    it('should pick up later changes to a lowercased camelCase attribute', async () => {
+      const element = mountServerMarkup('<alias-field-test-element supportingText="Hint"></alias-field-test-element>');
+
+      element.setAttribute('supportingtext', 'New hint');
+      await Promise.resolve();
+
+      expect(stateOf(element).supportingText).toBe('New hint');
+      expect(element.getAttribute('supporting-text')).toBe('New hint');
+    });
+  });
+
+  describe('hydrating server-rendered bindings', () => {
+    it('should keep a true :error binding and its :errorText through hydration', async () => {
+      const element = mountServerMarkup('<alias-field-test-element error="" errortext="Username is required" supportingtext="Hint"></alias-field-test-element>');
+      await Promise.resolve();
+
+      expect(stateOf(element).error).toBe(true);
+      expect(stateOf(element).error_text).toBe('Username is required');
+      expect(renderedText(element)).toBe('Username is required');
+      expect(element.hasAttribute('error')).toBe(true);
+    });
+
+    it('should hydrate a false :error binding, which the server omits, as no error', async () => {
+      const element = mountServerMarkup('<alias-field-test-element errortext="Username is required" supportingtext="Hint"></alias-field-test-element>');
+      await Promise.resolve();
+
+      expect(stateOf(element).error).toBe(false);
+      expect(renderedText(element)).toBe('Hint');
+    });
+
+    it('should follow a morph that sets the error after hydration', async () => {
+      const element = mountServerMarkup('<alias-field-test-element supportingtext="Hint"></alias-field-test-element>');
+      await Promise.resolve();
+
+      element.setAttribute('errortext', 'Invalid email');
+      element.setAttribute('error', '');
+      await Promise.resolve();
+
+      expect(stateOf(element).error).toBe(true);
+      expect(renderedText(element)).toBe('Invalid email');
+    });
+  });
+
 });

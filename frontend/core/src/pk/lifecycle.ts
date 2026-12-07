@@ -197,6 +197,30 @@ let endingPageVisit = false;
 /** Whether the development warning about many page lifecycles was given in this visit. */
 let warnedAboutPageLifecycles = false;
 
+/** Limits the registered scope tokens. */
+const MAX_SCOPE_TABLE_ENTRIES = 1024;
+
+/** Limits how many entries survive a page visit. */
+const MAX_RETAINED_SCOPE_TABLE_ENTRIES = 256;
+
+/** Maps registered scope tokens to component names. */
+const scopeTable = new Map<string, string>();
+
+/**
+ * Evicts the oldest scope entries first.
+ *
+ * @param limit - Maximum number of entries to keep.
+ */
+function trimScopeTable(limit: number): void {
+    while (scopeTable.size > limit) {
+        const oldestKey = scopeTable.keys().next().value;
+        if (oldestKey === undefined) {
+            break;
+        }
+        scopeTable.delete(oldestKey);
+    }
+}
+
 /**
  * Calls each callback with the same arguments. An error in one callback is logged and
  * does not stop the others.
@@ -517,6 +541,7 @@ export function _endPageVisit(): void {
         endingPageVisit = wasEnding;
         currentPageVisit = {};
         warnedAboutPageLifecycles = false;
+        trimScopeTable(MAX_RETAINED_SCOPE_TABLE_ENTRIES);
     }
 }
 
@@ -859,6 +884,31 @@ function createDebugAPI(): PikoDebugAPI {
 
         isAvailable(): boolean {
             return true;
+        },
+
+        resolveScope(token: string): string | undefined {
+            const registered = scopeTable.get(token);
+            if (registered !== undefined) {
+                return registered;
+            }
+            if (
+                typeof window !== 'undefined' &&
+                window.__pikoScopeTable !== undefined &&
+                Object.prototype.hasOwnProperty.call(window.__pikoScopeTable, token)
+            ) {
+                return window.__pikoScopeTable[token];
+            }
+            return undefined;
+        },
+
+        registerScopeTable(table: Record<string, string>): void {
+            for (const [token, componentName] of Object.entries(table)) {
+                if (scopeTable.has(token)) {
+                    scopeTable.delete(token);
+                }
+                scopeTable.set(token, componentName);
+            }
+            trimScopeTable(MAX_SCOPE_TABLE_ENTRIES);
         },
     };
 }

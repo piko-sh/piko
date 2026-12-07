@@ -72,6 +72,13 @@ type PathsConfig struct {
 
 	// ArtefactServePath is the URL path prefix for serving compiled assets.
 	ArtefactServePath *string `json:"artefactServePath" yaml:"artefactServePath" default:"/_piko/assets" env:"PIKO_COMPILED_ASSETS_SERVE_PATH" flag:"assetsServePath" usage:"URL path prefix for compiled assets."`
+
+	// SVGProjectRoots lists the directories under BaseDir scanned for dynamic piko:svg
+	// sources.
+	//
+	// SVGs outside these directories are looked up at runtime. An empty list uses
+	// AssetsSourceDir.
+	SVGProjectRoots []string `json:"svgProjectRoots" yaml:"svgProjectRoots" env:"PIKO_SVG_PROJECT_ROOTS" flag:"svgProjectRoots" usage:"Directories scanned for SVGs named by a dynamic piko:svg src; defaults to the assets directory."`
 }
 
 // BuildModeConfig holds settings for the build and watch process.
@@ -222,6 +229,16 @@ type NetworkConfig struct {
 	// that do not specify their own limit (default: 1800 / 30 min). Set to 0 for unlimited;
 	// individual actions can override via ResourceLimits.MaxSSEDuration.
 	DefaultMaxSSEDurationSeconds *int `json:"defaultMaxSseDurationSeconds" yaml:"defaultMaxSseDurationSeconds" default:"1800" env:"PIKO_DEFAULT_MAX_SSE_DURATION_SECONDS" flag:"defaultMaxSseDurationSeconds" usage:"Default max SSE connection duration in seconds (0 for unlimited)."`
+
+	// MaxCacheablePageBytes is the largest rendered page, in bytes, that the static page
+	// cache buffers and stores. Larger pages are served uncached (default: 16777216 / 16
+	// MB).
+	MaxCacheablePageBytes *int64 `json:"maxCacheablePageBytes" yaml:"maxCacheablePageBytes" default:"16777216" env:"PIKO_MAX_CACHEABLE_PAGE_BYTES" flag:"maxCacheablePageBytes" usage:"Largest rendered page in bytes that the static page cache stores; larger pages are served uncached."`
+
+	// MaxPageBodyBytes caps the size of a rendered page body at 256 MiB by default.
+	//
+	// A body that exceeds the cap fails the request.
+	MaxPageBodyBytes *int `json:"maxPageBodyBytes" yaml:"maxPageBodyBytes" default:"268435456" env:"PIKO_MAX_PAGE_BODY_BYTES" flag:"maxPageBodyBytes" usage:"Largest rendered page body in bytes; a larger body fails the request."`
 
 	// MaxMultipartFormBytes is the maximum in-memory size for multipart form data, where
 	// files exceeding this limit are stored in temporary files on disk (default: 33554432 /

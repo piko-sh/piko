@@ -44,7 +44,7 @@ const (
 // Returns string which contains the routed href or the original href when routing is
 // skipped.
 func transformHrefForLocale(href string, langOverride string, hasLangAttr bool, rctx *renderContext) string {
-	if shouldSkipHrefTransform(href) {
+	if ast_domain.ShouldSkipHrefLocaleTransform(href) {
 		return href
 	}
 
@@ -54,28 +54,6 @@ func transformHrefForLocale(href string, langOverride string, hasLangAttr bool, 
 	}
 
 	return applyLocaleStrategy(href, effectiveLocale, rctx)
-}
-
-// shouldSkipHrefTransform checks whether a link should be left unchanged during locale
-// transformation.
-//
-// Takes href (string) which is the link to check.
-//
-// Returns bool which is true when the href is empty, starts with http://, https://, or #
-// (fragment), or uses a special scheme such as mailto or tel.
-func shouldSkipHrefTransform(href string) bool {
-	if href == "" {
-		return true
-	}
-	switch {
-	case strings.HasPrefix(href, "http://"),
-		strings.HasPrefix(href, "https://"),
-		strings.HasPrefix(href, "#"),
-		strings.HasPrefix(href, "mailto:"),
-		strings.HasPrefix(href, "tel:"):
-		return true
-	}
-	return false
 }
 
 // resolveEffectiveLocale works out which locale to use for URL changes.
@@ -211,10 +189,10 @@ func renderPikoA(
 	writeLinkUserAttributes(node.Attributes, qw)
 
 	href, lang, hasLang := extractLinkAttrs(node.Attributes)
-	if override := findAttributeWriter(node.AttributeWriters, "data-locale"); override != nil {
+	if override := ast_domain.FindAttributeWriter(node.AttributeWriters, "data-locale"); override != nil {
 		lang, hasLang = override.StringRaw(), true
 	}
-	boundHref := findAttributeWriter(node.AttributeWriters, attributeHref)
+	boundHref := ast_domain.FindAttributeWriter(node.AttributeWriters, attributeHref)
 	if boundHref == nil || boundHref.HasParts() {
 		qw.N().Z(space)
 		qw.N().S(attributeHref)
@@ -240,33 +218,6 @@ func renderPikoA(
 	qw.N().S("a")
 	qw.N().Z(closeBracket)
 
-	return nil
-}
-
-// hasAttributeWriter checks whether an attribute is bound via an attribute writer.
-//
-// Takes writers ([]*ast_domain.DirectWriter) which contains the attribute writers to
-// search.
-// Takes attributeName (string) which specifies the attribute name to find.
-//
-// Returns bool which is true if a matching writer exists.
-func hasAttributeWriter(writers []*ast_domain.DirectWriter, attributeName string) bool {
-	return findAttributeWriter(writers, attributeName) != nil
-}
-
-// findAttributeWriter finds the first writer with a matching attribute name.
-//
-// Takes writers ([]*ast_domain.DirectWriter) which contains the writers to search.
-// Takes attributeName (string) which is the exact attribute name to match.
-//
-// Returns *ast_domain.DirectWriter which is the matching non-nil writer, or nil when
-// absent.
-func findAttributeWriter(writers []*ast_domain.DirectWriter, attributeName string) *ast_domain.DirectWriter {
-	for _, w := range writers {
-		if w != nil && w.Name == attributeName {
-			return w
-		}
-	}
 	return nil
 }
 

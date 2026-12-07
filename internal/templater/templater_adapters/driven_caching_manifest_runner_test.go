@@ -101,7 +101,8 @@ func TestCachedASTIndependenceFromOriginal(t *testing.T) {
 	originalOutput = originalDW.WriteTo(originalOutput)
 	require.Equal(t, "nav-item", string(originalOutput), "Original should have correct value")
 
-	clonedAST := freshAST.DeepClone()
+	clonedAST, cloneErr := freshAST.DeepClone()
+	require.NoError(t, cloneErr)
 
 	clonedDW := clonedAST.RootNodes[0].AttributeWriters[0]
 	var clonedOutput []byte
@@ -157,7 +158,7 @@ func TestConcurrentCacheAccessWithPoolReuse(t *testing.T) {
 	initialAST.RootNodes = append(initialAST.RootNodes, node)
 
 	entry := &ast_domain.CachedASTEntry{
-		AST:      initialAST.DeepClone(),
+		AST:      mustTemplateDeepClone(t, initialAST),
 		Metadata: "{}",
 	}
 	_ = cache.Set(context.Background(), "test-key", entry)
@@ -178,7 +179,8 @@ func TestConcurrentCacheAccessWithPoolReuse(t *testing.T) {
 					continue
 				}
 
-				clone := cached.AST.DeepClone()
+				clone, cloneErr := cached.AST.DeepClone()
+				require.NoError(t, cloneErr)
 
 				if len(clone.RootNodes) > 0 && len(clone.RootNodes[0].AttributeWriters) > 0 {
 					var output []byte
@@ -260,8 +262,8 @@ func TestCachingManifestRunner_BackgroundWriteOutlivesTheRequest(t *testing.T) {
 
 	pctx := daemon_dto.AcquirePikoRequestCtx()
 	pctx.Locale = "en"
-	requestCtx, cancelRequest := context.WithCancelCause(daemon_dto.WithPikoRequestCtx(context.Background(), pctx))
-	request := newRequestWithChiCtx(http.MethodGet, "/cached")
+	requestCtx, cancelRequest := context.WithCancelCause(daemon_dto.WithPikoRequestCtx(t.Context(), pctx))
+	request := newRequestWithChiCtx(t, http.MethodGet, "/cached")
 	request = request.WithContext(daemon_dto.WithPikoRequestCtx(request.Context(), pctx))
 	pageDef := templater_dto.PageDefinition{OriginalPath: "pages/cached.pk", NormalisedPath: "/cached"}
 
@@ -280,4 +282,11 @@ func TestCachingManifestRunner_BackgroundWriteOutlivesTheRequest(t *testing.T) {
 	assert.NotSame(t, pctx, write.carrier, "the cache write must not read the pooled carrier")
 	assert.Equal(t, "en", write.carrier.Locale)
 	assert.NotEmpty(t, write.key)
+}
+
+func mustTemplateDeepClone(t testing.TB, template *ast_domain.TemplateAST) *ast_domain.TemplateAST {
+	t.Helper()
+	copied, err := template.DeepClone()
+	require.NoError(t, err)
+	return copied
 }

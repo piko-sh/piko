@@ -1234,7 +1234,7 @@ func TestHandleSemanticError(t *testing.T) {
 			ComponentResults: map[string]*annotator_dto.AnnotationResult{"a": {}},
 		}
 
-		semErr := annotator_domain.NewSemanticError([]*ast_domain.Diagnostic{
+		semErr := annotator_dto.NewSemanticError([]*ast_domain.Diagnostic{
 			{Message: "type error", SourcePath: "/test.pk"},
 		})
 
@@ -1281,7 +1281,7 @@ func TestHandleSemanticError(t *testing.T) {
 			applyCoordinatorOptions(),
 		)
 
-		semErr := annotator_domain.NewSemanticError(nil)
+		semErr := annotator_dto.NewSemanticError(nil)
 		logStore := annotator_domain.NewCompilationLogStore(false, "", slog.LevelDebug)
 		request := &coordinator_dto.BuildRequest{CausationID: "cause-2"}
 
@@ -1322,7 +1322,7 @@ func TestHandleSemanticError(t *testing.T) {
 			applyCoordinatorOptions(WithDiagnosticOutput(diagOut)),
 		)
 
-		semErr := annotator_domain.NewSemanticError([]*ast_domain.Diagnostic{
+		semErr := annotator_dto.NewSemanticError([]*ast_domain.Diagnostic{
 			{Message: "error 1", SourcePath: "/a.pk"},
 		})
 		logStore := annotator_domain.NewCompilationLogStore(false, "", slog.LevelDebug)

@@ -22,16 +22,22 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"strconv"
 	"strings"
 	"time"
 
 	"piko.sh/piko/internal/layouter/layouter_domain"
 	"piko.sh/piko/internal/layouter/layouter_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/mem"
 	"piko.sh/piko/wdk/clock"
 )
 
 const (
+	// defaultFontMetricsCacheCapacity sizes the painter's per-font parsed-metrics cache; a
+	// document rarely uses more than a handful of font instances.
+	defaultFontMetricsCacheCapacity = 8
+
 	// baselineRatio is the fallback fraction of font size used as baseline offset.
 	baselineRatio = 0.8
 
@@ -238,6 +244,29 @@ type PdfPainter struct {
 	// variableFonts tracks which font keys are variable font instances.
 	variableFonts map[pdfFontKey]bool
 
+	// fontHorizontalMetrics caches the parsed horizontal metric tables for each font, so
+	// glyph width lookups do not parse the TTF table directory again. A nil entry marks a
+	// font that failed to parse, so the parse is not tried again for every glyph.
+	fontHorizontalMetrics map[pdfFontKey]*FontHorizontalMetrics
+
+	// fontInstanceKeys caches fontInstanceKey strings per font key, so text runs do not
+	// rebuild the same key string per run.
+	fontInstanceKeys map[pdfFontKey]string
+
+	// runeScratch is the reusable rune buffer for textRunScratch. A painter paints one text
+	// run at a time and nothing keeps these buffers after the run (ShowGlyphs copies the
+	// bytes into the content stream), so reusing them for the next run is safe.
+	runeScratch []rune
+
+	// glyphIDScratch is the reusable glyph-ID buffer for textRunScratch.
+	glyphIDScratch []uint16
+
+	// shapedScratch is the reusable shaped-advance buffer for textRunScratch.
+	shapedScratch []float64
+
+	// defaultScratch is the reusable default-advance buffer for textRunScratch.
+	defaultScratch []float64
+
 	// viewerPrefs holds optional viewer preference settings for the PDF.
 	viewerPrefs *ViewerPreferences
 
@@ -313,6 +342,10 @@ type PdfPainter struct {
 
 	// pageHeight holds the page height in points.
 	pageHeight float64
+
+	// compressionLevel is the flate level for embedded PDF streams, 1 (fastest) to 9
+	// (smallest). Zero selects defaultStreamCompressionLevel.
+	compressionLevel int
 
 	// pageYOffset holds the current vertical offset for coordinate translation.
 	pageYOffset float64
@@ -393,41 +426,48 @@ func NewPdfPainter(pageWidth, pageHeight float64, fontEntries []layouter_dto.Fon
 	}
 
 	return &PdfPainter{
-		pageWidth:         pageWidth,
-		pageHeight:        pageHeight,
-		fontEntries:       fontEntries,
-		fontEmbedder:      NewFontEmbedder(),
-		fontDataMap:       fontDataMap,
-		extGStateManager:  NewExtGStateManager(),
-		imageEmbedder:     NewImageEmbedder(),
-		imageData:         imageData,
-		shadingManager:    NewShadingManager(),
-		outlineBuilder:    NewOutlineBuilder(),
-		acroformBuilder:   NewAcroFormBuilder(),
-		clock:             clock.RealClock(),
-		svgWriter:         nil,
-		svgData:           nil,
-		variableFonts:     nil,
-		viewerPrefs:       nil,
-		pdfaConfig:        nil,
-		embeddedFiles:     nil,
-		glyphWidthFunc:    nil,
-		metadata:          nil,
-		writer:            nil,
-		structTree:        nil,
-		structNodes:       nil,
-		watermark:         nil,
-		maskFormObjects:   nil,
-		structStack:       nil,
-		namedDests:        nil,
-		annotations:       nil,
-		pageLabels:        nil,
-		pageYOffset:       0,
-		basePageYOffset:   0,
-		marginLeft:        0,
-		marginTop:         0,
-		contentPageHeight: 0,
-		emitXMP:           false,
+		pageWidth:             pageWidth,
+		pageHeight:            pageHeight,
+		fontEntries:           fontEntries,
+		fontEmbedder:          NewFontEmbedder(),
+		fontDataMap:           fontDataMap,
+		extGStateManager:      NewExtGStateManager(),
+		imageEmbedder:         NewImageEmbedder(),
+		imageData:             imageData,
+		shadingManager:        NewShadingManager(),
+		outlineBuilder:        NewOutlineBuilder(),
+		acroformBuilder:       NewAcroFormBuilder(),
+		clock:                 clock.RealClock(),
+		svgWriter:             nil,
+		svgData:               nil,
+		variableFonts:         nil,
+		viewerPrefs:           nil,
+		pdfaConfig:            nil,
+		embeddedFiles:         nil,
+		glyphWidthFunc:        nil,
+		metadata:              nil,
+		writer:                nil,
+		structTree:            nil,
+		structNodes:           nil,
+		watermark:             nil,
+		maskFormObjects:       nil,
+		structStack:           nil,
+		namedDests:            nil,
+		annotations:           nil,
+		pageLabels:            nil,
+		fontHorizontalMetrics: nil,
+		fontInstanceKeys:      nil,
+		runeScratch:           nil,
+		glyphIDScratch:        nil,
+		shapedScratch:         nil,
+		defaultScratch:        nil,
+		compressionLevel:      defaultStreamCompressionLevel,
+		pageYOffset:           0,
+		basePageYOffset:       0,
+		marginLeft:            0,
+		marginTop:             0,
+		contentPageHeight:     0,
+		emitXMP:               false,
 	}
 }
 
@@ -473,6 +513,10 @@ type PainterConfig struct {
 	// MaxImagePixels caps the pixel area (width times height) of any image the painter
 	// embeds. Zero uses the built-in default.
 	MaxImagePixels int
+
+	// CompressionLevel selects the flate level for embedded PDF streams, 1 (fastest) to 9
+	// (smallest). Zero selects defaultStreamCompressionLevel.
+	CompressionLevel int
 
 	// Tagged enables PDF structure tagging for accessibility (PDF/UA).
 	Tagged bool
@@ -523,6 +567,7 @@ func ConfigurePainter(painter *PdfPainter, config PainterConfig) {
 	if config.MaxImagePixels > 0 {
 		painter.imageEmbedder.SetMaxPixels(config.MaxImagePixels)
 	}
+	painter.setCompressionLevel(config.CompressionLevel)
 }
 
 // MarkVariableFont records that a font key corresponds to a variable font instance.
@@ -561,6 +606,7 @@ func (painter *PdfPainter) Paint(ctx context.Context, result *layouter_dto.Layou
 	}
 
 	writer := &PdfDocumentWriter{}
+	writer.setCompressionLevel(painter.compressionLevel)
 	painter.writer = writer
 	writer.WriteHeader()
 
@@ -574,7 +620,9 @@ func (painter *PdfPainter) Paint(ctx context.Context, result *layouter_dto.Layou
 	if err != nil {
 		return err
 	}
-	writePageTree(writer, pagesNumber, pageObjs, streams)
+	if err := writePageTree(ctx, writer, pagesNumber, pageObjs, streams); err != nil {
+		return err
+	}
 
 	fontResourceEntries := painter.writeFontResources(ctx, writer)
 	resources, resourcesError := painter.buildResourcesDict(writer, fontResourceEntries, watermarkFontResource)
@@ -600,18 +648,14 @@ func (painter *PdfPainter) Paint(ctx context.Context, result *layouter_dto.Layou
 	return writeError
 }
 
-// logCompressionFallbacks emits a single batched warning when any stream was written
-// uncompressed because zlib compression failed.
+// setCompressionLevel selects the flate level for embedded PDF streams.
 //
-// Takes writer (*PdfDocumentWriter) which holds the completed document.
-func logCompressionFallbacks(ctx context.Context, writer *PdfDocumentWriter) {
-	fallbacks := writer.CompressionFallbackCount()
-	if fallbacks == 0 {
-		return
-	}
-	_, l := logger_domain.From(ctx, log)
-	l.Warn(ctx, "Some PDF streams could not be compressed and were written uncompressed",
-		logger_domain.Int("uncompressed_stream_count", fallbacks))
+// Values outside 1 to 9 (including zero) select defaultStreamCompressionLevel. Call
+// before Paint.
+//
+// Takes level (int) which is the flate level, 1 (fastest) to 9 (smallest).
+func (painter *PdfPainter) setCompressionLevel(level int) {
+	painter.compressionLevel = normaliseStreamCompressionLevel(level)
 }
 
 // setPageMargins configures the page content-box margins and usable content height used
@@ -821,39 +865,6 @@ func (painter *PdfPainter) prepareWatermark(writer *PdfDocumentWriter) (prefix s
 	return prefix, fontResource
 }
 
-// renderPageStreams paints all pages and returns their content streams.
-//
-// The boxes that start each page are collected in a single pass over the tree, so
-// painting a page visits only that page's subtrees instead of walking the whole tree once
-// per page.
-//
-// Takes rootBox (*layouter_domain.LayoutBox) which holds the root of the layout tree.
-// Takes pageCount (int) which specifies the number of pages to render.
-// Takes watermarkPrefix (string) which holds the watermark stream prefix prepended to
-// each page.
-//
-// Returns []*ContentStream which holds the content streams for each page.
-// Returns error when ctx is cancelled before every page is painted.
-func (painter *PdfPainter) renderPageStreams(
-	ctx context.Context, rootBox *layouter_domain.LayoutBox, pageCount int, watermarkPrefix string,
-) ([]*ContentStream, error) {
-	entries := collectPageEntryBoxes(rootBox, pageCount)
-	streams := make([]*ContentStream, pageCount)
-	for i := range streams {
-		if err := ctx.Err(); err != nil {
-			return nil, fmt.Errorf("pdfwriter: painting cancelled at page %d: %w", i, err)
-		}
-		painter.basePageYOffset = float64(i) * painter.pageStride()
-		painter.pageYOffset = painter.basePageYOffset
-		streams[i] = painter.renderPageStream(ctx, entries[i], i, pageCount > 1, watermarkPrefix)
-	}
-	painter.pageYOffset = 0
-	if err := ctx.Err(); err != nil {
-		return nil, fmt.Errorf("pdfwriter: painting cancelled: %w", err)
-	}
-	return streams, nil
-}
-
 // writePageContentClip clips a page of a multi-page document to its content area, so a
 // box that continues onto the next page is cut at the page end rather than drawn through
 // the bottom margin. Content may still overhang the left and right margins.
@@ -876,7 +887,7 @@ func (painter *PdfPainter) writeFontResources(ctx context.Context, writer *PdfDo
 	if painter.fontEmbedder.HasFonts() {
 		entries := painter.fontEmbedder.WriteObjects(writer)
 		if unmappedGlyphs := painter.fontEmbedder.UnmappedGlyphCount(); unmappedGlyphs > 0 {
-			_, l := logger_domain.From(ctx, log)
+			ctx, l := logger_domain.From(ctx, log)
 			l.Warn(ctx, "Some drawn glyphs have no Unicode mapping and will not be extractable",
 				logger_domain.Int("unmapped_glyph_count", unmappedGlyphs))
 		}
@@ -982,18 +993,26 @@ func (painter *PdfPainter) writePageObjects(writer *PdfDocumentWriter, pageObjs 
 		FormatNumber(painter.pageWidth), FormatNumber(painter.pageHeight))
 
 	for i, po := range pageObjs {
-		pageDict := fmt.Sprintf(
-			"<< /Type /Page /Parent %s /MediaBox %s /Resources %s /Contents %s",
-			FormatReference(pagesNumber), mediaBox, resources,
-			FormatReference(pageObjs[i].contentNumber))
+		var pageDictBuilder strings.Builder
+		pageDictBuilder.WriteString("<< /Type /Page /Parent ")
+		pageDictBuilder.WriteString(FormatReference(pagesNumber))
+		pageDictBuilder.WriteString(" /MediaBox ")
+		pageDictBuilder.WriteString(mediaBox)
+		pageDictBuilder.WriteString(" /Resources ")
+		pageDictBuilder.WriteString(resources)
+		pageDictBuilder.WriteString(" /Contents ")
+		pageDictBuilder.WriteString(FormatReference(pageObjs[i].contentNumber))
 		if len(pageAnnotRefs[i]) > 0 {
-			pageDict += fmt.Sprintf(" /Annots [%s]", strings.Join(pageAnnotRefs[i], " "))
+			pageDictBuilder.WriteString(" /Annots [")
+			pageDictBuilder.WriteString(strings.Join(pageAnnotRefs[i], " "))
+			pageDictBuilder.WriteString("]")
 		}
 		if painter.structTree != nil && !painter.structTree.IsEmpty() {
-			pageDict += fmt.Sprintf(" /StructParents %d", i)
+			pageDictBuilder.WriteString(" /StructParents ")
+			pageDictBuilder.WriteString(strconv.Itoa(i))
 		}
-		pageDict += pdfDictCloseSuffix
-		writer.WriteObject(po.pageNumber, pageDict)
+		pageDictBuilder.WriteString(pdfDictCloseSuffix)
+		writer.WriteObject(po.pageNumber, pageDictBuilder.String())
 	}
 }
 
@@ -1095,79 +1114,6 @@ func (painter *PdfPainter) structTreeParent() *StructNode {
 		return painter.structStack[len(painter.structStack)-1]
 	}
 	return painter.structTree.root
-}
-
-// paintPageBoxes recursively paints boxes belonging to the given page.
-//
-// Takes stream (*ContentStream) which holds the page content stream.
-// Takes box (*layouter_domain.LayoutBox) which holds the box to paint.
-// Takes pageIndex (int) which specifies the zero-based page index to paint.
-func (painter *PdfPainter) paintPageBoxes(ctx context.Context, stream *ContentStream, box *layouter_domain.LayoutBox, pageIndex int) {
-	if ctx.Err() != nil {
-		return
-	}
-	if box.Type == layouter_domain.BoxNone {
-		return
-	}
-	if coversPage(box, pageIndex) {
-		painter.paintBoxToStream(ctx, stream, box, pageIndex)
-		return
-	}
-	for _, child := range box.Children {
-		painter.paintPageBoxes(ctx, stream, child, pageIndex)
-	}
-}
-
-// coversPage reports whether a box is drawn on a page: the page it starts on, or any page
-// a slice of it reaches when pagination split it.
-//
-// Takes box (*layouter_domain.LayoutBox) which is the box.
-// Takes pageIndex (int) which is the page.
-//
-// Returns bool which is true when the box is drawn on the page.
-func coversPage(box *layouter_domain.LayoutBox, pageIndex int) bool {
-	if box.PageIndex == pageIndex {
-		return true
-	}
-	for _, fragment := range box.Fragments {
-		if fragment.PageIndex == pageIndex {
-			return true
-		}
-	}
-	return false
-}
-
-// stitchedForPage returns the geometry a split box's background and borders are drawn
-// with on a page: the box as if unbroken, its slices laid end to end, placed so that this
-// page's slice sits where pagination put it.
-//
-// Takes box (*layouter_domain.LayoutBox) which is the box.
-// Takes pageIndex (int) which is the page being painted.
-//
-// Returns *layouter_domain.LayoutBox which is a shallow copy in effective coordinates, or
-// nil for a box that is not split.
-func stitchedForPage(box *layouter_domain.LayoutBox, pageIndex int) *layouter_domain.LayoutBox {
-	if len(box.Fragments) == 0 {
-		return nil
-	}
-	before, total := 0.0, 0.0
-	var current *layouter_domain.BoxFragment
-	for i := range box.Fragments {
-		fragment := &box.Fragments[i]
-		if fragment.PageIndex == pageIndex {
-			current = fragment
-			before = total
-		}
-		total += fragment.Bottom - fragment.Top
-	}
-	if current == nil {
-		return nil
-	}
-	stitched := *box
-	stitched.PageYOffset = 0
-	stitched.ContentY = current.Top - before + box.Border.Top + box.Padding.Top
-	stitched.ContentHeight = total - box.Border.Top - box.Padding.Top - box.Padding.Bottom - box.Border.Bottom
-	return &stitched
 }
 
 // paintBoxToStream renders a single layout box and its descendants that belong to the
@@ -1603,73 +1549,6 @@ func (*PdfPainter) hasAnyBorderRadius(box *layouter_domain.LayoutBox) bool {
 		box.Style.BorderBottomLeftRadius > 0
 }
 
-// collectPageEntryBoxes returns each page's painting entry boxes in document order,
-// excluding boxes inside a display:none subtree and boxes with an ancestor on the same
-// page.
-//
-// Painting each entry with paintBoxToStream paints exactly what walking the whole tree
-// from the root for that page would, because an entry's descendants on the page are
-// painted within it.
-//
-// Takes root (*layouter_domain.LayoutBox) which is the root of the layout tree.
-// Takes pageCount (int) which is the number of pages; boxes assigned to other pages are
-// never painted.
-//
-// Returns [][]*layouter_domain.LayoutBox which holds the entry boxes for each page.
-func collectPageEntryBoxes(root *layouter_domain.LayoutBox, pageCount int) [][]*layouter_domain.LayoutBox {
-	entries := make([][]*layouter_domain.LayoutBox, pageCount)
-	claimedByAncestor := make([]int, pageCount)
-	appendPageEntryBoxes(root, entries, claimedByAncestor)
-	return entries
-}
-
-// appendPageEntryBoxes walks a subtree, appending each box that starts a page to that
-// page's entries. claimedByAncestor counts, per page, the boxes on the current path that
-// are already entries, so their descendants on the same page are left to them.
-//
-// Takes box (*layouter_domain.LayoutBox) which is the subtree root to walk.
-// Takes entries ([][]*layouter_domain.LayoutBox) which receives the entry boxes per page.
-// Takes claimedByAncestor ([]int) which counts the ancestors on each page.
-func appendPageEntryBoxes(box *layouter_domain.LayoutBox, entries [][]*layouter_domain.LayoutBox, claimedByAncestor []int) {
-	if box == nil || box.Type == layouter_domain.BoxNone {
-		return
-	}
-	pages := coveredPages(box)
-	for _, page := range pages {
-		if page < 0 || page >= len(entries) {
-			continue
-		}
-		if claimedByAncestor[page] == 0 {
-			entries[page] = append(entries[page], box)
-		}
-		claimedByAncestor[page]++
-	}
-	for _, child := range box.Children {
-		appendPageEntryBoxes(child, entries, claimedByAncestor)
-	}
-	for _, page := range pages {
-		if page >= 0 && page < len(entries) {
-			claimedByAncestor[page]--
-		}
-	}
-}
-
-// coveredPages lists the pages a box is drawn on: the page it starts on and, for a box
-// pagination split, every page a slice of it reaches.
-//
-// Takes box (*layouter_domain.LayoutBox) which is the box.
-//
-// Returns []int which holds the pages, the start page first.
-func coveredPages(box *layouter_domain.LayoutBox) []int {
-	pages := []int{box.PageIndex}
-	for _, fragment := range box.Fragments {
-		if fragment.PageIndex != box.PageIndex {
-			pages = append(pages, fragment.PageIndex)
-		}
-	}
-	return pages
-}
-
 // allocatePageObjects reserves the page and content stream object numbers for every page.
 //
 // Takes writer (*PdfDocumentWriter) which allocates the object numbers.
@@ -1692,7 +1571,9 @@ func allocatePageObjects(writer *PdfDocumentWriter, pageCount int) []pageObj {
 // Takes pagesNumber (int) which is the object number of the /Pages tree.
 // Takes pageObjs ([]pageObj) which holds the object numbers for each page.
 // Takes streams ([]*ContentStream) which holds the painted content of each page.
-func writePageTree(writer *PdfDocumentWriter, pagesNumber int, pageObjs []pageObj, streams []*ContentStream) {
+//
+// Returns error when painting is cancelled or a page compression worker panics.
+func writePageTree(ctx context.Context, writer *PdfDocumentWriter, pagesNumber int, pageObjs []pageObj, streams []*ContentStream) error {
 	kids := make([]string, len(pageObjs))
 	for i, po := range pageObjs {
 		kids[i] = FormatReference(po.pageNumber)
@@ -1701,7 +1582,37 @@ func writePageTree(writer *PdfDocumentWriter, pagesNumber int, pageObjs []pageOb
 		"<< /Type /Pages /Kids [%s] /Count %d >>",
 		strings.Join(kids, " "), len(pageObjs)))
 
-	for i, stream := range streams {
-		writer.WriteStreamObject(pageObjs[i].contentNumber, "", []byte(stream.String()))
+	compressedPages, err := compressPageStreams(ctx, streams, writer.streamCompressionLevel())
+	if err != nil {
+		return err
 	}
+	for i, stream := range streams {
+		if i >= len(pageObjs) {
+			break
+		}
+		if compressedPages[i] != nil {
+			writer.writeFlateStreamObject(pageObjs[i].contentNumber, "", compressedPages[i])
+			continue
+		}
+		if stream == nil {
+			writer.WriteStreamObject(pageObjs[i].contentNumber, "", nil)
+			continue
+		}
+		writer.WriteStreamObject(pageObjs[i].contentNumber, "", mem.Bytes(stream.String()))
+	}
+	return nil
+}
+
+// logCompressionFallbacks emits a single batched warning when any stream was written
+// uncompressed because zlib compression failed.
+//
+// Takes writer (*PdfDocumentWriter) which holds the completed document.
+func logCompressionFallbacks(ctx context.Context, writer *PdfDocumentWriter) {
+	fallbacks := writer.CompressionFallbackCount()
+	if fallbacks == 0 {
+		return
+	}
+	ctx, l := logger_domain.From(ctx, log)
+	l.Warn(ctx, "Some PDF streams could not be compressed and were written uncompressed",
+		logger_domain.Int("uncompressed_stream_count", fallbacks))
 }

@@ -228,13 +228,14 @@ func (tr *TypeResolver) DetermineIterationItemType(
 // Returns *ast_domain.ResolvedTypeInfo which is the resolved type of the iteration index,
 // defaulting to int for non-map types.
 func (tr *TypeResolver) DetermineIterationIndexType(ctx context.Context, analysisContext *AnalysisContext, collectionTypeInfo *ast_domain.ResolvedTypeInfo) *ast_domain.ResolvedTypeInfo {
+	collectionTypeInfo = tr.rangeTypeInfo(ctx, analysisContext, collectionTypeInfo)
 	if collectionTypeInfo != nil && collectionTypeInfo.TypeExpression != nil {
-		underlyingType := tr.resolveUnderlyingTypeAST(ctx, collectionTypeInfo.TypeExpression, collectionTypeInfo.CanonicalTypeString, analysisContext.CurrentGoFullPackagePath)
+		underlyingType := tr.collectionUnderlyingTypeAST(ctx, analysisContext, collectionTypeInfo)
 		if star, ok := underlyingType.(*goast.StarExpr); ok {
 			underlyingType = star.X
 		}
 		if mapType, isMap := underlyingType.(*goast.MapType); isMap {
-			keyInfo := tr.newResolvedTypeInfo(analysisContext, mapType.Key)
+			keyInfo := tr.newResolvedTypeInfo(tr.collectionPartContext(analysisContext, collectionTypeInfo), mapType.Key)
 			keyInfo.CanonicalTypeString, _ = tr.collectionPartCanonicals(collectionTypeInfo)
 			return keyInfo
 		}
@@ -350,6 +351,97 @@ func (tr *TypeResolver) stampUnderlyingType(ann *ast_domain.GoGeneratorAnnotatio
 	typeInfo.UnderlyingTypeString = namedType.UnderlyingTypeString
 }
 
+// stampCollectionKind classifies a p-for collection expression's resolved type as
+// positional (slice, array, array literal, or integer range), map, or unknown.
+//
+// Takes analysisContext (*AnalysisContext) which supplies the current package context.
+// Takes collectionExpr (ast_domain.Expression) which is the expression being iterated.
+// Takes ann (*ast_domain.GoGeneratorAnnotation) which receives CollectionKind.
+func (tr *TypeResolver) stampCollectionKind(
+	ctx context.Context,
+	analysisContext *AnalysisContext,
+	collectionExpr ast_domain.Expression,
+	ann *ast_domain.GoGeneratorAnnotation,
+) {
+	if ann == nil {
+		return
+	}
+	if _, isArrayLit := collectionExpr.(*ast_domain.ArrayLiteral); isArrayLit {
+		ann.CollectionKind = ast_domain.CollectionPositional
+		return
+	}
+	ann.CollectionKind = tr.classifyCollectionKind(ctx, analysisContext, ann.ResolvedType)
+}
+
+// classifyCollectionKind maps a resolved collection type to its CollectionKind enum.
+//
+// Takes analysisContext (*AnalysisContext) which supplies the current file context.
+// Takes typeInfo (*ast_domain.ResolvedTypeInfo) which describes the collection type.
+//
+// Returns ast_domain.CollectionKind which is CollectionPositional for slices, arrays, and
+// integer ranges, CollectionMap for maps, and CollectionUnknown otherwise.
+func (tr *TypeResolver) classifyCollectionKind(
+	ctx context.Context,
+	analysisContext *AnalysisContext,
+	typeInfo *ast_domain.ResolvedTypeInfo,
+) ast_domain.CollectionKind {
+	if typeInfo == nil || typeInfo.TypeExpression == nil {
+		return ast_domain.CollectionUnknown
+	}
+	if typefacts.IsInteger(typeInfo.TypeRef()) {
+		return ast_domain.CollectionPositional
+	}
+
+	typeInfo = tr.rangeTypeInfo(ctx, analysisContext, typeInfo)
+	underlyingType := tr.collectionUnderlyingTypeAST(ctx, analysisContext, typeInfo)
+	if star, ok := underlyingType.(*goast.StarExpr); ok {
+		underlyingType = star.X
+	}
+
+	switch underlyingType.(type) {
+	case *goast.ArrayType:
+		return ast_domain.CollectionPositional
+	case *goast.MapType:
+		return ast_domain.CollectionMap
+	default:
+		if typefacts.IsInteger(typefacts.TypeRef{
+			Expression:           underlyingType,
+			PackageAlias:         "",
+			CanonicalPackagePath: "",
+			Underlying:           typeInfo.UnderlyingTypeString,
+		}) {
+			return ast_domain.CollectionPositional
+		}
+		return ast_domain.CollectionUnknown
+	}
+}
+
+// collectionUnderlyingTypeAST resolves typeInfo to its underlying Go AST type expression.
+//
+// Takes analysisContext (*AnalysisContext) which supplies the current file context.
+// Takes typeInfo (*ast_domain.ResolvedTypeInfo) which describes the collection type.
+//
+// Returns goast.Expr which is the underlying type expression.
+func (tr *TypeResolver) collectionUnderlyingTypeAST(
+	ctx context.Context,
+	analysisContext *AnalysisContext,
+	typeInfo *ast_domain.ResolvedTypeInfo,
+) goast.Expr {
+	if tr.inspector == nil {
+		return typeInfo.TypeExpression
+	}
+	effectiveFilePath := ""
+	if analysisContext != nil {
+		effectiveFilePath = analysisContext.CurrentGoSourcePath
+	}
+	if typeInfo.CanonicalPackagePath != "" && (analysisContext == nil || typeInfo.CanonicalPackagePath != analysisContext.CurrentGoFullPackagePath) {
+		if pkgFiles := tr.inspector.GetFilesForPackage(typeInfo.CanonicalPackagePath); len(pkgFiles) > 0 {
+			effectiveFilePath = pkgFiles[0]
+		}
+	}
+	return tr.resolveUnderlyingTypeAST(ctx, typeInfo.TypeExpression, typeInfo.CanonicalTypeString, effectiveFilePath)
+}
+
 // dispatchExpressionType routes an expression to its type-specific resolver.
 //
 // Takes analysisContext (*AnalysisContext) which provides the analysis state.
@@ -370,7 +462,9 @@ func (tr *TypeResolver) dispatchExpressionType(
 
 	switch n := expression.(type) {
 	case *ast_domain.ForInExpression:
-		return tr.resolveRecursive(ctx, analysisContext, n.Collection, location, depth+1)
+		ann := tr.resolveRecursive(ctx, analysisContext, n.Collection, location, depth+1)
+		tr.stampCollectionKind(ctx, analysisContext, n.Collection, ann)
+		return ann
 	case *ast_domain.MemberExpression:
 		return analyser.resolveMemberExpression(ctx, n)
 	case *ast_domain.IndexExpression:
@@ -571,19 +665,8 @@ func (tr *TypeResolver) tryInferFromArrayLiteral(ctx context.Context, analysisCo
 // Returns *ast_domain.ResolvedTypeInfo which describes the item type of the collection,
 // or nil if the type cannot be indexed.
 func (tr *TypeResolver) determineItemTypeFromCollectionType(ctx context.Context, analysisContext *AnalysisContext, collectionTypeInfo *ast_domain.ResolvedTypeInfo) *ast_domain.ResolvedTypeInfo {
-	effectiveCtx := analysisContext
-	if collectionTypeInfo.CanonicalPackagePath != "" && collectionTypeInfo.CanonicalPackagePath != analysisContext.CurrentGoFullPackagePath {
-		pkgFiles := tr.inspector.GetFilesForPackage(collectionTypeInfo.CanonicalPackagePath)
-		if len(pkgFiles) > 0 {
-			effectiveFilePath := pkgFiles[0]
-			effectiveCtx = analysisContext.ForNewPackageContext(
-				collectionTypeInfo.CanonicalPackagePath,
-				analysisContext.CurrentGoPackageName,
-				effectiveFilePath,
-				analysisContext.SFCSourcePath,
-			)
-		}
-	}
+	collectionTypeInfo = tr.rangeTypeInfo(ctx, analysisContext, collectionTypeInfo)
+	effectiveCtx := tr.collectionPartContext(analysisContext, collectionTypeInfo)
 
 	underlyingType := tr.resolveUnderlyingTypeAST(ctx, collectionTypeInfo.TypeExpression, collectionTypeInfo.CanonicalTypeString, effectiveCtx.CurrentGoSourcePath)
 

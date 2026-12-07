@@ -29,7 +29,6 @@ import (
 	"time"
 
 	"github.com/maypok86/otter/v2"
-	"golang.org/x/net/html"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/daemon/daemon_frontend"
@@ -48,11 +47,6 @@ const (
 )
 
 const (
-	// svgSymbolOverhead is the fixed character count for SVG symbol tags. Format: <symbol
-	// id="ID" viewBox="VALUE">INNERHTML</symbol> Breakdown: 13 (<symbol id=") + 1 (") + 11 (
-	// viewBox=") + 1 (") + 1 (>) + 9 (</symbol>) = 36 characters.
-	svgSymbolOverhead = 36
-
 	// defaultSVGIDSliceCapacity is the starting capacity for SVG ID slices. Set to 32
 	// elements, which is enough for most pages.
 	defaultSVGIDSliceCapacity = 32
@@ -81,19 +75,25 @@ type ParsedSvgData struct {
 	// clip paths, masks, markers) hoisted out of the symbol, or empty when it has none.
 	CachedDefs string
 
-	// Attributes holds the parsed SVG element attributes such as viewBox.
+	// EscapedArtefactID holds the HTML-escaped ID, or is empty when the renderer must escape
+	// the ID on use.
+	EscapedArtefactID string
+
+	// Attributes holds the parsed root <svg> attributes such as viewBox, with entity
+	// references decoded. Every writer must HTML-escape these values; the tree path escapes
+	// them in appendLoadedAttrsFiltered and appendMergedClassAttribute.
 	Attributes []ast_domain.HTMLAttribute
 }
 
-// appendDevWidgetTag returns customTags with the dev widget tag appended when the dev
-// widget is enabled.
+// appendDevWidgetTagWhen appends the dev widget custom element tag when enabled is true
+// and the tag is not already present.
 //
-// Takes tags ([]string) which holds the existing custom tags.
+// Takes tags ([]string) which contains the existing element names.
+// Takes enabled (bool) which reports whether the feature is enabled.
 //
-// Returns []string which contains the original tags plus the dev widget tag, or the
-// original slice unmodified when the widget is disabled.
-func appendDevWidgetTag(tags []string) []string {
-	if getDevWidgetHTML() == "" {
+// Returns []string which contains the resulting element names.
+func appendDevWidgetTagWhen(tags []string, enabled bool) []string {
+	if !enabled {
 		return tags
 	}
 	if slices.Contains(tags, devWidgetTag) {
@@ -148,6 +148,9 @@ func (rctx *renderContext) addLinkHeaderIfUnique(lh render_dto.LinkHeader) {
 		return
 	}
 
+	if rctx.linkHeaderSet == nil {
+		rctx.linkHeaderSet = make(map[linkHeaderKey]struct{}, renderContextMapCapacity)
+	}
 	rctx.linkHeaderSet[key] = struct{}{}
 	rctx.collectedLinkHeaders = append(rctx.collectedLinkHeaders, lh)
 }
@@ -202,7 +205,7 @@ func (ro *RenderOrchestrator) CollectMetadata(
 		probeData.CaptchaScripts = captchaScripts
 	}
 
-	headers := tempRenderCtx.collectedLinkHeaders
+	headers := slices.Clone(tempRenderCtx.collectedLinkHeaders)
 	ro.putRenderContext(tempRenderCtx)
 
 	return headers, probeData, nil
@@ -404,9 +407,14 @@ func (*RenderOrchestrator) buildSvgSpriteSheet(rctx *renderContext) (string, err
 	symbols := make([]string, len(rctx.requiredSvgSymbols))
 	defs := make([]string, len(rctx.requiredSvgSymbols))
 	for i := range rctx.requiredSvgSymbols {
-		if rctx.requiredSvgSymbols[i].data != nil {
-			symbols[i] = rctx.requiredSvgSymbols[i].data.CachedSymbol
-			defs[i] = rctx.requiredSvgSymbols[i].data.CachedDefs
+		entry := &rctx.requiredSvgSymbols[i]
+		if entry.data != nil {
+			symbols[i] = entry.data.CachedSymbol
+			defs[i] = entry.data.CachedDefs
+			SVGSymbolCount.Add(rctx.originalCtx, 1)
+		} else if entry.staticSymbol != "" {
+			symbols[i] = entry.staticSymbol
+			defs[i] = entry.staticDefs
 			SVGSymbolCount.Add(rctx.originalCtx, 1)
 		}
 	}
@@ -590,7 +598,7 @@ func determineFontAssetType(url string) (asType, fontType string) {
 // Uses escapeIfNeeded to avoid memory use when the path has no special characters. Uses
 // the []byte append pattern for zero-copy freeze support.
 func appendPreloadTags(preload, script *[]byte, jsFile, sriHash string) {
-	escaped := escapeIfNeeded(jsFile)
+	escaped := ast_domain.EscapeStaticHTML(jsFile)
 
 	*preload = append(*preload, `<link rel="modulepreload" href="`...)
 	*preload = append(*preload, escaped...)
@@ -651,40 +659,8 @@ func uniqueUnpreloadedModules(modules, sortedCompTags []string, rctx *renderCont
 // Takes moduleURL (string) which is the served URL of the module.
 func appendModulePreloadTag(preload *[]byte, moduleURL string) {
 	*preload = append(*preload, `<link rel="modulepreload" href="`...)
-	*preload = append(*preload, escapeIfNeeded(moduleURL)...)
+	*preload = append(*preload, ast_domain.EscapeStaticHTML(moduleURL)...)
 	*preload = append(*preload, `">`...)
-}
-
-// escapeIfNeeded returns the HTML-escaped version of s only if s contains characters that
-// need escaping.
-//
-// For clean paths (no &, <, >, ", ') this avoids the memory allocation from
-// html.EscapeString.
-//
-// Takes s (string) which is the input to check and escape if needed.
-//
-// Returns string which is either the original string or the escaped version.
-func escapeIfNeeded(s string) string {
-	if needsHTMLEscape(s) {
-		return html.EscapeString(s)
-	}
-	return s
-}
-
-// needsHTMLEscape checks if a string contains characters that need HTML escaping. It
-// looks for the five characters that html.EscapeString handles: &, <, >, ", and '.
-//
-// Takes s (string) which is the text to check.
-//
-// Returns bool which is true if the string contains any of these characters.
-func needsHTMLEscape(s string) bool {
-	for i := range len(s) {
-		switch s[i] {
-		case '&', '<', '>', '"', '\'':
-			return true
-		}
-	}
-	return false
 }
 
 // getSvgIDSlice retrieves a string slice from the pool.
@@ -703,6 +679,13 @@ func getSvgIDSlice() *[]string {
 //
 // Takes s (*[]string) which is the slice to clear and return to the pool.
 func putSvgIDSlice(s *[]string) {
+	if s == nil {
+		return
+	}
+	clear(*s)
+	if cap(*s) > renderContextDiagSliceCap {
+		return
+	}
 	*s = (*s)[:0]
 	svgIDSlicePool.Put(s)
 }
@@ -714,13 +697,12 @@ func putSvgIDSlice(s *[]string) {
 //
 // Returns uint64 which is the FNV-64a hash of the concatenated IDs.
 func computeSpriteSheetKey(svgIDs []string) uint64 {
-	h := getHasher()
+	h := newFNVHasher()
 	for _, id := range svgIDs {
 		_, _ = h.Write(mem.Bytes(id))
 		_, _ = h.Write([]byte{0})
 	}
 	sum := h.Sum64()
-	putHasher(h)
 	return sum
 }
 

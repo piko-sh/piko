@@ -19,7 +19,6 @@
 package provider_disk
 
 import (
-	"context"
 	"os"
 	"strings"
 	"testing"
@@ -37,7 +36,7 @@ func TestNewDiskProvider(t *testing.T) {
 	t.Run("empty outbox path returns error", func(t *testing.T) {
 		t.Parallel()
 
-		provider, err := NewDiskProvider(context.Background(), DiskProviderArgs{})
+		provider, err := NewDiskProvider(t.Context(), DiskProviderArgs{})
 
 		require.Error(t, err)
 		assert.Nil(t, provider)
@@ -48,11 +47,11 @@ func TestNewDiskProvider(t *testing.T) {
 		t.Parallel()
 
 		outboxDirectory := t.TempDir()
-		provider, err := NewDiskProvider(context.Background(), DiskProviderArgs{OutboxPath: outboxDirectory})
+		provider, err := NewDiskProvider(t.Context(), DiskProviderArgs{OutboxPath: outboxDirectory})
 
 		require.NoError(t, err)
 		require.NotNil(t, provider)
-		assert.NoError(t, provider.Close(context.Background()))
+		assert.NoError(t, provider.Close(t.Context()))
 	})
 }
 
@@ -63,9 +62,9 @@ func TestGetProviderType(t *testing.T) {
 		t.Parallel()
 
 		outboxDirectory := t.TempDir()
-		provider, err := NewDiskProvider(context.Background(), DiskProviderArgs{OutboxPath: outboxDirectory})
+		provider, err := NewDiskProvider(t.Context(), DiskProviderArgs{OutboxPath: outboxDirectory})
 		require.NoError(t, err)
-		defer func() { _ = provider.Close(context.Background()) }()
+		defer func() { _ = provider.Close(t.Context()) }()
 
 		assert.Equal(t, "disk", provider.GetProviderType())
 	})
@@ -78,9 +77,9 @@ func TestSupportsBulkSending(t *testing.T) {
 		t.Parallel()
 
 		outboxDirectory := t.TempDir()
-		provider, err := NewDiskProvider(context.Background(), DiskProviderArgs{OutboxPath: outboxDirectory})
+		provider, err := NewDiskProvider(t.Context(), DiskProviderArgs{OutboxPath: outboxDirectory})
 		require.NoError(t, err)
-		defer func() { _ = provider.Close(context.Background()) }()
+		defer func() { _ = provider.Close(t.Context()) }()
 
 		assert.False(t, provider.SupportsBulkSending())
 	})
@@ -93,9 +92,9 @@ func TestGetProviderMetadata(t *testing.T) {
 		t.Parallel()
 
 		outboxDirectory := t.TempDir()
-		provider, err := NewDiskProvider(context.Background(), DiskProviderArgs{OutboxPath: outboxDirectory})
+		provider, err := NewDiskProvider(t.Context(), DiskProviderArgs{OutboxPath: outboxDirectory})
 		require.NoError(t, err)
-		defer func() { _ = provider.Close(context.Background()) }()
+		defer func() { _ = provider.Close(t.Context()) }()
 
 		metadata := provider.GetProviderMetadata()
 
@@ -111,9 +110,9 @@ func TestName(t *testing.T) {
 		t.Parallel()
 
 		outboxDirectory := t.TempDir()
-		provider, err := NewDiskProvider(context.Background(), DiskProviderArgs{OutboxPath: outboxDirectory})
+		provider, err := NewDiskProvider(t.Context(), DiskProviderArgs{OutboxPath: outboxDirectory})
 		require.NoError(t, err)
-		defer func() { _ = provider.Close(context.Background()) }()
+		defer func() { _ = provider.Close(t.Context()) }()
 
 		assert.Equal(t, "EmailProvider (Disk)", provider.Name())
 	})
@@ -137,7 +136,8 @@ func TestGenerateEmailFilename(t *testing.T) {
 		t.Parallel()
 
 		filename := provider.generateEmailFilename("user@example.com")
-		recipientPortion := filename[strings.LastIndex(filename, "_at_"):]
+		_, recipientPortion, found := strings.CutLast(filename, "_at_")
+		require.True(t, found)
 		recipientWithoutExtension := strings.TrimSuffix(recipientPortion, ".eml")
 
 		assert.NotContains(t, recipientWithoutExtension, ".")
@@ -175,7 +175,7 @@ func TestValidateSendParams(t *testing.T) {
 			BodyHTML: "<p>Hello</p>",
 		}
 
-		err := provider.validateSendParams(context.Background(), params)
+		err := provider.validateSendParams(t.Context(), params)
 
 		require.ErrorIs(t, err, email_domain.ErrRecipientRequired)
 	})
@@ -190,7 +190,7 @@ func TestValidateSendParams(t *testing.T) {
 			BodyPlain: "",
 		}
 
-		err := provider.validateSendParams(context.Background(), params)
+		err := provider.validateSendParams(t.Context(), params)
 
 		require.ErrorIs(t, err, email_domain.ErrBodyRequired)
 	})
@@ -204,7 +204,7 @@ func TestValidateSendParams(t *testing.T) {
 			BodyHTML: "<p>Hello</p>",
 		}
 
-		err := provider.validateSendParams(context.Background(), params)
+		err := provider.validateSendParams(t.Context(), params)
 
 		require.NoError(t, err)
 	})
@@ -217,9 +217,9 @@ func TestSend(t *testing.T) {
 		t.Parallel()
 
 		outboxDirectory := t.TempDir()
-		provider, err := NewDiskProvider(context.Background(), DiskProviderArgs{OutboxPath: outboxDirectory})
+		provider, err := NewDiskProvider(t.Context(), DiskProviderArgs{OutboxPath: outboxDirectory})
 		require.NoError(t, err)
-		defer func() { _ = provider.Close(context.Background()) }()
+		defer func() { _ = provider.Close(t.Context()) }()
 
 		params := &email_dto.SendParams{
 			To:       []string{"recipient@example.com"},
@@ -227,7 +227,7 @@ func TestSend(t *testing.T) {
 			BodyHTML: "<p>Hello, world!</p>",
 		}
 
-		err = provider.Send(context.Background(), params)
+		err = provider.Send(t.Context(), params)
 
 		require.NoError(t, err)
 
@@ -241,9 +241,9 @@ func TestSend(t *testing.T) {
 		t.Parallel()
 
 		outboxDirectory := t.TempDir()
-		provider, err := NewDiskProvider(context.Background(), DiskProviderArgs{OutboxPath: outboxDirectory})
+		provider, err := NewDiskProvider(t.Context(), DiskProviderArgs{OutboxPath: outboxDirectory})
 		require.NoError(t, err)
-		defer func() { _ = provider.Close(context.Background()) }()
+		defer func() { _ = provider.Close(t.Context()) }()
 
 		params := &email_dto.SendParams{
 			To:       []string{},
@@ -251,7 +251,7 @@ func TestSend(t *testing.T) {
 			BodyHTML: "<p>Hello</p>",
 		}
 
-		err = provider.Send(context.Background(), params)
+		err = provider.Send(t.Context(), params)
 
 		require.Error(t, err)
 		assert.ErrorIs(t, err, email_domain.ErrRecipientRequired)
@@ -265,11 +265,11 @@ func TestSendBulk(t *testing.T) {
 		t.Parallel()
 
 		outboxDirectory := t.TempDir()
-		provider, err := NewDiskProvider(context.Background(), DiskProviderArgs{OutboxPath: outboxDirectory})
+		provider, err := NewDiskProvider(t.Context(), DiskProviderArgs{OutboxPath: outboxDirectory})
 		require.NoError(t, err)
-		defer func() { _ = provider.Close(context.Background()) }()
+		defer func() { _ = provider.Close(t.Context()) }()
 
-		err = provider.SendBulk(context.Background(), []*email_dto.SendParams{})
+		err = provider.SendBulk(t.Context(), []*email_dto.SendParams{})
 
 		require.NoError(t, err)
 	})
@@ -282,11 +282,11 @@ func TestCheck(t *testing.T) {
 		t.Parallel()
 
 		outboxDirectory := t.TempDir()
-		provider, err := NewDiskProvider(context.Background(), DiskProviderArgs{OutboxPath: outboxDirectory})
+		provider, err := NewDiskProvider(t.Context(), DiskProviderArgs{OutboxPath: outboxDirectory})
 		require.NoError(t, err)
-		defer func() { _ = provider.Close(context.Background()) }()
+		defer func() { _ = provider.Close(t.Context()) }()
 
-		status := provider.Check(context.Background(), healthprobe_dto.CheckTypeLiveness)
+		status := provider.Check(t.Context(), healthprobe_dto.CheckTypeLiveness)
 
 		assert.Equal(t, healthprobe_dto.StateHealthy, status.State)
 	})
@@ -296,7 +296,7 @@ func TestCheck(t *testing.T) {
 
 		provider := &DiskProvider{}
 
-		status := provider.Check(context.Background(), healthprobe_dto.CheckTypeLiveness)
+		status := provider.Check(t.Context(), healthprobe_dto.CheckTypeLiveness)
 
 		assert.Equal(t, healthprobe_dto.StateUnhealthy, status.State)
 	})
@@ -305,11 +305,11 @@ func TestCheck(t *testing.T) {
 		t.Parallel()
 
 		outboxDirectory := t.TempDir()
-		provider, err := NewDiskProvider(context.Background(), DiskProviderArgs{OutboxPath: outboxDirectory})
+		provider, err := NewDiskProvider(t.Context(), DiskProviderArgs{OutboxPath: outboxDirectory})
 		require.NoError(t, err)
-		defer func() { _ = provider.Close(context.Background()) }()
+		defer func() { _ = provider.Close(t.Context()) }()
 
-		status := provider.Check(context.Background(), healthprobe_dto.CheckTypeReadiness)
+		status := provider.Check(t.Context(), healthprobe_dto.CheckTypeReadiness)
 
 		assert.Equal(t, healthprobe_dto.StateHealthy, status.State)
 	})
@@ -322,11 +322,69 @@ func TestClose(t *testing.T) {
 		t.Parallel()
 
 		outboxDirectory := t.TempDir()
-		provider, err := NewDiskProvider(context.Background(), DiskProviderArgs{OutboxPath: outboxDirectory})
+		provider, err := NewDiskProvider(t.Context(), DiskProviderArgs{OutboxPath: outboxDirectory})
 		require.NoError(t, err)
 
-		err = provider.Close(context.Background())
+		err = provider.Close(t.Context())
 
 		require.NoError(t, err)
+	})
+}
+
+func TestSendBulk_WritesEachEmailAndReportsFailures(t *testing.T) {
+	t.Parallel()
+
+	t.Run("an empty batch writes nothing", func(t *testing.T) {
+		t.Parallel()
+
+		outboxDirectory := t.TempDir()
+		provider, err := NewDiskProvider(t.Context(), DiskProviderArgs{OutboxPath: outboxDirectory})
+		require.NoError(t, err)
+		defer func() { _ = provider.Close(t.Context()) }()
+
+		require.NoError(t, provider.SendBulk(t.Context(), nil))
+		entries, readErr := os.ReadDir(outboxDirectory)
+		require.NoError(t, readErr)
+		assert.Empty(t, entries)
+	})
+
+	t.Run("every email in the batch is written", func(t *testing.T) {
+		t.Parallel()
+
+		outboxDirectory := t.TempDir()
+		provider, err := NewDiskProvider(t.Context(), DiskProviderArgs{OutboxPath: outboxDirectory})
+		require.NoError(t, err)
+		defer func() { _ = provider.Close(t.Context()) }()
+
+		err = provider.SendBulk(t.Context(), []*email_dto.SendParams{
+			{To: []string{"first@example.com"}, Subject: "First", BodyHTML: "<p>1</p>"},
+			{To: []string{"second@example.com"}, Subject: "Second", BodyHTML: "<p>2</p>"},
+		})
+
+		require.NoError(t, err)
+		entries, readErr := os.ReadDir(outboxDirectory)
+		require.NoError(t, readErr)
+		assert.Len(t, entries, 2)
+	})
+
+	t.Run("a failing email is reported and the rest are still written", func(t *testing.T) {
+		t.Parallel()
+
+		outboxDirectory := t.TempDir()
+		provider, err := NewDiskProvider(t.Context(), DiskProviderArgs{OutboxPath: outboxDirectory})
+		require.NoError(t, err)
+		defer func() { _ = provider.Close(t.Context()) }()
+
+		err = provider.SendBulk(t.Context(), []*email_dto.SendParams{
+			{To: []string{}, Subject: "No recipients", BodyHTML: "<p>x</p>"},
+			{To: []string{"ok@example.com"}, Subject: "Fine", BodyHTML: "<p>ok</p>"},
+		})
+
+		var multiError *email_domain.MultiError
+		require.ErrorAs(t, err, &multiError)
+		assert.Len(t, multiError.Errors, 1)
+		entries, readErr := os.ReadDir(outboxDirectory)
+		require.NoError(t, readErr)
+		assert.Len(t, entries, 1)
 	})
 }

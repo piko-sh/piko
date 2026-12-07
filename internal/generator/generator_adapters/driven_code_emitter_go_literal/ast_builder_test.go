@@ -19,10 +19,10 @@
 package driven_code_emitter_go_literal
 
 import (
-	"context"
 	goast "go/ast"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
@@ -54,7 +54,7 @@ func TestBuildASTFunction_EmptyAST(t *testing.T) {
 	t.Parallel()
 
 	builder := createTestAstBuilder()
-	ctx := context.Background()
+	ctx := t.Context()
 
 	request := generator_dto.GenerateRequest{
 		SourcePath:             "test.pk",
@@ -116,7 +116,7 @@ func TestBuildASTFunction_WithRootNodes(t *testing.T) {
 	t.Parallel()
 
 	builder := createTestAstBuilder()
-	ctx := context.Background()
+	ctx := t.Context()
 
 	textNode := createMockTemplateNode(ast_domain.NodeText, "", "Hello World")
 
@@ -471,104 +471,6 @@ func TestBuildPartialRenderCalls_LoopDependentPartial(t *testing.T) {
 	}
 }
 
-func TestIsPartialInvocationLoopDependent_PropDependent(t *testing.T) {
-	t.Parallel()
-
-	invocation := &annotator_dto.PartialInvocation{
-		InvocationKey: "test_key",
-		PassedProps: map[string]ast_domain.PropValue{
-			"item": {
-				IsLoopDependent: true,
-			},
-		},
-		RequestOverrides: map[string]ast_domain.PropValue{},
-	}
-
-	invocationsByKey := map[string]*annotator_dto.PartialInvocation{}
-	visited := make(map[string]bool)
-
-	if !isPartialInvocationLoopDependent(invocation, invocationsByKey, visited) {
-		t.Error("Expected invocation to be loop-dependent due to prop")
-	}
-}
-
-func TestIsPartialInvocationLoopDependent_RequestOverrideDependent(t *testing.T) {
-	t.Parallel()
-
-	invocation := &annotator_dto.PartialInvocation{
-		InvocationKey: "test_key",
-		PassedProps:   map[string]ast_domain.PropValue{},
-		RequestOverrides: map[string]ast_domain.PropValue{
-			"title": {
-				IsLoopDependent: true,
-			},
-		},
-	}
-
-	invocationsByKey := map[string]*annotator_dto.PartialInvocation{}
-	visited := make(map[string]bool)
-
-	if !isPartialInvocationLoopDependent(invocation, invocationsByKey, visited) {
-		t.Error("Expected invocation to be loop-dependent due to request override")
-	}
-}
-
-func TestIsPartialInvocationLoopDependent_NotDependent(t *testing.T) {
-	t.Parallel()
-
-	invocation := &annotator_dto.PartialInvocation{
-		InvocationKey: "test_key",
-		PassedProps: map[string]ast_domain.PropValue{
-			"name": {
-				IsLoopDependent: false,
-			},
-		},
-		RequestOverrides: map[string]ast_domain.PropValue{},
-	}
-
-	invocationsByKey := map[string]*annotator_dto.PartialInvocation{}
-	visited := make(map[string]bool)
-
-	if isPartialInvocationLoopDependent(invocation, invocationsByKey, visited) {
-		t.Error("Expected invocation to not be loop-dependent")
-	}
-}
-
-func TestIsPartialInvocationLoopDependent_IndirectDependencyViaNestedPartial(t *testing.T) {
-	t.Parallel()
-
-	itemCard := &annotator_dto.PartialInvocation{
-		InvocationKey: "item_card_key",
-		PassedProps: map[string]ast_domain.PropValue{
-			"item_id": {
-				IsLoopDependent: true,
-			},
-		},
-		RequestOverrides: map[string]ast_domain.PropValue{},
-	}
-
-	itemActions := &annotator_dto.PartialInvocation{
-		InvocationKey: "item_actions_key",
-		PassedProps: map[string]ast_domain.PropValue{
-			"item_id": {
-				IsLoopDependent: false,
-			},
-		},
-		RequestOverrides: map[string]ast_domain.PropValue{},
-		DependsOn:        []string{"item_card_key"},
-	}
-
-	invocationsByKey := map[string]*annotator_dto.PartialInvocation{
-		"item_card_key":    itemCard,
-		"item_actions_key": itemActions,
-	}
-
-	visited := make(map[string]bool)
-	if !isPartialInvocationLoopDependent(itemActions, invocationsByKey, visited) {
-		t.Error("Expected item_actions to be loop-dependent via its dependency on item_card")
-	}
-}
-
 func partialNode(invocationKey string) *ast_domain.TemplateNode {
 	return &ast_domain.TemplateNode{
 		NodeType: ast_domain.NodeElement,
@@ -580,92 +482,7 @@ func partialNode(invocationKey string) *ast_domain.TemplateNode {
 	}
 }
 
-func TestIsConditionalNode(t *testing.T) {
-	t.Parallel()
-
-	tests := []struct {
-		name string
-		node *ast_domain.TemplateNode
-		want bool
-	}{
-		{name: "p-if", node: (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{}), want: true},
-		{name: "p-else-if", node: (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveElseIf, &ast_domain.Directive{}), want: true},
-		{name: "p-else", node: (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveElse, &ast_domain.Directive{}), want: true},
-		{name: "p-for is not conditional", node: (&ast_domain.TemplateNode{}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{}), want: false},
-		{name: "plain element", node: &ast_domain.TemplateNode{NodeType: ast_domain.NodeElement}, want: false},
-	}
-
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			t.Parallel()
-			if got := isConditionalNode(tt.node); got != tt.want {
-				t.Errorf("isConditionalNode() = %v, want %v", got, tt.want)
-			}
-		})
-	}
-}
-
-func TestCollectConditionallyGuardedKeys_NilAST(t *testing.T) {
-	t.Parallel()
-
-	if got := collectConditionallyGuardedKeys(nil); len(got) != 0 {
-		t.Errorf("Expected empty map for nil AST, got %d entries", len(got))
-	}
-}
-
-func TestCollectConditionallyGuardedKeys_PartialUnderConditional(t *testing.T) {
-	t.Parallel()
-
-	guarded := partialNode("guarded_key")
-	ifNode := (&ast_domain.TemplateNode{
-		NodeType: ast_domain.NodeElement,
-		Children: []*ast_domain.TemplateNode{guarded},
-	}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{})
-
-	hoisted := partialNode("hoisted_key")
-
-	ast := &ast_domain.TemplateAST{RootNodes: []*ast_domain.TemplateNode{ifNode, hoisted}}
-
-	keys := collectConditionallyGuardedKeys(ast)
-
-	if !keys["guarded_key"] {
-		t.Error("Expected partial inside p-if to be guarded")
-	}
-	if keys["hoisted_key"] {
-		t.Error("Expected partial outside any conditional to not be guarded")
-	}
-}
-
-func TestCollectConditionallyGuardedKeys_ConditionalPartialItself(t *testing.T) {
-	t.Parallel()
-
-	node := partialNode("self_guarded")
-	node.SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{})
-
-	ast := &ast_domain.TemplateAST{RootNodes: []*ast_domain.TemplateNode{node}}
-
-	if !collectConditionallyGuardedKeys(ast)["self_guarded"] {
-		t.Error("Expected a partial node carrying p-if to be guarded")
-	}
-}
-
-func TestCollectConditionallyGuardedKeys_MultiScopeNotGuarded(t *testing.T) {
-	t.Parallel()
-
-	insideIf := (&ast_domain.TemplateNode{
-		NodeType: ast_domain.NodeElement,
-		Children: []*ast_domain.TemplateNode{partialNode("shared_icon")},
-	}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{})
-	atRoot := partialNode("shared_icon")
-
-	ast := &ast_domain.TemplateAST{RootNodes: []*ast_domain.TemplateNode{insideIf, atRoot}}
-
-	if collectConditionallyGuardedKeys(ast)["shared_icon"] {
-		t.Error("Expected a key used both inside a conditional and at the root to stay hoisted (not guarded)")
-	}
-}
-
-func TestCollectConditionallyGuardedKeys_AllOccurrencesSameScopeGuarded(t *testing.T) {
+func TestCollectGovernedPartialInvocations_CollectsADuplicatedKeyOnce(t *testing.T) {
 	t.Parallel()
 
 	ifNode := (&ast_domain.TemplateNode{
@@ -675,57 +492,11 @@ func TestCollectConditionallyGuardedKeys_AllOccurrencesSameScopeGuarded(t *testi
 			partialNode("twice"),
 		},
 	}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{})
-	ast := &ast_domain.TemplateAST{RootNodes: []*ast_domain.TemplateNode{ifNode}}
-
-	if !collectConditionallyGuardedKeys(ast)["twice"] {
-		t.Error("Expected a key whose occurrences all share one conditional scope to be guarded")
-	}
 
 	invs := []*annotator_dto.PartialInvocation{{InvocationKey: "twice"}}
 	governed := collectGovernedPartialInvocations(ifNode, invs)
 	if len(governed) != 1 {
 		t.Fatalf("Expected the duplicated key to be collected once, got %d", len(governed))
-	}
-}
-
-func TestCollectConditionallyGuardedKeys_TwoIndependentConditionalsGuarded(t *testing.T) {
-	t.Parallel()
-
-	firstIf := (&ast_domain.TemplateNode{
-		NodeType: ast_domain.NodeElement,
-		Children: []*ast_domain.TemplateNode{partialNode("badge")},
-	}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{})
-	secondIf := (&ast_domain.TemplateNode{
-		NodeType: ast_domain.NodeElement,
-		Children: []*ast_domain.TemplateNode{partialNode("badge")},
-	}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{})
-
-	ast := &ast_domain.TemplateAST{RootNodes: []*ast_domain.TemplateNode{firstIf, secondIf}}
-
-	if !collectConditionallyGuardedKeys(ast)["badge"] {
-		t.Error("Expected a key guarded under two independent conditionals (none unguarded) to be guarded")
-	}
-}
-
-func TestCollectConditionallyGuardedKeys_TwoInnerConditionalsInLoopsGuarded(t *testing.T) {
-	t.Parallel()
-
-	makeLoopWithInnerIf := func() *ast_domain.TemplateNode {
-		return (&ast_domain.TemplateNode{
-			NodeType: ast_domain.NodeElement,
-			Children: []*ast_domain.TemplateNode{
-				(&ast_domain.TemplateNode{
-					NodeType: ast_domain.NodeElement,
-					Children: []*ast_domain.TemplateNode{partialNode("row")},
-				}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{}),
-			},
-		}).SetDirective(ast_domain.DirectiveFor, &ast_domain.Directive{})
-	}
-
-	ast := &ast_domain.TemplateAST{RootNodes: []*ast_domain.TemplateNode{makeLoopWithInnerIf(), makeLoopWithInnerIf()}}
-
-	if !collectConditionallyGuardedKeys(ast)["row"] {
-		t.Error("Expected a key under inner conditionals across two loops (none unguarded) to be guarded")
 	}
 }
 
@@ -907,7 +678,7 @@ func TestEmitNode_TextNode(t *testing.T) {
 	t.Parallel()
 
 	builder := createTestAstBuilder()
-	ctx := context.Background()
+	ctx := t.Context()
 
 	textNode := createMockTemplateNode(ast_domain.NodeText, "", "Hello")
 	parentSliceExpr := cachedIdent("rootNodes")
@@ -940,7 +711,7 @@ func TestEmitNode_StaticElement(t *testing.T) {
 	t.Parallel()
 
 	builder := createTestAstBuilder()
-	ctx := context.Background()
+	ctx := t.Context()
 
 	sourcePath := "/test/component.pk"
 	builder.emitter.AnnotationResult = &annotator_dto.AnnotationResult{
@@ -991,7 +762,7 @@ func TestEmitNode_Fragment(t *testing.T) {
 	t.Parallel()
 
 	builder := createTestAstBuilder()
-	ctx := context.Background()
+	ctx := t.Context()
 
 	fragmentNode := createMockTemplateNode(ast_domain.NodeFragment, "", "")
 	fragmentNode.Children = []*ast_domain.TemplateNode{
@@ -1144,7 +915,7 @@ func TestEmitContentTag_GeneratesRuntimeCode(t *testing.T) {
 	t.Parallel()
 
 	builder := createTestAstBuilder()
-	ctx := context.Background()
+	ctx := t.Context()
 
 	contentNode := createMockTemplateNode(ast_domain.NodeElement, "piko:content", "")
 	parentSliceExpr := cachedIdent("parentChildren")
@@ -1247,4 +1018,13 @@ func TestPropToField_MultipleHyphens(t *testing.T) {
 	if result != expected {
 		t.Errorf("Expected %q, got %q", expected, result)
 	}
+}
+
+func TestPropToField_UTF8MultiByte(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, "ÜberTitle", propToField("über-title"))
+	assert.Equal(t, "ÉlanName", propToField("élan-name"))
+	assert.Equal(t, "CaféAuLait", propToField("café-au-lait"))
+	assert.Equal(t, "ΩmegaPart", propToField("ωmega-part"))
 }

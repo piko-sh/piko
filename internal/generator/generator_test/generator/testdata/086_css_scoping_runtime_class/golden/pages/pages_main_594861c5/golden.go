@@ -37,7 +37,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -56,7 +56,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_modal_wrapper_d5dc2916Data_modal_wrapper_e8c3f9d3, partials_modal_wrapper_d5dc2916Meta_modal_wrapper_e8c3f9d3, partials_modal_wrapper_d5dc2916Err_modal_wrapper_e8c3f9d3 := partials_modal_wrapper_d5dc2916.Render(r, props_modal_wrapper_e8c3f9d3)
 	if partials_modal_wrapper_d5dc2916Err_modal_wrapper_e8c3f9d3 != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_modal_wrapper_d5dc2916Err_modal_wrapper_e8c3f9d3.Error(), "R002", "", "Partial Render() error for partials_modal_wrapper_d5dc2916", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_modal_wrapper_d5dc2916Err_modal_wrapper_e8c3f9d3}, diagnostics
 	}
 	_ = partials_modal_wrapper_d5dc2916Data_modal_wrapper_e8c3f9d3
 	_ = partials_modal_wrapper_d5dc2916Meta_modal_wrapper_e8c3f9d3
@@ -111,16 +111,20 @@ func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("<h1 partial=\"pages_main_594861c5\" p-key=\"r.0:0\">CSS Scoping Runtime Class Test</h1>")
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
+	staticNode_2.IsHoisted = true
 	staticNode_2.PrerenderedHTML = []byte("<p partial=\"pages_main_594861c5\" p-key=\"r.0:1\">Tests that CSS rules with runtime-added classes are scoped correctly.</p>")
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_modal_wrapper_d5dc2916"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "modal-wrapper"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2"}, pikoruntime.HTMLAttribute{Name: "class", Value: "modal-wrapper"}}
 	staticNode_3 = &pikoruntime.TemplateNode{}
 	staticNode_3.NodeType = pikoruntime.NodeElement
+	staticNode_3.IsHoisted = true
 	staticNode_3.PrerenderedHTML = []byte("<div partial=\"partials_modal_wrapper_d5dc2916\" p-key=\"r.0:2:0\" class=\"modal-backdrop\"></div>")
 	staticNode_4 = &pikoruntime.TemplateNode{}
 	staticNode_4.NodeType = pikoruntime.NodeElement
+	staticNode_4.IsHoisted = true
 	staticNode_4.PrerenderedHTML = []byte("<div partial=\"partials_modal_wrapper_d5dc2916\" p-key=\"r.0:2:1\" class=\"modal-content\"><h2 partial=\"partials_modal_wrapper_d5dc2916\" p-key=\"r.0:2:1:0\">Modal Title</h2><p partial=\"partials_modal_wrapper_d5dc2916\" p-key=\"r.0:2:1:1\">Modal content goes here.</p><button partial=\"partials_modal_wrapper_d5dc2916\" p-key=\"r.0:2:1:2\" p-on:click=\"eyJmIjoiY2xvc2VNb2RhbCIsImEiOltdfQ\">Close</button></div>")
 }
 func init() {

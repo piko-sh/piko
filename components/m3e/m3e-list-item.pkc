@@ -36,8 +36,8 @@
         <div class="content">
             <span class="headline" p-text="state.headline"></span>
             <span class="supporting-text"
-                  p-if="state.supportingText"
-                  p-text="state.supportingText"></span>
+                  p-if="state.supporting_text"
+                  p-text="state.supporting_text"></span>
             <slot></slot>
         </div>
         <div class="trailing" p-show="state.has_trailing">
@@ -63,8 +63,8 @@
         <div class="content">
             <span class="headline" p-text="state.headline"></span>
             <span class="supporting-text"
-                  p-if="state.supportingText"
-                  p-text="state.supportingText"></span>
+                  p-if="state.supporting_text"
+                  p-text="state.supporting_text"></span>
             <slot></slot>
         </div>
         <div class="trailing" p-show="state.has_trailing">
@@ -76,7 +76,7 @@
 <script lang="ts">
     const state = {
         headline: '' as string,
-        supportingText: '' as string,
+        supporting_text: '' as string,
         lines: 1 as number,
         interactive: false as boolean,
         href: '' as string,

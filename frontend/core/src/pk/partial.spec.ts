@@ -723,6 +723,26 @@ describe('partial (PK Server Partials)', () => {
             expect(partialEl.hasAttribute('pk-ev-bound')).toBe(false);
             expect(partialEl.hasAttribute('pk-sync-bound')).toBe(false);
         });
+
+        it('should preserve live p-key on the partial root when reloading', async () => {
+            mockFetch.mockResolvedValueOnce({
+                ok: true,
+                text: () => Promise.resolve(wrap(
+                    '<div partial_name="never-sync-key" partial_src="/p" p-key="r.0"><span>updated</span></div>'
+                ))
+            });
+
+            const partialEl = document.createElement('div');
+            partialEl.setAttribute('partial_name', 'never-sync-key');
+            partialEl.setAttribute('partial_src', '/p');
+            partialEl.setAttribute('p-key', 'r.0:2');
+            testContainer.appendChild(partialEl);
+
+            await partial('never-sync-key').reload();
+
+            expect(partialEl.getAttribute('p-key')).toBe('r.0:2');
+            expect(partialEl.querySelector('span')?.textContent).toBe('updated');
+        });
     });
 
     describe('getNodeKey adoption (shared with RemoteRenderer)', () => {
@@ -1022,6 +1042,23 @@ describe('partial (PK Server Partials)', () => {
             expect(partialEl.querySelector('p')?.textContent).toBe('Original');
 
             warnSpy.mockRestore();
+        });
+
+        it('should escape quotes, brackets, and backslashes when looking up a partial by name', () => {
+            const trickyName = 'card"item[0]\\name';
+            const partialEl = document.createElement('div');
+            partialEl.setAttribute('partial_name', trickyName);
+            testContainer.appendChild(partialEl);
+
+            expect(partial(trickyName).element).toBe(partialEl);
+
+            const originalCSS = globalThis.CSS;
+            vi.stubGlobal('CSS', undefined);
+            try {
+                expect(partial(trickyName).element).toBe(partialEl);
+            } finally {
+                vi.stubGlobal('CSS', originalCSS);
+            }
         });
     });
 });

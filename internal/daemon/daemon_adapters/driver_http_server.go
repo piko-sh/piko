@@ -19,6 +19,7 @@
 package daemon_adapters
 
 import (
+	"cmp"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -82,8 +83,9 @@ type driverHTTPServerAdapter struct {
 	// a different goroutine from the one serving, so the pointer is published atomically.
 	server atomic.Pointer[http.Server]
 
-	// tlsConfig holds optional TLS configuration; nil means plain HTTP.
-	tlsConfig *TLSAdapterConfig
+	// tlsConfig holds the resolved TLS configuration that wraps the listener; nil means
+	// plain HTTP.
+	tlsConfig *tls.Config
 
 	// onBound is an optional callback invoked after the server successfully binds to a port,
 	// receiving the resolved listen address.
@@ -95,7 +97,10 @@ type driverHTTPServerAdapter struct {
 	// purpose indicates whether this server handles health probes or main traffic.
 	purpose serverPurpose
 
-	// boundMu guards boundChan and boundClosed.
+	// limits holds the timeouts and header cap; zero fields select the package defaults.
+	limits serverLimits
+
+	// boundMu guards boundChan, boundClosed, and onBound.
 	boundMu sync.Mutex
 
 	// boundClosed records that boundChan has been closed, so closing is idempotent. The port
@@ -103,9 +108,55 @@ type driverHTTPServerAdapter struct {
 	boundClosed bool
 }
 
+// serverLimits holds the net/http timeouts and header cap. A zero field selects the
+// package default, so a zero value serves with the standard settings.
+type serverLimits struct {
+	// readTimeout limits the time to read a whole request.
+	readTimeout time.Duration
+
+	// writeTimeout limits the time to write a response.
+	writeTimeout time.Duration
+
+	// idleTimeout limits how long a keep-alive connection waits for the next request.
+	idleTimeout time.Duration
+
+	// readHeaderTimeout limits the time to read request headers.
+	readHeaderTimeout time.Duration
+
+	// maxHeaderBytes is the largest request header size allowed.
+	maxHeaderBytes int
+}
+
+// stdlibServerProvider is the default daemon_domain.HTTPServerProvider. It serves on the
+// Go standard library net/http server through driverHTTPServerAdapter.
+type stdlibServerProvider struct{}
+
 var (
 	_ daemon_domain.ServerAdapter = (*driverHTTPServerAdapter)(nil)
+
+	_ daemon_domain.HTTPServerProvider = stdlibServerProvider{}
 )
+
+// NewServerAdapter builds a net/http ServerAdapter from opts.
+//
+// MaxRequestBodyBytes is not used, because per-route limits apply on net/http. Zero
+// timeouts or header cap select the package defaults.
+//
+// Takes opts (daemon_domain.ServerOptions) which holds the purpose, resolved TLS,
+// timeouts and header cap.
+//
+// Returns daemon_domain.ServerAdapter which serves on net/http.
+func (stdlibServerProvider) NewServerAdapter(opts daemon_domain.ServerOptions) daemon_domain.ServerAdapter {
+	adapter := newDriverHTTPServerAdapter(serverPurpose(opts.Purpose), opts.TLSConfig)
+	adapter.limits = serverLimits{
+		readTimeout:       opts.ReadTimeout,
+		writeTimeout:      opts.WriteTimeout,
+		idleTimeout:       opts.IdleTimeout,
+		readHeaderTimeout: opts.ReadHeaderTimeout,
+		maxHeaderBytes:    opts.MaxHeaderBytes,
+	}
+	return adapter
+}
 
 // ListenAndServe starts the HTTP server listening on the specified address. It blocks
 // until the server shuts down or encounters a fatal error.
@@ -114,6 +165,9 @@ var (
 // Takes handler (http.Handler) which handles incoming HTTP requests.
 //
 // Returns error when the address cannot be bound or the server fails.
+//
+// Concurrency: The bind callback runs outside the lock before waiting callers are
+// notified.
 func (a *driverHTTPServerAdapter) ListenAndServe(
 	ctx context.Context,
 	address string,
@@ -139,8 +193,11 @@ func (a *driverHTTPServerAdapter) ListenAndServe(
 	boundAddress := listener.Addr().String()
 	a.logServerReady(spanCtx, boundAddress)
 
-	if a.onBound != nil {
-		a.onBound(boundAddress)
+	a.boundMu.Lock()
+	onBound := a.onBound
+	a.boundMu.Unlock()
+	if onBound != nil {
+		onBound(boundAddress)
 	}
 	a.markBound()
 
@@ -215,8 +272,12 @@ func (a *driverHTTPServerAdapter) Bound() <-chan struct{} {
 //
 // Takes fn (func(address string)) which is the callback receiving the resolved listen
 // address.
+//
+// Concurrency: The server reads and replaces the callback under the same lock.
 func (a *driverHTTPServerAdapter) SetOnBound(fn func(address string)) {
+	a.boundMu.Lock()
 	a.onBound = fn
+	a.boundMu.Unlock()
 }
 
 // markBound signals that the listener is accepting connections.
@@ -296,11 +357,11 @@ func (a *driverHTTPServerAdapter) buildServer(ctx context.Context, address strin
 		Handler:  handler,
 		ErrorLog: stdlog.New(&httpServerErrorWriter{}, "", 0),
 
-		ReadTimeout:       defaultReadTimeout,
-		WriteTimeout:      defaultWriteTimeout,
-		IdleTimeout:       defaultIdleTimeout,
-		ReadHeaderTimeout: defaultReadHeaderTimeout,
-		MaxHeaderBytes:    defaultMaxHeaderBytes,
+		ReadTimeout:       cmp.Or(a.limits.readTimeout, defaultReadTimeout),
+		WriteTimeout:      cmp.Or(a.limits.writeTimeout, defaultWriteTimeout),
+		IdleTimeout:       cmp.Or(a.limits.idleTimeout, defaultIdleTimeout),
+		ReadHeaderTimeout: cmp.Or(a.limits.readHeaderTimeout, defaultReadHeaderTimeout),
+		MaxHeaderBytes:    cmp.Or(a.limits.maxHeaderBytes, defaultMaxHeaderBytes),
 
 		Protocols: protocols,
 		HTTP2: &http.HTTP2Config{
@@ -346,14 +407,7 @@ func (a *driverHTTPServerAdapter) createListener(ctx context.Context, address st
 	}
 
 	if a.tlsConfig != nil {
-		tlsConfig := &tls.Config{
-			GetCertificate: a.tlsConfig.GetCertificate,
-			ClientAuth:     a.tlsConfig.ClientAuth,
-			ClientCAs:      a.tlsConfig.ClientCAs,
-			MinVersion:     max(a.tlsConfig.MinVersion, tls.VersionTLS12),
-			NextProtos:     alpnProtocols(a.tlsConfig.NextProtos),
-		}
-		listener = tls.NewListener(listener, tlsConfig)
+		listener = tls.NewListener(listener, a.tlsConfig)
 		_, l := logger_domain.From(ctx, log)
 		l.Internal(ctx, "TLS enabled on listener",
 			logger_domain.String("address", address),
@@ -385,6 +439,73 @@ func NewDriverHTTPServerAdapter() daemon_domain.ServerAdapter {
 	adapter := driverHTTPServerAdapter{}
 	adapter.purpose = serverPurposeMain
 	return &adapter
+}
+
+// NewStdlibServerProvider returns the default net/http HTTPServerProvider, used when no
+// other provider is set.
+//
+// Returns daemon_domain.HTTPServerProvider which builds net/http server adapters.
+func NewStdlibServerProvider() daemon_domain.HTTPServerProvider {
+	return stdlibServerProvider{}
+}
+
+// DefaultServerOptions builds ServerOptions filled with the package default timeouts,
+// header cap and body cap, for the given purpose and resolved TLS config. The bootstrap
+// layer passes the result to the configured HTTPServerProvider.
+//
+// Takes purpose (serverPurpose) which names the server role.
+// Takes tlsConfig (*tls.Config) which is the resolved TLS config, or nil for plain HTTP.
+//
+// Returns daemon_domain.ServerOptions which is ready to give to a provider.
+func DefaultServerOptions(purpose serverPurpose, tlsConfig *tls.Config) daemon_domain.ServerOptions {
+	return daemon_domain.ServerOptions{
+		Purpose:             string(purpose),
+		TLSConfig:           tlsConfig,
+		ReadTimeout:         defaultReadTimeout,
+		WriteTimeout:        defaultWriteTimeout,
+		IdleTimeout:         defaultIdleTimeout,
+		ReadHeaderTimeout:   defaultReadHeaderTimeout,
+		MaxHeaderBytes:      defaultMaxHeaderBytes,
+		MaxRequestBodyBytes: defaultMaxRequestBodyBytes,
+	}
+}
+
+// newDriverHTTPServerAdapter builds a net/http server adapter for the given purpose with
+// the default limits.
+//
+// Takes purpose (serverPurpose) which names the server role.
+// Takes tlsConfig (*tls.Config) which wraps the listener, or nil for plain HTTP.
+//
+// Returns *driverHTTPServerAdapter which is ready to serve.
+func newDriverHTTPServerAdapter(purpose serverPurpose, tlsConfig *tls.Config) *driverHTTPServerAdapter {
+	return &driverHTTPServerAdapter{
+		purpose:     purpose,
+		tlsConfig:   tlsConfig,
+		limits:      serverLimits{},
+		server:      atomic.Pointer[http.Server]{},
+		onBound:     nil,
+		boundChan:   nil,
+		boundMu:     sync.Mutex{},
+		boundClosed: false,
+	}
+}
+
+// tlsConfigFromAdapterConfig turns a TLSAdapterConfig into the *tls.Config that wraps the
+// listener, with a minimum of TLS 1.2 and an ALPN list that defaults to HTTP/2 then
+// HTTP/1.1.
+//
+// Takes config (*TLSAdapterConfig) which provides the certificate callback and protocol
+// settings.
+//
+// Returns *tls.Config which is the resolved configuration.
+func tlsConfigFromAdapterConfig(config *TLSAdapterConfig) *tls.Config {
+	return &tls.Config{
+		GetCertificate: config.GetCertificate,
+		ClientAuth:     config.ClientAuth,
+		ClientCAs:      config.ClientCAs,
+		MinVersion:     max(config.MinVersion, tls.VersionTLS12),
+		NextProtos:     alpnProtocols(config.NextProtos),
+	}
 }
 
 // alpnProtocols resolves the ALPN list offered by a TLS listener.

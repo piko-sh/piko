@@ -1,0 +1,11 @@
+{
+  "description": "A partial whose Render returns an error fails the page: both variants must answer with a 500 and the error response rather than a 200 with an empty #app, and call Render once.",
+  "requestURL": "/main",
+  "expectedStatus": 500,
+  "shouldError": false,
+  "isFragment": false,
+  "expectedRenderCounts": {
+    "page": 1,
+    "broken": 1
+  }
+}

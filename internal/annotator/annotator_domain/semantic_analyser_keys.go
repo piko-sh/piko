@@ -829,6 +829,7 @@ func createIndexVariableIdentifier(name string, typeInfo *ast_domain.ResolvedTyp
 		IsMapAccess:             false,
 		IsTypeInstantiation:     false,
 		IsFullyPrerenderable:    false,
+		CollectionKind:          ast_domain.CollectionUnknown,
 	}
 	return identifier
 }
@@ -909,12 +910,12 @@ func tryExtractPositionFromPart(parts []ast_domain.TemplateLiteralPart, i int) [
 // Returns []ast_domain.TemplateLiteralPart which holds the position suffix as a single
 // literal part, or nil if no colon is found.
 func extractPositionFromLiteral(lit string) []ast_domain.TemplateLiteralPart {
-	index := strings.LastIndex(lit, ":")
-	if index < 0 {
+	_, after, found := strings.CutLast(lit, ":")
+	if !found {
 		return nil
 	}
 
-	position := lit[index:]
+	position := ":" + after
 	return []ast_domain.TemplateLiteralPart{{
 		Expression:       nil,
 		Literal:          position,

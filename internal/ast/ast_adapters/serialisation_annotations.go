@@ -221,6 +221,7 @@ func (s *encoder) addGoGenAnnotationFields(
 	ast_schema_gen.GoGeneratorAnnotationFBAddIsMapAccess(s.builder, ann.IsMapAccess)
 	ast_schema_gen.GoGeneratorAnnotationFBAddIsFullyPrerenderable(s.builder, ann.IsFullyPrerenderable)
 	ast_schema_gen.GoGeneratorAnnotationFBAddIsTypeInstantiation(s.builder, ann.IsTypeInstantiation)
+	ast_schema_gen.GoGeneratorAnnotationFBAddCollectionKind(s.builder, uint8(ann.CollectionKind))
 }
 
 // buildGoGeneratorAnnotation converts a Go generator annotation to FlatBuffers.
@@ -520,6 +521,11 @@ func (d *decoder) unpackGoGeneratorAnnotation(fb *ast_schema_gen.GoGeneratorAnno
 func (d *decoder) unpackGoGeneratorAnnotationTable(own ast_schema_gen.GoGeneratorAnnotationFB) (*ast_domain.GoGeneratorAnnotation, error) {
 	fb := &own
 
+	collectionKind := ast_domain.CollectionKind(fb.CollectionKind())
+	if collectionKind > ast_domain.CollectionMap {
+		return nil, fmt.Errorf("%w: unknown collection kind %d", errCorruptAST, collectionKind)
+	}
+
 	ann := &ast_domain.GoGeneratorAnnotation{
 		NeedsCSRF:               fb.NeedsCsrf(),
 		IsStatic:                fb.IsStatic(),
@@ -532,6 +538,7 @@ func (d *decoder) unpackGoGeneratorAnnotationTable(own ast_schema_gen.GoGenerato
 		IsMapAccess:             fb.IsMapAccess(),
 		IsFullyPrerenderable:    fb.IsFullyPrerenderable(),
 		IsTypeInstantiation:     fb.IsTypeInstantiation(),
+		CollectionKind:          collectionKind,
 		EffectiveKeyExpression:  nil,
 		DynamicCollectionInfo:   nil,
 		StaticCollectionLiteral: nil,
@@ -772,8 +779,7 @@ func (d *decoder) unpackPartialInvocationInfo(fb *ast_schema_gen.PartialInvocati
 	if fb == nil {
 		return nil, nil
 	}
-	own := *fb
-	fb = &own
+	fb = new(*fb)
 	info := &ast_domain.PartialInvocationInfo{
 		InvocationKey:        mem.String(fb.InvocationKey()),
 		PartialAlias:         mem.String(fb.PartialAlias()),
@@ -813,8 +819,7 @@ func (d *decoder) unpackPropValue(fb *ast_schema_gen.PropValueFB) (ast_domain.Pr
 	if fb == nil {
 		return ast_domain.PropValue{}, nil
 	}
-	own := *fb
-	fb = &own
+	fb = new(*fb)
 	pv := ast_domain.PropValue{
 		GoFieldName:       mem.String(fb.GoFieldName()),
 		IsLoopDependent:   fb.IsLoopDependent(),

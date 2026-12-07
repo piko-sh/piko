@@ -91,9 +91,14 @@ func TestDirectiveTypeString(t *testing.T) {
 		{expected: "Text", dtype: DirectiveText},
 		{expected: "Html", dtype: DirectiveHTML},
 		{expected: "Ref", dtype: DirectiveRef},
+		{expected: "Memo", dtype: DirectiveMemo},
+		{expected: "Slot", dtype: DirectiveSlot},
 		{expected: "Key", dtype: DirectiveKey},
 		{expected: "Context", dtype: DirectiveContext},
 		{expected: "Scaffold", dtype: DirectiveScaffold},
+		{expected: "Timeline", dtype: DirectiveTimeline},
+		{expected: "Unknown(999)", dtype: DirectiveType(999)},
+		{expected: "Unknown(-1)", dtype: DirectiveType(-1)},
 	}
 
 	for _, tt := range tests {

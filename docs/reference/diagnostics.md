@@ -568,11 +568,11 @@ Reported while templates are type-checked against their Go code, and while compo
 
 ### T112 Asset not found {#t112}
 
-**Warning.** An asset path could not be resolved, or an image's responsive attributes are incomplete.
+**Warning.** Piko could not resolve an asset path or generate responsive image variants.
 
-**When it is reported.** The path may use a module alias that cannot be expanded or point at a file that does not exist. For responsive images, densities needs width or sizes, and each density must look like x1, x2 or 2x.
+**When it is reported.** An asset path can point to a missing file or use an unknown module alias. The densities attribute requires width or sizes and values such as x1, x2 or 2x. Responsive attributes on `<piko:img>` or `<piko:picture>` require an asset path. Sources such as URLs are rendered without variants.
 
-**How to fix it.** Check the path and the file, and complete the responsive attributes the message names.
+**How to fix it.** Check the path and the attributes named in the warning. To generate image variants, use a project asset path such as src="@/lib/images/hero.jpg".
 
 ### T113 Asset profile not found {#t113}
 

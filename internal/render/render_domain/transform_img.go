@@ -30,6 +30,7 @@ import (
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/mem"
 	"piko.sh/piko/internal/registry/registry_dto"
+	"piko.sh/piko/internal/runeutil"
 )
 
 const (
@@ -57,6 +58,14 @@ const (
 
 	// defaultWidthCapacity is the initial slice capacity for image width variants.
 	defaultWidthCapacity = 8
+
+	// maxRememberedNonPipelineImageSources bounds how many image sources that are not asset
+	// paths are remembered, so each is logged once without the set growing forever.
+	maxRememberedNonPipelineImageSources = 1024
+
+	// maxLoggedImageSourceRunes bounds the length of an image source kept for logging,
+	// because the source can come from user data.
+	maxLoggedImageSourceRunes = 256
 )
 
 // srcsetCacheKey is a composite map key for the srcset cache. Using a struct key avoids
@@ -358,15 +367,7 @@ func renderPikoImg(ro *RenderOrchestrator, node *ast_domain.TemplateNode, qw *qt
 	}
 	var artefact *registry_dto.ArtefactMeta
 	if profile != nil {
-		if rctx.registry == nil {
-			rctx.diagnostics.AddWarning(
-				"renderPikoImg",
-				"No image provider configured; responsive image features disabled",
-				map[string]string{"src": attrs.src},
-			)
-		} else {
-			artefact = ro.registerDynamicAsset(rctx.originalCtx, attrs.src, profile, rctx)
-		}
+		artefact = ro.registerImageVariants(rctx, "renderPikoImg", ast_domain.TagPikoImg, attrs.src, profile)
 	}
 	hasSrcset := artefact != nil && len(artefact.DesiredProfiles) > 0
 
@@ -388,6 +389,87 @@ func renderPikoImg(ro *RenderOrchestrator, node *ast_domain.TemplateNode, qw *qt
 	qw.N().Z(selfClose)
 
 	return nil
+}
+
+// isPipelineImageSource reports whether an image src names an asset the asset pipeline
+// serves, so its responsive variants can be requested.
+//
+// Only module paths, which the generator produces from the @/ alias, qualify. Paths that
+// start with "/", absolute and protocol-relative URLs, data URIs and paths already under
+// the asset serve path are served as written, so variant URLs built from them, such as
+// "/img/x.png?v=image_w320_jpg", could never be answered.
+//
+// Takes src (string) which is the resolved image source.
+//
+// Returns bool which is true when variants can be served for src.
+func isPipelineImageSource(src string) bool {
+	return assetpath.NeedsTransform(src, assetpath.DefaultServePath)
+}
+
+// registerImageVariants registers the responsive profile of a piko:img or piko:picture so
+// its srcset variants can be served.
+//
+// A src that is not a pipeline asset, as decided by isPipelineImageSource, is not
+// registered, so the element is written with its src as given and no srcset. Static
+// sources are already reported when the template is compiled; a dynamic source is logged
+// at debug level once per source. A missing image provider is reported and disables
+// variants.
+//
+// Takes rctx (*renderContext) which provides the registry and diagnostics.
+// Takes location (string) which names the renderer in diagnostics.
+// Takes tagName (string) which is the element being rendered.
+// Takes src (string) which is the resolved image source.
+// Takes profile (*assetProfile) which describes the requested variants.
+//
+// Returns *registry_dto.ArtefactMeta which is the registered artefact, or nil when no
+// variants can be served.
+func (ro *RenderOrchestrator) registerImageVariants(
+	rctx *renderContext,
+	location string,
+	tagName string,
+	src string,
+	profile *assetProfile,
+) *registry_dto.ArtefactMeta {
+	if !isPipelineImageSource(src) {
+		ro.noteNonPipelineImageSource(rctx.originalCtx, tagName, src)
+		return nil
+	}
+	if rctx.registry == nil {
+		rctx.diagnostics.AddWarning(
+			location,
+			"No image provider configured; responsive image features disabled",
+			map[string]string{"src": src},
+		)
+		return nil
+	}
+	return ro.registerDynamicAsset(rctx.originalCtx, src, profile, rctx)
+}
+
+// noteNonPipelineImageSource logs, once per source, that an image with a profile is
+// served without responsive variants because its src is not an asset path.
+//
+// The source is clipped before it is remembered or logged, so neither the set nor the log
+// line can grow with a long source.
+//
+// Takes tagName (string) which is the element being rendered.
+// Takes src (string) which is the resolved image source.
+func (ro *RenderOrchestrator) noteNonPipelineImageSource(ctx context.Context, tagName string, src string) {
+	if ro.nonPipelineImageSources == nil {
+		return
+	}
+	clipped := runeutil.Truncate(src, maxLoggedImageSourceRunes)
+	if _, seen := ro.nonPipelineImageSources.Get(clipped); seen {
+		return
+	}
+	if err := ro.nonPipelineImageSources.Put(clipped, struct{}{}); err != nil {
+		ctx, l := logger_domain.From(ctx, log)
+		l.Trace(ctx, "Could not remember a non-pipeline image source", logger_domain.Error(err))
+		return
+	}
+	ctx, l := logger_domain.From(ctx, log)
+	l.Debug(ctx, "Image source is not an asset path, so it is served as written with no responsive variants",
+		logger_domain.String("tag", tagName),
+		logger_domain.String("src", clipped))
 }
 
 // renderCMSMediaImg renders a piko:img with a CMS media source. Uses pre-generated
@@ -653,6 +735,9 @@ func writeSrcsetAttribute(qw *qt.Writer, artefact *registry_dto.ArtefactMeta, ba
 
 	if len(*buffer) > 0 {
 		srcset := rctx.freezeToString(buffer)
+		if rctx.srcsetCache == nil {
+			rctx.srcsetCache = make(map[srcsetCacheKey]string, renderContextCacheCapacity)
+		}
 		rctx.srcsetCache[cacheKey] = srcset
 
 		qw.N().Z(space)
@@ -674,7 +759,7 @@ func hashDesiredProfiles(profiles []registry_dto.NamedProfile) uint64 {
 		return 0
 	}
 
-	h := getHasher()
+	h := newFNVHasher()
 
 	keys := getSortedProfileKeys(profiles)
 
@@ -697,7 +782,6 @@ func hashDesiredProfiles(profiles []registry_dto.NamedProfile) uint64 {
 
 	putSortedProfileKeys(keys)
 	sum := h.Sum64()
-	putHasher(h)
 	return sum
 }
 
@@ -793,22 +877,61 @@ func findProfileByKey(profiles []registry_dto.NamedProfile, key string) *registr
 	return nil
 }
 
-// getProfileDescriptor returns the descriptor value and suffix for a srcset entry.
+// getProfileDescriptor selects width before density for a srcset entry.
 //
-// Takes profile (*registry_dto.DesiredProfile) which contains the image profile to get
-// descriptor details from.
+// Takes profile (*registry_dto.DesiredProfile) which supplies the width and density tags.
 //
-// Returns value (string) which is the width or density descriptor value.
-// Returns suffix (byte) which is 'w' for width descriptors, or 0 for density.
-// Returns ok (bool) which is false when no valid descriptor is found.
+// Returns value (string) which holds the descriptor text before the suffix.
+// Returns suffix (byte) which is w for width, x for a normalised leading-x density, or
+// zero when no suffix is needed.
+// Returns ok (bool) which reports whether either tag was present.
 func getProfileDescriptor(profile *registry_dto.DesiredProfile) (value string, suffix byte, ok bool) {
 	if width, hasWidth := profile.ResultingTags.GetByName("width"); hasWidth {
 		return width, 'w', true
 	}
 	if density, hasDensity := profile.ResultingTags.GetByName("density"); hasDensity {
-		return density, 0, true
+		value, suffix = normaliseDensityDescriptor(density)
+		return value, suffix, true
 	}
 	return "", 0, false
+}
+
+// normaliseDensityDescriptor moves a leading x or X after an unsigned decimal density.
+// Other descriptors pass through unchanged.
+//
+// Takes density (string) which is the density tag value from a desired profile.
+//
+// Returns value (string) which is the descriptor body to write.
+// Returns suffix (byte) which is 'x' when a leading 'x'/'X' was moved to the end, or 0.
+func normaliseDensityDescriptor(density string) (value string, suffix byte) {
+	if len(density) >= 2 && (density[0] == 'x' || density[0] == 'X') && isPositiveDecimal(density[1:]) {
+		return density[1:], 'x'
+	}
+	return density, 0
+}
+
+// isPositiveDecimal checks the spelling of an unsigned decimal density, including zero.
+//
+// Takes value (string) which contains the numeric part of the descriptor.
+//
+// Returns bool which is true for ASCII digits with at most one decimal point and at least
+// one digit.
+func isPositiveDecimal(value string) bool {
+	hasDigit := false
+	hasDot := false
+	for i := range len(value) {
+		ch := value[i]
+		if ch >= '0' && ch <= '9' {
+			hasDigit = true
+			continue
+		}
+		if ch == '.' && !hasDot {
+			hasDot = true
+			continue
+		}
+		return false
+	}
+	return hasDigit
 }
 
 // appendSrcsetEntry appends a single srcset entry to the buffer.

@@ -1,0 +1,21 @@
+{
+  "description": "A page that embeds a partial whose Render fails answers with a 500 and the custom !500.pk page, never a 200 with an empty #app",
+  "requestURL": "/embeds",
+  "expectedStatus": 500,
+  "browserSteps": [
+    {
+      "action": "waitForSelector",
+      "selector": "#error-page"
+    },
+    {
+      "action": "checkText",
+      "selector": "h1",
+      "expected": "Server Error"
+    },
+    {
+      "action": "checkText",
+      "selector": "#error-message",
+      "expected": "Something went wrong on our end."
+    }
+  ]
+}

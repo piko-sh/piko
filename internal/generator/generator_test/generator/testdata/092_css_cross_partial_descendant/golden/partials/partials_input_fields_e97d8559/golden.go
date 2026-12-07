@@ -34,7 +34,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -76,9 +76,11 @@ var (
 func init() {
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("<div p-key=\"r.0\" class=\"input-group\" partial=\"partials_input_fields_e97d8559\" partial_name=\"input_fields\"><label partial=\"partials_input_fields_e97d8559\" p-key=\"r.0:0\">Name</label><input partial=\"partials_input_fields_e97d8559\" p-key=\"r.0:1\" type=\"text\" /></div>")
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
+	staticNode_2.IsHoisted = true
 	staticNode_2.PrerenderedHTML = []byte("<div p-key=\"r.1\" class=\"input-group\" partial=\"partials_input_fields_e97d8559\" partial_name=\"input_fields\"><label partial=\"partials_input_fields_e97d8559\" p-key=\"r.1:0\">Email</label><input partial=\"partials_input_fields_e97d8559\" p-key=\"r.1:1\" type=\"email\" /></div>")
 }
 func init() {

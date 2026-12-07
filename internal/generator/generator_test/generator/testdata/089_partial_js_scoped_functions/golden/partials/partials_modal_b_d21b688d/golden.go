@@ -35,7 +35,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -75,6 +75,7 @@ var (
 func init() {
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("<div p-key=\"r.0\" class=\"modal-b-wrapper\" partial=\"partials_modal_b_d21b688d\" partial_name=\"modal-b\"><p partial=\"partials_modal_b_d21b688d\" p-key=\"r.0:0\">Modal B content. This partial also has its own open() function.</p><button partial=\"partials_modal_b_d21b688d\" p-key=\"r.0:1\" class=\"open-b-btn\" p-on:click=\"eyJmIjoib3BlbiIsImEiOltdfQ\"> Open Modal B (local call) </button><div partial=\"partials_modal_b_d21b688d\" p-key=\"r.0:2\" class=\"modal-b-status\" id=\"modal-b-status\">Closed</div></div>")
 }
 func init() {

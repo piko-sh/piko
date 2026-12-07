@@ -38,15 +38,27 @@ var (
 		{Path: annotator_dto.CodegenFacadePackagePath, Qualifier: annotator_dto.CodegenFacadeQualifier},
 		{Path: annotator_dto.CodegenRuntimePackagePath, Qualifier: annotator_dto.CodegenRuntimeQualifier},
 		{Path: "piko.sh/safeconv", Qualifier: "safeconv"},
+		{Path: "slices", Qualifier: "slices"},
 		{Path: "sort", Qualifier: "sort"},
 		{Path: "strconv", Qualifier: "strconv"},
+		{Path: "strings", Qualifier: "strings"},
+		{Path: "sync", Qualifier: "sync"},
 	}
 
 	// codegenReservedDeclNames lists the package-level names generated code declares for
 	// every component.
 	codegenReservedDeclNames = []string{
 		annotator_dto.CodegenBuildASTDeclName,
+		annotator_dto.CodegenRenderDirectDeclName,
 		annotator_dto.CodegenCustomTagsDeclName,
+		annotator_dto.CodegenDirectBodyDeclName,
+		annotator_dto.CodegenBodyStateDeclName,
+		annotator_dto.CodegenBodyStatePoolDeclName,
+		annotator_dto.CodegenBodyStateRecvVarName,
+		annotator_dto.CodegenBufLocalVarName,
+		annotator_dto.CodegenEmitCtxVarName,
+		annotator_dto.CodegenSVGSymbolsDeclName,
+		annotator_dto.CodegenSVGCatalogueQualifier,
 	}
 
 	// codegenReservedDeclPrefixes lists the prefixes of the counted names generated code
@@ -57,6 +69,8 @@ var (
 		annotator_dto.CodegenStaticNodeNamePrefix,
 		annotator_dto.CodegenStaticAttrsNamePrefix,
 		annotator_dto.CodegenLoopIterNamePrefix,
+		annotator_dto.CodegenColdSVGMissNamePrefix,
+		annotator_dto.CodegenColdHoleNamePrefix,
 	}
 )
 
@@ -156,6 +170,15 @@ func findImportViolations(file *goast.File) []annotator_dto.CodegenViolation {
 			continue
 		}
 		qualifier := importQualifier(spec, path)
+		if qualifier == annotator_dto.CodegenSVGCatalogueQualifier && !strings.HasSuffix(path, "/dist/"+annotator_dto.CodegenSVGCatalogueQualifier) {
+			violations = append(violations, annotator_dto.CodegenViolation{
+				Node:         spec,
+				Name:         qualifier,
+				ImportPath:   path,
+				ReservedPath: "dist/" + annotator_dto.CodegenSVGCatalogueQualifier,
+			})
+			continue
+		}
 		reservedPath, reserved := codegenReservedQualifierPath(qualifier)
 		if !reserved || reservedPath == path {
 			continue

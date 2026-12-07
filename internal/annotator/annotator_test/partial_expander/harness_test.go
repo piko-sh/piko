@@ -93,7 +93,7 @@ func runTestCase(t *testing.T, tc testCase) {
 	require.NoError(t, err)
 
 	resolver := resolver_adapters.NewLocalModuleResolver(absSrcPath)
-	err = resolver.DetectLocalModule(context.Background())
+	err = resolver.DetectLocalModule(t.Context())
 	if err != nil && !os.IsNotExist(err) {
 		require.NoError(t, err)
 	}
@@ -122,7 +122,7 @@ func runTestCase(t *testing.T, tc testCase) {
 		require.NoError(t, err, "Failed to parse testspec.json for %s", tc.Name)
 	}
 
-	expansionResult, diagnostics, err := expander.Expand(context.Background(), graph, entryPointHashedName, true, false)
+	expansionResult, diagnostics, err := expander.Expand(t.Context(), graph, entryPointHashedName, true, false)
 
 	if topLevelSpec.ShouldError {
 		hasFatalError := err != nil
@@ -146,7 +146,7 @@ func runTestCase(t *testing.T, tc testCase) {
 
 	require.NoError(t, err, "Partial expansion failed with a fatal system error unexpectedly for test case: %s", tc.Name)
 	if ast_domain.HasErrors(diagnostics) {
-		formattedDiags := annotator_domain.FormatAllDiagnostics(diagnostics, graph.AllSourceContents)
+		formattedDiags := annotator_dto.FormatAllDiagnostics(diagnostics, graph.AllSourceContents)
 		t.Fatalf("Partial expansion produced unexpected critical diagnostics:\n%s", formattedDiags)
 	}
 	require.NotNil(t, expansionResult, "ExpansionResult should not be nil")
@@ -221,11 +221,11 @@ func setupTestEnvironment(t *testing.T, tc testCase, resolver resolver_domain.Re
 	cache := annotator_adapters.NewComponentCache()
 	graphBuilder := annotator_domain.NewGraphBuilder(resolver, fsReader, cache, annotator_domain.AnnotatorPathsConfig{}, false)
 
-	graph, graphDiags, err := graphBuilder.Build(context.Background(), []string{entryPointModulePath})
+	graph, graphDiags, err := graphBuilder.Build(t.Context(), []string{entryPointModulePath})
 	require.NoError(t, err)
 	require.False(t, ast_domain.HasErrors(graphDiags), "Graph building produced unexpected errors")
 
-	absEntryFilePath, err := resolver.ResolvePKPath(context.Background(), entryPointModulePath, "")
+	absEntryFilePath, err := resolver.ResolvePKPath(t.Context(), entryPointModulePath, "")
 	require.NoError(t, err)
 
 	entryPointHashedName, ok := graph.PathToHashedName[absEntryFilePath]
@@ -333,7 +333,7 @@ func assertNode(
 	}
 
 	if details.TextContentContains != nil {
-		actualText := node.RawText(context.Background())
+		actualText := node.RawText(t.Context())
 		assert.Contains(t, actualText, *details.TextContentContains, "TextContent mismatch for selector '%s'", tc.Name)
 	}
 
@@ -374,9 +374,10 @@ func assertNode(
 
 func generateAndCheckGoldenFiles(t *testing.T, tc testCase, expansionResult *annotator_dto.ExpansionResult) {
 	srcRootPath := filepath.Join(tc.Path, "src")
-	sanitisedAST := ast_domain.SanitiseForEncoding(expansionResult.FlattenedAST, srcRootPath)
+	sanitisedAST, sanitiseErr := ast_domain.SanitiseForEncoding(expansionResult.FlattenedAST, srcRootPath)
+	require.NoError(t, sanitiseErr)
 	ast_domain.SortAttributesByName(sanitisedAST)
-	actualASTDump := ast_domain.DumpAST(context.Background(), sanitisedAST)
+	actualASTDump := ast_domain.DumpAST(t.Context(), sanitisedAST)
 	actualASTCompile := ast_domain.SerialiseASTToGoFileContent(sanitisedAST, "testgolden")
 
 	goldenASTPath := filepath.Join(tc.Path, "golden.ast")

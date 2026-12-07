@@ -21,6 +21,7 @@
 package pdfwriter_domain
 
 import (
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -863,4 +864,71 @@ func TestLineTo(t *testing.T) {
 	got := stream.String()
 	want := "30 40 l\n"
 	assert.Equal(t, want, got)
+}
+
+func TestAppendPdfFloat_AppendsToExistingBuffer(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name     string
+		expected string
+		value    float64
+	}{
+		{name: "whole number", value: 42, expected: "x=42"},
+		{name: "negative whole number", value: -7, expected: "x=-7"},
+		{name: "negative zero", value: math.Copysign(0, -1), expected: "x=0"},
+		{name: "fraction rounds to two places", value: 1.005, expected: "x=1.00"},
+		{name: "small negative fraction", value: -0.25, expected: "x=-0.25"},
+		{name: "not a number", value: math.NaN(), expected: "x=0"},
+		{name: "positive infinity", value: math.Inf(1), expected: "x=0"},
+		{name: "negative infinity", value: math.Inf(-1), expected: "x=0"},
+		{name: "positive 2^63 clamped", value: math.Ldexp(1, 63), expected: "x=1000000000000000"},
+		{name: "negative 2^63 clamped", value: -math.Ldexp(1, 63), expected: "x=-1000000000000000"},
+		{name: "huge positive float clamped", value: 1e300, expected: "x=1000000000000000"},
+		{name: "huge negative float clamped", value: -1e300, expected: "x=-1000000000000000"},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, testCase.expected, string(appendPdfFloat([]byte("x="), testCase.value)))
+			assert.Equal(t, fmt.Sprintf("x=%s", formatFloat(testCase.value)), testCase.expected)
+		})
+	}
+}
+
+func TestContentStream_WriteGlyphHex(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		expected string
+		glyphID  uint16
+	}{
+		{glyphID: 0, expected: "<0000>"},
+		{glyphID: 0x24, expected: "<0024>"},
+		{glyphID: 0xABCD, expected: "<ABCD>"},
+		{glyphID: 0xFFFF, expected: "<FFFF>"},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.expected, func(t *testing.T) {
+			t.Parallel()
+			stream := &ContentStream{}
+			stream.writeGlyphHex(testCase.glyphID)
+			assert.Equal(t, testCase.expected, stream.String())
+			assert.Equal(t, fmt.Sprintf("<%04X>", testCase.glyphID), stream.String())
+		})
+	}
+}
+
+func TestContentStream_ReusesScratchAcrossNumbers(t *testing.T) {
+	t.Parallel()
+
+	stream := &ContentStream{}
+	stream.writeFloat(123456.75)
+	stream.builder.WriteByte(' ')
+	stream.writeInt(-9)
+	stream.builder.WriteByte(' ')
+	stream.writeFloat(1)
+	assert.Equal(t, "123456.75 -9 1", stream.String())
 }

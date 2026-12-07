@@ -37,7 +37,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -56,7 +56,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_card_bfc4a3cfData_card_6529585e, partials_card_bfc4a3cfMeta_card_6529585e, partials_card_bfc4a3cfErr_card_6529585e := partials_card_bfc4a3cf.Render(r, props_card_6529585e)
 	if partials_card_bfc4a3cfErr_card_6529585e != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_card_bfc4a3cfErr_card_6529585e.Error(), "R002", "", "Partial Render() error for partials_card_bfc4a3cf", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_card_bfc4a3cfErr_card_6529585e}, diagnostics
 	}
 	_ = partials_card_bfc4a3cfData_card_6529585e
 	_ = partials_card_bfc4a3cfMeta_card_6529585e
@@ -107,10 +107,12 @@ func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "counter"}, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_counter_4804705c"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "counter"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("<button partial=\"partials_counter_4804705c\" p-key=\"r.0:0\" class=\"counter-direct\" p-on:click=\"eyJmIjoicmVjb3JkQ2xpY2siLCJhIjpbXX0\">Direct</button>")
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_card_bfc4a3cf"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "card"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "card"}}
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
+	staticNode_2.IsHoisted = true
 	staticNode_2.PrerenderedHTML = []byte("<button partial=\"partials_card_bfc4a3cf partials_counter_4804705c\" p-key=\"r.0:1:0\" class=\"counter-slotted\" p-on:click=\"eyJmIjoicmVjb3JkQ2xpY2siLCJhIjpbXX0\">Slotted</button>")
 }
 func init() {

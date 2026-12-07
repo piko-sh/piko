@@ -23,13 +23,29 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"hash/fnv"
+	"html"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	qt "github.com/valyala/quicktemplate"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/svgasset"
+)
+
+const (
+	sharedSVGRenders = 3
+	sharedSVGID      = "shared-icon"
+)
+
+var (
+	sharedSVGNodeAttributes = [][]ast_domain.HTMLAttribute{
+		{{Name: "src", Value: sharedSVGID}},
+		{{Name: "src", Value: sharedSVGID}, {Name: "class", Value: "user &amp; more"}},
+		{{Name: "src", Value: sharedSVGID}, {Name: "title", Value: "override &#34;quoted&#34;"}, {Name: "width", Value: "48"}},
+		{{Name: "src", Value: sharedSVGID}, {Name: "class", Value: "a"}, {Name: "fill", Value: "red"}, {Name: "data-x", Value: "&lt;y&gt;"}},
+	}
 )
 
 func TestRenderPikoSvg_LoadsSVGFromRegistry(t *testing.T) {
@@ -1112,16 +1128,44 @@ func TestWriteSVGWithAttrs_FormatsCorrectly(t *testing.T) {
 	assert.Contains(t, output, "</use></svg>")
 }
 
-func TestWriteSVGWithAttrs_EscapesArtefactID(t *testing.T) {
+func TestWriteSVGWithAttrs_WritesEscapedArtefactIDVerbatim(t *testing.T) {
 	var buffer bytes.Buffer
 	qw := qt.AcquireWriter(&buffer)
 	defer qt.ReleaseWriter(qw)
 
-	writeSVGWithAttrs(qw, "", `icon<script>`)
+	writeSVGWithAttrs(qw, "", html.EscapeString(`icon<script>`))
 
 	output := buffer.String()
 	assert.Contains(t, output, "&lt;script&gt;")
 	assert.NotContains(t, output, "<script>")
+	assert.NotContains(t, output, "&amp;lt;", "escaped ID must not be escaped a second time")
+}
+
+func TestRenderPikoSvg_EscapesArtefactIDWithOrWithoutTheLoadTimeCopy(t *testing.T) {
+	rawID := `icon"<quote>`
+	node := &ast_domain.TemplateNode{
+		NodeType:   ast_domain.NodeElement,
+		TagName:    "piko:svg",
+		Attributes: []ast_domain.HTMLAttribute{{Name: "src", Value: rawID}},
+	}
+
+	render := func(registry *MockRegistryPort) string {
+		rctx := NewTestRenderContextBuilder().WithRegistry(registry).Build()
+		var buffer bytes.Buffer
+		qw := qt.AcquireWriter(&buffer)
+		defer qt.ReleaseWriter(qw)
+		require.NoError(t, renderPikoSvg(nil, node, qw, rctx))
+		return buffer.String()
+	}
+
+	builder := newTestRegistryBuilder().withSVG(rawID, "<path/>")
+	builder.svgData[rawID].EscapedArtefactID = ""
+	withoutCopy := render(builder.build())
+	builder.svgData[rawID].EscapedArtefactID = ast_domain.EscapeStaticHTML(rawID)
+	withCopy := render(builder.build())
+
+	assert.Equal(t, withoutCopy, withCopy)
+	assert.Contains(t, withCopy, `<use href="#`+ast_domain.EscapeStaticHTML(rawID)+`">`)
 }
 
 func TestMergeAndCacheAttrs_CachesResult(t *testing.T) {
@@ -1743,11 +1787,11 @@ func TestHashSingleAttrRef(t *testing.T) {
 	t.Run("static ref is deterministic", func(t *testing.T) {
 		ref := attributeReference{name: "id", value: "test"}
 
-		h1 := fnv.New64()
+		h1 := newFNVHasher()
 		hashSingleAttrRef(h1, &ref)
 		sum1 := h1.Sum64()
 
-		h2 := fnv.New64()
+		h2 := newFNVHasher()
 		hashSingleAttrRef(h2, &ref)
 		sum2 := h2.Sum64()
 
@@ -1760,7 +1804,7 @@ func TestHashSingleAttrRef(t *testing.T) {
 
 		ref := attributeReference{name: "fill", writer: dw}
 
-		h := fnv.New64()
+		h := newFNVHasher()
 		hashSingleAttrRef(h, &ref)
 		result := h.Sum64()
 
@@ -1771,10 +1815,10 @@ func TestHashSingleAttrRef(t *testing.T) {
 		ref1 := attributeReference{name: "id", value: "alpha"}
 		ref2 := attributeReference{name: "id", value: "beta"}
 
-		h1 := fnv.New64()
+		h1 := newFNVHasher()
 		hashSingleAttrRef(h1, &ref1)
 
-		h2 := fnv.New64()
+		h2 := newFNVHasher()
 		hashSingleAttrRef(h2, &ref2)
 
 		assert.NotEqual(t, h1.Sum64(), h2.Sum64())
@@ -1786,7 +1830,7 @@ func TestHashWriterValue(t *testing.T) {
 		dw := &ast_domain.DirectWriter{Name: "class"}
 		dw.AppendString("icon")
 
-		h := fnv.New64()
+		h := newFNVHasher()
 		hashWriterValue(h, dw)
 		result := h.Sum64()
 
@@ -1798,7 +1842,7 @@ func TestHashWriterValue(t *testing.T) {
 		dw.AppendString("prefix-")
 		dw.AppendInt(42)
 
-		h := fnv.New64()
+		h := newFNVHasher()
 		hashWriterValue(h, dw)
 		result := h.Sum64()
 
@@ -1812,10 +1856,10 @@ func TestHashWriterValue(t *testing.T) {
 		dw2 := &ast_domain.DirectWriter{Name: "class"}
 		dw2.AppendString("icon")
 
-		h1 := fnv.New64()
+		h1 := newFNVHasher()
 		hashWriterValue(h1, dw1)
 
-		h2 := fnv.New64()
+		h2 := newFNVHasher()
 		hashWriterValue(h2, dw2)
 
 		assert.Equal(t, h1.Sum64(), h2.Sum64())
@@ -1828,10 +1872,10 @@ func TestHashWriterValue(t *testing.T) {
 		dw2 := &ast_domain.DirectWriter{Name: "class"}
 		dw2.AppendString("bar")
 
-		h1 := fnv.New64()
+		h1 := newFNVHasher()
 		hashWriterValue(h1, dw1)
 
-		h2 := fnv.New64()
+		h2 := newFNVHasher()
 		hashWriterValue(h2, dw2)
 
 		assert.NotEqual(t, h1.Sum64(), h2.Sum64())
@@ -1843,7 +1887,7 @@ func TestHashWriterParts(t *testing.T) {
 		dw := &ast_domain.DirectWriter{Name: "test"}
 		dw.AppendString("hello")
 
-		h := fnv.New64()
+		h := newFNVHasher()
 		hashWriterParts(h, dw)
 
 		assert.NotEqual(t, uint64(0), h.Sum64())
@@ -1853,7 +1897,7 @@ func TestHashWriterParts(t *testing.T) {
 		dw := &ast_domain.DirectWriter{Name: "test"}
 		dw.AppendInt(999)
 
-		h := fnv.New64()
+		h := newFNVHasher()
 		hashWriterParts(h, dw)
 
 		assert.NotEqual(t, uint64(0), h.Sum64())
@@ -1863,7 +1907,7 @@ func TestHashWriterParts(t *testing.T) {
 		dw := &ast_domain.DirectWriter{Name: "test"}
 		dw.AppendBool(true)
 
-		h := fnv.New64()
+		h := newFNVHasher()
 		hashWriterParts(h, dw)
 
 		assert.NotEqual(t, uint64(0), h.Sum64())
@@ -1873,7 +1917,7 @@ func TestHashWriterParts(t *testing.T) {
 		dw := &ast_domain.DirectWriter{Name: "test"}
 		dw.AppendBool(false)
 
-		h := fnv.New64()
+		h := newFNVHasher()
 		hashWriterParts(h, dw)
 
 		assert.NotEqual(t, uint64(0), h.Sum64())
@@ -1883,7 +1927,7 @@ func TestHashWriterParts(t *testing.T) {
 		dw := &ast_domain.DirectWriter{Name: "test"}
 		dw.AppendFloat(3.14)
 
-		h := fnv.New64()
+		h := newFNVHasher()
 		hashWriterParts(h, dw)
 
 		assert.NotEqual(t, uint64(0), h.Sum64())
@@ -1893,7 +1937,7 @@ func TestHashWriterParts(t *testing.T) {
 		dw := &ast_domain.DirectWriter{Name: "test"}
 		dw.AppendPooledBytes(new([]byte("raw-bytes")))
 
-		h := fnv.New64()
+		h := newFNVHasher()
 		hashWriterParts(h, dw)
 
 		assert.NotEqual(t, uint64(0), h.Sum64())
@@ -1908,10 +1952,10 @@ func TestHashWriterParts(t *testing.T) {
 		dw2.AppendString("abc")
 		dw2.AppendInt(123)
 
-		h1 := fnv.New64()
+		h1 := newFNVHasher()
 		hashWriterParts(h1, dw1)
 
-		h2 := fnv.New64()
+		h2 := newFNVHasher()
 		hashWriterParts(h2, dw2)
 
 		assert.Equal(t, h1.Sum64(), h2.Sum64())
@@ -1924,10 +1968,10 @@ func TestHashWriterParts(t *testing.T) {
 		dw2 := &ast_domain.DirectWriter{Name: "test"}
 		dw2.AppendString("xyz")
 
-		h1 := fnv.New64()
+		h1 := newFNVHasher()
 		hashWriterParts(h1, dw1)
 
-		h2 := fnv.New64()
+		h2 := newFNVHasher()
 		hashWriterParts(h2, dw2)
 
 		assert.NotEqual(t, h1.Sum64(), h2.Sum64())
@@ -1940,10 +1984,10 @@ func TestHashWriterParts(t *testing.T) {
 		dw2 := &ast_domain.DirectWriter{Name: "test"}
 		dw2.AppendBool(false)
 
-		h1 := fnv.New64()
+		h1 := newFNVHasher()
 		hashWriterParts(h1, dw1)
 
-		h2 := fnv.New64()
+		h2 := newFNVHasher()
 		hashWriterParts(h2, dw2)
 
 		assert.NotEqual(t, h1.Sum64(), h2.Sum64())
@@ -2431,4 +2475,162 @@ func TestCollectClassesToBufFromWriters_EscapesEscapedBytes(t *testing.T) {
 	result := collectClassesToBufFromWriters(nil, []*ast_domain.DirectWriter{escaped, trusted})
 
 	assert.Equal(t, "icon&quot; onload=&quot;alert(1) &amp; &lt;b&gt; plain", string(result))
+}
+
+func TestCommentSafeText(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{name: "plain text is kept", input: "file not found", want: "file not found"},
+		{name: "a comment close is broken up", input: "bad --> <script>", want: "bad - -> <script>"},
+		{name: "a run of dashes leaves no double dash", input: "a----b", want: "a- - - -b"},
+		{name: "a comment open is broken up", input: "x <!-- y", want: "x < !- - y"},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			got := commentSafeText(testCase.input)
+			assert.Equal(t, testCase.want, got)
+			assert.NotContains(t, got, "--")
+		})
+	}
+}
+
+func TestTreePikoSVG_EscapesDecodedRootAttributes(t *testing.T) {
+	t.Parallel()
+
+	parsed, err := svgasset.Parse([]byte(`<svg xmlns="http://www.w3.org/2000/svg" aria-label="a&quot; onmouseover=&quot;alert(1)" class="x&quot;y" viewBox="0 0 1 1"><path d="M0 0"/></svg>`))
+	require.NoError(t, err)
+
+	output := string(appendMergedSvgAttributesInline(nil, loadedSVGAttributes(parsed.RootAttributes), nil, nil))
+
+	assert.NotContains(t, output, ` onmouseover="`)
+	assert.Contains(t, output, ` aria-label="a&quot; onmouseover=&quot;alert(1)"`)
+	assert.Contains(t, output, ` class="x&quot;y"`)
+}
+
+func TestTreePikoSVG_StaticMergeMatchesSVGAsset(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name      string
+		source    string
+		userAttrs []svgasset.Attr
+	}{
+		{
+			name:   "plain attributes",
+			source: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none"><path d="M0 0"/></svg>`,
+			userAttrs: []svgasset.Attr{
+				{Name: "width", Value: "24"},
+			},
+		},
+		{
+			name:   "entities in root and user attributes",
+			source: `<svg xmlns="http://www.w3.org/2000/svg" aria-label="a&quot; onmouseover=&quot;alert(1)" data-x="&lt;b&gt; &amp; &#39;c&#39;"><path d="M0 0"/></svg>`,
+			userAttrs: []svgasset.Attr{
+				{Name: "title", Value: `Tom & "Jerry"`},
+				{Name: "data-y", Value: `<i>'q'</i>`},
+			},
+		},
+		{
+			name:   "class merge with overrides",
+			source: `<svg xmlns="http://www.w3.org/2000/svg" class="icon a&amp;b" fill="red" stroke="blue"><path d="M0 0"/></svg>`,
+			userAttrs: []svgasset.Attr{
+				{Name: "class", Value: `big icon`},
+				{Name: "fill", Value: `green & gold`},
+			},
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			parsed, err := svgasset.Parse([]byte(testCase.source))
+			require.NoError(t, err)
+
+			nodeAttributes := make([]ast_domain.HTMLAttribute, 0, len(testCase.userAttrs))
+			for _, attribute := range testCase.userAttrs {
+				nodeAttributes = append(nodeAttributes, ast_domain.HTMLAttribute{Name: attribute.Name, Value: ast_domain.EscapeStaticHTML(attribute.Value)})
+			}
+
+			tree := string(appendMergedSvgAttributesInline(nil, loadedSVGAttributes(parsed.RootAttributes), nodeAttributes, nil))
+			assert.Equal(t, svgasset.FormatMergedSVGAttributes(parsed.RootAttributes, testCase.userAttrs), tree)
+		})
+	}
+}
+
+func loadedSVGAttributes(rootAttributes []svgasset.Attr) []ast_domain.HTMLAttribute {
+	attributes := make([]ast_domain.HTMLAttribute, 0, len(rootAttributes))
+	for _, attribute := range rootAttributes {
+		attributes = append(attributes, ast_domain.HTMLAttribute{Name: attribute.Name, Value: attribute.Value})
+	}
+	return attributes
+}
+
+func TestRenderPikoSvg_LeavesTheRegistrysParsedSVGUnchanged(t *testing.T) {
+	t.Parallel()
+
+	assertRenderLeavesParsedSVGUnchanged(t, []ast_domain.HTMLAttribute{
+		{Name: "viewBox", Value: "0 0 24 24"},
+		{Name: "class", Value: `icon "quoted" & <b>`},
+		{Name: "title", Value: `Tom & "Jerry"`},
+		{Name: "fill", Value: "currentColor"},
+		{Name: "width", Value: "24"},
+	})
+}
+
+func FuzzRenderPikoSvg_LeavesTheRegistrysParsedSVGUnchanged(f *testing.F) {
+	f.Add("icon", "Title", "0 0 24 24")
+	f.Add(`icon "quoted" & <b>`, `Tom & "Jerry"`, "0 0 10 10")
+	f.Add("a&amp;b", "&lt;script&gt;", "")
+	f.Add("", "\xff\xfe", "0 0 1 1")
+	f.Add("  spaced   classes  ", "'single'", "x")
+
+	f.Fuzz(func(t *testing.T, rootClass string, rootTitle string, viewBox string) {
+		assertRenderLeavesParsedSVGUnchanged(t, []ast_domain.HTMLAttribute{
+			{Name: "viewBox", Value: viewBox},
+			{Name: "class", Value: rootClass},
+			{Name: "title", Value: rootTitle},
+			{Name: "width", Value: "24"},
+		})
+	})
+}
+
+func assertRenderLeavesParsedSVGUnchanged(t *testing.T, rootAttributes []ast_domain.HTMLAttribute) {
+	t.Helper()
+	builder := newTestRegistryBuilder().withSVG(sharedSVGID, `<path d="M0 0"/>`, rootAttributes...)
+	registry := builder.build()
+	shared := builder.svgData[sharedSVGID]
+	snapshot := *shared
+	snapshot.Attributes = slices.Clone(shared.Attributes)
+
+	orchestrator := NewTestOrchestratorBuilder().WithRegistry(registry).Build()
+	sharedContext := NewTestRenderContextBuilder().WithRegistry(registry).Build()
+	for _, attributes := range sharedSVGNodeAttributes {
+		node := &ast_domain.TemplateNode{TagName: "piko:svg", Attributes: slices.Clone(attributes)}
+		first := renderSharedSVG(t, orchestrator, node, sharedContext)
+		for range sharedSVGRenders {
+			assert.Equal(t, first, renderSharedSVG(t, orchestrator, node, sharedContext),
+				"a repeated render with a shared context must give the same bytes")
+			freshContext := NewTestRenderContextBuilder().WithRegistry(registry).Build()
+			assert.Equal(t, first, renderSharedSVG(t, orchestrator, node, freshContext),
+				"a render with a fresh context must give the same bytes")
+		}
+	}
+	assert.Equal(t, snapshot, *shared, "rendering must not change the parsed SVG the registry caches")
+}
+
+func renderSharedSVG(t *testing.T, orchestrator *RenderOrchestrator, node *ast_domain.TemplateNode, renderContext *TestRenderContext) string {
+	t.Helper()
+	var buffer bytes.Buffer
+	writer := qt.AcquireWriter(&buffer)
+	err := renderPikoSvg(orchestrator, node, writer, renderContext)
+	qt.ReleaseWriter(writer)
+	require.NoError(t, err)
+	return buffer.String()
 }

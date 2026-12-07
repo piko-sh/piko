@@ -22,7 +22,9 @@ import (
 	"context"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -289,4 +291,79 @@ func TestRegistryService_UpsertArtefact_ProfileMerge(t *testing.T) {
 
 		assert.Equal(t, []string{"image_w640_webp", "placeholder", "gzip"}, profileNames(f.storedArtefact(t).DesiredProfiles))
 	})
+}
+
+func TestRegistryService_UpsertArtefact_ConcurrentMergesKeepEveryProfile(t *testing.T) {
+	const (
+		artefactID       = "example.com/site/lib/img/banner.png"
+		storageBackendID = "local_disk_cache"
+		readerWait       = 300 * time.Millisecond
+	)
+	f := newStatefulUpsertFixture()
+	_, err := f.service.UpsertArtefact(f.testContext, artefactID, artefactID, nil, storageBackendID,
+		[]registry_dto.NamedProfile{namedProfile("image_w320_webp", "image-transform")})
+	require.NoError(t, err)
+
+	storedRead := f.metaStore.GetArtefactFunc
+	var readers sync.WaitGroup
+	var readCount atomic.Int32
+	readers.Add(2)
+	f.metaStore.GetArtefactFunc = func(ctx context.Context, id string) (*registry_dto.ArtefactMeta, error) {
+		artefact, readErr := storedRead(ctx, id)
+		if readCount.Add(1) <= 2 {
+			readers.Done()
+			waitWithTimeout(&readers, readerWait)
+		}
+		return artefact, readErr
+	}
+
+	var upserts sync.WaitGroup
+	for _, name := range []string{"image_w640_webp", "image_w1280_webp"} {
+		upserts.Go(func() {
+			_, upsertErr := f.service.UpsertArtefact(f.testContext, artefactID, artefactID, nil, storageBackendID,
+				[]registry_dto.NamedProfile{namedProfile(name, "image-transform")}, registry_domain.WithProfileMerge())
+			assert.NoError(t, upsertErr)
+		})
+	}
+	upserts.Wait()
+
+	assert.ElementsMatch(t, []string{"image_w320_webp", "image_w640_webp", "image_w1280_webp"},
+		profileNames(f.storedArtefact(t).DesiredProfiles),
+		"two merges racing on one artefact must not lose either profile, or tasks for the lost one fail")
+}
+
+func waitWithTimeout(group *sync.WaitGroup, timeout time.Duration) {
+	done := make(chan struct{})
+	go func() {
+		group.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(timeout):
+	}
+}
+
+func TestRegistryService_UpsertArtefact_KeepsRenderProfiles(t *testing.T) {
+	const (
+		artefactID       = "example.com/site/assets/mascot.png"
+		storageBackendID = "local_disk_cache"
+	)
+	renderProfile := namedProfile("webp@x1", "image-transform")
+	registry_dto.MarkRenderRegistered(&renderProfile.Profile)
+	f := newStatefulUpsertFixture()
+	_, err := f.service.UpsertArtefact(f.testContext, artefactID, artefactID, nil, storageBackendID,
+		[]registry_dto.NamedProfile{namedProfile("image_w220_webp", "image-transform"), namedProfile("gzip", "compress-gzip")})
+	require.NoError(t, err)
+	_, err = f.service.UpsertArtefact(f.testContext, artefactID, artefactID, nil, storageBackendID,
+		[]registry_dto.NamedProfile{renderProfile}, registry_domain.WithProfileMerge())
+	require.NoError(t, err)
+
+	rebuilt, err := f.service.UpsertArtefact(f.testContext, artefactID, artefactID, nil, storageBackendID,
+		[]registry_dto.NamedProfile{namedProfile("image_w240_webp", "image-transform")})
+	require.NoError(t, err)
+
+	assert.Equal(t, []string{"image_w240_webp", "webp@x1"}, profileNames(rebuilt.DesiredProfiles),
+		"a build replaces the build's own profiles but keeps the ones renders registered, which no build would restore")
+	assert.Equal(t, []string{"image_w240_webp", "webp@x1"}, profileNames(f.storedArtefact(t).DesiredProfiles))
 }

@@ -65,6 +65,14 @@ type expansionContext struct {
 	// scopedCSSBlocks maps entry point hashed names to their scoped CSS content.
 	scopedCSSBlocks map[string]string
 
+	// styledScopeIDs tracks every component scope ID that received at least one scoped CSS
+	// rule.
+	styledScopeIDs map[string]struct{}
+
+	// scopeSelectorFilters maps each styled component scope ID to its merged conservative
+	// selector reachability filter.
+	scopeSelectorFilters map[string]annotator_dto.ScopeSelectorFilter
+
 	// uniqueInvocations maps invocation keys to partial invocations for deduplication.
 	uniqueInvocations map[string]*annotator_dto.PartialInvocation
 
@@ -216,6 +224,45 @@ func (ec *expansionContext) assembleFinalCSS() (string, error) {
 	return strings.TrimSpace(finalCSS.String()), nil
 }
 
+// recordStyledScope marks scopeID as styled and merges filter into its conservative
+// selector reachability filter.
+//
+// Takes scopeID (string) which identifies the styled component scope.
+// Takes filter (annotator_dto.ScopeSelectorFilter) which describes the block's scoped
+// selectors.
+func (ec *expansionContext) recordStyledScope(scopeID string, filter annotator_dto.ScopeSelectorFilter) {
+	if scopeID == "" {
+		return
+	}
+	ec.styledScopeIDs[scopeID] = struct{}{}
+	if filter.ScopeID == "" {
+		filter.ScopeID = scopeID
+	}
+	if existing, exists := ec.scopeSelectorFilters[scopeID]; exists {
+		ec.scopeSelectorFilters[scopeID] = annotator_dto.MergeScopeSelectorFilters(existing, filter)
+		return
+	}
+	ec.scopeSelectorFilters[scopeID] = filter
+}
+
+// scopedCSSSummary returns the sorted, deduplicated summary of every scope ID that
+// received at least one scoped CSS rule during this expansion, together with conservative
+// selector reachability filters.
+//
+// Returns annotator_dto.ScopedCSSSummary holding the styled scope IDs and filters.
+func (ec *expansionContext) scopedCSSSummary() annotator_dto.ScopedCSSSummary {
+	if len(ec.styledScopeIDs) == 0 {
+		return annotator_dto.ScopedCSSSummary{StyledScopeIDs: nil, SelectorFilters: nil}
+	}
+	filters := make([]annotator_dto.ScopeSelectorFilter, 0, len(ec.scopeSelectorFilters))
+	for scopeID := range ec.styledScopeIDs {
+		if filter, ok := ec.scopeSelectorFilters[scopeID]; ok {
+			filters = append(filters, filter)
+		}
+	}
+	return annotator_dto.NewScopedCSSSummaryWithFilters(slices.Collect(maps.Keys(ec.styledScopeIDs)), filters)
+}
+
 // getSortedPartialInvocations returns the unique invocations sorted by key.
 //
 // Returns []*annotator_dto.PartialInvocation which contains the invocations in
@@ -314,17 +361,22 @@ func newExpansionContext(
 	}
 
 	expCtx := &expansionContext{
-		expander:          exp,
-		graph:             graph,
-		scopedCSSBlocks:   make(map[string]string, initialScopedCSSCapacity),
-		uniqueInvocations: make(map[string]*annotator_dto.PartialInvocation, initialInvocationsCapacity),
-		globalCSSBlocks:   make(map[string]string, initialGlobalCSSCapacity),
-		invocationOrder:   make([]string, 0, initialOrderCapacity),
-		expansionPath:     []string{mainComponent.SourcePath},
-		diagnostics:       make([]*ast_domain.Diagnostic, 0, initialExpansionDiagnosticsCapacity),
+		expander:             exp,
+		graph:                graph,
+		scopedCSSBlocks:      make(map[string]string, initialScopedCSSCapacity),
+		styledScopeIDs:       make(map[string]struct{}, initialScopedCSSCapacity),
+		scopeSelectorFilters: make(map[string]annotator_dto.ScopeSelectorFilter, initialScopedCSSCapacity),
+		uniqueInvocations:    make(map[string]*annotator_dto.PartialInvocation, initialInvocationsCapacity),
+		globalCSSBlocks:      make(map[string]string, initialGlobalCSSCapacity),
+		invocationOrder:      make([]string, 0, initialOrderCapacity),
+		expansionPath:        []string{mainComponent.SourcePath},
+		diagnostics:          make([]*ast_domain.Diagnostic, 0, initialExpansionDiagnosticsCapacity),
 	}
 
-	astToExpand := mainComponent.Template.DeepClone()
+	astToExpand, err := mainComponent.Template.DeepClone()
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("entry point component '%s': %w", mainComponent.SourcePath, err)
+	}
 	stampNodesWithPackage(astToExpand.RootNodes, entryPointHashedName, mainComponent.SourcePath)
 
 	return expCtx, mainComponent, astToExpand, nil

@@ -225,7 +225,8 @@ func TestArenaLifecycleWithDeepClone(t *testing.T) {
 
 				originalAST.RootNodes = append(originalAST.RootNodes, node)
 
-				clonedAST := originalAST.DeepClone()
+				clonedAST, cloneErr := originalAST.DeepClone()
+				require.NoError(t, cloneErr)
 
 				PutTree(originalAST)
 

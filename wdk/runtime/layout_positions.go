@@ -26,10 +26,12 @@ import (
 	"strings"
 
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/bootstrap/runtimeservices"
 	"piko.sh/piko/internal/layouter/layouter_adapters"
 	"piko.sh/piko/internal/layouter/layouter_domain"
 	"piko.sh/piko/internal/layouter/layouter_dto"
 	"piko.sh/piko/internal/pagecontract/pagecontract_adapters"
+	"piko.sh/piko/internal/render/render_domain"
 	"piko.sh/piko/internal/templater/templater_adapters"
 	"piko.sh/piko/internal/templater/templater_domain"
 	"piko.sh/piko/internal/templater/templater_dto"
@@ -71,6 +73,12 @@ type LayoutPositionRect struct {
 
 // LayoutPositionConfig configures the layout position extraction pipeline.
 type LayoutPositionConfig struct {
+	// BodyRenderer renders the compiled page body before layout.
+	//
+	// When nil, the running app supplies its renderer, asset registry and CSRF service. With
+	// no running app, the default renderer uses fallback output for piko:svg and piko:img.
+	BodyRenderer LayoutBodyRenderer
+
 	// ManifestPath is the path to the compiled manifest file (e.g. dist/manifest.bin).
 	ManifestPath string
 
@@ -113,6 +121,10 @@ type LayoutPositionConfig struct {
 	// page-relative coordinates and include a PageIndex.
 	Paginate bool
 }
+
+// LayoutBodyRenderer renders a page's compiled body to HTML. The app's render
+// orchestrator implements it.
+type LayoutBodyRenderer = runtimeservices.BodyRenderer
 
 // ExtractLayoutPositions loads a compiled manifest, gets the post-codegen AST for the
 // specified page, runs the CSS resolution and layout pipeline, and returns element
@@ -194,9 +206,46 @@ func loadLayoutAST(ctx context.Context, config LayoutPositionConfig) (*ast_domai
 		WithContext(ctx).
 		Build()
 	tree, _ := entry.GetASTRoot(requestData)
+	tree, err = materialiseDirectBodyAST(ctx, layoutBodyRenderer(config), tree, config.RequestPath)
+	if err != nil {
+		return nil, "", err
+	}
 	styling := entry.GetStyling()
 
 	return tree, styling, nil
+}
+
+// materialiseDirectBodyAST parses a compiled body into nodes for layout.
+//
+// Takes renderer (LayoutBodyRenderer) which renders the compiled body.
+// Takes tree (*ast_domain.TemplateAST) which may carry a compiled DirectBody.
+// Takes sourceName (string) which identifies the page in errors and parsed locations.
+//
+// Returns *ast_domain.TemplateAST which holds the parsed nodes. A nil tree, a tree with
+// existing roots or a tree without a compiled body passes through unchanged.
+// Returns error when rendering or parsing the compiled body fails.
+func materialiseDirectBodyAST(
+	ctx context.Context,
+	renderer LayoutBodyRenderer,
+	tree *ast_domain.TemplateAST,
+	sourceName string,
+) (*ast_domain.TemplateAST, error) {
+	if tree == nil || tree.DirectBody == nil || len(tree.RootNodes) > 0 {
+		return tree, nil
+	}
+	bodyHTML, err := renderer.RenderDirectBodyToString(ctx, tree, sourceName)
+	if err != nil {
+		return nil, fmt.Errorf("materialising direct body for %q: %w", sourceName, err)
+	}
+	parsed, err := ast_domain.ParseWithOptions(ctx, bodyHTML, sourceName, nil, &ast_domain.ParseOptions{
+		RawMode:                true,
+		DecodeStaticAttributes: true,
+		PreserveRawText:        true,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("parsing materialised body for %q: %w", sourceName, err)
+	}
+	return parsed, nil
 }
 
 // buildLayoutBoxTree creates font metrics, resolves CSS, and builds the box tree for
@@ -251,6 +300,7 @@ func buildLayoutBoxTree(
 		PseudoStyles:   pseudoStyleMap,
 		ImageResolver:  imageResolver,
 		Limits:         nil,
+		Arena:          nil,
 		ViewportWidth:  viewportWidthPoints,
 		ViewportHeight: viewportHeightPoints,
 	})
@@ -433,9 +483,25 @@ func loadLayoutManifestStore(ctx context.Context, manifestPath string) (store *t
 	provider := pagecontract_adapters.NewFlatBufferManifestProvider(
 		manifestPath, pagecontract_adapters.WithFlatBufferManifestSandbox(sandbox),
 	)
-	store, err = templater_adapters.NewManifestStore(ctx, provider)
+	store, err = templater_adapters.LoadManifestStore(ctx, provider)
 	if err != nil {
 		return nil, fmt.Errorf("loading manifest: %w", err)
 	}
 	return store, nil
+}
+
+// layoutBodyRenderer picks the renderer for the page body: the configured one, then the
+// running app's, then a renderer without dependencies.
+//
+// Takes config (LayoutPositionConfig) which may name a renderer.
+//
+// Returns LayoutBodyRenderer which renders the compiled body.
+func layoutBodyRenderer(config LayoutPositionConfig) LayoutBodyRenderer {
+	if config.BodyRenderer != nil {
+		return config.BodyRenderer
+	}
+	if renderer, ok := runtimeservices.AppBodyRenderer(); ok {
+		return renderer
+	}
+	return render_domain.NewRenderOrchestrator(nil, nil, nil, nil)
 }

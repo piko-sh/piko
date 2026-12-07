@@ -61,6 +61,17 @@ type virtualisedComponent struct {
 
 	// shadowedAliases lists Piko import aliases a local declaration shadows, sorted.
 	shadowedAliases []string
+
+	// pureRenderSummary holds a bounded pure-value expression summary of Render's Response
+	// fields when Render is side-effect-free, or nil otherwise.
+	pureRenderSummary *annotator_dto.PureRenderSummary
+
+	// renderPurity holds syntactic purity facts for the component's Render function.
+	renderPurity annotator_dto.RenderPurityFacts
+
+	// hasPrimitiveQueryProps records whether Props has a named field with a parsable
+	// primitive type name and a non-empty query tag.
+	hasPrimitiveQueryProps bool
 }
 
 // virtualisationMemo remembers rewritten components across builds, so a build rewrites

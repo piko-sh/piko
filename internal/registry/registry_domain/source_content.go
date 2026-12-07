@@ -35,8 +35,14 @@ func ContentHash(data []byte) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// HoldsUnchangedSource checks whether the stored source hash and desired profiles already
-// match the requested upsert.
+// HoldsUnchangedSource checks whether a generation upsert of data would change nothing,
+// so it can be skipped.
+//
+// It holds when the desired profiles match, every stored source already holds data, and
+// all variants belong to one layer (one BuildRelease). An artefact holding several
+// layers, such as a build source beside an edit the dev server stored while running, is
+// never unchanged: a generation write supersedes the other layers (see planSourceWrite),
+// so skipping it would leave the runtime copy in charge.
 //
 // Takes artefact (*registry_dto.ArtefactMeta) which is the stored artefact, or nil when
 // there is none.
@@ -49,10 +55,20 @@ func HoldsUnchangedSource(artefact *registry_dto.ArtefactMeta, data []byte, desi
 	if artefact == nil || !profilesMatch(artefact.DesiredProfiles, desiredProfiles) {
 		return false
 	}
+	hash := ContentHash(data)
+	sourceHeld := false
 	for i := range artefact.ActualVariants {
-		if artefact.ActualVariants[i].VariantID == sourceVariantID {
-			return artefact.ActualVariants[i].ContentHash == ContentHash(data)
+		variant := &artefact.ActualVariants[i]
+		if variant.BuildRelease != artefact.ActualVariants[0].BuildRelease {
+			return false
 		}
+		if variant.VariantID != sourceVariantID {
+			continue
+		}
+		if variant.ContentHash != hash {
+			return false
+		}
+		sourceHeld = true
 	}
-	return false
+	return sourceHeld
 }

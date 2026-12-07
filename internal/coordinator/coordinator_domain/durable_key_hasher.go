@@ -29,6 +29,9 @@ const (
 	// durableKeySecondSeed seeds the second half of a durable key, so its two halves are
 	// independent hashes of the same fields.
 	durableKeySecondSeed uint64 = 0x9e3779b97f4a7c15
+
+	// durableKeyHalfBytes is the byte length of each 64-bit half of a 128-bit digest.
+	durableKeyHalfBytes = 8
 )
 
 // durableKeyHasher hashes the fields of a key that identifies a result across processes
@@ -64,8 +67,8 @@ func (h *durableKeyHasher) WriteString(field string) (int, error) {
 //
 // Returns string which is the 32-character digest.
 func (h *durableKeyHasher) hexSum() string {
-	var digest [16]byte
-	binary.BigEndian.PutUint64(digest[:8], h.first.Sum64())
-	binary.BigEndian.PutUint64(digest[8:], h.second.Sum64())
+	var digest [2 * durableKeyHalfBytes]byte
+	binary.BigEndian.PutUint64(digest[:durableKeyHalfBytes], h.first.Sum64())
+	binary.BigEndian.PutUint64(digest[durableKeyHalfBytes:], h.second.Sum64())
 	return hex.EncodeToString(digest[:])
 }

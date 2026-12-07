@@ -19,7 +19,9 @@
 package pikotest_domain_test
 
 import (
-	"context"
+	"bytes"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -40,7 +42,7 @@ func renderView(t *testing.T, nodes []*ast_domain.TemplateNode, metadata templat
 	}
 
 	tester := pikotest_domain.NewComponentTester(t, buildAST)
-	request := pikotest_domain.NewRequest("GET", "/test").Build(context.Background())
+	request := pikotest_domain.NewRequest("GET", "/test").Build(t.Context())
 	return tester.Render(request, nil)
 }
 
@@ -97,13 +99,13 @@ func TestTestView_AssertTitle(t *testing.T) {
 		{name: "empty title", title: "", expected: ""},
 	}
 
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
 			meta := templater_dto.InternalMetadata{
-				Title: tc.title,
+				Title: testCase.title,
 			}
 			view := renderView(t, nil, meta)
-			view.AssertTitle(tc.expected)
+			view.AssertTitle(testCase.expected)
 		})
 	}
 }
@@ -120,13 +122,13 @@ func TestTestView_AssertStatusCode(t *testing.T) {
 		{name: "500 status", status: 500, expected: 500},
 	}
 
-	for _, tc := range tests {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, testCase := range tests {
+		t.Run(testCase.name, func(t *testing.T) {
 			meta := templater_dto.InternalMetadata{
-				Status: tc.status,
+				Status: testCase.status,
 			}
 			view := renderView(t, nil, meta)
-			view.AssertStatusCode(tc.expected)
+			view.AssertStatusCode(testCase.expected)
 		})
 	}
 }
@@ -252,4 +254,85 @@ func TestTestView_QueryAST_NoMatch(t *testing.T) {
 
 	result := view.QueryAST("h2")
 	assert.Equal(t, 0, result.Len())
+}
+
+func TestTestView_HTMLAndWriteTo(t *testing.T) {
+	h1 := makeElementWithChildren("h1", makeTextNode("Hello Piko"))
+	view := renderView(t, []*ast_domain.TemplateNode{h1}, emptyMeta())
+
+	htmlString := view.HTMLString()
+	assert.Contains(t, htmlString, "<h1>Hello Piko</h1>")
+	assert.Equal(t, htmlString, string(view.HTML()))
+
+	var buffer bytes.Buffer
+	written, err := view.WriteTo(&buffer)
+	require.NoError(t, err)
+	assert.Equal(t, int64(len(htmlString)), written)
+	assert.Equal(t, htmlString, buffer.String())
+}
+
+func TestTestView_MatchSnapshot(t *testing.T) {
+	workDirectory := t.TempDir()
+	t.Chdir(workDirectory)
+
+	h1 := makeElementWithChildren("h1", makeTextNode("Snapshot Heading"))
+	view := renderView(t, []*ast_domain.TemplateNode{h1}, emptyMeta())
+
+	t.Setenv("PIKO_UPDATE_SNAPSHOTS", "1")
+	view.MatchSnapshot("heading")
+
+	snapshotPath := filepath.Join(workDirectory, "__snapshots__", ".", "heading.golden.html")
+	content, err := os.ReadFile(snapshotPath)
+	require.NoError(t, err)
+	assert.Contains(t, string(content), "<h1>Snapshot Heading</h1>")
+
+	t.Setenv("PIKO_UPDATE_SNAPSHOTS", "")
+	t.Setenv("UPDATE_SNAPSHOTS", "")
+	view.MatchSnapshot("heading")
+}
+
+func renderDirectBodyView(t *testing.T, body string) *pikotest_domain.TestView {
+	t.Helper()
+
+	buildAST := func(_ *templater_dto.RequestData, _ any) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pikotest_dto.RuntimeDiagnostic) {
+		tree := &ast_domain.TemplateAST{}
+		tree.SetDirectBody(func(emitContext *ast_domain.DirectEmitContext) {
+			emitContext.Buf = append(emitContext.Buf, body...)
+		}, nil)
+		return tree, emptyMeta(), nil
+	}
+
+	tester := pikotest_domain.NewComponentTester(t, buildAST)
+	request := pikotest_domain.NewRequest("GET", "/test").Build(t.Context())
+	return tester.Render(request, nil)
+}
+
+func TestTestView_QueryAST_DirectBody(t *testing.T) {
+	view := renderDirectBodyView(t, `<div><h1>Welcome Home</h1><p class="description">Static text.</p></div>`)
+
+	heading := view.QueryAST("h1")
+	require.Equal(t, 1, heading.Len())
+	heading.HasText("Welcome Home")
+
+	paragraph := view.QueryAST("p.description")
+	require.Equal(t, 1, paragraph.Len())
+	paragraph.HasText("Static text.")
+}
+
+func TestTestView_QueryAST_DirectBodyExcludesTheDocumentShell(t *testing.T) {
+	view := renderDirectBodyView(t, `<h1>Body only</h1>`)
+
+	assert.Equal(t, 0, view.QueryAST("title").Len())
+	assert.Equal(t, 0, view.QueryAST("meta").Len())
+	assert.Equal(t, 1, view.QueryAST("h1").Len())
+}
+
+func TestTestView_QueryAST_DirectBodyAfterHTML(t *testing.T) {
+	view := renderDirectBodyView(t, `<section><h2>Rendered first</h2></section>`)
+
+	assert.Contains(t, view.HTMLString(), "<h2>Rendered first</h2>")
+
+	heading := view.QueryAST("section h2")
+	require.Equal(t, 1, heading.Len())
+	heading.HasText("Rendered first")
 }

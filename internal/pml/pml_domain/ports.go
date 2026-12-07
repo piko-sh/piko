@@ -35,7 +35,8 @@ type Transformer interface {
 	// a new TemplateAST containing only email-safe HTML, the final CSS string (with media
 	// queries and MSO conditionals), and any diagnostics.
 	//
-	// Takes ast (*ast_domain.TemplateAST) which is the parsed template to transform.
+	// Takes ast (*ast_domain.TemplateAST) which is the parsed template to transform and may
+	// be changed in place.
 	// Takes config (*pml_dto.Config) which provides the parsed CSS and settings.
 	//
 	// Returns *ast_domain.TemplateAST which contains the transformed email-safe HTML.
@@ -52,8 +53,9 @@ type Transformer interface {
 	// It performs the same transformation as Transform but also initialises an
 	// email-specific context that tracks asset embedding requests from <pml-img> tags.
 	//
-	// Takes ast (*TemplateAST) which is the parsed template to transform.
-	// Takes config (*Config) which specifies the transformation settings.
+	// Takes ast (*ast_domain.TemplateAST) which is the parsed template to transform and may
+	// be changed in place.
+	// Takes config (*pml_dto.Config) which specifies the transformation settings.
 	//
 	// Returns *TemplateAST which is the transformed abstract syntax tree.
 	// Returns string which is the generated CSS.

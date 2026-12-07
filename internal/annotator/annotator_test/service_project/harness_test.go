@@ -131,7 +131,7 @@ func runProjectTestCase(t *testing.T, tc testCase, opts ...annotator_domain.Anno
 	require.NoError(t, err)
 
 	resolver := resolver_adapters.NewLocalModuleResolver(absSrcDir)
-	err = resolver.DetectLocalModule(context.Background())
+	err = resolver.DetectLocalModule(t.Context())
 	require.NoError(t, err)
 
 	fsReader := &realFSReader{}
@@ -173,7 +173,7 @@ func runProjectTestCase(t *testing.T, tc testCase, opts ...annotator_domain.Anno
 	}
 
 	if err != nil {
-		if semanticErr, ok := errors.AsType[*annotator_domain.SemanticError](err); ok {
+		if semanticErr, ok := errors.AsType[*annotator_dto.SemanticError](err); ok {
 			if len(semanticErr.Diagnostics) > 0 {
 				firstErrorFile := semanticErr.Diagnostics[0].SourcePath
 
@@ -192,7 +192,7 @@ func runProjectTestCase(t *testing.T, tc testCase, opts ...annotator_domain.Anno
 		assert.Contains(t, err.Error(), *spec.ExpectedError, "The error message did not contain the expected text")
 	} else {
 		allSource := getAllSource(t, absSrcDir)
-		require.NoError(t, err, "AnnotateProject failed unexpectedly:\n%s", annotator_domain.FormatAllDiagnostics(projectResult.AllDiagnostics, allSource))
+		require.NoError(t, err, "AnnotateProject failed unexpectedly:\n%s", annotator_dto.FormatAllDiagnostics(projectResult.AllDiagnostics, allSource))
 	}
 
 	allDiagnostics := projectResult.AllDiagnostics
@@ -323,7 +323,7 @@ func assertNode(t *testing.T, annotatedAST *ast_domain.TemplateAST, assertion No
 	}
 
 	if details.TextContent != "" {
-		assert.Equal(t, details.TextContent, targetNode.RawText(context.Background()), "TextContent mismatch")
+		assert.Equal(t, details.TextContent, targetNode.RawText(t.Context()), "TextContent mismatch")
 	}
 
 	for _, directiveAssert := range assertion.AssertOnDirective {
@@ -510,9 +510,10 @@ func assertOnSubExpression(t *testing.T, node *ast_domain.TemplateNode, assertio
 func generateAndCheckGoldenFiles(t *testing.T, tc testCase, annotationResult *annotator_dto.AnnotationResult, entryPointPath string) {
 	t.Helper()
 	baseDir := filepath.Join(tc.Path, "src")
-	sanitisedAST := ast_domain.SanitiseForEncoding(annotationResult.AnnotatedAST, baseDir)
+	sanitisedAST, sanitiseErr := ast_domain.SanitiseForEncoding(annotationResult.AnnotatedAST, baseDir)
+	require.NoError(t, sanitiseErr)
 	ast_domain.SortAttributesByName(sanitisedAST)
-	actualASTDump := ast_domain.DumpAST(context.Background(), sanitisedAST)
+	actualASTDump := ast_domain.DumpAST(t.Context(), sanitisedAST)
 	actualASTCompile := ast_domain.SerialiseASTToGoFileContent(sanitisedAST, "test")
 
 	baseName := strings.TrimSuffix(filepath.Base(entryPointPath), filepath.Ext(entryPointPath))

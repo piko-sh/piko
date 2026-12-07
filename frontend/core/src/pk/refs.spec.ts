@@ -234,5 +234,63 @@ describe('refs (PK Scoped Refs)', () => {
             (formRefs.username as HTMLInputElement).value = 'testuser';
             expect((formRefs.username as HTMLInputElement).value).toBe('testuser');
         });
+
+        it('should resolve refs when partial attribute carries multiple whitespace-separated scopes', () => {
+            testContainer.innerHTML = `
+                <div class="slot-a" partial="sSelf sParent sLayout">
+                    <button partial="sSelf sParent sLayout" p-ref="saveBtn">Save</button>
+                </div>
+                <div class="slot-b" partial="sSelf sParent sLayout">
+                    <input type="text" partial="sSelf sParent sLayout" p-ref="titleInput" />
+                </div>
+            `;
+
+            const slotA = testContainer.querySelector('.slot-a') as HTMLElement;
+            const scopedRefs = createRefs(slotA);
+
+            expect(scopedRefs.saveBtn).toBe(testContainer.querySelector('[p-ref="saveBtn"]'));
+            expect(scopedRefs.titleInput).toBe(testContainer.querySelector('[p-ref="titleInput"]'));
+        });
+
+        it('should fall back to an ancestor partial scope when the current element has an empty partial attribute', () => {
+            testContainer.innerHTML = `
+                <div partial="outerScope">
+                    <div class="inner" partial="   "></div>
+                </div>
+                <div partial="outerScope">
+                    <button partial="outerScope" p-ref="siblingBtn">Click</button>
+                </div>
+            `;
+
+            const inner = testContainer.querySelector('.inner') as HTMLElement;
+            const scopedRefs = createRefs(inner);
+
+            expect(scopedRefs.siblingBtn).toBe(testContainer.querySelector('button'));
+        });
+
+        it('should escape quotes, brackets, and backslashes in ref names and partial IDs', () => {
+            const trickyPartial = 'scope"a[b]\\c';
+            const trickyRef = 'btn"x[y]\\z';
+
+            const root = document.createElement('div');
+            root.setAttribute('partial', trickyPartial);
+            const button = document.createElement('button');
+            button.setAttribute('partial', trickyPartial);
+            button.setAttribute('p-ref', trickyRef);
+            root.appendChild(button);
+            testContainer.appendChild(root);
+
+            const scopedRefs = createRefs(root);
+            expect(scopedRefs[trickyRef]).toBe(button);
+
+            const originalCSS = globalThis.CSS;
+            vi.stubGlobal('CSS', undefined);
+            try {
+                const fallbackRefs = createRefs(root);
+                expect(fallbackRefs[trickyRef]).toBe(button);
+            } finally {
+                vi.stubGlobal('CSS', originalCSS);
+            }
+        });
     });
 });

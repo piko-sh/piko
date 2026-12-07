@@ -82,21 +82,30 @@ func (s *recordingSink) attrsFor(t *testing.T, message string) map[string]string
 	return nil
 }
 
+type recordingSpan struct {
+	noop.Span
+	spanContext trace.SpanContext
+}
+
+func (*recordingSpan) IsRecording() bool { return true }
+
+func (s *recordingSpan) SpanContext() trace.SpanContext { return s.spanContext }
+
 func newRecordingLogger() (*Logger, *recordingSink) {
 	sink := &recordingSink{}
 	return New(slog.New(NewRequestContextHandler(sink)), "piko/context_test"), sink
 }
 
 func newRequest(clientIP string) (context.Context, *daemon_dto.PikoRequestCtx) {
-	pctx := daemon_dto.AcquirePikoRequestCtx()
-	pctx.ClientIP = clientIP
-	return daemon_dto.WithPikoRequestCtx(context.Background(), pctx), pctx
+	requestCarrier := daemon_dto.AcquirePikoRequestCtx()
+	requestCarrier.ClientIP = clientIP
+	return daemon_dto.WithPikoRequestCtx(context.Background(), requestCarrier), requestCarrier
 }
 
 func TestFrom_DetachedContextKeepsLoggingTheOriginalRequestAfterRelease(t *testing.T) {
 	fallback, sink := newRecordingLogger()
 
-	requestCtx, pctx := newRequest("10.0.0.1")
+	requestCtx, requestCarrier := newRequest("10.0.0.1")
 	_, requestLogger := From(requestCtx, fallback)
 	requestLogger.Info(requestCtx, "request handled")
 
@@ -109,7 +118,7 @@ func TestFrom_DetachedContextKeepsLoggingTheOriginalRequestAfterRelease(t *testi
 		backgroundLogger.Error(backgroundCtx, "background persistence failed")
 	})
 
-	daemon_dto.ReleasePikoRequestCtx(pctx)
+	daemon_dto.ReleasePikoRequestCtx(requestCarrier)
 
 	nextCtx, next := newRequest("192.168.9.9")
 	defer daemon_dto.ReleasePikoRequestCtx(next)
@@ -126,8 +135,8 @@ func TestFrom_DetachedContextKeepsLoggingTheOriginalRequestAfterRelease(t *testi
 
 func TestFrom_ConcurrentCallsShareOneRequestLogger(t *testing.T) {
 	fallback, _ := newRecordingLogger()
-	requestCtx, pctx := newRequest("10.0.0.1")
-	defer daemon_dto.ReleasePikoRequestCtx(pctx)
+	requestCtx, requestCarrier := newRequest("10.0.0.1")
+	defer daemon_dto.ReleasePikoRequestCtx(requestCarrier)
 
 	const callers = 8
 	loggers := make([]*Logger, callers)
@@ -140,14 +149,14 @@ func TestFrom_ConcurrentCallsShareOneRequestLogger(t *testing.T) {
 	waitGroup.Wait()
 
 	for caller, l := range loggers {
-		assert.Same(t, pctx.CachedLoggerValue(), l, "caller %d received a logger that was not cached", caller)
+		assert.Same(t, requestCarrier.CachedLoggerValue(), l, "caller %d received a logger that was not cached", caller)
 	}
 }
 
 func TestFrom_WithoutCarrierStoresTheFallbackOnTheContext(t *testing.T) {
 	fallback, _ := newRecordingLogger()
 
-	ctx, l := From(context.Background(), fallback)
+	ctx, l := From(t.Context(), fallback)
 
 	assert.Same(t, fallback, l)
 	_, again := From(ctx, nil)
@@ -166,8 +175,8 @@ func TestMustFrom(t *testing.T) {
 			name: "returns the logger cached on the carrier",
 			build: func(t *testing.T) context.Context {
 				t.Helper()
-				ctx, pctx := newRequest("10.0.0.1")
-				t.Cleanup(func() { daemon_dto.ReleasePikoRequestCtx(pctx) })
+				ctx, requestCarrier := newRequest("10.0.0.1")
+				t.Cleanup(func() { daemon_dto.ReleasePikoRequestCtx(requestCarrier) })
 				_, _ = From(ctx, fallback)
 				return ctx
 			},
@@ -176,10 +185,10 @@ func TestMustFrom(t *testing.T) {
 			name: "returns a context logger on a detached carrier",
 			build: func(t *testing.T) context.Context {
 				t.Helper()
-				ctx, pctx := newRequest("10.0.0.1")
+				ctx, requestCarrier := newRequest("10.0.0.1")
 				ctx = WithLogger(ctx, fallback)
 				detached := daemon_dto.DetachRequestContext(ctx)
-				daemon_dto.ReleasePikoRequestCtx(pctx)
+				daemon_dto.ReleasePikoRequestCtx(requestCarrier)
 				return detached
 			},
 		},
@@ -187,34 +196,34 @@ func TestMustFrom(t *testing.T) {
 			name: "returns a context logger without a carrier",
 			build: func(t *testing.T) context.Context {
 				t.Helper()
-				return WithLogger(context.Background(), fallback)
+				return WithLogger(t.Context(), fallback)
 			},
 		},
 		{
 			name: "panics without any logger",
 			build: func(t *testing.T) context.Context {
 				t.Helper()
-				ctx, pctx := newRequest("10.0.0.1")
-				t.Cleanup(func() { daemon_dto.ReleasePikoRequestCtx(pctx) })
+				ctx, requestCarrier := newRequest("10.0.0.1")
+				t.Cleanup(func() { daemon_dto.ReleasePikoRequestCtx(requestCarrier) })
 				return ctx
 			},
 			wantPanic: true,
 		},
 	}
 
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx := tc.build(t)
-			if tc.wantPanic {
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			ctx := testCase.build(t)
+			if testCase.wantPanic {
 				assert.Panics(t, func() { MustFrom(ctx) })
 				return
 			}
 
 			l := MustFrom(ctx)
 			require.NotNil(t, l)
-			l.Info(ctx, tc.name)
+			l.Info(ctx, testCase.name)
 			if daemon_dto.PikoRequestCtxFromContext(ctx) != nil {
-				assert.Equal(t, "10.0.0.1", sink.attrsFor(t, tc.name)["client_ip"])
+				assert.Equal(t, "10.0.0.1", sink.attrsFor(t, testCase.name)["client_ip"])
 			}
 		})
 	}
@@ -237,23 +246,23 @@ func TestHasLogger(t *testing.T) {
 	}{
 		{name: "logger cached on the carrier", ctx: cachedCtx, want: true},
 		{name: "carrier without a logger", ctx: emptyCtx, want: false},
-		{name: "context logger", ctx: WithLogger(context.Background(), fallback), want: true},
-		{name: "no logger", ctx: context.Background(), want: false},
-		{name: "a nil logger hides an outer one", ctx: WithLogger(WithLogger(context.Background(), fallback), nil), want: false},
+		{name: "context logger", ctx: WithLogger(t.Context(), fallback), want: true},
+		{name: "no logger", ctx: t.Context(), want: false},
+		{name: "a nil logger hides an outer one", ctx: WithLogger(WithLogger(t.Context(), fallback), nil), want: false},
 	}
 
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			assert.Equal(t, tc.want, HasLogger(tc.ctx))
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			assert.Equal(t, testCase.want, HasLogger(testCase.ctx))
 		})
 	}
 }
 
 func TestFrom_IgnoresAForeignValueCachedOnTheCarrier(t *testing.T) {
 	fallback, _ := newRecordingLogger()
-	requestCtx, pctx := newRequest("10.0.0.1")
-	defer daemon_dto.ReleasePikoRequestCtx(pctx)
-	pctx.StoreCachedLogger("not a logger")
+	requestCtx, requestCarrier := newRequest("10.0.0.1")
+	defer daemon_dto.ReleasePikoRequestCtx(requestCarrier)
+	requestCarrier.StoreCachedLogger("not a logger")
 
 	_, l := From(requestCtx, fallback)
 
@@ -263,9 +272,9 @@ func TestFrom_IgnoresAForeignValueCachedOnTheCarrier(t *testing.T) {
 
 func TestFrom_LoggingBelowTheEnabledLevelAllocatesNothing(t *testing.T) {
 	fallback := New(slog.New(slog.NewTextHandler(io.Discard, &slog.HandlerOptions{Level: slog.LevelInfo})), "piko/context_test")
-	requestCtx, pctx := newRequest("10.0.0.1")
-	defer daemon_dto.ReleasePikoRequestCtx(pctx)
-	ctx, plainLogger := From(context.Background(), fallback)
+	requestCtx, requestCarrier := newRequest("10.0.0.1")
+	defer daemon_dto.ReleasePikoRequestCtx(requestCarrier)
+	ctx, plainLogger := From(t.Context(), fallback)
 	_, requestLogger := From(requestCtx, fallback)
 	page, kind := "pages/index.pk", "partial"
 
@@ -291,21 +300,12 @@ func TestFrom_LoggingBelowTheEnabledLevelAllocatesNothing(t *testing.T) {
 		},
 	}
 
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			allocbudget.Assert(t, allocbudget.Budget{Allocs: 0}, tc.log)
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			allocbudget.Assert(t, allocbudget.Budget{Allocs: 0}, testCase.log)
 		})
 	}
 }
-
-type recordingSpan struct {
-	noop.Span
-	spanContext trace.SpanContext
-}
-
-func (*recordingSpan) IsRecording() bool { return true }
-
-func (s *recordingSpan) SpanContext() trace.SpanContext { return s.spanContext }
 
 func newRecordingSpan(traceByte, spanByte byte) *recordingSpan {
 	return &recordingSpan{
@@ -323,8 +323,8 @@ func newRecordingSpan(traceByte, spanByte byte) *recordingSpan {
 func TestFrom_RequestLogsCarryTheTraceAndSpanOfTheCallContext(t *testing.T) {
 	sink := &recordingSink{}
 	fallback := New(slog.New(NewOTelSlogHandler(NewRequestContextHandler(sink))), "piko/context_test")
-	requestCtx, pctx := newRequest("10.0.0.1")
-	defer daemon_dto.ReleasePikoRequestCtx(pctx)
+	requestCtx, requestCarrier := newRequest("10.0.0.1")
+	defer daemon_dto.ReleasePikoRequestCtx(requestCarrier)
 
 	requestSpan := newRecordingSpan(1, 1)
 	requestSpanCtx := trace.ContextWithSpan(requestCtx, requestSpan)
@@ -343,14 +343,14 @@ func TestFrom_RequestLogsCarryTheTraceAndSpanOfTheCallContext(t *testing.T) {
 		{name: "another trace on the same carrier", ctx: otherRequestCtx, span: otherRequestSpan},
 	}
 
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			ctx, l := From(tc.ctx, fallback)
-			l.Info(ctx, tc.name)
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			ctx, l := From(testCase.ctx, fallback)
+			l.Info(ctx, testCase.name)
 
-			attrs := sink.attrsFor(t, tc.name)
-			assert.Equal(t, tc.span.spanContext.TraceID().String(), attrs["trace_id"])
-			assert.Equal(t, tc.span.spanContext.SpanID().String(), attrs["span_id"])
+			attrs := sink.attrsFor(t, testCase.name)
+			assert.Equal(t, testCase.span.spanContext.TraceID().String(), attrs["trace_id"])
+			assert.Equal(t, testCase.span.spanContext.SpanID().String(), attrs["span_id"])
 			assert.Equal(t, "10.0.0.1", attrs["client_ip"])
 		})
 	}
@@ -359,8 +359,8 @@ func TestFrom_RequestLogsCarryTheTraceAndSpanOfTheCallContext(t *testing.T) {
 func TestFrom_SpanLoggerWinsOverTheRequestLogger(t *testing.T) {
 	var output bytes.Buffer
 	fallback := New(slog.New(NewRequestContextHandler(slog.NewJSONHandler(&output, nil))), "piko/context_test")
-	requestCtx, pctx := newRequest("10.0.0.1")
-	defer daemon_dto.ReleasePikoRequestCtx(pctx)
+	requestCtx, requestCarrier := newRequest("10.0.0.1")
+	defer daemon_dto.ReleasePikoRequestCtx(requestCarrier)
 	_, requestLogger := From(requestCtx, fallback)
 
 	err := requestLogger.RunInSpan(requestCtx, "operation", func(spanCtx context.Context) error {
@@ -382,4 +382,19 @@ func TestFrom_SpanLoggerWinsOverTheRequestLogger(t *testing.T) {
 	}
 	assert.NotContains(t, lines[2], "spanKey")
 	assert.Same(t, requestLogger, afterLogger)
+}
+
+func TestFrom_DefaultContextLoggerConcurrentSafe(t *testing.T) {
+	t.Parallel()
+
+	var waitGroup sync.WaitGroup
+	for range 16 {
+		waitGroup.Go(func() {
+			for range 50 {
+				_, l := From(t.Context(), nil)
+				assert.NotNil(t, l)
+			}
+		})
+	}
+	waitGroup.Wait()
 }

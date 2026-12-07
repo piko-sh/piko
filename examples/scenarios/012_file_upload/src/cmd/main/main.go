@@ -45,6 +45,9 @@ const (
 	region     = "us-east-1"
 	accessKey  = "test"
 	secretKey  = "test"
+
+	// localstackImage pins a release that can emulate S3 without LOCALSTACK_AUTH_TOKEN.
+	localstackImage = "localstack/localstack:4.14.0"
 )
 
 func main() {
@@ -118,10 +121,15 @@ func main() {
 	}
 }
 
-// startLocalStack starts a LocalStack container with S3.
+// startLocalStack starts a LocalStack container with S3 enabled.
+//
+// Panics if the container fails to start or its host or mapped port cannot be resolved.
+//
+// Returns testcontainers.Container which the caller must terminate.
+// Returns string which is the HTTP endpoint for S3 requests.
 func startLocalStack(ctx context.Context) (testcontainers.Container, string) {
 	request := testcontainers.ContainerRequest{
-		Image:        "localstack/localstack:latest",
+		Image:        localstackImage,
 		ExposedPorts: []string{"4566/tcp"},
 		Env: map[string]string{
 			"SERVICES":              "s3",

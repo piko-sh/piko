@@ -25,21 +25,35 @@ import (
 	"maps"
 	"slices"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"piko.sh/goastutil"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/midend/midend_domain/analysis"
+	"piko.sh/piko/internal/midend/midend_dto"
 	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 )
 
 const (
-	// maxPartialScopeDepth bounds the recursion used to classify and collect partial
-	// invocations across a template tree. It mirrors the limit applied when the tree is
-	// built and walked elsewhere, so a pathologically deep template cannot overflow the
-	// stack here.
+	// maxPartialScopeDepth bounds the recursion used to collect partial invocations across a
+	// template tree. It mirrors the limit applied when the tree is built and walked
+	// elsewhere, so a pathologically deep template cannot overflow the stack here.
 	maxPartialScopeDepth = 10000
+
+	// logFieldInvocationKey is the structured log key for partial invocation identifiers.
+	logFieldInvocationKey = "invocationKey"
 )
+
+// partialFailureFunc builds the statement that handles a partial Render call's error.
+//
+// Takes errVar (*goast.Ident) which is the call's error variable.
+// Takes packageName (string) which is the partial's package name.
+//
+// Returns goast.Stmt which runs when the error is not nil.
+type partialFailureFunc func(errVar *goast.Ident, packageName string) goast.Stmt
 
 // buildPartialRenderCalls creates the top-level render calls for partial invocations. It
 // skips any invocation that depends on loop variables, as those must be rendered inside
@@ -68,24 +82,38 @@ func (b *astBuilder) buildPartialRenderCalls(
 
 	guardedKeys := b.emitter.conditionallyGuardedKeys()
 
+	var liveStreamHoistedKeys map[string]struct{}
+	if b.emitter.stream != nil {
+		liveStreamHoistedKeys = collectLiveHoistedPartialKeys(b.emitter.stream)
+	}
+
 	for _, invocation := range sortedInvocations {
 		visited := make(map[string]bool)
-		if isPartialInvocationLoopDependent(invocation, invocationsByKey, visited) {
+		if analysis.PartialInvocationLoopDependent(invocation, invocationsByKey, visited) {
 			l.Trace(ctx, "[Generator] Skipping hoisted render call for loop-dependent partial",
-				logger_domain.String("invocationKey", invocation.InvocationKey),
+				logger_domain.String(logFieldInvocationKey, invocation.InvocationKey),
 			)
 			continue
 		}
 
 		if guardedKeys[invocation.InvocationKey] {
 			l.Trace(ctx, "[Generator] Skipping hoisted render call for conditionally-guarded partial",
-				logger_domain.String("invocationKey", invocation.InvocationKey),
+				logger_domain.String(logFieldInvocationKey, invocation.InvocationKey),
 			)
 			continue
 		}
 
+		if liveStreamHoistedKeys != nil {
+			if _, live := liveStreamHoistedKeys[invocation.InvocationKey]; !live {
+				l.Trace(ctx, "[Generator] Skipping dead hoisted render call eliminated by stream DCE",
+					logger_domain.String(logFieldInvocationKey, invocation.InvocationKey),
+				)
+				continue
+			}
+		}
+
 		l.Trace(ctx, "[Generator] Generating hoisted render call for static partial",
-			logger_domain.String("invocationKey", invocation.InvocationKey),
+			logger_domain.String(logFieldInvocationKey, invocation.InvocationKey),
 		)
 
 		pInfo := partialInfoFromInvocation(invocation)
@@ -117,7 +145,11 @@ func (b *astBuilder) emitPartialRenderCall(
 
 	propsVar, propsStmts, propsDiags := b.buildPartialProps(pInfo, result, key)
 
-	renderStmts := buildPartialRenderCallBlock(reqVar, propsVar, key, packageName)
+	failure := b.partialFailure
+	if failure == nil {
+		failure = buildPartialErrorHandler
+	}
+	renderStmts := buildPartialRenderCallBlock(reqVar, propsVar, key, packageName, failure)
 
 	statements := make([]goast.Stmt, 0, len(propsStmts)+len(renderStmts))
 	statements = append(statements, propsStmts...)
@@ -214,54 +246,6 @@ func (b *astBuilder) buildPropsLiteral(
 	return propsLit, allPrereqs, allDiags
 }
 
-// isPartialInvocationLoopDependent checks if a partial invocation depends on loop
-// variables, either directly via its props or indirectly via its dependencies (e.g., a
-// nested partial whose parent is inside a p-for loop).
-//
-// Takes invocation (*annotator_dto.PartialInvocation) which is the partial invocation to
-// check for loop dependencies.
-// Takes invocationsByKey (map[string]*annotator_dto.PartialInvocation) which maps
-// invocation keys to their invocations, used to look up dependencies.
-// Takes visited (map[string]bool) which tracks already-visited invocation keys to prevent
-// infinite recursion in circular dependency scenarios.
-//
-// Returns bool which is true if any passed prop or request override is loop dependent, or
-// if any dependency is loop dependent.
-func isPartialInvocationLoopDependent(
-	invocation *annotator_dto.PartialInvocation,
-	invocationsByKey map[string]*annotator_dto.PartialInvocation,
-	visited map[string]bool,
-) bool {
-	if visited[invocation.InvocationKey] {
-		return false
-	}
-	visited[invocation.InvocationKey] = true
-
-	for _, propVal := range invocation.PassedProps {
-		if propVal.IsLoopDependent {
-			return true
-		}
-	}
-
-	for _, propVal := range invocation.RequestOverrides {
-		if propVal.IsLoopDependent {
-			return true
-		}
-	}
-
-	for _, depKey := range invocation.DependsOn {
-		depInvocation, ok := invocationsByKey[depKey]
-		if !ok {
-			continue
-		}
-		if isPartialInvocationLoopDependent(depInvocation, invocationsByKey, visited) {
-			return true
-		}
-	}
-
-	return false
-}
-
 // buildPartialRenderCallBlock builds the statements that call a partial's Render method
 // and handle any errors it returns.
 //
@@ -269,10 +253,11 @@ func isPartialInvocationLoopDependent(
 // Takes propsVar (*goast.Ident) which is the props variable to pass.
 // Takes key (string) which names the partial and is used to create variable names.
 // Takes packageName (string) which is the package that contains the Render method.
+// Takes failure (partialFailureFunc) which builds the error handler.
 //
 // Returns []goast.Stmt which contains the render call, error handler, and placeholder
 // assignments for data, meta, and error values.
-func buildPartialRenderCallBlock(reqVar, propsVar *goast.Ident, key, packageName string) []goast.Stmt {
+func buildPartialRenderCallBlock(reqVar, propsVar *goast.Ident, key, packageName string, failure partialFailureFunc) []goast.Stmt {
 	dataVar := cachedIdent(packageName + "Data_" + key)
 	metaVar := cachedIdent(packageName + "Meta_" + key)
 	errVar := cachedIdent(packageName + "Err_" + key)
@@ -288,7 +273,7 @@ func buildPartialRenderCallBlock(reqVar, propsVar *goast.Ident, key, packageName
 			Tok: token.DEFINE,
 			Rhs: []goast.Expr{renderCall},
 		},
-		buildPartialErrorHandler(errVar, packageName),
+		failure(errVar, packageName),
 		&goast.AssignStmt{Lhs: []goast.Expr{cachedIdent("_")}, Tok: token.ASSIGN, Rhs: []goast.Expr{dataVar}},
 		&goast.AssignStmt{Lhs: []goast.Expr{cachedIdent("_")}, Tok: token.ASSIGN, Rhs: []goast.Expr{metaVar}},
 		&goast.AssignStmt{Lhs: []goast.Expr{cachedIdent("_")}, Tok: token.ASSIGN, Rhs: []goast.Expr{errVar}},
@@ -300,8 +285,12 @@ func buildPartialRenderCallBlock(reqVar, propsVar *goast.Ident, key, packageName
 // Takes errVar (*goast.Ident) which is the error variable to check.
 // Takes packageName (string) which is the partial name for error messages.
 //
+// The early return carries the partial's error as the metadata's RenderError, the same
+// way a page's own Render error is returned, so the runner fails the request and the
+// router answers with its error page rather than a 200 with an empty body.
+//
 // Returns goast.Stmt which is an if statement that adds a diagnostic and returns early
-// when the error is not nil.
+// with the error as RenderError when the error is not nil.
 func buildPartialErrorHandler(errVar *goast.Ident, packageName string) goast.Stmt {
 	return &goast.IfStmt{
 		Cond: &goast.BinaryExpr{X: errVar, Op: token.NEQ, Y: cachedIdent("nil")},
@@ -325,10 +314,15 @@ func buildPartialErrorHandler(errVar *goast.Ident, packageName string) goast.Stm
 			},
 			&goast.ReturnStmt{Results: []goast.Expr{
 				cachedIdent("nil"),
-				&goast.CompositeLit{Type: &goast.SelectorExpr{
-					X:   cachedIdent(runtimePackageName),
-					Sel: cachedIdent("InternalMetadata"),
-				}},
+				&goast.CompositeLit{
+					Type: &goast.SelectorExpr{
+						X:   cachedIdent(runtimePackageName),
+						Sel: cachedIdent(identInternalMetadata),
+					},
+					Elts: []goast.Expr{
+						&goast.KeyValueExpr{Key: cachedIdent("RenderError"), Value: errVar},
+					},
+				},
 				cachedIdent(DiagnosticsVarName),
 			}},
 		}},
@@ -377,159 +371,16 @@ func determinePropsTypeExpr(
 //
 // Returns string which is the PascalCase field name.
 func propToField(propName string) string {
-	parts := strings.Split(propName, "-")
-	for i, p := range parts {
-		if len(p) > 0 {
-			parts[i] = strings.ToUpper(p[:1]) + p[1:]
+	var builder strings.Builder
+	builder.Grow(len(propName))
+	for part := range strings.SplitSeq(propName, "-") {
+		if len(part) > 0 {
+			firstRune, size := utf8.DecodeRuneInString(part)
+			_, _ = builder.WriteRune(unicode.ToUpper(firstRune))
+			builder.WriteString(part[size:])
 		}
 	}
-	return strings.Join(parts, "")
-}
-
-// isConditionalNode reports whether the node is the head of, or a branch of, a
-// conditional chain (p-if, p-else-if, p-else). Such a node governs the conditional
-// rendering of itself and its descendants.
-//
-// Takes node (*ast_domain.TemplateNode) which is the node to test.
-//
-// Returns bool which is true when the node carries a conditional directive.
-func isConditionalNode(node *ast_domain.TemplateNode) bool {
-	return node.GetDirective(ast_domain.DirectiveIf) != nil || node.GetDirective(ast_domain.DirectiveElseIf) != nil || node.GetDirective(ast_domain.DirectiveElse) != nil
-}
-
-// governingConditional returns the conditional directive that governs the node,
-// preferring p-if, then p-else-if, then p-else.
-//
-// Takes node (*ast_domain.TemplateNode) which is the node to inspect.
-//
-// Returns *ast_domain.Directive which is the governing conditional directive, or nil.
-func governingConditional(node *ast_domain.TemplateNode) *ast_domain.Directive {
-	switch {
-	case node.GetDirective(ast_domain.DirectiveIf) != nil:
-		return node.GetDirective(ast_domain.DirectiveIf)
-	case node.GetDirective(ast_domain.DirectiveElseIf) != nil:
-		return node.GetDirective(ast_domain.DirectiveElseIf)
-	case node.GetDirective(ast_domain.DirectiveElse) != nil:
-		return node.GetDirective(ast_domain.DirectiveElse)
-	default:
-		return nil
-	}
-}
-
-// conditionalIsPartialOwnRoot reports whether node is an inlined partial-invocation root
-// whose conditional directive originates from the partial's OWN template root, rather
-// than being copied from the invocation site.
-//
-// Takes node (*ast_domain.TemplateNode) which is the node to inspect.
-//
-// Returns bool which is true when the node is a partial invocation governed by its own
-// root conditional.
-func conditionalIsPartialOwnRoot(node *ast_domain.TemplateNode) bool {
-	if node.GoAnnotations == nil || node.GoAnnotations.PartialInfo == nil {
-		return false
-	}
-
-	directive := governingConditional(node)
-	if directive == nil || directive.GoAnnotations == nil {
-		return false
-	}
-
-	directiveSourcePath := directive.GoAnnotations.OriginalSourcePath
-	nodeSourcePath := node.GoAnnotations.OriginalSourcePath
-	if directiveSourcePath == nil || nodeSourcePath == nil {
-		return false
-	}
-
-	return *directiveSourcePath == *nodeSourcePath
-}
-
-// conditionalGuardInfo records, per invocation key, whether any occurrence sits under a
-// conditional and whether any occurrence sits unguarded (outside every conditional).
-type conditionalGuardInfo struct {
-	// underCond is true when at least one occurrence of the invocation sits under a
-	// conditional.
-	underCond bool
-
-	// hasUnguardedOccurrence is true when at least one occurrence sits outside every
-	// conditional.
-	hasUnguardedOccurrence bool
-}
-
-// collectConditionallyGuardedKeys returns the invocation keys that must be rendered
-// inside their governing conditional rather than hoisted to the function entry. A key
-// qualifies when every occurrence sits under a conditional, so hoisting it would evaluate
-// its props unconditionally and defeat the guard.
-//
-// A key with any unguarded occurrence (at the function root, or directly in a loop that
-// is not itself under a conditional) is excluded: it stays hoisted so its single
-// deduplicated output variable remains in scope at that unguarded reference. Keys whose
-// occurrences span several distinct conditionals, but none unguarded, still qualify and
-// are rendered inside each governing branch.
-//
-// Takes ast (*ast_domain.TemplateAST) which is the component's annotated template.
-//
-// Returns map[string]bool which is the set of conditionally-guarded invocation keys.
-func collectConditionallyGuardedKeys(ast *ast_domain.TemplateAST) map[string]bool {
-	infos := make(map[string]*conditionalGuardInfo)
-	if ast != nil {
-		for _, node := range ast.RootNodes {
-			collectGuardInfoRecursive(node, false, 0, infos)
-		}
-	}
-
-	guarded := make(map[string]bool, len(infos))
-	for key, info := range infos {
-		if info.underCond && !info.hasUnguardedOccurrence {
-			guarded[key] = true
-		}
-	}
-	return guarded
-}
-
-// collectGuardInfoRecursive walks the tree tracking whether the current position is under
-// a conditional, recording for every partial invocation whether that occurrence is
-// guarded. Recursion is bounded by maxPartialScopeDepth so a pathologically deep template
-// cannot overflow the stack.
-//
-// Takes node (*ast_domain.TemplateNode) which is the current node.
-// Takes underConditional (bool) which is true when an ancestor is conditional.
-// Takes depth (int) which is the current recursion depth.
-// Takes infos (map[string]*conditionalGuardInfo) which accumulates per-key data.
-func collectGuardInfoRecursive(node *ast_domain.TemplateNode, underConditional bool, depth int, infos map[string]*conditionalGuardInfo) {
-	if node == nil || depth > maxPartialScopeDepth {
-		return
-	}
-
-	nodeUnderConditional := underConditional || isConditionalNode(node)
-
-	if node.GoAnnotations != nil && node.GoAnnotations.PartialInfo != nil {
-		occurrenceUnderConditional := underConditional || (isConditionalNode(node) && !conditionalIsPartialOwnRoot(node))
-		recordGuardInfo(infos, node.GoAnnotations.PartialInfo.InvocationKey, occurrenceUnderConditional)
-	}
-
-	for _, child := range node.Children {
-		collectGuardInfoRecursive(child, nodeUnderConditional, depth+1, infos)
-	}
-}
-
-// recordGuardInfo registers an occurrence of an invocation key, tracking whether the key
-// is ever seen under a conditional and whether it is ever seen unguarded.
-//
-// Takes infos (map[string]*conditionalGuardInfo) which accumulates per-key data.
-// Takes key (string) which is the invocation key.
-// Takes underConditional (bool) which is true when this occurrence is under a
-// conditional.
-func recordGuardInfo(infos map[string]*conditionalGuardInfo, key string, underConditional bool) {
-	info := infos[key]
-	if info == nil {
-		infos[key] = &conditionalGuardInfo{underCond: underConditional, hasUnguardedOccurrence: !underConditional}
-		return
-	}
-	if underConditional {
-		info.underCond = true
-	} else {
-		info.hasUnguardedOccurrence = true
-	}
+	return builder.String()
 }
 
 // collectGovernedPartialInvocations returns the partial invocations directly governed by
@@ -574,7 +425,7 @@ func collectGovernedPartialsRecursive(
 		return
 	}
 
-	if node != scopeNode && (node.GetDirective(ast_domain.DirectiveFor) != nil || isConditionalNode(node)) {
+	if node != scopeNode && (node.GetDirective(ast_domain.DirectiveFor) != nil || analysis.IsConditionalNode(node)) {
 		return
 	}
 
@@ -628,4 +479,25 @@ func partialInfoFromInvocation(invocation *annotator_dto.PartialInvocation) *ast
 		InvokerInvocationKey: invocation.InvokerInvocationKey,
 		Location:             invocation.Location,
 	}
+}
+
+// collectLiveHoistedPartialKeys returns the set of top-level partial invocation keys that
+// remain live in program.Ops after stream dead-code elimination.
+//
+// Takes program (*midend_dto.StreamProgram) which is the optimised stream IR.
+//
+// Returns map[string]struct{} containing every surviving hoisted invocation key.
+func collectLiveHoistedPartialKeys(program *midend_dto.StreamProgram) map[string]struct{} {
+	live := make(map[string]struct{}, len(program.PartialCalls))
+	for index := range program.Ops {
+		op := program.Ops[index]
+		if op.Kind != midend_dto.OpPartialCall || int(op.MetaIndex) >= len(program.PartialCalls) {
+			continue
+		}
+		meta := program.PartialCalls[op.MetaIndex]
+		if !meta.RunsInBody && meta.InvocationKey != "" {
+			live[meta.InvocationKey] = struct{}{}
+		}
+	}
+	return live
 }

@@ -734,7 +734,7 @@ func (p *Parser) collectDirectivesAndAttrs(tn *TemplateNode) (isVoidTag bool) {
 			endLocation := p.adjustLocation(endLine, endCol)
 			tn.OpeningTagRange.End = endLocation
 
-			return isVoidElement(tn.TagName)
+			return IsVoidElement(tn.TagName)
 		default:
 		}
 	}
@@ -910,6 +910,9 @@ func ParseWithOptions(ctx context.Context, raw string, sourcePath string, startL
 			RootNodes:         nil,
 			Diagnostics:       nil,
 			SourceSize:        int64(len(raw)),
+			DirectBody:        nil,
+			releaseDirectBody: nil,
+			heldResource:      nil,
 			Tidied:            false,
 			isPooled:          false,
 			arena:             nil,
@@ -1097,7 +1100,7 @@ func newElementNode(tagName string, location Location) *TemplateNode {
 //
 // Returns *TemplateNode which is the fully populated element node.
 func buildForeignElementNode(element xml.StartElement, baseLocation Location) *TemplateNode {
-	tagName := internBytes([]byte(strings.ToLower(element.Name.Local)))
+	tagName := internLowerString(element.Name.Local)
 	node := newElementNode(tagName, baseLocation)
 
 	for _, attr := range element.Attr {
@@ -1185,19 +1188,6 @@ func skipTopWrapper(tagName string) bool {
 	return tagName == "html" || tagName == "head" || tagName == "body"
 }
 
-// isVoidElement reports whether a tag is a void element (e.g. input, br, img).
-//
-// Takes tagName (string) which is the HTML tag name to check.
-//
-// Returns bool which is true if the tag is a void element.
-func isVoidElement(tagName string) bool {
-	switch tagName {
-	case "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr":
-		return true
-	}
-	return false
-}
-
 // interpretDirective finds a Piko directive from an HTML attribute.
 //
 // Takes key ([]byte) which is the attribute name to check for directives.
@@ -1238,12 +1228,10 @@ func interpretDirective(key []byte, value string, location Location) (Directive,
 // Takes d (*Directive) which is the directive to process.
 func handleFlagDirective(d *Directive) {
 	trimmedVal := strings.TrimSpace(d.RawExpression)
-	lowerVal := strings.ToLower(trimmedVal)
-
-	switch lowerVal {
-	case "", "true":
+	switch {
+	case trimmedVal == "", strings.EqualFold(trimmedVal, "true"):
 		d.RawExpression = "true"
-	case "false":
+	case strings.EqualFold(trimmedVal, "false"):
 		d.RawExpression = "false"
 	}
 }
@@ -1265,18 +1253,18 @@ func parsePrefixedDirective(key []byte, value string, location Location) (Direct
 	switch {
 	case bytes.HasPrefix(key, []byte(directivePrefixOn)):
 		base := string(key[len(directivePrefixOn):])
-		parts := strings.Split(base, ".")
-		d.Type, d.Arg = DirectiveOn, parts[0]
-		if len(parts) > 1 {
-			d.EventModifiers = parts[1:]
+		arg, rest, hasModifiers := strings.Cut(base, ".")
+		d.Type, d.Arg = DirectiveOn, arg
+		if hasModifiers {
+			d.EventModifiers = strings.Split(rest, ".")
 		}
 		return d, true
 	case bytes.HasPrefix(key, []byte(directivePrefixEvent)):
 		base := string(key[len(directivePrefixEvent):])
-		parts := strings.Split(base, ".")
-		d.Type, d.Arg = DirectiveEvent, parts[0]
-		if len(parts) > 1 {
-			d.EventModifiers = parts[1:]
+		arg, rest, hasModifiers := strings.Cut(base, ".")
+		d.Type, d.Arg = DirectiveEvent, arg
+		if hasModifiers {
+			d.EventModifiers = strings.Split(rest, ".")
 		}
 		return d, true
 	case bytes.HasPrefix(key, []byte(directivePrefixBind)):
@@ -1290,6 +1278,37 @@ func parsePrefixedDirective(key []byte, value string, location Location) (Direct
 	}
 
 	return Directive{}, false
+}
+
+// internLowerString lowercases raw and reuses known strings.
+//
+// Takes raw (string) which is the tag or identifier name to normalise.
+//
+// Returns string which holds the lowercase name.
+func internLowerString(raw string) string {
+	if len(raw) <= lowerBufferSize {
+		var buffer [lowerBufferSize]byte
+		isASCII := true
+		for index := range len(raw) {
+			ch := raw[index]
+			if ch >= utf8.RuneSelf {
+				isASCII = false
+				break
+			}
+			if ch >= 'A' && ch <= 'Z' {
+				ch += 'a' - 'A'
+			}
+			buffer[index] = ch
+		}
+		if isASCII {
+			return internBytes(buffer[:len(raw)])
+		}
+	}
+	lower := strings.ToLower(raw)
+	if interned, ok := internedStrings[lower]; ok {
+		return interned
+	}
+	return lower
 }
 
 // checkSourceSize refuses a source too large for 32-bit positions.

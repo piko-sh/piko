@@ -229,7 +229,11 @@ func BenchmarkDeepClone_Complex(b *testing.B) {
 	var cloned *ast_domain.TemplateAST
 
 	for b.Loop() {
-		cloned = ast.DeepClone()
+		var err error
+		cloned, err = ast.DeepClone()
+		if err != nil {
+			b.Fatalf("DeepClone failed: %v", err)
+		}
 	}
 
 	SinkAST = cloned
@@ -243,7 +247,11 @@ func BenchmarkDeepClone_Mega(b *testing.B) {
 	var cloned *ast_domain.TemplateAST
 
 	for b.Loop() {
-		cloned = ast.DeepClone()
+		var err error
+		cloned, err = ast.DeepClone()
+		if err != nil {
+			b.Fatalf("DeepClone failed: %v", err)
+		}
 	}
 
 	SinkAST = cloned
@@ -257,7 +265,11 @@ func BenchmarkDeepClone_Giga(b *testing.B) {
 	var cloned *ast_domain.TemplateAST
 
 	for b.Loop() {
-		cloned = ast.DeepClone()
+		var err error
+		cloned, err = ast.DeepClone()
+		if err != nil {
+			b.Fatalf("DeepClone failed: %v", err)
+		}
 	}
 
 	SinkAST = cloned

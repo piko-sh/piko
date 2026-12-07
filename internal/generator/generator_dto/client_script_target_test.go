@@ -90,3 +90,22 @@ func TestClientScriptKind_String(t *testing.T) {
 		})
 	}
 }
+
+func TestClientScriptTarget_WithScopeToken(t *testing.T) {
+	t.Parallel()
+
+	pageTarget := PageScriptTarget()
+	pageWithToken := pageTarget.WithScopeToken("p1a2b")
+	assert.Empty(t, pageTarget.ScopeToken)
+	assert.Equal(t, "p1a2b", pageWithToken.ScopeToken)
+	assert.Equal(t, ClientScriptPage, pageWithToken.Kind)
+	require.NoError(t, pageWithToken.Validate())
+
+	partialTarget := PartialScriptTarget("widgets/counter")
+	partialWithToken := partialTarget.WithScopeToken("s4k9a")
+	assert.Empty(t, partialTarget.ScopeToken)
+	assert.Equal(t, "s4k9a", partialWithToken.ScopeToken)
+	assert.Equal(t, ClientScriptPartial, partialWithToken.Kind)
+	assert.Equal(t, "widgets/counter", partialWithToken.PartialName)
+	require.NoError(t, partialWithToken.Validate())
+}

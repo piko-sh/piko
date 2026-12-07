@@ -6,13 +6,18 @@ type AnnotationProvider interface{LastResultOrBuild(ctx context.Context, request
 func AtomicWriteFile(ctx context.Context, sandbox safedisk.Sandbox, filename string, data []byte, perm fs.FileMode) error
 func CheckEmissionDiagnostics(ctx context.Context, sourcePath string, diagnostics []*ast_domain.Diagnostic) error
 type CodeEmitterFactoryPort interface{NewEmitter() CodeEmitterPort}
-type CodeEmitterPort interface{EmissionStats() generator_dto.EmissionStats; EmitCode(ctx context.Context, annotationResult *annotator_dto.AnnotationResult, optimised *optimisation.Result, request generator_dto.GenerateRequest) ([]byte, []*ast_domain.Diagnostic, error)}
+type CodeEmitterPort interface{EmissionStats() generator_dto.EmissionStats; EmitCode(ctx context.Context, annotationResult *annotator_dto.AnnotationResult, compiled *midend_dto.CompileResult, request generator_dto.GenerateRequest) ([]byte, []*ast_domain.Diagnostic, error)}
 type CollectionEmitterPort interface{EmitCollection(ctx context.Context, collectionName string, items []collection_dto.ContentItem) (EmittedCollection, error)}
 type CompiledScript struct
   field ID string
   field Code []byte
 type ComponentArtefactBuilder struct
   method ComponentArtefactBuilder.Build(ctx context.Context, result *annotator_dto.ProjectAnnotationResult, policy generator_dto.EmissionPolicy) ([]*EmittedComponent, []*ast_domain.Diagnostic, error)
+  method ComponentArtefactBuilder.BuildWithSupportFiles(ctx context.Context, result *annotator_dto.ProjectAnnotationResult, policy generator_dto.EmissionPolicy) ([]*EmittedComponent, []StagedFile, []*ast_domain.Diagnostic, error)
+  method ComponentArtefactBuilder.WithI18nEnabled(enabled bool) *ComponentArtefactBuilder
+  method ComponentArtefactBuilder.WithSVGCatalogue(catalogue midend_domain.SVGCataloguePort) *ComponentArtefactBuilder
+  method ComponentArtefactBuilder.WithSVGCatalogueHelperEmitter(emitter SVGCatalogueHelperEmitter) *ComponentArtefactBuilder
+  method ComponentArtefactBuilder.WithSVGCatalogueLoader(loader SVGCatalogueLoaderPort) *ComponentArtefactBuilder
 const DefaultCompileMemoBytes untyped int = 67108864
 const DefaultMaxJournalBytes int64 = 33554432
 const DefaultMaxJournalEntries untyped int = 65536
@@ -34,6 +39,10 @@ type EmittedComponent struct
   field GeneratedArtefact generator_dto.GeneratedArtefact
 var ErrCollectionPackageCollision error
 var ErrInvalidWebsiteConfig error
+var ErrSVGCatalogueEntriesExceeded error
+var ErrSVGCatalogueTotalBytesExceeded error
+var ErrSVGDynamicDirectoryLimitExceeded error
+var ErrSVGProjectCatalogueLimitExceeded error
 var ErrStaleGeneration error
 type FSReaderPort interface{ReadFile(ctx context.Context, filePath string) ([]byte, error)}
 const FilePermission untyped int = 416
@@ -64,7 +73,8 @@ type GeneratorPorts struct
   field Resolver resolver_domain.ResolverPort
   field RegisterEmitter RegisterEmitterPort
   field CodeEmitterFactory CodeEmitterFactoryPort
-  field StaticRenderer optimisation.StaticRenderer
+  field StaticRenderer midend_domain.StaticRenderer
+  field SVGCatalogue midend_domain.SVGCataloguePort
   field CollectionEmitter CollectionEmitterPort
   field SearchIndexEmitter SearchIndexEmitterPort
   field PKJSEmitter PKJSEmitterPort
@@ -77,17 +87,27 @@ type GeneratorPorts struct
 type GeneratorService interface{AnnotateProject(ctx context.Context, entryPoints []annotator_dto.EntryPoint) (*annotator_dto.ProjectAnnotationResult, error); EnsureDistPackage(ctx context.Context) error; GenerateProject(ctx context.Context, entryPoints []annotator_dto.EntryPoint, opts ...GenerateProjectOption) (*StagedGeneration, error); GenerateProjectOnce(ctx context.Context, entryPoints []annotator_dto.EntryPoint, opts ...GenerateProjectOption) (*StagedGeneration, error); Resolver() resolver_domain.ResolverPort}
 type GeneratorServiceOption func(*generatorServiceOptions)
 func GetMainComponent(result *annotator_dto.AnnotationResult) (*annotator_dto.VirtualComponent, error)
+  returns method annotator_dto.VirtualComponent.EffectiveScopeID(useShort bool) string
   returns method annotator_dto.VirtualComponent.SourcePosition(line int, column int) (sourceLine int, sourceColumn int)
 type I18nEmitterPort interface{EmitI18n(ctx context.Context) ([]byte, error)}
+func IsI18nEnabled(i18nConfig config.I18nConfig) bool
 type JSTranspiler struct
   method JSTranspiler.Transpile(_ context.Context, source string, opts TranspileOptions) (*TranspileResult, error)
 type ManifestBuilder struct
   method ManifestBuilder.Build(artefacts []*EmittedComponent) (*pagecontract_dto.Manifest, error)
   method ManifestBuilder.BuildWithContext(artefacts []*EmittedComponent, contextArtefacts []*EmittedComponent) (*pagecontract_dto.Manifest, error)
+func MidendPolicyFromEmissionSettings(settings generator_dto.EmissionSettings) midend_dto.Policy
+  returns method midend_dto.Policy.IsPassDisabled(id midend_dto.PassID) bool
+  returns method midend_dto.Policy.TargetFor(kind midend_dto.ComponentKind) midend_dto.Target
 func NewAlwaysRegenerate() *PageOutputReuse
   returns method PageOutputReuse.Reuses() bool
-func NewComponentArtefactBuilder(emitterFactory CodeEmitterFactoryPort, renderer optimisation.StaticRenderer, jsEmitter PKJSEmitterPort, budget *workbudget.Budget, baseDir string, moduleName string) (*ComponentArtefactBuilder, error)
+func NewComponentArtefactBuilder(emitterFactory CodeEmitterFactoryPort, renderer midend_domain.StaticRenderer, jsEmitter PKJSEmitterPort, budget *workbudget.Budget, baseDir string, moduleName string) (*ComponentArtefactBuilder, error)
   returns method ComponentArtefactBuilder.Build(ctx context.Context, result *annotator_dto.ProjectAnnotationResult, policy generator_dto.EmissionPolicy) ([]*EmittedComponent, []*ast_domain.Diagnostic, error)
+  returns method ComponentArtefactBuilder.BuildWithSupportFiles(ctx context.Context, result *annotator_dto.ProjectAnnotationResult, policy generator_dto.EmissionPolicy) ([]*EmittedComponent, []StagedFile, []*ast_domain.Diagnostic, error)
+  returns method ComponentArtefactBuilder.WithI18nEnabled(enabled bool) *ComponentArtefactBuilder
+  returns method ComponentArtefactBuilder.WithSVGCatalogue(catalogue midend_domain.SVGCataloguePort) *ComponentArtefactBuilder
+  returns method ComponentArtefactBuilder.WithSVGCatalogueHelperEmitter(emitter SVGCatalogueHelperEmitter) *ComponentArtefactBuilder
+  returns method ComponentArtefactBuilder.WithSVGCatalogueLoader(loader SVGCatalogueLoaderPort) *ComponentArtefactBuilder
 func NewGenerationCommitter(ports GenerationCommitPorts, options ...GenerationCommitterOption) (*GenerationCommitter, error)
   returns method GenerationCommitter.Commit(ctx context.Context, staged *StagedGeneration, manifest StagedFile) error
 func NewGeneratorService(pathsConfig GeneratorPathsConfig, i18nDefaultLocale string, ports GeneratorPorts, policy generator_dto.EmissionPolicy, opts ...GeneratorServiceOption) (GeneratorService, error)
@@ -133,6 +153,8 @@ const PublicFilePermission untyped int = 420
 type RegisterEmitterPort interface{Generate(ctx context.Context, allPackagePaths []string) ([]byte, error)}
 type SEOServicePort interface{GenerateArtefacts(ctx context.Context, view *seo_dto.ProjectView) error}
 type SEOViewTranslatorPort interface{Translate(result *annotator_dto.ProjectAnnotationResult) *seo_dto.ProjectView}
+type SVGCatalogueHelperEmitter func(packageName string, catalogue *midend_dto.SVGCatalogueSnapshot) ([]byte, error)
+type SVGCatalogueLoaderPort interface{LoadProjectSnapshot(ctx context.Context, staticPaths []string, dynamicDirectories []string) (*midend_dto.SVGCatalogueSnapshot, map[string]string, error); LoadSnapshot(ctx context.Context, staticPaths []string, dynamicDirectories []string) (*midend_dto.SVGCatalogueSnapshot, map[string]string, error)}
 type ScriptGenerationStamps struct
   method ScriptGenerationStamps.Generation(artefactID string) uint64
   method ScriptGenerationStamps.Store(ctx context.Context, generation uint64, scripts []CompiledScript, held StoredScriptsPort, store func(ctx context.Context, script CompiledScript) error) error
@@ -171,6 +193,8 @@ func WithMaxJournalBytes(limit int64) GenerationCommitterOption
 func WithMaxJournalEntries(limit int) GenerationCommitterOption
 func WithMaxPageOutputRecords(limit int) PageOutputReuseOption
 func WithMaxStagedBytes(limit int64) GeneratorServiceOption
+func WithSVGCatalogueHelperEmitter(emitter SVGCatalogueHelperEmitter) GeneratorServiceOption
+func WithSVGCatalogueLoader(loader SVGCatalogueLoaderPort) GeneratorServiceOption
 func WithWebsiteConfig(websiteConfig config.WebsiteConfig) GeneratorServiceOption
 func WithWebsiteConfigFingerprint(fingerprint string) GeneratorServiceOption
 func WithWorkBudget(budget *workbudget.Budget) GeneratorServiceOption

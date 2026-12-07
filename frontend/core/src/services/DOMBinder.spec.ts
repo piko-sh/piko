@@ -23,6 +23,7 @@ import * as PageContext from '@/services/PageContext';
 import * as ActionExecutor from '@/core/ActionExecutor';
 import * as ActionModule from '@/pk/action';
 import { action } from '@/pk/action';
+import * as handlerFixture from './__fixtures__/test-module-handler';
 
 describe('DOMBinder', () => {
     let domBinder: DOMBinder;
@@ -358,6 +359,90 @@ describe('DOMBinder', () => {
         });
     });
 
+    describe('events fired before the page module registers', () => {
+        beforeEach(() => {
+            PageContext.resetGlobalPageContext();
+            handlerFixture.resetReceivedEvents();
+        });
+
+        afterEach(() => {
+            PageContext.resetGlobalPageContext();
+        });
+
+        function bindInputField(): HTMLElement {
+            const scope = document.createElement('div');
+            scope.setAttribute('partial', 'ask-page');
+            const field = document.createElement('div');
+            field.setAttribute('p-on:input', btoa(JSON.stringify({ f: 'clearQuestionError', a: [{ t: 'e' }] })));
+            scope.appendChild(field);
+            root.appendChild(scope);
+            domBinder.bindActions(root);
+            return field;
+        }
+
+        it('should run the handler once the module registers, not report it missing', async () => {
+            const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+            const field = bindInputField();
+
+            const loading = PageContext.getGlobalPageContext().loadModule('./__fixtures__/test-module-handler.ts');
+            const upgradeInput = new Event('input', { bubbles: true });
+            field.dispatchEvent(upgradeInput);
+
+            expect(handlerFixture.getReceivedEvents()).toEqual([]);
+            await loading;
+            await Promise.resolve();
+
+            expect(handlerFixture.getReceivedEvents()).toEqual([upgradeInput]);
+            expect(warnSpy).not.toHaveBeenCalledWith(expect.stringContaining('not found'));
+            warnSpy.mockRestore();
+        });
+
+        it('should keep the order of several early events', async () => {
+            const field = bindInputField();
+
+            const loading = PageContext.getGlobalPageContext().loadModule('./__fixtures__/test-module-handler.ts');
+            const first = new Event('input');
+            const second = new Event('input');
+            field.dispatchEvent(first);
+            field.dispatchEvent(second);
+            await loading;
+            await Promise.resolve();
+
+            expect(handlerFixture.getReceivedEvents()).toEqual([first, second]);
+        });
+
+        it('should not defer a cancelable event, whose default action cannot wait', async () => {
+            const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+            const field = bindInputField();
+
+            const loading = PageContext.getGlobalPageContext().loadModule('./__fixtures__/test-module-handler.ts');
+            field.dispatchEvent(new Event('input', { bubbles: true, cancelable: true }));
+            await loading;
+            await Promise.resolve();
+
+            expect(handlerFixture.getReceivedEvents()).toEqual([]);
+            expect(warnSpy).toHaveBeenCalledWith(expect.stringContaining('not found'));
+            warnSpy.mockRestore();
+        });
+
+        it('should still report a handler the loaded module does not export', async () => {
+            const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
+            const field = document.createElement('div');
+            field.setAttribute('p-on:input', btoa(JSON.stringify({ f: 'missingHandler', a: [] })));
+            root.appendChild(field);
+            domBinder.bindActions(root);
+
+            const loading = PageContext.getGlobalPageContext().loadModule('./__fixtures__/test-module-handler.ts');
+            field.dispatchEvent(new Event('input'));
+            await loading;
+            await Promise.resolve();
+
+            const notFoundWarnings = warnSpy.mock.calls.filter(call => String(call[0]).includes('"missingHandler" not found'));
+            expect(notFoundWarnings).toHaveLength(1);
+            warnSpy.mockRestore();
+        });
+    });
+
     describe('modal binding (p-modal:selector)', () => {
         it('should bind click to open modal', () => {
             const button = document.createElement('button');
@@ -625,6 +710,7 @@ describe('DOMBinder', () => {
         it('should call handleAction when handler returns an action descriptor', () => {
             const mockHandler = vi.fn(() => action('testAction', 123));
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 getFunction: (name: string) => name === 'myHandler' ? mockHandler : undefined
             });
 
@@ -650,6 +736,7 @@ describe('DOMBinder', () => {
         it('should not call handleAction when handler returns non-action value', () => {
             const mockHandler = vi.fn(() => 'not an action');
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 getFunction: (name: string) => name === 'regularHandler' ? mockHandler : undefined
             });
 
@@ -668,6 +755,7 @@ describe('DOMBinder', () => {
         it('should not call handleAction when handler returns undefined', () => {
             const mockHandler = vi.fn(() => undefined);
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 getFunction: (name: string) => name === 'voidHandler' ? mockHandler : undefined
             });
 
@@ -686,6 +774,7 @@ describe('DOMBinder', () => {
         it('should not call handleAction when handler returns null', () => {
             const mockHandler = vi.fn(() => null);
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 getFunction: (name: string) => name === 'nullHandler' ? mockHandler : undefined
             });
 
@@ -710,6 +799,7 @@ describe('DOMBinder', () => {
                     .setRetry(3, 'exponential')
             );
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 getFunction: (name: string) => name === 'fullHandler' ? mockHandler : undefined
             });
 
@@ -738,6 +828,7 @@ describe('DOMBinder', () => {
         it('should handle action descriptor from custom events (p-event)', () => {
             const mockHandler = vi.fn(() => action('customEventAction'));
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 getFunction: (name: string) => name === 'customHandler' ? mockHandler : undefined,
                 hasFunction: (name: string) => name === 'customHandler',
                 getExportedFunctions: () => ['customHandler']
@@ -767,6 +858,7 @@ describe('DOMBinder', () => {
                 return action('eventAction');
             });
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 getFunction: (name: string) => name === 'eventHandler' ? mockHandler : undefined
             });
 
@@ -787,6 +879,7 @@ describe('DOMBinder', () => {
                 return action('noEventAction');
             });
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 getFunction: (name: string) => name === 'noEventHandler' ? mockHandler : undefined
             });
 
@@ -810,6 +903,7 @@ describe('DOMBinder', () => {
                 return action('argsAction');
             });
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 getFunction: (name: string) => name === 'argsHandler' ? mockHandler : undefined
             });
 
@@ -836,6 +930,7 @@ describe('DOMBinder', () => {
                 return action('middleEventAction');
             });
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 getFunction: (name: string) => name === 'middleEventHandler' ? mockHandler : undefined
             });
 
@@ -859,6 +954,7 @@ describe('DOMBinder', () => {
                 throw new Error('Handler error');
             });
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 getFunction: (name: string) => name === 'errorHandler' ? mockHandler : undefined
             });
 
@@ -901,6 +997,7 @@ describe('DOMBinder', () => {
                 return action('formAction');
             });
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 getFunction: (name: string) => name === 'formHandler' ? mockHandler : undefined
             });
 
@@ -931,6 +1028,7 @@ describe('DOMBinder', () => {
                 expect(formVal).toBeNull();
             });
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 getFunction: (name: string) => name === 'noFormHandler' ? mockHandler : undefined
             });
 
@@ -961,6 +1059,7 @@ describe('DOMBinder', () => {
                 return action('combinedAction');
             });
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 getFunction: (name: string) => name === 'combinedHandler' ? mockHandler : undefined
             });
 
@@ -1005,6 +1104,7 @@ describe('DOMBinder', () => {
                 return action('registeredAction');
             });
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 getFunction: () => undefined,
                 hasFunction: () => false,
                 getExportedFunctions: () => [],
@@ -1040,6 +1140,7 @@ describe('DOMBinder', () => {
                 return action('noFormAction');
             });
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 getFunction: () => undefined,
                 hasFunction: () => false,
                 getExportedFunctions: () => [],
@@ -1215,6 +1316,7 @@ describe('DOMBinder', () => {
         it('should dispatch ActionDescriptor from a Promise-returning handler', async () => {
             const mockHandler = vi.fn(() => Promise.resolve(action('asyncAction', 'data')));
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 getFunction: (name: string) => name === 'asyncHandler' ? mockHandler : undefined
             });
 
@@ -1240,6 +1342,7 @@ describe('DOMBinder', () => {
             handleActionSpy.mockRejectedValue(new Error('action failed'));
             const mockHandler = vi.fn(() => action('failingAction'));
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 getFunction: (name: string) => name === 'failHandler' ? mockHandler : undefined
             });
 
@@ -1264,6 +1367,7 @@ describe('DOMBinder', () => {
             const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
             const mockHandler = vi.fn(() => Promise.reject(new Error('promise rejected')));
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 getFunction: (name: string) => name === 'rejectHandler' ? mockHandler : undefined
             });
 
@@ -1287,6 +1391,7 @@ describe('DOMBinder', () => {
         it('should not dispatch when promise resolves to non-ActionDescriptor', async () => {
             const mockHandler = vi.fn(() => Promise.resolve('just a string'));
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 getFunction: (name: string) => name === 'stringPromiseHandler' ? mockHandler : undefined
             });
 
@@ -1321,6 +1426,7 @@ describe('DOMBinder', () => {
             const fn1 = vi.fn(() => action('partialAction'));
             const fn2 = vi.fn(() => action('partialAction'));
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 getFunctionsByPartialName: (partialName: string, fnName: string) => {
                     if (partialName === 'myPartial' && fnName === 'doStuff') {
                         return [fn1, fn2];
@@ -1348,6 +1454,7 @@ describe('DOMBinder', () => {
         it('should warn with suggestion when partial is not found', () => {
             const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 getFunctionsByPartialName: () => [],
                 getRegisteredPartialNames: () => ['myPartial', 'otherPartial']
             });
@@ -1375,6 +1482,7 @@ describe('DOMBinder', () => {
         it('should warn without suggestion when no partial names are close enough', () => {
             const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 getFunctionsByPartialName: () => [],
                 getRegisteredPartialNames: () => ['completelyDifferent']
             });
@@ -1403,6 +1511,7 @@ describe('DOMBinder', () => {
             const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
             const throwingFn = vi.fn(() => { throw new Error('partial error'); });
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 getFunctionsByPartialName: () => [throwingFn],
                 getRegisteredPartialNames: () => ['myPartial']
             });
@@ -1446,6 +1555,7 @@ describe('DOMBinder', () => {
             const scopedFn = vi.fn(() => action('scopedAction'));
             const globalFn = vi.fn(() => action('globalAction'));
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 getScopedFunction: (name: string, partialId: string) => {
                     if (name === 'myFn' && partialId === 'partial-123') {
                         return scopedFn;
@@ -1474,6 +1584,7 @@ describe('DOMBinder', () => {
         it('should fall back to global function when scoped function is not found', () => {
             const globalFn = vi.fn(() => action('globalAction'));
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 getScopedFunction: () => undefined,
                 getFunction: (name: string) => name === 'globalFn' ? globalFn : undefined
             });
@@ -1497,6 +1608,7 @@ describe('DOMBinder', () => {
             const helperFn = vi.fn();
             helperRegistry.register('fallbackHelper', helperFn);
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 getScopedFunction: () => undefined,
                 getFunction: () => undefined
             });
@@ -1516,6 +1628,7 @@ describe('DOMBinder', () => {
         it('should fall back to action function registry when page context and helpers miss', () => {
             const mockActionFn = vi.fn(() => action('registeredAction'));
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 getScopedFunction: () => undefined,
                 getFunction: () => undefined
             });
@@ -1536,6 +1649,7 @@ describe('DOMBinder', () => {
         it('should warn with suggestion when function not found in any registry', () => {
             const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 getScopedFunction: () => undefined,
                 getFunction: () => undefined,
                 getExportedFunctions: () => ['handleClick', 'handleSubmit']
@@ -1562,6 +1676,7 @@ describe('DOMBinder', () => {
         it('should include partial scope search note when element is inside a partial', () => {
             const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 getScopedFunction: () => undefined,
                 getFunction: () => undefined,
                 getExportedFunctions: () => []
@@ -1606,6 +1721,7 @@ describe('DOMBinder', () => {
         it('should use page context function for p-event when available', () => {
             const mockFn = vi.fn(() => action('pageAction'));
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 hasFunction: (name: string) => name === 'onCustom',
                 getFunction: (name: string) => name === 'onCustom' ? mockFn : undefined,
                 getExportedFunctions: () => ['onCustom']
@@ -1627,6 +1743,7 @@ describe('DOMBinder', () => {
             const helperFn = vi.fn();
             helperRegistry.register('customHelper', helperFn);
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 hasFunction: () => false,
                 getFunction: () => undefined,
                 getExportedFunctions: () => []
@@ -1647,6 +1764,7 @@ describe('DOMBinder', () => {
         it('should fall back to action function registry for p-event', () => {
             const mockActionFn = vi.fn(() => action('registeredEventAction'));
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 hasFunction: () => false,
                 getFunction: () => undefined,
                 getExportedFunctions: () => []
@@ -1668,6 +1786,7 @@ describe('DOMBinder', () => {
         it('should warn with suggestion when p-event function not found', () => {
             const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 hasFunction: () => false,
                 getFunction: () => undefined,
                 getExportedFunctions: () => ['onCustomEvent']
@@ -1706,6 +1825,7 @@ describe('DOMBinder', () => {
         it('should parse @partial.fn as explicit partial call', () => {
             const partialFn = vi.fn(() => action('partialAction'));
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 getFunctionsByPartialName: (partialName: string, fnName: string) => {
                     if (partialName === 'sidebar' && fnName === 'toggle') {
                         return [partialFn];
@@ -1732,6 +1852,7 @@ describe('DOMBinder', () => {
         it('should treat plain function name as implicit scope call', () => {
             const globalFn = vi.fn(() => action('plainAction'));
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 getScopedFunction: () => undefined,
                 getFunction: (name: string) => name === 'handleClick' ? globalFn : undefined
             });
@@ -1753,6 +1874,7 @@ describe('DOMBinder', () => {
         it('should treat @ without dot as plain function name', () => {
             const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 getScopedFunction: () => undefined,
                 getFunction: () => undefined,
                 getExportedFunctions: () => []
@@ -1811,6 +1933,7 @@ describe('DOMBinder', () => {
         it('should default to POST when data-pk-action-method is not set', () => {
             const mockActionFn = vi.fn(() => action('testAction'));
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 getScopedFunction: () => undefined,
                 getFunction: () => undefined
             });
@@ -1842,6 +1965,7 @@ describe('DOMBinder', () => {
         it('should handle payload where a field is undefined', () => {
             const mockHandler = vi.fn();
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 getScopedFunction: () => undefined,
                 getFunction: (name: string) => name === 'noArgsHandler' ? mockHandler : undefined
             });
@@ -1913,6 +2037,7 @@ describe('DOMBinder', () => {
 
             const throwingFn = vi.fn((): never => { throw new Error('handler boom'); });
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 getScopedFunction: () => undefined,
                 getFunction: (name: string) => name === 'boomHandler' ? throwingFn : undefined
             });
@@ -1954,6 +2079,7 @@ describe('DOMBinder', () => {
             const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
             const throwingAction = vi.fn(() => { throw new Error('action boom'); });
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 getScopedFunction: () => undefined,
                 getFunction: () => undefined
             });
@@ -1995,6 +2121,7 @@ describe('DOMBinder', () => {
         it('should find partial scope on a grandparent element', () => {
             const scopedFn = vi.fn(() => action('deepAction'));
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 getScopedFunction: (name: string, partialId: string) => {
                     if (name === 'deepFn' && partialId === 'deep-partial') {
                         return scopedFn;
@@ -2024,6 +2151,7 @@ describe('DOMBinder', () => {
         it('should return undefined partialId when no partial ancestor exists', () => {
             const warnSpy = vi.spyOn(console, 'warn').mockImplementation(() => {});
             getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
                 getScopedFunction: () => undefined,
                 getFunction: () => undefined,
                 getExportedFunctions: () => []
@@ -2044,6 +2172,37 @@ describe('DOMBinder', () => {
             const warnMessage = warnSpy.mock.calls[0][0] as string;
             expect(warnMessage).not.toContain('searched partial scope');
             warnSpy.mockRestore();
+        });
+
+        it('should resolve scoped functions across multi-token partial attributes in token order', () => {
+            const parentScopedFn = vi.fn();
+            const getScopedFunction = vi.fn((fnName: string, scopeToken: string) => {
+                if (fnName === 'parentHandler' && scopeToken === 'sParent') {
+                    return parentScopedFn;
+                }
+                return undefined;
+            });
+            getGlobalPageContextSpy.mockReturnValue({
+                whenModulesLoaded: () => undefined,
+                getScopedFunction,
+                getFunction: () => undefined,
+                getExportedFunctions: () => []
+            });
+            getActionFunctionSpy.mockReturnValue(undefined);
+
+            const container = document.createElement('div');
+            container.setAttribute('partial', 'sSelf sParent sLayout');
+            const button = document.createElement('button');
+            button.setAttribute('p-on:click', btoa(JSON.stringify({ f: 'parentHandler', a: [] })));
+            container.appendChild(button);
+            root.appendChild(container);
+
+            domBinder.bindActions(root);
+            button.click();
+
+            expect(getScopedFunction).toHaveBeenNthCalledWith(1, 'parentHandler', 'sSelf');
+            expect(getScopedFunction).toHaveBeenNthCalledWith(2, 'parentHandler', 'sParent');
+            expect(parentScopedFn).toHaveBeenCalledTimes(1);
         });
     });
 

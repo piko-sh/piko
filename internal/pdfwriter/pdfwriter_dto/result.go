@@ -51,4 +51,9 @@ type PdfConfig struct {
 
 	// DefaultLineHeight is the unitless line-height multiplier. Defaults to 1.2 if zero.
 	DefaultLineHeight float64
+
+	// CompressionLevel sets the flate level for streams in the PDF (page content, fonts and
+	// images), from 1 (fastest) to 9 (smallest output). Zero and values outside this range
+	// use the default, which favours speed.
+	CompressionLevel int
 }

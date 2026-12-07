@@ -678,3 +678,42 @@ func TestBuildThumbnailURL(t *testing.T) {
 		})
 	}
 }
+
+func TestQuoteScriptString(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name  string
+		input string
+		want  string
+	}{
+		{name: "a plain URL is kept", input: "/_piko/video/a.m3u8", want: `'/_piko/video/a.m3u8'`},
+		{name: "a query keeps its meaning", input: "/v.m3u8?a=1&b=2", want: `'/v.m3u8?a=1\u0026b=2'`},
+		{name: "a single quote cannot end the literal", input: "/v'x.m3u8", want: `'/v\'x.m3u8'`},
+		{name: "a trailing backslash cannot escape the closing quote", input: `/v\`, want: `'/v\\'`},
+		{name: "a closing script tag cannot end the element", input: "</script><b>", want: `'\u003c/script\u003e\u003cb\u003e'`},
+		{name: "line breaks and separators are escaped", input: "a\nb\rc\u2028d\u2029e\x01", want: `'a\nb\rc\u2028d\u2029e\u0001'`},
+		{name: "double quotes are escaped", input: `"x"`, want: `'\"x\"'`},
+		{name: "non-ASCII text is kept", input: "/vidéo.m3u8", want: `'/vidéo.m3u8'`},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, testCase.want, quoteScriptString(testCase.input))
+		})
+	}
+}
+
+func TestWriteHLSScript_QuotesTheManifestURLForJavaScript(t *testing.T) {
+	t.Parallel()
+
+	var buffer bytes.Buffer
+	qw := qt.AcquireWriter(&buffer)
+	writeHLSScript(qw, "video-1", "/v'.m3u8?a=1&b=2", "")
+	qt.ReleaseWriter(qw)
+
+	output := buffer.String()
+	assert.Contains(t, output, `h.loadSource('/v\'.m3u8?a=1\u0026b=2');`)
+	assert.Contains(t, output, `v.src='/v\'.m3u8?a=1\u0026b=2';`)
+	assert.NotContains(t, output, "&amp;", "HTML entities are not decoded inside a script element")
+}

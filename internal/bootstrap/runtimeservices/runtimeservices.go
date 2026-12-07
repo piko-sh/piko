@@ -19,11 +19,26 @@
 package runtimeservices
 
 import (
+	"context"
 	"errors"
 	"sync/atomic"
 
+	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/collection/collection_domain"
 )
+
+// BodyRenderer renders a compiled body with the app's asset registry and CSRF service.
+type BodyRenderer interface {
+	// RenderDirectBodyToString renders the compiled body and takes ownership of the
+	// template.
+	//
+	// Takes template (*ast_domain.TemplateAST) which holds the compiled page body.
+	// Takes pageID (string) which identifies the page.
+	//
+	// Returns string which contains the rendered HTML.
+	// Returns error which reports a rendering failure.
+	RenderDirectBodyToString(ctx context.Context, template *ast_domain.TemplateAST, pageID string) (string, error)
+}
 
 var (
 	// errNotInitialised is returned when the search service is requested before a container
@@ -34,6 +49,10 @@ var (
 	// searchServiceSource holds the published search service source, or nil before
 	// publication.
 	searchServiceSource atomic.Pointer[func() (collection_domain.SearchServicePort, error)]
+
+	// bodyRendererSource holds the published body renderer source, or nil before
+	// publication.
+	bodyRendererSource atomic.Pointer[func() BodyRenderer]
 )
 
 // SetSearchServiceSource publishes the search service provider or withdraws it when nil.
@@ -58,4 +77,30 @@ func SearchService() (collection_domain.SearchServicePort, error) {
 		return nil, errNotInitialised
 	}
 	return (*source)()
+}
+
+// SetBodyRendererSource publishes the running app's body renderer source or withdraws it
+// when nil.
+//
+// Takes source (func() BodyRenderer) which returns the app's renderer, creating it on
+// first use, or nil when the app has none.
+func SetBodyRendererSource(source func() BodyRenderer) {
+	if source == nil {
+		bodyRendererSource.Store(nil)
+		return
+	}
+	bodyRendererSource.Store(&source)
+}
+
+// AppBodyRenderer returns the running app's body renderer.
+//
+// Returns BodyRenderer which renders with the app's dependencies.
+// Returns bool which is false when no app has published a renderer.
+func AppBodyRenderer() (BodyRenderer, bool) {
+	source := bodyRendererSource.Load()
+	if source == nil {
+		return nil, false
+	}
+	renderer := (*source)()
+	return renderer, renderer != nil
 }

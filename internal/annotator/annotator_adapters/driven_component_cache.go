@@ -140,6 +140,11 @@ func (c *otterComponentCache) Sweep(ctx context.Context, sweep func(key string, 
 	}
 }
 
+// Close stops background cache maintenance. Call Close after the last cache use.
+func (c *otterComponentCache) Close() {
+	c.cache.StopAllGoroutines()
+}
+
 // NewComponentCache creates a new component cache.
 //
 // Takes opts (...ComponentCacheOption) which change the default settings.

@@ -26,7 +26,8 @@ import (
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
+	"piko.sh/piko/internal/midend/midend_domain/analysis"
+	"piko.sh/piko/internal/typefacts"
 )
 
 // forEmitter generates Go code for the `p-for` directive. It handles iteration over
@@ -40,7 +41,7 @@ type forEmitter struct {
 
 	// astBuilder provides access to the main AST builder for creating code within loop
 	// bodies.
-	astBuilder AstBuilder
+	astBuilder astBuilderPort
 
 	// currentPartialScopeID is the hashed name of the current partial used for CSS scoping.
 	// It is set during emit and used by generateLoopBody.
@@ -85,10 +86,10 @@ func (fe *forEmitter) emit(
 	}
 
 	collGoExpr, prereqStmts, collDiags := fe.expressionEmitter.emit(forExpr.Collection)
-	collAnn := optimisation.AnnotationFromExpression(forExpr.Collection)
+	collAnn := analysis.AnnotationFromExpression(forExpr.Collection)
 
 	if collAnn != nil && collAnn.ResolvedType != nil {
-		if _, isMap := collAnn.ResolvedType.TypeExpression.(*goast.MapType); isMap {
+		if isMapCollection(collAnn) {
 			mapCtx := &mapLoopContext{
 				node:            node,
 				forExpr:         forExpr,
@@ -163,7 +164,7 @@ func (fe *forEmitter) emitWithExtractedIterable(
 	collGoExpr := cachedIdent(loopInfo.VarName)
 
 	if loopInfo.CollectionAnn != nil && loopInfo.CollectionAnn.ResolvedType != nil {
-		if _, isMap := loopInfo.CollectionAnn.ResolvedType.TypeExpression.(*goast.MapType); isMap {
+		if isMapCollection(loopInfo.CollectionAnn) {
 			mapCtx := &mapLoopContext{
 				node:            node,
 				forExpr:         forExpr,
@@ -357,17 +358,35 @@ type mapLoopContext struct {
 // Returns []goast.Stmt which contains the generated loop statements.
 // Returns []*ast_domain.Diagnostic which contains any issues found during code
 // generation.
-//
-// Panics if mapCtx contains a type that is not a map.
 func (fe *forEmitter) emitDeterministicMapLoopWithContext(ctx context.Context, mapCtx *mapLoopContext) ([]goast.Stmt, []*ast_domain.Diagnostic) {
-	mapType, ok := mapCtx.collAnn.ResolvedType.TypeExpression.(*goast.MapType)
-	if !ok {
-		panic(fmt.Sprintf("emitDeterministicMapLoop called with non-map type: %T", mapCtx.collAnn.ResolvedType.TypeExpression))
+	if mapCtx == nil || mapCtx.collAnn == nil || mapCtx.collAnn.ResolvedType == nil {
+		return nil, []*ast_domain.Diagnostic{ast_domain.NewDiagnostic(
+			ast_domain.Error,
+			"internal emitter error: deterministic map loop called without resolved map type",
+			"",
+			ast_domain.Location{},
+			fe.sourcePath(),
+		)}
+	}
+	if !isMapCollection(mapCtx.collAnn) {
+		return nil, []*ast_domain.Diagnostic{ast_domain.NewDiagnostic(
+			ast_domain.Error,
+			fmt.Sprintf("internal emitter error: deterministic map loop called with non-map type: %T", mapCtx.collAnn.ResolvedType.TypeExpression),
+			"",
+			mapCtx.node.Location,
+			fe.sourcePath(),
+		)}
+	}
+	var keyType goast.Expr
+	if mapType, isMapLiteralType := mapCtx.collAnn.ResolvedType.TypeExpression.(*goast.MapType); isMapLiteralType {
+		keyType = mapType.Key
 	}
 
+	keyVarName := determineMapKeyVarName(mapCtx.node, mapCtx.forExpr)
+
 	var statements []goast.Stmt
-	statements = append(statements, fe.buildMapKeyExtraction(mapCtx.mapGoExpr, mapType.Key)...)
-	bodyStmts, bodyDiags := fe.buildMapLoopBody(ctx, mapCtx.node, mapCtx.forExpr, mapCtx.mapGoExpr, mapCtx.parentSliceExpr)
+	statements = append(statements, fe.buildMapKeyExtraction(mapCtx.mapGoExpr, keyType)...)
+	bodyStmts, bodyDiags := fe.buildMapLoopBody(ctx, mapCtx.node, mapCtx.forExpr, mapCtx.mapGoExpr, mapCtx.parentSliceExpr, keyVarName)
 
 	var allPrereqs []goast.Stmt
 	if mapCtx.node.GetDirective(ast_domain.DirectiveIf) != nil {
@@ -383,16 +402,34 @@ func (fe *forEmitter) emitDeterministicMapLoopWithContext(ctx context.Context, m
 		bodyStmts = []goast.Stmt{ifStmt}
 	}
 
-	isIndexUsed := mapCtx.forExpr.IndexVariable != nil && ast_domain.LoopBodyUsesNames(mapCtx.node, []string{mapCtx.forExpr.IndexVariable.Name})
-	loopKeyVarName := BlankIdentifier
-	if isIndexUsed {
-		loopKeyVarName = mapCtx.forExpr.IndexVariable.Name
-	}
-
 	statements = append(allPrereqs, statements...)
-	statements = append(statements, rangeStatement(BlankIdentifier, loopKeyVarName, cachedIdent("sortedKeys"), bodyStmts))
+	statements = append(statements, rangeStatement(BlankIdentifier, keyVarName, cachedIdent("sortedKeys"), bodyStmts))
 
 	return statements, bodyDiags
+}
+
+// determineMapKeyVarName returns the variable each sorted map key is bound to.
+//
+// The key is named when the template's index variable is read, or when the item variable
+// is read, because the body then looks the item up by key. When neither is read the key
+// is blank and the loop is a bare `for range`.
+//
+// Takes node (*ast_domain.TemplateNode) which is the loop node.
+// Takes forExpr (*ast_domain.ForInExpression) which holds the loop variables.
+//
+// Returns string which is the key variable name, or BlankIdentifier when no key is
+// needed.
+func determineMapKeyVarName(node *ast_domain.TemplateNode, forExpr *ast_domain.ForInExpression) string {
+	if forExpr.IndexVariable != nil && ast_domain.LoopBodyUsesNames(node, []string{forExpr.IndexVariable.Name}) {
+		return forExpr.IndexVariable.Name
+	}
+	if forExpr.ItemVariable == nil || !ast_domain.LoopBodyUsesNames(node, []string{forExpr.ItemVariable.Name}) {
+		return BlankIdentifier
+	}
+	if forExpr.IndexVariable != nil && forExpr.IndexVariable.Name != BlankIdentifier {
+		return forExpr.IndexVariable.Name
+	}
+	return mapKeyFallbackVarName
 }
 
 // buildLoopBody generates the Go statements for the body of a for-loop. It detects if any
@@ -538,6 +575,8 @@ func (*forEmitter) prepareLoopItemNode(originalNode *ast_domain.TemplateNode) *a
 // Takes forExpr (*ast_domain.ForInExpression) which holds the loop variable details.
 // Takes mapGoExpr (goast.Expr) which is the Go expression for the map.
 // Takes parentSliceExpr (goast.Expr) which is the parent slice to append to.
+// Takes keyVarName (string) which is the variable each sorted key is bound to, shared
+// with the range clause so the item lookup never reads an unbound key.
 //
 // Returns []goast.Stmt which contains the loop body statements.
 // Returns []*ast_domain.Diagnostic which contains any issues found.
@@ -547,18 +586,15 @@ func (fe *forEmitter) buildMapLoopBody(
 	forExpr *ast_domain.ForInExpression,
 	mapGoExpr goast.Expr,
 	parentSliceExpr goast.Expr,
+	keyVarName string,
 ) ([]goast.Stmt, []*ast_domain.Diagnostic) {
 	var bodyStmts []goast.Stmt
 
 	isItemUsed := forExpr.ItemVariable != nil && ast_domain.LoopBodyUsesNames(node, []string{forExpr.ItemVariable.Name})
 	if isItemUsed {
-		keyVarIdent := cachedIdent(BlankIdentifier)
-		if forExpr.IndexVariable != nil {
-			keyVarIdent = cachedIdent(forExpr.IndexVariable.Name)
-		}
 		bodyStmts = append(bodyStmts, defineAndAssign(forExpr.ItemVariable.Name, &goast.IndexExpr{
 			X:     mapGoExpr,
-			Index: keyVarIdent,
+			Index: cachedIdent(keyVarName),
 		}))
 	}
 
@@ -568,15 +604,20 @@ func (fe *forEmitter) buildMapLoopBody(
 	return bodyStmts, nodeDiags
 }
 
-// buildMapKeyExtraction creates statements to extract and sort map keys.
+// buildMapKeyExtraction emits statements that collect and sort map keys.
 //
-// Takes mapGoExpr (goast.Expr) which is the map to get keys from.
-// Takes keyType (goast.Expr) which is the type of the map keys.
+// Predeclared string and numeric keys sort directly. Other keys and named maps whose key
+// type is unknown use runtime.SortedMapKeys.
 //
-// Returns []goast.Stmt which contains the key extraction and sorting statements. Sorting
-// is only added when keys are strings.
-func (*forEmitter) buildMapKeyExtraction(mapGoExpr goast.Expr, keyType goast.Expr) []goast.Stmt {
+// Takes mapGoExpr (goast.Expr) which evaluates to the map.
+// Takes keyType (goast.Expr) which specifies the key type when known.
+//
+// Returns []goast.Stmt which extracts keys in sorted order.
+func (fe *forEmitter) buildMapKeyExtraction(mapGoExpr goast.Expr, keyType goast.Expr) []goast.Stmt {
 	sortedKeysVar := cachedIdent("sortedKeys")
+	if keyType == nil || (!isStringType(keyType) && !isOrderedNumericKeyType(keyType)) {
+		return []goast.Stmt{defineAndAssign(sortedKeysVar.Name, callHelper(helperSortedMapKeys, mapGoExpr))}
+	}
 	makeKeysStmt := defineAndAssign(sortedKeysVar.Name, &goast.CallExpr{
 		Fun:  cachedIdent(MakeFuncName),
 		Args: []goast.Expr{&goast.ArrayType{Elt: keyType}, intLit(0), &goast.CallExpr{Fun: cachedIdent("len"), Args: []goast.Expr{mapGoExpr}}},
@@ -588,26 +629,80 @@ func (*forEmitter) buildMapKeyExtraction(mapGoExpr goast.Expr, keyType goast.Exp
 		Body: &goast.BlockStmt{List: []goast.Stmt{appendToSlice(sortedKeysVar, cachedIdent("k"))}},
 	}
 	statements := []goast.Stmt{makeKeysStmt, extractKeysLoop}
-	if isStringType(keyType) {
-		sortStmt := &goast.ExprStmt{
+	switch {
+	case isStringType(keyType):
+		statements = append(statements, &goast.ExprStmt{
 			X: &goast.CallExpr{
 				Fun:  &goast.SelectorExpr{X: cachedIdent("sort"), Sel: cachedIdent("Strings")},
 				Args: []goast.Expr{sortedKeysVar},
 			},
-		}
-		statements = append(statements, sortStmt)
+		})
+	case isOrderedNumericKeyType(keyType):
+		statements = append(statements, fe.buildNumericKeySort(sortedKeysVar))
 	}
 	return statements
+}
+
+// buildNumericKeySort builds `slices.Sort(sortedKeys)` so a map with numeric keys renders
+// in a deterministic order on every request, including total ordering for floating-point
+// NaN values.
+//
+// Takes sortedKeysVar (*goast.Ident) which names the key slice.
+//
+// Returns goast.Stmt which is the sort call.
+func (fe *forEmitter) buildNumericKeySort(sortedKeysVar *goast.Ident) goast.Stmt {
+	const slicesPackage = "slices"
+	slicesAlias := slicesPackage
+	if fe.emitter != nil && fe.emitter.ctx != nil {
+		fe.emitter.addImport(slicesPackage, slicesPackage)
+		if resolved := fe.emitter.getImportAlias(slicesPackage); resolved != "" {
+			slicesAlias = resolved
+		}
+	}
+	return &goast.ExprStmt{X: &goast.CallExpr{
+		Fun:  &goast.SelectorExpr{X: cachedIdent(slicesAlias), Sel: cachedIdent("Sort")},
+		Args: []goast.Expr{sortedKeysVar},
+	}}
+}
+
+// sourcePath returns the current component source path when an emitter is attached.
+//
+// Returns string which holds the component source path or an empty string without an
+// emitter.
+func (fe *forEmitter) sourcePath() string {
+	if fe.emitter == nil {
+		return ""
+	}
+	return fe.emitter.config.SourcePath
+}
+
+// isOrderedNumericKeyType reports whether a map key type is a predeclared integer or
+// float type, which can be ordered with <.
+//
+// Takes keyType (goast.Expr) which is the map's key type.
+//
+// Returns bool which is true for a predeclared numeric type.
+func isOrderedNumericKeyType(keyType goast.Expr) bool {
+	identifier, isIdent := keyType.(*goast.Ident)
+	if !isIdent {
+		return false
+	}
+	switch typefacts.BasicKind(identifier.Name) {
+	case typefacts.KindSignedInteger, typefacts.KindUnsignedInteger, typefacts.KindFloat:
+		return true
+	default:
+		return false
+	}
 }
 
 // newForEmitter creates a new emitter for p-for loops.
 //
 // Takes emitter (*emitter) which provides the base emitter functions.
 // Takes expressionEmitter (ExpressionEmitter) which handles expression output.
-// Takes astBuilder (AstBuilder) which builds AST nodes.
+// Takes astBuilder (astBuilderPort) which builds AST nodes.
 //
 // Returns *forEmitter which is the configured loop emitter ready for use.
-func newForEmitter(emitter *emitter, expressionEmitter ExpressionEmitter, astBuilder AstBuilder) *forEmitter {
+func newForEmitter(emitter *emitter, expressionEmitter ExpressionEmitter, astBuilder astBuilderPort) *forEmitter {
 	return &forEmitter{
 		emitter:                   emitter,
 		expressionEmitter:         expressionEmitter,
@@ -674,4 +769,23 @@ func rangeStatement(key, value string, collection goast.Expr, body []goast.Stmt)
 	}
 	statement.Key, statement.Value, statement.Tok = cachedIdent(key), cachedIdent(value), token.DEFINE
 	return statement
+}
+
+// isMapCollection checks whether a p-for expression iterates a map.
+//
+// Takes annotation (*ast_domain.GoGeneratorAnnotation) which describes the collection.
+//
+// Returns bool which reports whether the type is a map literal or a named map.
+func isMapCollection(annotation *ast_domain.GoGeneratorAnnotation) bool {
+	if annotation == nil {
+		return false
+	}
+	if annotation.CollectionKind == ast_domain.CollectionMap {
+		return true
+	}
+	if annotation.ResolvedType == nil {
+		return false
+	}
+	_, isMapLiteralType := annotation.ResolvedType.TypeExpression.(*goast.MapType)
+	return isMapLiteralType
 }

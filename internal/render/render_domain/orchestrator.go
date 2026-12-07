@@ -19,7 +19,6 @@
 package render_domain
 
 import (
-	"bufio"
 	"bytes"
 	"context"
 	"errors"
@@ -27,12 +26,12 @@ import (
 	"io"
 	"net/http"
 	"sync"
+	"sync/atomic"
 	"syscall"
-	"time"
 
 	qt "github.com/valyala/quicktemplate"
-	"piko.sh/json"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/boundedmemo"
 	"piko.sh/piko/internal/captcha/captcha_domain"
 	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/daemon/daemon_frontend"
@@ -41,7 +40,6 @@ import (
 	"piko.sh/piko/internal/premailer"
 	"piko.sh/piko/internal/registry/registry_dto"
 	"piko.sh/piko/internal/render/render_dto"
-	"piko.sh/piko/internal/render/render_templates"
 	"piko.sh/piko/internal/security/security_domain"
 	"piko.sh/piko/internal/security/security_dto"
 	"piko.sh/piko/internal/templater/templater_dto"
@@ -92,12 +90,6 @@ const (
 	// byteBufferInitialCapacity is the initial capacity for byte buffers used during
 	// rendering.
 	byteBufferInitialCapacity = 256
-
-	// bufioWriterBufferSize is the buffer size for pooled bufio.Writer instances. 32KB
-	// balances memory usage against syscall overhead for typical page sizes (100-200KB),
-	// reducing ResponseWriter.Write calls from hundreds to around five per page and removing
-	// mutex contention in net/http.
-	bufioWriterBufferSize = 32 * 1024
 )
 
 var (
@@ -117,27 +109,6 @@ var (
 			b.Grow(128)
 			return b
 		},
-	}
-
-	// bufioWriterPool provides reusable buffered writers to reduce allocations during
-	// rendering. Each writer has a 32KB buffer that batches small writes before flushing to
-	// the underlying ResponseWriter.
-	bufioWriterPool = sync.Pool{
-		New: func() any {
-			return bufio.NewWriterSize(nil, bufioWriterBufferSize)
-		},
-	}
-
-	// selfClosingSVGElements holds the set of SVG element names that are rendered as
-	// self-closing tags.
-	selfClosingSVGElements = map[string]bool{
-		"circle": true, "ellipse": true, "feBlend": true, "feColorMatrix": true, "feComponentTransfer": true,
-		"feComposite": true, "feConvolveMatrix": true, "feDiffuseLighting": true, "feDisplacementMap": true,
-		"feDistantLight": true, "feFlood": true, "feFuncA": true, "feFuncB": true, "feFuncG": true,
-		"feFuncR": true, "feGaussianBlur": true, "feImage": true, "feMergeNode": true, "feMorphology": true,
-		"feOffset": true, "fePointLight": true, "feSpecularLighting": true, "feSpotLight": true,
-		"feTile": true, "feTurbulence": true, "image": true, "line": true, "path": true, "polygon": true,
-		"polyline": true, "rect": true, "stop": true, "use": true, "view": true,
 	}
 
 	// openBracket is the pre-computed byte representation of "<".
@@ -182,8 +153,12 @@ var (
 	// csrfActionAttrName is the pre-computed byte representation of the CSRF action token
 	// attribute name.
 	csrfActionAttrName = []byte("data-csrf-action-token")
-	// renderContextPool reuses renderContext instances to reduce allocation pressure during
-	// page rendering.
+	// errCSRFDependenciesMissing reports that CSRF token generation was attempted without a
+	// CSRF service, HTTP request, or HTTP response writer.
+	errCSRFDependenciesMissing = errors.New("CSRF service, HTTP request, or HTTP response is nil")
+
+	// renderContextPool reuses standalone renderContext instances for metadata probing,
+	// email rendering, and headless rendering.
 	renderContextPool = sync.Pool{
 		New: func() any {
 			return new(newRenderContextFields())
@@ -206,6 +181,12 @@ type RenderASTOptions struct {
 	// ProbeData holds pre-fetched data from the probe phase. When non-nil, RenderAST reuses
 	// it instead of fetching component metadata again.
 	ProbeData *render_dto.ProbeData
+
+	// Body supplies a pre-rendered template body to RenderAST.
+	//
+	// RenderAST reuses the body's render context and releases it after use. When Body is
+	// nil, RenderAST renders the template itself.
+	Body *render_dto.RenderedBody
 
 	// PageID identifies the page for render context and error messages.
 	PageID string
@@ -255,11 +236,18 @@ type linkHeaderKey struct {
 // svgSymbolEntry pairs an SVG artefact ID with its pre-fetched data. Storing the data at
 // registration time avoids a redundant cache lookup in buildSvgSpriteSheet.
 type svgSymbolEntry struct {
-	// data holds the pre-fetched SVG content for this symbol.
+	// data holds the pre-fetched SVG content for a registry-loaded symbol.
 	data *ParsedSvgData
 
 	// id is the artefact identifier for the SVG symbol.
 	id string
+
+	// staticSymbol holds pre-built <symbol> markup registered by StreamIR without a registry
+	// lookup or ParsedSvgData allocation.
+	staticSymbol string
+
+	// staticDefs holds pre-built hoisted <defs> markup for a static symbol, if any.
+	staticDefs string
 }
 
 // renderContext holds per-request state used throughout the rendering pipeline.
@@ -282,9 +270,6 @@ type renderContext struct {
 	// linkHeaderSet tracks which link headers have been added to prevent duplicates.
 	linkHeaderSet map[linkHeaderKey]struct{}
 
-	// customTags holds the set of custom tag names that may appear in the template.
-	customTags map[string]struct{}
-
 	// mergedAttrsCache stores merged SVG attribute strings for fast lookups.
 	mergedAttrsCache map[svgCacheKey]string
 
@@ -302,6 +287,9 @@ type renderContext struct {
 	// with their pre-fetched data from the registry cache.
 	requiredSvgSymbols []svgSymbolEntry
 
+	// svgSymbolSeen indexes registered SVG symbol IDs when map-based lookup is active.
+	svgSymbolSeen map[string]struct{}
+
 	// csrfPair points to csrfPairStorage once the render needs a CSRF token pair.
 	csrfPair *security_dto.CSRFPair
 
@@ -312,9 +300,6 @@ type renderContext struct {
 	// csrfPairStorage stores the token pair in the pooled render context.
 	csrfPairStorage security_dto.CSRFPair
 
-	// collectedCustomComponents tracks custom component tags used during rendering.
-	collectedCustomComponents map[string]struct{}
-
 	// collectedCaptchaScripts tracks which captcha provider init scripts are needed on this
 	// page, populated by renderPikoCaptcha during rendering.
 	collectedCaptchaScripts map[string]*captchaScriptInfo
@@ -322,6 +307,10 @@ type renderContext struct {
 	// probeData holds pre-fetched data from the probe phase. When non-nil, putRenderContext
 	// releases it back to the pool.
 	probeData *render_dto.ProbeData
+
+	// carrier points to the enclosing requestRenderCarrier when this renderContext is
+	// embedded inside one, or nil for standalone contexts from renderContextPool.
+	carrier *requestRenderCarrier
 
 	// componentMetadata stores bulk-fetched component metadata from the preload phase so
 	// buildPreloadLogic can reuse it without a second fetch.
@@ -388,6 +377,18 @@ type RenderOrchestrator struct {
 	// never changes during this process's lifetime.
 	dynamicAssetCache sync.Map
 
+	// nonPipelineImageSources remembers image sources that are not asset paths, so each is
+	// logged once. It is bounded, so user-controlled sources cannot grow it.
+	nonPipelineImageSources *boundedmemo.Memo[string, struct{}]
+
+	// shellCache stores the pre-baked static full-page head and footer fragments for the
+	// current runtime build and frontend assets generation.
+	shellCache atomic.Pointer[shellPrebake]
+
+	// lastSiteLinks caches the last seen site config's font and favicon HTML bytes so
+	// repeated page renders avoid sync.Map lookups.
+	lastSiteLinks atomic.Pointer[cachedSiteLinks]
+
 	// cssResetCSS holds the CSS reset to prepend to theme output. When empty, no CSS reset
 	// is included in the generated theme CSS.
 	cssResetCSS string
@@ -403,6 +404,10 @@ type RenderOrchestrator struct {
 
 	// transformSteps holds the ordered transformation steps applied during rendering.
 	transformSteps []TransformationPort
+
+	// maxPageBodyBytes caps the size of a compiled page body; a body that grows past it
+	// fails with ErrPageBodyTooLarge.
+	maxPageBodyBytes int
 
 	// coreRuntimeBuild is the build of the core runtime the server sends, whose SRI hash
 	// pages carry.
@@ -437,14 +442,20 @@ func NewRenderOrchestrator(
 	opts ...RenderOrchestratorOption,
 ) *RenderOrchestrator {
 	ro := &RenderOrchestrator{
-		pmlEngine:          pmlEngine,
-		transformSteps:     transforms,
-		registry:           registry,
-		csrfService:        csrfService,
-		captchaService:     nil,
-		dynamicAssetCache:  sync.Map{},
+		pmlEngine:         pmlEngine,
+		transformSteps:    transforms,
+		registry:          registry,
+		csrfService:       csrfService,
+		captchaService:    nil,
+		dynamicAssetCache: sync.Map{},
+		nonPipelineImageSources: boundedmemo.New(
+			boundedmemo.WithMaxEntries[string, struct{}](maxRememberedNonPipelineImageSources),
+		),
+		shellCache:         atomic.Pointer[shellPrebake]{},
+		lastSiteLinks:      atomic.Pointer[cachedSiteLinks]{},
 		cssResetCSS:        "",
 		coreRuntimeBuild:   daemon_frontend.CoreRuntimeBuildDevelopment,
+		maxPageBodyBytes:   DefaultMaxPageBodyBytes,
 		stripHTMLComments:  false,
 		viewTransitionsOff: false,
 		emailTheme:         nil,
@@ -473,14 +484,23 @@ func (ro *RenderOrchestrator) RenderAST(
 	request *http.Request,
 	opts RenderASTOptions,
 ) error {
-	ctx, l := logger_domain.From(ctx, log)
+	metricsEnabled := renderASTDurationEnabled(ctx)
+	startTime := nowIfEnabled(metricsEnabled)
+	recordRenderASTCount(ctx)
 
-	startTime := time.Now()
-	RenderASTCount.Add(ctx, 1)
-	renderCtx := ro.getRenderContext(ctx, opts.PageID, response, request, opts.SiteConfig)
+	carrier, err := ro.pageRenderCarrier(ctx, response, request, &opts)
+	if err != nil {
+		ast_domain.PutTree(opts.Template)
+		if bodyCarrier := bodyCarrierOf(opts.Body); bodyCarrier == nil || !bodyCarrier.inUseByRenderAST {
+			opts.Body.Release()
+		}
+		recordRenderASTError(ctx)
+		return err
+	}
 
-	customTags := appendDevWidgetTag(opts.Metadata.CustomTags)
-	populateTagMap(renderCtx.customTags, customTags)
+	renderCtx := &carrier.renderCtx
+	prebake := ro.getShellPrebake()
+	customTags := appendDevWidgetTagWhen(opts.Metadata.CustomTags, prebake.hasDevWidget)
 	if opts.ProbeData != nil {
 		renderCtx.probeData = opts.ProbeData
 		if opts.ProbeData.ComponentMetadata != nil {
@@ -492,42 +512,29 @@ func (ro *RenderOrchestrator) RenderAST(
 	}
 	preloadHTML, scriptHTML := ro.buildPreloadLogic(
 		customTags, false, renderCtx)
-
-	bufWriter := getBufferedWriter(w)
-	defer releaseBufferedWriter(bufWriter)
-	defer func() {
-		if flushErr := bufWriter.Flush(); flushErr != nil {
-			if isClientDisconnectError(flushErr) || ctx.Err() != nil {
-				l.Trace(ctx, "flushing buffered writer during render (client disconnected)", logger_domain.Error(flushErr))
-			} else {
-				l.Warn(ctx, "flushing buffered writer during render", logger_domain.Error(flushErr))
-			}
-		}
-	}()
-	qw := qt.AcquireWriter(bufWriter)
-
-	var renderErr error
-	if opts.IsFragment {
-		renderErr = ro.renderFragment(ctx, qw, renderCtx, opts, scriptHTML)
-	} else {
-		renderErr = ro.renderFullPage(ctx, qw, renderCtx, opts, preloadHTML, scriptHTML)
+	shellAssets := pageShellAssets{
+		prebake:     prebake,
+		preloadHTML: preloadHTML,
+		scriptHTML:  scriptHTML,
 	}
 
-	qt.ReleaseWriter(qw)
-	if opts.Template != nil {
-		ast_domain.PutTree(opts.Template)
+	var renderErr error
+	if opts.Body != nil {
+		renderErr = ro.renderAndDeliverThreeSegmentPage(ctx, w, response, carrier, opts, shellAssets)
+	} else {
+		renderErr = ro.renderAndDeliverTreePage(ctx, w, response, carrier, opts, shellAssets)
 	}
 
 	if renderErr != nil {
-		ro.putRenderContext(renderCtx)
-		RenderASTDuration.Record(ctx, float64(time.Since(startTime).Milliseconds()))
-		RenderASTErrorCount.Add(ctx, 1)
+		carrier.release()
+		recordRenderASTDuration(ctx, metricsEnabled, startTime)
+		recordRenderASTError(ctx)
 		return renderErr
 	}
 
 	logCollectedDiagnostics(ctx, renderCtx)
-	ro.putRenderContext(renderCtx)
-	RenderASTDuration.Record(ctx, float64(time.Since(startTime).Milliseconds()))
+	carrier.release()
+	recordRenderASTDuration(ctx, metricsEnabled, startTime)
 	return nil
 }
 
@@ -571,6 +578,9 @@ func (ro *RenderOrchestrator) RenderASTToString(
 	if opts.Template == nil {
 		return "", nil
 	}
+	if err := opts.Template.RequireTree(); err != nil {
+		return "", fmt.Errorf("rendering AST to string: %w", err)
+	}
 
 	rctx := ro.getHeadlessRenderContext(ctx)
 	defer ro.putRenderContext(rctx)
@@ -596,161 +606,109 @@ func (ro *RenderOrchestrator) RenderASTToString(
 	return buffer.String(), nil
 }
 
-// renderFragment renders a fragment page with header, content, and footer.
+// renderAndDeliverThreeSegmentPage renders only the small <head> and <footer> shell
+// segments into the carrier's shellBuffer and writes [head, body, footer] directly to w,
+// avoiding copying the pre-rendered body into an intermediate page buffer.
 //
-// Takes qw (*qt.Writer) which receives the rendered output.
-// Takes rctx (*renderContext) which provides the rendering state.
-// Takes opts (RenderASTOptions) which specifies page metadata and styling.
-// Takes scriptHTML (string) which contains module script tags to inject.
+// Takes w (io.Writer) which receives the rendered output.
+// Takes response (http.ResponseWriter) which provides the HTTP response headers.
+// Takes carrier (*requestRenderCarrier) which owns the request's render state and
+// buffers.
+// Takes options (RenderASTOptions) which supplies the page rendering options.
+// Takes assets (pageShellAssets) which contains the assets needed to render the page.
 //
-// Returns error when streaming the AST content fails.
-func (ro *RenderOrchestrator) renderFragment(
+// Returns error which reports a rendering or delivery failure.
+func (ro *RenderOrchestrator) renderAndDeliverThreeSegmentPage(
 	ctx context.Context,
-	qw *qt.Writer,
-	rctx *renderContext,
-	opts RenderASTOptions,
-	scriptHTML string,
+	w io.Writer,
+	response http.ResponseWriter,
+	carrier *requestRenderCarrier,
+	options RenderASTOptions,
+	assets pageShellAssets,
 ) error {
-	csrfPair := ro.ensureCSRFForMeta(rctx)
+	renderCtx := &carrier.renderCtx
+	var cspAttrStack [cspTokenAttrStackSize]byte
+	cspAttr := appendCSPTokenAttribute(cspAttrStack[:0], renderCtx.cspToken())
 
-	data := &render_templates.FragmentPageData{
-		Title:              opts.Metadata.Title,
-		Description:        opts.Metadata.Description,
-		CanonicalURL:       opts.Metadata.CanonicalURL,
-		PageID:             opts.PageID,
-		ModuleScripts:      scriptHTML,
-		RenderedContent:    "",
-		Styling:            opts.Styling,
-		SvgSpriteSheet:     "",
-		PKScriptMetas:      opts.Metadata.JSScriptMetas,
-		RobotsRule:         opts.Metadata.RobotsRule,
-		AlternateLinks:     opts.Metadata.AlternateLinks,
-		MetaTags:           opts.Metadata.MetaTags,
-		OGTags:             opts.Metadata.OGTags,
-		TwitterCards:       opts.Metadata.TwitterCards,
-		StructuredData:     filterValidJSON(ctx, opts.Metadata.StructuredData),
-		CSRFEphemeralToken: "",
-		CSRFActionToken:    nil,
-		WidgetScripts:      nil,
-		ViewTransitionsOff: ro.viewTransitionsOff,
+	shell := carrier.ensureShellBuffer()[:0]
+	var headLen int
+	if options.IsFragment {
+		shell = ro.appendFragmentHeader(ctx, shell, renderCtx, options)
+		headLen = len(shell)
+		shell = ro.appendFragmentFooter(ctx, shell, renderCtx, options, assets.scriptHTML, cspAttr)
+	} else {
+		shell = ro.appendFullPageHeader(ctx, shell, renderCtx, options, assets.prebake, assets.preloadHTML, cspAttr)
+		headLen = len(shell)
+		shell = ro.appendFullPageFooter(ctx, shell, renderCtx, options, assets.prebake, assets.scriptHTML, cspAttr)
 	}
+	carrier.shellBuffer = shell
 
-	if csrfPair != nil {
-		data.CSRFActionToken = csrfPair.ActionToken
-		data.CSRFEphemeralToken = csrfPair.RawEphemeralToken
-	}
-	render_templates.StreamFragmentPageHeader(qw, data)
-	if err := ro.renderASTToWriter(opts.Template, qw, rctx); err != nil {
-		return fmt.Errorf("streaming AST for fragment %s: %w", opts.PageID, err)
-	}
-	writeCaptchaScriptTags(qw, rctx)
-	data.WidgetScripts = collectCaptchaWidgetScriptURLs(rctx)
-	data.SvgSpriteSheet = ro.buildSvgSpriteSheetIfNeeded(ctx, rctx)
-	render_templates.StreamFragmentPageFooter(qw, data)
-	return nil
+	head := shell[:headLen]
+	foot := shell[headLen:]
+	writeErr := writeThreeSegmentPage(w, response, head, carrier.bodyBytes(), foot)
+	releaseRenderInputs(options)
+	return pageWriteError(ctx, writeErr)
 }
 
-// renderFullPage renders a complete HTML page with header, content, and footer.
+// renderAndDeliverTreePage renders a tree-based page (without a DirectBody) into the
+// carrier's bodyBuffer and writes the rendered bytes to w in a single write.
 //
-// Takes qw (*qt.Writer) which receives the streamed HTML output.
-// Takes rctx (*renderContext) which provides the rendering context and state.
-// Takes opts (RenderASTOptions) which specifies page metadata and configuration.
-// Takes preloadHTML (string) which contains preload link tags for the page.
-// Takes scriptHTML (string) which contains script tags to include.
+// A failed render writes nothing, so the caller can still send a clean error page instead
+// of a truncated document. A tree render cannot stop part way, so a page that grows past
+// the page body cap is refused after rendering and never sent.
 //
-// Returns error when streaming the AST content fails.
-func (ro *RenderOrchestrator) renderFullPage(
+// Takes w (io.Writer) which receives the rendered output.
+// Takes response (http.ResponseWriter) which provides the HTTP response headers.
+// Takes carrier (*requestRenderCarrier) which owns the request's render state and
+// buffers.
+// Takes options (RenderASTOptions) which supplies the page rendering options.
+// Takes assets (pageShellAssets) which contains the assets needed to render the page.
+//
+// Returns error which reports a rendering or delivery failure.
+func (ro *RenderOrchestrator) renderAndDeliverTreePage(
 	ctx context.Context,
-	qw *qt.Writer,
-	rctx *renderContext,
-	opts RenderASTOptions,
-	preloadHTML, scriptHTML string,
+	w io.Writer,
+	response http.ResponseWriter,
+	carrier *requestRenderCarrier,
+	options RenderASTOptions,
+	assets pageShellAssets,
 ) error {
-	data := ro.buildBasePageData(ctx, rctx, opts, preloadHTML, scriptHTML)
+	renderCtx := &carrier.renderCtx
+	var cspAttrStack [cspTokenAttrStackSize]byte
+	cspAttr := appendCSPTokenAttribute(cspAttrStack[:0], renderCtx.cspToken())
 
-	render_templates.StreamBasePageHeader(qw, &data)
-	if err := ro.renderASTToWriter(opts.Template, qw, rctx); err != nil {
-		return fmt.Errorf("streaming AST for page %s: %w", opts.PageID, err)
+	page := carrier.ensureBodyBuffer()[:0]
+	if options.IsFragment {
+		page = ro.appendFragmentHeader(ctx, page, renderCtx, options)
+	} else {
+		page = ro.appendFullPageHeader(ctx, page, renderCtx, options, assets.prebake, assets.preloadHTML, cspAttr)
 	}
-	writeCaptchaScriptTags(qw, rctx)
-	data.WidgetScripts = collectCaptchaWidgetScriptURLs(rctx)
-	data.SvgSpriteSheet = ro.buildSvgSpriteSheetIfNeeded(ctx, rctx)
-	render_templates.StreamBasePageFooter(qw, &data)
-	return nil
-}
+	carrier.bodyBuffer = page
+	carrier.sliceWriter.buffer = &carrier.bodyBuffer
 
-// buildBasePageData prepares the template data for the header and footer of a full page.
-//
-// The widget scripts and SVG sprite sheet stay empty, because they are only known after
-// the page content has been rendered.
-//
-// Takes rctx (*renderContext) which provides the CSP token and CSRF state.
-// Takes opts (RenderASTOptions) which specifies page metadata and configuration.
-// Takes preloadHTML (string) which contains preload link tags for the page.
-// Takes scriptHTML (string) which contains script tags to include.
-//
-// Returns render_templates.BasePageData which holds the page header and footer data, by
-// value so a page render keeps it on the stack.
-func (ro *RenderOrchestrator) buildBasePageData(
-	ctx context.Context,
-	rctx *renderContext,
-	opts RenderASTOptions,
-	preloadHTML, scriptHTML string,
-) render_templates.BasePageData {
-	var fonts, favicons []byte
-	if opts.SiteConfig != nil {
-		fonts = ro.buildFontLinks(opts.SiteConfig)
-		favicons = ro.buildFaviconLinks(opts.SiteConfig)
+	qw := carrier.ensureWriter()
+	renderErr := ro.renderASTToWriter(options.Template, qw, renderCtx)
+	if renderErr == nil {
+		if options.IsFragment {
+			carrier.bodyBuffer = ro.appendFragmentFooter(ctx, carrier.bodyBuffer, renderCtx, options, assets.scriptHTML, cspAttr)
+		} else {
+			carrier.bodyBuffer = ro.appendFullPageFooter(ctx, carrier.bodyBuffer, renderCtx, options, assets.prebake, assets.scriptHTML, cspAttr)
+		}
+	} else if options.IsFragment {
+		renderErr = fmt.Errorf("streaming AST for fragment %s: %w", options.PageID, renderErr)
+	} else {
+		renderErr = fmt.Errorf("streaming AST for page %s: %w", options.PageID, renderErr)
 	}
 
-	cspToken := rctx.cspToken()
-	fullPreloadHTML := withCSPToken(getModulePreloadHTML()+preloadHTML, cspToken)
-	fullScriptHTML := withCSPToken(getModuleConfigHTML()+scriptHTML+getModuleScriptHTML(), cspToken)
-
-	csrfPair := ro.ensureCSRFForMeta(rctx)
-
-	data := render_templates.BasePageData{
-		Style:              "",
-		FontsHTML:          fonts,
-		Title:              opts.Metadata.Title,
-		PageID:             opts.PageID,
-		Keywords:           opts.Metadata.Keywords,
-		CanonicalURL:       opts.Metadata.CanonicalURL,
-		SvgSpriteSheet:     "",
-		Aesthetic:          "",
-		Lang:               opts.Metadata.Language,
-		FaviconsHTML:       favicons,
-		Description:        opts.Metadata.Description,
-		PreloadURLS:        fullPreloadHTML,
-		ModuleScripts:      fullScriptHTML,
-		RenderedContent:    "",
-		Styling:            opts.Styling,
-		PKScriptMetas:      opts.Metadata.JSScriptMetas,
-		RobotsRule:         opts.Metadata.RobotsRule,
-		MetaTags:           opts.Metadata.MetaTags,
-		OGTags:             opts.Metadata.OGTags,
-		AlternateLinks:     opts.Metadata.AlternateLinks,
-		TwitterCards:       opts.Metadata.TwitterCards,
-		StructuredData:     filterValidJSON(ctx, opts.Metadata.StructuredData),
-		DevWidgetHTML:      getDevWidgetHTML(),
-		CoreJSURL:          getCoreJSURL(ro.coreRuntimeBuild),
-		RuntimeRecoveryURL: getRuntimeRecoveryURL(),
-		CSPToken:           cspToken,
-		CoreJSSRIHash:      getCoreJSSRIHash(ro.coreRuntimeBuild),
-		ActionsJSSRIHash:   getActionsJSSRIHash(),
-		ThemeCSSSRIHash:    getThemeCSSSRIHash(),
-		CSRFEphemeralToken: "",
-		CSRFActionToken:    nil,
-		WidgetScripts:      nil,
-		ViewTransitionsOff: ro.viewTransitionsOff,
+	releaseRenderInputs(options)
+	if renderErr != nil {
+		return renderErr
 	}
-
-	if csrfPair != nil {
-		data.CSRFActionToken = csrfPair.ActionToken
-		data.CSRFEphemeralToken = csrfPair.RawEphemeralToken
+	if limit := ro.pageBodyCap(); len(carrier.bodyBuffer) > limit {
+		return fmt.Errorf("rendering page %s: %d bytes passed the %d byte cap: %w",
+			options.PageID, len(carrier.bodyBuffer), limit, ErrPageBodyTooLarge)
 	}
-
-	return data
+	return pageWriteError(ctx, writePageBytes(w, response, carrier.bodyBuffer))
 }
 
 // getRenderContext obtains a render context from the pool and initialises it.
@@ -768,28 +726,16 @@ func (ro *RenderOrchestrator) getRenderContext(
 	request *http.Request,
 	siteConfig *config.WebsiteConfig,
 ) *renderContext {
-	ctx, l := logger_domain.From(ctx, log)
-
-	rctx, ok := renderContextPool.Get().(*renderContext)
+	renderCtx, ok := renderContextPool.Get().(*renderContext)
 	if !ok {
+		var l *logger_domain.Logger
+		ctx, l = logger_domain.From(ctx, log)
 		l.Error(ctx, "renderContextPool returned unexpected type, allocating new instance")
-		rctx = newRenderContext()
+		renderCtx = newRenderContext()
 	}
 
-	rctx.originalCtx = ctx
-	rctx.pageID = pageID
-	rctx.registry = ro.registry
-	rctx.csrfService = ro.csrfService
-	rctx.httpRequest = request
-	rctx.httpResponse = response
-	rctx.stripHTMLComments = ro.stripHTMLComments
-
-	rctx.populateLocaleFromRequest(request)
-	rctx.populateI18nFromConfig(siteConfig)
-	rctx.clearCaches()
-	rctx.resetDiagnosticsAndCSRF()
-
-	return rctx
+	ro.initRenderContext(ctx, renderCtx, pageID, response, request, siteConfig)
+	return renderCtx
 }
 
 // buildSvgSpriteSheetIfNeeded builds an SVG sprite sheet if there are any required
@@ -802,12 +748,11 @@ func (ro *RenderOrchestrator) buildSvgSpriteSheetIfNeeded(
 	ctx context.Context,
 	rctx *renderContext,
 ) string {
-	ctx, l := logger_domain.From(ctx, log)
-
 	if len(rctx.requiredSvgSymbols) == 0 {
 		return ""
 	}
 
+	ctx, l := logger_domain.From(ctx, log)
 	spriteSheet, err := ro.buildSvgSpriteSheet(rctx)
 	if err != nil {
 		l.Error(ctx, "Failed to build SVG sprite sheet", logger_domain.Error(err))
@@ -815,6 +760,45 @@ func (ro *RenderOrchestrator) buildSvgSpriteSheetIfNeeded(
 		return ""
 	}
 	return spriteSheet
+}
+
+// pageRenderCarrier returns the coalesced per-request render carrier for a page render. A
+// page whose body was rendered ahead reuses that body's carrier with zero pool checkouts;
+// a template with a DirectBody and no rendered body renders its body here first; a tree
+// template acquires one fresh carrier.
+//
+// Takes response (http.ResponseWriter) which provides response headers and state.
+// Takes request (*http.Request) which supplies request context for rendering.
+// Takes options (*RenderASTOptions) which names the page; its Body is set when the body
+// is rendered here.
+//
+// Returns *requestRenderCarrier which is owned by RenderAST until release.
+// Returns error when the body aborts or the rendered body is not usable.
+func (ro *RenderOrchestrator) pageRenderCarrier(
+	ctx context.Context,
+	response http.ResponseWriter,
+	request *http.Request,
+	options *RenderASTOptions,
+) (*requestRenderCarrier, error) {
+	if options.Body == nil {
+		if options.Template == nil || options.Template.DirectBody == nil {
+			carrier := acquireRequestRenderCarrier()
+			carrier.ro = ro
+			ro.initRenderContext(ctx, &carrier.renderCtx, options.PageID, response, request, options.SiteConfig)
+			return carrier, nil
+		}
+		body, err := ro.RenderBody(ctx, response, request, *options)
+		if err != nil {
+			return nil, err
+		}
+		options.Body = body
+	}
+	carrier := bodyCarrierOf(options.Body)
+	if carrier == nil || carrier.ro != ro || carrier.renderCtx.originalCtx == nil || carrier.inUseByRenderAST {
+		return nil, fmt.Errorf("rendering page %s: %w", options.PageID, errForeignRenderedBody)
+	}
+	carrier.inUseByRenderAST = true
+	return carrier, nil
 }
 
 // renderASTToWriter renders the template AST nodes to the given writer.
@@ -958,27 +942,7 @@ func (ro *RenderOrchestrator) renderElement(
 		return renderPikoCaptcha(ro, node, qw, rctx)
 	}
 
-	if _, ok := rctx.customTags[node.TagName]; ok {
-		rctx.collectedCustomComponents[node.TagName] = struct{}{}
-	}
-
-	qw.N().Z(openBracket)
-	qw.N().S(node.TagName)
-
-	writeNodeAndFragmentAttributes(node.Attributes, fragmentAttrs, node.AttributeWriters, qw, rctx)
-
-	ro.writeElementDirectives(node, qw, rctx)
-
-	isVoid := isVoidElement(node.TagName)
-	shouldSelfClose := isVoid || (selfClosingSVGElements[node.TagName] && node.InnerHTML == "" && len(node.Children) == 0)
-
-	if shouldSelfClose {
-		qw.N().Z(selfClose)
-	} else {
-		qw.N().Z(closeBracket)
-	}
-
-	if shouldSelfClose {
+	if ro.writeOpenTag(node, qw, rctx, fragmentAttrs) {
 		return nil
 	}
 
@@ -986,11 +950,53 @@ func (ro *RenderOrchestrator) renderElement(
 		return fmt.Errorf("rendering content for element <%s>: %w", node.TagName, err)
 	}
 
-	qw.N().Z(closeTagPrefix)
-	qw.N().S(node.TagName)
-	qw.N().Z(closeBracket)
+	writeCloseTag(node.TagName, qw)
 
 	return nil
+}
+
+// writeOpenTag writes an element's open tag: the tag name, its own and inherited
+// attributes, its directives and attribute writers, then ">" or " />".
+//
+// Plain elements on the tree path have their open tag written here.
+//
+// Takes node (*ast_domain.TemplateNode) which is the element.
+// Takes qw (*qt.Writer) which receives the tag.
+// Takes rctx (*renderContext) which holds the rendering state and settings.
+// Takes fragmentAttrs ([]ast_domain.HTMLAttribute) which are attributes inherited from an
+// enclosing fragment, or nil.
+//
+// Returns bool which is true when the element closed itself and has no content or close
+// tag.
+func (ro *RenderOrchestrator) writeOpenTag(
+	node *ast_domain.TemplateNode,
+	qw *qt.Writer,
+	rctx *renderContext,
+	fragmentAttrs []ast_domain.HTMLAttribute,
+) bool {
+	qw.N().Z(openBracket)
+	qw.N().S(node.TagName)
+
+	writeNodeAndFragmentAttributes(node.Attributes, fragmentAttrs, node.AttributeWriters, qw, rctx)
+
+	ro.writeElementDirectives(node, qw, rctx)
+
+	if ast_domain.ElementSelfCloses(node) {
+		qw.N().Z(selfClose)
+		return true
+	}
+	qw.N().Z(closeBracket)
+	return false
+}
+
+// writeCloseTag writes an element's close tag.
+//
+// Takes tag (string) which is the element's tag name.
+// Takes qw (*qt.Writer) which receives the tag.
+func writeCloseTag(tag string, qw *qt.Writer) {
+	qw.N().Z(closeTagPrefix)
+	qw.N().S(tag)
+	qw.N().Z(closeBracket)
 }
 
 // renderNodeContent renders the content inside an element (innerHTML, textContent, or
@@ -1021,15 +1027,12 @@ func (ro *RenderOrchestrator) renderNodeContent(node *ast_domain.TemplateNode, q
 		return nil
 	}
 
-	return ro.renderASTToWriter(&ast_domain.TemplateAST{
-		SourcePath:        nil,
-		ExpiresAtUnixNano: nil,
-		Metadata:          nil,
-		RootNodes:         node.Children,
-		Diagnostics:       nil,
-		SourceSize:        0,
-		Tidied:            false,
-	}, qw, rctx)
+	for _, child := range node.Children {
+		if err := ro.renderNode(rctx.originalCtx, child, qw, rctx); err != nil {
+			return fmt.Errorf("rendering AST node: %w", err)
+		}
+	}
+	return nil
 }
 
 // writeElementDirectives writes all common directives for an element: CSRF, events, and
@@ -1271,6 +1274,22 @@ func WithStripHTMLComments(strip bool) RenderOrchestratorOption {
 	}
 }
 
+// WithMaxPageBodyBytes sets the size limit for a compiled page body.
+//
+// A body that exceeds the cap fails with ErrPageBodyTooLarge. A nonpositive limit leaves
+// the current cap in place.
+//
+// Takes limit (int) which is the cap in bytes.
+//
+// Returns RenderOrchestratorOption which applies the cap.
+func WithMaxPageBodyBytes(limit int) RenderOrchestratorOption {
+	return func(ro *RenderOrchestrator) {
+		if limit > 0 {
+			ro.maxPageBodyBytes = limit
+		}
+	}
+}
+
 // WithoutViewTransitions makes every page turn off View Transitions for SPA navigation.
 //
 // Returns RenderOrchestratorOption which turns the transitions off.
@@ -1351,22 +1370,6 @@ func SiteThemeVariables(theme map[string]string) map[string]string {
 	return variables
 }
 
-// isVoidElement returns true for HTML void elements (elements that cannot have children).
-// Uses a switch statement which Go optimises with length-based dispatch, avoiding map
-// allocation.
-//
-// Takes tag (string) which is the HTML tag name to check.
-//
-// Returns bool which is true if the tag is a void element.
-func isVoidElement(tag string) bool {
-	switch tag {
-	case "area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta", "param", "source", "track", "wbr":
-		return true
-	default:
-		return false
-	}
-}
-
 // newRenderContext creates a new render context with initialised maps and default values.
 //
 // This is called when pool retrieval fails, which should be rare as pools normally return
@@ -1377,80 +1380,44 @@ func newRenderContext() *renderContext {
 	return new(newRenderContextFields())
 }
 
-// newRenderContextFields returns a renderContext value with all maps and slices
-// pre-allocated to their default capacities. Shared by the pool constructor and the
-// standalone fallback to avoid duplicating the field initialisations.
+// newRenderContextFields returns a renderContext value with all cold maps and slices left
+// nil so they are allocated lazily only when a request actually uses them. Shared by the
+// pool constructor and the standalone fallback.
 //
 // Returns renderContext which is ready for use.
 func newRenderContextFields() renderContext {
 	return renderContext{
-		collectedCustomComponents: make(map[string]struct{}, renderContextMapCapacity),
-		requiredSvgSymbols:        make([]svgSymbolEntry, 0, renderContextMapCapacity),
-		customTags:                make(map[string]struct{}, renderContextMapCapacity),
-		mergedAttrsCache:          make(map[svgCacheKey]string, renderContextMapCapacity),
-		registeredDynamicAssets:   make(map[string]*registry_dto.ArtefactMeta, renderContextCacheCapacity),
-		srcsetCache:               make(map[srcsetCacheKey]string, renderContextCacheCapacity),
-		linkHeaderSet:             make(map[linkHeaderKey]struct{}, renderContextMapCapacity),
-		collectedLinkHeaders:      make([]render_dto.LinkHeader, 0, renderContextMapCapacity),
-		frozenBuffers:             make([]*[]byte, 0, renderContextCacheCapacity),
-		httpResponse:              nil,
-		registry:                  nil,
-		csrfService:               nil,
-		csrfError:                 nil,
-		originalCtx:               nil,
-		httpRequest:               nil,
-		csrfPair:                  nil,
-		csrfPairStorage:           security_dto.CSRFPair{},
-		csrfBuf:                   nil,
-		collectedCaptchaScripts:   nil,
-		probeData:                 nil,
-		componentMetadata:         nil,
-		defaultLocale:             "",
-		pageID:                    "",
-		currentLocale:             "",
-		i18nStrategy:              "",
-		diagnostics:               renderDiagnostics{},
-		csrfOnce:                  sync.Once{},
-		muCollectedLinkHeaders:    sync.Mutex{},
-		muDiagnostics:             sync.Mutex{},
-		isEmailMode:               false,
-		stripHTMLComments:         false,
-	}
-}
-
-// getBufferedWriter gets a buffered writer from the pool and sets it to write to the
-// given writer.
-//
-// Takes w (io.Writer) which is the target for buffered output.
-//
-// Returns *bufio.Writer which is ready to use with the given writer.
-func getBufferedWriter(w io.Writer) *bufio.Writer {
-	bw, ok := bufioWriterPool.Get().(*bufio.Writer)
-	if !ok {
-		bw = bufio.NewWriter(w)
-	} else {
-		bw.Reset(w)
-	}
-	return bw
-}
-
-// releaseBufferedWriter returns a buffered writer to the pool after clearing its link to
-// the underlying writer. The caller must call Flush before releasing.
-//
-// Takes bw (*bufio.Writer) which is the writer to return to the pool.
-func releaseBufferedWriter(bw *bufio.Writer) {
-	bw.Reset(nil)
-	bufioWriterPool.Put(bw)
-}
-
-// populateTagMap fills the destination map with tag names. The destination map must be
-// empty before the call.
-//
-// Takes dest (map[string]struct{}) which is the map to fill with tags.
-// Takes tags ([]string) which contains the tag names to add.
-func populateTagMap(dest map[string]struct{}, tags []string) {
-	for _, tag := range tags {
-		dest[tag] = struct{}{}
+		requiredSvgSymbols:      nil,
+		svgSymbolSeen:           nil,
+		mergedAttrsCache:        nil,
+		registeredDynamicAssets: nil,
+		srcsetCache:             nil,
+		linkHeaderSet:           nil,
+		collectedLinkHeaders:    nil,
+		frozenBuffers:           nil,
+		httpResponse:            nil,
+		registry:                nil,
+		csrfService:             nil,
+		csrfError:               nil,
+		originalCtx:             nil,
+		httpRequest:             nil,
+		csrfPair:                nil,
+		csrfPairStorage:         security_dto.CSRFPair{},
+		csrfBuf:                 nil,
+		collectedCaptchaScripts: nil,
+		probeData:               nil,
+		carrier:                 nil,
+		componentMetadata:       nil,
+		defaultLocale:           "",
+		pageID:                  "",
+		currentLocale:           "",
+		i18nStrategy:            "",
+		diagnostics:             renderDiagnostics{},
+		csrfOnce:                sync.Once{},
+		muCollectedLinkHeaders:  sync.Mutex{},
+		muDiagnostics:           sync.Mutex{},
+		isEmailMode:             false,
+		stripHTMLComments:       false,
 	}
 }
 
@@ -1461,12 +1428,11 @@ func populateTagMap(dest map[string]struct{}, tags []string) {
 // Takes rctx (*renderContext) which provides the HTTP context for CSRF generation.
 // Takes errMessage (string) which is the log message prefix on failure.
 func generateCSRFOnce(rctx *renderContext, errMessage string) {
+	if rctx.csrfService == nil || rctx.httpRequest == nil || rctx.httpResponse == nil {
+		rctx.csrfError = errCSRFDependenciesMissing
+		return
+	}
 	rctx.csrfOnce.Do(func() {
-		if rctx.csrfService == nil || rctx.httpRequest == nil || rctx.httpResponse == nil {
-			rctx.csrfError = errors.New("CSRF service, HTTP request, or HTTP response is nil")
-			return
-		}
-
 		if rctx.csrfBuf == nil {
 			if buffer, ok := csrfBufPool.Get().(*bytes.Buffer); ok {
 				rctx.csrfBuf = buffer
@@ -1503,31 +1469,6 @@ func isClientDisconnectError(err error) bool {
 	return false
 }
 
-// filterValidJSON returns only the entries from input that are syntactically valid JSON.
-// Invalid entries are logged as warnings and dropped to prevent malformed <script> blocks
-// in the output.
-//
-// Takes input ([]string) which holds raw JSON-LD strings.
-//
-// Returns []string containing only the valid JSON entries.
-func filterValidJSON(ctx context.Context, input []string) []string {
-	if len(input) == 0 {
-		return nil
-	}
-
-	_, l := logger_domain.From(ctx, log)
-
-	result := make([]string, 0, len(input))
-	for _, s := range input {
-		if json.ValidString(s) {
-			result = append(result, s)
-		} else {
-			l.Warn(ctx, "Dropping invalid JSON-LD structured data block")
-		}
-	}
-	return result
-}
-
 // writeHeadlessHeadMetadata writes the title, description and robots meta tags for the
 // headless document wrapper.
 //
@@ -1555,5 +1496,38 @@ func writeHeadlessHeadMetadata(qw *qt.Writer, metadata *templater_dto.InternalMe
 		qw.N().S(`<meta name="robots" content="`)
 		qw.E().S(metadata.RobotsRule)
 		qw.N().S("\">\n")
+	}
+}
+
+// pageWriteError wraps errors from writing a rendered page to the response.
+//
+// Client disconnects and request cancellations are traced and treated as completed
+// writes. The caller logs any returned error.
+//
+// Takes writeErr (error) which reports the page write failure, or nil.
+//
+// Returns error which wraps writeErr, or nil when the write succeeded or the client
+// disconnected.
+func pageWriteError(ctx context.Context, writeErr error) error {
+	if writeErr == nil {
+		return nil
+	}
+	ctx, l := logger_domain.From(ctx, log)
+	if isClientDisconnectError(writeErr) || ctx.Err() != nil {
+		l.Trace(ctx, "writing the rendered page (client disconnected)", logger_domain.Error(writeErr))
+		return nil
+	}
+	return fmt.Errorf("writing the rendered page: %w", writeErr)
+}
+
+// releaseRenderInputs returns the template AST and direct body resources to their pools.
+//
+// Takes opts (RenderASTOptions) which supplies the page rendering options.
+func releaseRenderInputs(opts RenderASTOptions) {
+	if opts.Template != nil {
+		ast_domain.PutTree(opts.Template)
+	}
+	if opts.Body != nil {
+		opts.Body.Release()
 	}
 }

@@ -44,6 +44,10 @@ type ReleasedTemplate struct {
 
 	// HasDynamicPartialName is true when the template binds a partial name at runtime.
 	HasDynamicPartialName bool
+
+	// HasClientRuntimeTriggers is true when the released template contained any construct
+	// that activates the client runtime.
+	HasClientRuntimeTriggers bool
 }
 
 // TemplateModuleUse is one use in a template of a member through an identifier, such as

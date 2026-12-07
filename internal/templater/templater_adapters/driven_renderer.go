@@ -20,6 +20,7 @@ package templater_adapters
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/http"
 	"strings"
@@ -55,6 +56,19 @@ func (r *simpleRenderer) RenderPage(_ context.Context, params templater_domain.R
 // Returns error when the debug output fails to write.
 func (r *simpleRenderer) RenderPartial(_ context.Context, params templater_domain.RenderPageParams) error {
 	return r.renderDebug("Partial", params)
+}
+
+// RenderBody refuses compiled bodies in the debug renderer.
+//
+// Takes params (templater_domain.RenderPageParams) which identifies the requested page.
+//
+// Returns *render_dto.RenderedBody which is always nil.
+// Returns error which reports that compiled bodies are not supported.
+func (*simpleRenderer) RenderBody(_ context.Context, params templater_domain.RenderPageParams) (*render_dto.RenderedBody, error) {
+	if err := params.TemplateAST.RequireTree(); err != nil {
+		return nil, fmt.Errorf("debug renderer: %w", err)
+	}
+	return nil, errors.New("debug renderer: RenderBody needs a template with a DirectBody")
 }
 
 // RenderEmail writes debug details about the email being rendered.

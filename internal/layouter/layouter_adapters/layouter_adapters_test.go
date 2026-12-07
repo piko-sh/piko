@@ -271,7 +271,7 @@ func TestMockImageResolver_Default(t *testing.T) {
 
 	mock := &MockImageResolver{}
 
-	width, height, err := mock.GetImageDimensions(context.Background(), "test.png")
+	width, height, err := mock.GetImageDimensions(t.Context(), "test.png")
 
 	require.NoError(t, err)
 	assert.Equal(t, mockImageWidth, width)
@@ -293,7 +293,7 @@ func TestMockImageResolver_CustomFunc(t *testing.T) {
 	t.Run("custom func returns custom dimensions", func(t *testing.T) {
 		t.Parallel()
 
-		width, height, err := mock.GetImageDimensions(context.Background(), "wide.png")
+		width, height, err := mock.GetImageDimensions(t.Context(), "wide.png")
 
 		require.NoError(t, err)
 		assert.Equal(t, 200.0, width)
@@ -303,7 +303,7 @@ func TestMockImageResolver_CustomFunc(t *testing.T) {
 	t.Run("custom func returns error", func(t *testing.T) {
 		t.Parallel()
 
-		_, _, err := mock.GetImageDimensions(context.Background(), "missing.png")
+		_, _, err := mock.GetImageDimensions(t.Context(), "missing.png")
 
 		assert.Error(t, err)
 	})
@@ -572,7 +572,7 @@ func TestBuildNodeProperties(t *testing.T) {
 		node := &ast_domain.TemplateNode{TagName: "div"}
 		parentMap := map[*ast_domain.TemplateNode]*ast_domain.TemplateNode{}
 
-		result := buildNodeProperties(node, nil, parentMap)
+		result := NewCSSResolutionAdapter(12).buildNodeProperties(node, nil, parentMap)
 
 		assert.Nil(t, result)
 	})
@@ -584,7 +584,7 @@ func TestBuildNodeProperties(t *testing.T) {
 		cssProps := map[string]string{"color": "red"}
 		parentMap := map[*ast_domain.TemplateNode]*ast_domain.TemplateNode{}
 
-		result := buildNodeProperties(node, cssProps, parentMap)
+		result := NewCSSResolutionAdapter(12).buildNodeProperties(node, cssProps, parentMap)
 
 		assert.Equal(t, "red", result["color"])
 	})
@@ -600,7 +600,7 @@ func TestBuildNodeProperties(t *testing.T) {
 		}
 		parentMap := map[*ast_domain.TemplateNode]*ast_domain.TemplateNode{}
 
-		result := buildNodeProperties(node, nil, parentMap)
+		result := NewCSSResolutionAdapter(12).buildNodeProperties(node, nil, parentMap)
 
 		assert.Equal(t, "100px", result["width"])
 	})
@@ -617,7 +617,7 @@ func TestBuildNodeProperties(t *testing.T) {
 		cssProps := map[string]string{"width": "200px"}
 		parentMap := map[*ast_domain.TemplateNode]*ast_domain.TemplateNode{}
 
-		result := buildNodeProperties(node, cssProps, parentMap)
+		result := NewCSSResolutionAdapter(12).buildNodeProperties(node, cssProps, parentMap)
 
 		assert.Equal(t, "200px", result["width"])
 	})

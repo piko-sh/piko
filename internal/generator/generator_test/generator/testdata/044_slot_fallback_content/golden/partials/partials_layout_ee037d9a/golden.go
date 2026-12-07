@@ -34,7 +34,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -74,6 +74,7 @@ var (
 func init() {
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("<div p-key=\"r.0\" class=\"layout\" partial=\"partials_layout_ee037d9a\" partial_name=\"layout\"><header partial=\"partials_layout_ee037d9a\" p-key=\"r.0:0\"><piko:slot partial=\"partials_layout_ee037d9a\" p-key=\"r.0:0:0\" name=\"header\"><h1 partial=\"partials_layout_ee037d9a\" p-key=\"r.0:0:0:0\">Default Header</h1></piko:slot></header><main partial=\"partials_layout_ee037d9a\" p-key=\"r.0:1\"><piko:slot partial=\"partials_layout_ee037d9a\" p-key=\"r.0:1:0\"></piko:slot></main></div>")
 }
 func init() {

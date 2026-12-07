@@ -29,9 +29,10 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 	"piko.sh/piko/internal/generator/generator_helpers"
 	"piko.sh/piko/internal/inspector/inspector_dto"
+	"piko.sh/piko/internal/midend/midend_domain/analysis"
+	"piko.sh/piko/internal/midend/midend_dto"
 	"piko.sh/piko/internal/render/render_domain"
 	"piko.sh/piko/internal/render/render_dto"
 )
@@ -104,7 +105,7 @@ func classEscapingCases() []classEscapingCase {
 func classEscapingNode(staticClass string, dynamic ast_domain.Expression) *ast_domain.TemplateNode {
 	node := createMockTemplateNode(ast_domain.NodeElement, "p", "")
 	if staticClass != "" {
-		node.Attributes = []ast_domain.HTMLAttribute{{Name: optimisation.AttributeNameClass, Value: staticClass}}
+		node.Attributes = []ast_domain.HTMLAttribute{{Name: analysis.AttributeNameClass, Value: staticClass}}
 	}
 	node.SetDirective(ast_domain.DirectiveClass, &ast_domain.Directive{Expression: dynamic})
 	return node
@@ -135,7 +136,7 @@ func renderClassWriter(t *testing.T, method string, build func(arena *ast_domain
 	defer ast_domain.PutArena(arena)
 
 	writer := arena.GetDirectWriter()
-	writer.SetName(optimisation.AttributeNameClass)
+	writer.SetName(analysis.AttributeNameClass)
 	appendMethod := reflect.ValueOf(writer).MethodByName(method)
 	require.True(t, appendMethod.IsValid(), "DirectWriter has no method %s", method)
 	appendMethod.Call([]reflect.Value{reflect.ValueOf(build(arena))})
@@ -155,7 +156,7 @@ func renderStaticClass(t *testing.T, class string) string {
 	node := &ast_domain.TemplateNode{
 		NodeType:      ast_domain.NodeElement,
 		TagName:       "p",
-		Attributes:    []ast_domain.HTMLAttribute{{Name: optimisation.AttributeNameClass, Value: class}},
+		Attributes:    []ast_domain.HTMLAttribute{{Name: analysis.AttributeNameClass, Value: class}},
 		GoAnnotations: &ast_domain.GoGeneratorAnnotation{IsFullyPrerenderable: true},
 	}
 	rendered := renderHoistedSubtree(t, render_domain.NewRenderOrchestrator(nil, nil, nil, nil), node)
@@ -181,7 +182,7 @@ func TestEmitClassAttribute_EscapesLikeTheStaticClass(t *testing.T) {
 			}
 			ae := newAttributeEmitter(&emitter{ctx: NewEmitterContext()}, mockExpr)
 
-			statements, diagnostics := ae.emitClassAttribute(cachedIdent("node"), materialised(t, testCase.node(), optimisation.Input{Passes: passesFor(t, foldingSettings)}))
+			statements, diagnostics := ae.emitClassAttribute(cachedIdent("node"), materialised(t, testCase.node(), midend_dto.CompileRequest{Policy: policyForSettings(foldingSettings)}))
 			require.Empty(t, diagnostics)
 			require.True(t, slicesContainHelperCall(statements, testCase.wantHelper), "expected a call to %s", testCase.wantHelper)
 
@@ -196,8 +197,8 @@ func TestEmitClassAttribute_TemplateLiteralPartsArePadded(t *testing.T) {
 	testCases := []struct {
 		name        string
 		staticClass string
-		partCount   int
 		wantHelper  string
+		partCount   int
 	}{
 		{name: "dynamic only with one part", partCount: 1, wantHelper: "BuildClassBytes2Arena"},
 		{name: "dynamic only with three parts", partCount: 3, wantHelper: "BuildClassBytes4Arena"},
@@ -221,7 +222,7 @@ func TestEmitClassAttribute_TemplateLiteralPartsArePadded(t *testing.T) {
 			}
 			ae := newAttributeEmitter(&emitter{config: EmitterConfig{}, ctx: NewEmitterContext()}, mockExpr)
 
-			statements, diagnostics := ae.emitClassAttribute(cachedIdent("node"), materialised(t, classEscapingNode(testCase.staticClass, &ast_domain.TemplateLiteral{}), optimisation.Input{}))
+			statements, diagnostics := ae.emitClassAttribute(cachedIdent("node"), materialised(t, classEscapingNode(testCase.staticClass, &ast_domain.TemplateLiteral{}), midend_dto.CompileRequest{}))
 			require.Empty(t, diagnostics)
 			assert.True(t, slicesContainHelperCall(statements, testCase.wantHelper), "expected a call to %s", testCase.wantHelper)
 			assert.False(t, slicesContainHelperCall(statements, "BuildClassBytesVArena"))

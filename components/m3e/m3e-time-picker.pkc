@@ -22,11 +22,11 @@
     <div class="time-picker">
         <div class="inputs">
             <div class="time-field"
-                 p-class="{ 'active': state.editingHours }">
+                 p-class="{ 'active': state.editing_hours }">
                 <input class="time-input"
                        p-ref="hoursInput"
                        type="text"
-                       :value="state.hoursDisplay"
+                       :value="state.hours_display"
                        maxlength="2"
                        aria-label="Hours"
                        p-on:focus="startEditHours"
@@ -35,11 +35,11 @@
             </div>
             <span class="separator">:</span>
             <div class="time-field"
-                 p-class="{ 'active': state.editingMinutes }">
+                 p-class="{ 'active': state.editing_minutes }">
                 <input class="time-input"
                        p-ref="minutesInput"
                        type="text"
-                       :value="state.minutesDisplay"
+                       :value="state.minutes_display"
                        maxlength="2"
                        aria-label="Minutes"
                        p-on:focus="startEditMinutes"
@@ -62,11 +62,11 @@
     const state = {
         value: '' as string,
         format: '24h' as string,
-        hoursDisplay: '00' as string,
-        minutesDisplay: '00' as string,
+        hours_display: '00' as string,
+        minutes_display: '00' as string,
         period: 'AM' as string,
-        editingHours: false as boolean,
-        editingMinutes: false as boolean,
+        editing_hours: false as boolean,
+        editing_minutes: false as boolean,
     };
 
     let hours24 = 0;
@@ -97,12 +97,12 @@
         if (state.format === '12h') {
             let h12 = hours24 % 12;
             if (h12 === 0) h12 = 12;
-            state.hoursDisplay = String(h12).padStart(2, '0');
+            state.hours_display = String(h12).padStart(2, '0');
             state.period = hours24 >= 12 ? 'PM' : 'AM';
         } else {
-            state.hoursDisplay = String(hours24).padStart(2, '0');
+            state.hours_display = String(hours24).padStart(2, '0');
         }
-        state.minutesDisplay = String(minutes).padStart(2, '0');
+        state.minutes_display = String(minutes).padStart(2, '0');
     }
 
     function emitChange() {
@@ -114,11 +114,11 @@
         }));
     }
 
-    function startEditHours() { state.editingHours = true; }
-    function startEditMinutes() { state.editingMinutes = true; }
+    function startEditHours() { state.editing_hours = true; }
+    function startEditMinutes() { state.editing_minutes = true; }
 
     function finishEditHours() {
-        state.editingHours = false;
+        state.editing_hours = false;
         let val = parseInt(pkc.refs.hoursInput.value, 10) || 0;
         if (state.format === '12h') {
             val = Math.max(1, Math.min(12, val));
@@ -131,7 +131,7 @@
     }
 
     function finishEditMinutes() {
-        state.editingMinutes = false;
+        state.editing_minutes = false;
         minutes = Math.max(0, Math.min(59, parseInt(pkc.refs.minutesInput.value, 10) || 0));
         updateDisplay();
         emitChange();

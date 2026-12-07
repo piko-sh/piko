@@ -90,6 +90,7 @@ func (c *Container) SetEmailDeadLetterAdapter(dlq email_domain.DeadLetterPort) {
 // Returns error when the default email service cannot be created.
 func (c *Container) GetEmailService() (email_domain.Service, error) {
 	c.emailOnce.Do(func() {
+		c.markServiceResolved(serviceNameEmail)
 		ctx, l := logger_domain.From(c.GetAppContext(), log)
 		if c.emailServiceOverride != nil {
 			l.Internal(ctx, "Using provided EmailService override.")

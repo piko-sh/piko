@@ -27,7 +27,6 @@ import (
 	"go/parser"
 	"go/printer"
 	"go/token"
-	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -39,20 +38,16 @@ import (
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/codegenreserved"
 	"piko.sh/piko/internal/generator/generator_domain"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
-	"piko.sh/safedisk"
+	"piko.sh/piko/internal/midend/midend_domain/analysis"
+	"piko.sh/piko/internal/midend/midend_dto"
 )
 
 const (
 	// defaultPrinterTabwidth is the tab width for the initial AST print. go/format.Source
 	// re-canonicalises the output afterwards, so this only needs to produce valid Go.
 	defaultPrinterTabwidth = 4
-
-	// defaultFilePermissions is the file mode used when writing generated files. Uses 0640:
-	// owner rw, group r, others none.
-	defaultFilePermissions = 0640
 
 	// defaultBufferCapacity is the initial capacity for pooled buffers. 32KB provides
 	// headroom for larger generated files, avoiding repeated slice growth during formatting
@@ -111,12 +106,6 @@ func buildEmitterImportAliases() map[string]string {
 	return aliases
 }
 
-// Emitter generates Go code for one annotated component and reports statistics for its
-// most recent emission.
-type Emitter interface {
-	generator_domain.CodeEmitterPort
-}
-
 // emitter holds the state for a single EmitCode operation. It implements CodeEmitterPort
 // and manages temporary variable counters while delegating AST construction to
 // specialised sub-emitters.
@@ -124,8 +113,14 @@ type emitter struct {
 	// AnnotationResult holds the parsed annotation data used for code generation.
 	AnnotationResult *annotator_dto.AnnotationResult
 
-	// template holds the optimised template being emitted.
+	// template holds the compiled template being emitted.
 	template *ast_domain.TemplateAST
+
+	// stream holds the compiled StreamProgram for TargetHTML, or nil for TargetTree.
+	stream *midend_dto.StreamProgram
+
+	// attributePlans holds the precomputed attribute plans from midend TreeUnit.
+	attributePlans map[*ast_domain.TemplateNode]*midend_dto.AttributePlan
 
 	// guardedKeys caches the conditionally-guarded invocation keys for the current
 	// annotation result. It is computed once per emission and read by the hoist, loop, and
@@ -141,8 +136,9 @@ type emitter struct {
 	// staticEmitter builds variable and init declarations for hoisted static nodes.
 	staticEmitter *staticEmitter
 
-	// attributePlanner plans the attributes of each node in the current emission.
-	attributePlanner *optimisation.Planner
+	// attributePlanner plans attributes when a caller invokes sub-emitters directly without
+	// precomputed midend plans.
+	attributePlanner *analysis.Planner
 
 	// config holds the code generation settings.
 	config EmitterConfig
@@ -157,8 +153,8 @@ type emitter struct {
 //
 // Takes result (*annotator_dto.AnnotationResult) which contains the parsed annotations
 // and metadata for code generation.
-// Takes optimised (*optimisation.Result) which holds the optimised template the emitter
-// lowers and the optimisation rows selected for it.
+// Takes compiled (*midend_dto.CompileResult) which holds the compiled tree unit and
+// optional stream program from the midend.
 // Takes request (generator_dto.GenerateRequest) which specifies the generation settings
 // including paths, package name, and virtual instances.
 //
@@ -170,7 +166,7 @@ type emitter struct {
 func (em *emitter) EmitCode(
 	ctx context.Context,
 	result *annotator_dto.AnnotationResult,
-	optimised *optimisation.Result,
+	compiled *midend_dto.CompileResult,
 	request generator_dto.GenerateRequest,
 ) ([]byte, []*ast_domain.Diagnostic, error) {
 	ctx, span, l := log.Span(ctx, "EmitCode", logger_domain.String("sourcePath", request.SourcePath))
@@ -178,7 +174,11 @@ func (em *emitter) EmitCode(
 
 	CodeEmissionCount.Add(ctx, 1)
 
-	if err := em.prepareEmission(ctx, result, optimised, request); err != nil {
+	if compiled != nil && compiled.Target != midend_dto.TargetTree && compiled.Target != midend_dto.TargetHTML {
+		return nil, nil, fmt.Errorf("emitting %s for the %s target: %w", request.SourcePath, compiled.Target, ErrTargetNotLowered)
+	}
+
+	if err := em.prepareEmission(ctx, result, compiled, request); err != nil {
 		return nil, nil, err
 	}
 
@@ -211,18 +211,18 @@ func (em *emitter) EmitCode(
 // prepareEmission resets the emitter's state and configuration for a new emission.
 //
 // Takes result (*annotator_dto.AnnotationResult) which is the annotation being emitted.
-// Takes optimised (*optimisation.Result) which is its optimised template.
+// Takes compiled (*midend_dto.CompileResult) which holds the compiled midend outputs.
 // Takes request (generator_dto.GenerateRequest) which provides the generation settings.
 //
-// Returns error when there is no optimised template or the generated file path for line
+// Returns error when there is no compiled output or the generated file path for line
 // directives cannot be resolved.
 func (em *emitter) prepareEmission(
 	ctx context.Context,
 	result *annotator_dto.AnnotationResult,
-	optimised *optimisation.Result,
+	compiled *midend_dto.CompileResult,
 	request generator_dto.GenerateRequest,
 ) error {
-	if optimised == nil {
+	if compiled == nil {
 		return fmt.Errorf("emitting %q: %w", request.SourcePath, errNoOptimisedTemplate)
 	}
 	absBaseDir := resolveBaseDirectory(ctx, request.BaseDir, filepath.Abs)
@@ -246,8 +246,15 @@ func (em *emitter) prepareEmission(
 	}
 	em.ctx = NewEmitterContext()
 	em.AnnotationResult = result
-	em.template = optimised.Template
+	em.template = nil
+	em.attributePlans = nil
+	if compiled.Tree != nil {
+		em.template = compiled.Tree.Template
+		em.attributePlans = compiled.Tree.AttributePlans
+	}
+	em.stream = streamProgramOf(compiled)
 	em.guardedKeys = nil
+	em.attributePlanner = nil
 	em.stats.reset()
 
 	em.registerEmitterImports()
@@ -255,6 +262,19 @@ func (em *emitter) prepareEmission(
 	em.resetState()
 
 	return nil
+}
+
+// streamProgramOf returns the compiled StreamProgram when the component lowered to
+// TargetHTML, or nil for TargetTree.
+//
+// Takes compiled (*midend_dto.CompileResult) which is the midend output.
+//
+// Returns *midend_dto.StreamProgram or nil.
+func streamProgramOf(compiled *midend_dto.CompileResult) *midend_dto.StreamProgram {
+	if compiled.Target != midend_dto.TargetHTML || compiled.Verdict != midend_dto.VerdictHTML {
+		return nil
+	}
+	return compiled.Stream
 }
 
 // conditionallyGuardedKeys returns the conditionally-guarded invocation keys for the
@@ -266,7 +286,7 @@ func (em *emitter) prepareEmission(
 // nil when no annotation result is present.
 func (em *emitter) conditionallyGuardedKeys() map[string]bool {
 	if em.guardedKeys == nil && em.template != nil {
-		em.guardedKeys = collectConditionallyGuardedKeys(em.template)
+		em.guardedKeys = analysis.ConditionallyGuardedKeys(em.template)
 	}
 	return em.guardedKeys
 }
@@ -351,6 +371,9 @@ func (em *emitter) buildFileAST(
 
 	buildASTDiags := em.generateBuildASTFunction(ctx, request, result, fileAST)
 	allDiags = append(allDiags, buildASTDiags...)
+	if em.ctx.streamEmitErr != nil {
+		return nil, allDiags, em.ctx.streamEmitErr
+	}
 
 	em.addFetcherDeclarations(fileAST)
 
@@ -404,6 +427,10 @@ func (em *emitter) generateBuildASTFunction(
 
 	buildASTFunc, funcDiags := em.astBuilder.buildASTFunction(ctx, request, result)
 	fileAST.Decls = append(fileAST.Decls, buildASTFunc)
+	if em.ctx.renderDirectDecl != nil {
+		fileAST.Decls = append(fileAST.Decls, em.ctx.renderDirectDecl)
+	}
+	fileAST.Decls = append(fileAST.Decls, em.ctx.directBodyDecls...)
 	return funcDiags
 }
 
@@ -529,6 +556,7 @@ func (em *emitter) addFetcherDeclaration(declaration goast.Decl) {
 
 // resetState clears the emitter and prepares it for new code output.
 func (em *emitter) resetState() {
+	em.attributePlanner = nil
 	em.astBuilder = newAstBuilder(em)
 }
 
@@ -613,11 +641,58 @@ func (em *emitter) nextTempName() string {
 	return tempVarNamePrefix + strconv.FormatInt(c, 10)
 }
 
-// planner returns the attribute planner of the current emission, creating it when
-// resetState has not run.
+// precomputedAttributePlan finds a node's precomputed attribute plan.
 //
-// Returns *optimisation.Planner which decides every node's attributes.
-func (em *emitter) planner() *optimisation.Planner {
+// Takes node (*ast_domain.TemplateNode) which is the node to look up.
+//
+// Returns midend_dto.AttributePlan which is the plan, or its zero value when missing.
+// Returns bool which reports whether a plan was found.
+func (em *emitter) precomputedAttributePlan(node *ast_domain.TemplateNode) (midend_dto.AttributePlan, bool) {
+	if em.attributePlans == nil {
+		return midend_dto.AttributePlan{}, false
+	}
+	plan, ok := em.attributePlans[node]
+	if !ok || plan == nil {
+		return midend_dto.AttributePlan{}, false
+	}
+	return *plan, true
+}
+
+// attributePlanOf returns the node's AttributePlan from the midend's precomputed map when
+// available, falling back to the local Planner only when sub-emitters are invoked
+// directly outside EmitCode.
+//
+// Takes node (*ast_domain.TemplateNode) which is the node to plan.
+// Takes scopeID (string) which is the parent CSS scope chain.
+//
+// Returns midend_dto.AttributePlan describing the node's attributes.
+func (em *emitter) attributePlanOf(node *ast_domain.TemplateNode, scopeID string) midend_dto.AttributePlan {
+	if plan, ok := em.precomputedAttributePlan(node); ok {
+		return plan
+	}
+	return em.planner().PlanMaterialised(node, scopeID)
+}
+
+// childContextScopeID computes the CSS scope chain passed to node's children using the
+// component map without running an extra planner walk.
+//
+// Takes node (*ast_domain.TemplateNode) which is the parent node.
+// Takes scopeID (string) which is the parent's effective scope chain.
+//
+// Returns string holding the child context scope chain.
+func (em *emitter) childContextScopeID(node *ast_domain.TemplateNode, scopeID string) string {
+	var components map[string]*annotator_dto.VirtualComponent
+	if em.AnnotationResult != nil && em.AnnotationResult.VirtualModule != nil {
+		components = em.AnnotationResult.VirtualModule.ComponentsByHash
+	}
+	return analysis.ChildContextScopeID(node, scopeID, components)
+}
+
+// planner returns the attribute planner of the current emission, creating it lazily only
+// when precomputed midend plans are absent.
+//
+// Returns *analysis.Planner which decides every node's attributes.
+func (em *emitter) planner() *analysis.Planner {
 	if em.attributePlanner == nil {
 		em.attributePlanner = newEmissionAttributePlanner(em)
 	}
@@ -629,8 +704,8 @@ func (em *emitter) planner() *optimisation.Planner {
 //
 // Takes em (*emitter) which holds the configuration, annotation and template.
 //
-// Returns *optimisation.Planner which plans the emission's nodes.
-func newEmissionAttributePlanner(em *emitter) *optimisation.Planner {
+// Returns *analysis.Planner which plans the emission's nodes.
+func newEmissionAttributePlanner(em *emitter) *analysis.Planner {
 	var mainComponent *annotator_dto.VirtualComponent
 	if component, err := generator_domain.GetMainComponent(em.AnnotationResult); err == nil {
 		mainComponent = component
@@ -639,13 +714,12 @@ func newEmissionAttributePlanner(em *emitter) *optimisation.Planner {
 	if em.AnnotationResult != nil && em.AnnotationResult.VirtualModule != nil {
 		components = em.AnnotationResult.VirtualModule.ComponentsByHash
 	}
-	return optimisation.NewPlanner(optimisation.PlanContext{
+	return analysis.NewPlanner(analysis.PlanContext{
 		ClientScripts:          clientScriptFactsOf(em.AnnotationResult),
 		MainComponent:          mainComponent,
 		Components:             components,
-		PartialsWithQueryProps: partialsWithQueryProps(em.template, components),
-		ComponentHash:          em.config.HashedName,
-		RendersWithoutWriters:  false,
+		PartialsWithQueryProps: analysis.PartialsWithQueryProps(em.template, components),
+		Mode:                   analysis.PlanModeCompiled,
 	})
 }
 
@@ -661,38 +735,6 @@ func clientScriptFactsOf(result *annotator_dto.AnnotationResult) annotator_dto.C
 		return annotator_dto.ClientScriptFacts{SourcePathHasClientScript: nil, HasClientScript: false}
 	}
 	return result.ClientScriptFacts
-}
-
-// partialsWithQueryProps finds the public partials a template invokes whose props carry
-// query-bound primitives, reading each partial's props once.
-//
-// Takes template (*ast_domain.TemplateAST) which is the template being emitted, possibly
-// nil.
-// Takes components (map[string]*annotator_dto.VirtualComponent) which maps hashed names
-// to the build's components.
-//
-// Returns map[string]bool which maps each invoked public partial's hashed name to whether
-// it has query-bound primitive props, or nil when the template invokes none.
-func partialsWithQueryProps(template *ast_domain.TemplateAST, components map[string]*annotator_dto.VirtualComponent) map[string]bool {
-	var facts map[string]bool
-	for node := range template.Nodes() {
-		if node.GoAnnotations == nil || node.GoAnnotations.PartialInfo == nil {
-			continue
-		}
-		name := node.GoAnnotations.PartialInfo.PartialPackageName
-		component := components[name]
-		if component == nil || !component.IsPublic {
-			continue
-		}
-		if _, known := facts[name]; known {
-			continue
-		}
-		if facts == nil {
-			facts = make(map[string]bool)
-		}
-		facts[name] = len(extractPrimitiveQueryPropsFromComponent(component)) > 0
-	}
-	return facts
 }
 
 // nextStaticVarName creates a unique name for a static node variable.
@@ -818,7 +860,7 @@ func pruneUnreferencedSpecs(specs []*goast.ImportSpec, used map[string]struct{})
 //
 // Returns goast.Decl which is the generated init() function declaration.
 // Returns error when the main component cannot be found in the result.
-func (*emitter) buildRegistrationInitFunction(result *annotator_dto.AnnotationResult) (goast.Decl, error) {
+func (em *emitter) buildRegistrationInitFunction(result *annotator_dto.AnnotationResult) (goast.Decl, error) {
 	mainComponent, err := generator_domain.GetMainComponent(result)
 	if err != nil {
 		return nil, fmt.Errorf("getting main component for registration: %w", err)
@@ -841,6 +883,9 @@ func (*emitter) buildRegistrationInitFunction(result *annotator_dto.AnnotationRe
 	}
 
 	statements = append(statements, createRegisterCall("RegisterASTFunc", "BuildAST"))
+	if em.ctx != nil && em.ctx.renderDirectDecl != nil {
+		statements = append(statements, createRegisterCall("RegisterDirectRenderFunc", annotator_dto.CodegenRenderDirectDeclName))
+	}
 
 	if mainComponent.Source.Script.HasCachePolicy {
 		statements = append(statements, buildPolicyRegisterCall(
@@ -879,8 +924,8 @@ func (*emitter) buildRegistrationInitFunction(result *annotator_dto.AnnotationRe
 
 // NewEmitter creates a new emitter for Go code literals.
 //
-// Returns Emitter which is ready to output Go code literals.
-func NewEmitter() Emitter {
+// Returns generator_domain.CodeEmitterPort which is ready to output Go code literals.
+func NewEmitter() generator_domain.CodeEmitterPort {
 	return &emitter{}
 }
 
@@ -1272,24 +1317,14 @@ func buildBoilerplateVarAcks() []goast.Decl {
 // generation settings.
 // Takes generatedBytes ([]byte) which contains the generated Go code to check.
 //
-// Returns error when the generated code is not valid Go. The broken code is saved to a
-// temporary file to help with debugging.
+// Returns error when the generated code is not valid Go.
 func verifyGeneratedCode(request generator_dto.GenerateRequest, generatedBytes []byte) error {
 	fset := token.NewFileSet()
 	_, err := parser.ParseFile(fset, request.SourcePath, generatedBytes, parser.AllErrors)
 	if err != nil {
-		badFileName := "piko_bad_gen_" + filepath.Base(request.SourcePath) + ".go"
-		badFilePath := filepath.Join(os.TempDir(), badFileName)
-
-		tempSandbox, sandboxErr := safedisk.NewNoOpSandbox(os.TempDir(), safedisk.ModeReadWrite)
-		if sandboxErr == nil {
-			_ = tempSandbox.WriteFile(badFileName, generatedBytes, defaultFilePermissions)
-			_ = tempSandbox.Close()
-		}
-
 		return fmt.Errorf(
-			"internal emitter error: produced invalid Go code for %s (written to %s for debugging). Parser error: %w",
-			request.SourcePath, badFilePath, err,
+			"internal emitter error: produced invalid Go code for %s: %w",
+			request.SourcePath, err,
 		)
 	}
 	return nil

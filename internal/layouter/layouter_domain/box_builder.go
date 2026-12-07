@@ -79,6 +79,10 @@ type BoxTreeInput struct {
 	// defaults.
 	Limits *LimitTracker
 
+	// Arena is the allocation arena for the boxes, or nil to allocate them on the heap. A
+	// box tree that must outlive the point where its caller releases the arena must use nil.
+	Arena *LayoutArena
+
 	// ViewportWidth is the width of the initial containing block in points.
 	ViewportWidth float64
 
@@ -104,7 +108,7 @@ func BuildBoxTree(ctx context.Context, input BoxTreeInput) (*LayoutBox, error) {
 	rootStyle.OverflowX = OverflowHidden
 	rootStyle.OverflowY = OverflowHidden
 
-	rootBox := newLayoutBox(BoxBlock, &rootStyle, nil)
+	rootBox := newLayoutBoxIn(input.Arena, BoxBlock, &rootStyle, nil)
 	rootBox.ContentWidth = pageWidth
 	rootBox.ContentHeight = pageHeight
 
@@ -112,6 +116,7 @@ func BuildBoxTree(ctx context.Context, input BoxTreeInput) (*LayoutBox, error) {
 		styleMap:       input.Styles,
 		pseudoStyleMap: input.PseudoStyles,
 		imageResolver:  input.ImageResolver,
+		arena:          input.Arena,
 		counters:       nil,
 		limits:         limits,
 		depth:          0,
@@ -145,6 +150,9 @@ type boxTreeBuilder struct {
 
 	// imageResolver resolves intrinsic dimensions for replaced elements such as images.
 	imageResolver ImageResolverPort
+
+	// arena is the allocation arena for boxes. When nil, boxes are allocated on the heap.
+	arena *LayoutArena
 
 	// counters tracks CSS counter values.
 	counters map[string][]int
@@ -249,7 +257,7 @@ func (b *boxTreeBuilder) processElementNode(
 	transformAncestor *LayoutBox,
 ) {
 	boxType := determineBoxType(node, style, parent.Type, parent.Style.Display)
-	box := newLayoutBox(boxType, style, parent)
+	box := newLayoutBoxIn(b.arena, boxType, style, parent)
 	box.SourceNode = node
 	box.ContainingBlock = containingBlock
 	box.TransformAncestor = transformAncestor
@@ -258,7 +266,7 @@ func (b *boxTreeBuilder) processElementNode(
 
 	b.applyBoxTypeSpecificSetup(ctx, box, node, boxType)
 
-	parent.Children = append(parent.Children, box)
+	parent.Children = appendBoxIn(b.arena, parent.Children, box)
 
 	if boxType == BoxListItem {
 		markerText := resolveMarkerText(style, parent)
@@ -351,7 +359,7 @@ func (b *boxTreeBuilder) insertPseudoElement(
 		return
 	}
 
-	pseudoBox := newLayoutBox(BoxTextRun, pseudoStyle, parent)
+	pseudoBox := newLayoutBoxIn(b.arena, BoxTextRun, pseudoStyle, parent)
 	pseudoBox.ContainingBlock = containingBlock
 	pseudoBox.Text = b.resolveContentValue(pseudoStyle.Content)
 	pseudoBox.Style.Display = DisplayInline
@@ -498,7 +506,8 @@ func (b *boxTreeBuilder) resolveNextCounterToken(input string) (consumed int, re
 //
 // Returns string which is the resolved counter value.
 func (b *boxTreeBuilder) resolveCounterFunc(args string) string {
-	name := strings.TrimSpace(strings.Split(args, ",")[0])
+	rawName, _, _ := strings.Cut(args, ",")
+	name := strings.TrimSpace(rawName)
 	stack := b.counters[name]
 	if len(stack) == 0 {
 		return "0"
@@ -513,11 +522,11 @@ func (b *boxTreeBuilder) resolveCounterFunc(args string) string {
 //
 // Returns string which is the joined counter values.
 func (b *boxTreeBuilder) resolveCountersFunc(args string) string {
-	parts := strings.SplitN(args, ",", 2)
-	name := strings.TrimSpace(parts[0])
+	rawName, rawSeparator, hasSeparator := strings.Cut(args, ",")
+	name := strings.TrimSpace(rawName)
 	separator := "."
-	if len(parts) > 1 {
-		sep := strings.TrimSpace(parts[1])
+	if hasSeparator {
+		sep := strings.TrimSpace(rawSeparator)
 		if len(sep) >= 2 && sep[0] == '"' && sep[len(sep)-1] == '"' {
 			separator = sep[1 : len(sep)-1]
 		} else {
@@ -544,7 +553,7 @@ func (b *boxTreeBuilder) resolveCountersFunc(args string) string {
 // absolutely-positioned descendants.
 // Takes transformAncestor (*LayoutBox) which identifies the nearest transformed ancestor
 // for positioning descendants.
-func (*boxTreeBuilder) buildTextBox(
+func (b *boxTreeBuilder) buildTextBox(
 	node *ast_domain.TemplateNode,
 	parent *LayoutBox,
 	containingBlock *LayoutBox,
@@ -555,7 +564,7 @@ func (*boxTreeBuilder) buildTextBox(
 		return
 	}
 
-	box := newLayoutBox(BoxTextRun, &parent.Style, parent)
+	box := newLayoutBoxIn(b.arena, BoxTextRun, &parent.Style, parent)
 	box.SourceNode = node
 	box.ContainingBlock = containingBlock
 	box.TransformAncestor = transformAncestor
@@ -563,7 +572,7 @@ func (*boxTreeBuilder) buildTextBox(
 	box.Style.Display = DisplayInline
 	clearNonInheritedTextRunProperties(&box.Style)
 
-	parent.Children = append(parent.Children, box)
+	parent.Children = appendBoxIn(b.arena, parent.Children, box)
 }
 
 // clearNonInheritedTextRunProperties resets non-inherited CSS properties on a text run's
@@ -768,13 +777,13 @@ func generateListMarker(listItem *LayoutBox, markerText string) {
 	markerStyle.Display = DisplayInline
 
 	if listItem.Style.ListStylePosition == ListStylePositionOutside {
-		marker := newLayoutBox(BoxListMarker, &markerStyle, listItem)
+		marker := newLayoutBoxIn(listItem.arena, BoxListMarker, &markerStyle, listItem)
 		marker.Text = markerText
 		listItem.Children = append([]*LayoutBox{marker}, listItem.Children...)
 		return
 	}
 
-	marker := newLayoutBox(BoxTextRun, &markerStyle, listItem)
+	marker := newLayoutBoxIn(listItem.arena, BoxTextRun, &markerStyle, listItem)
 	marker.Text = markerText
 	marker.IsListMarker = true
 	listItem.Children = append([]*LayoutBox{marker}, listItem.Children...)
@@ -988,7 +997,7 @@ func wrapInAnonymousBlock(children []*LayoutBox, parent *LayoutBox) *LayoutBox {
 	anonymousStyle := parent.Style.InheritedComputedStyle()
 	anonymousStyle.Display = DisplayBlock
 
-	anonymous := newLayoutBox(BoxAnonymousBlock, &anonymousStyle, parent)
+	anonymous := newLayoutBoxIn(parent.arena, BoxAnonymousBlock, &anonymousStyle, parent)
 	anonymous.Children = children
 
 	for _, child := range children {

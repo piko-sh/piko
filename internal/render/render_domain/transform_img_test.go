@@ -20,7 +20,9 @@ package render_domain
 
 import (
 	"bytes"
+	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -28,7 +30,10 @@ import (
 	"piko.sh/piko/internal/assetpath"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/registry/registry_dto"
+	"piko.sh/piko/internal/runeutil"
 )
+
+type nonPipelineRenderer func(ro *RenderOrchestrator, node *ast_domain.TemplateNode, qw *qt.Writer, rctx *renderContext) error
 
 func TestAppendTransformedSrc_ModuleAbsolutePath(t *testing.T) {
 	testCases := []struct {
@@ -779,6 +784,16 @@ func TestAppendSrcset(t *testing.T) {
 			},
 			baseURL:  "/_piko/assets/image.png",
 			contains: []string{"1x", "2x", "?v=1x", "?v=2x"},
+		},
+		{
+			name: "leading-x density profiles normalised to valid HTML descriptors",
+			profiles: []registry_dto.NamedProfile{
+				{Name: "webp@x1", Profile: registry_dto.DesiredProfile{ResultingTags: registry_dto.TagsFromMap(map[string]string{"density": "x1"})}},
+				{Name: "webp@x2", Profile: registry_dto.DesiredProfile{ResultingTags: registry_dto.TagsFromMap(map[string]string{"density": "x2"})}},
+				{Name: "webp@x1.5", Profile: registry_dto.DesiredProfile{ResultingTags: registry_dto.TagsFromMap(map[string]string{"density": "X1.5"})}},
+			},
+			baseURL:  "/_piko/assets/image.png",
+			contains: []string{"?v=webp@x1 1x", "?v=webp@x2 2x", "?v=webp@x1.5 1.5x"},
 		},
 		{
 			name: "skips profiles without width or density",
@@ -1863,4 +1878,130 @@ func TestTryExtractCMSMedia(t *testing.T) {
 			}
 		})
 	}
+}
+
+func renderNonPipelineImage(t *testing.T, render nonPipelineRenderer, node *ast_domain.TemplateNode) (string, *renderContext, *RenderOrchestrator) {
+	t.Helper()
+	rctx := NewTestRenderContextBuilder().Build()
+	ro := NewTestOrchestratorBuilder().Build()
+
+	var buffer bytes.Buffer
+	qw := qt.AcquireWriter(&buffer)
+	defer qt.ReleaseWriter(qw)
+
+	require.NoError(t, render(ro, node, qw, rctx))
+	return buffer.String(), rctx, ro
+}
+
+func assertNonPipelineSourceNoted(t *testing.T, rctx *renderContext, ro *RenderOrchestrator, src string) {
+	t.Helper()
+	assert.Empty(t, rctx.diagnostics.Warnings, "a non-pipeline source must not add a warning on every render")
+	_, remembered := ro.nonPipelineImageSources.Get(src)
+	assert.True(t, remembered, "the source should be remembered so it is logged once")
+}
+
+func TestRenderPikoImg_NonPipelineSrcHasNoVariants(t *testing.T) {
+	for _, src := range []string{"/img/x.png", "https://cdn.example.com/x.png", "//cdn.example.com/x.png", "/_piko/assets/x.png"} {
+		t.Run(src, func(t *testing.T) {
+			node := &ast_domain.TemplateNode{
+				TagName: ast_domain.TagPikoImg,
+				Attributes: []ast_domain.HTMLAttribute{
+					{Name: "src", Value: src},
+					{Name: "widths", Value: "320, 640"},
+					{Name: "sizes", Value: "100vw"},
+					{Name: "alt", Value: "Hero"},
+				},
+			}
+
+			output, rctx, ro := renderNonPipelineImage(t, renderPikoImg, node)
+
+			assert.Contains(t, output, `src="`+src+`"`)
+			assert.NotContains(t, output, "srcset=")
+			assert.NotContains(t, output, "?v=image_")
+			assert.Contains(t, output, `alt="Hero"`)
+			assertNonPipelineSourceNoted(t, rctx, ro, src)
+		})
+	}
+}
+
+func TestRenderPikoImg_NonPipelineDynamicSrcHasNoVariants(t *testing.T) {
+	dynamicSrc := ast_domain.GetDirectWriter()
+	dynamicSrc.SetName("src")
+	dynamicSrc.AppendString("/uploads/avatar.jpg")
+	node := &ast_domain.TemplateNode{
+		TagName: ast_domain.TagPikoImg,
+		Attributes: []ast_domain.HTMLAttribute{
+			{Name: "densities", Value: "x1,x2"},
+			{Name: "width", Value: "100"},
+		},
+		AttributeWriters: []*ast_domain.DirectWriter{dynamicSrc},
+	}
+
+	output, rctx, ro := renderNonPipelineImage(t, renderPikoImg, node)
+
+	assert.Contains(t, output, `src="/uploads/avatar.jpg"`)
+	assert.NotContains(t, output, "srcset=")
+	assert.NotContains(t, output, "?v=image_")
+	assertNonPipelineSourceNoted(t, rctx, ro, "/uploads/avatar.jpg")
+}
+
+func TestRenderPikoImg_PipelineSrcStillHasVariants(t *testing.T) {
+	node := &ast_domain.TemplateNode{
+		TagName: ast_domain.TagPikoImg,
+		Attributes: []ast_domain.HTMLAttribute{
+			{Name: "src", Value: "github.com/example/assets/hero.jpg"},
+			{Name: "widths", Value: "320, 640"},
+			{Name: "sizes", Value: "100vw"},
+		},
+	}
+
+	output, rctx, ro := renderNonPipelineImage(t, renderPikoImg, node)
+
+	assert.Contains(t, output, "srcset=")
+	assert.Contains(t, output, "?v=image_w320")
+	assert.Empty(t, rctx.diagnostics.Warnings)
+	_, remembered := ro.nonPipelineImageSources.Get("github.com/example/assets/hero.jpg")
+	assert.False(t, remembered)
+}
+
+func TestRenderPikoPicture_NonPipelineSrcHasNoVariants(t *testing.T) {
+	node := &ast_domain.TemplateNode{
+		TagName: ast_domain.TagPikoPicture,
+		Attributes: []ast_domain.HTMLAttribute{
+			{Name: "src", Value: "/img/x.png"},
+			{Name: "widths", Value: "640, 1280"},
+			{Name: "sizes", Value: "100vw"},
+			{Name: "alt", Value: "Hero"},
+		},
+	}
+
+	output, rctx, ro := renderNonPipelineImage(t, renderPikoPicture, node)
+
+	assert.Contains(t, output, "<picture>")
+	assert.Contains(t, output, `src="/img/x.png"`)
+	assert.NotContains(t, output, "<source")
+	assert.NotContains(t, output, "srcset=")
+	assert.NotContains(t, output, "?v=image_")
+	assertNonPipelineSourceNoted(t, rctx, ro, "/img/x.png")
+}
+
+func TestNoteNonPipelineImageSource_ClipsLongSources(t *testing.T) {
+	ro := NewTestOrchestratorBuilder().Build()
+	longSource := "/" + strings.Repeat("é", maxLoggedImageSourceRunes*2)
+
+	ro.noteNonPipelineImageSource(t.Context(), ast_domain.TagPikoImg, longSource)
+	ro.noteNonPipelineImageSource(t.Context(), ast_domain.TagPikoImg, longSource)
+
+	clipped := runeutil.Truncate(longSource, maxLoggedImageSourceRunes)
+	assert.Equal(t, maxLoggedImageSourceRunes, utf8.RuneCountInString(clipped))
+	_, remembered := ro.nonPipelineImageSources.Get(clipped)
+	assert.True(t, remembered)
+	assert.Equal(t, 1, ro.nonPipelineImageSources.Stats().Entries)
+}
+
+func TestNoteNonPipelineImageSource_WithoutAMemoDoesNothing(t *testing.T) {
+	ro := &RenderOrchestrator{}
+	assert.NotPanics(t, func() {
+		ro.noteNonPipelineImageSource(t.Context(), ast_domain.TagPikoImg, "/img/x.png")
+	})
 }

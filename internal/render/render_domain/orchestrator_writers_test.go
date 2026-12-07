@@ -30,6 +30,14 @@ import (
 	"piko.sh/piko/internal/ast/ast_domain"
 )
 
+type testStringer struct {
+	value string
+}
+
+func (s testStringer) String() string {
+	return s.value
+}
+
 func TestIsInternalAttribute(t *testing.T) {
 	testCases := []struct {
 		name          string
@@ -48,12 +56,10 @@ func TestIsInternalAttribute(t *testing.T) {
 		{name: "partial-extra is not internal", attributeName: "partial-extra", want: false},
 	}
 
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			got := isInternalAttribute(tc.attributeName)
-			if got != tc.want {
-				t.Errorf("isInternalAttribute(%q) = %v, want %v", tc.attributeName, got, tc.want)
-			}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			got := ast_domain.IsInternalAttribute(testCase.attributeName)
+			assert.Equal(t, testCase.want, got, "ast_domain.IsInternalAttribute(%q)", testCase.attributeName)
 		})
 	}
 }
@@ -147,18 +153,15 @@ func TestWriteNodeAndFragmentAttributes_FiltersInternalAttributes_EmailMode(t *t
 		},
 	}
 
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
 			var buffer bytes.Buffer
 			qw := qt.AcquireWriter(&buffer)
 			defer qt.ReleaseWriter(qw)
 
-			writeNodeAndFragmentAttributes(tc.nodeAttrs, tc.fragAttrs, nil, qw, emailCtx)
+			writeNodeAndFragmentAttributes(testCase.nodeAttrs, testCase.fragAttrs, nil, qw, emailCtx)
 
-			got := buffer.String()
-			if got != tc.want {
-				t.Errorf("writeNodeAndFragmentAttributes() output:\ngot:  %q\nwant: %q", got, tc.want)
-			}
+			assert.Equal(t, testCase.want, buffer.String())
 		})
 	}
 }
@@ -166,7 +169,7 @@ func TestWriteNodeAndFragmentAttributes_FiltersInternalAttributes_EmailMode(t *t
 func TestWriteNodeAndFragmentAttributes_PreservesInternalAttributes_WebMode(t *testing.T) {
 
 	testCases := []struct {
-		rctx      *renderContext
+		renderCtx *renderContext
 		name      string
 		want      string
 		nodeAttrs []ast_domain.HTMLAttribute
@@ -177,8 +180,8 @@ func TestWriteNodeAndFragmentAttributes_PreservesInternalAttributes_WebMode(t *t
 				{Name: "class", Value: "test"},
 				{Name: "p-key", Value: "abc123"},
 			},
-			rctx: nil,
-			want: ` class="test" p-key="abc123"`,
+			renderCtx: nil,
+			want:      ` class="test" p-key="abc123"`,
 		},
 		{
 			name: "preserves partial when context is nil",
@@ -186,8 +189,8 @@ func TestWriteNodeAndFragmentAttributes_PreservesInternalAttributes_WebMode(t *t
 				{Name: "id", Value: "main"},
 				{Name: "partial", Value: "scope123"},
 			},
-			rctx: nil,
-			want: ` id="main" partial="scope123"`,
+			renderCtx: nil,
+			want:      ` id="main" partial="scope123"`,
 		},
 		{
 			name: "preserves internal attributes when isEmailMode is false",
@@ -196,8 +199,8 @@ func TestWriteNodeAndFragmentAttributes_PreservesInternalAttributes_WebMode(t *t
 				{Name: "p-key", Value: "key1"},
 				{Name: "partial", Value: "scope1"},
 			},
-			rctx: &renderContext{},
-			want: ` class="test" p-key="key1" partial="scope1"`,
+			renderCtx: &renderContext{},
+			want:      ` class="test" p-key="key1" partial="scope1"`,
 		},
 		{
 			name: "preserves all internal attributes in web mode",
@@ -206,33 +209,22 @@ func TestWriteNodeAndFragmentAttributes_PreservesInternalAttributes_WebMode(t *t
 				{Name: "partial", Value: "scope"},
 				{Name: "p-ref", Value: "ref"},
 			},
-			rctx: &renderContext{},
-			want: ` p-key="key" partial="scope" p-ref="ref"`,
+			renderCtx: &renderContext{},
+			want:      ` p-key="key" partial="scope" p-ref="ref"`,
 		},
 	}
 
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
 			var buffer bytes.Buffer
 			qw := qt.AcquireWriter(&buffer)
 			defer qt.ReleaseWriter(qw)
 
-			writeNodeAndFragmentAttributes(tc.nodeAttrs, nil, nil, qw, tc.rctx)
+			writeNodeAndFragmentAttributes(testCase.nodeAttrs, nil, nil, qw, testCase.renderCtx)
 
-			got := buffer.String()
-			if got != tc.want {
-				t.Errorf("writeNodeAndFragmentAttributes() output:\ngot:  %q\nwant: %q", got, tc.want)
-			}
+			assert.Equal(t, testCase.want, buffer.String())
 		})
 	}
-}
-
-type testStringer struct {
-	value string
-}
-
-func (s testStringer) String() string {
-	return s.value
 }
 
 func TestWriteDirectWriterParts(t *testing.T) {
@@ -374,7 +366,7 @@ func TestWriteWriterPart(t *testing.T) {
 			name: "WriterPartInt writes a positive integer",
 			part: &ast_domain.WriterPart{
 				Type:     ast_domain.WriterPartInt,
-				IntValue: 42,
+				NumValue: 42,
 			},
 			want: "42",
 		},
@@ -382,7 +374,7 @@ func TestWriteWriterPart(t *testing.T) {
 			name: "WriterPartInt writes a negative integer",
 			part: &ast_domain.WriterPart{
 				Type:     ast_domain.WriterPartInt,
-				IntValue: -100,
+				NumValue: 0xFFFFFFFFFFFFFF9C,
 			},
 			want: "-100",
 		},
@@ -390,39 +382,39 @@ func TestWriteWriterPart(t *testing.T) {
 			name: "WriterPartInt writes zero",
 			part: &ast_domain.WriterPart{
 				Type:     ast_domain.WriterPartInt,
-				IntValue: 0,
+				NumValue: 0,
 			},
 			want: "0",
 		},
 		{
 			name: "WriterPartUint writes an unsigned integer",
 			part: &ast_domain.WriterPart{
-				Type:      ast_domain.WriterPartUint,
-				UintValue: 255,
+				Type:     ast_domain.WriterPartUint,
+				NumValue: 255,
 			},
 			want: "255",
 		},
 		{
 			name: "WriterPartUint writes zero",
 			part: &ast_domain.WriterPart{
-				Type:      ast_domain.WriterPartUint,
-				UintValue: 0,
+				Type:     ast_domain.WriterPartUint,
+				NumValue: 0,
 			},
 			want: "0",
 		},
 		{
 			name: "WriterPartFloat writes a floating-point number",
 			part: &ast_domain.WriterPart{
-				Type:       ast_domain.WriterPartFloat,
-				FloatValue: 3.14,
+				Type:     ast_domain.WriterPartFloat,
+				NumValue: math.Float64bits(3.14),
 			},
 			want: "3.14",
 		},
 		{
 			name: "WriterPartFloat writes zero",
 			part: &ast_domain.WriterPart{
-				Type:       ast_domain.WriterPartFloat,
-				FloatValue: 0,
+				Type:     ast_domain.WriterPartFloat,
+				NumValue: 0,
 			},
 			want: "0",
 		},
@@ -782,5 +774,71 @@ func TestWriteAttributeWritersExcluding(t *testing.T) {
 
 			assert.Equal(t, tc.want, buffer.String())
 		})
+	}
+}
+
+func writeNodeAndFragmentAttributesPerCall(nodeAttrs, fragmentAttrs []ast_domain.HTMLAttribute, writers []*ast_domain.DirectWriter, qw *qt.Writer, rctx *renderContext) {
+	hasWriters := len(writers) > 0
+	filterInternal := rctx != nil && rctx.isEmailMode
+	write := func(attr *ast_domain.HTMLAttribute) {
+		qw.N().Z(space)
+		qw.N().S(attr.Name)
+		qw.N().Z(equalsQuote)
+		qw.N().S(attr.Value)
+		qw.N().Z(quote)
+	}
+	for i := range nodeAttrs {
+		attr := &nodeAttrs[i]
+		if (filterInternal && ast_domain.IsInternalAttribute(attr.Name)) || (hasWriters && (ast_domain.FindAttributeWriter(writers, attr.Name) != nil)) {
+			continue
+		}
+		write(attr)
+	}
+	for i := range fragmentAttrs {
+		attr := &fragmentAttrs[i]
+		if (filterInternal && ast_domain.IsInternalAttribute(attr.Name)) || ast_domain.ContainsAttribute(nodeAttrs, attr.Name) ||
+			(hasWriters && (ast_domain.FindAttributeWriter(writers, attr.Name) != nil)) {
+			continue
+		}
+		write(attr)
+	}
+}
+
+func TestWriteNodeAndFragmentAttributes_MatchesPerCallWriting(t *testing.T) {
+	names := []string{"class", "id", "p-key", "partial", "p-ref", "title", "data-x", ""}
+	values := []string{"", "a", `quo"te`, "<b>", "long value with spaces"}
+	random := uint64(1)
+	next := func(limit int) int {
+		random ^= random << 13
+		random ^= random >> 7
+		random ^= random << 17
+		return int(random % uint64(limit))
+	}
+	attributes := func() []ast_domain.HTMLAttribute {
+		out := make([]ast_domain.HTMLAttribute, next(6))
+		for i := range out {
+			out[i] = ast_domain.HTMLAttribute{Name: names[next(len(names))], Value: values[next(len(values))]}
+		}
+		return out
+	}
+	contexts := []*renderContext{nil, {isEmailMode: false}, {isEmailMode: true}}
+
+	for range 2000 {
+		nodeAttrs, fragmentAttrs := attributes(), attributes()
+		var writers []*ast_domain.DirectWriter
+		for range next(3) {
+			writers = append(writers, &ast_domain.DirectWriter{Name: names[next(len(names))]})
+		}
+		rctx := contexts[next(len(contexts))]
+
+		var want, got bytes.Buffer
+		wantWriter := qt.AcquireWriter(&want)
+		writeNodeAndFragmentAttributesPerCall(nodeAttrs, fragmentAttrs, writers, wantWriter, rctx)
+		qt.ReleaseWriter(wantWriter)
+		gotWriter := qt.AcquireWriter(&got)
+		writeNodeAndFragmentAttributes(nodeAttrs, fragmentAttrs, writers, gotWriter, rctx)
+		qt.ReleaseWriter(gotWriter)
+
+		assert.Equal(t, want.String(), got.String(), "node %v fragment %v writers %d", nodeAttrs, fragmentAttrs, len(writers))
 	}
 }

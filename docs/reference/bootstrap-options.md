@@ -30,6 +30,7 @@ The following environment variables affect server configuration and generated co
 |---|---|
 | `PIKO_LOG_LEVEL` | Sets the log level before any option applies. An explicit `WithLogLevel` wins. |
 | `PIKO_PORT` | Sets the HTTP listen port. An explicit `WithPort` wins. |
+| `PIKO_HEALTH_PROBE_PORT` | Sets the health probe listen port. An explicit `WithHealthProbePort` wins. |
 | `PIKO_DWARF_LINE_DIRECTIVES` | Turns DWARF line directives in generated code on or off. An explicit `WithExperimentalDwarfLineDirectives` wins. |
 | `PIKO_SERVICE_NAME`, `PIKO_SERVICE_VERSION` | Name and version that logs and telemetry report for the service. |
 | `PIKO_ENVIRONMENT`, `AWS_REGION`, `NODE_NAME` | Deployment identity (environment, region and node) that logs and telemetry report. |
@@ -50,6 +51,7 @@ The following environment variables affect server configuration and generated co
 | `WithActionMaxBodyBytes(n int64)` | Maximum body size for server actions. |
 | `WithMaxActionQueryArguments(n int)` | Maximum name=value pairs in the query string of a GET or HEAD action. The default is 1000, and a request with more receives 400 with the `TOO_MANY_QUERY_ARGUMENTS` code. |
 | `WithMaxMultipartFormBytes(n int64)` | Maximum multipart-form body size. |
+| `WithMaxPageBodyBytes(limit int)` | Caps rendered page bodies in bytes. A larger body fails the request. A nonpositive limit uses the default of 256 MiB. |
 | `WithActionCompression(enabled bool)` | Compresses action responses with gzip or Brotli when the client accepts them. Enabled by default. Streaming responses are never compressed. |
 | `WithActionResponseCacheMaxBytes(maxBytes uint64)` | Size cap on the action-response cache. The default is 256 MiB, and zero keeps it. |
 | `WithMaxParallelBatchWorkers(workers int)` | Maximum number of entries from one parallel action batch that run at once. The default is 8, and zero restores it. |
@@ -501,6 +503,7 @@ OpenTelemetry Protocol (OTLP) export is configured in code. Pass a single `WithO
 | `WithPdfsSourceDir(path string)` | PDF templates directory. |
 | `WithE2ESourceDir(path string)` | End-to-end tests directory. |
 | `WithAssetsSourceDir(path string)` | Static assets directory. |
+| `WithSVGProjectRoots(roots ...string)` | Sets the directories to scan for dynamic `piko:svg` sources at build time. Paths are relative to the project base directory. Each call replaces the previous list. An empty list scans the asset source directory. Other SVGs use runtime lookup, which in production searches only the asset and component source directories. |
 | `WithI18nSourceDir(path string)` | Locale files directory. |
 | `WithBaseServePath(path string)` | URL prefix for routed pages. |
 | `WithPartialServePath(path string)` | URL prefix for partial responses. |

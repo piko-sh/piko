@@ -324,15 +324,15 @@ func (ls *lifecycleService) Start(ctx context.Context) error {
 		l.Internal(ctx, "File watcher started", logger_domain.Int("watch_dirs", len(staticDirs)))
 	}
 
-	if ls.coordinatorService != nil {
+	if ls.coordinatorService != nil && ls.consumesBuildNotifications() {
 		notifications, unsubscribe := ls.coordinatorService.Subscribe("lifecycle-service")
 		ls.unsubscribe = unsubscribe
 		go ls.handleBuildNotifications(ctx, notifications)
 		l.Internal(ctx, "Subscribed to build notifications")
+	}
 
-		if len(entrypoints) > 0 {
-			ls.registerInitialStyleDependencies(ctx, entrypoints)
-		}
+	if ls.coordinatorService != nil && ls.watcherAdapter != nil && len(entrypoints) > 0 {
+		ls.registerInitialStyleDependencies(ctx, entrypoints)
 	}
 
 	span.SetStatus(codes.Ok, "Lifecycle service started")
@@ -471,6 +471,21 @@ func (ls *lifecycleService) RequestRebuild(ctx context.Context, causationID stri
 	ls.mu.RUnlock()
 
 	ls.coordinatorService.RequestRebuild(ctx, coordinator_dto.NewFullBuild(currentEntryPoints, causationID))
+}
+
+// consumesBuildNotifications reports whether any part of the service acts on build
+// notifications.
+//
+// Build results feed the file watcher, the dev-i publisher, the interpreted runner and
+// the asset pipeline. When none of these is set, as in production, there is no reason to
+// subscribe and keep a goroutine listening.
+//
+// Returns bool which is true when at least one consumer of build results is set.
+func (ls *lifecycleService) consumesBuildNotifications() bool {
+	return ls.watcherAdapter != nil ||
+		ls.publisher != nil ||
+		ls.interpretedOrchestrator != nil ||
+		ls.assetPipeline != nil
 }
 
 // registerInitialStyleDependencies registers CSS @import dependency watches from the

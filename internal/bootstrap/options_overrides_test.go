@@ -96,6 +96,8 @@ func TestOverrideOptions_PopulateServerConfigOverrides(t *testing.T) {
 		WithPdfsSourceDir("pdfs"),
 		WithE2ESourceDir("e2e"),
 		WithAssetsSourceDir("assets"),
+		WithSVGProjectRoots("assets", "components/icons"),
+		WithMaxPageBodyBytes(4096),
 		WithI18nSourceDir("i18n"),
 		WithBaseServePath("/base"),
 		WithPartialServePath("/partials"),
@@ -148,6 +150,7 @@ func TestOverrideOptions_PopulateServerConfigOverrides(t *testing.T) {
 	assert.True(t, *network.AutoNextPort)
 	assert.Equal(t, "127.0.0.1", *network.BindAddress)
 	assert.True(t, *network.ActionCompression)
+	assert.Equal(t, 4096, *network.MaxPageBodyBytes)
 	assert.Equal(t, 3, *network.MaxParallelBatchWorkers)
 
 	security := overrides.Security
@@ -205,6 +208,7 @@ func TestOverrideOptions_PopulateServerConfigOverrides(t *testing.T) {
 	assert.Equal(t, "pdfs", *paths.PdfsSourceDir)
 	assert.Equal(t, "e2e", *paths.E2ESourceDir)
 	assert.Equal(t, "assets", *paths.AssetsSourceDir)
+	assert.Equal(t, []string{"assets", "components/icons"}, paths.SVGProjectRoots)
 	assert.Equal(t, "i18n", *paths.I18nSourceDir)
 	assert.Equal(t, "/base", *paths.BaseServePath)
 	assert.Equal(t, "/partials", *paths.PartialServePath)

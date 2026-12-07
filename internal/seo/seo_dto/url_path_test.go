@@ -19,6 +19,8 @@
 package seo_dto
 
 import (
+	"net/url"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -81,4 +83,38 @@ func TestEscapePathSegments_EncodesEachSegment(t *testing.T) {
 			assert.Equal(t, tt.want, EscapePathSegments(tt.path))
 		})
 	}
+}
+
+func TestEscapePathSegments_LeavesSafePathsUnchanged(t *testing.T) {
+	t.Parallel()
+
+	for _, path := range []string{"/about/team", "/a-b_c.d~e/$&+:=@", "/blog/2026/11"} {
+		assert.Equal(t, path, EscapePathSegments(path))
+		assert.False(t, pathNeedsEscaping(path), path)
+	}
+	for _, path := range []string{"/a b", "/a%2F", "/q?x", "/a;b", "/a,b", "/caf\u00e9"} {
+		assert.True(t, pathNeedsEscaping(path), path)
+		segments := strings.Split(path, "/")
+		for index := range segments {
+			segments[index] = url.PathEscape(segments[index])
+		}
+		assert.Equal(t, strings.Join(segments, "/"), EscapePathSegments(path))
+	}
+}
+
+func FuzzEscapePathSegments_MatchesPerSegmentPathEscape(f *testing.F) {
+	for _, seed := range []string{"", "/", "/about/team", "/a b", "/a%2F", "/q?x", "/a;b", "/a,b", "/café", "!*'()", "/$&+:=@"} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, path string) {
+		want := path
+		if path != "" {
+			segments := strings.Split(path, "/")
+			for index := range segments {
+				segments[index] = url.PathEscape(segments[index])
+			}
+			want = strings.Join(segments, "/")
+		}
+		assert.Equal(t, want, EscapePathSegments(path), "path %q", path)
+	})
 }

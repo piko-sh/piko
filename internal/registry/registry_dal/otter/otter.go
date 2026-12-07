@@ -108,6 +108,16 @@ func (*DAL) HealthCheck(_ context.Context) error {
 	return nil
 }
 
+// OwnsBuildLayers reports that build writes own every layer in this store.
+//
+// The store lives in one process and its optional WAL is a local file, so no running
+// server shares its runtime layers and generation may replace them.
+//
+// Returns bool which is always true.
+func (*DAL) OwnsBuildLayers() bool {
+	return true
+}
+
 // Close releases resources held by the DAL.
 //
 // Returns error which is always nil for in-memory storage.

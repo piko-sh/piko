@@ -26,6 +26,7 @@ import (
 
 	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/layouter/layouter_dto"
+	"piko.sh/piko/internal/pdfwriter/pdfwriter_domain"
 )
 
 func TestWithPdfLayoutLimits_SetsOnlyPositiveFields(t *testing.T) {
@@ -102,7 +103,16 @@ func TestPdfLayoutLimits(t *testing.T) {
 		MaxPages:        19,
 	}, limits)
 
-	assert.Len(t, pdfServiceLimitOptions(config.PdfConfig{}), 2)
+	assert.Len(t, pdfServiceLimitOptions(config.PdfConfig{}), 3)
+}
+
+func TestPdfFontTableCacheLimits(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, pdfwriter_domain.FontTableCacheLimits{}, pdfFontTableCacheLimits(config.PdfConfig{}), "unset fields stay zero for the defaults")
+	assert.Equal(t,
+		pdfwriter_domain.FontTableCacheLimits{MaxEntries: 8, MaxBytes: 4096},
+		pdfFontTableCacheLimits(config.PdfConfig{FontTableCacheMaxEntries: new(8), FontTableCacheMaxBytes: new(4096)}))
 }
 
 func TestWithPdfFont_AddsFacesAfterTheBundledOnes(t *testing.T) {
