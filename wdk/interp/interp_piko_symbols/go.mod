@@ -5,7 +5,7 @@ go 1.27.0
 require (
 	github.com/stretchr/testify v1.12.1
 	golang.org/x/tools v0.53.1-0.20261126161324-9b1bd87ef490
-	piko.sh/piko v0.0.0
+	piko.sh/piko v0.0.0-alpha.49
 	piko.sh/safeconv v0.1.0
 	pipit.sh/pipit/sdk/link v0.0.0-alpha.10
 )
