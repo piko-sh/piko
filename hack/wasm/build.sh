@@ -115,6 +115,7 @@ optimise_wasm() {
         --enable-nontrapping-float-to-int \
         --enable-sign-ext \
         --enable-mutable-globals \
+        --enable-simd \
         -o "$WASM_OPT" "$WASM_RAW"; then
         report_size "Optimised WASM" "$WASM_OPT"
         cp "$WASM_OPT" "$WASM_FINAL"
