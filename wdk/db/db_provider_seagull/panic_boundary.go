@@ -27,8 +27,8 @@ import (
 
 // panicError turns a panic recovered from Seagull into an error.
 //
-// The stack is logged once at warning level; the caller receives an error without it.
-// Call it from a deferred function that has just recovered a non-nil value.
+// Call panicError just after recovering a non-nil panic. It logs the stack at warning
+// level once. The returned error omits the stack.
 //
 // Takes operation (string) which names what was running, for the error and the log.
 // Takes recovered (any) which is the value recover returned.
@@ -41,4 +41,34 @@ func panicError(ctx context.Context, operation string, recovered any) error {
 		slog.String("stack", string(debug.Stack())),
 	)
 	return fmt.Errorf("%s: SQL toolchain panicked: %v", operation, recovered)
+}
+
+// guard runs an operation and turns a panic in it into an error.
+//
+// The stack is logged once at warning level, and the error carries none.
+//
+// Takes operation (string) which names what was running, for the error and the log.
+// Takes run (func() (T, error)) which is the operation.
+//
+// Returns T which is the operation's result, or the zero value when it panicked.
+// Returns error which is the operation's error, or describes its panic.
+func guard[T any](ctx context.Context, operation string, run func() (T, error)) (result T, err error) {
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			var zero T
+			result, err = zero, panicError(ctx, operation, recovered)
+		}
+	}()
+	return run()
+}
+
+// guardError runs an error-only operation and recovers panics as errors.
+//
+// Takes operation (string) which names what was running, for the error and the log.
+// Takes run (func() error) which is the operation.
+//
+// Returns error which is the operation's error, or describes its panic.
+func guardError(ctx context.Context, operation string, run func() error) error {
+	_, err := guard(ctx, operation, func() (struct{}, error) { return struct{}{}, run() })
+	return err
 }

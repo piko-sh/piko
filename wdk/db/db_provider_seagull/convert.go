@@ -30,6 +30,9 @@ import (
 )
 
 // migrationService presents a Seagull migrator through Piko's port.
+//
+// A panic during a service call returns an error and zero values for other results. The
+// service logs the stack once. Errors with a Piko equivalent match both APIs.
 type migrationService struct {
 	// inner is the Seagull migrator.
 	inner *migrate.Migrator
@@ -46,10 +49,12 @@ var (
 // Up applies every pending migration.
 //
 // Returns int which is the number applied.
-// Returns error which matches both Piko's and Seagull's error vocabulary.
+// Returns error when applying migrations fails or panics.
 func (s *migrationService) Up(ctx context.Context) (int, error) {
-	applied, err := s.inner.Up(ctx)
-	return applied, translateError(err)
+	return guard(ctx, "applying migrations", func() (int, error) {
+		applied, err := s.inner.Up(ctx)
+		return applied, translateError(err)
+	})
 }
 
 // Down reverts the most recent steps migrations.
@@ -57,10 +62,12 @@ func (s *migrationService) Up(ctx context.Context) (int, error) {
 // Takes steps (int) which is how many to revert.
 //
 // Returns int which is the number reverted.
-// Returns error which matches both error vocabularies.
+// Returns error when reverting migrations fails or panics.
 func (s *migrationService) Down(ctx context.Context, steps int) (int, error) {
-	reverted, err := s.inner.Down(ctx, steps)
-	return reverted, translateError(err)
+	return guard(ctx, "reverting migrations", func() (int, error) {
+		reverted, err := s.inner.Down(ctx, steps)
+		return reverted, translateError(err)
+	})
 }
 
 // Force records a migration as applied without running its SQL.
@@ -68,18 +75,21 @@ func (s *migrationService) Down(ctx context.Context, steps int) (int, error) {
 // Takes version (int64) which identifies the migration to record.
 //
 // Returns error when the version is unknown, a later migration is recorded, or reading or
-// editing migration history fails. Errors with a Piko equivalent also match the original
-// Seagull error.
+// editing migration history fails. A panic while forcing the version returns an error.
 func (s *migrationService) Force(ctx context.Context, version int64) error {
-	return translateError(s.inner.Force(ctx, version))
+	return guardError(ctx, "forcing a migration version", func() error {
+		return translateError(s.inner.Force(ctx, version))
+	})
 }
 
 // Status reports every migration and whether it has been applied.
 //
 // Returns []sqldb_dto.MigrationStatus which is ordered by version.
-// Returns error which matches both error vocabularies.
+// Returns error when reading migration status fails or panics.
 func (s *migrationService) Status(ctx context.Context) ([]sqldb_dto.MigrationStatus, error) {
-	statuses, err := s.inner.Status(ctx)
+	statuses, err := guard(ctx, "reading migration status", func() ([]migrate.MigrationStatus, error) {
+		return s.inner.Status(ctx)
+	})
 	if err != nil {
 		return nil, translateError(err)
 	}
@@ -105,10 +115,12 @@ func (s *migrationService) Status(ctx context.Context) ([]sqldb_dto.MigrationSta
 // Takes targetVersion (int64) which is the last version to apply.
 //
 // Returns int which is the number applied.
-// Returns error which matches both error vocabularies.
+// Returns error when applying migrations fails or panics.
 func (s *migrationService) UpTo(ctx context.Context, targetVersion int64) (int, error) {
-	applied, err := s.inner.UpTo(ctx, targetVersion)
-	return applied, translateError(err)
+	return guard(ctx, "applying migrations", func() (int, error) {
+		applied, err := s.inner.UpTo(ctx, targetVersion)
+		return applied, translateError(err)
+	})
 }
 
 // DownTo reverts migrations newer than targetVersion.
@@ -116,20 +128,27 @@ func (s *migrationService) UpTo(ctx context.Context, targetVersion int64) (int, 
 // Takes targetVersion (int64) which is the version to keep.
 //
 // Returns int which is the number reverted.
-// Returns error which matches both error vocabularies.
+// Returns error when reverting migrations fails or panics.
 func (s *migrationService) DownTo(ctx context.Context, targetVersion int64) (int, error) {
-	reverted, err := s.inner.DownTo(ctx, targetVersion)
-	return reverted, translateError(err)
+	return guard(ctx, "reverting migrations", func() (int, error) {
+		reverted, err := s.inner.DownTo(ctx, targetVersion)
+		return reverted, translateError(err)
+	})
 }
 
 // Validate checks applied migrations against the files.
 //
-// Returns error which matches both error vocabularies.
+// Returns error when migration history cannot be verified or verification panics.
 func (s *migrationService) Validate(ctx context.Context) error {
-	return translateError(s.inner.Validate(ctx))
+	return guardError(ctx, "validating migrations", func() error {
+		return translateError(s.inner.Validate(ctx))
+	})
 }
 
 // seedService presents a Seagull seeder through Piko's port.
+//
+// A panic during a service call returns an error and zero values for other results. The
+// service logs the stack once. Errors with a Piko equivalent match both APIs.
 type seedService struct {
 	// inner is the Seagull seeder.
 	inner *migrate.Seeder
@@ -138,18 +157,22 @@ type seedService struct {
 // Apply runs every seed that has not been applied.
 //
 // Returns int which is the number applied.
-// Returns error which matches both error vocabularies.
+// Returns error when applying seeds fails or panics.
 func (s *seedService) Apply(ctx context.Context) (int, error) {
-	applied, err := s.inner.Apply(ctx)
-	return applied, translateError(err)
+	return guard(ctx, "applying seeds", func() (int, error) {
+		applied, err := s.inner.Apply(ctx)
+		return applied, translateError(err)
+	})
 }
 
 // Status reports every seed and whether it has been applied.
 //
 // Returns []sqldb_dto.SeedStatus which is ordered by version.
-// Returns error which matches both error vocabularies.
+// Returns error when reading seed status fails or panics.
 func (s *seedService) Status(ctx context.Context) ([]sqldb_dto.SeedStatus, error) {
-	statuses, err := s.inner.Status(ctx)
+	statuses, err := guard(ctx, "reading seed status", func() ([]migrate.SeedStatus, error) {
+		return s.inner.Status(ctx)
+	})
 	if err != nil {
 		return nil, translateError(err)
 	}
@@ -170,10 +193,12 @@ func (s *seedService) Status(ctx context.Context) ([]sqldb_dto.SeedStatus, error
 // Reseed clears the seed history and applies every seed again.
 //
 // Returns int which is the number applied.
-// Returns error which matches both error vocabularies.
+// Returns error when clearing seed history or reapplying seeds fails or panics.
 func (s *seedService) Reseed(ctx context.Context) (int, error) {
-	applied, err := s.inner.Reseed(ctx)
-	return applied, translateError(err)
+	return guard(ctx, "reapplying seeds", func() (int, error) {
+		applied, err := s.inner.Reseed(ctx)
+		return applied, translateError(err)
+	})
 }
 
 // fromSeagullDirection converts a Seagull migration direction.

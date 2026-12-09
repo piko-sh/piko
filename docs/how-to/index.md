@@ -74,6 +74,7 @@ Choose a task below. If you are building your first site, start with the [tutori
 - [How to swap database engines](database/swapping-engines.md)
 - [How to use ClickHouse with Piko](database/clickhouse.md)
 - [How to use TimescaleDB with Piko](database/timescaledb.md)
+- [How to plug in a custom database engine](database/custom-engine.md)
 
 ## Internationalisation
 

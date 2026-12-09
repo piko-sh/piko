@@ -104,16 +104,20 @@ func NewBuiltinEngine(options DialectOptions) *Engine {
 
 // NewEngine wraps a custom Seagull dialect as a Piko engine configuration.
 //
-// Takes custom (dialect.Dialect) which analyses the SQL.
-// Takes driverName (string) which is the database/sql driver name, such as "pgx".
-// Takes migrationDialect (db.DialectConfig) which selects the migration backend; the zero
-// value marks a codegen-only engine.
+// Takes custom (dialect.Dialect) which supplies the SQL rules, either from a built-in
+// provider or from dialect_kit.Wrap.
+// Takes driverName (string) which names the database/sql driver, or is empty when the
+// application manages the client directly.
+// Takes migrationDialect (db.DialectConfig) which supplies settings for executor
+// factories and selects a built-in backend when needed. Its zero value selects no
+// built-in backend.
+// Takes options (...Option) which select an emitter or executor factories.
 //
 // Returns db.EngineConfig which can be used in a database registration.
-func NewEngine(custom dialect.Dialect, driverName string, migrationDialect db.DialectConfig) db.EngineConfig {
+func NewEngine(custom dialect.Dialect, driverName string, migrationDialect db.DialectConfig, options ...Option) db.EngineConfig {
 	return db.EngineConfig{
 		DriverName:       driverName,
-		Engine:           &Engine{toolchain: NewToolchain(custom), name: custom.Info().Name},
+		Engine:           &Engine{toolchain: NewToolchain(custom, options...), name: custom.Info().Name},
 		MigrationDialect: migrationDialect,
 	}
 }

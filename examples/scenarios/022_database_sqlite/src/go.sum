@@ -153,5 +153,5 @@ piko.sh/sharded v0.2.0 h1:9spTqqizGJcwUJb9vMzjs4NWUePnO7XbvsdPlvK0iqc=
 piko.sh/sharded v0.2.0/go.mod h1:4K/DYnhperyFVeLTiNXplS2JQUbFZSdECOwEngcfqzE=
 piko.sh/vectormaths v0.4.0 h1:cHXTSrlqWar6hj/5tCkEQpPX34sr/rIqmTSoywKPeXk=
 piko.sh/vectormaths v0.4.0/go.mod h1:jTZbkj6h1qZY9oTRab3sUlsPwwA7+erVkWRFES5vcMI=
-seagull.sh/seagull v0.0.0-alpha.6 h1:uIqg7E9BT2gYUQBdJcAe13Vk8d4LDujqx5fFr2imJVA=
-seagull.sh/seagull v0.0.0-alpha.6/go.mod h1:gfThZFbimRq5n3sGhjzM3Otuu4Sr0uKD2dHjhMx/vn4=
+seagull.sh/seagull v0.0.0-alpha.7 h1:zVxS8gc6la3nHhgMnHikRvOIgm26t+KrtxpD+uqRrpI=
+seagull.sh/seagull v0.0.0-alpha.7/go.mod h1:gfThZFbimRq5n3sGhjzM3Otuu4Sr0uKD2dHjhMx/vn4=

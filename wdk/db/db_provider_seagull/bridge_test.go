@@ -115,12 +115,12 @@ func TestEmitterForEveryDriver(t *testing.T) {
 	t.Parallel()
 
 	for _, driver := range []sqldb_dto.GeneratedDriver{sqldb_dto.DriverDatabaseSQL, sqldb_dto.DriverPgx, sqldb_dto.DriverClickHouseNative} {
-		emitter, err := emitterFor(driver)
+		emitter, err := builtinEmitterFor(driver)
 		require.NoError(t, err)
 		require.NotNil(t, emitter)
 	}
 
-	_, err := emitterFor(sqldb_dto.GeneratedDriver(99))
+	_, err := builtinEmitterFor(sqldb_dto.GeneratedDriver(99))
 	require.ErrorIs(t, err, sqldb_domain.ErrUnsupportedDriver)
 }
 

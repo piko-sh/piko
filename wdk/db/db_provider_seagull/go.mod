@@ -9,7 +9,7 @@ require (
 	go.opentelemetry.io/otel/trace v1.47.0
 	modernc.org/sqlite v1.62.0
 	piko.sh/piko v0.0.0
-	seagull.sh/seagull v0.0.0-alpha.6
+	seagull.sh/seagull v0.0.0-alpha.7
 )
 
 require (

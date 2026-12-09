@@ -26,6 +26,7 @@
 // names. The bridge copies values between the two APIs. When a Seagull error has a Piko
 // equivalent, callers can match either error.
 //
-// Use [NewEngine] to register a custom Seagull dialect or to configure settings outside
-// [DialectOptions], such as the PostgreSQL search path.
+// Use [NewEngine] with your own Seagull dialect or a configured built-in dialect.
+// [WithEmitter] selects the API that generated code calls. [WithMigrationExecutor] and
+// [WithSeedExecutor] let you run migrations and seeds without a database/sql pool.
 package db_provider_seagull

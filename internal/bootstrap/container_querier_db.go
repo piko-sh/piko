@@ -107,6 +107,10 @@ var (
 	// either the registration or the engine config.
 	ErrNoDriverConfigured = errors.New("no driver name configured")
 
+	// ErrDatabaseGeneratesCodeOnly reports a connection or service lookup for a database
+	// registered only for code generation.
+	ErrDatabaseGeneratesCodeOnly = errors.New("database is registered only to generate code")
+
 	// ErrNoMigrationFilesystem is returned when GetQuerierMigrationService is called for a
 	// database that has no migration filesystem configured.
 	ErrNoMigrationFilesystem = errors.New("no migration filesystem configured")
@@ -232,6 +236,10 @@ type Replica struct {
 
 // DatabaseRegistration holds the configuration for a named database connection registered
 // via AddDatabase.
+//
+// A registration with QueryFS and an engine serves code generation only when it has no
+// DB, DSN, driver, replicas, MigrationFS or SeedFS. Connection and service lookups for
+// that database return ErrDatabaseGeneratesCodeOnly.
 type DatabaseRegistration struct {
 	// MigrationFS is the filesystem containing migration SQL files. When nil, no migration
 	// service is created.
@@ -433,6 +441,9 @@ func (balancer *replicaBalancer) next() DBTX {
 type databaseService struct {
 	// instances holds the named database connections keyed by registration name.
 	instances map[string]*databaseInstance
+
+	// codeOnly records registrations that have no connection or services.
+	codeOnly map[string]bool
 }
 
 // Name returns the health probe name.
@@ -458,6 +469,24 @@ func (s *databaseService) Check(ctx context.Context, checkType healthprobe_dto.C
 	}
 
 	return s.checkReadiness(ctx, startTime)
+}
+
+// instance finds the open database instance by name.
+//
+// Takes name (string) which identifies the database registered via AddDatabase.
+//
+// Returns *databaseInstance which holds the database's connection and services.
+// Returns error which wraps ErrDatabaseGeneratesCodeOnly for code generation only or
+// ErrDatabaseNotRegistered for an unknown name.
+func (s *databaseService) instance(name string) (*databaseInstance, error) {
+	if s.codeOnly[name] {
+		return nil, fmt.Errorf(errorFormatDatabaseLookup, name, ErrDatabaseGeneratesCodeOnly)
+	}
+	instance, exists := s.instances[name]
+	if !exists {
+		return nil, fmt.Errorf(errorFormatDatabaseLookup, name, ErrDatabaseNotRegistered)
+	}
+	return instance, nil
 }
 
 // checkLiveness pings every primary and replica connection and aggregates their state.
@@ -878,17 +907,17 @@ func (c *Container) GetDatabaseService() (*databaseService, error) {
 // Takes name (string) which identifies the database registered via AddDatabase.
 //
 // Returns *sql.DB which is the open database connection.
-// Returns error when the database service cannot be created or the name is not
-// registered.
+// Returns error when the service cannot start, the name is unknown or the database is
+// registered only for code generation.
 func (c *Container) GetDatabaseConnection(name string) (*sql.DB, error) {
 	svc, err := c.GetDatabaseService()
 	if err != nil {
 		return nil, fmt.Errorf("get database connection %q: %w", name, err)
 	}
 
-	inst, ok := svc.instances[name]
-	if !ok {
-		return nil, fmt.Errorf(errorFormatDatabaseLookup, name, ErrDatabaseNotRegistered)
+	inst, err := svc.instance(name)
+	if err != nil {
+		return nil, err
 	}
 	return inst.db, nil
 }
@@ -899,17 +928,17 @@ func (c *Container) GetDatabaseConnection(name string) (*sql.DB, error) {
 // Takes name (string) which identifies the database registered via AddDatabase.
 //
 // Returns string which is the resolved driver name.
-// Returns error when the database service cannot be created or the name is not
-// registered.
+// Returns error when the service cannot start, the name is unknown or the database is
+// registered only for code generation.
 func (c *Container) GetDatabaseDriver(name string) (string, error) {
 	svc, err := c.GetDatabaseService()
 	if err != nil {
 		return "", fmt.Errorf("get database driver %q: %w", name, err)
 	}
 
-	inst, ok := svc.instances[name]
-	if !ok {
-		return "", fmt.Errorf(errorFormatDatabaseLookup, name, ErrDatabaseNotRegistered)
+	inst, err := svc.instance(name)
+	if err != nil {
+		return "", err
 	}
 	return inst.driverName, nil
 }
@@ -965,17 +994,17 @@ func (c *Container) resolveQuerierDatabase(name, subsystem string) (*sql.DB, DBT
 // Takes name (string) which identifies the database registered via AddDatabase.
 //
 // Returns DBTX which can execute read queries.
-// Returns error when the database service cannot be created or the name is not
-// registered.
+// Returns error when the service cannot start, the name is unknown or the database is
+// registered only for code generation.
 func (c *Container) GetDatabaseReader(name string) (DBTX, error) {
 	service, serviceError := c.GetDatabaseService()
 	if serviceError != nil {
 		return nil, fmt.Errorf("get database reader %q: %w", name, serviceError)
 	}
 
-	instance, exists := service.instances[name]
-	if !exists {
-		return nil, fmt.Errorf(errorFormatDatabaseLookup, name, ErrDatabaseNotRegistered)
+	instance, err := service.instance(name)
+	if err != nil {
+		return nil, err
 	}
 	return instance.reader, nil
 }
@@ -987,17 +1016,17 @@ func (c *Container) GetDatabaseReader(name string) (DBTX, error) {
 // Takes name (string) which identifies the database registered via AddDatabase.
 //
 // Returns DBTX which can execute write queries.
-// Returns error when the database service cannot be created or the name is not
-// registered.
+// Returns error when the service cannot start, the name is unknown or the database is
+// registered only for code generation.
 func (c *Container) GetDatabaseWriter(name string) (DBTX, error) {
 	service, serviceError := c.GetDatabaseService()
 	if serviceError != nil {
 		return nil, fmt.Errorf("get database writer %q: %w", name, serviceError)
 	}
 
-	instance, exists := service.instances[name]
-	if !exists {
-		return nil, fmt.Errorf(errorFormatDatabaseLookup, name, ErrDatabaseNotRegistered)
+	instance, err := service.instance(name)
+	if err != nil {
+		return nil, err
 	}
 	return instance.writer, nil
 }
@@ -1007,17 +1036,17 @@ func (c *Container) GetDatabaseWriter(name string) (DBTX, error) {
 // Takes name (string) which identifies the database registered via AddDatabase.
 //
 // Returns sqldb_domain.MigrationService which can apply and roll back migrations.
-// Returns error when the database service cannot be created, the name is not registered,
-// or no migration filesystem was configured for this database.
+// Returns error when the service cannot start, the name is unknown, the registration
+// serves code generation only or no migration filesystem is configured.
 func (c *Container) GetQuerierMigrationService(name string) (sqldb_domain.MigrationService, error) {
 	svc, err := c.GetDatabaseService()
 	if err != nil {
 		return nil, fmt.Errorf("get migration service %q: %w", name, err)
 	}
 
-	inst, ok := svc.instances[name]
-	if !ok {
-		return nil, fmt.Errorf(errorFormatDatabaseLookup, name, ErrDatabaseNotRegistered)
+	inst, err := svc.instance(name)
+	if err != nil {
+		return nil, err
 	}
 	if inst.migrator == nil {
 		return nil, fmt.Errorf(errorFormatDatabaseLookup, name, ErrNoMigrationFilesystem)
@@ -1055,17 +1084,17 @@ func (c *Container) runMigrationsIfConfigured(name string) error {
 // Takes name (string) which identifies the database registered via AddDatabase.
 //
 // Returns sqldb_domain.SeedService which can apply and inspect seeds.
-// Returns error when the database service cannot be created, the name is not registered,
-// or no seed filesystem was configured for this database.
+// Returns error when the service cannot start, the name is unknown, the registration
+// serves code generation only or no seed filesystem is configured.
 func (c *Container) GetQuerierSeedService(name string) (sqldb_domain.SeedService, error) {
 	svc, err := c.GetDatabaseService()
 	if err != nil {
 		return nil, fmt.Errorf("get seed service %q: %w", name, err)
 	}
 
-	inst, ok := svc.instances[name]
-	if !ok {
-		return nil, fmt.Errorf(errorFormatDatabaseLookup, name, ErrDatabaseNotRegistered)
+	inst, err := svc.instance(name)
+	if err != nil {
+		return nil, err
 	}
 	if inst.seeder == nil {
 		return nil, fmt.Errorf(errorFormatDatabaseLookup, name, ErrNoSeedFilesystem)
@@ -1083,6 +1112,7 @@ func (c *Container) createDatabaseService() {
 		l.Internal(ctx, "No databases registered, skipping database service creation")
 		c.querierDBService = &databaseService{
 			instances: make(map[string]*databaseInstance),
+			codeOnly:  nil,
 		}
 		return
 	}
@@ -1091,11 +1121,18 @@ func (c *Container) createDatabaseService() {
 		logger_domain.Int("count", len(c.dbRegistrations)))
 
 	instances := make(map[string]*databaseInstance, len(c.dbRegistrations))
+	codeOnly := make(map[string]bool)
 
 	for name, reg := range c.dbRegistrations {
 		if ctx.Err() != nil {
 			c.querierDBErr = ctx.Err()
 			return
+		}
+		if generatesCodeOnly(reg) {
+			l.Internal(ctx, "Database is registered only to generate code, so no connection is opened",
+				logger_domain.String(logFieldDatabaseName, name))
+			codeOnly[name] = true
+			continue
 		}
 
 		inst, err := c.openDatabaseInstance(ctx, name, reg)
@@ -1107,7 +1144,7 @@ func (c *Container) createDatabaseService() {
 		instances[name] = inst
 	}
 
-	c.querierDBService = &databaseService{instances: instances}
+	c.querierDBService = &databaseService{instances: instances, codeOnly: codeOnly}
 	l.Internal(ctx, "Database service created successfully",
 		logger_domain.Int("connections", len(instances)))
 }
@@ -1295,6 +1332,23 @@ func resolveDBSystem(reg *DatabaseRegistration) string {
 	default:
 		return driver
 	}
+}
+
+// generatesCodeOnly checks whether a registration configures code generation only.
+//
+// Takes reg (*DatabaseRegistration) which supplies the query files, engine and optional
+// connection and service settings.
+//
+// Returns bool which is true when the registration has query files and an engine and
+// leaves DB, DSN, both driver names, replicas, MigrationFS and SeedFS unset.
+func generatesCodeOnly(reg *DatabaseRegistration) bool {
+	if reg.QueryFS == nil || reg.EngineConfig.Engine == nil {
+		return false
+	}
+	if reg.DB != nil || reg.DSN != "" || resolveDriverName(reg) != "" || len(reg.Replicas) > 0 {
+		return false
+	}
+	return reg.MigrationFS == nil && reg.SeedFS == nil
 }
 
 // resolveDriverName returns the raw database/sql driver name for the registration. Unlike

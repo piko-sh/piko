@@ -219,6 +219,64 @@ func TestRunMigrationsIfConfigured_WrapsMigrationFailures(t *testing.T) {
 	assert.Contains(t, err.Error(), "syntax error")
 }
 
+func TestGetDatabaseService_OpensNothingForADatabaseThatOnlyGeneratesCode(t *testing.T) {
+	c := newQuerierContainer(t)
+	database, err := fakeDB()
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = database.Close() })
+	c.AddDatabase("analytics", &DatabaseRegistration{QueryFS: fstest.MapFS{}, EngineConfig: EngineConfig{Engine: newFakeEngine()}})
+	c.AddDatabase("main", &DatabaseRegistration{DB: database})
+
+	service, err := c.GetDatabaseService()
+
+	require.NoError(t, err)
+	assert.Len(t, service.instances, 1)
+	_, err = c.GetDatabaseConnection("analytics")
+	require.ErrorIs(t, err, ErrDatabaseGeneratesCodeOnly)
+	_, err = c.GetDatabaseDriver("analytics")
+	require.ErrorIs(t, err, ErrDatabaseGeneratesCodeOnly)
+	_, err = c.GetDatabaseReader("analytics")
+	require.ErrorIs(t, err, ErrDatabaseGeneratesCodeOnly)
+	_, err = c.GetDatabaseWriter("analytics")
+	require.ErrorIs(t, err, ErrDatabaseGeneratesCodeOnly)
+	_, err = c.GetQuerierMigrationService("analytics")
+	require.ErrorIs(t, err, ErrDatabaseGeneratesCodeOnly)
+	_, err = c.GetQuerierSeedService("analytics")
+	require.ErrorIs(t, err, ErrDatabaseGeneratesCodeOnly)
+	_, err = c.GetDatabaseConnection("main")
+	require.NoError(t, err)
+}
+
+func TestGeneratesCodeOnly(t *testing.T) {
+	t.Parallel()
+
+	engine := EngineConfig{Engine: newFakeEngine()}
+	queries := fstest.MapFS{}
+	testCases := []struct {
+		registration *DatabaseRegistration
+		name         string
+		expected     bool
+	}{
+		{name: "queries and an engine", registration: &DatabaseRegistration{QueryFS: queries, EngineConfig: engine}, expected: true},
+		{name: "no queries", registration: &DatabaseRegistration{EngineConfig: engine}, expected: false},
+		{name: "no engine", registration: &DatabaseRegistration{QueryFS: queries}, expected: false},
+		{name: "a connection string", registration: &DatabaseRegistration{QueryFS: queries, EngineConfig: engine, DSN: "file:app.db"}, expected: false},
+		{name: "a driver", registration: &DatabaseRegistration{QueryFS: queries, EngineConfig: engine, DriverName: fakeDriverName}, expected: false},
+		{name: "an engine driver", registration: &DatabaseRegistration{QueryFS: queries, EngineConfig: EngineConfig{Engine: newFakeEngine(), DriverName: fakeDriverName}}, expected: false},
+		{name: "replicas", registration: &DatabaseRegistration{QueryFS: queries, EngineConfig: engine, Replicas: []Replica{{DSN: "replica"}}}, expected: false},
+		{name: "migrations", registration: &DatabaseRegistration{QueryFS: queries, EngineConfig: engine, MigrationFS: queries}, expected: false},
+		{name: "seeds", registration: &DatabaseRegistration{QueryFS: queries, EngineConfig: engine, SeedFS: queries}, expected: false},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, testCase.expected, generatesCodeOnly(testCase.registration))
+		})
+	}
+}
+
 func TestGetDatabaseService_FailsForInvalidRegistrations(t *testing.T) {
 	unreachable := newPingDB(errors.New("refused"))
 	t.Cleanup(func() { _ = unreachable.Close() })

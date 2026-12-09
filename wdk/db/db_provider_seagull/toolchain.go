@@ -82,22 +82,38 @@ type Toolchain struct {
 	// dialect analyses the dialect's SQL.
 	dialect dialect.Dialect
 
+	// emitter overrides the built-in emitter selected by the request's driver.
+	emitter emit.EmitterPort
+
 	// observer reports Seagull's stages as Piko's spans and metrics.
 	observer *otelObserver
+
+	// migrationExecutor builds a custom executor or is nil to use the built-in backend.
+	migrationExecutor MigrationExecutorFactory
+
+	// seedExecutor builds a custom seed executor or is nil to use the built-in backend.
+	seedExecutor SeedExecutorFactory
 
 	// builtin is the name of the built-in dialect the toolchain serves, or empty for a
 	// custom dialect. It selects the migration backend within a dialect family.
 	builtin string
 }
 
-// NewToolchain returns a toolchain for a Seagull dialect.
+// NewToolchain builds Piko's SQL toolchain for a Seagull dialect.
 //
 // Takes chosen (dialect.Dialect) which analyses the dialect's SQL.
+// Takes options (...Option) which replace the emitter or the migration and seed backends.
 //
 // Returns *Toolchain which generates code and builds migration and seed services in
 // Piko's vocabulary.
-func NewToolchain(chosen dialect.Dialect) *Toolchain {
-	return &Toolchain{dialect: chosen, observer: newOTelObserver(), builtin: ""}
+func NewToolchain(chosen dialect.Dialect, options ...Option) *Toolchain {
+	toolchain := &Toolchain{dialect: chosen, emitter: nil, observer: newOTelObserver(), migrationExecutor: nil, seedExecutor: nil, builtin: ""}
+	for _, option := range options {
+		if option != nil {
+			option(toolchain)
+		}
+	}
+	return toolchain
 }
 
 // newBuiltinToolchain returns a toolchain for one of Seagull's built-in dialects.
@@ -107,15 +123,17 @@ func NewToolchain(chosen dialect.Dialect) *Toolchain {
 //
 // Returns *Toolchain which also picks the built-in dialect's own migration backend.
 func newBuiltinToolchain(chosen dialect.Dialect, builtin string) *Toolchain {
-	return &Toolchain{dialect: chosen, observer: newOTelObserver(), builtin: builtin}
+	return &Toolchain{dialect: chosen, emitter: nil, observer: newOTelObserver(), migrationExecutor: nil, seedExecutor: nil, builtin: builtin}
 }
 
 // Generate analyses the request's migrations and queries and emits Go code.
 //
 // Takes request (sqldb_dto.GenerateRequest) which names the files and settings.
 //
-// Returns *sqldb_dto.GenerationResult which holds the files, diagnostics and query count.
-// Returns error when the driver is unsupported or generation cannot run.
+// Returns result (*sqldb_dto.GenerationResult) which holds the files, diagnostics and
+// query count.
+// Returns err (error) when generation fails or panics, or the driver has no built-in
+// emitter and no custom emitter is installed.
 func (t *Toolchain) Generate(ctx context.Context, request sqldb_dto.GenerateRequest) (result *sqldb_dto.GenerationResult, err error) {
 	defer func() {
 		if recovered := recover(); recovered != nil {
@@ -123,7 +141,7 @@ func (t *Toolchain) Generate(ctx context.Context, request sqldb_dto.GenerateRequ
 		}
 	}()
 
-	emitter, err := emitterFor(request.Driver)
+	emitter, err := t.emitterFor(request.Driver)
 	if err != nil {
 		return nil, err
 	}
@@ -159,16 +177,19 @@ func (t *Toolchain) Generate(ctx context.Context, request sqldb_dto.GenerateRequ
 	}, nil
 }
 
-// NewMigrationService builds a migration service over database.
+// NewMigrationService builds a migration service with the installed executor factory when
+// available and uses the built-in backend otherwise.
 //
-// Takes database (*sql.DB) which is the connection pool migrations run on.
-// Takes dialectConfig (sqldb_dto.DialectConfig) which selects the migration backend.
+// Takes database (*sql.DB) which is the connection pool migrations run on, or nil when
+// they run on an installed executor.
+// Takes dialectConfig (sqldb_dto.DialectConfig) which configures the factory or backend.
 // Takes files (fs.FS) which holds the migration files.
 // Takes directory (string) which is the migration directory within files.
 // Takes config (sqldb_dto.MigrationServiceConfig) which holds hooks and locking.
 //
 // Returns sqldb_domain.MigrationService which is ready to use.
-// Returns error when the dialect has no migration backend.
+// Returns error when the dialect has no migration backend, the executor cannot be built
+// or its factory panics, or Seagull refuses the database or the executor.
 func (t *Toolchain) NewMigrationService(
 	database *sql.DB,
 	dialectConfig sqldb_dto.DialectConfig,
@@ -176,6 +197,17 @@ func (t *Toolchain) NewMigrationService(
 	directory string,
 	config sqldb_dto.MigrationServiceConfig,
 ) (sqldb_domain.MigrationService, error) {
+	if t.migrationExecutor != nil {
+		executor, err := buildExecutor(t.migrationExecutor, dialectConfig, "building the migration executor")
+		if err != nil {
+			return nil, err
+		}
+		migrator, err := migrate.NewMigratorFor(executor, files, directory, t.migrationOptions(config)...)
+		if err != nil {
+			return nil, translateError(err)
+		}
+		return &migrationService{inner: migrator}, nil
+	}
 	backend, err := migrationBackend(dialectConfig, t.builtin)
 	if err != nil {
 		return nil, err
@@ -188,30 +220,42 @@ func (t *Toolchain) NewMigrationService(
 	return &migrationService{inner: migrator}, nil
 }
 
-// NewSeedService builds a seed service over database.
+// NewSeedService builds a seed service with the installed executor factory when available
+// and uses the built-in backend otherwise.
 //
-// Takes database (*sql.DB) which is the connection pool seeds run on.
-// Takes dialectConfig (sqldb_dto.DialectConfig) which selects the backend.
+// Takes database (*sql.DB) which is the connection pool seeds run on, or nil when they
+// run on an installed executor.
+// Takes dialectConfig (sqldb_dto.DialectConfig) which configures the factory or backend.
 // Takes files (fs.FS) which holds the seed files.
 // Takes directory (string) which is the seed directory within files.
 //
 // Returns sqldb_domain.SeedService which is ready to use.
-// Returns error when the dialect has no seed backend.
+// Returns error when the dialect has no seed backend, the executor cannot be built or its
+// factory panics, or Seagull refuses the database or the executor.
 func (t *Toolchain) NewSeedService(
 	database *sql.DB,
 	dialectConfig sqldb_dto.DialectConfig,
 	files fs.FS,
 	directory string,
 ) (sqldb_domain.SeedService, error) {
+	options := []migrate.Option{migrate.WithDirectivePrefixes(pikoPrefix), migrate.WithObserver(t.observer)}
+	if t.seedExecutor != nil {
+		executor, err := buildExecutor(t.seedExecutor, dialectConfig, "building the seed executor")
+		if err != nil {
+			return nil, err
+		}
+		seeder, err := migrate.NewSeederFor(executor, files, directory, options...)
+		if err != nil {
+			return nil, translateError(err)
+		}
+		return &seedService{inner: seeder}, nil
+	}
 	backend, err := migrationBackend(dialectConfig, t.builtin)
 	if err != nil {
 		return nil, err
 	}
 
-	seeder, err := migrate.NewSeeder(database, backend, files, directory,
-		migrate.WithDirectivePrefixes(pikoPrefix),
-		migrate.WithObserver(t.observer),
-	)
+	seeder, err := migrate.NewSeeder(database, backend, files, directory, options...)
 	if err != nil {
 		return nil, translateError(err)
 	}
@@ -253,13 +297,27 @@ func (t *Toolchain) migrationOptions(config sqldb_dto.MigrationServiceConfig) []
 	return options
 }
 
-// emitterFor returns the Seagull emitter for Piko's driver choice.
+// emitterFor returns the emitter WithEmitter installed, or the built-in Seagull emitter
+// for Piko's driver choice.
+//
+// Takes driver (sqldb_dto.GeneratedDriver) which names the driver API.
+//
+// Returns emit.EmitterPort which generates code for the request.
+// Returns error when no emitter is installed and the driver is unknown.
+func (t *Toolchain) emitterFor(driver sqldb_dto.GeneratedDriver) (emit.EmitterPort, error) {
+	if t.emitter != nil {
+		return t.emitter, nil
+	}
+	return builtinEmitterFor(driver)
+}
+
+// builtinEmitterFor returns the built-in Seagull emitter for Piko's driver choice.
 //
 // Takes driver (sqldb_dto.GeneratedDriver) which names the driver API.
 //
 // Returns emit.EmitterPort which generates code for that driver.
 // Returns error when the driver is unknown.
-func emitterFor(driver sqldb_dto.GeneratedDriver) (emit.EmitterPort, error) {
+func builtinEmitterFor(driver sqldb_dto.GeneratedDriver) (emit.EmitterPort, error) {
 	switch driver {
 	case sqldb_dto.DriverDatabaseSQL:
 		return emit_driver_databasesql.New(), nil
@@ -344,4 +402,27 @@ func postgresBackendFor(dialectConfig sqldb_dto.DialectConfig, builtin string) p
 		return backendPostgresPgBouncer
 	}
 	return backendPostgres
+}
+
+// buildExecutor calls an executor factory, turning a panic in it into an error.
+//
+// Takes factory (func(sqldb_dto.DialectConfig) (Executor, error)) which builds the
+// executor.
+// Takes settings (sqldb_dto.DialectConfig) which holds the database's migration settings.
+// Takes operation (string) which names the build in the error.
+//
+// Returns Executor which is the executor the factory built.
+// Returns error which wraps the factory's error, or describes its panic.
+func buildExecutor[Executor any](
+	factory func(sqldb_dto.DialectConfig) (Executor, error),
+	settings sqldb_dto.DialectConfig,
+	operation string,
+) (Executor, error) {
+	return guard(context.Background(), operation, func() (Executor, error) {
+		executor, err := factory(settings)
+		if err != nil {
+			return executor, fmt.Errorf("%s: %w", operation, err)
+		}
+		return executor, nil
+	})
 }
