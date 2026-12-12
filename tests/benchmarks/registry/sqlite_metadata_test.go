@@ -64,7 +64,17 @@ func newTestDB(t testing.TB, path string) *sql.DB {
 	return conn
 }
 
-func setupSQLiteBenchmark(t testing.TB, numVariants, numTagsPerVariant, numProfiles int) (registry_domain.MetadataStore, string, func()) {
+func newBenchStore(t testing.TB, dbConn *sql.DB, prepared bool) (registry_domain.MetadataStore, func()) {
+	t.Helper()
+	if !prepared {
+		return registry_querier_sqlite.New(dbConn), func() {}
+	}
+	statements, err := registry_db.Prepare(t.Context(), dbConn)
+	require.NoError(t, err)
+	return registry_querier_sqlite.NewObserved(dbConn, statements), func() { _ = statements.Close() }
+}
+
+func setupSQLiteBenchmark(t testing.TB, prepared bool, numVariants, numTagsPerVariant, numProfiles int) (registry_domain.MetadataStore, string, func()) {
 	t.Helper()
 
 	tempDir, err := os.MkdirTemp("", "piko-bench-registry-")
@@ -78,11 +88,12 @@ func setupSQLiteBenchmark(t testing.TB, numVariants, numTagsPerVariant, numProfi
 	dbConn := newTestDB(t, sqlitePath)
 	querier := registry_db.New(dbConn)
 
-	store := registry_querier_sqlite.New(dbConn)
+	store, closeStatements := newBenchStore(t, dbConn, prepared)
 
 	artefactID := seedBenchmarkData(t, dbConn, querier, numVariants, numTagsPerVariant, numProfiles)
 
 	cleanup := func() {
+		closeStatements()
 		_ = dbConn.Close()
 		_ = os.RemoveAll(tempDir)
 	}
@@ -124,35 +135,14 @@ func seedBenchmarkData(t testing.TB, dbConn *sql.DB, q *registry_db.Queries, num
 }
 
 func BenchmarkSQLiteMetadataStore_GetArtefact(b *testing.B) {
-	b.Run("SimpleArtefact_4Variants_5TagsEach_4Profiles", func(b *testing.B) {
-		store, artefactID, cleanup := setupSQLiteBenchmark(b, 4, 5, 4)
-		defer cleanup()
-		ctx := context.Background()
-		b.ReportAllocs()
-		b.ResetTimer()
-		for b.Loop() {
-			artefact, err := store.GetArtefact(ctx, artefactID)
-			if err != nil {
-				b.Fatalf("GetArtefact failed: %v", err)
-			}
-			blackholeArtefact = artefact
-		}
-	})
-
-	b.Run("ComplexArtefact_10Variants_10TagsEach_8Profiles", func(b *testing.B) {
-		store, artefactID, cleanup := setupSQLiteBenchmark(b, 10, 10, 8)
-		defer cleanup()
-		ctx := context.Background()
-		b.ReportAllocs()
-		b.ResetTimer()
-		for b.Loop() {
-			artefact, err := store.GetArtefact(ctx, artefactID)
-			if err != nil {
-				b.Fatalf("GetArtefact failed: %v", err)
-			}
-			blackholeArtefact = artefact
-		}
-	})
+	for _, prepared := range []bool{false, true} {
+		b.Run(fmt.Sprintf("prepared=%t/SimpleArtefact_4Variants_5TagsEach_4Profiles", prepared), func(b *testing.B) {
+			benchmarkGetArtefact(b, prepared, 4, 5, 4)
+		})
+		b.Run(fmt.Sprintf("prepared=%t/ComplexArtefact_10Variants_10TagsEach_8Profiles", prepared), func(b *testing.B) {
+			benchmarkGetArtefact(b, prepared, 10, 10, 8)
+		})
+	}
 
 	b.Run("SimpleArtefact_With1000OtherArtefacts", func(b *testing.B) {
 		store, targetArtefactID, dbConn, querier, cleanup := setupSQLiteBatchBenchmark(b, 1, 4, 5, 4)
@@ -171,6 +161,41 @@ func BenchmarkSQLiteMetadataStore_GetArtefact(b *testing.B) {
 			blackholeArtefact = artefact
 		}
 	})
+}
+
+func benchmarkGetArtefact(b *testing.B, prepared bool, numVariants, numTagsPerVariant, numProfiles int) {
+	store, artefactID, cleanup := setupSQLiteBenchmark(b, prepared, numVariants, numTagsPerVariant, numProfiles)
+	defer cleanup()
+	ctx := context.Background()
+	b.ReportAllocs()
+	b.ResetTimer()
+	for b.Loop() {
+		artefact, err := store.GetArtefact(ctx, artefactID)
+		if err != nil {
+			b.Fatalf("GetArtefact failed: %v", err)
+		}
+		blackholeArtefact = artefact
+	}
+}
+
+func BenchmarkSQLiteMetadataStore_UpsertArtefact(b *testing.B) {
+	for _, prepared := range []bool{false, true} {
+		b.Run(fmt.Sprintf("prepared=%t/4Variants_5TagsEach_4Profiles", prepared), func(b *testing.B) {
+			store, artefactID, cleanup := setupSQLiteBenchmark(b, prepared, 4, 5, 4)
+			defer cleanup()
+			ctx := context.Background()
+			artefact, err := store.GetArtefact(ctx, artefactID)
+			require.NoError(b, err)
+			actions := []registry_dto.AtomicAction{{Type: registry_dto.ActionTypeUpsertArtefact, ArtefactID: "", Artefact: artefact, GCHints: nil}}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for b.Loop() {
+				if err := store.AtomicUpdate(ctx, actions); err != nil {
+					b.Fatalf("AtomicUpdate failed: %v", err)
+				}
+			}
+		})
+	}
 }
 
 func BenchmarkSQLiteMetadataStore_GetMultipleArtefacts(b *testing.B) {

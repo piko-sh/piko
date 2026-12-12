@@ -953,6 +953,54 @@ func isPostgresDriver(driver string) bool {
 	return driver == "postgres" || driver == "pgx"
 }
 
+// preparedStatements runs queries and releases the connection's prepared statements.
+type preparedStatements interface {
+	DBTX
+
+	// Close releases every prepared statement.
+	//
+	// Returns error which reports failures to close statements.
+	Close() error
+}
+
+// prepareQuerierStatements prepares a subsystem's static SQL statements.
+//
+// Register the database for shutdown and run migrations before preparing statements.
+// Shutdown then closes the statements before the database.
+//
+// Takes subsystem (string) which names the subsystem in errors and shutdown.
+// Takes database (*sql.DB) which owns the connections used to prepare statements.
+// Takes observed (DBTX) which supplies any instrumentation to retain.
+// Takes prepare (func(context.Context, *sql.DB) (P, error)) which prepares the SQL.
+//
+// Returns DBTX which runs the prepared queries with any compatible wrapper applied.
+// Returns error which wraps a preparation failure.
+func prepareQuerierStatements[P preparedStatements](
+	ctx context.Context,
+	subsystem string,
+	database *sql.DB,
+	observed DBTX,
+	prepare func(context.Context, *sql.DB) (P, error),
+) (DBTX, error) {
+	prepared, err := prepare(ctx, database)
+	if err != nil {
+		return nil, fmt.Errorf("preparing the %s database statements: %w", subsystem, err)
+	}
+	shutdown.Register(ctx, "PreparedStatements-"+subsystem, func(context.Context) error {
+		return prepared.Close()
+	})
+
+	wrapper, isWrapper := observed.(dbtxWrapper)
+	if !isWrapper {
+		return prepared, nil
+	}
+	layered, ok := wrapper.WrapDBTX(prepared).(DBTX)
+	if !ok {
+		return prepared, nil
+	}
+	return layered, nil
+}
+
 // resolveQuerierDatabase runs any configured migrations for a querier-managed database
 // and returns its connection and resolved driver name, ready for a per-subsystem DAL to
 // be constructed.

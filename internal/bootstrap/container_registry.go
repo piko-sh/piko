@@ -36,6 +36,7 @@ import (
 	registry_otter "piko.sh/piko/internal/registry/registry_dal/otter"
 	registry_querier_postgres "piko.sh/piko/internal/registry/registry_dal/querier_postgres"
 	registry_querier_sqlite "piko.sh/piko/internal/registry/registry_dal/querier_sqlite"
+	registry_sqlite_db "piko.sh/piko/internal/registry/registry_dal/querier_sqlite/db"
 	"piko.sh/piko/internal/registry/registry_dal/snapshot"
 	"piko.sh/piko/internal/registry/registry_dal/union"
 	"piko.sh/piko/internal/registry/registry_domain"
@@ -485,11 +486,12 @@ func (c *Container) RetireRegistryRelease(ctx context.Context, release string) e
 	return registry_domain.RetireRelease(ctx, store, release)
 }
 
-// createQuerierRegistryDAL creates a registry DAL from a querier-managed database
-// connection registered via AddDatabase(DatabaseNameRegistry, ...).
+// createQuerierRegistryDAL builds the metadata store from the registered database.
+//
+// It prepares SQLite statements after any configured migrations run.
 //
 // Returns registry_domain.MetadataStore which is the querier-backed metadata store.
-// Returns error when the database connection cannot be obtained.
+// Returns error which reports database setup or statement preparation failures.
 func (c *Container) createQuerierRegistryDAL() (registry_domain.MetadataStore, error) {
 	database, observed, driver, err := c.resolveQuerierDatabase(DatabaseNameRegistry, "registry")
 	if err != nil {
@@ -504,7 +506,11 @@ func (c *Container) createQuerierRegistryDAL() (registry_domain.MetadataStore, e
 		return dal, nil
 	}
 
-	dal := registry_querier_sqlite.NewObserved(database, observed)
+	queryDB, err := prepareQuerierStatements(c.GetAppContext(), "registry", database, observed, registry_sqlite_db.Prepare)
+	if err != nil {
+		return nil, err
+	}
+	dal := registry_querier_sqlite.NewObserved(database, queryDB)
 	if inspector, ok := dal.(registry_domain.RegistryInspector); ok {
 		c.registryInspector = inspector
 	}

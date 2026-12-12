@@ -82,6 +82,16 @@ var (
 	}
 )
 
+// dbtxWrapper applies a database connection layer to another connection.
+type dbtxWrapper interface {
+	// WrapDBTX applies the connection layer to inner.
+	//
+	// Takes inner (any) which is the connection to wrap.
+	//
+	// Returns any which is the wrapped connection, or inner if the layer does not apply.
+	WrapDBTX(inner any) any
+}
+
 // otelDBTX wraps a DBTX with OpenTelemetry tracing and metrics, creating a span and
 // recording duration metrics for each database call. When the OTel SDK is not configured,
 // no-op providers ensure zero overhead.
@@ -262,14 +272,18 @@ func (o *otelDBTX) QueryRowContext(ctx context.Context, query string, arguments 
 	return row
 }
 
-// WrapDBTX returns an instrumented view of a different connection, carrying this
-// wrapper's tracer, observer, resolver and identifying attributes onto it.
+// WrapDBTX applies this connection's instrumentation to another connection.
 //
-// Takes inner (any) which is the connection to instrument; anything that is not a DBTX is
-// returned unchanged rather than being replaced with something unusable.
+// The inner layer wraps the connection first so transactions retain prepared statements.
 //
-// Returns any which is the instrumented connection, or inner when it cannot be wrapped.
+// Takes inner (any) which is the connection to wrap.
+//
+// Returns any which is the instrumented connection, or the target unchanged if it does
+// not implement DBTX.
 func (o *otelDBTX) WrapDBTX(inner any) any {
+	if layer, isWrapper := o.inner.(dbtxWrapper); isWrapper {
+		inner = layer.WrapDBTX(inner)
+	}
 	target, ok := inner.(DBTX)
 	if !ok {
 

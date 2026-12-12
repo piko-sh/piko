@@ -229,5 +229,5 @@ piko.sh/stablepool v0.3.0 h1:vbHdRe/BP9cslgM43NkHJx18JLHdNrw/hqAaMXJKkY4=
 piko.sh/stablepool v0.3.0/go.mod h1:ixKrSj5x1POYtMS22eKXbnox2z4RqvqcZcm0dyZhcL0=
 piko.sh/vectormaths v0.4.0 h1:cHXTSrlqWar6hj/5tCkEQpPX34sr/rIqmTSoywKPeXk=
 piko.sh/vectormaths v0.4.0/go.mod h1:jTZbkj6h1qZY9oTRab3sUlsPwwA7+erVkWRFES5vcMI=
-seagull.sh/seagull v0.0.0-alpha.7 h1:zVxS8gc6la3nHhgMnHikRvOIgm26t+KrtxpD+uqRrpI=
-seagull.sh/seagull v0.0.0-alpha.7/go.mod h1:gfThZFbimRq5n3sGhjzM3Otuu4Sr0uKD2dHjhMx/vn4=
+seagull.sh/seagull v0.0.0-alpha.8 h1:Su/wCgrE5TjgVJN91uKz6bBCb2WLvs/MX+XCZQa5hLg=
+seagull.sh/seagull v0.0.0-alpha.8/go.mod h1:gfThZFbimRq5n3sGhjzM3Otuu4Sr0uKD2dHjhMx/vn4=

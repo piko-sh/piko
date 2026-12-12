@@ -253,6 +253,20 @@ func BenchmarkStore(b *testing.B) {
 			return store, closeAll
 		})
 	})
+	b.Run("store=sqlite-prepared", func(b *testing.B) {
+		storebench.Run(b, func(tb testing.TB) (orchestrator_domain.TaskStore, func()) {
+			_, dbConn, closeAll := setupTaskStoreOnly_OnDisk(tb)
+			prepared, err := orchestrator_db.Prepare(tb.Context(), dbConn)
+			if err != nil {
+				closeAll()
+				tb.Fatalf("failed to prepare statements: %v", err)
+			}
+			return orchestrator_querier_sqlite.NewObserved(dbConn, prepared), func() {
+				_ = prepared.Close()
+				closeAll()
+			}
+		})
+	})
 }
 
 func BenchmarkScheduler_PromoteTasks(b *testing.B) {

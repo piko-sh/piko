@@ -47,6 +47,7 @@ import (
 	orchestrator_otter "piko.sh/piko/internal/orchestrator/orchestrator_dal/otter"
 	orchestrator_querier_postgres "piko.sh/piko/internal/orchestrator/orchestrator_dal/querier_postgres"
 	orchestrator_querier_sqlite "piko.sh/piko/internal/orchestrator/orchestrator_dal/querier_sqlite"
+	orchestrator_sqlite_db "piko.sh/piko/internal/orchestrator/orchestrator_dal/querier_sqlite/db"
 	"piko.sh/piko/internal/orchestrator/orchestrator_domain"
 	"piko.sh/piko/internal/registry/registry_domain"
 	"piko.sh/piko/internal/resolver/resolver_domain"
@@ -607,11 +608,12 @@ func (c *Container) createOrchestratorTaskStore() (orchestrator_domain.TaskStore
 	return c.createProviderOrchestratorDAL()
 }
 
-// createQuerierOrchestratorDAL creates an orchestrator DAL from a querier-managed
-// database connection registered via AddDatabase(DatabaseNameOrchestrator, ...).
+// createQuerierOrchestratorDAL builds the task store from the registered database.
+//
+// It prepares SQLite statements after validating the schema.
 //
 // Returns orchestrator_domain.TaskStore which is the querier-backed task store.
-// Returns error when the database connection cannot be obtained.
+// Returns error which reports database setup, schema validation or preparation failures.
 func (c *Container) createQuerierOrchestratorDAL() (orchestrator_domain.TaskStore, error) {
 	database, observed, driver, err := c.resolveQuerierDatabase(DatabaseNameOrchestrator, "orchestrator")
 	if err != nil {
@@ -630,7 +632,11 @@ func (c *Container) createQuerierOrchestratorDAL() (orchestrator_domain.TaskStor
 		return dal, nil
 	}
 
-	dal := orchestrator_querier_sqlite.NewObserved(database, observed)
+	queryDB, err := prepareQuerierStatements(c.GetAppContext(), "orchestrator", database, observed, orchestrator_sqlite_db.Prepare)
+	if err != nil {
+		return nil, err
+	}
+	dal := orchestrator_querier_sqlite.NewObserved(database, queryDB)
 	if inspector, ok := dal.(orchestrator_domain.OrchestratorInspector); ok {
 		c.orchestratorInspector = inspector
 	}

@@ -8,40 +8,87 @@ import (
 	"errors"
 	"fmt"
 	"sync"
+	"time"
 )
 
-const pikoStatementClosed = "sql: statement is closed"
+const (
+	pikoStatementClosed = "sql: statement is closed"
+	pikoWarmTimeout     = 30 * time.Second
+)
+
+var (
+	errPikoPreparedClosed = errors.New("the prepared statements are closed")
+	errPikoWarmTimedOut   = errors.New("preparing a statement in the background timed out")
+)
 
 type pikoStaticQuery struct {
 	name string
 	sql  string
 }
-type PreparedDBTX struct {
-	db    *sql.DB
-	stmts map[string]*sql.Stmt
-	mu    sync.RWMutex
+type pikoPrepareCall struct {
+	err             error
+	done            chan struct{}
+	stmt            *sql.Stmt
+	cancel          context.CancelCauseFunc
+	leaderCancelled bool
 }
+type PreparedDBTX struct {
+	db          *sql.DB
+	stmts       map[string]*sql.Stmt
+	lazy        map[string]string
+	inflight    map[string]*pikoPrepareCall
+	warming     sync.WaitGroup
+	warmTimeout time.Duration
+	mu          sync.RWMutex
+	closed      bool
+}
+type PrepareLazyOption func(*PreparedDBTX)
 
+func WithWarmTimeout(timeout time.Duration) PrepareLazyOption {
+	return func(prepared *PreparedDBTX) {
+		if timeout > 0 {
+			prepared.warmTimeout = timeout
+		}
+	}
+}
 func (prepared *PreparedDBTX) ExecContext(ctx context.Context, query string, arguments ...any) (sql.Result, error) {
-	statement := prepared.cachedStatement(query)
+	statement, err := prepared.statementFor(ctx, query)
+	if err != nil {
+		return nil, err
+	}
 	if statement == nil {
 		return prepared.db.ExecContext(ctx, query, arguments...)
 	}
-	return statement.ExecContext(ctx, arguments...)
+	result, execErr := statement.ExecContext(ctx, arguments...)
+	if pikoEndedWith(execErr) {
+		return prepared.db.ExecContext(ctx, query, arguments...)
+	}
+	return result, execErr
 }
 func (prepared *PreparedDBTX) QueryContext(ctx context.Context, query string, arguments ...any) (*sql.Rows, error) {
-	statement := prepared.cachedStatement(query)
+	statement, err := prepared.statementFor(ctx, query)
+	if err != nil {
+		return nil, err
+	}
 	if statement == nil {
 		return prepared.db.QueryContext(ctx, query, arguments...)
 	}
-	return statement.QueryContext(ctx, arguments...)
+	rows, queryErr := statement.QueryContext(ctx, arguments...)
+	if pikoEndedWith(queryErr) {
+		return prepared.db.QueryContext(ctx, query, arguments...)
+	}
+	return rows, queryErr
 }
 func (prepared *PreparedDBTX) QueryRowContext(ctx context.Context, query string, arguments ...any) *sql.Row {
-	statement := prepared.cachedStatement(query)
-	if statement == nil {
+	statement, err := prepared.statementFor(ctx, query)
+	if err != nil || statement == nil {
 		return prepared.db.QueryRowContext(ctx, query, arguments...)
 	}
-	return statement.QueryRowContext(ctx, arguments...)
+	row := statement.QueryRowContext(ctx, arguments...)
+	if pikoEndedWith(row.Err()) {
+		return prepared.db.QueryRowContext(ctx, query, arguments...)
+	}
+	return row
 }
 func (prepared *PreparedDBTX) BeginTx(ctx context.Context, options *sql.TxOptions) (*sql.Tx, error) {
 	return prepared.db.BeginTx(ctx, options)
@@ -54,10 +101,17 @@ func (prepared *PreparedDBTX) UnderlyingDB() *sql.DB {
 }
 func (prepared *PreparedDBTX) Close() error {
 	prepared.mu.Lock()
-	defer prepared.mu.Unlock()
-	err := pikoCloseStatements(prepared.stmts)
+	prepared.closed = true
+	stmts := prepared.stmts
 	prepared.stmts = make(map[string]*sql.Stmt)
-	return err
+	for _, call := range prepared.inflight {
+		if call.cancel != nil {
+			call.cancel(errPikoPreparedClosed)
+		}
+	}
+	prepared.mu.Unlock()
+	prepared.warming.Wait()
+	return pikoCloseStatements(stmts)
 }
 func (prepared *PreparedDBTX) WrapDBTX(inner any) any {
 	transaction, ok := inner.(*sql.Tx)
@@ -66,10 +120,131 @@ func (prepared *PreparedDBTX) WrapDBTX(inner any) any {
 	}
 	return &preparedTx{source: prepared, transaction: transaction, statements: nil, mu: sync.Mutex{}}
 }
-func (prepared *PreparedDBTX) cachedStatement(query string) *sql.Stmt {
+func (prepared *PreparedDBTX) lookup(query string) (statement *sql.Stmt, name string, canPrepare bool) {
 	prepared.mu.RLock()
 	defer prepared.mu.RUnlock()
-	return prepared.stmts[query]
+	statement = prepared.stmts[query]
+	if statement != nil || prepared.closed {
+		return statement, "", false
+	}
+	name, canPrepare = prepared.lazy[query]
+	return nil, name, canPrepare
+}
+func (prepared *PreparedDBTX) statementFor(ctx context.Context, query string) (*sql.Stmt, error) {
+	statement, name, canPrepare := prepared.lookup(query)
+	if !canPrepare {
+		return statement, nil
+	}
+	return prepared.prepareLazyStatement(ctx, query, name)
+}
+func (prepared *PreparedDBTX) prepareLazyStatement(ctx context.Context, query, name string) (*sql.Stmt, error) {
+	for {
+		prepared.mu.Lock()
+		if prepared.closed {
+			prepared.mu.Unlock()
+			return nil, nil
+		}
+		if existing := prepared.stmts[query]; existing != nil {
+			prepared.mu.Unlock()
+			return existing, nil
+		}
+		if call := prepared.inflight[query]; call != nil {
+			prepared.mu.Unlock()
+			statement, retry, err := prepared.waitForPrepare(ctx, call)
+			if retry {
+				continue
+			}
+			return statement, err
+		}
+		call := &pikoPrepareCall{err: nil, done: make(chan struct{}), stmt: nil, cancel: nil, leaderCancelled: false}
+		if prepared.inflight == nil {
+			prepared.inflight = make(map[string]*pikoPrepareCall)
+		}
+		prepared.inflight[query] = call
+		prepared.mu.Unlock()
+		return prepared.finishPrepare(ctx, query, name, call)
+	}
+}
+func (prepared *PreparedDBTX) waitForPrepare(ctx context.Context, call *pikoPrepareCall) (*sql.Stmt, bool, error) {
+	select {
+	case <-call.done:
+		if call.stmt != nil {
+			return call.stmt, false, nil
+		}
+		if call.leaderCancelled {
+			if ctx.Err() != nil {
+				return nil, false, ctx.Err()
+			}
+			return nil, true, nil
+		}
+		return nil, false, call.err
+	case <-ctx.Done():
+		return nil, false, ctx.Err()
+	}
+}
+func (prepared *PreparedDBTX) finishPrepare(ctx context.Context, query, name string, call *pikoPrepareCall) (statement *sql.Stmt, err error) {
+	defer func() {
+		statement, err = prepared.completePrepare(query, name, call, statement, err, ctx.Err() != nil)
+	}()
+	return prepared.db.PrepareContext(ctx, query)
+}
+func (prepared *PreparedDBTX) warm(ctx context.Context, query string) {
+	prepared.mu.Lock()
+	defer prepared.mu.Unlock()
+	name, lazy := prepared.lazy[query]
+	if prepared.closed || !lazy || prepared.stmts[query] != nil || prepared.inflight[query] != nil {
+		return
+	}
+	detached, cancel := context.WithCancelCause(context.WithoutCancel(ctx))
+	call := &pikoPrepareCall{err: nil, done: make(chan struct{}), stmt: nil, cancel: cancel, leaderCancelled: false}
+	if prepared.inflight == nil {
+		prepared.inflight = make(map[string]*pikoPrepareCall)
+	}
+	prepared.inflight[query] = call
+	prepared.warming.Go(func() {
+		prepared.warmStatement(detached, query, name, call)
+	})
+}
+func (prepared *PreparedDBTX) warmStatement(ctx context.Context, query, name string, call *pikoPrepareCall) {
+	timed, stop := context.WithTimeoutCause(ctx, prepared.warmTimeout, errPikoWarmTimedOut)
+	var statement *sql.Stmt
+	var err error
+	defer func() {
+		if recovered := recover(); recovered != nil {
+			statement = nil
+			err = fmt.Errorf("panic: %v", recovered)
+		}
+		cancelled := timed.Err() != nil
+		stop()
+		call.cancel(nil)
+		_, _ = prepared.completePrepare(query, name, call, statement, err, cancelled)
+	}()
+	statement, err = prepared.db.PrepareContext(timed, query)
+}
+func (prepared *PreparedDBTX) completePrepare(query, name string, call *pikoPrepareCall, statement *sql.Stmt, err error, cancelled bool) (*sql.Stmt, error) {
+	if err != nil {
+		err = fmt.Errorf("preparing the statement of query %s: %w", name, err)
+	}
+	var discard *sql.Stmt
+	prepared.mu.Lock()
+	delete(prepared.inflight, query)
+	if err == nil && statement != nil {
+		if prepared.closed {
+			discard = statement
+			statement = nil
+		} else {
+			prepared.stmts[query] = statement
+		}
+	}
+	prepared.mu.Unlock()
+	if discard != nil {
+		_ = discard.Close()
+	}
+	call.stmt = statement
+	call.err = err
+	call.leaderCancelled = cancelled
+	close(call.done)
+	return statement, err
 }
 
 type preparedTx struct {
@@ -80,64 +255,74 @@ type preparedTx struct {
 }
 
 func (bound *preparedTx) ExecContext(ctx context.Context, query string, arguments ...any) (sql.Result, error) {
-	statement, cached := bound.bind(ctx, query)
+	statement := bound.bind(ctx, query)
 	if statement == nil {
 		return bound.transaction.ExecContext(ctx, query, arguments...)
 	}
-	result, err := statement.ExecContext(ctx, arguments...)
-	if pikoEndedWith(err) {
-		return bound.transaction.StmtContext(ctx, cached).ExecContext(ctx, arguments...)
+	result, execErr := statement.ExecContext(ctx, arguments...)
+	if pikoEndedWith(execErr) {
+		return bound.transaction.ExecContext(ctx, query, arguments...)
 	}
-	return result, err
+	return result, execErr
 }
 func (bound *preparedTx) QueryContext(ctx context.Context, query string, arguments ...any) (*sql.Rows, error) {
-	statement, cached := bound.bind(ctx, query)
+	statement := bound.bind(ctx, query)
 	if statement == nil {
 		return bound.transaction.QueryContext(ctx, query, arguments...)
 	}
-	rows, err := statement.QueryContext(ctx, arguments...)
-	if pikoEndedWith(err) {
-		return bound.transaction.StmtContext(ctx, cached).QueryContext(ctx, arguments...)
+	rows, queryErr := statement.QueryContext(ctx, arguments...)
+	if pikoEndedWith(queryErr) {
+		return bound.transaction.QueryContext(ctx, query, arguments...)
 	}
-	return rows, err
+	return rows, queryErr
 }
 func (bound *preparedTx) QueryRowContext(ctx context.Context, query string, arguments ...any) *sql.Row {
-	statement, cached := bound.bind(ctx, query)
+	statement := bound.bind(ctx, query)
 	if statement == nil {
 		return bound.transaction.QueryRowContext(ctx, query, arguments...)
 	}
 	row := statement.QueryRowContext(ctx, arguments...)
 	if pikoEndedWith(row.Err()) {
-		return bound.transaction.StmtContext(ctx, cached).QueryRowContext(ctx, arguments...)
+		return bound.transaction.QueryRowContext(ctx, query, arguments...)
 	}
 	return row
 }
-func (bound *preparedTx) bind(ctx context.Context, query string) (transactional, cached *sql.Stmt) {
-	cached = bound.source.cachedStatement(query)
-	if cached == nil {
-		return nil, nil
+func (bound *preparedTx) bind(ctx context.Context, query string) *sql.Stmt {
+	cached, _, canPrepare := bound.source.lookup(query)
+	if cached != nil {
+		return bound.bindCached(ctx, cached)
 	}
+	if canPrepare {
+		bound.source.warm(ctx, query)
+	}
+	return nil
+}
+func (bound *preparedTx) bindCached(ctx context.Context, cached *sql.Stmt) *sql.Stmt {
 	bound.mu.Lock()
 	transactional, found := bound.statements[cached]
 	bound.mu.Unlock()
 	if found {
-		return transactional, cached
+		return transactional
 	}
 
 	fresh := bound.transaction.StmtContext(ctx, cached)
 	bound.mu.Lock()
-	defer bound.mu.Unlock()
-	if transactional, found := bound.statements[cached]; found {
-		return transactional, cached
+	transactional, found = bound.statements[cached]
+	if !found {
+		if bound.statements == nil {
+			bound.statements = make(map[*sql.Stmt]*sql.Stmt)
+		}
+		bound.statements[cached] = fresh
 	}
-	if bound.statements == nil {
-		bound.statements = make(map[*sql.Stmt]*sql.Stmt)
+	bound.mu.Unlock()
+	if found {
+		_ = fresh.Close()
+		return transactional
 	}
-	bound.statements[cached] = fresh
-	return fresh, cached
+	return fresh
 }
 func Prepare(ctx context.Context, db *sql.DB) (*PreparedDBTX, error) {
-	staticQueries := []pikoStaticQuery{{name: "ClaimTask", sql: claimTask}, {name: "ClearRerun", sql: clearRerun}, {name: "RequestRerun", sql: requestRerun}, {name: "SettleTask", sql: settleTask}, {name: "CleanupOldResolvedReceipts", sql: cleanupOldResolvedReceipts}, {name: "ListFailedTasks", sql: listFailedTasks}, {name: "TimeoutStaleReceipts", sql: timeoutStaleReceipts}, {name: "CountUnsettledForBuild", sql: countUnsettledForBuild}, {name: "ListFailedForBuild", sql: listFailedForBuild}, {name: "CreateTaskWithDedup", sql: createTaskWithDedup}, {name: "ListRecentTasks", sql: listRecentTasks}, {name: "ListTaskStatusCounts", sql: listTaskStatusCounts}, {name: "ListWorkflowSummary", sql: listWorkflowSummary}, {name: "DispatchablePage", sql: dispatchablePage}, {name: "ListOrphanedTasks", sql: listOrphanedTasks}, {name: "PurgeTerminalTasks", sql: purgeTerminalTasks}, {name: "DeleteNode", sql: deleteNode}, {name: "ListExpiredNodes", sql: listExpiredNodes}, {name: "RenewNode", sql: renewNode}, {name: "TouchOwnedTasks", sql: touchOwnedTasks}, {name: "UpsertNode", sql: upsertNode}, {name: "PendingTaskCount", sql: pendingTaskCount}, {name: "PromoteScheduledTasks", sql: promoteScheduledTasks}, {name: "CreateTask", sql: createTask}, {name: "UpdateTask", sql: updateTask}, {name: "CreateWorkflowReceipt", sql: createWorkflowReceipt}, {name: "GetPendingReceiptsByNode", sql: getPendingReceiptsByNode}, {name: "GetPendingReceiptsByWorkflow", sql: getPendingReceiptsByWorkflow}, {name: "GetWorkflowStatus", sql: getWorkflowStatus}, {name: "ResolveWorkflowReceipts", sql: resolveWorkflowReceipts}}
+	staticQueries := pikoPreparedQueries()
 	stmts := make(map[string]*sql.Stmt, len(staticQueries))
 	for _, query := range staticQueries {
 		statement, err := db.PrepareContext(ctx, query.sql)
@@ -146,7 +331,24 @@ func Prepare(ctx context.Context, db *sql.DB) (*PreparedDBTX, error) {
 		}
 		stmts[query.sql] = statement
 	}
-	return &PreparedDBTX{db: db, stmts: stmts, mu: sync.RWMutex{}}, nil
+	return &PreparedDBTX{db: db, stmts: stmts, lazy: nil, inflight: nil, warming: sync.WaitGroup{}, warmTimeout: pikoWarmTimeout, mu: sync.RWMutex{}, closed: false}, nil
+}
+func PrepareLazy(db *sql.DB, options ...PrepareLazyOption) *PreparedDBTX {
+	staticQueries := pikoPreparedQueries()
+	lazy := make(map[string]string, len(staticQueries))
+	for _, query := range staticQueries {
+		lazy[query.sql] = query.name
+	}
+	prepared := &PreparedDBTX{db: db, stmts: make(map[string]*sql.Stmt), lazy: lazy, inflight: nil, warming: sync.WaitGroup{}, warmTimeout: pikoWarmTimeout, mu: sync.RWMutex{}, closed: false}
+	for _, option := range options {
+		if option != nil {
+			option(prepared)
+		}
+	}
+	return prepared
+}
+func pikoPreparedQueries() []pikoStaticQuery {
+	return []pikoStaticQuery{{name: "ClaimTask", sql: claimTask}, {name: "ClearRerun", sql: clearRerun}, {name: "RequestRerun", sql: requestRerun}, {name: "SettleTask", sql: settleTask}, {name: "CleanupOldResolvedReceipts", sql: cleanupOldResolvedReceipts}, {name: "ListFailedTasks", sql: listFailedTasks}, {name: "TimeoutStaleReceipts", sql: timeoutStaleReceipts}, {name: "CountUnsettledForBuild", sql: countUnsettledForBuild}, {name: "ListFailedForBuild", sql: listFailedForBuild}, {name: "CreateTaskWithDedup", sql: createTaskWithDedup}, {name: "ListRecentTasks", sql: listRecentTasks}, {name: "ListTaskStatusCounts", sql: listTaskStatusCounts}, {name: "ListWorkflowSummary", sql: listWorkflowSummary}, {name: "DispatchablePage", sql: dispatchablePage}, {name: "ListOrphanedTasks", sql: listOrphanedTasks}, {name: "PurgeTerminalTasks", sql: purgeTerminalTasks}, {name: "DeleteNode", sql: deleteNode}, {name: "ListExpiredNodes", sql: listExpiredNodes}, {name: "RenewNode", sql: renewNode}, {name: "TouchOwnedTasks", sql: touchOwnedTasks}, {name: "UpsertNode", sql: upsertNode}, {name: "PendingTaskCount", sql: pendingTaskCount}, {name: "PromoteScheduledTasks", sql: promoteScheduledTasks}, {name: "CreateTask", sql: createTask}, {name: "UpdateTask", sql: updateTask}, {name: "CreateWorkflowReceipt", sql: createWorkflowReceipt}, {name: "GetPendingReceiptsByNode", sql: getPendingReceiptsByNode}, {name: "GetPendingReceiptsByWorkflow", sql: getPendingReceiptsByWorkflow}, {name: "GetWorkflowStatus", sql: getWorkflowStatus}, {name: "ResolveWorkflowReceipts", sql: resolveWorkflowReceipts}}
 }
 func pikoCloseStatements(stmts map[string]*sql.Stmt) error {
 	var closeErrors []error

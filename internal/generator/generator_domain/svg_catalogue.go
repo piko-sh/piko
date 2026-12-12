@@ -63,6 +63,7 @@ const (
 
 var (
 	_ SVGCatalogueLoaderPort         = noopSVGCatalogueLoader{}
+
 	_ midend_domain.SVGCataloguePort = staticSVGCataloguePort{}
 
 	// ErrSVGCatalogueTotalBytesExceeded reports cumulative SVG reads exceeding the total
