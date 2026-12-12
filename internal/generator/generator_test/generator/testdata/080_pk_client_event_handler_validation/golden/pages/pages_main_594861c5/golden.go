@@ -35,7 +35,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -75,6 +75,7 @@ var (
 func init() {
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("<div partial=\"pages_main_594861c5\" p-key=\"r.0\"><h1 partial=\"pages_main_594861c5\" p-key=\"r.0:0\">PPFT Client Event Handler Validation Test</h1><p partial=\"pages_main_594861c5\" p-key=\"r.0:1\"> This page tests that client-side event handlers are properly validated against exported functions from the TypeScript client script block. </p><button partial=\"pages_main_594861c5\" p-key=\"r.0:2\" id=\"btn-click\" p-on:click=\"eyJmIjoiaGFuZGxlQ2xpY2siLCJhIjpbXX0\">Click Me</button><form partial=\"pages_main_594861c5\" p-key=\"r.0:3\" id=\"form-submit\" p-on:submit=\"eyJmIjoiaGFuZGxlU3VibWl0IiwiYSI6W3sidCI6ImUifV19\"><input partial=\"pages_main_594861c5\" p-key=\"r.0:3:0\" type=\"text\" placeholder=\"Enter text\" /><button partial=\"pages_main_594861c5\" p-key=\"r.0:3:1\" type=\"submit\">Submit</button></form><button partial=\"pages_main_594861c5\" p-key=\"r.0:4\" id=\"btn-remote\" p-on:click=\"eyJmIjoiZGVsZXRlVXNlciIsImEiOltdfQ\"> Delete (Server Action) </button></div>")
 }
 func init() {

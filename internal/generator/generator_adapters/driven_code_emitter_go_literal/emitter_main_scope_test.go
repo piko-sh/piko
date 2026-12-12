@@ -78,5 +78,5 @@ func TestResetStateDoesNotCarryScopeBetweenArtefacts(t *testing.T) {
 }
 
 func slottedScope(em *emitter, alias string) string {
-	return em.attributePlanner.EffectiveScopeID(&ast_domain.TemplateNode{GoAnnotations: &ast_domain.GoGeneratorAnnotation{OriginalPackageAlias: &alias}}, "outer")
+	return em.planner().EffectiveScopeID(&ast_domain.TemplateNode{GoAnnotations: &ast_domain.GoGeneratorAnnotation{OriginalPackageAlias: &alias}}, "outer")
 }

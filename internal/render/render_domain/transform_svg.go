@@ -22,9 +22,8 @@ import (
 	"cmp"
 	"context"
 	"fmt"
-	"hash"
-	"hash/fnv"
 	"html"
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -36,6 +35,7 @@ import (
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/mem"
+	"piko.sh/safeconv"
 )
 
 const (
@@ -93,14 +93,6 @@ var (
 	sortedKeysPool = sync.Pool{
 		New: func() any {
 			return new(make([]string, 16))
-		},
-	}
-
-	// hashPool is a sync.Pool that reuses FNV-1a hashers to reduce allocation overhead from
-	// repeated hasher construction on the hot path.
-	hashPool = sync.Pool{
-		New: func() any {
-			return fnv.New64a()
 		},
 	}
 
@@ -290,6 +282,14 @@ func renderPikoSvg(_ *RenderOrchestrator, n *ast_domain.TemplateNode, qw *qt.Wri
 
 	registerSVGSymbol(artefactID, parsedData, rctx)
 
+	escapedArtefactID := ""
+	if parsedData != nil {
+		escapedArtefactID = parsedData.EscapedArtefactID
+	}
+	if escapedArtefactID == "" {
+		escapedArtefactID = ast_domain.EscapeStaticHTML(artefactID)
+	}
+
 	cacheKey := svgCacheKey{
 		artefactID:    artefactID,
 		userAttrsHash: hashUserAttrsDirect(n.Attributes, n.AttributeWriters),
@@ -297,12 +297,12 @@ func renderPikoSvg(_ *RenderOrchestrator, n *ast_domain.TemplateNode, qw *qt.Wri
 	initialiseCacheIfNeeded(rctx)
 
 	if cachedAttrString, exists := rctx.mergedAttrsCache[cacheKey]; exists {
-		writeSVGWithAttrs(qw, cachedAttrString, artefactID)
+		writeSVGWithAttrs(qw, cachedAttrString, escapedArtefactID)
 		return nil
 	}
 
 	attributeString := mergeAndCacheAttrs(n.Attributes, n.AttributeWriters, parsedData.Attributes, cacheKey, rctx)
-	writeSVGWithAttrs(qw, attributeString, artefactID)
+	writeSVGWithAttrs(qw, attributeString, escapedArtefactID)
 
 	return nil
 }
@@ -338,7 +338,7 @@ func handleMissingSVGRegistry(attrs []ast_domain.HTMLAttribute, artefactID strin
 		map[string]string{"artefactID": artefactID, "pageID": rctx.pageID})
 	SVGTransformErrorCount.Add(rctx.originalCtx, 1)
 	errMessage := fmt.Sprintf("<!-- piko:svg error: no asset provider configured for '%s' -->",
-		html.EscapeString(artefactID))
+		ast_domain.EscapeStaticHTML(artefactID))
 	writeErrorDiv(qw, userAttrs, errMessage)
 }
 
@@ -359,27 +359,23 @@ func handleSVGLoadError(attrs []ast_domain.HTMLAttribute, artefactID string, err
 		"Failed to get parsed SVG data from registry",
 		map[string]string{"artefactID": artefactID})
 	SVGTransformErrorCount.Add(rctx.originalCtx, 1)
-	errMessage := fmt.Sprintf("<!-- piko:svg error: failed to load/parse '%s': %v -->",
-		html.EscapeString(artefactID), err)
+	errMessage := fmt.Sprintf("<!-- piko:svg error: failed to load/parse '%s': %s -->",
+		commentSafeText(artefactID), commentSafeText(err.Error()))
 	writeErrorDiv(qw, userAttrs, errMessage)
 }
 
-// registerSVGSymbol records an SVG artefact and its pre-fetched data so that
-// buildSvgSpriteSheet can read CachedSymbol directly without re-fetching. Duplicate IDs
-// are silently ignored (linear scan; typical N < 20).
+// registerSVGSymbol retains the first SVG registered for an artefact ID for use in the
+// sprite sheet.
 //
 // Takes artefactID (string) which identifies the SVG symbol to add.
 // Takes data (*ParsedSvgData) which holds the pre-fetched SVG content.
 // Takes rctx (*renderContext) which holds the render state.
 func registerSVGSymbol(artefactID string, data *ParsedSvgData, rctx *renderContext) {
-	for i := range rctx.requiredSvgSymbols {
-		if rctx.requiredSvgSymbols[i].id == artefactID {
-			return
-		}
-	}
-	rctx.requiredSvgSymbols = append(rctx.requiredSvgSymbols, svgSymbolEntry{
-		id:   artefactID,
-		data: data,
+	rctx.recordSVGSymbol(svgSymbolEntry{
+		id:           artefactID,
+		data:         data,
+		staticSymbol: "",
+		staticDefs:   "",
 	})
 }
 
@@ -426,16 +422,39 @@ func mergeAndCacheAttrs(nodeAttrs []ast_domain.HTMLAttribute, attributeWriters [
 	return attributeString
 }
 
-// writeSVGWithAttrs writes a complete SVG element with the given attributes.
+// writeSVGWithAttrs writes the final SVG element with the given attributes and a <use>
+// reference.
 //
 // Takes qw (*qt.Writer) which receives the SVG output.
 // Takes attributeString (string) which contains the prepared SVG attributes.
-// Takes artefactID (string) which identifies the SVG symbol to reference.
-func writeSVGWithAttrs(qw *qt.Writer, attributeString, artefactID string) {
+// Takes escapedArtefactID (string) which is the HTML-escaped ID of the SVG symbol to
+// reference.
+func writeSVGWithAttrs(qw *qt.Writer, attributeString, escapedArtefactID string) {
+	writeSVGOpenTag(qw, attributeString)
+	writeSVGCloseTag(qw, escapedArtefactID)
+}
+
+// writeSVGOpenTag writes "<svg" and the merged attribute string.
+//
+// It stops before the ">" so a caller can write more attributes straight into the open
+// tag. Use it with writeSVGCloseTag.
+//
+// Takes qw (*qt.Writer) which receives the SVG output.
+// Takes attributeString (string) which contains the prepared SVG attributes.
+func writeSVGOpenTag(qw *qt.Writer, attributeString string) {
 	qw.N().S("<svg")
 	qw.N().S(attributeString)
+}
+
+// writeSVGCloseTag writes the ">" that ends the open tag, then the <use> reference and
+// the closing tags. The caller passes the artefact ID already HTML-escaped (worked out
+// when the asset was loaded), so no escaping happens on this hot path.
+//
+// Takes qw (*qt.Writer) which receives the SVG output.
+// Takes escapedArtefactID (string) which is the HTML-escaped ID of the SVG symbol.
+func writeSVGCloseTag(qw *qt.Writer, escapedArtefactID string) {
 	qw.N().S(`><use href="#`)
-	qw.N().S(html.EscapeString(artefactID))
+	qw.N().S(escapedArtefactID)
 	qw.N().S(`"></use></svg>`)
 }
 
@@ -573,7 +592,7 @@ func appendMergedSvgAttributesInline(buffer []byte, loadedAttrs, nodeAttrs []ast
 // buffer if no classes were found.
 func appendMergedClassAttribute(buffer []byte, loadedAttrs, nodeAttrs []ast_domain.HTMLAttribute, attributeWriters []*ast_domain.DirectWriter) []byte {
 	wrapper := getClassCollectionBufWrapper()
-	wrapper.buffer = collectClassesToBuf(wrapper.buffer, loadedAttrs)
+	wrapper.buffer = collectEscapedClassesToBuf(wrapper.buffer, loadedAttrs)
 	wrapper.buffer = collectClassesToBufFiltered(wrapper.buffer, nodeAttrs)
 	wrapper.buffer = collectClassesToBufFromWriters(wrapper.buffer, attributeWriters)
 
@@ -589,6 +608,10 @@ func appendMergedClassAttribute(buffer []byte, loadedAttrs, nodeAttrs []ast_doma
 // appendLoadedAttrsFiltered appends loaded SVG attributes to a buffer, but skips any that
 // are replaced by node attributes or attribute writers.
 //
+// Loaded attributes come from svgasset.Parse with entity references decoded, so each
+// value is HTML-escaped here. Node attributes are already escaped when the tree is
+// materialised, which is why appendNodeAttrsFiltered writes them as they are.
+//
 // Takes buffer ([]byte) which is the buffer to append attributes to.
 // Takes loadedAttrs ([]ast_domain.HTMLAttribute) which contains the loaded SVG attributes
 // to filter and append.
@@ -603,7 +626,7 @@ func appendLoadedAttrsFiltered(buffer []byte, loadedAttrs, nodeAttrs []ast_domai
 		if shouldSkipLoadedAttr(&loadedAttrs[i], nodeAttrs, attributeWriters) {
 			continue
 		}
-		buffer = appendSingleAttribute(buffer, &loadedAttrs[i])
+		buffer = appendEscapedAttribute(buffer, &loadedAttrs[i])
 	}
 	return buffer
 }
@@ -742,21 +765,21 @@ func appendWriterAttribute(buffer []byte, dw *ast_domain.DirectWriter) []byte {
 	return buffer
 }
 
-// collectClassesToBuf adds class attribute values from HTML attributes to a byte buffer
-// without extra memory use.
+// collectEscapedClassesToBuf adds the HTML-escaped class values of decoded loaded SVG
+// attributes to a byte buffer without extra memory use.
 //
 // Takes buffer ([]byte) which is the target buffer.
-// Takes attrs ([]ast_domain.HTMLAttribute) which contains the HTML attributes to scan for
-// class values.
+// Takes attrs ([]ast_domain.HTMLAttribute) which contains the decoded attributes to scan
+// for class values.
 //
-// Returns []byte which is the buffer with class values added.
-func collectClassesToBuf(buffer []byte, attrs []ast_domain.HTMLAttribute) []byte {
+// Returns []byte which is the buffer with escaped class values added.
+func collectEscapedClassesToBuf(buffer []byte, attrs []ast_domain.HTMLAttribute) []byte {
 	for i := range attrs {
 		if attrs[i].Name == attributeClass {
 			if len(buffer) > 0 {
 				buffer = append(buffer, ' ')
 			}
-			buffer = append(buffer, attrs[i].Value...)
+			buffer = ast_domain.AppendHTMLEscaped(buffer, attrs[i].Value)
 		}
 	}
 	return buffer
@@ -885,7 +908,23 @@ func hasSvgUserAttrByName(attrs []ast_domain.HTMLAttribute, name string) bool {
 	return false
 }
 
-// appendSingleAttribute adds a single HTML attribute to a byte buffer.
+// appendEscapedAttribute adds a single attribute whose value is decoded, HTML-escaping
+// the value.
+//
+// Takes buffer ([]byte) which is the buffer to write to.
+// Takes attr (*ast_domain.HTMLAttribute) which is the decoded attribute to add.
+//
+// Returns []byte which is the buffer with the escaped attribute added.
+func appendEscapedAttribute(buffer []byte, attr *ast_domain.HTMLAttribute) []byte {
+	buffer = append(buffer, ' ')
+	buffer = append(buffer, attr.Name...)
+	buffer = append(buffer, `="`...)
+	buffer = ast_domain.AppendHTMLEscaped(buffer, attr.Value)
+	return append(buffer, '"')
+}
+
+// appendSingleAttribute adds a single HTML attribute whose value is already escaped to a
+// byte buffer.
 //
 // Takes buffer ([]byte) which is the buffer to write to.
 // Takes attr (*ast_domain.HTMLAttribute) which is the attribute to add.
@@ -903,6 +942,9 @@ func appendSingleAttribute(buffer []byte, attr *ast_domain.HTMLAttribute) []byte
 // getSvgSrcOnly extracts the source attribute value without allocating a slice, providing
 // a fast path for cache key computation.
 //
+// Static attribute values in a materialised tree are HTML-escaped, so a static src is
+// decoded before it is used as an asset ID; a dynamic :src writer holds the raw value.
+//
 // Takes attrs ([]ast_domain.HTMLAttribute) which holds static HTML attributes.
 // Takes attributeWriters ([]*ast_domain.DirectWriter) which provides :source bindings.
 //
@@ -912,7 +954,7 @@ func appendSingleAttribute(buffer []byte, attr *ast_domain.HTMLAttribute) []byte
 func getSvgSrcOnly(attrs []ast_domain.HTMLAttribute, attributeWriters []*ast_domain.DirectWriter) string {
 	for i := range attrs {
 		if attrs[i].Name == attributeSrc {
-			return attrs[i].Value
+			return decodeStaticAttributeValue(attrs[i].Value)
 		}
 	}
 	for _, dw := range attributeWriters {
@@ -1102,20 +1144,19 @@ func insertionSortAttrRefs(refs []attributeReference) {
 //
 // Returns uint64 which is the combined hash of all attribute references.
 func hashSortedAttrRefs(refs []attributeReference) uint64 {
-	h := getHasher()
+	h := newFNVHasher()
 	for i := range refs {
 		hashSingleAttrRef(h, &refs[i])
 	}
 	sum := h.Sum64()
-	putHasher(h)
 	return sum
 }
 
 // hashSingleAttrRef writes a single attribute reference to the given hasher.
 //
-// Takes h (hash.Hash64) which receives the hashed attribute data.
+// Takes h (*fnvHasher) which receives the hashed attribute data.
 // Takes ref (*attributeReference) which is the attribute reference to hash.
-func hashSingleAttrRef(h hash.Hash64, ref *attributeReference) {
+func hashSingleAttrRef(h *fnvHasher, ref *attributeReference) {
 	_, _ = h.Write(mem.Bytes(ref.name))
 	_, _ = h.Write(nullSeparator)
 	if ref.writer != nil {
@@ -1128,9 +1169,9 @@ func hashSingleAttrRef(h hash.Hash64, ref *attributeReference) {
 
 // hashWriterValue writes a DirectWriter's value to the hash using fast paths.
 //
-// Takes h (hash.Hash64) which receives the hashed bytes.
+// Takes h (*fnvHasher) which receives the hashed bytes.
 // Takes writer (*ast_domain.DirectWriter) which provides the value to hash.
-func hashWriterValue(h hash.Hash64, writer *ast_domain.DirectWriter) {
+func hashWriterValue(h *fnvHasher, writer *ast_domain.DirectWriter) {
 	if s, ok := writer.SingleStringValue(); ok {
 		_, _ = h.Write(mem.Bytes(s))
 		return
@@ -1141,9 +1182,9 @@ func hashWriterValue(h hash.Hash64, writer *ast_domain.DirectWriter) {
 // hashWriterParts writes DirectWriter parts to the hasher without creating a string. This
 // avoids memory allocation for common part types.
 //
-// Takes h (hash.Hash64) which receives the hash data.
+// Takes h (*fnvHasher) which receives the hash data.
 // Takes dw (*ast_domain.DirectWriter) which provides the parts to hash.
-func hashWriterParts(h hash.Hash64, dw *ast_domain.DirectWriter) {
+func hashWriterParts(h *fnvHasher, dw *ast_domain.DirectWriter) {
 	for i := range dw.Len() {
 		part := dw.Part(i)
 		if part == nil {
@@ -1158,11 +1199,11 @@ func hashWriterParts(h hash.Hash64, dw *ast_domain.DirectWriter) {
 			}
 		case ast_domain.WriterPartInt:
 			var buffer [intConvBufferSize]byte
-			s := strconv.AppendInt(buffer[:0], part.IntValue, intConvBase)
+			s := strconv.AppendInt(buffer[:0], safeconv.Uint64ToInt64Reinterpret(part.NumValue), intConvBase)
 			_, _ = h.Write(s)
 		case ast_domain.WriterPartFloat:
 			var buffer [floatConvBufferSize]byte
-			s := strconv.AppendFloat(buffer[:0], part.FloatValue, 'f', -1, floatConvBitSize)
+			s := strconv.AppendFloat(buffer[:0], math.Float64frombits(part.NumValue), 'f', -1, floatConvBitSize)
 			_, _ = h.Write(s)
 		case ast_domain.WriterPartBool:
 			if part.BoolValue {
@@ -1270,7 +1311,7 @@ func sortIndicesByAttrName(attrs []ast_domain.HTMLAttribute, indices []int) {
 //
 // Returns uint64 which is the computed hash value.
 func hashAttrsByIndices(attrs []ast_domain.HTMLAttribute, indices []int) uint64 {
-	h := getHasher()
+	h := newFNVHasher()
 
 	for _, index := range indices {
 		_, _ = h.Write(mem.Bytes(attrs[index].Name))
@@ -1280,7 +1321,6 @@ func hashAttrsByIndices(attrs []ast_domain.HTMLAttribute, indices []int) uint64 
 	}
 
 	sum := h.Sum64()
-	putHasher(h)
 	return sum
 }
 
@@ -1493,7 +1533,7 @@ func sortAttrsInPlace(attrs []ast_domain.HTMLAttribute) {
 //
 // Uses explicit cleanup instead of defer to improve performance on this hot path.
 func hashAttrSlice(attrs []ast_domain.HTMLAttribute) uint64 {
-	h := getHasher()
+	h := newFNVHasher()
 
 	for i := range attrs {
 		_, _ = h.Write(mem.Bytes(attrs[i].Name))
@@ -1503,28 +1543,7 @@ func hashAttrSlice(attrs []ast_domain.HTMLAttribute) uint64 {
 	}
 
 	sum := h.Sum64()
-	putHasher(h)
 	return sum
-}
-
-// getHasher gets a Hash64 from the shared pool for hashing.
-//
-// Returns hash.Hash64 which is ready for use.
-func getHasher() hash.Hash64 {
-	if h, ok := hashPool.Get().(hash.Hash64); ok {
-		return h
-	}
-	ctx, l := logger_domain.From(context.Background(), log)
-	l.Error(ctx, "hashPool returned unexpected type, allocating new instance")
-	return fnv.New64a()
-}
-
-// putHasher returns a hasher to the pool after resetting it.
-//
-// Takes h (hash.Hash64) which is the hasher to return to the pool.
-func putHasher(h hash.Hash64) {
-	h.Reset()
-	hashPool.Put(h)
 }
 
 // newStringTokeniser creates a tokeniser for the given string.
@@ -1647,4 +1666,36 @@ func sortInsertion(sortedKeys *[]string, count int) {
 		}
 		keys[j+1] = key
 	}
+}
+
+// decodeStaticAttributeValue reverses the HTML escaping applied to static attribute
+// values when the tree is materialised, skipping the decoder when the value holds no
+// entity.
+//
+// Takes value (string) which is the escaped static attribute value.
+//
+// Returns string which is the decoded value.
+func decodeStaticAttributeValue(value string) string {
+	if strings.IndexByte(value, '&') < 0 {
+		return value
+	}
+	return html.UnescapeString(value)
+}
+
+// commentSafeText makes text safe to place inside an HTML comment.
+//
+// HTML entities are not decoded inside a comment, so escaping does not help there.
+// Instead every "--" and "<!" is broken up with a space, so the text can neither close
+// the comment nor open a new one. The caller places the text between other characters, so
+// a single "-" at either end is harmless.
+//
+// Takes text (string) which is the text to place in the comment.
+//
+// Returns string which is the text with no "--" left in it.
+func commentSafeText(text string) string {
+	for strings.Contains(text, "--") {
+		text = strings.ReplaceAll(text, "--", "- -")
+	}
+	text = strings.ReplaceAll(text, "<!", "< !")
+	return text
 }

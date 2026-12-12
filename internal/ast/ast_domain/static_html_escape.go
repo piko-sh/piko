@@ -37,10 +37,14 @@ func EscapeStaticHTML(value string) string {
 	if !NeedsStaticHTMLEscape(value) {
 		return value
 	}
-	return string(appendHTMLEscape(make([]byte, 0, len(value)+len(value)/2), value))
+	return string(AppendHTMLEscaped(make([]byte, 0, len(value)+len(value)/2), value))
 }
 
 // NeedsStaticHTMLEscape reports whether EscapeStaticHTML changes a value.
+//
+// It is the one predicate for the HTML-special character set, shared by escape elision in
+// the midend and the annotator's HTML-safety analysis, so their notion of safe text
+// cannot drift from the escaper's.
 //
 // Takes value (string) which is the decoded source value.
 //

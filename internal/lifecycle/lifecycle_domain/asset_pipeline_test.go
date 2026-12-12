@@ -1403,3 +1403,30 @@ func TestCreateVariantProfile(t *testing.T) {
 		assert.Equal(t, "image-variant", tagType)
 	})
 }
+
+func TestProcessBuildResult_MergesTheProfilesOfASourceUsedInSeveralWays(t *testing.T) {
+	t.Parallel()
+
+	mockRegistry, calls := newPipelineRegistryMock(nil)
+	orchestrator := NewAssetPipelineOrchestrator(mockRegistry, nil, nil, nil)
+	result := &annotator_dto.ProjectAnnotationResult{
+		FinalAssetManifest: []*annotator_dto.FinalAssetDependency{
+			{
+				SourcePath:           "assets/mascot.png",
+				AssetType:            "img",
+				TransformationParams: map[string][]string{"sizes": {"320px"}, "format": {"webp"}},
+			},
+			{
+				SourcePath: "assets/mascot.png",
+				AssetType:  "icon",
+			},
+		},
+	}
+
+	require.NoError(t, orchestrator.ProcessBuildResult(t.Context(), result))
+
+	require.Len(t, *calls, 2)
+	assert.Equal(t, int64(1), mockRegistry.UpsertArtefactProfileMergeCallCount.Load(),
+		"the first upsert of a source in a build replaces its profiles and every later one adds to them, "+
+			"or the later usage drops profiles whose tasks are already queued")
+}

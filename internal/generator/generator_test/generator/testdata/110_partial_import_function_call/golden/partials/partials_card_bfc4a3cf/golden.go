@@ -43,7 +43,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := Props{}
 	if propsData != nil {

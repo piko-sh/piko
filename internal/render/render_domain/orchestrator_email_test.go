@@ -181,7 +181,7 @@ func TestExtractPremailerLeftoverCSS_FindsStyleTag(t *testing.T) {
 		},
 	}
 
-	css := ro.extractPremailerLeftoverCSS(context.Background(), ast)
+	css := ro.extractPremailerLeftoverCSS(t.Context(), ast)
 
 	assert.Contains(t, css, "@media screen")
 	assert.Contains(t, css, ".mobile")
@@ -214,7 +214,7 @@ func TestExtractPremailerLeftoverCSS_IgnoresStyleWithAttributes(t *testing.T) {
 		},
 	}
 
-	css := ro.extractPremailerLeftoverCSS(context.Background(), ast)
+	css := ro.extractPremailerLeftoverCSS(t.Context(), ast)
 
 	assert.Empty(t, css)
 }
@@ -237,7 +237,7 @@ func TestExtractPremailerLeftoverCSS_NoHeadTag(t *testing.T) {
 		},
 	}
 
-	css := ro.extractPremailerLeftoverCSS(context.Background(), ast)
+	css := ro.extractPremailerLeftoverCSS(t.Context(), ast)
 
 	assert.Empty(t, css)
 }
@@ -245,7 +245,7 @@ func TestExtractPremailerLeftoverCSS_NoHeadTag(t *testing.T) {
 func TestExtractPremailerLeftoverCSS_NilAST(t *testing.T) {
 	ro := NewTestOrchestratorBuilder().Build()
 
-	css := ro.extractPremailerLeftoverCSS(context.Background(), nil)
+	css := ro.extractPremailerLeftoverCSS(t.Context(), nil)
 
 	assert.Empty(t, css)
 }
@@ -263,7 +263,7 @@ func TestExtractPremailerLeftoverCSS_EmptyHeadTag(t *testing.T) {
 		},
 	}
 
-	css := ro.extractPremailerLeftoverCSS(context.Background(), ast)
+	css := ro.extractPremailerLeftoverCSS(t.Context(), ast)
 
 	assert.Empty(t, css)
 }
@@ -272,7 +272,7 @@ func TestCombineEmailCSS_BothInputsPresent(t *testing.T) {
 	premailerCSS := "@media screen { .desktop { display: block; } }"
 	pmlCSS := ".pml-button { background: blue; }"
 
-	bodyStyles, finalCSS := combineEmailCSS(context.Background(), premailerCSS, pmlCSS)
+	bodyStyles, finalCSS := combineEmailCSS(t.Context(), premailerCSS, pmlCSS)
 
 	assert.Empty(t, bodyStyles)
 	assert.Contains(t, finalCSS, "@media screen")
@@ -283,7 +283,7 @@ func TestCombineEmailCSS_OnlyPremailerCSS(t *testing.T) {
 	premailerCSS := ".container { max-width: 600px; }"
 	pmlCSS := ""
 
-	bodyStyles, finalCSS := combineEmailCSS(context.Background(), premailerCSS, pmlCSS)
+	bodyStyles, finalCSS := combineEmailCSS(t.Context(), premailerCSS, pmlCSS)
 
 	assert.Empty(t, bodyStyles)
 	assert.Contains(t, finalCSS, ".container")
@@ -294,14 +294,14 @@ func TestCombineEmailCSS_OnlyPmlCSS(t *testing.T) {
 	premailerCSS := ""
 	pmlCSS := ".pml-container { width: 100%; }"
 
-	bodyStyles, finalCSS := combineEmailCSS(context.Background(), premailerCSS, pmlCSS)
+	bodyStyles, finalCSS := combineEmailCSS(t.Context(), premailerCSS, pmlCSS)
 
 	assert.Empty(t, bodyStyles)
 	assert.Contains(t, finalCSS, ".pml-container")
 }
 
 func TestCombineEmailCSS_BothEmpty(t *testing.T) {
-	bodyStyles, finalCSS := combineEmailCSS(context.Background(), "", "")
+	bodyStyles, finalCSS := combineEmailCSS(t.Context(), "", "")
 
 	assert.Empty(t, bodyStyles)
 	assert.Empty(t, finalCSS)
@@ -311,7 +311,7 @@ func TestCombineEmailCSS_PreservesWhitespace(t *testing.T) {
 	premailerCSS := "  .trimmed { color: red; }  "
 	pmlCSS := "  .also-trimmed { color: blue; }  "
 
-	_, finalCSS := combineEmailCSS(context.Background(), premailerCSS, pmlCSS)
+	_, finalCSS := combineEmailCSS(t.Context(), premailerCSS, pmlCSS)
 
 	assert.False(t, strings.HasPrefix(finalCSS, " "))
 	assert.False(t, strings.HasSuffix(finalCSS, " "))
@@ -319,7 +319,7 @@ func TestCombineEmailCSS_PreservesWhitespace(t *testing.T) {
 
 func TestLogPmlErrors_NoErrors(t *testing.T) {
 
-	logPmlErrors(context.Background(), []*pml_domain.Error{})
+	logPmlErrors(t.Context(), []*pml_domain.Error{})
 }
 
 func TestLogPmlErrors_WarningLevel(t *testing.T) {
@@ -332,7 +332,7 @@ func TestLogPmlErrors_WarningLevel(t *testing.T) {
 		},
 	}
 
-	logPmlErrors(context.Background(), errors)
+	logPmlErrors(t.Context(), errors)
 }
 
 func TestLogPmlErrors_ErrorLevel(t *testing.T) {
@@ -345,7 +345,7 @@ func TestLogPmlErrors_ErrorLevel(t *testing.T) {
 		},
 	}
 
-	logPmlErrors(context.Background(), errors)
+	logPmlErrors(t.Context(), errors)
 }
 
 func TestLogPmlErrors_MultipleErrors(t *testing.T) {
@@ -370,27 +370,27 @@ func TestLogPmlErrors_MultipleErrors(t *testing.T) {
 		},
 	}
 
-	logPmlErrors(context.Background(), errors)
+	logPmlErrors(t.Context(), errors)
 }
 
 func TestLogEmailDiagnostics_NoWarningsOrErrors(t *testing.T) {
 	rctx := NewTestRenderContextBuilder().Build()
 
-	logEmailDiagnostics(context.Background(), rctx)
+	logEmailDiagnostics(t.Context(), rctx)
 }
 
 func TestLogEmailDiagnostics_WithWarnings(t *testing.T) {
 	rctx := NewTestRenderContextBuilder().Build()
 	rctx.diagnostics.AddWarning("test", "Test warning", nil)
 
-	logEmailDiagnostics(context.Background(), rctx)
+	logEmailDiagnostics(t.Context(), rctx)
 }
 
 func TestLogEmailDiagnostics_WithErrors(t *testing.T) {
 	rctx := NewTestRenderContextBuilder().Build()
 	rctx.diagnostics.AddError("test", nil, "Test error", nil)
 
-	logEmailDiagnostics(context.Background(), rctx)
+	logEmailDiagnostics(t.Context(), rctx)
 }
 
 func TestLogEmailDiagnostics_WithBothWarningsAndErrors(t *testing.T) {
@@ -398,7 +398,7 @@ func TestLogEmailDiagnostics_WithBothWarningsAndErrors(t *testing.T) {
 	rctx.diagnostics.AddWarning("test", "Test warning", nil)
 	rctx.diagnostics.AddError("test", nil, "Test error", nil)
 
-	logEmailDiagnostics(context.Background(), rctx)
+	logEmailDiagnostics(t.Context(), rctx)
 }
 
 func TestPerformPremailerPass(t *testing.T) {
@@ -496,7 +496,7 @@ func TestPerformPremailerPass(t *testing.T) {
 			ro := NewTestOrchestratorBuilder().Build()
 			span := noop.Span{}
 
-			resultAST, leftoverCSS := ro.performPremailerPass(context.Background(), tc.inputAST, tc.styling, tc.premailerOptions, span)
+			resultAST, leftoverCSS := ro.performPremailerPass(t.Context(), tc.inputAST, tc.styling, tc.premailerOptions, span)
 
 			if tc.wantSameAST {
 				assert.Equal(t, tc.inputAST, resultAST, "expected the same AST to be returned")
@@ -531,7 +531,7 @@ func TestPerformPremailerPass_InlinesStyleAttribute(t *testing.T) {
 		},
 	}
 
-	resultAST, _ := ro.performPremailerPass(context.Background(), inputAST, ".highlight { background: yellow; }", nil, span)
+	resultAST, _ := ro.performPremailerPass(t.Context(), inputAST, ".highlight { background: yellow; }", nil, span)
 
 	require.NotNil(t, resultAST)
 	require.NotEmpty(t, resultAST.RootNodes)
@@ -768,7 +768,7 @@ func TestProcessEmailPipeline(t *testing.T) {
 			ro := engineBuilder.Build()
 			span := noop.Span{}
 
-			result := ro.processEmailPipeline(context.Background(), tc.inputAST, tc.styling, tc.premailerOptions, false, span)
+			result := ro.processEmailPipeline(t.Context(), tc.inputAST, tc.styling, tc.premailerOptions, false, span)
 
 			if tc.wantNilHTMLAST {
 				assert.Nil(t, result.HTMLAST)
@@ -865,7 +865,7 @@ func TestEmbedEmailSVGSprite(t *testing.T) {
 			defer qt.ReleaseWriter(qw)
 			span := noop.Span{}
 
-			ro.embedEmailSVGSprite(context.Background(), qw, rctx, span)
+			ro.embedEmailSVGSprite(t.Context(), qw, rctx, span)
 			output := buffer.String()
 
 			if tc.wantOutputEmpty {
@@ -1011,7 +1011,7 @@ func TestRenderEmailContent(t *testing.T) {
 			defer qt.ReleaseWriter(qw)
 			span := noop.Span{}
 
-			err := ro.renderEmailContent(context.Background(), qw, rctx, tc.metadata, tc.params, span)
+			err := ro.renderEmailContent(t.Context(), qw, rctx, tc.metadata, tc.params, span)
 
 			if tc.wantErr {
 				assert.Error(t, err)
@@ -1133,7 +1133,7 @@ func TestRenderEmail(t *testing.T) {
 
 			var buffer bytes.Buffer
 			request := testHTTPRequest()
-			ctx := context.Background()
+			ctx := t.Context()
 
 			_, err := ro.RenderEmail(ctx, &buffer, request, tc.opts)
 
@@ -1156,7 +1156,7 @@ func TestRenderEmail_IncludesBaseStyles(t *testing.T) {
 
 	var buffer bytes.Buffer
 	request := testHTTPRequest()
-	ctx := context.Background()
+	ctx := t.Context()
 
 	_, err := ro.RenderEmail(ctx, &buffer, request, RenderEmailOptions{
 		Template: &ast_domain.TemplateAST{
@@ -1202,7 +1202,7 @@ func TestRenderEmail_TransformedASTAppearsInOutput(t *testing.T) {
 
 	var buffer bytes.Buffer
 	request := testHTTPRequest()
-	ctx := context.Background()
+	ctx := t.Context()
 
 	_, err := ro.RenderEmail(ctx, &buffer, request, RenderEmailOptions{
 		Template: &ast_domain.TemplateAST{
@@ -1239,7 +1239,7 @@ func TestRenderEmail_StoresAssetRequestsFromPipeline(t *testing.T) {
 
 	var buffer bytes.Buffer
 	request := testHTTPRequest()
-	ctx := context.Background()
+	ctx := t.Context()
 
 	requests, err := ro.RenderEmail(ctx, &buffer, request, RenderEmailOptions{
 		Template: &ast_domain.TemplateAST{
@@ -1357,7 +1357,7 @@ func TestPerformPremailerPass_ResolvesSiteTheme(t *testing.T) {
 	WithEmailTheme(SiteThemeVariables(map[string]string{"colour-primary": "#ff0000"}))(ro)
 
 	defaults := premailer.Options{ExpandShorthands: true, Theme: map[string]string{}}
-	result, leftover := ro.performPremailerPass(context.Background(), themedDivAST(),
+	result, leftover := ro.performPremailerPass(t.Context(), themedDivAST(),
 		".brand { color: var(--g-colour-primary); }", &defaults, noop.Span{})
 
 	style := styleOf(t, result)
@@ -1371,7 +1371,7 @@ func TestPerformPremailerPass_CallerThemeWins(t *testing.T) {
 	WithEmailTheme(SiteThemeVariables(map[string]string{"colour-primary": "#ff0000"}))(ro)
 
 	custom := premailer.Options{ExpandShorthands: true, Theme: map[string]string{"g-colour-primary": "#00ff00"}}
-	result, leftover := ro.performPremailerPass(context.Background(), themedDivAST(),
+	result, leftover := ro.performPremailerPass(t.Context(), themedDivAST(),
 		".brand { color: var(--g-colour-primary); }", &custom, noop.Span{})
 
 	assert.Contains(t, styleOf(t, result), "#00ff00")
@@ -1410,7 +1410,7 @@ func TestPerformPmlTransformation_UsesConfiguredBreakpoint(t *testing.T) {
 			WithEmailBreakpoint(testCase.breakpoint)(ro)
 			input := themedDivAST()
 
-			tree, generatedCSS, assets := ro.performPmlTransformation(context.Background(), input, false)
+			tree, generatedCSS, assets := ro.performPmlTransformation(t.Context(), input, false)
 
 			assert.Equal(t, testCase.want, gotBreakpoint)
 			assert.Same(t, input, tree)
@@ -1418,4 +1418,214 @@ func TestPerformPmlTransformation_UsesConfiguredBreakpoint(t *testing.T) {
 			assert.NotNil(t, assets, "the asset requests are never nil")
 		})
 	}
+}
+
+type mutatingEmailComponent struct {
+	tagName     string
+	outputTag   string
+	isEndingTag bool
+}
+
+func (c *mutatingEmailComponent) TagName() string {
+	return c.tagName
+}
+
+func (c *mutatingEmailComponent) IsEndingTag() bool {
+	return c.isEndingTag
+}
+
+func (*mutatingEmailComponent) AllowedParents() []string {
+	return nil
+}
+
+func (*mutatingEmailComponent) AllowedAttributes() map[string]pml_domain.AttributeDefinition {
+	return nil
+}
+
+func (*mutatingEmailComponent) DefaultAttributes() map[string]string {
+	return nil
+}
+
+func (*mutatingEmailComponent) GetAttributePrecedence() []pml_domain.AttributeSource {
+	return []pml_domain.AttributeSource{pml_domain.SourceDefault, pml_domain.SourceInline}
+}
+
+func (*mutatingEmailComponent) GetStyleTargets() []pml_domain.StyleTarget {
+	return nil
+}
+
+func (c *mutatingEmailComponent) Transform(
+	node *ast_domain.TemplateNode,
+	_ *pml_domain.TransformationContext,
+) (*ast_domain.TemplateNode, []*pml_domain.Error) {
+	node.Attributes = append(node.Attributes, ast_domain.HTMLAttribute{Name: "data-mutated", Value: "true"})
+	return &ast_domain.TemplateNode{
+		NodeType:   ast_domain.NodeElement,
+		TagName:    c.outputTag,
+		Attributes: node.Attributes,
+		Children:   node.Children,
+		Location:   node.Location,
+	}, nil
+}
+
+type emailTestComponentRegistry struct {
+	components map[string]pml_domain.Component
+}
+
+func (r *emailTestComponentRegistry) Register(_ context.Context, comp pml_domain.Component) error {
+	r.components[comp.TagName()] = comp
+	return nil
+}
+
+func (r *emailTestComponentRegistry) Get(tagName string) (pml_domain.Component, bool) {
+	comp, found := r.components[tagName]
+	return comp, found
+}
+
+func (r *emailTestComponentRegistry) Lookup(tagName string) (pml_domain.Component, error) {
+	comp, found := r.components[tagName]
+	if !found {
+		return nil, fmt.Errorf("%w: %q", pml_domain.ErrComponentNotFound, tagName)
+	}
+	return comp, nil
+}
+
+func (r *emailTestComponentRegistry) GetAll() []pml_domain.Component {
+	result := make([]pml_domain.Component, 0, len(r.components))
+	for _, comp := range r.components {
+		result = append(result, comp)
+	}
+	return result
+}
+
+func (r *emailTestComponentRegistry) MustGet(tagName string) pml_domain.Component {
+	comp, found := r.components[tagName]
+	if !found {
+		panic("component not found: " + tagName)
+	}
+	return comp
+}
+
+type noopMediaQueryCollector struct{}
+
+func (noopMediaQueryCollector) RegisterClass(string, string)      {}
+func (noopMediaQueryCollector) RegisterFluidClass(string, string) {}
+func (noopMediaQueryCollector) GenerateCSS(string) string         { return "" }
+
+type noopMSOConditionalCollector struct{}
+
+func (noopMSOConditionalCollector) RegisterStyle(string, string)     {}
+func (noopMSOConditionalCollector) GenerateConditionalBlock() string { return "" }
+
+func TestRenderEmail_RepeatedRendersPreserveSharedHoistedSubtrees(t *testing.T) {
+	registry := &emailTestComponentRegistry{
+		components: map[string]pml_domain.Component{
+			"pml-row": &mutatingEmailComponent{tagName: "pml-row", outputTag: "section", isEndingTag: false},
+			"pml-col": &mutatingEmailComponent{tagName: "pml-col", outputTag: "div", isEndingTag: false},
+			"pml-p":   &mutatingEmailComponent{tagName: "pml-p", outputTag: "p", isEndingTag: true},
+		},
+	}
+	realPMLEngine := pml_domain.NewTransformer(registry, noopMediaQueryCollector{}, noopMSOConditionalCollector{})
+	ro := NewTestOrchestratorBuilder().WithPmlEngine(realPMLEngine).Build()
+
+	msoBlock := &ast_domain.TemplateNode{
+		NodeType:    ast_domain.NodeRawHTML,
+		TextContent: "<!--[if mso]><table><tr><td>Outlook Header</td></tr></table><![endif]-->",
+		IsHoisted:   true,
+	}
+	sharedText := &ast_domain.TemplateNode{
+		NodeType:    ast_domain.NodeText,
+		TextContent: "Hoisted body copy",
+		IsHoisted:   true,
+	}
+	sharedParagraph := &ast_domain.TemplateNode{
+		NodeType:   ast_domain.NodeElement,
+		TagName:    "pml-p",
+		Attributes: []ast_domain.HTMLAttribute{{Name: "class", Value: "promo"}},
+		Children:   []*ast_domain.TemplateNode{sharedText},
+		IsHoisted:  true,
+	}
+	sharedCol := &ast_domain.TemplateNode{
+		NodeType:  ast_domain.NodeElement,
+		TagName:   "pml-col",
+		Children:  []*ast_domain.TemplateNode{sharedParagraph},
+		IsHoisted: true,
+	}
+	sharedRow := &ast_domain.TemplateNode{
+		NodeType:  ast_domain.NodeElement,
+		TagName:   "pml-row",
+		Children:  []*ast_domain.TemplateNode{msoBlock, sharedCol},
+		IsHoisted: true,
+	}
+
+	renderOnce := func() string {
+		t.Helper()
+		var buffer bytes.Buffer
+		_, err := ro.RenderEmail(t.Context(), &buffer, testHTTPRequest(), RenderEmailOptions{
+			Template: &ast_domain.TemplateAST{
+				RootNodes: []*ast_domain.TemplateNode{sharedRow},
+			},
+			Metadata: &templater_dto.InternalMetadata{Title: "Hoisted", Language: "en"},
+			PageID:   "test-hoisted-shared",
+			Styling:  ".promo { color: #112233; }",
+		})
+		require.NoError(t, err)
+		return buffer.String()
+	}
+
+	firstOutput := renderOnce()
+	secondOutput := renderOnce()
+
+	assert.Equal(t, firstOutput, secondOutput, "repeated email renders must produce byte-identical output")
+	assert.Contains(t, firstOutput, "Hoisted body copy")
+	assert.Contains(t, firstOutput, "Outlook Header")
+	assert.Contains(t, firstOutput, "#112233")
+
+	require.Len(t, sharedRow.Children, 2, "shared hoisted row children must not be mutated")
+	assert.Same(t, msoBlock, sharedRow.Children[0])
+	assert.Same(t, sharedCol, sharedRow.Children[1])
+	assert.Empty(t, sharedRow.Attributes, "shared hoisted row attributes must not be mutated")
+
+	require.Len(t, sharedCol.Children, 1, "shared hoisted col children must not be mutated")
+	assert.Same(t, sharedParagraph, sharedCol.Children[0])
+	assert.Empty(t, sharedCol.Attributes, "shared hoisted col attributes must not be mutated")
+
+	assert.Equal(t, "pml-p", sharedParagraph.TagName)
+	require.Len(t, sharedParagraph.Attributes, 1, "shared hoisted paragraph must not gain inlined or PML attributes")
+	assert.Equal(t, "class", sharedParagraph.Attributes[0].Name)
+	assert.Equal(t, "promo", sharedParagraph.Attributes[0].Value)
+	require.Len(t, sharedParagraph.Children, 1)
+	assert.Same(t, sharedText, sharedParagraph.Children[0])
+}
+
+func TestRenderEmail_ReleasesTransformedArenaTreeOnlyAfterStreaming(t *testing.T) {
+	arena := ast_domain.GetArena()
+	arenaNode := arena.GetNode()
+	arenaNode.NodeType = ast_domain.NodeText
+	arenaNode.TextContent = "Arena Output"
+
+	arenaTree := arena.GetTemplateAST()
+	arenaTree.RootNodes = []*ast_domain.TemplateNode{arenaNode}
+	arenaTree.SetArena(arena)
+
+	ro := NewTestOrchestratorBuilder().
+		WithPmlEngine(&pml_domain.MockTransformer{
+			TransformForEmailFunc: func(_ *ast_domain.TemplateAST, _ *pml_dto.Config) (*ast_domain.TemplateAST, string, []*email_dto.EmailAssetRequest, []*pml_domain.Error) {
+				return arenaTree, "", nil, nil
+			},
+		}).
+		Build()
+
+	var buffer bytes.Buffer
+	_, err := ro.RenderEmail(t.Context(), &buffer, testHTTPRequest(), RenderEmailOptions{
+		Template: &ast_domain.TemplateAST{
+			RootNodes: []*ast_domain.TemplateNode{{NodeType: ast_domain.NodeText, TextContent: "Input"}},
+		},
+		Metadata: &templater_dto.InternalMetadata{Title: "Arena", Language: "en"},
+		PageID:   "test-arena-lifecycle",
+	})
+
+	require.NoError(t, err)
+	assert.Contains(t, buffer.String(), "Arena Output", "transformed arena tree must stay live until streaming completes")
+	assert.Empty(t, arenaNode.TextContent, "transformed arena tree must be released when RenderEmail returns")
 }

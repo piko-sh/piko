@@ -1520,7 +1520,7 @@ func TestReplaceItemVariableInChildKeys_RewritesADeepClone(t *testing.T) {
 	source := `<ul p-for="item in state.Items"><li>{{ item }}</li></ul>`
 	tree, err := ast_domain.ParseAndTransform(t.Context(), source, "clone.pk")
 	require.NoError(t, err)
-	loop := tree.DeepClone().RootNodes[0]
+	loop := mustTemplateDeepClone(t, tree).RootNodes[0]
 	forExpression, ok := loop.GetDirective(ast_domain.DirectiveFor).Expression.(*ast_domain.ForInExpression)
 	require.True(t, ok)
 
@@ -1582,4 +1582,11 @@ func TestLoopKeyRewrite_KeepsConditionalChainsLinked(t *testing.T) {
 			assert.Equal(t, ifNode.Key.String(), elseNode.GetDirective(ast_domain.DirectiveElse).ChainKey.String())
 		})
 	}
+}
+
+func mustTemplateDeepClone(t testing.TB, template *ast_domain.TemplateAST) *ast_domain.TemplateAST {
+	t.Helper()
+	copied, err := template.DeepClone()
+	require.NoError(t, err)
+	return copied
 }

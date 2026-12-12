@@ -281,6 +281,51 @@ describe('coordination', () => {
             await vi.advanceTimersByTimeAsync(250);
             expect(mockReload).toHaveBeenCalledTimes(2);
         });
+
+        it('should reload with the args of the latest call in the debounce window', async () => {
+            const name = 'debounce-latest-args-' + Math.random();
+
+            reloadPartial(name, {debounce: 100, args: {q: 'a'}});
+            reloadPartial(name, {debounce: 100, args: {q: 'ab'}});
+            reloadPartial(name, {debounce: 100, args: {q: 'abc'}});
+
+            await vi.advanceTimersByTimeAsync(150);
+
+            expect(mockReload).toHaveBeenCalledOnce();
+            expect(mockReload).toHaveBeenCalledWith({q: 'abc'});
+        });
+
+        it('should not leave an unhandled rejection when a debounced reload fails', async () => {
+            const name = 'debounce-failure-' + Math.random();
+            const unhandled: unknown[] = [];
+            const recordUnhandled = (reason: unknown): void => {
+                unhandled.push(reason);
+            };
+            process.on('unhandledRejection', recordUnhandled);
+            vi.spyOn(console, 'error').mockImplementation(() => undefined);
+            mockReload.mockRejectedValue(new Error('reload failed'));
+
+            void reloadPartial(name, {debounce: 100});
+            await vi.advanceTimersByTimeAsync(150);
+            await Promise.resolve();
+            process.off('unhandledRejection', recordUnhandled);
+
+            expect(mockReload).toHaveBeenCalledOnce();
+            expect(unhandled).toEqual([]);
+        });
+
+        it('should use the latest args after an earlier debounced reload has fired', async () => {
+            const name = 'debounce-later-window-' + Math.random();
+
+            reloadPartial(name, {debounce: 100, args: {page: 1}});
+            await vi.advanceTimersByTimeAsync(150);
+            expect(mockReload).toHaveBeenLastCalledWith({page: 1});
+
+            reloadPartial(name, {debounce: 100, args: {page: 2}});
+            await vi.advanceTimersByTimeAsync(150);
+            expect(mockReload).toHaveBeenCalledTimes(2);
+            expect(mockReload).toHaveBeenLastCalledWith({page: 2});
+        });
     });
 
     describe('sanitiseHTML (via optimistic updates)', () => {

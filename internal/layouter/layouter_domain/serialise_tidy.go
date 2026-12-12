@@ -365,15 +365,15 @@ func findLastMeaningfulChar(s string) rune {
 		}
 
 		if strings.HasSuffix(s, "*/") {
-			if startIndex := strings.LastIndex(s, "/*"); startIndex != -1 {
-				s = s[:startIndex]
+			if before, _, ok := strings.CutLast(s, "/*"); ok {
+				s = before
 				continue
 			}
 		}
 
-		if startIndex := strings.LastIndex(s, "//"); startIndex != -1 {
-			if lastNewline := strings.LastIndex(s, "\n"); startIndex > lastNewline {
-				s = s[:startIndex]
+		if before, _, ok := strings.CutLast(s, "//"); ok {
+			if lastNewline := strings.LastIndex(s, "\n"); len(before) > lastNewline {
+				s = before
 				continue
 			}
 		}

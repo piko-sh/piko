@@ -1,0 +1,7 @@
+{
+  "description": "Tests that typed lowering of value-selecting ||, basic-typed constants and template-literal asset paths renders the same as the boxed runtime helpers.",
+  "requestURL": "/main",
+  "expectedStatus": 200,
+  "shouldError": false,
+  "isFragment": false
+}

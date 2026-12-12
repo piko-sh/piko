@@ -40,7 +40,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -59,7 +59,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_level1_d7f1f2b7Data_level1_content_hello_deep_world_c6871fc3, partials_level1_d7f1f2b7Meta_level1_content_hello_deep_world_c6871fc3, partials_level1_d7f1f2b7Err_level1_content_hello_deep_world_c6871fc3 := partials_level1_d7f1f2b7.Render(r, props_level1_content_hello_deep_world_c6871fc3)
 	if partials_level1_d7f1f2b7Err_level1_content_hello_deep_world_c6871fc3 != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_level1_d7f1f2b7Err_level1_content_hello_deep_world_c6871fc3.Error(), "R002", "", "Partial Render() error for partials_level1_d7f1f2b7", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_level1_d7f1f2b7Err_level1_content_hello_deep_world_c6871fc3}, diagnostics
 	}
 	_ = partials_level1_d7f1f2b7Data_level1_content_hello_deep_world_c6871fc3
 	_ = partials_level1_d7f1f2b7Meta_level1_content_hello_deep_world_c6871fc3
@@ -68,7 +68,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_level2_a0cb46b5Data_level2_level1_content_hello_deep_world_c6871fc3_text_props_content_af16c4bf, partials_level2_a0cb46b5Meta_level2_level1_content_hello_deep_world_c6871fc3_text_props_content_af16c4bf, partials_level2_a0cb46b5Err_level2_level1_content_hello_deep_world_c6871fc3_text_props_content_af16c4bf := partials_level2_a0cb46b5.Render(r, props_level2_level1_content_hello_deep_world_c6871fc3_text_props_content_af16c4bf)
 	if partials_level2_a0cb46b5Err_level2_level1_content_hello_deep_world_c6871fc3_text_props_content_af16c4bf != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_level2_a0cb46b5Err_level2_level1_content_hello_deep_world_c6871fc3_text_props_content_af16c4bf.Error(), "R002", "", "Partial Render() error for partials_level2_a0cb46b5", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_level2_a0cb46b5Err_level2_level1_content_hello_deep_world_c6871fc3_text_props_content_af16c4bf}, diagnostics
 	}
 	_ = partials_level2_a0cb46b5Data_level2_level1_content_hello_deep_world_c6871fc3_text_props_content_af16c4bf
 	_ = partials_level2_a0cb46b5Meta_level2_level1_content_hello_deep_world_c6871fc3_text_props_content_af16c4bf
@@ -77,7 +77,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_level3_b25210fbData_level3_level2_level1_content_hello_deep_world_c6871fc3_text_props_content_af16c4bf_message_props_text_ef3bd93e, partials_level3_b25210fbMeta_level3_level2_level1_content_hello_deep_world_c6871fc3_text_props_content_af16c4bf_message_props_text_ef3bd93e, partials_level3_b25210fbErr_level3_level2_level1_content_hello_deep_world_c6871fc3_text_props_content_af16c4bf_message_props_text_ef3bd93e := partials_level3_b25210fb.Render(r, props_level3_level2_level1_content_hello_deep_world_c6871fc3_text_props_content_af16c4bf_message_props_text_ef3bd93e)
 	if partials_level3_b25210fbErr_level3_level2_level1_content_hello_deep_world_c6871fc3_text_props_content_af16c4bf_message_props_text_ef3bd93e != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_level3_b25210fbErr_level3_level2_level1_content_hello_deep_world_c6871fc3_text_props_content_af16c4bf_message_props_text_ef3bd93e.Error(), "R002", "", "Partial Render() error for partials_level3_b25210fb", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_level3_b25210fbErr_level3_level2_level1_content_hello_deep_world_c6871fc3_text_props_content_af16c4bf_message_props_text_ef3bd93e}, diagnostics
 	}
 	_ = partials_level3_b25210fbData_level3_level2_level1_content_hello_deep_world_c6871fc3_text_props_content_af16c4bf_message_props_text_ef3bd93e
 	_ = partials_level3_b25210fbMeta_level3_level2_level1_content_hello_deep_world_c6871fc3_text_props_content_af16c4bf_message_props_text_ef3bd93e
@@ -172,6 +172,7 @@ func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "page"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("<h1 partial=\"pages_main_594861c5\" p-key=\"r.0:0\">Deep Nesting Test</h1>")
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_level1_d7f1f2b7"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "level1"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "level1"}, pikoruntime.HTMLAttribute{Name: "content", Value: "hello deep world"}}
 	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_level2_a0cb46b5"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "level2"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "level2"}}

@@ -66,6 +66,9 @@ var (
 // registryService implements RegistryService and provides artefact management with
 // metadata storage, blob stores, and event publishing.
 type registryService struct {
+	// artefactLocks serialises the read-modify-write updates of each artefact.
+	artefactLocks artefactLockStripes
+
 	// metaStore stores artefact metadata.
 	metaStore MetadataStore
 
@@ -103,6 +106,10 @@ type registryService struct {
 
 	// owedEventsMu guards owedEvents.
 	owedEventsMu sync.Mutex
+
+	// ownsBuildLayers is true when metaStore is private to generation (see buildLayerOwner),
+	// so a build write may remove the other layers.
+	ownsBuildLayers bool
 }
 
 // RegistryServiceOption configures optional registryService behaviour.
@@ -360,6 +367,11 @@ func NewRegistryService(
 		defaultBuildRelease:  "",
 		defaultBuildHash:     "",
 		owedEventsMu:         sync.Mutex{},
+		artefactLocks:        newArtefactLockStripes(),
+		ownsBuildLayers:      false,
+	}
+	if owner, ok := metaStore.(buildLayerOwner); ok {
+		s.ownsBuildLayers = owner.OwnsBuildLayers()
 	}
 	for _, opt := range opts {
 		opt(s)

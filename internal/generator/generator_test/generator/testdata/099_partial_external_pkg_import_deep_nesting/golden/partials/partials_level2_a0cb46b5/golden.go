@@ -47,7 +47,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := Props{}
 	if propsData != nil {
@@ -66,7 +66,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_level3_b25210fbData_level3_message_props_text_9a4729fd, partials_level3_b25210fbMeta_level3_message_props_text_9a4729fd, partials_level3_b25210fbErr_level3_message_props_text_9a4729fd := partials_level3_b25210fb.Render(r, props_level3_message_props_text_9a4729fd)
 	if partials_level3_b25210fbErr_level3_message_props_text_9a4729fd != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_level3_b25210fbErr_level3_message_props_text_9a4729fd.Error(), "R002", "", "Partial Render() error for partials_level3_b25210fb", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_level3_b25210fbErr_level3_message_props_text_9a4729fd}, diagnostics
 	}
 	_ = partials_level3_b25210fbData_level3_message_props_text_9a4729fd
 	_ = partials_level3_b25210fbMeta_level3_message_props_text_9a4729fd

@@ -76,6 +76,9 @@ const (
 	// overrides it.
 	envPort = "PIKO_PORT"
 
+	// envHealthProbePort names the environment variable for the default health probe port.
+	envHealthProbePort = "PIKO_HEALTH_PROBE_PORT"
+
 	// maxPort is the highest TCP port number.
 	maxPort = 65535
 
@@ -1136,8 +1139,9 @@ func seoProductionSignal(mode string) *bool {
 
 // New creates an SSR server with a default router.
 //
-// Explicit options override defaults from PIKO_LOG_LEVEL, PIKO_PORT and
-// PIKO_DWARF_LINE_DIRECTIVES. The server resolves its website configuration at startup.
+// Explicit options override defaults from PIKO_LOG_LEVEL, PIKO_PORT,
+// PIKO_HEALTH_PROBE_PORT and PIKO_DWARF_LINE_DIRECTIVES. The server resolves its website
+// configuration at startup.
 //
 // Takes opts (...bootstrap.Option) which configure the server.
 //
@@ -1329,16 +1333,15 @@ func ensurePikoInternalDir(baseDir, internalPath string) error {
 	return nil
 }
 
-// environmentDefaultOptions builds the options seeded from the few environment variables
-// piko consults.
+// environmentDefaultOptions reads default server options from the environment.
+//
+// A malformed variable does not prevent other defaults from being read.
 //
 // Takes lookup (func(string) string) which reads an environment variable, returning empty
 // when it is unset.
 //
-// Returns []bootstrap.Option which holds the seeded options, to be applied before the
-// caller's own options so those win. Valid variables are still seeded when another is
-// invalid.
-// Returns error which wraps errInvalidEnvironmentValue when a variable cannot be parsed.
+// Returns []bootstrap.Option which holds the defaults that explicit options override.
+// Returns error which joins errInvalidEnvironmentValue errors for malformed variables.
 func environmentDefaultOptions(lookup func(string) string) ([]bootstrap.Option, error) {
 	var options []bootstrap.Option
 	var problems []error
@@ -1346,15 +1349,19 @@ func environmentDefaultOptions(lookup func(string) string) ([]bootstrap.Option, 
 		options = append(options, bootstrap.WithLogLevel(level))
 	}
 
-	if rawPort := strings.TrimSpace(lookup(envPort)); rawPort != "" {
-		port, err := strconv.Atoi(rawPort)
+	for _, portVariable := range []struct {
+		apply func(int) bootstrap.Option
+		name  string
+	}{
+		{apply: bootstrap.WithPort, name: envPort},
+		{apply: bootstrap.WithHealthProbePort, name: envHealthProbePort},
+	} {
+		port, present, err := environmentPort(lookup, portVariable.name)
 		switch {
 		case err != nil:
-			problems = append(problems, fmt.Errorf("%w: %s=%q is not a number: %w", errInvalidEnvironmentValue, envPort, rawPort, err))
-		case port < 0 || port > maxPort:
-			problems = append(problems, fmt.Errorf("%w: %s=%q is not a port from 0 to %d", errInvalidEnvironmentValue, envPort, rawPort, maxPort))
-		default:
-			options = append(options, bootstrap.WithPort(port))
+			problems = append(problems, err)
+		case present:
+			options = append(options, portVariable.apply(port))
 		}
 	}
 
@@ -1367,6 +1374,29 @@ func environmentDefaultOptions(lookup func(string) string) ([]bootstrap.Option, 
 		}
 	}
 	return options, errors.Join(problems...)
+}
+
+// environmentPort reads a TCP port from an environment variable.
+//
+// Takes lookup (func(string) string) which reads an environment variable.
+// Takes name (string) which names the variable.
+//
+// Returns int which is the port from 0 to 65535, or zero if there is no valid port.
+// Returns bool which reports whether the variable contains a valid port.
+// Returns error which wraps errInvalidEnvironmentValue for a nonblank invalid value.
+func environmentPort(lookup func(string) string, name string) (int, bool, error) {
+	rawPort := strings.TrimSpace(lookup(name))
+	if rawPort == "" {
+		return 0, false, nil
+	}
+	port, err := strconv.Atoi(rawPort)
+	if err != nil {
+		return 0, false, fmt.Errorf("%w: %s=%q is not a number: %w", errInvalidEnvironmentValue, name, rawPort, err)
+	}
+	if port < 0 || port > maxPort {
+		return 0, false, fmt.Errorf("%w: %s=%q is not a port from 0 to %d", errInvalidEnvironmentValue, name, rawPort, maxPort)
+	}
+	return port, true, nil
 }
 
 // bannerURL builds the URL the startup banner shows for a bound listener.

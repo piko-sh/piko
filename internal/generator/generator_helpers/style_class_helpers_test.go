@@ -413,15 +413,16 @@ func lowerStyleObject(static string, styles map[string]string) ([]string, bool) 
 	keys := slices.Sorted(maps.Keys(styles))
 	previous := ""
 	for i, key := range keys {
-		name := StylePropertyName(key)
+		name := toKebabCase(key)
 		if name == "" || (i > 0 && name <= previous) {
 			return nil, false
 		}
 		previous = name
 	}
-	byName := StyleDeclarationsFromString(static)
+	byName := make(map[string]string)
+	parseStyleStringToMap(static, byName)
 	for _, key := range keys {
-		byName[StylePropertyName(key)] = styles[key]
+		byName[toKebabCase(key)] = styles[key]
 	}
 	namesAndValues := make([]string, 0, 2*len(byName))
 	for _, name := range slices.Sorted(maps.Keys(byName)) {

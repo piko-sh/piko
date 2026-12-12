@@ -61,6 +61,10 @@ const (
 	// maxEstimatedBuilderSize limits the initial allocation for an estimated payload.
 	maxEstimatedBuilderSize = 256 << 20
 
+	// builderHeadroomDivisor sets the extra room a sized builder gets, as a fraction
+	// (1/builderHeadroomDivisor) of the estimated payload.
+	builderHeadroomDivisor = 8
+
 	// flatbufferVectorAlignment is the byte alignment for FlatBuffer vectors.
 	flatbufferVectorAlignment = 4
 
@@ -282,7 +286,7 @@ func (fc *FlatBufferCache) SaveTypeData(ctx context.Context, cacheKey string, en
 // Returns *flatbuffers.Builder which is reset and ready for use.
 func sizedBuilder(packages int) *flatbuffers.Builder {
 	estimate := int64(max(packages, 1)) * payloadBytesPerPackage.Load()
-	want := max(initialBuilderSize, int(min(estimate+estimate/8, maxEstimatedBuilderSize)))
+	want := max(initialBuilderSize, int(min(estimate+estimate/builderHeadroomDivisor, maxEstimatedBuilderSize)))
 	builder, ok := builderPool.Get().(*flatbuffers.Builder)
 	if !ok || cap(builder.Bytes) < want {
 		return flatbuffers.NewBuilder(want)

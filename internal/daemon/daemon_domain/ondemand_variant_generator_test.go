@@ -1062,6 +1062,10 @@ func TestGenerateVariant_ReturnsError_WhenGetVariantDataFails(t *testing.T) {
 	assert.ErrorContains(t, err, "failed to get source data", "Expected error about source data failure")
 }
 
+const (
+	raceHarnessSourceHash = "0000000000000000000000000000000000000000000000000000000000000001"
+)
+
 type variantRaceHarness struct {
 	firstStarted   chan struct{}
 	releaseFirst   chan struct{}
@@ -1078,7 +1082,8 @@ func newVariantRaceHarness() *variantRaceHarness {
 		firstStarted: make(chan struct{}),
 		releaseFirst: make(chan struct{}),
 		variants: []registry_dto.Variant{
-			{VariantID: "source", StorageKey: "source.png"},
+			{VariantID: "source", StorageKey: "source.png", ContentHash: raceHarnessSourceHash,
+				Kind: registry_dto.KindSource, Status: registry_dto.VariantStatusReady},
 		},
 	}
 }
@@ -1146,7 +1151,7 @@ func TestGenerateVariant_GeneratesOncePerKey_AfterFailedAttemptUnderContention(t
 		earlyWaiters    = 8
 		lateArrivals    = 8
 		profileName     = "image_w240_webp"
-		sourceHashValue = "0000000000000000000000000000000000000000000000000000000000000001"
+		sourceHashValue = raceHarnessSourceHash
 	)
 
 	for iteration := range iterations {
@@ -1156,7 +1161,8 @@ func TestGenerateVariant_GeneratesOncePerKey_AfterFailedAttemptUnderContention(t
 			ID:         fmt.Sprintf("artefact-%d", iteration),
 			SourcePath: "images/test.png",
 			ActualVariants: []registry_dto.Variant{
-				{VariantID: "source", StorageKey: "source.png", ContentHash: sourceHashValue},
+				{VariantID: "source", StorageKey: "source.png", ContentHash: sourceHashValue,
+					Kind: registry_dto.KindSource, Status: registry_dto.VariantStatusReady},
 			},
 		}
 
@@ -1186,4 +1192,55 @@ func TestGenerateVariant_GeneratesOncePerKey_AfterFailedAttemptUnderContention(t
 		require.Equalf(t, int64(1), harness.maxActive.Load(),
 			"iteration %d: generations for the same key must never overlap", iteration)
 	}
+}
+
+func replacedImageArtefact() *registry_dto.ArtefactMeta {
+	generatedAt := time.Date(2026, 12, 10, 6, 0, 0, 0, time.UTC)
+	return &registry_dto.ArtefactMeta{
+		ID: "images/hero.png",
+		ActualVariants: []registry_dto.Variant{
+			{VariantID: "source", StorageKey: "build/source.png", ContentHash: "build-source", Kind: registry_dto.KindSource,
+				Status: registry_dto.VariantStatusReady, Producer: registry_dto.ProducerBuild, BuildRelease: "rel-1", CreatedAt: generatedAt},
+			{VariantID: "image_w240_webp", StorageKey: "build/w240.webp", ContentHash: "build-w240", Kind: registry_dto.KindDerived,
+				Status: registry_dto.VariantStatusReady, Producer: registry_dto.ProducerRuntime, CreatedAt: generatedAt,
+				Transform: registry_dto.VariantTransform{ParentVariantID: "source", ParentContentHash: "build-source"}},
+			{VariantID: "source", StorageKey: "runtime/source.png", ContentHash: "runtime-source", Kind: registry_dto.KindSource,
+				Status: registry_dto.VariantStatusReady, Producer: registry_dto.ProducerRuntime, CreatedAt: generatedAt.Add(time.Hour)},
+		},
+	}
+}
+
+func TestOnDemandGenerationUsesTheServedSource(t *testing.T) {
+	t.Parallel()
+
+	generator := mustAsGeneratorImpl(t, createTestGenerator(t))
+
+	source := generator.findSourceVariant(replacedImageArtefact())
+
+	require.NotNil(t, source)
+	assert.Equal(t, "runtime/source.png", source.StorageKey)
+}
+
+func TestOnDemandGenerationDoesNotReuseAnOutdatedVariant(t *testing.T) {
+	t.Parallel()
+
+	artefact := replacedImageArtefact()
+	registry := &registry_domain.MockRegistryService{
+		GetArtefactFunc: func(_ context.Context, _ string) (*registry_dto.ArtefactMeta, error) {
+			return artefact, nil
+		},
+	}
+	generator := mustAsGeneratorImpl(t, createTestGeneratorWithRegistry(t, registry))
+
+	assert.Nil(t, generator.checkExistingVariant(t.Context(), artefact.ID, "image_w240_webp"),
+		"a variant of the replaced source must be regenerated")
+
+	artefact.ActualVariants = append(artefact.ActualVariants, registry_dto.Variant{
+		VariantID: "image_w240_webp", StorageKey: "runtime/w240.webp", ContentHash: "runtime-w240", Kind: registry_dto.KindDerived,
+		Status: registry_dto.VariantStatusReady, Producer: registry_dto.ProducerRuntime, CreatedAt: time.Now(),
+		Transform: registry_dto.VariantTransform{ParentVariantID: "source", ParentContentHash: "runtime-source"},
+	})
+	existing := generator.checkExistingVariant(t.Context(), artefact.ID, "image_w240_webp")
+	require.NotNil(t, existing, "a variant another request made from the served source is reused")
+	assert.Equal(t, "runtime/w240.webp", existing.StorageKey)
 }

@@ -35,7 +35,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -75,6 +75,7 @@ var (
 func init() {
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("<div p-key=\"r.0\" class=\"accordion\" partial=\"partials_accordion_panel_192a8185\" partial_name=\"accordion-panel\"><button partial=\"partials_accordion_panel_192a8185\" p-key=\"r.0:0\" class=\"accordion-header\" p-on:click=\"eyJmIjoidG9nZ2xlUGFuZWwiLCJhIjpbXX0\"> Click to expand </button><div partial=\"partials_accordion_panel_192a8185\" p-key=\"r.0:1\" class=\"accordion-body\"><p partial=\"partials_accordion_panel_192a8185\" p-key=\"r.0:1:0\">This is the accordion content that shows when expanded.</p></div></div>")
 }
 func init() {

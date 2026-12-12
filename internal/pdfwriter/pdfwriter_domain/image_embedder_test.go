@@ -21,6 +21,7 @@ package pdfwriter_domain
 import (
 	"bytes"
 	"encoding/binary"
+	"hash/crc32"
 	"image"
 	"image/color"
 	"image/png"
@@ -374,6 +375,44 @@ func TestImageEmbedder_RejectsHugeDimensions(t *testing.T) {
 	_, err := embedder.WriteObjects(writer)
 	require.Error(t, err)
 	assert.ErrorIs(t, err, ErrImageDimensionsTooLarge)
+}
+
+func buildPNGBombHeader() []byte {
+	bombHeader := make([]byte, 33)
+	copy(bombHeader[0:8], []byte{0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A})
+	bombHeader[11] = 13
+	copy(bombHeader[12:16], []byte("IHDR"))
+	bombHeader[16] = 0x00
+	bombHeader[17] = 0x00
+	bombHeader[18] = 0xC3
+	bombHeader[19] = 0x50
+	bombHeader[20] = 0x00
+	bombHeader[21] = 0x00
+	bombHeader[22] = 0xC3
+	bombHeader[23] = 0x50
+	bombHeader[24] = 8
+	bombHeader[25] = 2
+	crc := crc32.ChecksumIEEE(bombHeader[12:29])
+	binary.BigEndian.PutUint32(bombHeader[29:33], crc)
+	return bombHeader
+}
+
+func TestImageEmbedder_RejectsPNGBombWithZeroDeclaredDimensions(t *testing.T) {
+	t.Parallel()
+
+	bombHeader := buildPNGBombHeader()
+
+	for _, declared := range [][2]int{{0, 0}, {1, 1}} {
+		embedder := NewImageEmbedder()
+		embedder.RegisterImage("bomb.png", bombHeader, "png", declared[0], declared[1])
+
+		writer := &PdfDocumentWriter{}
+		writer.WriteHeader()
+
+		_, err := embedder.WriteObjects(writer)
+		require.Error(t, err)
+		assert.ErrorIs(t, err, ErrImageDimensionsTooLarge)
+	}
 }
 
 func TestImageEmbedder_SetMaxPixels(t *testing.T) {

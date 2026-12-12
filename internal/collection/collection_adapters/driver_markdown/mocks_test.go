@@ -59,6 +59,10 @@ func (*mockRenderService) RenderAST(_ context.Context, _ io.Writer, _ http.Respo
 	panic("RenderAST not expected in driver_markdown tests")
 }
 
+func (*mockRenderService) RenderBody(_ context.Context, _ http.ResponseWriter, _ *http.Request, _ render_domain.RenderASTOptions) (*render_dto.RenderedBody, error) {
+	panic("RenderBody not expected in driver_markdown tests")
+}
+
 func (*mockRenderService) RenderEmail(_ context.Context, _ io.Writer, _ *http.Request, _ render_domain.RenderEmailOptions) ([]*email_dto.EmailAssetRequest, error) {
 	panic("RenderEmail not expected in driver_markdown tests")
 }

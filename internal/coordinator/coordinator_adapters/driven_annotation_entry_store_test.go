@@ -117,14 +117,57 @@ func testAnnotationEntry(t *testing.T) *coordinator_domain.PersistedAnnotationEn
 				HasDynamicModal: true,
 			},
 			SrcsetVariants: map[string][]string{"/assets/hero.png": {"w320", "w640"}},
+			ScopedCSSSummary: annotator_dto.NewScopedCSSSummaryWithFilters(
+				[]string{"s4k9a", "s9z1b"},
+				[]annotator_dto.ScopeSelectorFilter{
+					{
+						ScopeID:   "s4k9a",
+						Tags:      []string{"h1"},
+						Classes:   []string{"showcase-hero"},
+						AttrNames: []string{"data-highlight"},
+					},
+					{
+						ScopeID:  "s9z1b",
+						MatchAll: true,
+					},
+				},
+			),
 			UsesCaptcha:    true,
 			SitemapNoindex: true,
 		},
-		StyleDigests:    map[string]string{"/p/styles/theme.css": "abc"},
-		AssetIdentities: map[string]string{"/p/lib/hero.jpg": "present:10:20", "/p/lib/gone.svg": "missing"},
+		StyleDigests:       map[string]string{"/p/styles/theme.css": "abc"},
+		AssetIdentities:    map[string]string{"/p/lib/hero.jpg": "present:10:20", "/p/lib/gone.svg": "missing"},
+		ShortScopeID:       "s4k9a",
+		ClosureFingerprint: "abcdef0123456789",
 		Diagnostics: []*ast_domain.Diagnostic{
 			ast_domain.NewDiagnosticWithCode(ast_domain.Warning, "unused", "x", "T001", ast_domain.Location{Line: 1, Column: 2}, "/p/page.pk"),
 		},
+		PureRenderSummary: &annotator_dto.PureRenderSummary{
+			Fields: []annotator_dto.PureRenderField{
+				{
+					Name: "HomeClass",
+					Expr: &annotator_dto.PureValueExpr{
+						Kind: annotator_dto.PureExprIf,
+						Cond: &annotator_dto.PureValueExpr{
+							Kind:  annotator_dto.PureExprBinary,
+							Op:    "==",
+							Left:  &annotator_dto.PureValueExpr{Kind: annotator_dto.PureExprPropField, PropField: "Current"},
+							Right: &annotator_dto.PureValueExpr{Kind: annotator_dto.PureExprStringLit, StringVal: "Home"},
+						},
+						Then: &annotator_dto.PureValueExpr{Kind: annotator_dto.PureExprStringLit, StringVal: "nav-link current"},
+						Else: &annotator_dto.PureValueExpr{Kind: annotator_dto.PureExprStringLit, StringVal: "nav-link"},
+					},
+				},
+			},
+		},
+		RenderPurity: annotator_dto.RenderPurityFacts{
+			SafeStringFields: []string{"HomeClass", "JournalClass"},
+			IsDefaultRender:  false,
+			ReturnsEmptyMeta: true,
+			ReturnsNilError:  true,
+			IsSideEffectFree: true,
+		},
+		ClientRuntimeActive: true,
 	}
 }
 
@@ -159,8 +202,17 @@ func TestDiskAnnotationEntryStore_LoadFactsLeavesOnlyTheTreeOut(t *testing.T) {
 	expected.UniqueInvocations = nil
 	expected.TreeReleased = true
 	assert.Empty(t, annotationparity.Difference(
-		&coordinator_domain.PersistedAnnotationEntry{Result: &expected, StyleDigests: original.StyleDigests,
-			AssetIdentities: original.AssetIdentities, Diagnostics: original.Diagnostics},
+		&coordinator_domain.PersistedAnnotationEntry{
+			Result:              &expected,
+			StyleDigests:        original.StyleDigests,
+			AssetIdentities:     original.AssetIdentities,
+			ShortScopeID:        original.ShortScopeID,
+			ClosureFingerprint:  original.ClosureFingerprint,
+			Diagnostics:         original.Diagnostics,
+			PureRenderSummary:   original.PureRenderSummary,
+			RenderPurity:        original.RenderPurity,
+			ClientRuntimeActive: original.ClientRuntimeActive,
+		},
 		facts), "every fact and diagnostic survives without the tree")
 }
 
@@ -199,6 +251,14 @@ func TestDiskAnnotationEntryStore_InvalidEntriesAreRejected(t *testing.T) {
 		{name: "empty", corrupt: func([]byte) []byte { return nil }},
 		{name: "flipped byte", corrupt: func(data []byte) []byte { data[len(data)/2] ^= 0x40; return data }},
 		{name: "foreign magic", corrupt: func(data []byte) []byte { data[0] = 'X'; return resealed(data) }},
+		{name: "version 4 entry rejected by version 6 codec", corrupt: func(data []byte) []byte {
+			binary.LittleEndian.PutUint32(data[len(annotationEntryMagic):], 4)
+			return resealed(data)
+		}},
+		{name: "version 5 entry rejected by version 6 codec", corrupt: func(data []byte) []byte {
+			binary.LittleEndian.PutUint32(data[len(annotationEntryMagic):], 5)
+			return resealed(data)
+		}},
 		{name: "foreign format version", corrupt: func(data []byte) []byte {
 			binary.LittleEndian.PutUint32(data[len(annotationEntryMagic):], annotationEntryFormatVersion+1)
 			return resealed(data)
@@ -382,7 +442,7 @@ func TestAnnotationResultFieldsArePersistedOrListed(t *testing.T) {
 	persisted := []string{
 		"EntryPointStyleBlocks", "AnnotatedAST", "StyleBlock", "ClientScript", "ClientScriptFacts", "AssetRefs",
 		"CustomTags", "UniqueInvocations", "AssetDependencies", "SitemapImageURLs", "ImportedStylePaths",
-		"CheckedAssets", "UsesCaptcha", "SitemapNoindex",
+		"CheckedAssets", "ScopedCSSSummary", "UsesCaptcha", "SitemapNoindex",
 	}
 	notPersisted := []string{"EditorScopes", "VirtualModule", "ModalFacts", "SrcsetVariants", "Identity", "TreeReleased"}
 	resultType := reflect.TypeFor[annotator_dto.AnnotationResult]()
@@ -634,4 +694,32 @@ func TestDiskAnnotationEntryStore_FailedStoreDuringARemovalLeavesNoUnindexedEntr
 	requireIndexMatchesEntryFiles(t, store, directory)
 	_, err := store.Load(t.Context(), "aa")
 	require.NoError(t, err)
+}
+
+func TestAnnotationEntryCodec_RejectsVersion4Entries(t *testing.T) {
+	t.Parallel()
+
+	encoded, err := encodeAnnotationEntry(testBuildIdentity, testEntryKey, testAnnotationEntry(t))
+	require.NoError(t, err)
+
+	v4Data := slices.Clone(encoded)
+	binary.LittleEndian.PutUint32(v4Data[len(annotationEntryMagic):], 4)
+	v4Data = resealed(v4Data)
+
+	_, err = decodeAnnotationEntry(t.Context(), v4Data, testBuildIdentity, testEntryKey)
+	require.ErrorIs(t, err, errAnnotationEntryInvalid)
+
+	_, err = decodeAnnotationEntryFacts(t.Context(), v4Data, testBuildIdentity, testEntryKey)
+	require.ErrorIs(t, err, errAnnotationEntryInvalid)
+
+	directory := t.TempDir()
+	store := newTestEntryStore(t, directory)
+	path := filepath.Join(directory, testEntryKey+annotationEntryExtension)
+	require.NoError(t, os.WriteFile(path, v4Data, 0o600))
+
+	_, err = store.Load(t.Context(), testEntryKey)
+	require.ErrorIs(t, err, errAnnotationEntryInvalid)
+
+	_, err = store.LoadFacts(t.Context(), testEntryKey)
+	require.ErrorIs(t, err, errAnnotationEntryInvalid)
 }

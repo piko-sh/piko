@@ -47,6 +47,7 @@ import (
 	"piko.sh/piko/internal/inspector/inspector_adapters"
 	"piko.sh/piko/internal/inspector/inspector_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
+	"piko.sh/piko/internal/midend/midend_adapters"
 	"piko.sh/piko/internal/render/render_domain"
 	"piko.sh/piko/internal/resolver/resolver_adapters"
 	"piko.sh/piko/internal/resolver/resolver_domain"
@@ -106,7 +107,7 @@ func createServiceStack(
 	cacheResolver, err := resolver_adapters.NewGoModuleCacheResolverWithWorkingDir(absSrcDir)
 	require.NoError(tb, err, "failed to create go module cache resolver")
 	resolver := resolver_adapters.NewChainedResolver(localResolver, cacheResolver)
-	err = resolver.DetectLocalModule(context.Background())
+	err = resolver.DetectLocalModule(tb.Context())
 	require.NoError(tb, err)
 
 	fsReader := &realFSReader{}
@@ -146,7 +147,7 @@ func createServiceStack(
 		coordinatorCache = caches.coordinatorCache
 	} else {
 		var cacheErr error
-		coordinatorCache, cacheErr = coordinator_adapters.NewBuildResultCache(context.Background(), cacheService)
+		coordinatorCache, cacheErr = coordinator_adapters.NewBuildResultCache(tb.Context(), cacheService)
 		require.NoError(tb, cacheErr)
 	}
 
@@ -154,7 +155,7 @@ func createServiceStack(
 		introspectionCache = caches.introspectionCache
 	} else {
 		var cacheErr error
-		introspectionCache, cacheErr = coordinator_adapters.NewIntrospectionCache(context.Background(), cacheService)
+		introspectionCache, cacheErr = coordinator_adapters.NewIntrospectionCache(tb.Context(), cacheService)
 		require.NoError(tb, cacheErr)
 	}
 
@@ -178,14 +179,17 @@ func createServiceStack(
 	}, annotator_domain.WithGoSourceTree(sourceset_adapters.NewReadOnlyDiskTree))
 
 	coordinatorService := coordinator_domain.NewService(
-		context.Background(), annotatorService, coordinatorCache, introspectionCache, fsReader, resolver,
+		tb.Context(), annotatorService, coordinatorCache, introspectionCache, fsReader, resolver,
 		coordinator_domain.WithDiagnosticOutput(coordinator_adapters.NewSilentDiagnosticOutput()),
 	)
 	tb.Cleanup(func() { coordinatorService.Shutdown(context.Background()) })
 
-	staticRenderer := render_domain.NewRenderOrchestrator(nil, nil, nil, nil)
+	staticRenderer := midend_adapters.NewStaticRendererAdapter(render_domain.NewRenderOrchestrator(nil, nil, nil, nil))
 	codeEmitterFactory := generator_adapters_driven_code_emitter_go_literal.NewEmitterFactory()
 	registerEmitter := generator_adapters.NewRegisterEmitter()
+	baseSandbox, sandboxErr := safedisk.NewNoOpSandbox(absSrcDir, safedisk.ModeReadWrite)
+	require.NoError(tb, sandboxErr)
+	tb.Cleanup(func() { _ = baseSandbox.Close() })
 	generatorService, err := generator_domain.NewGeneratorService(bootstrap.NewGeneratorPathsConfig(serverConfig), "en", generator_domain.GeneratorPorts{
 		GeneratedFiles:     noGeneratedFiles{},
 		Coordinator:        coordinatorService,
@@ -200,9 +204,10 @@ func createServiceStack(
 		ActionGenerator:    generator_adapters.NewActionGeneratorAdapter(),
 		SEOViewTranslator:  generator_domain.DisabledSEOViewTranslator(),
 		OutputReuse:        generator_domain.NewAlwaysRegenerate(),
-	}, generator_dto.ProductionPolicy(generator_dto.EmissionSettings{StaticHoisting: true, FoldClassObjects: true, FoldStyleObjects: true}))
+		BaseSandbox:        baseSandbox,
+	}, generator_dto.ProductionPolicy(generator_dto.DefaultProductionEmissionSettings()))
 	require.NoError(tb, err)
-	require.NoError(tb, generatorService.EnsureDistPackage(context.Background()))
+	require.NoError(tb, generatorService.EnsureDistPackage(tb.Context()))
 
 	entryPoints := discoverEntryPoints(tb, resolver, *serverConfig)
 	require.NotEmpty(tb, entryPoints, "Benchmark discovery failed: no entry points found in src directory")
@@ -253,7 +258,7 @@ func createServiceStackWithFileCache(
 	cacheResolver, err := resolver_adapters.NewGoModuleCacheResolverWithWorkingDir(absSrcDir)
 	require.NoError(tb, err, "failed to create go module cache resolver")
 	resolver := resolver_adapters.NewChainedResolver(localResolver, cacheResolver)
-	err = resolver.DetectLocalModule(context.Background())
+	err = resolver.DetectLocalModule(tb.Context())
 	require.NoError(tb, err)
 
 	fsReader := &realFSReader{}
@@ -296,7 +301,7 @@ func createServiceStackWithFileCache(
 		coordinatorCache = caches.coordinatorCache
 	} else {
 		var cacheErr error
-		coordinatorCache, cacheErr = coordinator_adapters.NewBuildResultCache(context.Background(), fileCacheService)
+		coordinatorCache, cacheErr = coordinator_adapters.NewBuildResultCache(tb.Context(), fileCacheService)
 		require.NoError(tb, cacheErr)
 	}
 
@@ -304,7 +309,7 @@ func createServiceStackWithFileCache(
 		introspectionCache = caches.introspectionCache
 	} else {
 		var cacheErr error
-		introspectionCache, cacheErr = coordinator_adapters.NewIntrospectionCache(context.Background(), fileCacheService)
+		introspectionCache, cacheErr = coordinator_adapters.NewIntrospectionCache(tb.Context(), fileCacheService)
 		require.NoError(tb, cacheErr)
 	}
 
@@ -329,14 +334,17 @@ func createServiceStackWithFileCache(
 	}, annotator_domain.WithGoSourceTree(sourceset_adapters.NewReadOnlyDiskTree))
 
 	coordinatorService := coordinator_domain.NewService(
-		context.Background(), annotatorService, coordinatorCache, introspectionCache, fsReader, resolver,
+		tb.Context(), annotatorService, coordinatorCache, introspectionCache, fsReader, resolver,
 		coordinator_domain.WithDiagnosticOutput(coordinator_adapters.NewSilentDiagnosticOutput()),
 	)
 	tb.Cleanup(func() { coordinatorService.Shutdown(context.Background()) })
 
-	staticRenderer := render_domain.NewRenderOrchestrator(nil, nil, nil, nil)
+	staticRenderer := midend_adapters.NewStaticRendererAdapter(render_domain.NewRenderOrchestrator(nil, nil, nil, nil))
 	codeEmitterFactory := generator_adapters_driven_code_emitter_go_literal.NewEmitterFactory()
 	registerEmitter := generator_adapters.NewRegisterEmitter()
+	baseSandbox, sandboxErr := safedisk.NewNoOpSandbox(absSrcDir, safedisk.ModeReadWrite)
+	require.NoError(tb, sandboxErr)
+	tb.Cleanup(func() { _ = baseSandbox.Close() })
 	generatorService, err := generator_domain.NewGeneratorService(bootstrap.NewGeneratorPathsConfig(serverConfig), "en", generator_domain.GeneratorPorts{
 		GeneratedFiles:     noGeneratedFiles{},
 		Coordinator:        coordinatorService,
@@ -351,9 +359,10 @@ func createServiceStackWithFileCache(
 		ActionGenerator:    generator_adapters.NewActionGeneratorAdapter(),
 		SEOViewTranslator:  generator_domain.DisabledSEOViewTranslator(),
 		OutputReuse:        generator_domain.NewAlwaysRegenerate(),
-	}, generator_dto.ProductionPolicy(generator_dto.EmissionSettings{StaticHoisting: true, FoldClassObjects: true, FoldStyleObjects: true}))
+		BaseSandbox:        baseSandbox,
+	}, generator_dto.ProductionPolicy(generator_dto.DefaultProductionEmissionSettings()))
 	require.NoError(tb, err)
-	require.NoError(tb, generatorService.EnsureDistPackage(context.Background()))
+	require.NoError(tb, generatorService.EnsureDistPackage(tb.Context()))
 
 	entryPoints := discoverEntryPoints(tb, resolver, *serverConfig)
 	require.NotEmpty(tb, entryPoints, "Benchmark discovery failed: no entry points found in src directory")
@@ -385,8 +394,8 @@ func runGeneration(tb testing.TB, stack *serviceStack) {
 	tb.Helper()
 	_, err := stack.generatorService.GenerateProject(tb.Context(), stack.entryPoints)
 	if err != nil {
-		if semanticErr, ok := errors.AsType[*annotator_domain.SemanticError](err); ok {
-			formattedDiags := annotator_domain.FormatAllDiagnostics(semanticErr.Diagnostics, stack.allSourceContents)
+		if semanticErr, ok := errors.AsType[*annotator_dto.SemanticError](err); ok {
+			formattedDiags := annotator_dto.FormatAllDiagnostics(semanticErr.Diagnostics, stack.allSourceContents)
 			tb.Fatalf("GenerateProject failed with semantic errors:\n%s", formattedDiags)
 		} else {
 			tb.Fatalf("GenerateProject failed with a fatal error: %v", err)
@@ -783,7 +792,7 @@ func generateCacheForTestCase(t *testing.T, tc testCase) {
 	cacheResolver, err := resolver_adapters.NewGoModuleCacheResolverWithWorkingDir(absSrcDir)
 	require.NoError(t, err, "failed to create go module cache resolver")
 	resolver := resolver_adapters.NewChainedResolver(localResolver, cacheResolver)
-	err = resolver.DetectLocalModule(context.Background())
+	err = resolver.DetectLocalModule(t.Context())
 	require.NoError(t, err)
 
 	cacheSandbox, err := safedisk.NewNoOpSandbox(absCacheDir, safedisk.ModeReadWrite)
@@ -825,12 +834,12 @@ func generateCacheForTestCase(t *testing.T, tc testCase) {
 	}, annotator_domain.WithGoSourceTree(sourceset_adapters.NewReadOnlyDiskTree))
 
 	genCacheService := newTestCacheService()
-	genCoordinatorCache, err := coordinator_adapters.NewBuildResultCache(context.Background(), genCacheService)
+	genCoordinatorCache, err := coordinator_adapters.NewBuildResultCache(t.Context(), genCacheService)
 	require.NoError(t, err)
-	genIntrospectionCache, err := coordinator_adapters.NewIntrospectionCache(context.Background(), genCacheService)
+	genIntrospectionCache, err := coordinator_adapters.NewIntrospectionCache(t.Context(), genCacheService)
 	require.NoError(t, err)
 	coordinatorService := coordinator_domain.NewService(
-		context.Background(),
+		t.Context(),
 		annotatorService,
 		genCoordinatorCache,
 		genIntrospectionCache,
@@ -840,8 +849,11 @@ func generateCacheForTestCase(t *testing.T, tc testCase) {
 	)
 	defer coordinatorService.Shutdown(context.Background())
 
-	staticRenderer := render_domain.NewRenderOrchestrator(nil, nil, nil, nil)
+	staticRenderer := midend_adapters.NewStaticRendererAdapter(render_domain.NewRenderOrchestrator(nil, nil, nil, nil))
 	codeEmitterFactory := generator_adapters_driven_code_emitter_go_literal.NewEmitterFactory()
+	baseSandbox, sandboxErr := safedisk.NewNoOpSandbox(absSrcDir, safedisk.ModeReadWrite)
+	require.NoError(t, sandboxErr)
+	t.Cleanup(func() { _ = baseSandbox.Close() })
 	generatorService, err := generator_domain.NewGeneratorService(bootstrap.NewGeneratorPathsConfig(serverConfig), "en", generator_domain.GeneratorPorts{
 		GeneratedFiles:     noGeneratedFiles{},
 		Coordinator:        coordinatorService,
@@ -856,16 +868,17 @@ func generateCacheForTestCase(t *testing.T, tc testCase) {
 		ActionGenerator:    generator_adapters.NewActionGeneratorAdapter(),
 		SEOViewTranslator:  generator_domain.DisabledSEOViewTranslator(),
 		OutputReuse:        generator_domain.NewAlwaysRegenerate(),
-	}, generator_dto.ProductionPolicy(generator_dto.EmissionSettings{StaticHoisting: true, FoldClassObjects: true, FoldStyleObjects: true}))
+		BaseSandbox:        baseSandbox,
+	}, generator_dto.ProductionPolicy(generator_dto.DefaultProductionEmissionSettings()))
 	require.NoError(t, err)
-	require.NoError(t, generatorService.EnsureDistPackage(context.Background()))
+	require.NoError(t, generatorService.EnsureDistPackage(t.Context()))
 
 	entryPoints := discoverEntryPoints(t, resolver, *serverConfig)
 	require.NotEmpty(t, entryPoints, "No entry points found")
 
 	_, err = generatorService.GenerateProject(t.Context(), entryPoints)
 	if err != nil {
-		if semanticErr, ok := errors.AsType[*annotator_domain.SemanticError](err); ok {
+		if semanticErr, ok := errors.AsType[*annotator_dto.SemanticError](err); ok {
 			allSourceContents := make(map[string][]byte)
 			_ = filepath.WalkDir(absSrcDir, func(path string, d os.DirEntry, err error) error {
 				if err == nil && !d.IsDir() {
@@ -874,7 +887,7 @@ func generateCacheForTestCase(t *testing.T, tc testCase) {
 				}
 				return nil
 			})
-			formattedDiags := annotator_domain.FormatAllDiagnostics(semanticErr.Diagnostics, allSourceContents)
+			formattedDiags := annotator_dto.FormatAllDiagnostics(semanticErr.Diagnostics, allSourceContents)
 			t.Fatalf("GenerateProject failed with semantic errors:\n%s", formattedDiags)
 		} else {
 			t.Fatalf("GenerateProject failed: %v", err)

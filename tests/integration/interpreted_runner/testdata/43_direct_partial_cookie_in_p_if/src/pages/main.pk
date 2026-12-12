@@ -1,0 +1,51 @@
+<!--
+  Copyright 2026 PolitePixels Limited
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+
+  This project stands against fascism, authoritarianism, and all forms of
+  oppression. We built this to empower people, not to enable those who would
+  strip others of their rights and dignity.
+-->
+
+<template>
+  <div>
+    <h1>Partial that sets a cookie</h1>
+    <piko:partial p-if="state.Consent" is="pref" name="consent"></piko:partial>
+    <piko:partial p-if="state.Never" is="pref" name="never"></piko:partial>
+    <div p-if="state.Consent">
+      <piko:partial p-for="name in state.Names" is="pref" :name="name"></piko:partial>
+    </div>
+  </div>
+</template>
+
+<script type="application/x-go">
+package main
+
+import (
+	"piko.sh/piko"
+	pref "testcase_43_direct_partial_cookie_in_p_if/partials/pref.pk"
+	"testcase_43_direct_partial_cookie_in_p_if/pkg/probe"
+)
+
+type Response struct {
+	Names   []string
+	Consent bool
+	Never   bool
+}
+
+func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, error) {
+	probe.Count("page")
+	return Response{Consent: true, Names: []string{"theme", "lang"}}, piko.Metadata{}, nil
+}
+</script>

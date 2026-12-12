@@ -8,8 +8,10 @@ import (
 	"cmp"
 	"fmt"
 	"html"
+	"slices"
 	"sort"
 	"strconv"
+	"sync"
 
 	piko "piko.sh/piko"
 	pikoruntime "piko.sh/piko/wdk/runtime"
@@ -38,7 +40,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -59,49 +61,76 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	if r.Context().Err() != nil {
 		return nil, pikoruntime.InternalMetadata{RenderError: r.Context().Err()}, diagnostics
 	}
-	arena := pikoruntime.GetArena()
-	rootAST := arena.GetTemplateAST()
-	rootAST.SetArena(arena)
-	rootAST.RootNodes = arena.GetRootNodesSlice(1)
-	// line pages/home.pk:46
-	tempVar1 := arena.GetNode()
-	tempVar1.NodeType = pikoruntime.NodeElement
-	tempVar1.TagName = "div"
-	tempVar1.Attributes = staticAttrs_1
-	_, tempVar2Slice := arena.GetChildSlice(1)
-	tempVar1.Children = tempVar2Slice
-	// line pages/home.pk:47
-	tempVar3 := arena.GetNode()
-	tempVar3.NodeType = pikoruntime.NodeElement
-	tempVar3.TagName = "h1"
-	tempVar3.Attributes = staticAttrs_2
-	_, tempVar4Slice := arena.GetChildSlice(1)
-	tempVar3.Children = tempVar4Slice
-	// line pages/home.pk:47
-	tempVar5 := arena.GetNode()
-	tempVar5.NodeType = pikoruntime.NodeText
-	tempVar6 := arena.GetDirectWriter()
-	tempVar6.AppendEscapeString(pageData.Heading)
-	tempVar5.TextContentWriter = tempVar6
-	tempVar3.Children = append(tempVar3.Children, tempVar5)
-	tempVar1.Children = append(tempVar1.Children, tempVar3)
-	rootAST.RootNodes = append(rootAST.RootNodes, tempVar1)
+	rootAST := pikoruntime.GetTemplateAST()
+	_ps1 := pikoBodyStatePool.Get().(*pikoBodyState)
+	_ps1.pageData = pageData
+	rootAST.SetDirectBody(_ps1.WriteDirectBody, _ps1.Release)
 	_ = pageData
 	_ = pageMeta
 	_ = mainCachePolicy
 	internalMetaResult := pikoruntime.InternalMetadata{Metadata: pageMeta, CachePolicy: mainCachePolicy, AssetRefs: nil, CustomTags: customTags}
 	return rootAST, internalMetaResult, diagnostics
 }
+func RenderDirect(r *piko.RequestData, propsData any, _pikoEC *pikoruntime.DirectEmitContext) (internalMetaResult pikoruntime.InternalMetadata, diagnostics []*pikoruntime.RuntimeDiagnostic) {
+	props := piko.NoProps{}
+	if propsData != nil {
+		p, ok := propsData.(piko.NoProps)
+		if ok {
+			props = p
+		}
+	}
+	pageData, pageMeta, renderErr := Render(r, props)
+	if renderErr != nil {
+		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, renderErr.Error(), "R001", "", "Render() error", 0, 0)
+		return pikoruntime.InternalMetadata{RenderError: renderErr}, diagnostics
+	}
+	mainCachePolicy := CachePolicy()
+	if pageMeta.ServerRedirect != "" || pageMeta.ClientRedirect != "" {
+		return pikoruntime.InternalMetadata{Metadata: pageMeta, CachePolicy: mainCachePolicy, AssetRefs: nil, CustomTags: nil}, diagnostics
+	}
+	if r.Context().Err() != nil {
+		return pikoruntime.InternalMetadata{RenderError: r.Context().Err()}, diagnostics
+	}
+	{
+		_pikoBuf := _pikoEC.Buf
+		_pikoBuf = slices.Grow(_pikoBuf, 20)
+		_pikoBuf = append(_pikoBuf, "<div><h1>"...)
+		_pikoBuf = append(_pikoBuf, pageData.Heading...)
+		_pikoBuf = append(_pikoBuf, "</h1></div>"...)
+		_pikoEC.Buf = _pikoBuf
+	}
+	_ = pageData
+	_ = pageMeta
+	_ = mainCachePolicy
+	internalMetaResult = pikoruntime.InternalMetadata{Metadata: pageMeta, CachePolicy: mainCachePolicy, AssetRefs: nil, CustomTags: customTags}
+	return internalMetaResult, diagnostics
+}
 
-var (
-	staticAttrs_1 []pikoruntime.HTMLAttribute // SOURCE: pages/home.pk, LINE: 46
-	staticAttrs_2 []pikoruntime.HTMLAttribute // SOURCE: pages/home.pk, LINE: 47
-)
+type pikoBodyState struct {
+	pageData Response
+}
 
-func init() {
-	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_home_dab9c3dd"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}}
-	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_home_dab9c3dd"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0"}}
+var pikoBodyStatePool = sync.Pool{New: func() any {
+	return new(pikoBodyState)
+}}
+
+func (_pikoState *pikoBodyState) Release() {
+	if _pikoState == nil {
+		return
+	}
+	*_pikoState = pikoBodyState{}
+	pikoBodyStatePool.Put(_pikoState)
+}
+func (_pikoState *pikoBodyState) WriteDirectBody(_pikoEC *pikoruntime.DirectEmitContext) {
+	pageData := _pikoState.pageData
+	_pikoBuf := _pikoEC.Buf
+	_pikoBuf = slices.Grow(_pikoBuf, 20)
+	_pikoBuf = append(_pikoBuf, "<div><h1>"...)
+	_pikoBuf = append(_pikoBuf, pageData.Heading...)
+	_pikoBuf = append(_pikoBuf, "</h1></div>"...)
+	_pikoEC.Buf = _pikoBuf
 }
 func init() {
 	pikoruntime.RegisterASTFunc("pikotest_02_metadata_assertions/dist/pages/pages_home_dab9c3dd", BuildAST)
+	pikoruntime.RegisterDirectRenderFunc("pikotest_02_metadata_assertions/dist/pages/pages_home_dab9c3dd", RenderDirect)
 }

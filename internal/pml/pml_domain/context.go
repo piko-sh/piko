@@ -403,7 +403,9 @@ func parseInlineStyle(styleAttr string) map[string]string {
 	if styleAttr == "" {
 		return styles
 	}
-	for declaration := range strings.SplitSeq(styleAttr, ";") {
+	for remaining := styleAttr; remaining != ""; {
+		declaration, rest, _ := ast_domain.CutStyleDeclaration(remaining)
+		remaining = rest
 		parts := strings.SplitN(declaration, ":", 2)
 		if len(parts) == 2 {
 			property := strings.TrimSpace(parts[0])

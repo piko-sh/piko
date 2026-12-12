@@ -14,6 +14,11 @@ const (
 	WriterPartTypeFBBOOL          WriterPartTypeFB = 4
 	WriterPartTypeFBANY           WriterPartTypeFB = 5
 	WriterPartTypeFBESCAPE_STRING WriterPartTypeFB = 6
+	WriterPartTypeFBFNV_STRING    WriterPartTypeFB = 7
+	WriterPartTypeFBFNV_FLOAT     WriterPartTypeFB = 8
+	WriterPartTypeFBFNV_ANY       WriterPartTypeFB = 9
+	WriterPartTypeFBBYTES         WriterPartTypeFB = 10
+	WriterPartTypeFBESCAPE_BYTES  WriterPartTypeFB = 11
 )
 
 var EnumNamesWriterPartTypeFB = map[WriterPartTypeFB]string{
@@ -24,6 +29,11 @@ var EnumNamesWriterPartTypeFB = map[WriterPartTypeFB]string{
 	WriterPartTypeFBBOOL:          "BOOL",
 	WriterPartTypeFBANY:           "ANY",
 	WriterPartTypeFBESCAPE_STRING: "ESCAPE_STRING",
+	WriterPartTypeFBFNV_STRING:    "FNV_STRING",
+	WriterPartTypeFBFNV_FLOAT:     "FNV_FLOAT",
+	WriterPartTypeFBFNV_ANY:       "FNV_ANY",
+	WriterPartTypeFBBYTES:         "BYTES",
+	WriterPartTypeFBESCAPE_BYTES:  "ESCAPE_BYTES",
 }
 
 var EnumValuesWriterPartTypeFB = map[string]WriterPartTypeFB{
@@ -34,6 +44,11 @@ var EnumValuesWriterPartTypeFB = map[string]WriterPartTypeFB{
 	"BOOL":          WriterPartTypeFBBOOL,
 	"ANY":           WriterPartTypeFBANY,
 	"ESCAPE_STRING": WriterPartTypeFBESCAPE_STRING,
+	"FNV_STRING":    WriterPartTypeFBFNV_STRING,
+	"FNV_FLOAT":     WriterPartTypeFBFNV_FLOAT,
+	"FNV_ANY":       WriterPartTypeFBFNV_ANY,
+	"BYTES":         WriterPartTypeFBBYTES,
+	"ESCAPE_BYTES":  WriterPartTypeFBESCAPE_BYTES,
 }
 
 func (v WriterPartTypeFB) String() string {

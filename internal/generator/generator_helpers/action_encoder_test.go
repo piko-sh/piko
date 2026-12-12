@@ -460,7 +460,7 @@ func TestActionPayload_UnicodeRoundTripsThroughClientDecode(t *testing.T) {
 			}
 
 			encodings := map[string]string{
-				"static": EncodeStaticActionPayload(payload),
+				"static": encodeActionPayloadString(payload),
 			}
 
 			pooled := EncodeActionPayloadBytes(payload)
@@ -493,7 +493,7 @@ func TestActionPayload_EncodedJSONIsASCII(t *testing.T) {
 			t.Parallel()
 
 			var buffer []byte
-			encodeString(&buffer, testCase.value)
+			ast_domain.EscapeActionJSONString(&buffer, testCase.value)
 			for index, octet := range buffer {
 				require.Less(t, octet, byte(utf8.RuneSelf), "byte %d of %q is not ASCII", index, buffer)
 			}
@@ -515,7 +515,7 @@ func TestActionPayload_NestedValuesRoundTripThroughClientDecode(t *testing.T) {
 		}},
 	}
 
-	decoded := clientDecodeActionPayload(t, EncodeStaticActionPayload(payload))
+	decoded := clientDecodeActionPayload(t, encodeActionPayloadString(payload))
 
 	require.Len(t, decoded.Arguments, 1)
 	assert.Equal(t, map[string]any{
@@ -538,7 +538,7 @@ func TestActionPayload_MatchesFrontendDecoderFixture(t *testing.T) {
 
 	assert.Equal(t,
 		"eyJmIjoic2F2ZV9ub3RlIiwiYSI6W3sidCI6InMiLCJ2IjoiY2FmXHUwMGU5IGNyXHUwMGU4bWUifSx7InQiOiJzIiwidiI6Ilx1Njc3MVx1NGVhY1x1MzBiZlx1MzBlZlx1MzBmYyJ9LHsidCI6InMiLCJ2IjoiXHVkODNkXHVkZTgwIGxhdW5jaCBcdWQ4M2RcdWRjNjlcdTIwMGRcdWQ4M2RcdWRjYmIifV19",
-		EncodeStaticActionPayload(payload),
+		encodeActionPayloadString(payload),
 		"frontend/core/src/services/DOMBinder.spec.ts decodes this exact payload")
 }
 
@@ -546,7 +546,7 @@ func TestActionPayload_SupplementaryRunesUseSurrogatePairs(t *testing.T) {
 	t.Parallel()
 
 	var buffer []byte
-	escapeJSONString(&buffer, "🚀é")
+	ast_domain.EscapeActionJSONString(&buffer, "🚀é")
 
 	assert.Equal(t, `\ud83d\ude80\u00e9`, string(buffer))
 }
@@ -565,7 +565,7 @@ func FuzzActionPayloadRoundTripsThroughClientDecode(f *testing.F) {
 		}
 		want := expectedClientString(value)
 
-		staticDecoded := clientDecodeActionPayload(t, EncodeStaticActionPayload(payload))
+		staticDecoded := clientDecodeActionPayload(t, encodeActionPayloadString(payload))
 		require.Equal(t, want, staticDecoded.Function)
 		require.Len(t, staticDecoded.Arguments, 1)
 		require.Equal(t, want, staticDecoded.Arguments[0].Value)
@@ -576,4 +576,11 @@ func FuzzActionPayloadRoundTripsThroughClientDecode(f *testing.F) {
 		pooledDecoded := clientDecodeActionPayload(t, pooledEncoded)
 		require.Equal(t, staticDecoded, pooledDecoded)
 	})
+}
+
+func encodeActionPayloadString(payload pagecontract_dto.ActionPayload) string {
+	var buffer []byte
+	encodePayloadJSON(&buffer, &payload)
+	encodeBase64InPlace(&buffer)
+	return string(buffer)
 }

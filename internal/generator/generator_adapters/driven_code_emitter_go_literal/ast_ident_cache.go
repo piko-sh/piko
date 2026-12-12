@@ -61,12 +61,13 @@ func init() {
 		FieldNameValue,
 
 		"TemplateAST", "TemplateNode", "HTMLAttribute", "RuntimeDiagnostic",
+		qualifiedHTMLAttributeType, qualifiedTemplateNodeType,
 		"InternalMetadata", "AssetRef", "ActionArgument", "ActionPayload",
 		"RequestData", NoPropsTypeName, "Metadata",
 
 		"GetNode", "GetTemplateAST", "GetRootNodesSlice", "GetDirectWriter",
 		"GetRuntimeAnnotation", "GetStaticCollectionItem", "AppendDiagnostic",
-		"EvaluateTruthiness", "ValueToString", "SetLocalStoreFromMap",
+		"EvaluateTruthiness", "EvaluateStringTruthiness", "ValueToString", "SetLocalStoreFromMap",
 		"WithCollectionData", "CollectionData", "URL", "Path",
 		"GetArena", "SetArena",
 
@@ -77,7 +78,7 @@ func init() {
 		"sortedKeys", "k", "sort", "Strings", "DeepClone",
 		"pageData", "renderErr",
 		"rootMap", "pageVal", "json", "base64",
-		"strconv", "interface{}",
+		"strconv", "any",
 	}
 
 	for _, name := range domainIdentifiers {

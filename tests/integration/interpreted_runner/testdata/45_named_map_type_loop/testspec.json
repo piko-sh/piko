@@ -1,0 +1,7 @@
+{
+  "description": "Tests p-for loops over named map and named slice types, which must be looked through to their underlying types for iteration and loop variable types.",
+  "requestURL": "/main",
+  "expectedStatus": 200,
+  "shouldError": false,
+  "isFragment": false
+}

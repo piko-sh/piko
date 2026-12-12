@@ -54,7 +54,7 @@ func TestWithSitemapURLProvider(t *testing.T) {
 	opt(c)
 
 	require.NotNil(t, c.seoURLProvider)
-	urls, err := c.seoURLProvider.SitemapURLs(context.Background())
+	urls, err := c.seoURLProvider.SitemapURLs(t.Context())
 	require.NoError(t, err)
 	assert.True(t, called)
 	require.Len(t, urls, 1)
@@ -312,7 +312,7 @@ func TestWithExperimentalPrerendering_True(t *testing.T) {
 	opt := WithExperimentalPrerendering(true)
 	opt(c)
 
-	assert.True(t, c.experimentalPrerendering)
+	assert.True(t, c.IsExperimentalPrerenderingEnabled())
 }
 
 func TestWithExperimentalPrerendering_False(t *testing.T) {
@@ -322,7 +322,7 @@ func TestWithExperimentalPrerendering_False(t *testing.T) {
 	opt := WithExperimentalPrerendering(false)
 	opt(c)
 
-	assert.False(t, c.experimentalPrerendering)
+	assert.False(t, c.IsExperimentalPrerenderingEnabled())
 }
 
 func TestWithExperimentalPrerendering_ToggleTrueThenFalse(t *testing.T) {
@@ -330,17 +330,17 @@ func TestWithExperimentalPrerendering_ToggleTrueThenFalse(t *testing.T) {
 	c := NewContainer()
 
 	WithExperimentalPrerendering(true)(c)
-	assert.True(t, c.experimentalPrerendering)
+	assert.True(t, c.IsExperimentalPrerenderingEnabled())
 
 	WithExperimentalPrerendering(false)(c)
-	assert.False(t, c.experimentalPrerendering)
+	assert.False(t, c.IsExperimentalPrerenderingEnabled())
 }
 
 func TestWithExperimentalPrerendering_ViaNewContainer(t *testing.T) {
 	t.Parallel()
 	c := NewContainer(WithExperimentalPrerendering(true))
 
-	assert.True(t, c.experimentalPrerendering)
+	assert.True(t, c.IsExperimentalPrerenderingEnabled())
 }
 
 func TestWithExperimentalCommentStripping_True(t *testing.T) {
@@ -646,7 +646,7 @@ func TestExperimentalOptions_Combined(t *testing.T) {
 		WithExperimentalCommentStripping(true),
 	)
 
-	assert.True(t, c.experimentalPrerendering)
+	assert.True(t, c.IsExperimentalPrerenderingEnabled())
 	assert.True(t, c.experimentalCommentStripping)
 }
 
@@ -699,4 +699,14 @@ func TestHasExternalModuleComponents_Empty(t *testing.T) {
 	c := NewContainer()
 
 	assert.False(t, c.hasExternalModuleComponents())
+}
+
+func TestWithRenderArenaRetainedBytes_RecordsTheBudget(t *testing.T) {
+	t.Parallel()
+
+	c := NewContainer(WithRenderArenaRetainedBytes(32 << 20))
+
+	require.NotNil(t, c.renderArenaRetainedBytes)
+	assert.Equal(t, int64(32<<20), *c.renderArenaRetainedBytes)
+	assert.Nil(t, NewContainer().renderArenaRetainedBytes, "the default budget applies when no option sets one")
 }

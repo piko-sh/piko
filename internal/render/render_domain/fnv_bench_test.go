@@ -22,27 +22,29 @@ package render_domain
 
 import (
 	"bytes"
+	"math"
 	"sync"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	qt "github.com/valyala/quicktemplate"
 	"piko.sh/piko/internal/ast/ast_domain"
 )
 
-func writeFNVOriginal(s string, qw *qt.Writer) {
-	qw.N().SZ(ast_domain.AppendFNVString(nil, s))
-}
-
 var (
-	hexStrings = [16]string{"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"}
-	hexPairs   [256]string
-	fnvBufPool = sync.Pool{
+	hexStrings    = [16]string{"0", "1", "2", "3", "4", "5", "6", "7", "8", "9", "a", "b", "c", "d", "e", "f"}
+	hexPairs      [256]string
+	fnvBufferPool = sync.Pool{
 		New: func() any {
 			return new(make([]byte, 8))
 		},
 	}
 	hexTableLocal = [16]byte{'0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'}
 )
+
+func writeFNVOriginal(s string, qw *qt.Writer) {
+	qw.N().SZ(ast_domain.AppendFNVString(nil, s))
+}
 
 func writeFNVHexStrings(sum uint32, qw *qt.Writer) {
 	w := qw.N()
@@ -72,9 +74,9 @@ func writeFNVHexPairs(sum uint32, qw *qt.Writer) {
 }
 
 func writeFNVPooled(sum uint32, qw *qt.Writer) {
-	bufferPointer, ok := fnvBufPool.Get().(*[]byte)
+	bufferPointer, ok := fnvBufferPool.Get().(*[]byte)
 	if !ok {
-		panic("fnvBufPool returned wrong type")
+		panic("fnvBufferPool returned wrong type")
 	}
 	buffer := *bufferPointer
 
@@ -89,7 +91,7 @@ func writeFNVPooled(sum uint32, qw *qt.Writer) {
 
 	qw.N().SZ(buffer)
 
-	fnvBufPool.Put(bufferPointer)
+	fnvBufferPool.Put(bufferPointer)
 }
 
 func getFNVSum(s string) uint32 {
@@ -319,11 +321,11 @@ func TestFNVApproachesProduceSameOutput(t *testing.T) {
 	testString := "test-string-for-hashing"
 	sum := getFNVSum(testString)
 
-	var buf1, buf2, buf3, buf4 bytes.Buffer
-	qw1 := qt.AcquireWriter(&buf1)
-	qw2 := qt.AcquireWriter(&buf2)
-	qw3 := qt.AcquireWriter(&buf3)
-	qw4 := qt.AcquireWriter(&buf4)
+	var buffer1, buffer2, buffer3, buffer4 bytes.Buffer
+	qw1 := qt.AcquireWriter(&buffer1)
+	qw2 := qt.AcquireWriter(&buffer2)
+	qw3 := qt.AcquireWriter(&buffer3)
+	qw4 := qt.AcquireWriter(&buffer4)
 
 	writeFNVOriginal(testString, qw1)
 	writeFNVHexStrings(sum, qw2)
@@ -335,20 +337,10 @@ func TestFNVApproachesProduceSameOutput(t *testing.T) {
 	qt.ReleaseWriter(qw3)
 	qt.ReleaseWriter(qw4)
 
-	original := buf1.String()
-	hexStringsOut := buf2.String()
-	hexPairsOut := buf3.String()
-	pooledOut := buf4.String()
-
-	if original != hexStringsOut {
-		t.Errorf("HexStrings mismatch: got %q, want %q", hexStringsOut, original)
-	}
-	if original != hexPairsOut {
-		t.Errorf("HexPairs mismatch: got %q, want %q", hexPairsOut, original)
-	}
-	if original != pooledOut {
-		t.Errorf("Pooled mismatch: got %q, want %q", pooledOut, original)
-	}
+	original := buffer1.String()
+	assert.Equal(t, original, buffer2.String(), "HexStrings mismatch")
+	assert.Equal(t, original, buffer3.String(), "HexPairs mismatch")
+	assert.Equal(t, original, buffer4.String(), "Pooled mismatch")
 
 	t.Logf("All approaches produce: %q", original)
 }
@@ -357,57 +349,45 @@ func TestWriteWriterPartFNV(t *testing.T) {
 	testString := "test-string-for-hashing"
 	expectedHash := "a1d4e13a"
 
-	var buf1 bytes.Buffer
-	qw1 := qt.AcquireWriter(&buf1)
+	var buffer1 bytes.Buffer
+	qw1 := qt.AcquireWriter(&buffer1)
 	part1 := &ast_domain.WriterPart{
 		Type:        ast_domain.WriterPartFNVString,
 		StringValue: testString,
 	}
 	writeWriterPart(part1, qw1)
 	qt.ReleaseWriter(qw1)
+	assert.Equal(t, expectedHash, buffer1.String())
 
-	if got := buf1.String(); got != expectedHash {
-		t.Errorf("WriterPartFNVString: got %q, want %q", got, expectedHash)
-	}
-
-	var buf2 bytes.Buffer
-	qw2 := qt.AcquireWriter(&buf2)
+	var buffer2 bytes.Buffer
+	qw2 := qt.AcquireWriter(&buffer2)
 	part2 := &ast_domain.WriterPart{
-		Type:       ast_domain.WriterPartFNVFloat,
-		FloatValue: 3.14159,
+		Type:     ast_domain.WriterPartFNVFloat,
+		NumValue: math.Float64bits(3.14159),
 	}
 	writeWriterPart(part2, qw2)
 	qt.ReleaseWriter(qw2)
+	assert.Len(t, buffer2.String(), 8)
 
-	if len(buf2.String()) != 8 {
-		t.Errorf("WriterPartFNVFloat: expected 8 chars, got %d", len(buf2.String()))
-	}
-
-	var buf3 bytes.Buffer
-	qw3 := qt.AcquireWriter(&buf3)
+	var buffer3 bytes.Buffer
+	qw3 := qt.AcquireWriter(&buffer3)
 	part3 := &ast_domain.WriterPart{
 		Type:     ast_domain.WriterPartFNVAny,
 		AnyValue: testString,
 	}
 	writeWriterPart(part3, qw3)
 	qt.ReleaseWriter(qw3)
+	assert.Equal(t, expectedHash, buffer3.String())
 
-	if got := buf3.String(); got != expectedHash {
-		t.Errorf("WriterPartFNVAny: got %q, want %q", got, expectedHash)
-	}
-
-	var buf4 bytes.Buffer
-	qw4 := qt.AcquireWriter(&buf4)
+	var buffer4 bytes.Buffer
+	qw4 := qt.AcquireWriter(&buffer4)
 	part4 := &ast_domain.WriterPart{
 		Type:     ast_domain.WriterPartFNVAny,
 		AnyValue: nil,
 	}
 	writeWriterPart(part4, qw4)
 	qt.ReleaseWriter(qw4)
-
-	if got := buf4.String(); got != "" {
-		t.Errorf("WriterPartFNVAny with nil: got %q, want empty", got)
-	}
+	assert.Empty(t, buffer4.String())
 }
 
 func BenchmarkWriteWriterPartFNVString(b *testing.B) {

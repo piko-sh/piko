@@ -40,7 +40,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -59,7 +59,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_layout_ee037d9aData_layout_1745aa65, partials_layout_ee037d9aMeta_layout_1745aa65, partials_layout_ee037d9aErr_layout_1745aa65 := partials_layout_ee037d9a.Render(r, props_layout_1745aa65)
 	if partials_layout_ee037d9aErr_layout_1745aa65 != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_layout_ee037d9aErr_layout_1745aa65.Error(), "R002", "", "Partial Render() error for partials_layout_ee037d9a", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_layout_ee037d9aErr_layout_1745aa65}, diagnostics
 	}
 	_ = partials_layout_ee037d9aData_layout_1745aa65
 	_ = partials_layout_ee037d9aMeta_layout_1745aa65
@@ -117,6 +117,7 @@ func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_layout_ee037d9a"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "layout"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "layout-container"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.TagName = "header"
 	staticNode_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
 	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_layout_ee037d9a"})
@@ -125,6 +126,7 @@ func init() {
 	staticNode_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_1_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_1_child_0.NodeType = pikoruntime.NodeElement
+	staticNode_1_child_0.IsHoisted = true
 	staticNode_1_child_0.TagName = "span"
 	staticNode_1_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
 	staticNode_1_child_0.Attributes = append(staticNode_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_layout_ee037d9a"})
@@ -133,11 +135,13 @@ func init() {
 	staticNode_1_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_1_child_0_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_1_child_0_child_0.NodeType = pikoruntime.NodeText
+	staticNode_1_child_0_child_0.IsHoisted = true
 	staticNode_1_child_0_child_0.TextContent = "Site Header"
 	staticNode_1_child_0.Children = append(staticNode_1_child_0.Children, staticNode_1_child_0_child_0)
 	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_0)
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
+	staticNode_2.IsHoisted = true
 	staticNode_2.TagName = "main"
 	staticNode_2.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
 	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_layout_ee037d9a"})
@@ -146,6 +150,7 @@ func init() {
 	staticNode_2.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_2_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_2_child_0.NodeType = pikoruntime.NodeElement
+	staticNode_2_child_0.IsHoisted = true
 	staticNode_2_child_0.TagName = "section"
 	staticNode_2_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
 	staticNode_2_child_0.Attributes = append(staticNode_2_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_layout_ee037d9a pages_main_594861c5"})
@@ -154,6 +159,7 @@ func init() {
 	staticNode_2_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 3)
 	staticNode_2_child_0_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_2_child_0_child_0.NodeType = pikoruntime.NodeElement
+	staticNode_2_child_0_child_0.IsHoisted = true
 	staticNode_2_child_0_child_0.TagName = "h1"
 	staticNode_2_child_0_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
 	staticNode_2_child_0_child_0.Attributes = append(staticNode_2_child_0_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
@@ -162,11 +168,13 @@ func init() {
 	staticNode_2_child_0_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_2_child_0_child_0_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_2_child_0_child_0_child_0.NodeType = pikoruntime.NodeText
+	staticNode_2_child_0_child_0_child_0.IsHoisted = true
 	staticNode_2_child_0_child_0_child_0.TextContent = "Page Title"
 	staticNode_2_child_0_child_0.Children = append(staticNode_2_child_0_child_0.Children, staticNode_2_child_0_child_0_child_0)
 	staticNode_2_child_0.Children = append(staticNode_2_child_0.Children, staticNode_2_child_0_child_0)
 	staticNode_2_child_0_child_1 = &pikoruntime.TemplateNode{}
 	staticNode_2_child_0_child_1.NodeType = pikoruntime.NodeElement
+	staticNode_2_child_0_child_1.IsHoisted = true
 	staticNode_2_child_0_child_1.TagName = "div"
 	staticNode_2_child_0_child_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
 	staticNode_2_child_0_child_1.Attributes = append(staticNode_2_child_0_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
@@ -175,6 +183,7 @@ func init() {
 	staticNode_2_child_0_child_1.Children = make([]*pikoruntime.TemplateNode, 0, 2)
 	staticNode_2_child_0_child_1_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_2_child_0_child_1_child_0.NodeType = pikoruntime.NodeElement
+	staticNode_2_child_0_child_1_child_0.IsHoisted = true
 	staticNode_2_child_0_child_1_child_0.TagName = "p"
 	staticNode_2_child_0_child_1_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
 	staticNode_2_child_0_child_1_child_0.Attributes = append(staticNode_2_child_0_child_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
@@ -183,11 +192,13 @@ func init() {
 	staticNode_2_child_0_child_1_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_2_child_0_child_1_child_0_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_2_child_0_child_1_child_0_child_0.NodeType = pikoruntime.NodeText
+	staticNode_2_child_0_child_1_child_0_child_0.IsHoisted = true
 	staticNode_2_child_0_child_1_child_0_child_0.TextContent = "This card is in the PAGE, not the layout."
 	staticNode_2_child_0_child_1_child_0.Children = append(staticNode_2_child_0_child_1_child_0.Children, staticNode_2_child_0_child_1_child_0_child_0)
 	staticNode_2_child_0_child_1.Children = append(staticNode_2_child_0_child_1.Children, staticNode_2_child_0_child_1_child_0)
 	staticNode_2_child_0_child_1_child_1 = &pikoruntime.TemplateNode{}
 	staticNode_2_child_0_child_1_child_1.NodeType = pikoruntime.NodeElement
+	staticNode_2_child_0_child_1_child_1.IsHoisted = true
 	staticNode_2_child_0_child_1_child_1.TagName = "p"
 	staticNode_2_child_0_child_1_child_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
 	staticNode_2_child_0_child_1_child_1.Attributes = append(staticNode_2_child_0_child_1_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
@@ -196,12 +207,14 @@ func init() {
 	staticNode_2_child_0_child_1_child_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_2_child_0_child_1_child_1_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_2_child_0_child_1_child_1_child_0.NodeType = pikoruntime.NodeText
+	staticNode_2_child_0_child_1_child_1_child_0.IsHoisted = true
 	staticNode_2_child_0_child_1_child_1_child_0.TextContent = "It should have the PAGE&#39;s partial scope."
 	staticNode_2_child_0_child_1_child_1.Children = append(staticNode_2_child_0_child_1_child_1.Children, staticNode_2_child_0_child_1_child_1_child_0)
 	staticNode_2_child_0_child_1.Children = append(staticNode_2_child_0_child_1.Children, staticNode_2_child_0_child_1_child_1)
 	staticNode_2_child_0.Children = append(staticNode_2_child_0.Children, staticNode_2_child_0_child_1)
 	staticNode_2_child_0_child_2 = &pikoruntime.TemplateNode{}
 	staticNode_2_child_0_child_2.NodeType = pikoruntime.NodeElement
+	staticNode_2_child_0_child_2.IsHoisted = true
 	staticNode_2_child_0_child_2.TagName = "span"
 	staticNode_2_child_0_child_2.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
 	staticNode_2_child_0_child_2.Attributes = append(staticNode_2_child_0_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
@@ -210,12 +223,14 @@ func init() {
 	staticNode_2_child_0_child_2.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_2_child_0_child_2_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_2_child_0_child_2_child_0.NodeType = pikoruntime.NodeText
+	staticNode_2_child_0_child_2_child_0.IsHoisted = true
 	staticNode_2_child_0_child_2_child_0.TextContent = "Helper text from page"
 	staticNode_2_child_0_child_2.Children = append(staticNode_2_child_0_child_2.Children, staticNode_2_child_0_child_2_child_0)
 	staticNode_2_child_0.Children = append(staticNode_2_child_0.Children, staticNode_2_child_0_child_2)
 	staticNode_2.Children = append(staticNode_2.Children, staticNode_2_child_0)
 	staticNode_3 = &pikoruntime.TemplateNode{}
 	staticNode_3.NodeType = pikoruntime.NodeElement
+	staticNode_3.IsHoisted = true
 	staticNode_3.TagName = "footer"
 	staticNode_3.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
 	staticNode_3.Attributes = append(staticNode_3.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_layout_ee037d9a"})
@@ -224,6 +239,7 @@ func init() {
 	staticNode_3.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_3_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_3_child_0.NodeType = pikoruntime.NodeElement
+	staticNode_3_child_0.IsHoisted = true
 	staticNode_3_child_0.TagName = "span"
 	staticNode_3_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
 	staticNode_3_child_0.Attributes = append(staticNode_3_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_layout_ee037d9a"})
@@ -232,6 +248,7 @@ func init() {
 	staticNode_3_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_3_child_0_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_3_child_0_child_0.NodeType = pikoruntime.NodeText
+	staticNode_3_child_0_child_0.IsHoisted = true
 	staticNode_3_child_0_child_0.TextContent = "Site Footer"
 	staticNode_3_child_0.Children = append(staticNode_3_child_0.Children, staticNode_3_child_0_child_0)
 	staticNode_3.Children = append(staticNode_3.Children, staticNode_3_child_0)

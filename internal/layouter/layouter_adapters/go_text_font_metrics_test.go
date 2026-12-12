@@ -20,6 +20,7 @@ package layouter_adapters
 
 import (
 	"bytes"
+	"math"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -29,10 +30,12 @@ import (
 	"github.com/go-text/typesetting/shaping"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"golang.org/x/image/math/fixed"
 
 	"piko.sh/piko/internal/fonts"
 	"piko.sh/piko/internal/layouter/layouter_domain"
 	"piko.sh/piko/internal/layouter/layouter_dto"
+	"piko.sh/piko/internal/mem"
 )
 
 const (
@@ -282,6 +285,92 @@ func TestGoTextFontMetrics_ShapeAndMeasureText_NoFonts(t *testing.T) {
 	assert.InDelta(t, 2*10*fallbackAdvanceFraction, width, 1e-9)
 }
 
+func TestGoTextFontMetrics_ShapeAndMeasureText_CachesResults(t *testing.T) {
+	t.Parallel()
+
+	metrics := newTestMetrics(t, staticNotoEntries()...)
+	descriptor := layouter_domain.FontDescriptor{Family: fonts.NotoSansFamilyName, Weight: 400}
+
+	firstGlyphs, firstWidth := metrics.ShapeAndMeasureText(descriptor, 12, "cached", layouter_domain.DirectionLTR)
+	secondGlyphs, secondWidth := metrics.ShapeAndMeasureText(descriptor, 12, "cached", layouter_domain.DirectionLTR)
+
+	require.NotEmpty(t, firstGlyphs)
+	assert.Same(t, &firstGlyphs[0], &secondGlyphs[0])
+	assert.InDelta(t, firstWidth, secondWidth, 1e-9)
+	assert.Len(t, metrics.shapeCache, 1)
+
+	_, otherSizeWidth := metrics.ShapeAndMeasureText(descriptor, 24, "cached", layouter_domain.DirectionLTR)
+	assert.Greater(t, otherSizeWidth, firstWidth)
+	assert.Len(t, metrics.shapeCache, 2)
+}
+
+func TestGoTextFontMetrics_ShapeAndMeasureText_CacheKeyOwnsText(t *testing.T) {
+	t.Parallel()
+
+	metrics := newTestMetrics(t, staticNotoEntries()...)
+	descriptor := layouter_domain.FontDescriptor{Family: fonts.NotoSansFamilyName, Weight: 400}
+
+	buffer := []byte("owned")
+	metrics.ShapeAndMeasureText(descriptor, 12, mem.String(buffer), layouter_domain.DirectionLTR)
+	copy(buffer, "xxxxx")
+
+	require.Len(t, metrics.shapeCache, 1)
+	for key := range metrics.shapeCache {
+		assert.Equal(t, "owned", key.text)
+	}
+}
+
+func TestGoTextFontMetrics_ShapeAndMeasureText_SkipsLongText(t *testing.T) {
+	t.Parallel()
+
+	metrics := newTestMetrics(t, staticNotoEntries()...)
+	descriptor := layouter_domain.FontDescriptor{Family: fonts.NotoSansFamilyName, Weight: 400}
+	longText := strings.Repeat("a", shapeCacheMaxTextBytes+1)
+
+	glyphs, width := metrics.ShapeAndMeasureText(descriptor, 12, longText, layouter_domain.DirectionLTR)
+
+	assert.Len(t, glyphs, shapeCacheMaxTextBytes+1)
+	assert.Positive(t, width)
+	assert.Empty(t, metrics.shapeCache)
+}
+
+func TestGoTextFontMetrics_StoreShapeResult_EmptiesWhenFull(t *testing.T) {
+	t.Parallel()
+
+	metrics := newTestMetrics(t, staticNotoEntries()...)
+	for index := range shapeCacheMaxEntries {
+		metrics.storeShapeResult(shapeCacheKey{record: nil, text: "", size: float64(index), direction: layouter_domain.DirectionLTR}, shapeCacheEntry{glyphs: nil, width: 1})
+	}
+	require.Len(t, metrics.shapeCache, shapeCacheMaxEntries)
+
+	key := shapeCacheKey{record: nil, text: "next", size: 1, direction: layouter_domain.DirectionLTR}
+	metrics.storeShapeResult(key, shapeCacheEntry{glyphs: nil, width: 2})
+
+	assert.Len(t, metrics.shapeCache, 1)
+	entry, found := metrics.lookupShapeResult(key)
+	assert.True(t, found)
+	assert.InDelta(t, 2.0, entry.width, 1e-9)
+}
+
+func TestGoTextFontMetrics_ShapeAndMeasureText_ConcurrentCacheUse(t *testing.T) {
+	t.Parallel()
+
+	metrics := newTestMetrics(t, staticNotoEntries()...)
+	descriptor := layouter_domain.FontDescriptor{Family: fonts.NotoSansFamilyName, Weight: 400}
+	_, wantWidth := metrics.ShapeAndMeasureText(descriptor, 12, "shared words", layouter_domain.DirectionLTR)
+
+	var waitGroup sync.WaitGroup
+	for range 8 {
+		waitGroup.Go(func() {
+			for range 50 {
+				_, width := metrics.ShapeAndMeasureText(descriptor, 12, "shared words", layouter_domain.DirectionLTR)
+				assert.InDelta(t, wantWidth, width, 1e-9)
+			}
+		})
+	}
+	waitGroup.Wait()
+}
+
 func TestGoTextFontMetrics_VariableWeightsShapeIndependentlyOfOrder(t *testing.T) {
 	t.Parallel()
 
@@ -380,8 +469,10 @@ func TestGoTextFontMetrics_GetMetrics_WithoutExtents(t *testing.T) {
 		fonts: map[fontKey]*fontRecord{
 			{family: "Bare", weight: 400}: {family: "Bare", weight: 400, unitsPerEm: 2048, hasExtents: false},
 		},
-		sessions: sync.Pool{},
-		fallback: nil,
+		sessions:     sync.Pool{},
+		shapeCache:   nil,
+		fallback:     nil,
+		shapeCacheMu: sync.RWMutex{},
 	}
 
 	result := metrics.GetMetrics(layouter_domain.FontDescriptor{Family: "Bare", Weight: 400}, 10)
@@ -531,7 +622,7 @@ func TestGoTextFontMetrics_AcquireSession(t *testing.T) {
 		assert.NotNil(t, session.shapers)
 	}
 
-	empty := &GoTextFontMetrics{fonts: nil, sessions: sync.Pool{}, fallback: nil}
+	empty := &GoTextFontMetrics{fonts: nil, sessions: sync.Pool{}, shapeCache: nil, fallback: nil, shapeCacheMu: sync.RWMutex{}}
 	assert.NotNil(t, empty.acquireSession())
 }
 
@@ -612,4 +703,40 @@ func TestGoTextFontMetrics_ShapeAndMeasureText_ControlCharactersShapeAsSpaces(t 
 		}, text)
 		assert.InDelta(t, metrics.MeasureText(descriptor, 12, spaced, layouter_domain.DirectionLTR), width, 1e-9)
 	}
+}
+
+func TestGoTextFontMetrics_ShapeCacheByteBudgetAndInvalidSizes(t *testing.T) {
+	t.Parallel()
+
+	metrics := newTestMetrics(t, staticNotoEntries()...)
+	descriptor := layouter_domain.FontDescriptor{Family: fonts.NotoSansFamilyName, Weight: 400}
+
+	for _, invalidSize := range []float64{math.NaN(), math.Inf(1), math.Inf(-1), 0, -12} {
+		_, _ = metrics.ShapeAndMeasureText(descriptor, invalidSize, "invalid", layouter_domain.DirectionLTR)
+	}
+	metrics.shapeCacheMu.RLock()
+	assert.Empty(t, metrics.shapeCache, "invalid font sizes must not populate shapeCache")
+	assert.Zero(t, metrics.shapeCacheBytes)
+	metrics.shapeCacheMu.RUnlock()
+
+	metrics.shapeCacheMaxBytes = 1024
+	for index := range 20 {
+		word := strings.Repeat(string(rune('a'+index%26)), 8)
+		_, _ = metrics.ShapeAndMeasureText(descriptor, 12, word, layouter_domain.DirectionLTR)
+	}
+	metrics.shapeCacheMu.RLock()
+	assert.LessOrEqual(t, metrics.shapeCacheBytes, 1024, "shapeCache must respect configured byte cap")
+	metrics.shapeCacheMu.RUnlock()
+}
+
+func TestCSSPixelsToFixedSize_ClampsSafely(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, fixed.Int26_6(0), cssPixelsToFixedSize(math.NaN()))
+	assert.Equal(t, fixed.Int26_6(0), cssPixelsToFixedSize(math.Inf(1)))
+	assert.Equal(t, fixed.Int26_6(0), cssPixelsToFixedSize(math.Inf(-1)))
+	assert.Equal(t, fixed.Int26_6(0), cssPixelsToFixedSize(0))
+	assert.Equal(t, fixed.Int26_6(0), cssPixelsToFixedSize(-10))
+	assert.Equal(t, fixed.Int26_6(math.MaxInt32), cssPixelsToFixedSize(1e20))
+	assert.Equal(t, fixed.Int26_6(16*64), cssPixelsToFixedSize(16))
 }

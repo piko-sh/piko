@@ -34,6 +34,9 @@ const (
 	// defaultRootFontSize is the fallback root font size in points.
 	defaultRootFontSize = 12.0
 
+	// tagStyle is the HTML style element tag name.
+	tagStyle = "style"
+
 	// tagTable is the HTML table tag name.
 	tagTable = "table"
 
@@ -54,15 +57,36 @@ const (
 
 	// cssBorderWidth1px is the CSS border width for table cell borders.
 	cssBorderWidth1px = "1px"
+
+	// presAttrsScratchCapacity sizes the reusable presentational attribute buffer. Elements
+	// carry only a few mapped attributes.
+	presAttrsScratchCapacity = 8
 )
 
 // CSSResolutionAdapter implements StylesheetPort by delegating CSS parsing, selector
 // matching, and cascade resolution to the premailer, then converting the resolved
 // property maps into ComputedStyle values.
+//
+// An adapter reuses internal buffers between nodes, so it is not safe for concurrent use.
+// Make one adapter for each layout.
 type CSSResolutionAdapter struct {
 	// limits enforces the layout limits while resolving style values, or nil for the
 	// defaults.
 	limits *layouter_domain.LimitTracker
+
+	// presAttrsScratch is the reusable presentational attribute buffer for
+	// buildNodeProperties.
+	//
+	// Most nodes have no presentational attributes, so one map is reused instead of making a
+	// new map for every node. The buffer never leaves the adapter. Nodes that do have
+	// presentational attributes get their own copy.
+	presAttrsScratch map[string]string
+
+	// arena, when set with SetArena, serves the ComputedStyle for each node.
+	//
+	// Boxes copy styles by value, so the pointers stored in the StyleMap only need to live
+	// for the layout call. When nil, styles are allocated on the heap.
+	arena *layouter_domain.LayoutArena
 
 	// rootFontSize is the root font size in points used for rem unit resolution.
 	rootFontSize float64
@@ -87,7 +111,14 @@ func NewCSSResolutionAdapter(rootFontSize float64) *CSSResolutionAdapter {
 	if rootFontSize <= 0 {
 		rootFontSize = defaultRootFontSize
 	}
-	return &CSSResolutionAdapter{rootFontSize: rootFontSize, viewportWidth: 0, viewportHeight: 0, limits: nil}
+	return &CSSResolutionAdapter{
+		limits:           nil,
+		presAttrsScratch: nil,
+		arena:            nil,
+		rootFontSize:     rootFontSize,
+		viewportWidth:    0,
+		viewportHeight:   0,
+	}
 }
 
 // SetViewportDimensions configures the viewport dimensions used for resolving vw, vh,
@@ -109,24 +140,33 @@ func (a *CSSResolutionAdapter) SetLimitTracker(limits *layouter_domain.LimitTrac
 	a.limits = limits
 }
 
-// ResolveStyles resolves CSS styles for every node in the AST by delegating CSS parsing
-// and cascade resolution to the premailer, then converting the resolved property maps
-// into ComputedStyle values with inheritance.
+// SetArena sends the ComputedStyle allocation for each node to the given layout arena.
+// The caller must keep the arena alive until it has finished with the returned StyleMap.
 //
-// Takes tree (*ast_domain.TemplateAST) which is the parsed template AST to resolve styles
-// for.
-// Takes styling (string) which is the raw CSS text from style elements.
-// Takes additionalStylesheets ([]string) which provides extra stylesheet sources to
-// apply.
+// Takes arena (*layouter_domain.LayoutArena) which is the arena to allocate from.
+func (a *CSSResolutionAdapter) SetArena(arena *layouter_domain.LayoutArena) {
+	a.arena = arena
+}
+
+// ResolveStyles computes inherited styles for template nodes and pseudo-elements.
 //
-// Returns the computed StyleMap, PseudoStyleMap, and nil error on success.
+// CSS diagnostics are appended to tree. When configured with an arena, the caller must
+// keep the arena alive while using the returned styles.
+//
+// Takes tree (*ast_domain.TemplateAST) which supplies the nodes and receives diagnostics.
+// Takes styling (string) which contains the template's CSS.
+// Takes additionalStylesheets ([]string) which supplies extra CSS sources.
+//
+// Returns layouter_domain.StyleMap which maps nodes to computed styles.
+// Returns layouter_domain.PseudoStyleMap which maps pseudo-elements to computed styles.
+// Returns error which reports a CSS resolution failure.
 func (a *CSSResolutionAdapter) ResolveStyles(
 	ctx context.Context,
 	tree *ast_domain.TemplateAST,
 	styling string,
 	additionalStylesheets []string,
 ) (layouter_domain.StyleMap, layouter_domain.PseudoStyleMap, error) {
-	combinedCSS := a.buildCombinedCSS(styling, additionalStylesheets)
+	combinedCSS := a.buildCombinedCSS(tree, styling, additionalStylesheets)
 
 	pmOpts := []premailer.Option{
 		premailer.WithResolvePseudoElements(true),
@@ -156,14 +196,19 @@ func (a *CSSResolutionAdapter) ResolveStyles(
 	return styleMap, pseudoStyleMap, nil
 }
 
-// buildCombinedCSS concatenates the user-agent stylesheet, additional stylesheets, and
-// component styling into a single CSS string.
+// buildCombinedCSS concatenates the user-agent stylesheet, additional stylesheets,
+// component styling, and any embedded style elements in the AST into a single CSS string.
 //
+// Takes tree (*ast_domain.TemplateAST) which may hold embedded style elements.
 // Takes styling (string) which is the component's own CSS.
 // Takes additionalStylesheets ([]string) which provides extra CSS sources.
 //
 // Returns string which contains the combined CSS.
-func (*CSSResolutionAdapter) buildCombinedCSS(styling string, additionalStylesheets []string) string {
+func (*CSSResolutionAdapter) buildCombinedCSS(
+	tree *ast_domain.TemplateAST,
+	styling string,
+	additionalStylesheets []string,
+) string {
 	var builder strings.Builder
 	builder.WriteString(layouter_domain.UserAgentStylesheet)
 	for _, sheet := range additionalStylesheets {
@@ -174,6 +219,7 @@ func (*CSSResolutionAdapter) buildCombinedCSS(styling string, additionalStyleshe
 		builder.WriteByte('\n')
 		builder.WriteString(styling)
 	}
+	appendEmbeddedStyleCSS(&builder, tree)
 	return builder.String()
 }
 
@@ -188,7 +234,8 @@ func (*CSSResolutionAdapter) buildCombinedCSS(styling string, additionalStyleshe
 // Takes styleMap (layouter_domain.StyleMap) which accumulates resolved styles.
 // Takes pseudoStyleMap (layouter_domain.PseudoStyleMap) which accumulates pseudo-element
 // styles.
-// Takes parentMap (map) which maps each node to its parent.
+// Takes parentMap (map[*ast_domain.TemplateNode]*ast_domain.TemplateNode) which maps each
+// node to its parent.
 func (a *CSSResolutionAdapter) resolveSubtree(
 	ctx context.Context,
 	node *ast_domain.TemplateNode,
@@ -229,15 +276,21 @@ func (a *CSSResolutionAdapter) resolveSubtree(
 		Limits:               a.limits,
 	}
 
-	properties := buildNodeProperties(node, resolved.Elements[node], parentMap)
+	properties := a.buildNodeProperties(node, resolved.Elements[node], parentMap)
 	style := layouter_domain.ResolveStyle(properties, parentStyle, resolutionContext)
-	styleMap[node] = &style
+	var stored *layouter_domain.ComputedStyle
+	if a.arena != nil {
+		stored = a.arena.NewStyle(&style)
+	} else {
+		stored = new(style)
+	}
+	styleMap[node] = stored
 
-	a.resolvePseudoElements(node, &style, resolved, pseudoStyleMap, resolutionContext)
+	a.resolvePseudoElements(node, stored, resolved, pseudoStyleMap, resolutionContext)
 
 	for _, child := range node.Children {
 		parentMap[child] = node
-		a.resolveSubtree(ctx, child, &style, resolved, styleMap, pseudoStyleMap, parentMap)
+		a.resolveSubtree(ctx, child, stored, resolved, styleMap, pseudoStyleMap, parentMap)
 	}
 }
 
@@ -248,15 +301,21 @@ func (a *CSSResolutionAdapter) resolveSubtree(
 // Takes node (*ast_domain.TemplateNode) which is the element to inspect.
 // Takes cssProps (map[string]string) which contains the premailer-resolved CSS
 // properties, or nil if the node had no matching rules.
-// Takes parentMap (map) which maps each node to its parent for ancestor lookups.
+// Takes parentMap (map[*ast_domain.TemplateNode]*ast_domain.TemplateNode) which maps each
+// node to its parent for ancestor lookups.
 //
 // Returns map[string]string which contains the merged property map.
-func buildNodeProperties(
+func (a *CSSResolutionAdapter) buildNodeProperties(
 	node *ast_domain.TemplateNode,
 	cssProps map[string]string,
 	parentMap map[*ast_domain.TemplateNode]*ast_domain.TemplateNode,
 ) map[string]string {
-	presAttrs := make(map[string]string)
+	if a.presAttrsScratch == nil {
+		a.presAttrsScratch = make(map[string]string, presAttrsScratchCapacity)
+	} else {
+		clear(a.presAttrsScratch)
+	}
+	presAttrs := a.presAttrsScratch
 	mapPresentationalAttributes(node, presAttrs, parentMap)
 
 	if len(presAttrs) == 0 && cssProps == nil {
@@ -265,10 +324,6 @@ func buildNodeProperties(
 
 	if len(presAttrs) == 0 {
 		return cssProps
-	}
-
-	if cssProps == nil {
-		return presAttrs
 	}
 
 	merged := make(map[string]string, len(presAttrs)+len(cssProps))
@@ -314,6 +369,68 @@ func (*CSSResolutionAdapter) resolvePseudoElements(
 	if len(nodeMap) > 0 {
 		pseudoStyleMap[node] = nodeMap
 	}
+}
+
+// appendEmbeddedStyleCSS appends applicable style elements in document order.
+//
+// Takes builder (*strings.Builder) which receives the extracted CSS.
+// Takes tree (*ast_domain.TemplateAST) which may be nil when there are no embedded
+// styles.
+func appendEmbeddedStyleCSS(builder *strings.Builder, tree *ast_domain.TemplateAST) {
+	if tree == nil {
+		return
+	}
+	tree.Walk(func(node *ast_domain.TemplateNode) bool {
+		appendEmbeddedStyleNode(builder, node)
+		return true
+	})
+}
+
+// appendEmbeddedStyleNode appends the CSS from an applicable style element.
+//
+// InnerHTML takes precedence over direct text children.
+//
+// Takes builder (*strings.Builder) which receives the extracted CSS.
+// Takes node (*ast_domain.TemplateNode) which is the candidate node to inspect.
+func appendEmbeddedStyleNode(builder *strings.Builder, node *ast_domain.TemplateNode) {
+	if node.NodeType != ast_domain.NodeElement || !strings.EqualFold(node.TagName, tagStyle) {
+		return
+	}
+	if !isApplicableStyleMedia(node) {
+		return
+	}
+	if node.InnerHTML != "" {
+		builder.WriteByte('\n')
+		builder.WriteString(node.InnerHTML)
+		return
+	}
+	wrotePrefix := false
+	for _, child := range node.Children {
+		if child.NodeType != ast_domain.NodeText || child.TextContent == "" {
+			continue
+		}
+		if !wrotePrefix {
+			builder.WriteByte('\n')
+			wrotePrefix = true
+		}
+		builder.WriteString(child.TextContent)
+	}
+}
+
+// isApplicableStyleMedia reports whether an embedded style element applies to layout.
+//
+// Takes node (*ast_domain.TemplateNode) which is the style element to inspect.
+//
+// Returns bool which is true for a missing or blank media attribute, or for all, screen
+// or print after trimming whitespace and ignoring case.
+func isApplicableStyleMedia(node *ast_domain.TemplateNode) bool {
+	media := strings.TrimSpace(getAttributeValue(node, "media"))
+	if media == "" {
+		return true
+	}
+	return strings.EqualFold(media, "all") ||
+		strings.EqualFold(media, "screen") ||
+		strings.EqualFold(media, "print")
 }
 
 // parsePseudoType converts a pseudo-element name string to the domain PseudoType enum.

@@ -82,3 +82,22 @@ func (d *renderDiagnostics) AddError(location string, err error, message string,
 		Message:  message,
 	})
 }
+
+// firstProblem returns a concise summary of the first recorded error or warning.
+//
+// Returns string which describes the first error, otherwise the first warning, or is
+// empty if neither exists.
+func (d *renderDiagnostics) firstProblem() string {
+	if len(d.Errors) > 0 {
+		first := d.Errors[0]
+		if first.Err != nil {
+			return first.Location + ": " + first.Message + " (" + first.Err.Error() + ")"
+		}
+		return first.Location + ": " + first.Message
+	}
+	if len(d.Warnings) > 0 {
+		first := d.Warnings[0]
+		return first.Location + ": " + first.Message
+	}
+	return ""
+}

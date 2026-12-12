@@ -44,6 +44,7 @@ import (
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/registry/registry_domain"
 	"piko.sh/piko/internal/registry/registry_dto"
+	"piko.sh/piko/internal/render/render_dto"
 	"piko.sh/piko/internal/templater/templater_domain"
 	"piko.sh/piko/internal/templater/templater_dto"
 )
@@ -230,6 +231,7 @@ type cachedPageRouteOptions struct {
 	appMiddleware func(http.Handler) http.Handler
 	page          http.Handler
 	policy        templater_dto.CachePolicy
+	maxPageBytes  int64
 	persist       bool
 }
 
@@ -255,7 +257,7 @@ func newCachedPageRouter(t *testing.T, options cachedPageRouteOptions) *chi.Mux 
 			return entry, true
 		},
 	}
-	config := CacheMiddlewareConfig{PersistenceDisabled: !options.persist}
+	config := CacheMiddlewareConfig{PersistenceDisabled: !options.persist, MaxCacheablePageBytes: options.maxPageBytes}
 	middleware := NewCacheMiddleware(config, store, options.registry, options.capabilities, "")
 
 	handler := middleware.Handle(options.page)
@@ -731,6 +733,19 @@ func TestPipeResponseWriterResponse(t *testing.T) {
 			wantLinks:  []string{"</a.css>; rel=preload", "</b.js>; rel=modulepreload"},
 			wantStatus: http.StatusOK,
 		},
+		{
+			name:       "links with the CSP token are dropped",
+			links:      []string{"</a.css>; rel=preload", `</b.js>; rel=modulepreload; nonce="abc"`},
+			wantLinks:  []string{"</a.css>; rel=preload"},
+			wantStatus: http.StatusOK,
+		},
+		{
+			name:          "forwarded links with the CSP token are dropped",
+			statuses:      []int{http.StatusNotFound},
+			links:         []string{`</b.js>; rel=modulepreload; nonce="abc"`},
+			wantStatus:    http.StatusNotFound,
+			wantForwarded: true,
+		},
 	}
 
 	for _, testCase := range testCases {
@@ -756,6 +771,9 @@ func TestPipeResponseWriterResponse(t *testing.T) {
 			if testCase.wantForwarded {
 				assert.Equal(t, "kept", response.forwardedHeader.Get("X-Page"),
 					"the forwarded headers must outlive the pooled writer")
+				for _, link := range response.forwardedHeader.Values("Link") {
+					assert.False(t, hasLinkCSPToken(link), "a forwarded Link value must not carry the CSP token")
+				}
 			}
 		})
 	}
@@ -913,6 +931,56 @@ func TestCacheMiddlewareStaticPageLinks(t *testing.T) {
 	assert.Equal(t, http.StatusOK, oldEntry.Code)
 	assert.Equal(t, staticTestBody, oldEntry.Body.String())
 	assert.Empty(t, oldEntry.Header().Values("Link"), "a page cached before links were kept is sent without them")
+}
+
+func TestCacheMiddlewareStaticPageEarlyHintsTokenIsNotStored(t *testing.T) {
+	t.Parallel()
+
+	const cspToken = "request-token"
+	hintingPartial := http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
+		request = request.WithContext(daemon_dto.WithPikoRequestCtx(request.Context(), &daemon_dto.PikoRequestCtx{CSPToken: cspToken}))
+		sendSpecificEarlyHints(w, request, []render_dto.LinkHeader{{URL: "/partial.js", Rel: "modulepreload"}})
+		renderStaticTestPage(w, request)
+	})
+
+	persisted := make(chan []registry_dto.NamedProfile, 1)
+	missRegistry := emptyStaticPageRegistry()
+	missRegistry.UpsertArtefactFunc = func(
+		_ context.Context, _ string, _ string, _ io.Reader, _ string, profiles []registry_dto.NamedProfile,
+	) (*registry_dto.ArtefactMeta, error) {
+		persisted <- profiles
+		return &registry_dto.ArtefactMeta{}, nil
+	}
+	miss := serveStaticTestRequest(t, newCachedPageRouter(t, cachedPageRouteOptions{
+		registry: missRegistry,
+		page:     hintingPartial,
+		policy:   templater_dto.CachePolicy{Enabled: true, Static: true, MaxAgeSeconds: staticTestMaxAgeSeconds},
+		persist:  true,
+	}), nil)
+
+	require.Equal(t, http.StatusOK, miss.Code)
+	storedProfiles := <-persisted
+	storedLinks := storedPageLinks(&registry_dto.ArtefactMeta{DesiredProfiles: storedProfiles})
+	for _, link := range storedLinks {
+		assert.NotContains(t, link, cspToken, "the stored page must not keep one request's CSP token")
+	}
+
+	hitRegistry := cachedStaticPageRegistry()
+	cachedArtefact := hitRegistry.GetArtefactFunc
+	hitRegistry.GetArtefactFunc = func(ctx context.Context, artefactID string) (*registry_dto.ArtefactMeta, error) {
+		artefact, err := cachedArtefact(ctx, artefactID)
+		if err != nil {
+			return nil, err
+		}
+		artefact.DesiredProfiles = storedProfiles
+		return artefact, nil
+	}
+	hit := serveStaticTestRequest(t, newStaticPageRouter(t, hitRegistry, nil), nil)
+
+	require.Equal(t, http.StatusOK, hit.Code)
+	for _, link := range hit.Header().Values("Link") {
+		assert.NotContains(t, link, cspToken, "a replayed page must not send another request's CSP token")
+	}
 }
 
 func TestPageCacheProfilesWithLinks(t *testing.T) {
@@ -1196,4 +1264,50 @@ func TestCacheMiddlewareReportsAGenerationFailureOnce(t *testing.T) {
 	assert.Equal(t, http.StatusInternalServerError, recorder.Code)
 	assert.Len(t, logHandler.atLevel(slog.LevelError), 1, "the failure must be reported once")
 	assert.Empty(t, logHandler.atLevel(slog.LevelWarn))
+}
+
+func TestMatchedRoutePattern_MatchesChi(t *testing.T) {
+	t.Parallel()
+
+	testCases := [][]string{
+		{"/simple"},
+		{"/*", "/simple"},
+		{"/*", "/"},
+		{"/"},
+		{"/*", "/blog/{slug}/"},
+		{"/*", "/a/*/b"},
+		{"/api/*", "/users"},
+		{"/*", "/x//"},
+		nil,
+	}
+	for _, patterns := range testCases {
+		routeCtx := chi.NewRouteContext()
+		routeCtx.RoutePatterns = patterns
+		assert.Equal(t, routeCtx.RoutePattern(), matchedRoutePattern(routeCtx), "patterns %q", patterns)
+	}
+	assert.Empty(t, matchedRoutePattern(nil))
+}
+
+func TestMatchedRoutePattern_MountedRouteDoesNotAllocate(t *testing.T) {
+	routeCtx := chi.NewRouteContext()
+	routeCtx.RoutePatterns = []string{"/*", "/simple"}
+	allocations := testing.AllocsPerRun(100, func() { _ = matchedRoutePattern(routeCtx) })
+	assert.Zero(t, allocations)
+}
+
+func FuzzMatchedRoutePattern_MatchesChi(f *testing.F) {
+	f.Add("/*", "/simple", false)
+	f.Add("/simple", "", true)
+	f.Add("/*", "//", false)
+	f.Add("/*", "/*/x", false)
+	f.Add("/*", "/*", false)
+	f.Fuzz(func(t *testing.T, first, second string, single bool) {
+		patterns := []string{first, second}
+		if single {
+			patterns = patterns[:1]
+		}
+		routeCtx := chi.NewRouteContext()
+		routeCtx.RoutePatterns = patterns
+		assert.Equal(t, routeCtx.RoutePattern(), matchedRoutePattern(routeCtx), "patterns %q", patterns)
+	})
 }

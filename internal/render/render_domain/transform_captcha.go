@@ -21,6 +21,7 @@ package render_domain
 import (
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -29,7 +30,6 @@ import (
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/captcha/captcha_domain"
 	"piko.sh/piko/internal/captcha/captcha_dto"
-	"piko.sh/piko/internal/daemon/daemon_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
 )
 
@@ -312,6 +312,47 @@ func renderClientSideCaptcha(
 	return nil
 }
 
+// appendCaptchaScriptTags appends the external SDK and init script tags for all captcha
+// providers collected during rendering directly into dst, in provider name order so the
+// page bytes do not depend on map iteration order. It is the only captcha script writer;
+// the streaming writeCaptchaScriptTags delegates to it.
+//
+// Takes dst ([]byte) which receives the script elements.
+// Takes rctx (*renderContext) which holds the collected captcha script metadata.
+// Takes cspAttr ([]byte) which is the pre-formatted CSP token attribute, or empty.
+//
+// Returns []byte which is dst with any captcha script elements appended.
+func appendCaptchaScriptTags(dst []byte, rctx *renderContext, cspAttr []byte) []byte {
+	if len(rctx.collectedCaptchaScripts) == 0 {
+		return dst
+	}
+
+	for _, providerName := range slices.Sorted(maps.Keys(rctx.collectedCaptchaScripts)) {
+		info := rctx.collectedCaptchaScripts[providerName]
+		for _, sdkURL := range info.SDKScriptURLs {
+			dst = appendAsyncScriptTag(dst, sdkURL, cspAttr)
+		}
+		dst = appendAsyncScriptTag(dst, resolveCaptchaInitScriptPath(rctx, providerName, info), cspAttr)
+	}
+	return dst
+}
+
+// appendAsyncScriptTag appends an external async defer script element on a line of its
+// own.
+//
+// Takes dst ([]byte) which contains the existing output bytes.
+// Takes source (string) which supplies the script URL.
+// Takes cspAttr ([]byte) which contains the formatted CSP attribute.
+//
+// Returns []byte which contains the prefix and appended markup.
+func appendAsyncScriptTag(dst []byte, source string, cspAttr []byte) []byte {
+	dst = append(dst, "\n<script src=\""...)
+	dst = ast_domain.AppendHTMLEscaped(dst, source)
+	dst = append(dst, '"')
+	dst = append(dst, cspAttr...)
+	return append(dst, " async defer></script>"...)
+}
+
 // writeCaptchaScriptTags outputs the external SDK and init script tags for all captcha
 // providers collected during rendering, using pre-resolved probe paths when available or
 // falling back to direct path construction for headless renders. Each element carries the
@@ -325,29 +366,9 @@ func writeCaptchaScriptTags(qw *qt.Writer, rctx *renderContext) {
 		return
 	}
 
-	cspToken := rctx.cspToken()
-	for providerName, info := range rctx.collectedCaptchaScripts {
-		for _, sdkURL := range info.SDKScriptURLs {
-			writeAsyncScriptTag(qw, sdkURL, cspToken)
-		}
-		writeAsyncScriptTag(qw, resolveCaptchaInitScriptPath(rctx, providerName, info), cspToken)
-	}
-}
-
-// writeAsyncScriptTag writes an external script element that loads without blocking the
-// page, on a line of its own.
-//
-// Takes qw (*qt.Writer) which receives the element.
-// Takes source (string) which is the script URL.
-// Takes cspToken (string) which is the request's CSP token, or empty when the policy uses
-// none.
-func writeAsyncScriptTag(qw *qt.Writer, source, cspToken string) {
-	qw.N().S("\n")
-	qw.N().S(`<script src="`)
-	qw.E().S(source)
-	qw.N().S(`"`)
-	qw.N().S(daemon_dto.CSPTokenAttribute(cspToken))
-	qw.N().S(` async defer></script>`)
+	var cspAttrStack [cspTokenAttrStackSize]byte
+	cspAttr := appendCSPTokenAttribute(cspAttrStack[:0], rctx.cspToken())
+	qw.N().Z(appendCaptchaScriptTags(nil, rctx, cspAttr))
 }
 
 // collectCaptchaWidgetScriptURLs returns all SDK and init script URLs from the collected

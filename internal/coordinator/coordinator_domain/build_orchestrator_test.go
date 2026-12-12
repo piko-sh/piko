@@ -1384,7 +1384,7 @@ func TestExecuteSlowPathBuild_AnnotatorError(t *testing.T) {
 func TestExecuteSlowPathBuild_SemanticError(t *testing.T) {
 	t.Parallel()
 
-	semErr := annotator_domain.NewSemanticError([]*ast_domain.Diagnostic{
+	semErr := annotator_dto.NewSemanticError([]*ast_domain.Diagnostic{
 		{Message: "type error", SourcePath: "/test.pk"},
 	})
 	logStore := annotator_domain.NewCompilationLogStore(false, "", slog.LevelDebug)
@@ -1726,7 +1726,7 @@ func TestExecutePartialBuild_AnnotatorError(t *testing.T) {
 func TestExecutePartialBuild_SemanticError(t *testing.T) {
 	t.Parallel()
 
-	semErr := annotator_domain.NewSemanticError([]*ast_domain.Diagnostic{
+	semErr := annotator_dto.NewSemanticError([]*ast_domain.Diagnostic{
 		{Message: "type mismatch", SourcePath: "/comp.pk"},
 	})
 	logStore := annotator_domain.NewCompilationLogStore(false, "", slog.LevelDebug)
@@ -2288,7 +2288,7 @@ func TestGetResult_SlowPath_FallsBackToGetOrBuildProject(t *testing.T) {
 
 type mockAnnotatorWithSemanticError struct {
 	partialResult *annotator_dto.ProjectAnnotationResult
-	semanticErr   *annotator_domain.SemanticError
+	semanticErr   *annotator_dto.SemanticError
 	logs          *annotator_domain.CompilationLogStore
 }
 
@@ -2456,7 +2456,7 @@ func TestExecutePartialBuild_StoresForkedSnapshotInTier1(t *testing.T) {
 func TestExecuteBuild_SingleflightWithErrorAndPartialResult(t *testing.T) {
 	t.Parallel()
 
-	semErr := annotator_domain.NewSemanticError([]*ast_domain.Diagnostic{
+	semErr := annotator_dto.NewSemanticError([]*ast_domain.Diagnostic{
 		{Message: "type error", SourcePath: "/test.pk"},
 	})
 	logStore := annotator_domain.NewCompilationLogStore(false, "", slog.LevelDebug)

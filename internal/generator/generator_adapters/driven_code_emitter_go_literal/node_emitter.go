@@ -28,7 +28,8 @@ import (
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/generator/generator_domain"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
+	"piko.sh/piko/internal/midend/midend_domain/analysis"
+	"piko.sh/piko/internal/midend/midend_dto"
 )
 
 const (
@@ -88,11 +89,11 @@ type nodeEmitter struct {
 	expressionEmitter ExpressionEmitter
 
 	// attributeEmitter creates attribute code for template nodes.
-	attributeEmitter AttributeEmitter
+	attributeEmitter attributeEmitterPort
 
 	// astBuilder provides access to the AST builder for emitting child nodes. Uses an
 	// interface to break a circular dependency between types.
-	astBuilder AstBuilder
+	astBuilder astBuilderPort
 }
 
 // getPartialScopeID returns the HashedName of the current component for CSS scoping.
@@ -123,7 +124,7 @@ func (ne *nodeEmitter) emit(ctx context.Context, node *ast_domain.TemplateNode, 
 	var allDiags []*ast_domain.Diagnostic
 	tempVarName := ne.emitter.nextTempName()
 	tempVarIdent := cachedIdent(tempVarName)
-	plan := ne.emitter.planner().PlanMaterialised(node, partialScopeID)
+	plan := ne.emitter.attributePlanOf(node, partialScopeID)
 
 	statements = append(statements,
 		ne.emitter.sourceMappingStmt(node),
@@ -151,7 +152,7 @@ func (ne *nodeEmitter) emit(ctx context.Context, node *ast_domain.TemplateNode, 
 	}
 
 	if !hasContentDirective && node.NodeType != ast_domain.NodeText {
-		childStmts, childDiags := ne.emitChildren(ctx, tempVarIdent, node, loopInfoByIndex, ne.emitter.planner().ChildContextScopeID(node, plan.ScopeID))
+		childStmts, childDiags := ne.emitChildren(ctx, tempVarIdent, node, loopInfoByIndex, ne.emitter.childContextScopeID(node, plan.ScopeID))
 		statements = append(statements, childStmts...)
 		allDiags = append(allDiags, childDiags...)
 	}
@@ -166,7 +167,7 @@ func (ne *nodeEmitter) emit(ctx context.Context, node *ast_domain.TemplateNode, 
 // Takes node (*ast_domain.TemplateNode) which is the template node to generate code for.
 // Takes loopInfoByIndex (map[int]*LoopIterableInfo) which contains pre-extracted loop
 // iterable info for p-for children, enabling accurate child slice capacity calculation.
-// Takes plan (*optimisation.AttributePlan) which is the node's attribute plan.
+// Takes plan (*midend_dto.AttributePlan) which is the node's attribute plan.
 //
 // Returns []goast.Stmt which contains the generated statements.
 // Returns []*ast_domain.Diagnostic which contains any diagnostics encountered.
@@ -175,7 +176,7 @@ func (ne *nodeEmitter) emitElementSpecificCode(
 	tempVarIdent *goast.Ident,
 	node *ast_domain.TemplateNode,
 	loopInfoByIndex map[int]*LoopIterableInfo,
-	plan *optimisation.AttributePlan,
+	plan *midend_dto.AttributePlan,
 ) ([]goast.Stmt, []*ast_domain.Diagnostic, bool) {
 	statements := make([]goast.Stmt, 0, StatementSliceCapacity)
 	allDiags := make([]*ast_domain.Diagnostic, 0, defaultDiagnosticCapacity)
@@ -307,7 +308,7 @@ func (ne *nodeEmitter) emitPikoElementTagName(nodeVar *goast.Ident, node *ast_do
 
 	ann := isAttr.GoAnnotations
 	if ann == nil {
-		ann = optimisation.AnnotationFromExpression(isAttr.Expression)
+		ann = analysis.AnnotationFromExpression(isAttr.Expression)
 	}
 
 	stringExpr := &goast.CallExpr{
@@ -366,6 +367,33 @@ func (ne *nodeEmitter) emitTextContent(nodeVar *goast.Ident, node *ast_domain.Te
 	return []goast.Stmt{emitStaticTextContent(nodeVar, node.TextContent)}, nil
 }
 
+// buildRichTextWriter generates code that writes a node's RichText into an arena
+// DirectWriter, escaping expressions at render time.
+//
+// Takes node (*ast_domain.TemplateNode) which contains the RichText parts to process.
+//
+// Returns *goast.Ident which is the writer variable.
+// Returns []goast.Stmt which builds the writer.
+// Returns []*ast_domain.Diagnostic which contains any errors found while processing the
+// RichText parts.
+func (ne *nodeEmitter) buildRichTextWriter(node *ast_domain.TemplateNode) (*goast.Ident, []goast.Stmt, []*ast_domain.Diagnostic) {
+	dwIdent := cachedIdent(ne.emitter.nextTempName())
+
+	var allDiags []*ast_domain.Diagnostic
+
+	statements := []goast.Stmt{defineAndAssign(dwIdent.Name, &goast.CallExpr{
+		Fun: &goast.SelectorExpr{X: cachedIdent(arenaVarName), Sel: cachedIdent("GetDirectWriter")},
+	})}
+
+	for _, part := range node.RichText() {
+		partStmts, partDiags := ne.emitRichTextPartToWriter(dwIdent, part)
+		statements = append(statements, partStmts...)
+		allDiags = append(allDiags, partDiags...)
+	}
+
+	return dwIdent, statements, allDiags
+}
+
 // emitRichText generates code to render RichText with mixed expressions. It uses
 // DirectWriter for efficient rendering with HTML escaping at render time.
 //
@@ -377,20 +405,7 @@ func (ne *nodeEmitter) emitTextContent(nodeVar *goast.Ident, node *ast_domain.Te
 // Returns []*ast_domain.Diagnostic which contains any errors found while processing the
 // RichText parts.
 func (ne *nodeEmitter) emitRichText(nodeVar *goast.Ident, node *ast_domain.TemplateNode) ([]goast.Stmt, []*ast_domain.Diagnostic) {
-	dwVar := ne.emitter.nextTempName()
-	dwIdent := cachedIdent(dwVar)
-
-	var allDiags []*ast_domain.Diagnostic
-
-	statements := []goast.Stmt{defineAndAssign(dwVar, &goast.CallExpr{
-		Fun: &goast.SelectorExpr{X: cachedIdent(arenaVarName), Sel: cachedIdent("GetDirectWriter")},
-	})}
-
-	for _, part := range node.RichText() {
-		partStmts, partDiags := ne.emitRichTextPartToWriter(dwIdent, part)
-		statements = append(statements, partStmts...)
-		allDiags = append(allDiags, partDiags...)
-	}
+	dwIdent, statements, allDiags := ne.buildRichTextWriter(node)
 
 	statements = append(statements, &goast.AssignStmt{
 		Lhs: []goast.Expr{&goast.SelectorExpr{X: nodeVar, Sel: cachedIdent(fieldTextContentWriter)}},
@@ -447,16 +462,39 @@ func (ne *nodeEmitter) emitRichTextPartToWriter(dwIdent *goast.Ident, part ast_d
 // Takes node (*ast_domain.TemplateNode) which provides the template structure.
 // Takes loopInfoByIndex (map[int]*LoopIterableInfo) which maps loop indices to their
 // iterable information for dynamic capacity calculation.
-// Takes plan (*optimisation.AttributePlan) which is the node's attribute plan.
+// Takes plan (*midend_dto.AttributePlan) which is the node's attribute plan.
 //
 // Returns []goast.Stmt which contains the slice initialisation statements.
-// Returns []optimisation.AttributeSlot which holds the slots still to emit as code.
+// Returns []midend_dto.AttributeSlot which holds the slots still to emit as code.
 func (ne *nodeEmitter) emitCollectionInitialisers(
 	nodeVar *goast.Ident,
 	node *ast_domain.TemplateNode,
 	loopInfoByIndex map[int]*LoopIterableInfo,
-	plan *optimisation.AttributePlan,
-) ([]goast.Stmt, []optimisation.AttributeSlot) {
+	plan *midend_dto.AttributePlan,
+) ([]goast.Stmt, []midend_dto.AttributeSlot) {
+	statements, slotsToEmit := ne.emitAttributeInitialisers(nodeVar, node, plan)
+
+	childCapacityExpr := ne.calculateChildCapacityExpr(node, loopInfoByIndex)
+	if childCapacityExpr != nil {
+		statements = append(statements, ne.createPooledSliceStmtsDynamic(nodeVar, fieldChildren, "GetChildSlice", childCapacityExpr)...)
+	}
+
+	return statements, slotsToEmit
+}
+
+// emitAttributeInitialisers sets up shared or pooled attributes and pooled writers.
+//
+// Takes nodeVar (*goast.Ident) which is the node variable.
+// Takes node (*ast_domain.TemplateNode) which is the node.
+// Takes plan (*midend_dto.AttributePlan) which is the node's attribute plan.
+//
+// Returns []goast.Stmt which holds the initialisation statements.
+// Returns []midend_dto.AttributeSlot which are the slots still to emit.
+func (ne *nodeEmitter) emitAttributeInitialisers(
+	nodeVar *goast.Ident,
+	node *ast_domain.TemplateNode,
+	plan *midend_dto.AttributePlan,
+) ([]goast.Stmt, []midend_dto.AttributeSlot) {
 	statements := make([]goast.Stmt, 0, maxCollectionInitStmts)
 	slotsToEmit := plan.Slots
 
@@ -471,11 +509,6 @@ func (ne *nodeEmitter) emitCollectionInitialisers(
 
 	if plan.WriterCount > 0 {
 		statements = append(statements, ne.createPooledSliceStmts(nodeVar, fieldAttributeWriters, "GetAttrWriterSlice", plan.WriterCount)...)
-	}
-
-	childCapacityExpr := ne.calculateChildCapacityExpr(node, loopInfoByIndex)
-	if childCapacityExpr != nil {
-		statements = append(statements, ne.createPooledSliceStmtsDynamic(nodeVar, fieldChildren, "GetChildSlice", childCapacityExpr)...)
 	}
 
 	return statements, slotsToEmit
@@ -578,7 +611,7 @@ func (ne *nodeEmitter) extractLoopIterables(
 
 		extractStmts = append(extractStmts, defineAndAssign(varName, collGoExpr))
 
-		collAnn := optimisation.AnnotationFromExpression(forExpr.Collection)
+		collAnn := analysis.AnnotationFromExpression(forExpr.Collection)
 		isNillable := collAnn == nil || isNillableType(collAnn.ResolvedType)
 
 		loopInfoByIndex[i] = &LoopIterableInfo{
@@ -825,11 +858,11 @@ func (ne *nodeEmitter) emitMiscDirectives(nodeVar *goast.Ident, node *ast_domain
 //
 // Takes emitter (*emitter) which handles writing output.
 // Takes expressionEmitter (ExpressionEmitter) which writes expressions.
-// Takes attributeEmitter (AttributeEmitter) which writes attributes.
-// Takes astBuilder (AstBuilder) which builds AST nodes.
+// Takes attributeEmitter (attributeEmitterPort) which writes attributes.
+// Takes astBuilder (astBuilderPort) which builds AST nodes.
 //
 // Returns *nodeEmitter which is ready to emit nodes.
-func newNodeEmitter(emitter *emitter, expressionEmitter ExpressionEmitter, attributeEmitter AttributeEmitter, astBuilder AstBuilder) *nodeEmitter {
+func newNodeEmitter(emitter *emitter, expressionEmitter ExpressionEmitter, attributeEmitter attributeEmitterPort, astBuilder astBuilderPort) *nodeEmitter {
 	return &nodeEmitter{
 		emitter:           emitter,
 		expressionEmitter: expressionEmitter,

@@ -35,7 +35,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
+	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/midend/midend_dto"
 )
 
 var (
@@ -43,13 +45,13 @@ var (
 )
 
 type fakePageOutputStore struct {
+	readErr      error
+	writeErr     error
 	stats        map[string]PageOutputFileStat
 	contents     map[string][]byte
 	writeStarted chan struct{}
 	writeGate    chan struct{}
 	ledger       []byte
-	readErr      error
-	writeErr     error
 	writes       int
 	digests      int
 	mu           sync.Mutex
@@ -131,7 +133,7 @@ func TestPageOutputKeyCoversEveryInput(t *testing.T) {
 	require.True(t, ok)
 
 	hoisting := productionScope()
-	hoisting.policy = generator_dto.ProductionPolicy(generator_dto.EmissionSettings{StaticHoisting: true})
+	hoisting.policy = generator_dto.ProductionPolicy(generator_dto.EmissionSettings{StaticHoisting: midend_dto.AllKinds})
 	otherBuild := productionScope()
 	otherBuild.buildIdentity = "build-b"
 	otherModule := productionScope()
@@ -176,9 +178,20 @@ func TestPageOutputKeyCoversEveryEmissionSetting(t *testing.T) {
 	require.True(t, ok)
 
 	for field := range reflect.TypeFor[generator_dto.EmissionSettings]().Fields() {
-		require.Equal(t, reflect.Bool, field.Type.Kind(), "%s must format the same way in every build", field.Name)
 		settings := generator_dto.EmissionSettings{}
-		reflect.ValueOf(&settings).Elem().FieldByIndex(field.Index).SetBool(true)
+		setting := reflect.ValueOf(&settings).Elem().FieldByIndex(field.Index)
+		switch setting.Type() {
+		case reflect.TypeFor[bool]():
+			setting.SetBool(true)
+		case reflect.TypeFor[midend_dto.ComponentKinds]():
+			setting.SetUint(uint64(midend_dto.AllKinds))
+		case reflect.TypeFor[midend_dto.TargetSelection]():
+			setting.Set(reflect.ValueOf(midend_dto.TargetSelection{}.With(midend_dto.TargetHTML, midend_dto.KindsOf(midend_dto.ComponentPage))))
+		case reflect.TypeFor[midend_dto.DisabledPasses]():
+			setting.Set(reflect.ValueOf(midend_dto.NewDisabledPasses(midend_dto.PassFoldClassObjects)))
+		default:
+			require.Failf(t, "unknown setting type", "%s must be a switch or component kinds so it formats the same way in every build", field.Name)
+		}
 		scope := productionScope()
 		scope.policy = generator_dto.ProductionPolicy(settings)
 
@@ -211,7 +224,7 @@ func TestPageOutputLedgerRejectsWhatItCannotTrust(t *testing.T) {
 		return binary.LittleEndian.AppendUint64(append([]byte{}, body...), xxhash.Sum64(body))
 	}
 	body := valid[:len(valid)-binaryRecordChecksumSize]
-	cases := map[string]struct {
+	testCases := map[string]struct {
 		data       []byte
 		maxRecords int
 	}{
@@ -230,7 +243,7 @@ func TestPageOutputLedgerRejectsWhatItCannotTrust(t *testing.T) {
 		"path outside dist": {data: ledgerWithPath("pages/a/generated.go"), maxRecords: 10},
 		"absolute path":     {data: ledgerWithPath("/dist/a.go"), maxRecords: 10},
 	}
-	for name, testCase := range cases {
+	for name, testCase := range testCases {
 		_, err := decodePageOutputLedger(testCase.data, testCase.maxRecords)
 		assert.ErrorIs(t, err, errPageOutputLedgerInvalid, name)
 	}
@@ -552,9 +565,9 @@ func TestEmitOrReuse_AResultWithoutItsTreeServesOnlyAKeptOutput(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
+		wantErr  error
 		name     string
 		entryKey string
-		wantErr  error
 	}{
 		{name: "a kept page needs no tree", entryKey: "entry-index"},
 		{name: "a page to emit fails without its tree", entryKey: "entry-index-edited", wantErr: errReleasedTreeAtJoin},
@@ -568,7 +581,7 @@ func TestEmitOrReuse_AResultWithoutItsTreeServesOnlyAKeptOutput(t *testing.T) {
 			session := fixture.reuse.begin(t.Context(), productionScope())
 			s := newTestService()
 
-			artefact, err := s.emitOrReuse(t.Context(), session, pageComponent("index"), &annotator_dto.AnnotationResult{TreeReleased: true}, tc.entryKey)
+			artefact, err := s.emitOrReuse(t.Context(), session, nil, pageComponent("index"), &annotator_dto.AnnotationResult{TreeReleased: true}, tc.entryKey)
 
 			if tc.wantErr != nil {
 				require.ErrorIs(t, err, tc.wantErr)
@@ -578,4 +591,232 @@ func TestEmitOrReuse_AResultWithoutItsTreeServesOnlyAKeptOutput(t *testing.T) {
 			assert.True(t, artefact.ReusedOutput)
 		})
 	}
+}
+
+func TestReusedArtefact_HonoursShortenScopesPolicy(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		name      string
+		wantScope string
+		policy    generator_dto.EmissionPolicy
+	}{
+		{
+			name: "shorten scopes enabled passes short scope token",
+			policy: generator_dto.ProductionPolicy(generator_dto.EmissionSettings{
+				ShortenScopes: midend_dto.AllKinds,
+			}),
+			wantScope: "p1",
+		},
+		{
+			name: "shorten scopes disabled via DisabledPasses passes long scope token",
+			policy: generator_dto.ProductionPolicy(generator_dto.EmissionSettings{
+				ShortenScopes:  midend_dto.AllKinds,
+				DisabledPasses: midend_dto.NewDisabledPasses(midend_dto.PassShortenScopes),
+			}),
+			wantScope: "pages_index_0001",
+		},
+		{
+			name:      "shorten scopes unset passes long scope token",
+			policy:    generator_dto.ProductionPolicy(generator_dto.EmissionSettings{}),
+			wantScope: "pages_index_0001",
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			fixture := newReuseFixture(t)
+			scope := productionScope()
+			scope.policy = tc.policy
+			first := fixture.reuse.begin(t.Context(), scope)
+
+			component := pageComponent("index")
+			component.ShortScopeID = "p1"
+			key, ok := first.keyOf("entry-index", component)
+			require.True(t, ok)
+			fixture.store.write("dist/pages/pages_index_0001/generated.go", "package index", 100)
+			fixture.commit(t, first, &EmittedComponent{
+				Component: component,
+				GeneratedArtefact: generator_dto.GeneratedArtefact{
+					SuggestedPath: component.VirtualGoFilePath,
+					Content:       []byte("package index"),
+					OutputKey:     string(key),
+				},
+			})
+
+			var capturedTarget generator_dto.ClientScriptTarget
+			s := newTestService(func(s *generatorService) {
+				s.policy = tc.policy
+				s.pkJSEmitter = &mockPKJSEmitter{
+					CompileJSFunc: func(_ context.Context, _ string, _ string, target generator_dto.ClientScriptTarget, _ string) (CompiledScript, error) {
+						capturedTarget = target
+						return CompiledScript{ID: "pk-js/pages/index.js", Code: []byte("export const x = 1;")}, nil
+					},
+				}
+			})
+
+			second := fixture.reuse.begin(t.Context(), scope)
+			artefact, err := s.emitOrReuse(
+				t.Context(),
+				second,
+				nil,
+				component,
+				&annotator_dto.AnnotationResult{ClientScript: "console.log(1)", TreeReleased: true},
+				"entry-index",
+			)
+			require.NoError(t, err)
+			assert.True(t, artefact.ReusedOutput)
+			assert.Equal(t, tc.wantScope, capturedTarget.ScopeToken)
+		})
+	}
+}
+
+func TestEmitOrReuseWithSVGs_TruncatedCatalogueDoesNotPoisonCache(t *testing.T) {
+	t.Parallel()
+
+	fixture := newReuseFixture(t)
+	scope := productionScope()
+	component := pageComponent("index")
+	svgTemplate := &ast_domain.TemplateAST{
+		RootNodes: []*ast_domain.TemplateNode{
+			{
+				NodeType: ast_domain.NodeElement,
+				TagName:  ast_domain.TagPikoSVG,
+				Attributes: []ast_domain.HTMLAttribute{
+					{Name: "src", Value: "@/icons/big.svg"},
+				},
+			},
+		},
+	}
+
+	truncatedLoader := &fakeSVGCatalogueLoader{
+		snapshot: &midend_dto.SVGCatalogueSnapshot{Truncated: true},
+		digests:  map[string]string{},
+		err:      errors.New("svg file too large"),
+	}
+	freshLoader := &fakeSVGCatalogueLoader{
+		snapshot: &midend_dto.SVGCatalogueSnapshot{
+			Assets: map[string]midend_dto.SVGAssetEntry{
+				"@/icons/big.svg": {AssetID: "@/icons/big.svg", Digest: "sha256:fixed", Valid: true},
+			},
+		},
+		digests: map[string]string{"@/icons/big.svg": "sha256:fixed"},
+	}
+
+	emitCount := 0
+	newServiceWithLoader := func(loader SVGCatalogueLoaderPort) *generatorService {
+		return newTestService(func(s *generatorService) {
+			s.policy = scope.policy
+			s.svgCatalogueLoader = loader
+			s.codeEmitterFactory = &mockCodeEmitterFactory{
+				NewEmitterFunc: func() CodeEmitterPort {
+					return &mockCodeEmitter{
+						EmitCodeFunc: func(_ context.Context, _ *annotator_dto.AnnotationResult, _ generator_dto.GenerateRequest) ([]byte, []*ast_domain.Diagnostic, error) {
+							emitCount++
+							return []byte("package index"), nil, nil
+						},
+					}
+				},
+			}
+		})
+	}
+
+	firstSession := fixture.reuse.begin(t.Context(), scope)
+	artefact1, err := newServiceWithLoader(truncatedLoader).emitOrReuse(
+		t.Context(),
+		firstSession,
+		newDynamicSVGCollector(),
+		component,
+		&annotator_dto.AnnotationResult{AnnotatedAST: svgTemplate},
+		"entry-index",
+	)
+	require.NoError(t, err)
+	assert.False(t, artefact1.ReusedOutput)
+	assert.Empty(t, artefact1.OutputKey, "truncated SVG build must not save a reusable ledger key")
+	fixture.store.write("dist/pages/pages_index_0001/generated.go", "package index", 100)
+	fixture.commit(t, firstSession, artefact1)
+
+	secondSession := fixture.reuse.begin(t.Context(), scope)
+	assert.True(t, secondSession.needsTree("entry-index", component))
+	artefact2, err := newServiceWithLoader(freshLoader).emitOrReuse(
+		t.Context(),
+		secondSession,
+		newDynamicSVGCollector(),
+		component,
+		&annotator_dto.AnnotationResult{AnnotatedAST: svgTemplate},
+		"entry-index",
+	)
+	require.NoError(t, err)
+	assert.False(t, artefact2.ReusedOutput)
+	assert.NotEmpty(t, artefact2.OutputKey)
+	assert.Equal(t, 2, emitCount)
+}
+
+func TestEmitOrReuseWithSVGs_DirectCatalogueSnapshotInvalidatesKey(t *testing.T) {
+	t.Parallel()
+
+	fixture := newReuseFixture(t)
+	scope := productionScope()
+	component := pageComponent("index")
+	template := &ast_domain.TemplateAST{}
+
+	emitCount := 0
+	newServiceWithCatalogue := func(snapshot *midend_dto.SVGCatalogueSnapshot) *generatorService {
+		return newTestService(func(s *generatorService) {
+			s.policy = scope.policy
+			s.svgCatalogue = staticSVGCataloguePort{snapshot: snapshot}
+			s.codeEmitterFactory = &mockCodeEmitterFactory{
+				NewEmitterFunc: func() CodeEmitterPort {
+					return &mockCodeEmitter{
+						EmitCodeFunc: func(_ context.Context, _ *annotator_dto.AnnotationResult, _ generator_dto.GenerateRequest) ([]byte, []*ast_domain.Diagnostic, error) {
+							emitCount++
+							return []byte("package index"), nil, nil
+						},
+					}
+				},
+			}
+		})
+	}
+
+	snapV1 := &midend_dto.SVGCatalogueSnapshot{
+		Assets: map[string]midend_dto.SVGAssetEntry{
+			"@/icons/star.svg": {AssetID: "@/icons/star.svg", Digest: "sha256:v1", Valid: true},
+		},
+	}
+	snapV2 := &midend_dto.SVGCatalogueSnapshot{
+		Assets: map[string]midend_dto.SVGAssetEntry{
+			"@/icons/star.svg": {AssetID: "@/icons/star.svg", Digest: "sha256:v2", Valid: true},
+		},
+	}
+
+	session1 := fixture.reuse.begin(t.Context(), scope)
+	art1, err := newServiceWithCatalogue(snapV1).emitOrReuse(
+		t.Context(), session1, newDynamicSVGCollector(), component,
+		&annotator_dto.AnnotationResult{AnnotatedAST: template}, "entry-index",
+	)
+	require.NoError(t, err)
+	assert.False(t, art1.ReusedOutput)
+	fixture.store.write("dist/pages/pages_index_0001/generated.go", "package index", 100)
+	fixture.commit(t, session1, art1)
+
+	session2 := fixture.reuse.begin(t.Context(), scope)
+	art2, err := newServiceWithCatalogue(snapV1).emitOrReuse(
+		t.Context(), session2, newDynamicSVGCollector(), component,
+		&annotator_dto.AnnotationResult{AnnotatedAST: template}, "entry-index",
+	)
+	require.NoError(t, err)
+	assert.True(t, art2.ReusedOutput)
+	assert.Equal(t, 1, emitCount)
+
+	session3 := fixture.reuse.begin(t.Context(), scope)
+	art3, err := newServiceWithCatalogue(snapV2).emitOrReuse(
+		t.Context(), session3, newDynamicSVGCollector(), component,
+		&annotator_dto.AnnotationResult{AnnotatedAST: template}, "entry-index",
+	)
+	require.NoError(t, err)
+	assert.False(t, art3.ReusedOutput)
+	assert.NotEqual(t, art1.OutputKey, art3.OutputKey)
+	assert.Equal(t, 2, emitCount)
 }

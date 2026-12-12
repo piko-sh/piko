@@ -515,3 +515,10 @@ func TestRunAtomic_TransactionCloseDoesNotCloseParent(t *testing.T) {
 	_, err = dal.GetArtefact(ctx, "nonexistent")
 	assert.ErrorIs(t, err, registry_domain.ErrArtefactNotFound)
 }
+
+func TestDAL_OwnsBuildLayers(t *testing.T) {
+	t.Parallel()
+
+	assert.True(t, newTestDAL(t).OwnsBuildLayers(),
+		"the in-process store is private to generation, so build writes own its layers")
+}

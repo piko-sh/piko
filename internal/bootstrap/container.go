@@ -38,6 +38,7 @@ import (
 	"piko.sh/piko/internal/dispatcher/dispatcher_adapters"
 	"piko.sh/piko/internal/dispatcher/dispatcher_domain"
 	"piko.sh/piko/internal/email/email_domain"
+	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/monitoring/monitoring_adapters"
 	"piko.sh/piko/internal/monitoring/monitoring_domain"
@@ -150,6 +151,7 @@ type Container struct {
 func NewContainer(opts ...Option) *Container {
 	c := &Container{}
 	c.containerLifecycle = newContainerLifecycle()
+	c.emissionTargets = generator_dto.DefaultProductionEmissionSettings().Targets
 	c.csrfSecretKeyProvider = func() []byte {
 		return resolveCSRFSecret(c.GetAppContext(), deref(c.serverConfig.CSRFSecret, ""))
 	}
@@ -196,7 +198,7 @@ func (c *Container) GetWebsiteConfig() *config.WebsiteConfig {
 //
 // Takes isProduction (bool) which is true for a production run.
 func (c *Container) SetSEOProductionMode(isProduction bool) {
-	c.seoProductionMode = &isProduction
+	c.seoProductionMode = new(isProduction)
 }
 
 // AddRouteSource registers a build-time route source that enumerates the concrete URLs
@@ -290,7 +292,7 @@ func (c *Container) CoreRuntimeBuild() daemon_frontend.CoreRuntimeBuild {
 //
 // Takes enabled (bool) which controls whether debug log files are written.
 func (c *Container) SetCompilerDebugLogsEnabled(enabled bool) {
-	c.compilerDebugLogsEnabled = &enabled
+	c.compilerDebugLogsEnabled = new(enabled)
 }
 
 // IsStartupBannerEnabled returns whether the startup banner should be displayed. Defaults
@@ -335,14 +337,6 @@ func (c *Container) GetCSSTreeShakingSafelist() []string {
 // Returns string which is the CSS reset content, or empty when disabled.
 func (c *Container) GetCSSResetCSS() string {
 	return c.cssResetCSS
-}
-
-// IsExperimentalPrerenderingEnabled returns whether static HTML prerendering is enabled
-// at generation time.
-//
-// Returns bool which is true when prerendering is active.
-func (c *Container) IsExperimentalPrerenderingEnabled() bool {
-	return c.experimentalPrerendering
 }
 
 // IsExperimentalCommentStrippingEnabled returns whether HTML comment stripping is enabled
@@ -994,66 +988,55 @@ func defaultMetadataCacheProvider() registry_domain.MetadataCache {
 // known shutdown interface, so user-provided services are cleaned up without the need for
 // manual shutdown setup.
 //
-// The following shutdown patterns are checked (in order of priority):
-//   - Close(context.Context) error
-//   - Shutdown(context.Context) error
-//   - Stop(context.Context) error
-//   - io.Closer (Close() error)
+// The shutdown patterns are those of serviceCloseFunc.
 //
 // Does nothing if the service does not use any shutdown interface.
 //
 // Takes name (string) which identifies the service in shutdown logs.
 // Takes service (any) which is the service to check for shutdown support.
 func registerCloseableForShutdown(ctx context.Context, name string, service any) {
-	if service == nil {
-		return
-	}
-
 	ctx, l := logger_domain.From(ctx, log)
-	shutdownName := fmt.Sprintf("%s-Override", name)
-
-	if closer, ok := service.(contextCloser); ok {
-		shutdown.Register(ctx, shutdownName, func(ctx context.Context) error {
-			return closer.Close(ctx)
-		})
-		l.Internal(ctx, logMessageAutoRegisteredShutdown,
-			logger_domain.String(logKeyService, name),
-			logger_domain.String(logKeyMethod, "Close(ctx)"))
+	closeService, method := serviceCloseFunc(service)
+	if closeService == nil {
+		l.Trace(ctx, "Service does not implement shutdown interface",
+			logger_domain.String("service", name))
 		return
 	}
 
-	if shutdowner, ok := service.(contextShutdown); ok {
-		shutdown.Register(ctx, shutdownName, func(ctx context.Context) error {
-			return shutdowner.Shutdown(ctx)
-		})
-		l.Internal(ctx, logMessageAutoRegisteredShutdown,
-			logger_domain.String(logKeyService, name),
-			logger_domain.String(logKeyMethod, "Shutdown(ctx)"))
-		return
-	}
+	shutdown.Register(ctx, fmt.Sprintf("%s-Override", name), closeService)
+	l.Internal(ctx, logMessageAutoRegisteredShutdown,
+		logger_domain.String(logKeyService, name),
+		logger_domain.String(logKeyMethod, method))
+}
 
-	if stopper, ok := service.(contextStopper); ok {
-		shutdown.Register(ctx, shutdownName, func(ctx context.Context) error {
-			return stopper.Stop(ctx)
-		})
-		l.Internal(ctx, logMessageAutoRegisteredShutdown,
-			logger_domain.String(logKeyService, name),
-			logger_domain.String(logKeyMethod, "Stop(ctx)"))
-		return
+// serviceCloseFunc finds the method that shuts a service down.
+//
+// The following shutdown patterns are checked (in order of priority):
+//   - Close(context.Context) error
+//   - Shutdown(context.Context) error
+//   - Stop(context.Context) error
+//   - io.Closer (Close() error)
+//
+// Takes service (any) which is the service to check for shutdown support.
+//
+// Returns func(context.Context) error which shuts the service down, or nil when the
+// service is nil or uses none of the patterns.
+// Returns string which names the method found, for logs.
+func serviceCloseFunc(service any) (func(context.Context) error, string) {
+	switch typed := service.(type) {
+	case nil:
+		return nil, ""
+	case contextCloser:
+		return typed.Close, "Close(ctx)"
+	case contextShutdown:
+		return typed.Shutdown, "Shutdown(ctx)"
+	case contextStopper:
+		return typed.Stop, "Stop(ctx)"
+	case io.Closer:
+		return func(context.Context) error { return typed.Close() }, "Close()"
+	default:
+		return nil, ""
 	}
-
-	if closer, ok := service.(io.Closer); ok {
-		shutdown.Register(ctx, shutdownName, func(_ context.Context) error {
-			return closer.Close()
-		})
-		l.Internal(ctx, logMessageAutoRegisteredShutdown,
-			logger_domain.String(logKeyService, name),
-			logger_domain.String(logKeyMethod, "Close()"))
-		return
-	}
-
-	l.Trace(ctx, "Service does not implement shutdown interface",
-		logger_domain.String("service", name))
 }
 
 // resolveActionResponseCacheMaxBytes returns the operator-supplied byte cap on the

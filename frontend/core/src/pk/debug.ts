@@ -100,11 +100,29 @@ export interface PikoDebugAPI {
      * @returns True if the debug API is available.
      */
     isAvailable(): boolean;
+
+    /**
+     * Looks up a component name in the registered table, then in
+     * window.__pikoScopeTable.
+     *
+     * @param token - The component's short scope token.
+     * @returns The canonical component name, or undefined when the token is unknown.
+     */
+    resolveScope(token: string): string | undefined;
+
+    /**
+     * Registers component names for scope lookup.
+     *
+     * @param table - Record mapping each scope token to its canonical component name.
+     */
+    registerScopeTable(table: Record<string, string>): void;
 }
 
 declare global {
     interface Window {
         /** Debug inspection API for Piko partials, available in E2E mode. */
         __pikoDebug?: PikoDebugAPI;
+        /** Maps development server scope tokens to component names. */
+        __pikoScopeTable?: Record<string, string>;
     }
 }

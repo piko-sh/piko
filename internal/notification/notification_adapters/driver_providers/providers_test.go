@@ -66,13 +66,24 @@ func captureRequestHandler(t *testing.T, statusCode int, responseBody string) (h
 	return handler, &captured
 }
 
+func failingHTTPClient(t *testing.T, dialErr error) *http.Client {
+	t.Helper()
+	transport := &http.Transport{
+		DialContext: func(context.Context, string, string) (net.Conn, error) {
+			return nil, dialErr
+		},
+	}
+	t.Cleanup(transport.CloseIdleConnections)
+	return &http.Client{Transport: transport}
+}
+
 func TestSlackProvider_Send_Success(t *testing.T) {
 	handler, body := captureRequestHandler(t, http.StatusOK, "ok")
 	server := httptest.NewServer(handler)
 	defer server.Close()
 
 	provider := NewSlackProvider(server.URL, server.Client())
-	ctx := context.Background()
+	ctx := t.Context()
 	err := provider.Send(ctx, testSendParams())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -107,18 +118,18 @@ func TestSlackProvider_Send_ServerError(t *testing.T) {
 	defer server.Close()
 
 	provider := NewSlackProvider(server.URL, server.Client())
-	err := provider.Send(context.Background(), testSendParams())
+	err := provider.Send(t.Context(), testSendParams())
 	if err == nil {
 		t.Error("expected error for 500 response")
 	}
 }
 
 func TestSlackProvider_Send_RequestError(t *testing.T) {
-	provider := NewSlackProvider("http://localhost:1/invalid", &http.Client{Timeout: 100 * time.Millisecond})
-	err := provider.Send(context.Background(), testSendParams())
-	if err == nil {
-		t.Error("expected error for invalid URL")
-	}
+	dialErr := errors.New("notification connection failed")
+	provider := NewSlackProvider("http://example.com", failingHTTPClient(t, dialErr))
+	err := provider.Send(t.Context(), testSendParams())
+	require.ErrorIs(t, err, dialErr)
+	require.ErrorContains(t, err, "sending to slack")
 }
 
 func TestSlackProvider_PriorityEmoji(t *testing.T) {
@@ -142,7 +153,7 @@ func TestSlackProvider_PriorityEmoji(t *testing.T) {
 			params := testSendParams()
 			params.Context.Priority = tc.priority
 			provider := NewSlackProvider(server.URL, server.Client())
-			_ = provider.Send(context.Background(), params)
+			_ = provider.Send(t.Context(), params)
 
 			if !strings.Contains(body.String(), tc.emoji) {
 				t.Errorf("expected emoji %q in payload, got: %s", tc.emoji, body.String())
@@ -161,7 +172,7 @@ func TestSlackProvider_SendBulk(t *testing.T) {
 
 	provider := NewSlackProvider(server.URL, server.Client())
 	notifications := []*notification_dto.SendParams{testSendParams(), testSendParams()}
-	err := provider.SendBulk(context.Background(), notifications)
+	err := provider.SendBulk(t.Context(), notifications)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -193,7 +204,7 @@ func TestSlackProvider_GetCapabilities(t *testing.T) {
 
 func TestSlackProvider_Close(t *testing.T) {
 	provider := NewSlackProvider("http://example.com", nil)
-	if err := provider.Close(context.Background()); err != nil {
+	if err := provider.Close(t.Context()); err != nil {
 		t.Errorf("unexpected error: %v", err)
 	}
 }
@@ -204,7 +215,7 @@ func TestSlackProvider_ContextBlock(t *testing.T) {
 	defer server.Close()
 
 	provider := NewSlackProvider(server.URL, server.Client())
-	_ = provider.Send(context.Background(), testSendParams())
+	_ = provider.Send(t.Context(), testSendParams())
 
 	raw := body.String()
 	if !strings.Contains(raw, "monitoring") {
@@ -221,7 +232,7 @@ func TestDiscordProvider_Send_Success(t *testing.T) {
 	defer server.Close()
 
 	provider := NewDiscordProvider(server.URL, server.Client())
-	err := provider.Send(context.Background(), testSendParams())
+	err := provider.Send(t.Context(), testSendParams())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -249,7 +260,7 @@ func TestDiscordProvider_Send_ServerError(t *testing.T) {
 	defer server.Close()
 
 	provider := NewDiscordProvider(server.URL, server.Client())
-	err := provider.Send(context.Background(), testSendParams())
+	err := provider.Send(t.Context(), testSendParams())
 	if err == nil {
 		t.Error("expected error for 500 response")
 	}
@@ -276,7 +287,7 @@ func TestDiscordProvider_PriorityColorMapping(t *testing.T) {
 			params := testSendParams()
 			params.Context.Priority = tc.priority
 			provider := NewDiscordProvider(server.URL, server.Client())
-			_ = provider.Send(context.Background(), params)
+			_ = provider.Send(t.Context(), params)
 
 			var payload map[string]any
 			_ = json.Unmarshal(body.Bytes(), &payload)
@@ -300,7 +311,7 @@ func TestDiscordProvider_SendBulk(t *testing.T) {
 	defer server.Close()
 
 	provider := NewDiscordProvider(server.URL, server.Client())
-	err := provider.SendBulk(context.Background(), []*notification_dto.SendParams{testSendParams(), testSendParams()})
+	err := provider.SendBulk(t.Context(), []*notification_dto.SendParams{testSendParams(), testSendParams()})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -328,7 +339,7 @@ func TestDiscordProvider_GetCapabilities(t *testing.T) {
 
 func TestDiscordProvider_Close(t *testing.T) {
 	provider := NewDiscordProvider("http://example.com", nil)
-	if err := provider.Close(context.Background()); err != nil {
+	if err := provider.Close(t.Context()); err != nil {
 		t.Errorf("unexpected error: %v", err)
 	}
 }
@@ -339,7 +350,7 @@ func TestTeamsProvider_Send_Success(t *testing.T) {
 	defer server.Close()
 
 	provider := NewTeamsProvider(server.URL, server.Client())
-	err := provider.Send(context.Background(), testSendParams())
+	err := provider.Send(t.Context(), testSendParams())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -363,7 +374,7 @@ func TestTeamsProvider_Send_ServerError(t *testing.T) {
 	defer server.Close()
 
 	provider := NewTeamsProvider(server.URL, server.Client())
-	err := provider.Send(context.Background(), testSendParams())
+	err := provider.Send(t.Context(), testSendParams())
 	if err == nil {
 		t.Error("expected error for 500 response")
 	}
@@ -376,7 +387,7 @@ func TestTeamsProvider_Send_WrongResponseBody(t *testing.T) {
 	defer server.Close()
 
 	provider := NewTeamsProvider(server.URL, server.Client())
-	err := provider.Send(context.Background(), testSendParams())
+	err := provider.Send(t.Context(), testSendParams())
 	if err == nil {
 		t.Error("expected error when response body is not '1'")
 	}
@@ -403,7 +414,7 @@ func TestTeamsProvider_PriorityThemeColor(t *testing.T) {
 			params := testSendParams()
 			params.Context.Priority = tc.priority
 			provider := NewTeamsProvider(server.URL, server.Client())
-			_ = provider.Send(context.Background(), params)
+			_ = provider.Send(t.Context(), params)
 
 			var payload map[string]any
 			_ = json.Unmarshal(body.Bytes(), &payload)
@@ -420,7 +431,7 @@ func TestTeamsProvider_Sections(t *testing.T) {
 	defer server.Close()
 
 	provider := NewTeamsProvider(server.URL, server.Client())
-	_ = provider.Send(context.Background(), testSendParams())
+	_ = provider.Send(t.Context(), testSendParams())
 
 	var payload map[string]any
 	_ = json.Unmarshal(body.Bytes(), &payload)
@@ -456,7 +467,7 @@ func TestGoogleChatProvider_Send_Success(t *testing.T) {
 	defer server.Close()
 
 	provider := NewGoogleChatProvider(server.URL, server.Client())
-	err := provider.Send(context.Background(), testSendParams())
+	err := provider.Send(t.Context(), testSendParams())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -484,7 +495,7 @@ func TestGoogleChatProvider_Send_ServerError(t *testing.T) {
 	defer server.Close()
 
 	provider := NewGoogleChatProvider(server.URL, server.Client())
-	err := provider.Send(context.Background(), testSendParams())
+	err := provider.Send(t.Context(), testSendParams())
 	if err == nil {
 		t.Error("expected error for 500 response")
 	}
@@ -496,7 +507,7 @@ func TestGoogleChatProvider_HeaderSubtitle(t *testing.T) {
 	defer server.Close()
 
 	provider := NewGoogleChatProvider(server.URL, server.Client())
-	_ = provider.Send(context.Background(), testSendParams())
+	_ = provider.Send(t.Context(), testSendParams())
 
 	raw := body.String()
 	if !strings.Contains(raw, "Priority") {
@@ -631,12 +642,11 @@ func TestPagerDutyProvider_GetCapabilities(t *testing.T) {
 }
 
 func TestPagerDutyProvider_Send_NetworkError(t *testing.T) {
-
-	provider := NewPagerDutyProvider("test-key", &http.Client{Timeout: 100 * time.Millisecond})
-	err := provider.Send(context.Background(), testSendParams())
-	if err == nil {
-		t.Error("expected error when PagerDuty is unreachable")
-	}
+	dialErr := errors.New("notification connection failed")
+	provider := NewPagerDutyProvider("test-key", failingHTTPClient(t, dialErr))
+	err := provider.Send(t.Context(), testSendParams())
+	require.ErrorIs(t, err, dialErr)
+	require.ErrorContains(t, err, "sending to pagerduty")
 }
 
 func TestNtfyProvider_Send_Success(t *testing.T) {
@@ -651,7 +661,7 @@ func TestNtfyProvider_Send_Success(t *testing.T) {
 	defer server.Close()
 
 	provider := NewNtfyProvider(server.URL, "test-topic", server.Client())
-	err := provider.Send(context.Background(), testSendParams())
+	err := provider.Send(t.Context(), testSendParams())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -679,7 +689,7 @@ func TestNtfyProvider_Send_ServerError(t *testing.T) {
 	defer server.Close()
 
 	provider := NewNtfyProvider(server.URL, "test-topic", server.Client())
-	err := provider.Send(context.Background(), testSendParams())
+	err := provider.Send(t.Context(), testSendParams())
 	if err == nil {
 		t.Error("expected error for 500 response")
 	}
@@ -709,7 +719,7 @@ func TestNtfyProvider_PriorityMapping(t *testing.T) {
 			params := testSendParams()
 			params.Context.Priority = tc.priority
 			provider := NewNtfyProvider(server.URL, "test-topic", server.Client())
-			_ = provider.Send(context.Background(), params)
+			_ = provider.Send(t.Context(), params)
 
 			if capturedHeaders.Get("Priority") != tc.ntfyPri {
 				t.Errorf("expected priority %q, got %q", tc.ntfyPri, capturedHeaders.Get("Priority"))
@@ -728,7 +738,7 @@ func TestNtfyProvider_MessageFormat(t *testing.T) {
 	defer server.Close()
 
 	provider := NewNtfyProvider(server.URL, "topic", server.Client())
-	_ = provider.Send(context.Background(), testSendParams())
+	_ = provider.Send(t.Context(), testSendParams())
 
 	body := capturedBody.String()
 
@@ -764,7 +774,7 @@ func TestNtfyProvider_TrailingSlashRemoved(t *testing.T) {
 	defer server.Close()
 
 	provider := NewNtfyProvider(server.URL+"/", "my-topic", server.Client())
-	_ = provider.Send(context.Background(), testSendParams())
+	_ = provider.Send(t.Context(), testSendParams())
 
 	if strings.Contains(requestURL, "//") {
 		t.Errorf("expected no double slashes, got path %q", requestURL)
@@ -777,7 +787,7 @@ func TestWebhookProvider_Send_Success(t *testing.T) {
 	defer server.Close()
 
 	provider := NewWebhookProvider(server.URL, nil, server.Client())
-	err := provider.Send(context.Background(), testSendParams())
+	err := provider.Send(t.Context(), testSendParams())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -807,7 +817,7 @@ func TestWebhookProvider_Send_ServerError(t *testing.T) {
 	defer server.Close()
 
 	provider := NewWebhookProvider(server.URL, nil, server.Client())
-	err := provider.Send(context.Background(), testSendParams())
+	err := provider.Send(t.Context(), testSendParams())
 	if err == nil {
 		t.Error("expected error for 500 response")
 	}
@@ -826,7 +836,7 @@ func TestWebhookProvider_CustomHeaders(t *testing.T) {
 		"X-Source":       "piko",
 	}
 	provider := NewWebhookProvider(server.URL, headers, server.Client())
-	_ = provider.Send(context.Background(), testSendParams())
+	_ = provider.Send(t.Context(), testSendParams())
 
 	if capturedHeaders.Get("X-Custom-Token") != "secret-123" {
 		t.Errorf("expected custom header, got %q", capturedHeaders.Get("X-Custom-Token"))
@@ -845,7 +855,7 @@ func TestWebhookProvider_PayloadFields(t *testing.T) {
 	params.Content.ImageURL = "https://example.com/img.png"
 
 	provider := NewWebhookProvider(server.URL, nil, server.Client())
-	_ = provider.Send(context.Background(), params)
+	_ = provider.Send(t.Context(), params)
 
 	var payload map[string]any
 	_ = json.Unmarshal(body.Bytes(), &payload)
@@ -878,14 +888,14 @@ func TestWebhookProvider_GetCapabilities(t *testing.T) {
 
 func TestWebhookProvider_Close(t *testing.T) {
 	provider := NewWebhookProvider("http://example.com", nil, nil)
-	if err := provider.Close(context.Background()); err != nil {
+	if err := provider.Close(t.Context()); err != nil {
 		t.Errorf("unexpected error: %v", err)
 	}
 }
 
 func TestStdoutProvider_Send_Success(t *testing.T) {
 	provider := NewStdoutProvider()
-	err := provider.Send(context.Background(), testSendParams())
+	err := provider.Send(t.Context(), testSendParams())
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -894,7 +904,7 @@ func TestStdoutProvider_Send_Success(t *testing.T) {
 func TestStdoutProvider_SendBulk(t *testing.T) {
 	provider := NewStdoutProvider()
 	notifications := []*notification_dto.SendParams{testSendParams(), testSendParams()}
-	err := provider.SendBulk(context.Background(), notifications)
+	err := provider.SendBulk(t.Context(), notifications)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -926,7 +936,7 @@ func TestStdoutProvider_GetCapabilities(t *testing.T) {
 
 func TestStdoutProvider_Close(t *testing.T) {
 	provider := NewStdoutProvider()
-	if err := provider.Close(context.Background()); err != nil {
+	if err := provider.Close(t.Context()); err != nil {
 		t.Errorf("unexpected error: %v", err)
 	}
 }
@@ -1026,11 +1036,11 @@ func TestDiscordProvider_Send_4xxReturnsSafeError(t *testing.T) {
 	defer server.Close()
 
 	provider := NewDiscordProvider(server.URL, server.Client())
-	err := provider.Send(context.Background(), testSendParams())
+	err := provider.Send(t.Context(), testSendParams())
 	require.Error(t, err)
 
-	var safeErr safeerror.Error
-	require.True(t, errors.As(err, &safeErr), "expected safeerror.Error in chain")
+	safeErr, ok := errors.AsType[safeerror.Error](err)
+	require.True(t, ok, "expected safeerror.Error in chain")
 	require.Equal(t, "notification delivery failed", safeErr.SafeMessage())
 }
 
@@ -1043,11 +1053,11 @@ func TestSlackProvider_Send_4xxReturnsSafeError(t *testing.T) {
 	defer server.Close()
 
 	provider := NewSlackProvider(server.URL, server.Client())
-	err := provider.Send(context.Background(), testSendParams())
+	err := provider.Send(t.Context(), testSendParams())
 	require.Error(t, err)
 
-	var safeErr safeerror.Error
-	require.True(t, errors.As(err, &safeErr), "expected safeerror.Error in chain")
+	safeErr, ok := errors.AsType[safeerror.Error](err)
+	require.True(t, ok, "expected safeerror.Error in chain")
 	require.Equal(t, "notification delivery failed", safeErr.SafeMessage())
 }
 
@@ -1060,11 +1070,11 @@ func TestWebhookProvider_Send_4xxReturnsSafeError(t *testing.T) {
 	defer server.Close()
 
 	provider := NewWebhookProvider(server.URL, nil, server.Client())
-	err := provider.Send(context.Background(), testSendParams())
+	err := provider.Send(t.Context(), testSendParams())
 	require.Error(t, err)
 
-	var safeErr safeerror.Error
-	require.True(t, errors.As(err, &safeErr), "expected safeerror.Error in chain")
+	_, ok := errors.AsType[safeerror.Error](err)
+	require.True(t, ok, "expected safeerror.Error in chain")
 }
 
 func TestSlackProvider_Send_5xxNotWrappedAsSafeError(t *testing.T) {
@@ -1076,11 +1086,11 @@ func TestSlackProvider_Send_5xxNotWrappedAsSafeError(t *testing.T) {
 	defer server.Close()
 
 	provider := NewSlackProvider(server.URL, server.Client())
-	err := provider.Send(context.Background(), testSendParams())
+	err := provider.Send(t.Context(), testSendParams())
 	require.Error(t, err)
 
-	var safeErr safeerror.Error
-	require.False(t, errors.As(err, &safeErr), "5xx errors should remain transient and not be sanitised")
+	_, ok := errors.AsType[safeerror.Error](err)
+	require.False(t, ok, "5xx errors should remain transient and not be sanitised")
 }
 
 func TestWebhookProvider_Send_DrainsBodyOnErrorAndReusesConnection(t *testing.T) {
@@ -1112,7 +1122,7 @@ func TestWebhookProvider_Send_DrainsBodyOnErrorAndReusesConnection(t *testing.T)
 
 	const requestCount = 4
 	for range requestCount {
-		err := provider.Send(context.Background(), testSendParams())
+		err := provider.Send(t.Context(), testSendParams())
 		require.Error(t, err, "500 must surface as an error")
 	}
 
@@ -1132,7 +1142,7 @@ func TestTeamsProvider_Send_OversizedResponseTruncates(t *testing.T) {
 	defer server.Close()
 
 	provider := NewTeamsProvider(server.URL, server.Client())
-	err := provider.Send(context.Background(), testSendParams())
+	err := provider.Send(t.Context(), testSendParams())
 	require.Error(t, err)
 	require.ErrorIs(t, err, ErrTeamsResponseTooLarge)
 }
@@ -1173,7 +1183,7 @@ func (b *drainCapTrackingBody) Close() error {
 func TestNotificationProviders_DrainCapped(t *testing.T) {
 	t.Parallel()
 
-	cases := []struct {
+	testCases := []struct {
 		send func(t *testing.T, serverURL string) error
 		name string
 	}{
@@ -1181,40 +1191,40 @@ func TestNotificationProviders_DrainCapped(t *testing.T) {
 			name: "slack",
 			send: func(t *testing.T, serverURL string) error {
 				t.Helper()
-				return NewSlackProvider(serverURL, nil).Send(context.Background(), testSendParams())
+				return NewSlackProvider(serverURL, nil).Send(t.Context(), testSendParams())
 			},
 		},
 		{
 			name: "ntfy",
 			send: func(t *testing.T, serverURL string) error {
 				t.Helper()
-				return NewNtfyProvider(serverURL, "topic", nil).Send(context.Background(), testSendParams())
+				return NewNtfyProvider(serverURL, "topic", nil).Send(t.Context(), testSendParams())
 			},
 		},
 		{
 			name: "webhook",
 			send: func(t *testing.T, serverURL string) error {
 				t.Helper()
-				return NewWebhookProvider(serverURL, nil, nil).Send(context.Background(), testSendParams())
+				return NewWebhookProvider(serverURL, nil, nil).Send(t.Context(), testSendParams())
 			},
 		},
 		{
 			name: "discord",
 			send: func(t *testing.T, serverURL string) error {
 				t.Helper()
-				return NewDiscordProvider(serverURL, nil).Send(context.Background(), testSendParams())
+				return NewDiscordProvider(serverURL, nil).Send(t.Context(), testSendParams())
 			},
 		},
 		{
 			name: "googlechat",
 			send: func(t *testing.T, serverURL string) error {
 				t.Helper()
-				return NewGoogleChatProvider(serverURL, nil).Send(context.Background(), testSendParams())
+				return NewGoogleChatProvider(serverURL, nil).Send(t.Context(), testSendParams())
 			},
 		},
 	}
 
-	for _, tc := range cases {
+	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 

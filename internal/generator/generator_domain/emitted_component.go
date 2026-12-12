@@ -33,8 +33,29 @@ type EmittedComponent struct {
 	// Component holds the source component metadata, or nil if not present.
 	Component *annotator_dto.VirtualComponent
 
+	// styleBlock holds the policy-adjusted CSS for manifest emission, or empty to fall back
+	// to Result.StyleBlock.
+	styleBlock string
+
 	// GeneratedArtefact holds the generated output values.
 	generator_dto.GeneratedArtefact
+}
+
+// effectiveStyleBlock uses the manifest CSS override when nonempty and otherwise uses the
+// annotation result's CSS.
+//
+// Returns string which holds the CSS block for this component.
+func (e *EmittedComponent) effectiveStyleBlock() string {
+	if e == nil {
+		return ""
+	}
+	if e.styleBlock != "" {
+		return e.styleBlock
+	}
+	if e.Result != nil {
+		return e.Result.StyleBlock
+	}
+	return ""
 }
 
 // SumEmissionStats adds up the emission counters of a set of emitted components.

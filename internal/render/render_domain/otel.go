@@ -19,6 +19,9 @@
 package render_domain
 
 import (
+	"context"
+	"time"
+
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric"
 	"piko.sh/piko/internal/logger/logger_domain"
@@ -244,5 +247,51 @@ func init() {
 	)
 	if err != nil {
 		otel.Handle(err)
+	}
+}
+
+// renderASTDurationEnabled reports whether RenderASTDuration is actively collecting
+// measurements.
+//
+// Returns bool which reports whether render duration measurements are enabled.
+func renderASTDurationEnabled(ctx context.Context) bool {
+	return RenderASTDuration != nil && RenderASTDuration.Enabled(ctx)
+}
+
+// nowIfEnabled captures time.Now only when enabled is true, avoiding two clock reads per
+// render when no OpenTelemetry meter provider is recording measurements.
+//
+// Takes enabled (bool) which reports whether the feature is enabled.
+//
+// Returns time.Time which is the current time when enabled, or the zero time otherwise.
+func nowIfEnabled(enabled bool) time.Time {
+	if !enabled {
+		return time.Time{}
+	}
+	return time.Now()
+}
+
+// recordRenderASTDuration records the elapsed RenderAST duration when enabled is true.
+//
+// Takes enabled (bool) which reports whether the feature is enabled.
+// Takes startTime (time.Time) which marks the beginning of rendering.
+func recordRenderASTDuration(ctx context.Context, enabled bool, startTime time.Time) {
+	if !enabled {
+		return
+	}
+	RenderASTDuration.Record(ctx, float64(time.Since(startTime).Milliseconds()))
+}
+
+// recordRenderASTCount increments RenderASTCount only when the counter is enabled.
+func recordRenderASTCount(ctx context.Context) {
+	if RenderASTCount != nil && RenderASTCount.Enabled(ctx) {
+		RenderASTCount.Add(ctx, 1)
+	}
+}
+
+// recordRenderASTError increments RenderASTErrorCount only when the counter is enabled.
+func recordRenderASTError(ctx context.Context) {
+	if RenderASTErrorCount != nil && RenderASTErrorCount.Enabled(ctx) {
+		RenderASTErrorCount.Add(ctx, 1)
 	}
 }

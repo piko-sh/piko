@@ -172,5 +172,8 @@ func (painter *PdfPainter) glyphAdvanceWidth(key pdfFontKey, fontData []byte, gl
 	if painter.isVariableFont(key) && painter.glyphWidthFunc != nil {
 		return painter.glyphWidthFunc(key.family, key.weight, key.style, glyphID)
 	}
+	if metrics := painter.horizontalMetricsFor(key, fontData); metrics != nil {
+		return metrics.AdvanceWidth(glyphID)
+	}
 	return GlyphAdvanceWidth(fontData, glyphID)
 }

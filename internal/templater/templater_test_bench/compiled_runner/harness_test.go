@@ -42,10 +42,9 @@ import (
 )
 
 var (
-	runBenchmarks = flag.Bool("run-bench", false, "Run the compiled benchmark suite")
-
+	runBenchmarks  = flag.Bool("run-bench", false, "Run the compiled benchmark suite")
 	generatorCases = flag.String("bench-generator-cases", "", "Comma-separated generator golden case names to benchmark as well")
-
+	emissionTarget = flag.String("bench-target", "tree", "The back end pages and partials are lowered by: tree or html")
 	//go:embed testdata/main_test.go
 	benchmarkGoSource []byte
 )
@@ -54,6 +53,11 @@ type TemplaterBenchSpec struct {
 	Description  string `json:"description"`
 	TargetPage   string `json:"targetPage"`
 	ExpectedText string `json:"expectedText"`
+}
+
+type benchmarkCase struct {
+	Name string
+	Path string
 }
 
 func renderBenchmark(module string) ([]byte, error) {
@@ -110,7 +114,8 @@ func stageRenderCase(t *testing.T, bc benchmarkCase, spec TemplaterBenchSpec) st
 	mod := stageBenchmarkModule(t, root, tempDir)
 	t.Setenv("GOWORK", "off")
 	t.Chdir(tempDir)
-	server := piko.New(piko.WithBaseDir(tempDir), piko.WithModuleName(mod))
+	server := piko.New(piko.WithBaseDir(tempDir), piko.WithModuleName(mod),
+		piko.WithEmissionTarget(benchmarkTarget(t), piko.ComponentPage, piko.ComponentPartial))
 	generationErr := server.Generate(t.Context(), piko.GenerateModeAll)
 	server.Close()
 	require.NoError(t, generationErr)
@@ -120,39 +125,48 @@ func stageRenderCase(t *testing.T, bc benchmarkCase, spec TemplaterBenchSpec) st
 	return tempDir
 }
 
-func runFixtureCommand(dir string, spec TemplaterBenchSpec, arguments []string, environment ...string) ([]byte, error) {
+func benchmarkTarget(t *testing.T) piko.EmissionTarget {
+	t.Helper()
+	switch *emissionTarget {
+	case "tree":
+		return piko.TargetTree
+	case "html":
+		return piko.TargetHTML
+	}
+	require.FailNowf(t, "invalid -bench-target", "unknown -bench-target %q: want tree or html", *emissionTarget)
+	return piko.TargetTree
+}
+
+func runFixtureCommand(directory string, spec TemplaterBenchSpec, arguments []string, environment ...string) ([]byte, error) {
 	command := exec.CommandContext(context.Background(), "go", arguments...)
-	command.Dir = dir
+	command.Dir = directory
 	base := []string{"GOWORK=off", "PIKO_BENCH_TARGET_PAGE=" + spec.TargetPage, "PIKO_BENCH_EXPECT_TEXT=" + spec.ExpectedText}
 	command.Env = testutil.ToolchainEnv(append(base, environment...)...)
 	return command.CombinedOutput()
 }
 
-type benchmarkCase struct {
-	Name string
-	Path string
-}
-
-func loadBenchSpec(t testing.TB, tc benchmarkCase) TemplaterBenchSpec {
+func loadBenchSpec(t testing.TB, testCase benchmarkCase) TemplaterBenchSpec {
 	t.Helper()
 	var spec TemplaterBenchSpec
-	specPath := filepath.Join(tc.Path, "testspec.json")
+	specPath := filepath.Join(testCase.Path, "testspec.json")
 	specBytes, err := os.ReadFile(specPath)
-	require.NoError(t, err, "Failed to read testspec.json for %s", tc.Name)
+	require.NoError(t, err, "Failed to read testspec.json for %s", testCase.Name)
 	err = json.Unmarshal(specBytes, &spec)
-	require.NoError(t, err, "Failed to parse testspec.json for %s", tc.Name)
+	require.NoError(t, err, "Failed to parse testspec.json for %s", testCase.Name)
 	return spec
 }
 
-func stageBenchmarkModule(t *testing.T, root, dir string) string {
+func stageBenchmarkModule(t *testing.T, root, directory string) string {
 	t.Helper()
-	path := filepath.Join(dir, "go.mod")
+	path := filepath.Join(directory, "go.mod")
 	src, err := os.ReadFile(path)
 	require.NoError(t, err)
 	project, err := modfile.Parse(path, src, nil)
 	require.NoError(t, err)
-	module := "piko.sh/piko/benchmarks/" + project.Module.Mod.Path
+	original := project.Module.Mod.Path
+	module := "piko.sh/piko/benchmarks/" + original
 	require.NoError(t, project.AddModuleStmt(module))
+	rewriteComponentImports(t, directory, original, module)
 	require.NoError(t, project.AddReplace("piko.sh/piko", "", root, ""))
 	workfile := os.Getenv("GOWORK")
 	if workfile == "" {
@@ -190,6 +204,25 @@ func stageBenchmarkModule(t *testing.T, root, dir string) string {
 	require.NoError(t, err)
 	require.NoError(t, os.WriteFile(path, out, 0644))
 	return module
+}
+
+func rewriteComponentImports(t *testing.T, directory, from, to string) {
+	t.Helper()
+	err := filepath.WalkDir(directory, func(path string, entry fs.DirEntry, err error) error {
+		if err != nil || entry.IsDir() || filepath.Ext(path) != ".pk" {
+			return err
+		}
+		content, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		rewritten := bytes.ReplaceAll(content, []byte(`"`+from+`/`), []byte(`"`+to+`/`))
+		if bytes.Equal(rewritten, content) {
+			return nil
+		}
+		return os.WriteFile(path, rewritten, 0644)
+	})
+	require.NoError(t, err)
 }
 
 func stageBenchmarkSources(t *testing.T, src, dest string) {

@@ -636,14 +636,9 @@ func (b *interpretedDaemonBuilder) buildInterpretedDaemonDependencies(ctx contex
 // Returns daemon_domain.ServerAdapter which is the configured server adapter.
 // Returns error when TLS initialisation fails.
 func (b *interpretedDaemonBuilder) setupTLSServerAdapter(ctx context.Context, daemonConfig *daemon_domain.DaemonConfig) (daemon_domain.ServerAdapter, error) {
-	serverAdapter, tlsCleanup, err := daemon_adapters.NewServerAdapterFromTLSConfig(
-		ctx,
-		daemonConfig.TLS,
-		daemon_adapters.ServerPurposeMain,
-		b.c.createSandbox,
-	)
+	serverAdapter, tlsCleanup, err := b.c.newMainServerAdapter(ctx, daemonConfig)
 	if err != nil {
-		return nil, fmt.Errorf("initialising server TLS: %w", err)
+		return nil, err
 	}
 	b.c.registerResettableCloser("TLSCertificateLoader", func(_ context.Context) error {
 		return tlsCleanup()

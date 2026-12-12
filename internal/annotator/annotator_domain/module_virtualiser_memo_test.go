@@ -127,7 +127,7 @@ func TestVirtualisationMemoIsBoundedInBytes(t *testing.T) {
 func TestVirtualisationKeyCoversEveryContextInput(t *testing.T) {
 	t.Parallel()
 
-	keyed := []string{"graph", "virtualModule", "resolver"}
+	keyed := []string{"graph", "virtualModule", "resolver", "defaultRenderComponents"}
 	exempt := []string{"originalGoFiles", "pathsConfig", "entryPoints", "memo", "printed"}
 	contextType := reflect.TypeFor[virtualisationContext]()
 	fields := make([]string, 0, contextType.NumField())

@@ -256,13 +256,14 @@ func releasedTemplateOf(tree *ast_domain.TemplateAST) *annotator_dto.ReleasedTem
 	names := newTemplateNames()
 	names.addTree(tree)
 	return &annotator_dto.ReleasedTemplate{
-		Refs:                  sortedNames(names.refs),
-		Modals:                sortedNames(names.modals),
-		PartialNames:          sortedNames(names.partialNames),
-		ModuleUses:            templateModuleUsesOf(tree),
-		HasDynamicRef:         names.hasDynamicRef,
-		HasDynamicModal:       names.hasDynamicModal,
-		HasDynamicPartialName: names.hasDynamicPartialName,
+		Refs:                     sortedNames(names.refs),
+		Modals:                   sortedNames(names.modals),
+		PartialNames:             sortedNames(names.partialNames),
+		ModuleUses:               templateModuleUsesOf(tree),
+		HasDynamicRef:            names.hasDynamicRef,
+		HasDynamicModal:          names.hasDynamicModal,
+		HasDynamicPartialName:    names.hasDynamicPartialName,
+		HasClientRuntimeTriggers: templateHasClientRuntimeTriggers(tree),
 	}
 }
 

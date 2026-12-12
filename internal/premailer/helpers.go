@@ -22,6 +22,7 @@ import (
 	"slices"
 	"strings"
 
+	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/esbuild/ast"
 	"piko.sh/piko/internal/esbuild/css_ast"
 	"piko.sh/piko/internal/esbuild/css_parser"
@@ -74,7 +75,9 @@ func ExtractBodyStyles(css string) (inlineStyles string, cleanedCSS string) {
 // flags.
 func parseStyleAttribute(style string) map[string]property {
 	props := make(map[string]property)
-	for declaration := range strings.SplitSeq(style, ";") {
+	for remaining := style; remaining != ""; {
+		declaration, rest, _ := ast_domain.CutStyleDeclaration(remaining)
+		remaining = rest
 		declaration = strings.TrimSpace(declaration)
 		if declaration == "" {
 			continue

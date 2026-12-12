@@ -704,8 +704,8 @@ func (d *NotificationDispatcher) sendToProviders(ctx context.Context, qn *queued
 // Returns time.Duration which is the parsed hint, capped at MaxRetryAfterDuration, or
 // zero when not applicable.
 func retryAfterHintFromError(err error) time.Duration {
-	var providerErr *ProviderError
-	if !errors.As(err, &providerErr) {
+	providerErr, ok := errors.AsType[*ProviderError](err)
+	if !ok {
 		return 0
 	}
 	if providerErr.RetryAfter <= 0 {

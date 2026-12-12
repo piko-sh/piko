@@ -2,10 +2,7 @@ module testmodule
 
 go 1.27.0
 
-require (
-	piko.sh/piko v0.0.0
-	piko.sh/safeconv v0.1.0
-)
+require piko.sh/piko v0.0.0
 
 require (
 	github.com/ThreeDotsLabs/watermill v1.5.2 // indirect
@@ -49,8 +46,10 @@ require (
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 	piko.sh/goastutil v0.2.0 // indirect
 	piko.sh/json v0.1.1 // indirect
+	piko.sh/safeconv v0.1.0 // indirect
 	piko.sh/safedisk v0.3.0 // indirect
 	piko.sh/sharded v0.2.0 // indirect
+	piko.sh/stablepool v0.3.0 // indirect
 	piko.sh/vectormaths v0.4.0 // indirect
 )
 

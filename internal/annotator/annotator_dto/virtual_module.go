@@ -65,9 +65,16 @@ type VirtualModule struct {
 	// generator, typegen, and LSP.
 	ActionManifest *ActionManifest
 
+	// ScopeTable maps component hashed names to deterministic short scope tokens.
+	ScopeTable *ScopeTable
+
 	// Diagnostics holds any warnings or errors generated during virtualisation, such as
 	// warnings about shadowed import aliases.
 	Diagnostics []*ast_domain.Diagnostic
+
+	// ClientRuntimeActive reports whether any component in the project activates the Piko
+	// client runtime.
+	ClientRuntimeActive bool
 }
 
 // VirtualComponent represents a Piko component's identity and state after it has been
@@ -106,6 +113,9 @@ type VirtualComponent struct {
 	// HashedName is a stable identifier derived from the file path.
 	HashedName string
 
+	// ShortScopeID is the deterministic short scope token assigned by ScopeTable.
+	ShortScopeID string
+
 	// VirtualInstances holds multiple virtual page instances that use this same compiled
 	// component, each with its own route and initial props (e.g., for collection-generated
 	// pages).
@@ -113,6 +123,14 @@ type VirtualComponent struct {
 	// When non-empty, the manifest builder creates one entry per instance instead of a
 	// single entry.
 	VirtualInstances []VirtualPageInstance
+
+	// PureRenderSummary holds a bounded syntactic pure-value expression summary of the
+	// component's side-effect-free Render Response fields, or nil when unavailable.
+	PureRenderSummary *PureRenderSummary
+
+	// RenderPurity holds strictly syntactic purity facts for the component's Render
+	// function.
+	RenderPurity RenderPurityFacts
 
 	// ErrorStatusCode is the HTTP status code this error page handles. Only meaningful when
 	// IsErrorPage is true and not a range or catch-all.
@@ -148,6 +166,26 @@ type VirtualComponent struct {
 
 	// IsCatchAllError is true for !error.pk pages that handle all status codes.
 	IsCatchAllError bool
+
+	// HasPrimitiveQueryProps records whether Props has a named field with a parsable
+	// primitive type name and a non-empty query tag.
+	HasPrimitiveQueryProps bool
+}
+
+// EffectiveScopeID returns the short scope token when useShort is true and ShortScopeID
+// is populated, or HashedName otherwise.
+//
+// Takes useShort (bool) which selects between the short scope token and HashedName.
+//
+// Returns string which is the active scope identifier, or empty when the receiver is nil.
+func (vc *VirtualComponent) EffectiveScopeID(useShort bool) string {
+	if vc == nil {
+		return ""
+	}
+	if useShort && vc.ShortScopeID != "" {
+		return vc.ShortScopeID
+	}
+	return vc.HashedName
 }
 
 // VirtualPageInstance represents one page generated from a collection template.

@@ -40,6 +40,19 @@ type EmissionStats struct {
 	// PrivateWalkerCalls counts decisions the emitter made by walking the template tree
 	// itself instead of reading an annotator fact.
 	PrivateWalkerCalls int
+
+	// HTMLIslands counts the island roots the html target leaves to the tree path.
+	HTMLIslands int
+
+	// HTMLIslandNodes counts the nodes of the html target's island subtrees.
+	HTMLIslandNodes int
+
+	// HTMLLoweredNodes counts the nodes the html target's compiled bodies write themselves.
+	HTMLLoweredNodes int
+
+	// HTMLCachePolicyFallbacks counts components selected for the html target that stay on
+	// the tree target because they declare a cache policy.
+	HTMLCachePolicyFallbacks int
 }
 
 // Add sums two sets of emission counters.
@@ -55,5 +68,10 @@ func (s EmissionStats) Add(other EmissionStats) EmissionStats {
 		StaticAttributeSlices: s.StaticAttributeSlices + other.StaticAttributeSlices,
 		PooledAttributeSlices: s.PooledAttributeSlices + other.PooledAttributeSlices,
 		PrivateWalkerCalls:    s.PrivateWalkerCalls + other.PrivateWalkerCalls,
+
+		HTMLIslands:              s.HTMLIslands + other.HTMLIslands,
+		HTMLIslandNodes:          s.HTMLIslandNodes + other.HTMLIslandNodes,
+		HTMLLoweredNodes:         s.HTMLLoweredNodes + other.HTMLLoweredNodes,
+		HTMLCachePolicyFallbacks: s.HTMLCachePolicyFallbacks + other.HTMLCachePolicyFallbacks,
 	}
 }

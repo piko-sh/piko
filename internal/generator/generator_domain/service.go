@@ -22,7 +22,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io/fs"
 	"maps"
 	paths "path"
 	"path/filepath"
@@ -32,16 +31,16 @@ import (
 	"time"
 
 	"golang.org/x/sync/syncmap"
-	"piko.sh/piko/internal/annotator/annotator_domain"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/collection/collection_dto"
 	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/coordinator/coordinator_dto"
 	"piko.sh/piko/internal/daemon/daemon_frontend"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/midend/midend_domain"
+	"piko.sh/piko/internal/midend/midend_dto"
 	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 	"piko.sh/piko/internal/resolver/resolver_domain"
 	"piko.sh/piko/internal/seo/seo_dto"
@@ -115,6 +114,13 @@ export const action = {} as const;
 	// errMissingGeneratorPort reports a generator constructed without a required port. An
 	// origin without a feature passes the feature's Disabled port instead.
 	errMissingGeneratorPort = errors.New("generator port is required")
+
+	// errMissingBaseSandbox reports a non-in-memory generator constructed or asked to write
+	// to disk without a base sandbox or sandbox factory.
+	errMissingBaseSandbox = errors.New("base sandbox or sandbox factory is required")
+
+	// ErrCollectionPackageCollision reports two collections that generate one Go package.
+	ErrCollectionPackageCollision = errors.New("collection package collision")
 )
 
 // generatorService implements the GeneratorService interface. It coordinates the Piko
@@ -136,9 +142,23 @@ type generatorService struct {
 	// codeEmitterFactory creates code emitters for output generation.
 	codeEmitterFactory CodeEmitterFactoryPort
 
-	// staticRenderer renders the static subtrees the optimisation stage prerenders, or nil
-	// when the policy never prerenders.
-	staticRenderer optimisation.StaticRenderer
+	// staticRenderer renders the static subtrees the midend prerenders, or
+	// DisabledStaticRenderer() when the policy never prerenders.
+	staticRenderer midend_domain.StaticRenderer
+
+	// svgCatalogue provides build-time SVG lookup, or DisabledSVGCatalogue().
+	svgCatalogue midend_domain.SVGCataloguePort
+
+	// svgCatalogueLoader loads per-component SVG snapshots and source digests on demand.
+	svgCatalogueLoader SVGCatalogueLoaderPort
+
+	// svgCatalogueHelperEmitter generates dist/svgcatalogue/svg_catalogue_gen.go when
+	// dynamic SVG directories are used, or nil when unused.
+	svgCatalogueHelperEmitter SVGCatalogueHelperEmitter
+
+	// svgLimitWarnings records the SVG catalogue limits already reported, shared with the
+	// component builders this service creates.
+	svgLimitWarnings *svgLimitWarnings
 
 	// collectionEmitter creates static collection files from annotated content.
 	collectionEmitter CollectionEmitterPort
@@ -193,14 +213,17 @@ type generatorService struct {
 	// manifest, or empty to record none.
 	websiteConfigFingerprint string
 
-	// maxStagedBytes bounds the bytes of files and client scripts one generation stages.
-	maxStagedBytes int64
-
 	// policy holds the emission settings every component is emitted with.
 	policy generator_dto.EmissionPolicy
 
+	// maxStagedBytes bounds the bytes of files and client scripts one generation stages.
+	maxStagedBytes int64
+
 	// inMemoryMode skips filesystem operations such as creating the dist package.
 	inMemoryMode bool
+
+	// i18nEnabled records whether website locale routing is enabled.
+	i18nEnabled bool
 }
 
 // GeneratorPorts groups all adapter ports required by the generator service. It follows
@@ -225,9 +248,13 @@ type GeneratorPorts struct {
 	// CodeEmitterFactory creates code file emitters for each package.
 	CodeEmitterFactory CodeEmitterFactoryPort
 
-	// StaticRenderer renders the static subtrees the optimisation stage prerenders. It may
-	// be nil only when the policy never prerenders.
-	StaticRenderer optimisation.StaticRenderer
+	// StaticRenderer renders the static subtrees the midend prerenders. It may be nil or
+	// DisabledStaticRenderer() only when the policy never prerenders.
+	StaticRenderer midend_domain.StaticRenderer
+
+	// SVGCatalogue supplies build-time SVG assets to the midend. Nil uses
+	// DisabledSVGCatalogue().
+	SVGCatalogue midend_domain.SVGCataloguePort
 
 	// CollectionEmitter produces collection data files and Go wrappers for staging.
 	CollectionEmitter CollectionEmitterPort
@@ -270,6 +297,13 @@ type generatorServiceOptions struct {
 	// distSandbox is an optional sandbox for dist folder operations. If nil, a sandbox will
 	// be created from the base folder.
 	distSandbox safedisk.Sandbox
+
+	// svgCatalogueLoader loads per-component SVG snapshots and source digests on demand.
+	svgCatalogueLoader SVGCatalogueLoaderPort
+
+	// svgCatalogueHelperEmitter emits dist/svgcatalogue/svg_catalogue_gen.go when dynamic
+	// SVG directories are used.
+	svgCatalogueHelperEmitter SVGCatalogueHelperEmitter
 
 	// workBudget is the process-wide worker budget, or nil to keep a GOMAXPROCS limit.
 	workBudget *workbudget.Budget
@@ -418,8 +452,10 @@ func (s *generatorService) generateProject(
 		baseDir:       s.baseDir,
 		moduleName:    s.resolver.GetModuleName(),
 		policy:        s.policy,
+		i18nEnabled:   s.i18nEnabled,
 	})
-	stream := newComponentEmissionStream(ctx, s.workBudget, generation, s.componentEmitter(outputs))
+	dynamicSVGs := newDynamicSVGCollector()
+	stream := newComponentEmissionStream(ctx, s.workBudget, generation, s.componentEmitter(outputs, dynamicSVGs))
 	defer stream.abandon()
 
 	projectResult, err := s.runAnnotationPhase(ctx, request.WithAnnotatedComponentSink(stream.sink()).WithTreeDemand(outputs.needsTree))
@@ -430,24 +466,27 @@ func (s *generatorService) generateProject(
 	options.notifyAnnotationReady(projectResult)
 
 	stage := newGenerationStage(generation, s.baseDir).withPageOutputs(outputs).withMaxStagedBytes(s.maxStagedBytes)
-	return s.emitProject(ctx, projectResult, stream, stage)
+	return s.emitProject(ctx, projectResult, stream, stage, dynamicSVGs)
 }
 
-// emitProject stages the project outputs and builds the manifest and SEO data after
+// emitProject stages the project outputs and optional dynamic SVG lookup helper after
 // annotation.
 //
-// Takes projectResult (*annotator_dto.ProjectAnnotationResult) which contains the
-// annotated project data.
-// Takes stream (*componentEmissionStream) which emitted components during annotation.
-// Takes stage (*generationStage) which collects the generation's outputs.
+// Takes projectResult (*annotator_dto.ProjectAnnotationResult) which contains the project
+// annotations and entry keys.
+// Takes stream (*componentEmissionStream) which supplies generated component artefacts.
+// Takes stage (*generationStage) which receives generated files.
+// Takes dynamicSVGs (*dynamicSVGCollector) which collects dynamic directories for shared
+// lookup helpers.
 //
-// Returns *StagedGeneration which holds every staged output.
-// Returns error when any emission step fails.
+// Returns *StagedGeneration which contains staged project outputs.
+// Returns error when staging or finalisation fails.
 func (s *generatorService) emitProject(
 	ctx context.Context,
 	projectResult *annotator_dto.ProjectAnnotationResult,
 	stream *componentEmissionStream,
 	stage *generationStage,
+	dynamicSVGs *dynamicSVGCollector,
 ) (*StagedGeneration, error) {
 	ctx, span, l := log.Span(ctx, "GeneratorService.emitProject")
 	defer span.End()
@@ -481,9 +520,13 @@ func (s *generatorService) emitProject(
 		return nil, fmt.Errorf("generating action files: %w", err)
 	}
 
-	artefactMap, stats, err := stream.finish(ctx, s.workBudget, projectResult, s.generateComponentInto(projectResult, stage.outputs))
+	artefactMap, stats, err := stream.finish(ctx, s.workBudget, projectResult, s.generateComponentInto(projectResult, stage.outputs, dynamicSVGs))
 	if err != nil {
 		return nil, fmt.Errorf("generating components in parallel: %w", err)
+	}
+
+	if err := s.stageDynamicSVGCatalogueHelper(stage, dynamicSVGs); err != nil {
+		return nil, fmt.Errorf("staging dynamic svg catalogue helper: %w", err)
 	}
 
 	allArtefacts, allPackagePaths, err := s.aggregateArtefactsAndDiagnostics(ctx, artefactMap, projectResult)
@@ -565,8 +608,8 @@ func (s *generatorService) runAnnotationPhase(
 	l.Internal(ctx, "Running annotation phase for all entry points...")
 	projectResult, err := s.coordinator.LastResultOrBuild(ctx, request)
 	if err != nil {
-		if semanticErr, ok := errors.AsType[*annotator_domain.SemanticError](err); ok && projectResult != nil {
-			formattedErrors := annotator_domain.FormatAllDiagnostics(semanticErr.Diagnostics, projectResult.AllSourceContents)
+		if semanticErr, ok := errors.AsType[*annotator_dto.SemanticError](err); ok && projectResult != nil {
+			formattedErrors := annotator_dto.FormatAllDiagnostics(semanticErr.Diagnostics, projectResult.AllSourceContents)
 			return nil, fmt.Errorf("compilation failed during analysis:\n%s", formattedErrors)
 		}
 		return nil, fmt.Errorf("build failed with a fatal error during analysis: %w", err)
@@ -612,11 +655,6 @@ func (s *generatorService) generateStaticCollections(
 	l.Internal(ctx, "Static collection generation complete", logger_domain.Int("collections_generated", len(packagePaths)))
 	return packagePaths, generated, nil
 }
-
-var (
-	// ErrCollectionPackageCollision reports two collections that generate one Go package.
-	ErrCollectionPackageCollision = errors.New("collection package collision")
-)
 
 // emitCollections stages the binary output for all collection items in collection name
 // order.
@@ -888,6 +926,9 @@ type workerContext struct {
 
 	// outputs decides which pages keep the previous build's output, or is nil.
 	outputs *pageOutputSession
+
+	// dynamicSVGs collects dynamic SVG directories referenced by components.
+	dynamicSVGs *dynamicSVGCollector
 }
 
 // generateComponent generates code for one component, or keeps its previous output, and
@@ -909,80 +950,142 @@ func (s *generatorService) generateComponent(
 			fmt.Errorf("internal consistency error: no annotation result found for component hash %s", vc.HashedName))
 		return
 	}
-	artefact, err := s.emitOrReuse(ctx, wctx.outputs, vc, annotationResult, wctx.projectResult.EntryKeys[vc.HashedName])
+	if annotationResult.VirtualModule == nil && wctx.projectResult.VirtualModule != nil {
+		withModule := *annotationResult
+		withModule.VirtualModule = wctx.projectResult.VirtualModule
+		annotationResult = &withModule
+	}
+	artefact, err := s.emitOrReuse(ctx, wctx.outputs, wctx.dynamicSVGs, vc, annotationResult, wctx.projectResult.EntryKeys[vc.HashedName])
 	storeEmission(wctx.artefactMap, vc.Source.SourcePath, artefact, err)
 }
 
 // generateComponentInto returns a function that writes a final component's output to the
-// artefact map.
+// artefact map while recording dynamic SVG directories in dynamicSVGs.
 //
-// Takes projectResult (*annotator_dto.ProjectAnnotationResult) which holds the
-// component's annotation and entry key.
-// Takes outputs (*pageOutputSession) which decides reuse, or is nil.
+// Takes projectResult (*annotator_dto.ProjectAnnotationResult) which contains the project
+// annotations and entry keys.
+// Takes outputs (*pageOutputSession) which tracks reusable component outputs.
+// Takes dynamicSVGs (*dynamicSVGCollector) which collects dynamic directories for shared
+// lookup helpers.
 //
 // Returns func(ctx context.Context, vc *annotator_dto.VirtualComponent, artefactMap
-// *syncmap.Map) which generates a component into the artefact map.
+// *syncmap.Map) which writes component output to the artefact map.
 func (s *generatorService) generateComponentInto(
 	projectResult *annotator_dto.ProjectAnnotationResult,
 	outputs *pageOutputSession,
+	dynamicSVGs *dynamicSVGCollector,
 ) func(ctx context.Context, vc *annotator_dto.VirtualComponent, artefactMap *syncmap.Map) {
 	return func(ctx context.Context, vc *annotator_dto.VirtualComponent, artefactMap *syncmap.Map) {
-		s.generateComponent(ctx, vc, &workerContext{projectResult: projectResult, artefactMap: artefactMap, outputs: outputs})
+		s.generateComponent(ctx, vc, &workerContext{
+			projectResult: projectResult,
+			artefactMap:   artefactMap,
+			outputs:       outputs,
+			dynamicSVGs:   dynamicSVGs,
+		})
 	}
 }
 
-// componentEmitter returns a function that emits or reuses an annotated component.
+// componentEmitter returns a function that emits or reuses an annotated component while
+// recording dynamic SVG directories in dynamicSVGs.
 //
-// Takes outputs (*pageOutputSession) which decides reuse, or is nil to always emit.
+// Takes outputs (*pageOutputSession) which tracks reusable component outputs.
+// Takes dynamicSVGs (*dynamicSVGCollector) which collects dynamic directories for shared
+// lookup helpers.
 //
 // Returns func(ctx context.Context, vc *annotator_dto.VirtualComponent, result
 // *annotator_dto.AnnotationResult, entryKey string) (*EmittedComponent, error) which
-// emits a component, or keeps its previous output.
+// reuses or emits the annotated component.
 func (s *generatorService) componentEmitter(
 	outputs *pageOutputSession,
+	dynamicSVGs *dynamicSVGCollector,
 ) func(ctx context.Context, vc *annotator_dto.VirtualComponent, result *annotator_dto.AnnotationResult, entryKey string) (*EmittedComponent, error) {
 	return func(ctx context.Context, vc *annotator_dto.VirtualComponent, result *annotator_dto.AnnotationResult, entryKey string) (*EmittedComponent, error) {
-		return s.emitOrReuse(ctx, outputs, vc, result, entryKey)
+		return s.emitOrReuse(ctx, outputs, dynamicSVGs, vc, result, entryKey)
 	}
 }
 
-// emitOrReuse keeps a component's previous output when its page output key and generated
-// file are unchanged, and emits it otherwise.
+// emitOrReuse keeps a component's previous output when its page output key (including
+// per-component SVG digests) and generated file are unchanged, and emits it otherwise
+// while recording dynamic SVG directories in dynamicSVGs.
 //
-// A kept output is not emitted and its file is not written. Its client script is still
-// compiled, since the commit stores every script of the generation. A component whose
-// annotated tree was released, or never decoded because its output was to be kept, cannot
-// be emitted and fails with errReleasedTreeAtJoin.
+// Takes outputs (*pageOutputSession) which tracks reusable component outputs.
+// Takes dynamicSVGs (*dynamicSVGCollector) which collects dynamic directories for shared
+// lookup helpers.
+// Takes vc (*annotator_dto.VirtualComponent) which identifies the component being
+// generated.
+// Takes annotationResult (*annotator_dto.AnnotationResult) which supplies the component's
+// annotated template.
+// Takes entryKey (string) which identifies the component's project entry.
 //
-// Takes outputs (*pageOutputSession) which decides reuse, or is nil.
-// Takes vc (*annotator_dto.VirtualComponent) which is the component.
-// Takes annotationResult (*annotator_dto.AnnotationResult) which is its annotation.
-// Takes entryKey (string) which is its per-entry annotation key, or empty.
-//
-// Returns *EmittedComponent which holds the generated code, or no code for a kept output.
-// Returns error when emission fails or produces diagnostics.
+// Returns *EmittedComponent which contains the component output.
+// Returns error when catalogue loading or generation fails.
 func (s *generatorService) emitOrReuse(
 	ctx context.Context,
 	outputs *pageOutputSession,
+	dynamicSVGs *dynamicSVGCollector,
 	vc *annotator_dto.VirtualComponent,
 	annotationResult *annotator_dto.AnnotationResult,
 	entryKey string,
 ) (*EmittedComponent, error) {
-	key, keyed := outputs.keyOf(entryKey, vc)
-	if keyed {
-		if outputs.reusable(key, vc) {
-			return s.reusedArtefact(ctx, vc, annotationResult, key)
-		}
+	svgCatalogue, svgDigests, svgTruncated, err := s.resolveComponentSVGCatalogue(ctx, dynamicSVGs, vc, annotationResult)
+	if err != nil {
+		return nil, err
+	}
+
+	key, keyed := outputs.keyOfWithSVGs(entryKey, vc, svgDigests)
+	if keyed && !svgTruncated && outputs.reusable(key, vc) {
+		return s.reusedArtefact(ctx, vc, annotationResult, key)
 	}
 	if annotationResult != nil && annotationResult.TreeReleased {
 		return nil, fmt.Errorf("emitting %s: %w", vc.Source.SourcePath, errReleasedTreeAtJoin)
 	}
-	artefact, err := s.emitComponent(ctx, vc, annotationResult)
+	artefact, err := s.emitComponent(ctx, vc, annotationResult, svgCatalogue)
 	if err != nil {
 		return nil, err
 	}
-	artefact.OutputKey = string(key)
+	if !svgTruncated {
+		artefact.OutputKey = string(key)
+	}
 	return artefact, nil
+}
+
+// resolveComponentSVGCatalogue resolves the per-component SVG catalogue port,
+// deterministic digests and truncation status for one component emission.
+//
+// Takes dynamicSVGs (*dynamicSVGCollector) which collects dynamic directories for shared
+// lookup helpers.
+// Takes vc (*annotator_dto.VirtualComponent) which identifies the component being
+// generated.
+// Takes annotationResult (*annotator_dto.AnnotationResult) which supplies the component's
+// annotated template.
+//
+// Returns midend_domain.SVGCataloguePort which provides the component's SVG assets.
+// Returns map[string]string which maps paths to digests.
+// Returns bool which reports whether the snapshot was truncated.
+// Returns error when the catalogue cannot be resolved.
+func (s *generatorService) resolveComponentSVGCatalogue(
+	ctx context.Context,
+	dynamicSVGs *dynamicSVGCollector,
+	vc *annotator_dto.VirtualComponent,
+	annotationResult *annotator_dto.AnnotationResult,
+) (midend_domain.SVGCataloguePort, map[string]string, bool, error) {
+	if s.svgCatalogue != nil && s.svgCatalogue.IsEnabled() {
+		snapshot := s.svgCatalogue.Snapshot()
+		dynamicSVGs.record(snapshot)
+		return s.svgCatalogue, digestsFromSVGCatalogueSnapshot(snapshot), snapshot != nil && snapshot.Truncated, nil
+	}
+	if annotationResult == nil || annotationResult.TreeReleased || annotationResult.AnnotatedAST == nil {
+		return nil, nil, false, nil
+	}
+	snapshot, digests, err := loadComponentSVGCatalogue(ctx, s.svgCatalogueLoader, s.svgLimitWarnings, annotationResult.AnnotatedAST)
+	if err != nil {
+		return nil, nil, false, fmt.Errorf("loading svg catalogue for %s: %w", vc.Source.SourcePath, err)
+	}
+	if snapshot == nil {
+		return nil, digests, false, nil
+	}
+	dynamicSVGs.record(snapshot)
+	return staticSVGCataloguePort{snapshot: snapshot}, digests, snapshot.Truncated, nil
 }
 
 // reusedArtefact compiles a retained page's client script and supplies its annotation for
@@ -1005,7 +1108,9 @@ func (s *generatorService) reusedArtefact(
 	if err != nil {
 		return nil, err
 	}
-	script, diagnostics, err := builder.compileClientScript(ctx, vc, annotationResult)
+	request := newComponentRequest(vc, s.policy, s.baseDir, s.resolver.GetModuleName())
+	useShortScopes := shouldUseShortScopes(request)
+	script, diagnostics, err := builder.compileClientScriptWithScope(ctx, vc, annotationResult, useShortScopes)
 	if err != nil {
 		return nil, fmt.Errorf("compiling the client script of %s: %w", vc.Source.SourcePath, err)
 	}
@@ -1013,8 +1118,9 @@ func (s *generatorService) reusedArtefact(
 		return nil, err
 	}
 	return &EmittedComponent{
-		Result:    annotationResult,
-		Component: vc,
+		Result:     annotationResult,
+		Component:  vc,
+		styleBlock: resolveComponentStyleBlock(annotationResult, useShortScopes),
 		GeneratedArtefact: generator_dto.GeneratedArtefact{
 			SuggestedPath: vc.VirtualGoFilePath,
 			JSArtefactID:  script.ID,
@@ -1027,10 +1133,11 @@ func (s *generatorService) reusedArtefact(
 	}, nil
 }
 
-// emitComponent emits one component from its annotation.
+// emitComponent emits Go code for an annotated component.
 //
 // Takes vc (*annotator_dto.VirtualComponent) which is the component to emit.
-// Takes annotationResult (*annotator_dto.AnnotationResult) which is its annotation.
+// Takes annotationResult (*annotator_dto.AnnotationResult) which supplies its annotation.
+// Takes svgCatalogue (midend_domain.SVGCataloguePort) which resolves SVG references.
 //
 // Returns *EmittedComponent which holds the generated code.
 // Returns error when emission fails or produces diagnostics.
@@ -1038,8 +1145,11 @@ func (s *generatorService) emitComponent(
 	ctx context.Context,
 	vc *annotator_dto.VirtualComponent,
 	annotationResult *annotator_dto.AnnotationResult,
+	svgCatalogue midend_domain.SVGCataloguePort,
 ) (*EmittedComponent, error) {
-	return s.generateSingleArtefact(ctx, newComponentRequest(vc, s.policy, s.baseDir, s.resolver.GetModuleName()), annotationResult, vc)
+	request := newComponentRequest(vc, s.policy, s.baseDir, s.resolver.GetModuleName())
+	request.I18nEnabled = s.i18nEnabled
+	return s.generateSingleArtefactWithCatalogue(ctx, request, annotationResult, vc, svgCatalogue)
 }
 
 // aggregateArtefactsAndDiagnostics collects all artefacts and diagnostics from the
@@ -1073,7 +1183,7 @@ func (*generatorService) aggregateArtefactsAndDiagnostics(
 			return true
 		}
 		if err, isErr := value.(error); isErr {
-			if semanticErr, ok := errors.AsType[*annotator_domain.SemanticError](err); ok {
+			if semanticErr, ok := errors.AsType[*annotator_dto.SemanticError](err); ok {
 				allDiagnostics = append(allDiagnostics, semanticErr.Diagnostics...)
 			} else {
 				diagnostic := ast_domain.NewDiagnostic(ast_domain.Error, "An unknown fatal error occurred during generation: "+err.Error(), "", ast_domain.Location{}, sourcePath)
@@ -1089,7 +1199,7 @@ func (*generatorService) aggregateArtefactsAndDiagnostics(
 	})
 
 	if ast_domain.HasErrors(allDiagnostics) {
-		formattedErrors := annotator_domain.FormatAllDiagnostics(allDiagnostics, projectResult.AllSourceContents)
+		formattedErrors := annotator_dto.FormatAllDiagnostics(allDiagnostics, projectResult.AllSourceContents)
 		l.Error(ctx, "Project generation failed with errors.", logger_domain.Int("diagnostic_count", len(allDiagnostics)))
 		return nil, nil, fmt.Errorf("project generation failed:\n%s", formattedErrors)
 	}
@@ -1126,8 +1236,9 @@ func (s *generatorService) buildManifestAndRegister(
 	}
 
 	registerArtefact := &EmittedComponent{
-		Result:    nil,
-		Component: nil,
+		Result:     nil,
+		Component:  nil,
+		styleBlock: "",
 		GeneratedArtefact: generator_dto.GeneratedArtefact{
 			Content:       registerContent,
 			SuggestedPath: paths.Join(s.baseDir, distDir, "piko_register.go"),
@@ -1164,12 +1275,44 @@ func (s *generatorService) generateSingleArtefact(
 	annotationResult *annotator_dto.AnnotationResult,
 	vc *annotator_dto.VirtualComponent,
 ) (*EmittedComponent, error) {
+	return s.generateSingleArtefactWithCatalogue(ctx, request, annotationResult, vc, nil)
+}
+
+// generateSingleArtefactWithCatalogue emits one Go file using an optional pre-loaded SVG
+// catalogue snapshot so callers do not re-read SVG files from disk.
+//
+// Takes request (generator_dto.GenerateRequest) which specifies the component generation
+// settings.
+// Takes annotationResult (*annotator_dto.AnnotationResult) which supplies the component's
+// annotated template.
+// Takes vc (*annotator_dto.VirtualComponent) which identifies the component being
+// generated.
+// Takes svgCatalogue (midend_domain.SVGCataloguePort) which supplies the component's SVG
+// lookup data.
+//
+// Returns *EmittedComponent which contains the emitted component.
+// Returns error when emission fails or reports an error diagnostic.
+func (s *generatorService) generateSingleArtefactWithCatalogue(
+	ctx context.Context,
+	request generator_dto.GenerateRequest,
+	annotationResult *annotator_dto.AnnotationResult,
+	vc *annotator_dto.VirtualComponent,
+	svgCatalogue midend_domain.SVGCataloguePort,
+) (*EmittedComponent, error) {
 	request.CanonicalGoPackagePath = vc.CanonicalGoPackagePath
 	builder, err := s.componentBuilder()
 	if err != nil {
 		return nil, err
 	}
-	artefact, diagnostics, err := builder.emitRequest(ctx, request, annotationResult, vc)
+	var (
+		artefact    *EmittedComponent
+		diagnostics []*ast_domain.Diagnostic
+	)
+	if svgCatalogue != nil {
+		artefact, diagnostics, err = builder.emitRequestWithCatalogue(ctx, request, annotationResult, vc, svgCatalogue)
+	} else {
+		artefact, diagnostics, err = builder.emitRequest(ctx, request, annotationResult, vc)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -1192,6 +1335,11 @@ func (s *generatorService) componentBuilder() (*ComponentArtefactBuilder, error)
 	if err != nil {
 		return nil, fmt.Errorf("constructing the component builder: %w", err)
 	}
+	built.svgLimitWarnings = s.svgLimitWarnings
+	built = built.
+		WithSVGCatalogue(s.svgCatalogue).
+		WithSVGCatalogueLoader(s.svgCatalogueLoader).
+		WithI18nEnabled(s.i18nEnabled)
 	s.builder.Store(built)
 	return built, nil
 }
@@ -1337,12 +1485,12 @@ func validateGeneratorConstruction(policy generator_dto.EmissionPolicy, ports *G
 	if err := policy.Validate(); err != nil {
 		return err
 	}
-	passes, err := optimisation.Select(policy, optimisation.ComponentPage)
-	if err != nil {
+	midendPolicy := MidendPolicyFromEmissionSettings(policy.EmissionSettings)
+	if err := midend_domain.ValidatePolicy(midendPolicy); err != nil {
 		return err
 	}
-	if passes.Has(optimisation.PrerenderStaticSubtrees) && ports.StaticRenderer == nil {
-		return optimisation.ErrMissingStaticRenderer
+	if policy.Prerendering != midend_dto.NoKinds && (ports.StaticRenderer == nil || !ports.StaticRenderer.IsEnabled()) {
+		return midend_domain.ErrMissingStaticRenderer
 	}
 	if err := validateGeneratorPorts(ports); err != nil {
 		return err
@@ -1378,13 +1526,15 @@ func NewGeneratorService(
 		return nil, fmt.Errorf("constructing the generator: %w", err)
 	}
 	options := &generatorServiceOptions{
-		distSandbox:              nil,
-		inMemoryMode:             false,
-		workBudget:               nil,
-		generations:              processGenerationSequence(),
-		websiteConfig:            config.WebsiteConfig{},
-		websiteConfigFingerprint: "",
-		maxStagedBytes:           DefaultMaxStagedBytes,
+		distSandbox:               nil,
+		svgCatalogueLoader:        nil,
+		svgCatalogueHelperEmitter: nil,
+		inMemoryMode:              false,
+		workBudget:                nil,
+		generations:               processGenerationSequence(),
+		websiteConfig:             config.WebsiteConfig{},
+		websiteConfigFingerprint:  "",
+		maxStagedBytes:            DefaultMaxStagedBytes,
 	}
 	for _, opt := range opts {
 		opt(options)
@@ -1393,46 +1543,94 @@ func NewGeneratorService(
 		return nil, fmt.Errorf("constructing the generator: %w", errInvalidStagedBytesLimit)
 	}
 
-	baseSandbox := ports.BaseSandbox
-	if baseSandbox == nil && !options.inMemoryMode {
-		var err error
-		if ports.SandboxFactory != nil {
-			baseSandbox, err = ports.SandboxFactory.Create("generator base dir", pathsConfig.BaseDir, safedisk.ModeReadWrite)
-		} else {
-			baseSandbox, err = safedisk.NewNoOpSandbox(pathsConfig.BaseDir, safedisk.ModeReadWrite)
-		}
-		if err != nil {
-			return nil, fmt.Errorf("failed to create base sandbox for '%s': %w", pathsConfig.BaseDir, err)
-		}
+	baseSandbox, err := resolveGeneratorBaseSandbox(pathsConfig.BaseDir, &ports, options.inMemoryMode)
+	if err != nil {
+		return nil, err
 	}
 
 	return &generatorService{
-		baseDir:                  pathsConfig.BaseDir,
-		generatedFiles:           ports.GeneratedFiles,
-		coordinator:              ports.Coordinator,
-		resolver:                 ports.Resolver,
-		manifestBuilder:          NewManifestBuilder(pathsConfig, i18nDefaultLocale, ports.Resolver.GetBaseDir(), options.websiteConfig),
-		registerEmitter:          ports.RegisterEmitter,
-		codeEmitterFactory:       ports.CodeEmitterFactory,
-		staticRenderer:           ports.StaticRenderer,
-		collectionEmitter:        ports.CollectionEmitter,
-		searchIndexEmitter:       ports.SearchIndexEmitter,
-		pkJSEmitter:              ports.PKJSEmitter,
-		i18nEmitter:              ports.I18nEmitter,
-		actionGenerator:          ports.ActionGenerator,
-		seoViewTranslator:        ports.SEOViewTranslator,
-		outputReuse:              ports.OutputReuse,
-		baseSandbox:              baseSandbox,
-		distSandbox:              options.distSandbox,
-		sandboxFactory:           ports.SandboxFactory,
-		inMemoryMode:             options.inMemoryMode,
-		policy:                   policy,
-		workBudget:               options.workBudget,
-		builder:                  atomic.Pointer[ComponentArtefactBuilder]{},
-		generations:              options.generations,
-		websiteConfigFingerprint: options.websiteConfigFingerprint,
-		maxStagedBytes:           options.maxStagedBytes,
+		baseDir:                   pathsConfig.BaseDir,
+		generatedFiles:            ports.GeneratedFiles,
+		coordinator:               ports.Coordinator,
+		resolver:                  ports.Resolver,
+		manifestBuilder:           NewManifestBuilder(pathsConfig, i18nDefaultLocale, ports.Resolver.GetBaseDir(), options.websiteConfig),
+		registerEmitter:           ports.RegisterEmitter,
+		codeEmitterFactory:        ports.CodeEmitterFactory,
+		staticRenderer:            orDisabledStaticRenderer(ports.StaticRenderer),
+		svgCatalogue:              orDisabledSVGCatalogue(ports.SVGCatalogue),
+		svgCatalogueLoader:        orDisabledSVGCatalogueLoader(options.svgCatalogueLoader),
+		svgCatalogueHelperEmitter: options.svgCatalogueHelperEmitter,
+		svgLimitWarnings:          newSVGLimitWarnings(),
+		collectionEmitter:         ports.CollectionEmitter,
+		searchIndexEmitter:        ports.SearchIndexEmitter,
+		pkJSEmitter:               ports.PKJSEmitter,
+		i18nEmitter:               ports.I18nEmitter,
+		actionGenerator:           ports.ActionGenerator,
+		seoViewTranslator:         ports.SEOViewTranslator,
+		outputReuse:               ports.OutputReuse,
+		baseSandbox:               baseSandbox,
+		distSandbox:               options.distSandbox,
+		sandboxFactory:            ports.SandboxFactory,
+		inMemoryMode:              options.inMemoryMode,
+		i18nEnabled:               IsI18nEnabled(options.websiteConfig.I18n),
+		policy:                    policy,
+		workBudget:                options.workBudget,
+		builder:                   atomic.Pointer[ComponentArtefactBuilder]{},
+		generations:               options.generations,
+		websiteConfigFingerprint:  options.websiteConfigFingerprint,
+		maxStagedBytes:            options.maxStagedBytes,
 	}, nil
+}
+
+// resolveGeneratorBaseSandbox opens the base sandbox for non-in-memory generator services
+// when ports.BaseSandbox is nil.
+//
+// Takes baseDir (string) which names the generator's base directory.
+// Takes ports (*GeneratorPorts) which provides the configured generator adapters.
+// Takes inMemoryMode (bool) which selects in-memory generation.
+//
+// Returns safedisk.Sandbox which confines access to the base directory.
+// Returns error when no usable sandbox is available.
+func resolveGeneratorBaseSandbox(baseDir string, ports *GeneratorPorts, inMemoryMode bool) (safedisk.Sandbox, error) {
+	if ports.BaseSandbox != nil || inMemoryMode {
+		return ports.BaseSandbox, nil
+	}
+	if ports.SandboxFactory != nil {
+		sandbox, err := ports.SandboxFactory.Create("generator base dir", baseDir, safedisk.ModeReadWrite)
+		if err != nil {
+			return nil, fmt.Errorf("failed to create base sandbox for '%s': %w", baseDir, err)
+		}
+		return sandbox, nil
+	}
+	return nil, fmt.Errorf("failed to create base sandbox for '%s': %w", baseDir, errMissingBaseSandbox)
+}
+
+// orDisabledStaticRenderer returns renderer, or DisabledStaticRenderer() when nil.
+//
+// Takes renderer (midend_domain.StaticRenderer) which supplies the configured static
+// renderer.
+//
+// Returns midend_domain.StaticRenderer which provides the renderer or a disabled
+// fallback.
+func orDisabledStaticRenderer(renderer midend_domain.StaticRenderer) midend_domain.StaticRenderer {
+	if renderer == nil {
+		return midend_domain.DisabledStaticRenderer()
+	}
+	return renderer
+}
+
+// orDisabledSVGCatalogue returns catalogue, or DisabledSVGCatalogue() when nil.
+//
+// Takes catalogue (midend_domain.SVGCataloguePort) which supplies the configured SVG
+// catalogue.
+//
+// Returns midend_domain.SVGCataloguePort which provides the catalogue or a disabled
+// fallback.
+func orDisabledSVGCatalogue(catalogue midend_domain.SVGCataloguePort) midend_domain.SVGCataloguePort {
+	if catalogue == nil {
+		return midend_domain.DisabledSVGCatalogue()
+	}
+	return catalogue
 }
 
 // validateGeneratorPorts checks that every required port is set.
@@ -1463,176 +1661,5 @@ func validateGeneratorPorts(ports *GeneratorPorts) error {
 			return fmt.Errorf("%s: %w", port.name, errMissingGeneratorPort)
 		}
 	}
-	return nil
-}
-
-// GetMainComponent finds the main virtual component for an annotation result.
-//
-// Takes result (*annotator_dto.AnnotationResult) which provides the annotated AST and
-// virtual module data to search.
-//
-// Returns *annotator_dto.VirtualComponent which is the main component found.
-// Returns error when result is nil, missing required data, or when the component cannot
-// be found due to internal data problems.
-func GetMainComponent(result *annotator_dto.AnnotationResult) (*annotator_dto.VirtualComponent, error) {
-	if result == nil || result.AnnotatedAST == nil || result.AnnotatedAST.SourcePath == nil ||
-		result.VirtualModule == nil || result.VirtualModule.Graph == nil {
-		return nil, errors.New("internal error: annotation result is missing required data to find main component")
-	}
-
-	sourcePath := *result.AnnotatedAST.SourcePath
-	hashedName, ok := result.VirtualModule.Graph.PathToHashedName[sourcePath]
-	if !ok {
-		return nil, fmt.Errorf("internal error: inconsistency, could not find hash for source path '%s'", sourcePath)
-	}
-
-	vc, ok := result.VirtualModule.ComponentsByHash[hashedName]
-	if !ok {
-		return nil, fmt.Errorf("internal error: inconsistency, could not find virtual component for hash '%s'", hashedName)
-	}
-
-	return vc, nil
-}
-
-// extractCollectionItemsFromModule groups virtual page instances by collection in
-// hashed-name order.
-//
-// Takes vm (*annotator_dto.VirtualModule) which contains the components and instances to
-// process.
-//
-// Returns map[string][]collection_dto.ContentItem which maps each collection name to its
-// content items.
-func extractCollectionItemsFromModule(vm *annotator_dto.VirtualModule) map[string][]collection_dto.ContentItem {
-	collectionItems := make(map[string][]collection_dto.ContentItem)
-
-	for _, hash := range slices.Sorted(maps.Keys(vm.ComponentsByHash)) {
-		vc := vm.ComponentsByHash[hash]
-		if !isCollectionTemplate(vc) {
-			continue
-		}
-		for _, instance := range vc.VirtualInstances {
-			if item, ok := convertVirtualInstanceToContentItem(instance); ok {
-				collectionItems[vc.Source.CollectionName] = append(collectionItems[vc.Source.CollectionName], item)
-			}
-		}
-	}
-
-	return collectionItems
-}
-
-// isCollectionTemplate checks if a component is a collection template with instances.
-//
-// Takes vc (*annotator_dto.VirtualComponent) which is the component to check.
-//
-// Returns bool which is true when the component has a collection name and at least one
-// virtual instance.
-func isCollectionTemplate(vc *annotator_dto.VirtualComponent) bool {
-	return vc.Source.HasCollection && vc.Source.CollectionName != "" && len(vc.VirtualInstances) > 0
-}
-
-// convertVirtualInstanceToContentItem converts a VirtualPageInstance to a ContentItem by
-// extracting page data, content AST, excerpt AST, and raw content from the instance's
-// InitialProps.
-//
-// Takes instance (annotator_dto.VirtualPageInstance) which is the virtual page to
-// convert.
-//
-// Returns collection_dto.ContentItem which contains the converted content data.
-// Returns bool which is false if the instance has no InitialProps.
-func convertVirtualInstanceToContentItem(instance annotator_dto.VirtualPageInstance) (collection_dto.ContentItem, bool) {
-	if instance.InitialProps == nil {
-		return collection_dto.ContentItem{}, false
-	}
-
-	item := collection_dto.ContentItem{}
-	item.ID = instance.Slug
-	item.Slug = instance.Slug
-	item.Metadata = make(map[string]any)
-
-	if pageData, ok := instance.InitialProps["page"].(map[string]any); ok {
-		item.Metadata = pageData
-	}
-	if contentAST, ok := instance.InitialProps["contentAST"].(*ast_domain.TemplateAST); ok {
-		item.ContentAST = contentAST
-	}
-	if excerptAST, ok := instance.InitialProps["excerptAST"].(*ast_domain.TemplateAST); ok {
-		item.ExcerptAST = excerptAST
-	}
-	if rawContent, ok := instance.InitialProps["rawContent"].(string); ok {
-		item.RawContent = rawContent
-	}
-
-	return item, true
-}
-
-// logCodeEmissionDebug logs debug details about generated code.
-//
-// Takes sourcePath (string) which is the path to the source file.
-// Takes code ([]byte) which is the generated code to log.
-func logCodeEmissionDebug(ctx context.Context, sourcePath string, code []byte) {
-	_, l := logger_domain.From(ctx, log)
-	l.Trace(ctx, "Code emission complete",
-		logger_domain.String(logger_domain.KeySource, sourcePath),
-		logger_domain.Bool("has_init", strings.Contains(string(code), "func init()")),
-		logger_domain.Bool("has_register", strings.Contains(string(code), "RegisterASTFunc")),
-		logger_domain.Bool("has_buildast", strings.Contains(string(code), "func BuildAST")),
-		logger_domain.Int("code_length", len(code)))
-}
-
-// ensureDistPackageExists checks if the dist directory and a placeholder generated.go
-// file exist to ensure it is a valid Go package. If either is missing, it creates them.
-//
-// Takes baseDir (string) which is the absolute path to the project root.
-// Takes sandbox (safedisk.Sandbox) which is an optional sandbox rooted at baseDir; when
-// nil, a sandbox is created from the base directory.
-// Takes factory (safedisk.Factory) which creates that sandbox when set.
-//
-// Returns error when the sandbox cannot be created, the placeholder file status cannot be
-// checked, or directory or file creation fails.
-func ensureDistPackageExists(ctx context.Context, baseDir string, sandbox safedisk.Sandbox, factory safedisk.Factory) error {
-	outputDistDir := filepath.Join(baseDir, distDir)
-	placeholderFileName := "generated.go"
-
-	baseSandbox := sandbox
-	var shouldClose bool
-	if baseSandbox == nil {
-		var err error
-		if factory != nil {
-			baseSandbox, err = factory.Create("ensure dist package", baseDir, safedisk.ModeReadWrite)
-		} else {
-			baseSandbox, err = safedisk.NewNoOpSandbox(baseDir, safedisk.ModeReadWrite)
-		}
-		if err != nil {
-			return fmt.Errorf("failed to create sandbox for base directory '%s': %w", baseDir, err)
-		}
-		shouldClose = true
-	}
-	if shouldClose {
-		defer func() { _ = baseSandbox.Close() }()
-	}
-
-	placeholderRelPath := filepath.Join(distDir, placeholderFileName)
-	_, l := logger_domain.From(ctx, log)
-	_, err := baseSandbox.Stat(placeholderRelPath)
-	if err == nil {
-		l.Internal(ctx, "Placeholder 'dist/generated.go' already exists.")
-		return nil
-	}
-
-	if !errors.Is(err, fs.ErrNotExist) {
-		return fmt.Errorf("failed to check status of placeholder file '%s': %w", placeholderRelPath, err)
-	}
-
-	l.Internal(ctx, "Placeholder 'dist/generated.go' not found. Ensuring it and its parent directory exist.")
-
-	if err := baseSandbox.MkdirAll(distDir, DirectoryPermission); err != nil {
-		return fmt.Errorf("failed to create dist directory at '%s': %w", outputDistDir, err)
-	}
-
-	if err := baseSandbox.WriteFile(placeholderRelPath, []byte(distPackageBoilerplate), FilePermission); err != nil {
-		return fmt.Errorf("failed to write placeholder 'generated.go' in dist directory: %w", err)
-	}
-
-	l.Internal(ctx, "Successfully created placeholder 'dist/generated.go'.")
 	return nil
 }

@@ -38,6 +38,15 @@ const (
 	// maxDecodeDepth bounds decoder recursion so a cycle in a corrupt FlatBuffer cannot
 	// exhaust the stack.
 	maxDecodeDepth = 20000
+
+	// maxDecodeBytes caps the encoded AST payload size accepted by DecodeAST and
+	// DecodeASTForRender so an oversized or hostile cache entry cannot trigger excessive
+	// allocation.
+	maxDecodeBytes = 64 << 20
+
+	// maxPooledBuilderCap caps the FlatBuffers builder backing buffer retained in
+	// builderPool so a single large template does not pin megabytes indefinitely.
+	maxPooledBuilderCap = 256 * 1024
 )
 
 var (
@@ -57,6 +66,10 @@ var (
 	// it was truncated or a byte was flipped on disk. The caller should treat this as a
 	// cache miss and discard the data.
 	errCorruptAST = errors.New("corrupt AST data")
+
+	// errUnserialisableWriterPart indicates a direct writer part holds an arbitrary Go value
+	// that cannot be written to the cache. The caller should leave the AST uncached.
+	errUnserialisableWriterPart = errors.New("writer part holds an arbitrary value that cannot be cached")
 )
 
 // encoder holds the state for converting Go types to FlatBuffers format.
@@ -213,8 +226,7 @@ func EncodeAST(ast *ast_domain.TemplateAST) ([]byte, error) {
 	s := &encoder{builder: builder, annotationOffsets: nil, complete: false}
 	rootOffset, err := s.buildTemplateAST(ast)
 	if err != nil {
-		builder.Reset()
-		builderPool.Put(builder)
+		putBuilder(builder)
 		return nil, fmt.Errorf("failed to encode AST: %w", err)
 	}
 	s.builder.Finish(rootOffset)
@@ -223,10 +235,20 @@ func EncodeAST(ast *ast_domain.TemplateAST) ([]byte, error) {
 	result := make([]byte, fbs.PackedSize(len(payload)))
 	ast_schema.PackInto(result, payload)
 
-	builder.Reset()
-	builderPool.Put(builder)
+	putBuilder(builder)
 
 	return result, nil
+}
+
+// putBuilder resets and pools builders whose buffers fit within maxPooledBuilderCap.
+//
+// Takes builder (*flatbuffers.Builder) which may be nil.
+func putBuilder(builder *flatbuffers.Builder) {
+	if builder == nil || cap(builder.Bytes) > maxPooledBuilderCap {
+		return
+	}
+	builder.Reset()
+	builderPool.Put(builder)
 }
 
 // DecodeAST decodes a versioned FlatBuffers payload into a TemplateAST.
@@ -284,6 +306,9 @@ func decodeVersionedAST(ctx context.Context, data []byte, skipRanges bool) (*ast
 	if len(data) == 0 {
 		return nil, errors.New("cannot decode empty byte slice")
 	}
+	if len(data) > maxDecodeBytes {
+		return nil, fmt.Errorf("%w: encoded AST size %d exceeds maximum %d bytes", errCorruptAST, len(data), maxDecodeBytes)
+	}
 
 	payload, err := ast_schema.Unpack(data)
 	if err != nil {
@@ -309,6 +334,7 @@ func decodeVersionedAST(ctx context.Context, data []byte, skipRanges bool) (*ast
 // Returns err (error) which wraps errCorruptAST when the payload is too short, declares
 // an impossible vector length, or makes the accessors panic.
 func decodeASTPayload(ctx context.Context, payload []byte, skipRanges bool) (ast *ast_domain.TemplateAST, err error) {
+	ctx, l := logger_domain.From(ctx, log)
 	if len(payload) < uoffsetTSize {
 		return nil, fmt.Errorf("%w: payload too short (%d bytes)", errCorruptAST, len(payload))
 	}
@@ -316,7 +342,6 @@ func decodeASTPayload(ctx context.Context, payload []byte, skipRanges bool) (ast
 	defer func() {
 		if recovered := recover(); recovered != nil {
 			ast = nil
-			_, l := logger_domain.From(ctx, log)
 			l.Warn(ctx, "Recovered from panic while decoding corrupt AST data",
 				logger_domain.String("recovered", fmt.Sprintf("%v", recovered)),
 				logger_domain.String("stack", string(debug.Stack())),

@@ -22,7 +22,6 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
-	"html"
 	"strconv"
 	"strings"
 	"time"
@@ -46,6 +45,24 @@ const (
 
 	// attributeQuote is the closing quote character for HTML attribute values.
 	attributeQuote = `"`
+
+	// firstPrintableASCII is the first ASCII character that is not a control character.
+	firstPrintableASCII = 0x20
+
+	// asciiDelete is the ASCII delete control character.
+	asciiDelete = 0x7f
+
+	// unicodeEscapeHexDigits is the number of hex digits in a JavaScript \uXXXX escape.
+	unicodeEscapeHexDigits = 4
+
+	// bitsPerHexDigit is the number of bits one hex digit holds.
+	bitsPerHexDigit = 4
+
+	// hexDigitMask keeps the lowest hex digit of a value.
+	hexDigitMask = 0xf
+
+	// lowerHexDigits holds the hex digits used in JavaScript escapes.
+	lowerHexDigits = "0123456789abcdef"
 )
 
 var (
@@ -550,7 +567,7 @@ func writeVideoAttr(qw *qt.Writer, name, value string, escape bool) {
 	qw.N().S(name)
 	qw.N().S(`="`)
 	if escape {
-		qw.N().S(html.EscapeString(value))
+		qw.N().S(ast_domain.EscapeStaticHTML(value))
 	} else {
 		qw.N().S(value)
 	}
@@ -610,7 +627,7 @@ func writeVideoBooleanAttrs(qw *qt.Writer, attrs *pikoVideoAttrs) {
 // Takes manifestURL (string) which specifies the HLS manifest location.
 func writeVideoSource(qw *qt.Writer, manifestURL string) {
 	qw.N().S(`<source src="`)
-	qw.N().S(html.EscapeString(manifestURL))
+	qw.N().S(ast_domain.EscapeStaticHTML(manifestURL))
 	qw.N().S(`" type="application/x-mpegURL">`)
 	qw.N().S(`Your browser does not support HLS video.`)
 }
@@ -632,14 +649,15 @@ func writeHLSScript(qw *qt.Writer, videoID, manifestURL, cspToken string) {
 	qw.N().S(`');`)
 	qw.N().S(`if(typeof Hls!=='undefined'&&Hls.isSupported()){`)
 	qw.N().S(`var h=new Hls();`)
-	qw.N().S(`h.loadSource('`)
-	qw.N().S(html.EscapeString(manifestURL))
-	qw.N().S(`');`)
+	quotedManifestURL := quoteScriptString(manifestURL)
+	qw.N().S(`h.loadSource(`)
+	qw.N().S(quotedManifestURL)
+	qw.N().S(`);`)
 	qw.N().S(`h.attachMedia(v);`)
 	qw.N().S(`}else if(v.canPlayType('application/vnd.apple.mpegurl')){`)
-	qw.N().S(`v.src='`)
-	qw.N().S(html.EscapeString(manifestURL))
-	qw.N().S(`';`)
+	qw.N().S(`v.src=`)
+	qw.N().S(quotedManifestURL)
+	qw.N().S(`;`)
 	qw.N().S(`}`)
 	qw.N().S(`})();`)
 	qw.N().S(`</script>`)
@@ -750,4 +768,57 @@ func buildThumbnailURL(videoPath, thumbnailTime string) string {
 		url += "?t=" + thumbnailTime
 	}
 	return url
+}
+
+// quoteScriptString returns value as a single-quoted JavaScript string literal that is
+// safe inside an inline script element.
+//
+// HTML entities are not decoded inside a script element, so the value is escaped for
+// JavaScript rather than for HTML. Quotes and backslashes are escaped so the value cannot
+// end the literal early, and "<", ">" and "&" are written as Unicode escapes so the value
+// cannot close the script element. Line breaks, U+2028, U+2029 and other control
+// characters are also written as escapes.
+//
+// Takes value (string) which is the text to quote.
+//
+// Returns string which is the quoted literal, including its surrounding quotes.
+func quoteScriptString(value string) string {
+	var builder strings.Builder
+	builder.Grow(len(value) + 2)
+	builder.WriteByte('\'')
+	for _, character := range value {
+		switch character {
+		case '\\':
+			builder.WriteString(`\\`)
+		case '\'':
+			builder.WriteString(`\'`)
+		case '"':
+			builder.WriteString(`\"`)
+		case '\n':
+			builder.WriteString(`\n`)
+		case '\r':
+			builder.WriteString(`\r`)
+		case '<', '>', '&', '\u2028', '\u2029':
+			writeScriptUnicodeEscape(&builder, character)
+		default:
+			if character < firstPrintableASCII || character == asciiDelete {
+				writeScriptUnicodeEscape(&builder, character)
+				continue
+			}
+			_, _ = builder.WriteRune(character)
+		}
+	}
+	builder.WriteByte('\'')
+	return builder.String()
+}
+
+// writeScriptUnicodeEscape writes character as a JavaScript \uXXXX escape.
+//
+// Takes builder (*strings.Builder) which receives the escape.
+// Takes character (rune) which is a character from the Basic Multilingual Plane.
+func writeScriptUnicodeEscape(builder *strings.Builder, character rune) {
+	builder.WriteString(`\u`)
+	for index := unicodeEscapeHexDigits - 1; index >= 0; index-- {
+		builder.WriteByte(lowerHexDigits[(character>>(index*bitsPerHexDigit))&hexDigitMask])
+	}
 }

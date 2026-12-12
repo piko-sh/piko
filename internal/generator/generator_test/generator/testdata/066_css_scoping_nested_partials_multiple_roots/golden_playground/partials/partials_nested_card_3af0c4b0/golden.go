@@ -35,7 +35,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -81,6 +81,7 @@ var (
 func init() {
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.TagName = "div"
 	staticNode_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 4)
 	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"})
@@ -90,6 +91,7 @@ func init() {
 	staticNode_1.Children = make([]*pikoruntime.TemplateNode, 0, 3)
 	staticNode_1_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_1_child_0.NodeType = pikoruntime.NodeElement
+	staticNode_1_child_0.IsHoisted = true
 	staticNode_1_child_0.TagName = "h3"
 	staticNode_1_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
 	staticNode_1_child_0.Attributes = append(staticNode_1_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_nested_card_3af0c4b0"})
@@ -98,11 +100,13 @@ func init() {
 	staticNode_1_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_1_child_0_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_1_child_0_child_0.NodeType = pikoruntime.NodeText
+	staticNode_1_child_0_child_0.IsHoisted = true
 	staticNode_1_child_0_child_0.TextContent = "Nested Card Title"
 	staticNode_1_child_0.Children = append(staticNode_1_child_0.Children, staticNode_1_child_0_child_0)
 	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_0)
 	staticNode_1_child_1 = &pikoruntime.TemplateNode{}
 	staticNode_1_child_1.NodeType = pikoruntime.NodeElement
+	staticNode_1_child_1.IsHoisted = true
 	staticNode_1_child_1.TagName = "p"
 	staticNode_1_child_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
 	staticNode_1_child_1.Attributes = append(staticNode_1_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_nested_card_3af0c4b0"})
@@ -111,11 +115,13 @@ func init() {
 	staticNode_1_child_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_1_child_1_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_1_child_1_child_0.NodeType = pikoruntime.NodeText
+	staticNode_1_child_1_child_0.IsHoisted = true
 	staticNode_1_child_1_child_0.TextContent = "This text should be RED due to nested_card&#39;s scoped CSS"
 	staticNode_1_child_1.Children = append(staticNode_1_child_1.Children, staticNode_1_child_1_child_0)
 	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_1)
 	staticNode_1_child_2 = &pikoruntime.TemplateNode{}
 	staticNode_1_child_2.NodeType = pikoruntime.NodeElement
+	staticNode_1_child_2.IsHoisted = true
 	staticNode_1_child_2.TagName = "div"
 	staticNode_1_child_2.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
 	staticNode_1_child_2.Attributes = append(staticNode_1_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_nested_card_3af0c4b0"})
@@ -124,6 +130,7 @@ func init() {
 	staticNode_1_child_2.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_1_child_2_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_1_child_2_child_0.NodeType = pikoruntime.NodeText
+	staticNode_1_child_2_child_0.IsHoisted = true
 	staticNode_1_child_2_child_0.TextContent = "This should have yellow background"
 	staticNode_1_child_2.Children = append(staticNode_1_child_2.Children, staticNode_1_child_2_child_0)
 	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_2)

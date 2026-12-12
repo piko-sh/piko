@@ -23,6 +23,8 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"piko.sh/piko/internal/collection/collection_dto"
 	"piko.sh/piko/internal/search/search_adapters"
 	"piko.sh/piko/internal/search/search_domain"
@@ -336,5 +338,48 @@ func TestIntegration_ContextCancellation(t *testing.T) {
 	_, err := builder.BuildIndex(ctx, "test", docs, search_schema_gen.SearchModeFast, config)
 	if err == nil {
 		t.Error("Expected error from cancelled context, got nil")
+	}
+}
+
+func TestIntegration_RepeatedQueryReturnsTheSameOrder(t *testing.T) {
+	t.Parallel()
+
+	docs := make([]collection_dto.ContentItem, 0, 12)
+	for index := range 12 {
+		docs = append(docs, collection_dto.ContentItem{
+			URL:        fmt.Sprintf("/docs/routing-%02d", index),
+			Metadata:   map[string]any{"title": "Routing guide"},
+			RawContent: "Routing and route matching for pages.",
+		})
+	}
+	builder := search_domain.NewIndexBuilder()
+	indexData, err := builder.BuildIndex(t.Context(), "test", docs, search_schema_gen.SearchModeSmart, search_domain.DefaultIndexBuildConfig())
+	require.NoError(t, err, "building the index")
+	reader := search_adapters.NewFlatBufferIndexReader()
+	require.NoError(t, reader.LoadIndex(indexData), "loading the index")
+	searchConfig := search_dto.SearchConfig{
+		Fields: []search_dto.SearchField{
+			{Name: "title", Weight: search_domain.DefaultFieldWeightTitle},
+			{Name: "content", Weight: search_domain.DefaultFieldWeightContent},
+		},
+		Limit: 4,
+	}
+
+	var first []uint32
+	for run := range 200 {
+		processor := search_domain.NewQueryProcessorForIndex(reader)
+		scorer := search_domain.NewBM25Scorer(search_domain.BM25DefaultK1, search_domain.BM25DefaultB)
+		results, searchErr := processor.Search(t.Context(), "routing", reader, scorer, searchConfig)
+		require.NoError(t, searchErr, "run %d", run)
+		ids := make([]uint32, 0, len(results))
+		for _, result := range results {
+			ids = append(ids, result.DocumentID)
+		}
+		if run == 0 {
+			require.Len(t, ids, 4, "expected the top 4 of 12 tied documents")
+			first = ids
+			continue
+		}
+		require.Equal(t, first, ids, "run %d returned a different order from the first run", run)
 	}
 }

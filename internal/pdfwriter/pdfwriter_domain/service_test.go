@@ -55,6 +55,33 @@ func (s *stubLayouter) Layout(
 	return s.result, s.err
 }
 
+const (
+	releaseProbeTag = "release-probe"
+)
+
+type releaseRecordingLayouter struct {
+	probe        *ast_domain.TemplateNode
+	result       *layouter_dto.LayoutResult
+	err          error
+	liveAtLayout bool
+}
+
+func (s *releaseRecordingLayouter) Layout(
+	context.Context, *ast_domain.TemplateAST, string, layouter_dto.LayoutConfig,
+) (*layouter_dto.LayoutResult, error) {
+	s.liveAtLayout = s.probe.TagName == releaseProbeTag
+	return s.result, s.err
+}
+
+func newArenaBackedTree() (*ast_domain.TemplateAST, *ast_domain.TemplateNode) {
+	arena := ast_domain.GetArena()
+	probe := arena.GetNode()
+	probe.TagName = releaseProbeTag
+	tree := &ast_domain.TemplateAST{}
+	tree.SetArena(arena)
+	return tree, probe
+}
+
 func TestNewPdfWriterService_AppliesLimitOptions(t *testing.T) {
 	t.Parallel()
 
@@ -77,7 +104,7 @@ func TestPdfWriterService_Render_RecoversPanics(t *testing.T) {
 	var result *pdfwriter_dto.PdfResult
 	var err error
 	assert.NotPanics(t, func() {
-		result, err = service.Render(context.Background(), nil, "doc.pk", nil, pdfwriter_dto.PdfConfig{})
+		result, err = service.Render(t.Context(), nil, "doc.pk", nil, pdfwriter_dto.PdfConfig{})
 	})
 	assert.Nil(t, result)
 	require.Error(t, err)
@@ -94,7 +121,7 @@ func TestPdfWriterService_Render_PassesLimitsAndPropagatesLimitErrors(t *testing
 		WithLayoutLimits(layouter_dto.LayoutLimits{MaxPages: 3}),
 	)
 
-	_, err := service.Render(context.Background(), nil, "doc.pk", nil, pdfwriter_dto.PdfConfig{})
+	_, err := service.Render(t.Context(), nil, "doc.pk", nil, pdfwriter_dto.PdfConfig{})
 
 	assert.ErrorIs(t, err, layouter_dto.ErrTooManyPages)
 	assert.Equal(t, 3, layouter.config.Limits.MaxPages)
@@ -105,7 +132,7 @@ func TestPdfWriterService_Render_NilAST(t *testing.T) {
 
 	service := NewPdfWriterService(&stubTemplateRunner{}, &stubLayouter{}, nil, nil, nil)
 
-	_, err := service.Render(context.Background(), nil, "doc.pk", nil, pdfwriter_dto.PdfConfig{})
+	_, err := service.Render(t.Context(), nil, "doc.pk", nil, pdfwriter_dto.PdfConfig{})
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "nil AST")
@@ -126,7 +153,7 @@ func TestPdfWriterService_Render_PaintsTheLayout(t *testing.T) {
 		WithMaxImagePixels(500),
 	)
 
-	result, err := service.Render(context.Background(), nil, "doc.pk", nil, pdfwriter_dto.PdfConfig{Page: layouter_dto.PageA4})
+	result, err := service.Render(t.Context(), nil, "doc.pk", nil, pdfwriter_dto.PdfConfig{Page: layouter_dto.PageA4})
 
 	require.NoError(t, err)
 	assert.Equal(t, 1, result.PageCount)
@@ -143,9 +170,55 @@ func TestBuilderDo_RendersWithServiceLimits(t *testing.T) {
 		WithLayoutLimits(layouter_dto.LayoutLimits{MaxPages: 4}),
 	)
 
-	result, err := service.NewRender().Template("doc.pk").WithMaxImagePixels(50).Do(context.Background())
+	result, err := service.NewRender().Template("doc.pk").WithMaxImagePixels(50).Do(t.Context())
 
 	require.NoError(t, err)
 	assert.True(t, bytes.HasPrefix(result.Content, []byte("%PDF-")))
 	assert.Equal(t, 4, layouter.config.Limits.MaxPages)
+}
+
+func TestPdfWriterService_Render_ReleasesTheTemplateTreeAfterPainting(t *testing.T) {
+	tree, probe := newArenaBackedTree()
+	layouter := &releaseRecordingLayouter{probe: probe, result: newStubLayoutResult()}
+	service := NewPdfWriterService(&stubTemplateRunner{ast: tree}, layouter, nil, nil, nil)
+
+	_, err := service.Render(t.Context(), nil, "doc.pk", nil, pdfwriter_dto.PdfConfig{Page: layouter_dto.PageA4})
+
+	require.NoError(t, err)
+	assert.True(t, layouter.liveAtLayout, "the tree must stay alive while layout reads it")
+	assert.Empty(t, probe.TagName, "the tree's arena must be released after painting")
+}
+
+func TestPdfWriterService_Render_ReleasesTheTemplateTreeWhenLayoutFails(t *testing.T) {
+	tree, probe := newArenaBackedTree()
+	layouter := &releaseRecordingLayouter{probe: probe, err: errors.New("layout failed")}
+	service := NewPdfWriterService(&stubTemplateRunner{ast: tree}, layouter, nil, nil, nil)
+
+	_, err := service.Render(t.Context(), nil, "doc.pk", nil, pdfwriter_dto.PdfConfig{})
+
+	require.Error(t, err)
+	assert.Empty(t, probe.TagName, "the tree's arena must be released when layout fails")
+}
+
+func TestBuilderDo_ReleasesTheTemplateTreeAfterPainting(t *testing.T) {
+	tree, probe := newArenaBackedTree()
+	layouter := &releaseRecordingLayouter{probe: probe, result: newStubLayoutResult()}
+	service := NewPdfWriterService(&stubTemplateRunner{ast: tree}, layouter, nil, nil, nil)
+
+	_, err := service.NewRender().Template("doc.pk").Do(t.Context())
+
+	require.NoError(t, err)
+	assert.True(t, layouter.liveAtLayout, "the tree must stay alive while layout reads it")
+	assert.Empty(t, probe.TagName, "the tree's arena must be released after painting")
+}
+
+func TestBuilderDo_ReleasesTheTemplateTreeWhenLayoutFails(t *testing.T) {
+	tree, probe := newArenaBackedTree()
+	layouter := &releaseRecordingLayouter{probe: probe, err: errors.New("layout failed")}
+	service := NewPdfWriterService(&stubTemplateRunner{ast: tree}, layouter, nil, nil, nil)
+
+	_, err := service.NewRender().Template("doc.pk").Do(t.Context())
+
+	require.Error(t, err)
+	assert.Empty(t, probe.TagName, "the tree's arena must be released when layout fails")
 }

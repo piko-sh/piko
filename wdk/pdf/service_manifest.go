@@ -63,6 +63,10 @@ type serviceConfig struct {
 	// layoutLimits bounds the work of every layout the service performs.
 	layoutLimits layouter_dto.LayoutLimits
 
+	// fontTableCacheLimits bounds the shared parsed font table cache. Zero fields keep the
+	// defaults.
+	fontTableCacheLimits pdfwriter_domain.FontTableCacheLimits
+
 	// maxImagePixels caps the pixel area of any embedded image. Zero uses the default.
 	maxImagePixels int
 
@@ -143,6 +147,7 @@ func NewServiceFromManifest(manifestPath string, opts ...ServiceOption) (*Manife
 			pdfwriter_domain.WithSVGRenderer(driven_svgwriter.New(), svgData),
 			pdfwriter_domain.WithLayoutLimits(config.layoutLimits),
 			pdfwriter_domain.WithMaxImagePixels(config.maxImagePixels),
+			pdfwriter_domain.WithFontTableCacheLimits(config.fontTableCacheLimits),
 		),
 		runner:       runner,
 		manifestPath: manifestPath,
@@ -215,6 +220,7 @@ func (r *manifestTemplateRunner) RunPdfWithProps(
 
 	tree, metadata := entry.GetASTRootWithProps(requestData, props)
 	if metadata.RenderError != nil {
+		ast_domain.PutTree(tree)
 		return nil, "", fmt.Errorf("rendering PDF template %q: %w", templatePath, metadata.RenderError)
 	}
 
@@ -227,7 +233,7 @@ func (r *manifestTemplateRunner) RunPdfWithProps(
 //
 // Returns error when the manifest cannot be loaded.
 func (r *manifestTemplateRunner) load(ctx context.Context, provider pagecontract_domain.ManifestProviderPort) error {
-	store, err := templater_adapters.NewManifestStore(ctx, provider)
+	store, err := templater_adapters.LoadManifestStore(ctx, provider)
 	if err != nil {
 		return err
 	}
@@ -317,6 +323,20 @@ func WithLayoutLimits(limits LayoutLimits) ServiceOption {
 func WithMaxImagePixels(pixels int) ServiceOption {
 	return func(c *serviceConfig) {
 		c.maxImagePixels = pixels
+	}
+}
+
+// WithFontTableCacheLimits sets limits for the process-wide TrueType table cache.
+//
+// The most recently configured limits apply to all services. Without this option, the
+// service leaves the cache limits unchanged. Nonpositive fields use the defaults.
+//
+// Takes limits (FontTableCacheLimits) which holds the entry and byte limits.
+//
+// Returns ServiceOption which applies the limits.
+func WithFontTableCacheLimits(limits FontTableCacheLimits) ServiceOption {
+	return func(c *serviceConfig) {
+		c.fontTableCacheLimits = limits
 	}
 }
 

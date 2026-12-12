@@ -202,7 +202,7 @@ func TestGetPikoElementHover(t *testing.T) {
 			expectHeader:       "## `<piko:img>`",
 			expectRequired:     []string{"src"},
 			expectOptional:     []string{"alt", "sizes", "widths", "densities", "formats", "variant", "cms-media"},
-			expectExample:      `<piko:img src="/images/hero.jpg"`,
+			expectExample:      `<piko:img src="@/lib/images/hero.jpg"`,
 			expectDocumentsURL: "/docs/api/tags/piko-img",
 		},
 		{

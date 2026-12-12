@@ -37,12 +37,16 @@ func TestReleasePikoRequestCtx_ClearsRequestScopedFields(t *testing.T) {
 	pctx.AnalyticsActionName = "docsearch.ask"
 	pctx.AnalyticsEventName = "checkout.completed"
 	pctx.UserAgent = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7)"
+	pctx.CookieAccumulator = "cookie-acc"
+	pctx.CookieAccumulatorGeneration = 7
 
 	ReleasePikoRequestCtx(pctx)
 
 	assert.Empty(t, pctx.AnalyticsActionName)
 	assert.Empty(t, pctx.AnalyticsEventName)
 	assert.Empty(t, pctx.UserAgent)
+	assert.Nil(t, pctx.CookieAccumulator)
+	assert.Zero(t, pctx.CookieAccumulatorGeneration)
 }
 
 func TestAcquirePikoRequestCtx_StartsFromZero(t *testing.T) {
@@ -181,11 +185,15 @@ func TestPikoRequestCtx_UserAgentClassIsDerivedOnce(t *testing.T) {
 func TestPikoRequestCtx_ResetClearsUnexportedState(t *testing.T) {
 	pctx := &PikoRequestCtx{}
 	pctx.StoreCachedLogger("logger")
+	pctx.StorePinnedRunner("runner")
 	pctx.detached = true
 
 	pctx.reset()
 
 	assert.Nil(t, pctx.CachedLoggerValue(), "a cached logger is bound to the previous request")
+	assert.Nil(t, pctx.PinnedRunnerValue(), "a pinned runner is bound to the previous request")
+	assert.False(t, pctx.hasCachedLogger.Load())
+	assert.False(t, pctx.hasPinnedRunner.Load())
 	assert.False(t, pctx.detached)
 }
 
@@ -207,6 +215,52 @@ func TestPikoRequestCtx_StoreCachedLoggerKeepsTheFirstLogger(t *testing.T) {
 	require.NotNil(t, winner)
 	for caller, value := range stored {
 		assert.Equal(t, winner, value, "caller %d saw a different cached logger", caller)
+	}
+}
+
+func TestPikoRequestCtx_ConcurrentAccessAndReuse(t *testing.T) {
+	pctx := &PikoRequestCtx{}
+
+	for round := range 20 {
+		assert.Nil(t, pctx.CachedLoggerValue())
+		assert.Nil(t, pctx.PinnedRunnerValue())
+		assert.Nil(t, pctx.StoreCachedLogger(nil))
+		assert.Nil(t, pctx.StorePinnedRunner(nil))
+		assert.Nil(t, pctx.CachedLoggerValue())
+		assert.Nil(t, pctx.PinnedRunnerValue())
+
+		const workers = 12
+		started := make(chan struct{})
+		storedLoggers := make([]any, workers)
+		storedRunners := make([]any, workers)
+		var waitGroup sync.WaitGroup
+
+		for worker := range workers {
+			waitGroup.Go(func() {
+				<-started
+				_ = pctx.CachedLoggerValue()
+				_ = pctx.PinnedRunnerValue()
+				storedLoggers[worker] = pctx.StoreCachedLogger(round*100 + worker)
+				storedRunners[worker] = pctx.StorePinnedRunner(round*100 + worker)
+				assert.Equal(t, storedLoggers[worker], pctx.CachedLoggerValue())
+				assert.Equal(t, storedRunners[worker], pctx.PinnedRunnerValue())
+			})
+		}
+		close(started)
+		waitGroup.Wait()
+
+		winningLogger := pctx.CachedLoggerValue()
+		winningRunner := pctx.PinnedRunnerValue()
+		require.NotNil(t, winningLogger)
+		require.NotNil(t, winningRunner)
+		for worker := range workers {
+			assert.Equal(t, winningLogger, storedLoggers[worker])
+			assert.Equal(t, winningRunner, storedRunners[worker])
+		}
+
+		pctx.reset()
+		assert.Nil(t, pctx.CachedLoggerValue())
+		assert.Nil(t, pctx.PinnedRunnerValue())
 	}
 }
 
@@ -246,7 +300,7 @@ func TestPikoRequestCtx_AnalyticsWithoutValuesIsEmpty(t *testing.T) {
 
 func TestDetachRequestContext_WithoutCarrierOnlyDropsCancellation(t *testing.T) {
 	type key struct{}
-	parent, cancel := context.WithCancelCause(context.WithValue(context.Background(), key{}, "value"))
+	parent, cancel := context.WithCancelCause(context.WithValue(t.Context(), key{}, "value"))
 	cancel(errors.New("request finished"))
 
 	detached := DetachRequestContext(parent)
@@ -262,7 +316,7 @@ func TestDetachRequestContext_SnapshotCopiesEveryRequestValue(t *testing.T) {
 	original.StoreCachedLogger("request logger")
 	_ = original.UserAgentClass()
 
-	parent, cancel := context.WithCancelCause(WithPikoRequestCtx(context.Background(), original))
+	parent, cancel := context.WithCancelCause(WithPikoRequestCtx(t.Context(), original))
 	cancel(errors.New("request finished"))
 	detached := DetachRequestContext(parent)
 
@@ -282,6 +336,14 @@ func TestDetachRequestContext_SnapshotCopiesEveryRequestValue(t *testing.T) {
 			assert.Nil(t, snapshot.ResponseWriter, "the snapshot must not write to a finished response")
 			continue
 		}
+		if field.Name == "CookieAccumulator" {
+			assert.Nil(t, snapshot.CookieAccumulator, "the snapshot must not retain a pooled cookie accumulator")
+			continue
+		}
+		if field.Name == "CookieAccumulatorGeneration" {
+			assert.Zero(t, snapshot.CookieAccumulatorGeneration, "the snapshot has no cookie accumulator, so it has no generation")
+			continue
+		}
 		assert.Equal(t, originalValue.Field(index).Interface(), snapshotValue.Field(index).Interface(),
 			"the snapshot lost %s", field.Name)
 	}
@@ -296,7 +358,7 @@ func TestDetachRequestContext_SnapshotIsIndependentOfThePooledCarrier(t *testing
 	require.True(t, original.SetAnalyticsProperty("plan", "pro", 8))
 	original.SetAnalyticsRevenue(new(maths.NewMoneyFromString("9.99", "GBP")))
 
-	snapshot := PikoRequestCtxFromContext(DetachRequestContext(WithPikoRequestCtx(context.Background(), original)))
+	snapshot := PikoRequestCtxFromContext(DetachRequestContext(WithPikoRequestCtx(t.Context(), original)))
 	require.NotNil(t, snapshot)
 
 	assert.NotSame(t, original.ErrorPage, snapshot.ErrorPage)
@@ -315,7 +377,7 @@ func TestDetachRequestContext_DetachedContextKeepsItsSnapshot(t *testing.T) {
 	original := AcquirePikoRequestCtx()
 	defer ReleasePikoRequestCtx(original)
 
-	once := DetachRequestContext(WithPikoRequestCtx(context.Background(), original))
+	once := DetachRequestContext(WithPikoRequestCtx(t.Context(), original))
 	twice := DetachRequestContext(once)
 
 	assert.Same(t, PikoRequestCtxFromContext(once), PikoRequestCtxFromContext(twice),
@@ -325,7 +387,7 @@ func TestDetachRequestContext_DetachedContextKeepsItsSnapshot(t *testing.T) {
 func TestReleasePikoRequestCtx_LeavesDetachedSnapshotsAlone(t *testing.T) {
 	original := AcquirePikoRequestCtx()
 	original.ClientIP = "10.0.0.1"
-	snapshot := PikoRequestCtxFromContext(DetachRequestContext(WithPikoRequestCtx(context.Background(), original)))
+	snapshot := PikoRequestCtxFromContext(DetachRequestContext(WithPikoRequestCtx(t.Context(), original)))
 	ReleasePikoRequestCtx(original)
 
 	ReleasePikoRequestCtx(snapshot)

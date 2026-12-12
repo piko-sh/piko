@@ -23,9 +23,13 @@ import (
 )
 
 const (
-	// HTMLAttributeTypeFmt is the format string for building HTMLAttribute type names in
-	// generated Go AST code.
-	HTMLAttributeTypeFmt = "%s.HTMLAttribute"
+	// qualifiedHTMLAttributeType is the qualified HTMLAttribute type name in generated Go
+	// AST code.
+	qualifiedHTMLAttributeType = runtimePackageName + ".HTMLAttribute"
+
+	// qualifiedTemplateNodeType is the qualified TemplateNode type name in generated Go AST
+	// code.
+	qualifiedTemplateNodeType = runtimePackageName + ".TemplateNode"
 
 	// FieldNameName is the struct field name for the Name field of an HTML attribute.
 	FieldNameName = "Name"
@@ -36,6 +40,11 @@ const (
 
 	// BlankIdentifier is the underscore character used to discard values in Go assignments.
 	BlankIdentifier = "_"
+
+	// mapKeyFallbackVarName is the key variable of a sorted map loop whose item is read but
+	// whose template declares no index variable. The body still needs a name to look the
+	// item up with.
+	mapKeyFallbackVarName = "pikoLoopKey"
 
 	// DiagnosticsVarName is the variable name used to store diagnostics during code
 	// generation.
@@ -91,9 +100,6 @@ const (
 
 	// NoPropsTypeName is the type name for components that do not accept props.
 	NoPropsTypeName = "NoProps"
-
-	// EmptyInterfaceTypeName is the Go type name for the empty interface.
-	EmptyInterfaceTypeName = typefacts.NameEmptyInterface
 
 	// RequestVarName is the variable name for the HTTP request parameter in generated
 	// function signatures.
@@ -267,6 +273,14 @@ const (
 
 	// helperValueToString names the runtime helper function that converts values to strings.
 	helperValueToString = "ValueToString"
+
+	// helperSortedMapKeys is the runtime helper that returns a map's keys in a deterministic
+	// order when the key type cannot be sorted inline.
+	helperSortedMapKeys = "SortedMapKeys"
+
+	// helperEvaluateStringTruthiness is the runtime helper that tests a string for
+	// truthiness without boxing it.
+	helperEvaluateStringTruthiness = "EvaluateStringTruthiness"
 
 	// numericBaseDecimal is the base ten value for decimal number parsing.
 	numericBaseDecimal = 10

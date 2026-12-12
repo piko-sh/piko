@@ -20,16 +20,17 @@ package interpreted_test
 
 import (
 	"bytes"
-	"context"
 	"flag"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"sync"
 	"testing"
 	"time"
 
@@ -80,11 +81,60 @@ type TemplaterTestSpec struct {
 	DeclaredPackageNames  bool     `json:"declaredPackageNames,omitempty"`
 	ExperimentalPrerender bool     `json:"experimentalPrerendering,omitempty"`
 	ConcurrentRequests    int      `json:"concurrentRequests,omitempty"`
+
+	ExpectedRenderCounts map[string]int `json:"expectedRenderCounts,omitempty"`
+	ExpectedCookies      []string       `json:"expectedCookies,omitempty"`
+}
+
+type renderProbe struct {
+	mutex  sync.Mutex
+	counts map[string]int
+}
+
+func (p *renderProbe) count(name string) {
+	p.mutex.Lock()
+	defer p.mutex.Unlock()
+	p.counts[name]++
+}
+
+func (p *renderProbe) reset() {
+	p.mutex.Lock()
+	defer p.mutex.Unlock()
+	p.counts = map[string]int{}
+}
+
+func (p *renderProbe) snapshot() map[string]int {
+	p.mutex.Lock()
+	defer p.mutex.Unlock()
+	return maps.Clone(p.counts)
+}
+
+func registerRenderProbe(t *testing.T, server *piko.SSRServer, srcDir string) *renderProbe {
+	t.Helper()
+	probe := &renderProbe{counts: map[string]int{}}
+	server.WithSymbols(templater_domain.SymbolExports{
+		readModuleName(t, srcDir) + "/pkg/probe": {
+			"Count": reflect.ValueOf(probe.count),
+		},
+	})
+	return probe
+}
+
+func assertCookieNames(t *testing.T, want []string, response *http.Response) {
+	t.Helper()
+	var names []string
+	for _, cookie := range response.Cookies() {
+		if cookie.Name != csrfCookieName {
+			names = append(names, cookie.Name)
+		}
+	}
+	assert.Equal(t, want, names, "Set-Cookie headers")
 }
 
 const (
 	requestTimeout           = 60 * time.Second
 	concurrentRequestTimeout = 60 * time.Second
+	csrfCookieName           = "_piko_csrf_token"
 )
 
 func serveWithin(t *testing.T, handler http.Handler, url string, timeout time.Duration) *http.Response {
@@ -228,7 +278,12 @@ func runTestCase(t *testing.T, tc testCase, options ...piko.Option) {
 	defer cleanup()
 	defer server.Close()
 
-	err := server.Generate(context.Background(), piko.RunModeDevInterpreted)
+	var probe *renderProbe
+	if len(spec.ExpectedRenderCounts) > 0 {
+		probe = registerRenderProbe(t, server, filepath.Join(absTestCasePath, "src"))
+	}
+
+	err := server.Generate(t.Context(), piko.RunModeDevInterpreted)
 
 	if spec.ShouldGenerateError {
 		require.Error(t, err, "Expected generation to fail for: %s", tc.Name)
@@ -246,8 +301,18 @@ func runTestCase(t *testing.T, tc testCase, options ...piko.Option) {
 	handler := server.GetHandler()
 	require.NotNil(t, handler, "GetHandler returned nil - daemon not built correctly")
 
+	if probe != nil {
+		probe.reset()
+	}
 	response := serveWithin(t, handler, spec.RequestURL, requestTimeout)
 	defer func() { _ = response.Body.Close() }()
+
+	if probe != nil {
+		assert.Equal(t, spec.ExpectedRenderCounts, probe.snapshot(), "Render calls per request")
+	}
+	if len(spec.ExpectedCookies) > 0 {
+		assertCookieNames(t, spec.ExpectedCookies, response)
+	}
 
 	expectedStatus := http.StatusOK
 	if spec.ExpectedStatus != 0 {
@@ -335,6 +400,7 @@ func assertGoldenFile(t *testing.T, goldenPath string, actualBytes []byte, msgAn
 
 	if !bytes.Equal(normalisedExpected, normalisedActual) {
 		t.Logf("--- EXPECTED (%s) ---\n%s\n--- ACTUAL (%s) ---\n%s\n", filepath.Base(goldenPath), string(normalisedExpected), filepath.Base(goldenPath), string(normalisedActual))
+		t.Log(describeFirstDifference(normalisedExpected, normalisedActual))
 		assert.Fail(t, fmt.Sprintf("Golden file mismatch: %s. Run with -update if this change is intentional.", goldenPath), msgAndArgs...)
 	}
 }

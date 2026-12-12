@@ -61,6 +61,7 @@ import (
 	"piko.sh/piko/internal/inspector/inspector_adapters"
 	"piko.sh/piko/internal/inspector/inspector_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
+	"piko.sh/piko/internal/midend/midend_adapters"
 	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 	"piko.sh/piko/internal/render/render_domain"
 	"piko.sh/piko/internal/resolver/resolver_adapters"
@@ -157,7 +158,7 @@ func runGoldenFileTest(t *testing.T, tc testCase, spec TestSpec) {
 	require.NoError(t, err)
 
 	resolver := resolver_adapters.NewLocalModuleResolver(absGenDir)
-	err = resolver.DetectLocalModule(context.Background())
+	err = resolver.DetectLocalModule(t.Context())
 	require.NoError(t, err)
 	moduleName := resolver.GetModuleName()
 	require.NotEmpty(t, moduleName, "Failed to detect module name")
@@ -204,12 +205,12 @@ func runGoldenFileTest(t *testing.T, tc testCase, spec TestSpec) {
 		CollectionService:   nil,
 	}, annotator_domain.WithGoSourceTree(sourceset_adapters.NewReadOnlyDiskTree))
 	cacheService := cache_domain.NewService("")
-	coordinatorCache, err := coordinator_adapters.NewBuildResultCache(context.Background(), cacheService)
+	coordinatorCache, err := coordinator_adapters.NewBuildResultCache(t.Context(), cacheService)
 	require.NoError(t, err)
-	introspectionCache, err := coordinator_adapters.NewIntrospectionCache(context.Background(), cacheService)
+	introspectionCache, err := coordinator_adapters.NewIntrospectionCache(t.Context(), cacheService)
 	require.NoError(t, err)
 	coordinatorService := coordinator_domain.NewService(
-		context.Background(),
+		t.Context(),
 		annotatorService,
 		coordinatorCache,
 		introspectionCache,
@@ -218,13 +219,16 @@ func runGoldenFileTest(t *testing.T, tc testCase, spec TestSpec) {
 		coordinator_domain.WithDiagnosticOutput(coordinator_adapters.NewSilentDiagnosticOutput()),
 	)
 	defer coordinatorService.Shutdown(context.Background())
-	staticRenderer := render_domain.NewRenderOrchestrator(nil, nil, nil, nil)
+	staticRenderer := midend_adapters.NewStaticRendererAdapter(render_domain.NewRenderOrchestrator(nil, nil, nil, nil))
 	codeEmitterFactory := generator_adapters_driven_code_emitter_go_literal.NewEmitterFactory()
 	registerEmitter := generator_adapters.NewRegisterEmitter()
 	generatorPaths := generator_domain.GeneratorPathsConfig{
 		BaseDir:        absGenDir,
 		PagesSourceDir: "pages",
 	}
+	baseSandbox, err := safedisk.NewNoOpSandbox(absGenDir, safedisk.ModeReadWrite)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = baseSandbox.Close() })
 	generatorService, err := generator_domain.NewGeneratorService(generatorPaths, "", generator_domain.GeneratorPorts{
 		GeneratedFiles:     generatedFiles,
 		Coordinator:        coordinatorService,
@@ -239,9 +243,10 @@ func runGoldenFileTest(t *testing.T, tc testCase, spec TestSpec) {
 		ActionGenerator:    generator_adapters.NewActionGeneratorAdapter(),
 		SEOViewTranslator:  generator_domain.DisabledSEOViewTranslator(),
 		OutputReuse:        generator_domain.NewAlwaysRegenerate(),
-	}, generator_dto.ProductionPolicy(generator_dto.EmissionSettings{StaticHoisting: true, FoldClassObjects: true, FoldStyleObjects: true}))
+		BaseSandbox:        baseSandbox,
+	}, generator_dto.ProductionPolicy(generator_dto.DefaultProductionEmissionSettings()))
 	require.NoError(t, err)
-	require.NoError(t, generatorService.EnsureDistPackage(context.Background()))
+	require.NoError(t, generatorService.EnsureDistPackage(t.Context()))
 
 	staged, genErr := generatorService.GenerateProject(t.Context(), pikoEntryPoints)
 	allArtefacts, manifest := stagedOutput(staged)

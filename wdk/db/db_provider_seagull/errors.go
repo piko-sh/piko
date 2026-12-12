@@ -74,8 +74,9 @@ func translateError(err error) error {
 		}
 	}
 	if isMissingHistoryColumnError(err) {
-		return fmt.Errorf("%w. The migration history table lacks a column that Piko needs. Add the "+
-			"missing columns by hand before you run migrations, as described at %s", err, historyColumnsDocs)
+		return fmt.Errorf("%w. The migration history table lacks a column that Piko needs. Run a "+
+			"migration such as Up, which adds the missing columns, or add them by hand as described at %s",
+			err, historyColumnsDocs)
 	}
 	return err
 }

@@ -935,9 +935,9 @@ func TestIsSameComparableDefinedType(t *testing.T) {
 	const modelsPkg = "example.com/app/models"
 
 	testCases := []struct {
-		name  string
 		left  *ast_domain.ResolvedTypeInfo
 		right *ast_domain.ResolvedTypeInfo
+		name  string
 		want  bool
 	}{
 		{

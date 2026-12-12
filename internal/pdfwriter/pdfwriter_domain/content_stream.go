@@ -23,21 +23,50 @@ package pdfwriter_domain
 // page's content object.
 
 import (
-	"fmt"
 	"math"
+	"strconv"
 	"strings"
 )
 
 const (
+	// glyphHexHighShift selects the highest hexadecimal digit of a glyph ID.
+	glyphHexHighShift = 12
+
+	// glyphHexMiddleShift selects the second hexadecimal digit of a glyph ID.
+	glyphHexMiddleShift = 8
+
+	// glyphHexLowShift selects the third hexadecimal digit of a glyph ID.
+	glyphHexLowShift = 4
+
+	// glyphHexDigitMask isolates one hexadecimal digit of a glyph ID.
+	glyphHexDigitMask = 0xF
+
 	// thousandthsOfEm is the number of font design units per em, used to convert point-based
 	// advance differences to TJ adjustment values.
 	thousandthsOfEm = 1000
+
+	// hexDigitsUpper is the digit table for the 4-digit uppercase glyph-ID hex form.
+	hexDigitsUpper = "0123456789ABCDEF"
+
+	// decimalBase is the base passed to strconv.AppendInt for base-10 integer formatting.
+	decimalBase = 10
+
+	// floatBitSize is the bit size passed to strconv.AppendFloat when formatting float64
+	// values.
+	floatBitSize = 64
 )
 
 // ContentStream accumulates PDF drawing operators for a single page.
+//
+// Numbers are formatted into a reused scratch buffer and appended straight to the
+// builder. A page writes thousands of operators, so avoiding fmt here keeps the paint
+// stage from allocating for each one.
 type ContentStream struct {
 	// builder holds the accumulated PDF operator text.
 	builder strings.Builder
+
+	// scratch is the reused number-formatting buffer for writeFloat and writeInt.
+	scratch []byte
 }
 
 // SaveState pushes the current graphics state onto the stack (q operator).
@@ -56,8 +85,12 @@ func (stream *ContentStream) RestoreState() {
 // Takes green (float64) which sets the green channel from 0 to 1.
 // Takes blue (float64) which sets the blue channel from 0 to 1.
 func (stream *ContentStream) SetFillColourRGB(red, green, blue float64) {
-	fmt.Fprintf(&stream.builder, "%s %s %s rg\n",
-		formatFloat(red), formatFloat(green), formatFloat(blue))
+	stream.writeFloat(red)
+	stream.builder.WriteByte(' ')
+	stream.writeFloat(green)
+	stream.builder.WriteByte(' ')
+	stream.writeFloat(blue)
+	stream.builder.WriteString(" rg\n")
 }
 
 // SetStrokeColourRGB sets the stroke colour using RGB values in [0, 1].
@@ -66,22 +99,28 @@ func (stream *ContentStream) SetFillColourRGB(red, green, blue float64) {
 // Takes green (float64) which sets the green channel from 0 to 1.
 // Takes blue (float64) which sets the blue channel from 0 to 1.
 func (stream *ContentStream) SetStrokeColourRGB(red, green, blue float64) {
-	fmt.Fprintf(&stream.builder, "%s %s %s RG\n",
-		formatFloat(red), formatFloat(green), formatFloat(blue))
+	stream.writeFloat(red)
+	stream.builder.WriteByte(' ')
+	stream.writeFloat(green)
+	stream.builder.WriteByte(' ')
+	stream.writeFloat(blue)
+	stream.builder.WriteString(" RG\n")
 }
 
-// SetFillColourGrey sets the fill colour using a grayscale value in [0, 1].
+// SetFillColourGrey sets the fill colour using a greyscale value in [0, 1].
 //
-// Takes grey (float64) which is the grayscale intensity in [0, 1].
+// Takes grey (float64) which is the greyscale intensity in [0, 1].
 func (stream *ContentStream) SetFillColourGrey(grey float64) {
-	fmt.Fprintf(&stream.builder, "%s g\n", formatFloat(grey))
+	stream.writeFloat(grey)
+	stream.builder.WriteString(" g\n")
 }
 
-// SetStrokeColourGrey sets the stroke colour using a grayscale value in [0, 1].
+// SetStrokeColourGrey sets the stroke colour using a greyscale value in [0, 1].
 //
-// Takes grey (float64) which is the grayscale intensity in [0, 1].
+// Takes grey (float64) which is the greyscale intensity in [0, 1].
 func (stream *ContentStream) SetStrokeColourGrey(grey float64) {
-	fmt.Fprintf(&stream.builder, "%s G\n", formatFloat(grey))
+	stream.writeFloat(grey)
+	stream.builder.WriteString(" G\n")
 }
 
 // SetFillColourCMYK sets the fill colour using CMYK values in [0, 1].
@@ -91,8 +130,14 @@ func (stream *ContentStream) SetStrokeColourGrey(grey float64) {
 // Takes yellow (float64) which sets the yellow channel from 0 to 1.
 // Takes key (float64) which sets the black channel from 0 to 1.
 func (stream *ContentStream) SetFillColourCMYK(cyan, magenta, yellow, key float64) {
-	fmt.Fprintf(&stream.builder, "%s %s %s %s k\n",
-		formatFloat(cyan), formatFloat(magenta), formatFloat(yellow), formatFloat(key))
+	stream.writeFloat(cyan)
+	stream.builder.WriteByte(' ')
+	stream.writeFloat(magenta)
+	stream.builder.WriteByte(' ')
+	stream.writeFloat(yellow)
+	stream.builder.WriteByte(' ')
+	stream.writeFloat(key)
+	stream.builder.WriteString(" k\n")
 }
 
 // SetStrokeColourCMYK sets the stroke colour using CMYK values in [0, 1].
@@ -102,15 +147,22 @@ func (stream *ContentStream) SetFillColourCMYK(cyan, magenta, yellow, key float6
 // Takes yellow (float64) which sets the yellow channel from 0 to 1.
 // Takes key (float64) which sets the black channel from 0 to 1.
 func (stream *ContentStream) SetStrokeColourCMYK(cyan, magenta, yellow, key float64) {
-	fmt.Fprintf(&stream.builder, "%s %s %s %s K\n",
-		formatFloat(cyan), formatFloat(magenta), formatFloat(yellow), formatFloat(key))
+	stream.writeFloat(cyan)
+	stream.builder.WriteByte(' ')
+	stream.writeFloat(magenta)
+	stream.builder.WriteByte(' ')
+	stream.writeFloat(yellow)
+	stream.builder.WriteByte(' ')
+	stream.writeFloat(key)
+	stream.builder.WriteString(" K\n")
 }
 
 // SetLineWidth sets the stroke line width in points.
 //
 // Takes width (float64) which is the line width in points.
 func (stream *ContentStream) SetLineWidth(width float64) {
-	fmt.Fprintf(&stream.builder, "%s w\n", formatFloat(width))
+	stream.writeFloat(width)
+	stream.builder.WriteString(" w\n")
 }
 
 // Rectangle appends a rectangle path. PDF coordinates: x, y is the lower-left corner.
@@ -120,8 +172,14 @@ func (stream *ContentStream) SetLineWidth(width float64) {
 // Takes width (float64) which is the rectangle width in points.
 // Takes height (float64) which is the rectangle height in points.
 func (stream *ContentStream) Rectangle(x, y, width, height float64) {
-	fmt.Fprintf(&stream.builder, "%s %s %s %s re\n",
-		formatFloat(x), formatFloat(y), formatFloat(width), formatFloat(height))
+	stream.writeFloat(x)
+	stream.builder.WriteByte(' ')
+	stream.writeFloat(y)
+	stream.builder.WriteByte(' ')
+	stream.writeFloat(width)
+	stream.builder.WriteByte(' ')
+	stream.writeFloat(height)
+	stream.builder.WriteString(" re\n")
 }
 
 // Fill fills the current path using the non-zero winding rule.
@@ -149,7 +207,10 @@ func (stream *ContentStream) FillAndStroke() {
 // Takes x (float64) which is the horizontal position in PDF coordinates.
 // Takes y (float64) which is the vertical position in PDF coordinates.
 func (stream *ContentStream) MoveTo(x, y float64) {
-	fmt.Fprintf(&stream.builder, "%s %s m\n", formatFloat(x), formatFloat(y))
+	stream.writeFloat(x)
+	stream.builder.WriteByte(' ')
+	stream.writeFloat(y)
+	stream.builder.WriteString(" m\n")
 }
 
 // LineTo appends a straight line segment from the current point.
@@ -157,7 +218,10 @@ func (stream *ContentStream) MoveTo(x, y float64) {
 // Takes x (float64) which is the horizontal position in PDF coordinates.
 // Takes y (float64) which is the vertical position in PDF coordinates.
 func (stream *ContentStream) LineTo(x, y float64) {
-	fmt.Fprintf(&stream.builder, "%s %s l\n", formatFloat(x), formatFloat(y))
+	stream.writeFloat(x)
+	stream.builder.WriteByte(' ')
+	stream.writeFloat(y)
+	stream.builder.WriteString(" l\n")
 }
 
 // CurveTo appends a cubic Bezier curve from the current point using two control points
@@ -170,10 +234,12 @@ func (stream *ContentStream) LineTo(x, y float64) {
 // Takes x3 (float64) which is the horizontal coordinate of the curve endpoint.
 // Takes y3 (float64) which is the vertical coordinate of the curve endpoint.
 func (stream *ContentStream) CurveTo(x1, y1, x2, y2, x3, y3 float64) {
-	fmt.Fprintf(&stream.builder, "%s %s %s %s %s %s c\n",
-		formatFloat(x1), formatFloat(y1),
-		formatFloat(x2), formatFloat(y2),
-		formatFloat(x3), formatFloat(y3))
+	for _, value := range [...]float64{x1, y1, x2, y2, x3} {
+		stream.writeFloat(value)
+		stream.builder.WriteByte(' ')
+	}
+	stream.writeFloat(y3)
+	stream.builder.WriteString(" c\n")
 }
 
 // ClosePath closes the current subpath by appending a straight line segment from the
@@ -229,38 +295,41 @@ func (stream *ContentStream) EndPath() {
 //
 // Takes limit (float64) which is the mitre limit ratio.
 func (stream *ContentStream) SetMiterLimit(limit float64) {
-	fmt.Fprintf(&stream.builder, "%s M\n", formatFloat(limit))
+	stream.writeFloat(limit)
+	stream.builder.WriteString(" M\n")
 }
 
-// SetDashPattern sets the line dash pattern for subsequent stroke operations. The array
-// defines alternating dash and gap lengths in points; phase is the starting offset into
-// the pattern.
+// SetDashPattern sets the dash pattern for subsequent strokes.
 //
-// Takes array ([]float64) which holds alternating dash/gap lengths.
-// Takes phase (float64) which is the offset into the pattern.
+// Takes array ([]float64) which holds alternating dash and gap lengths in points.
+// Takes phase (float64) which is the starting offset into the pattern.
 func (stream *ContentStream) SetDashPattern(array []float64, phase float64) {
 	stream.builder.WriteByte('[')
 	for i, value := range array {
 		if i > 0 {
 			stream.builder.WriteByte(' ')
 		}
-		stream.builder.WriteString(formatFloat(value))
+		stream.writeFloat(value)
 	}
-	fmt.Fprintf(&stream.builder, "] %s d\n", formatFloat(phase))
+	stream.builder.WriteString("] ")
+	stream.writeFloat(phase)
+	stream.builder.WriteString(" d\n")
 }
 
 // SetLineCap sets the line cap style: 0 = butt, 1 = round, 2 = projecting square.
 //
 // Takes style (int) which is the cap style index.
 func (stream *ContentStream) SetLineCap(style int) {
-	fmt.Fprintf(&stream.builder, "%d J\n", style)
+	stream.writeInt(style)
+	stream.builder.WriteString(" J\n")
 }
 
 // SetLineJoin sets the line join style: 0 = mitre, 1 = round, 2 = bevel.
 //
 // Takes join (int) which is the join style index.
 func (stream *ContentStream) SetLineJoin(join int) {
-	fmt.Fprintf(&stream.builder, "%d j\n", join)
+	stream.writeInt(join)
+	stream.builder.WriteString(" j\n")
 }
 
 // SetExtGState applies a named graphics state parameter dictionary from the page
@@ -268,7 +337,9 @@ func (stream *ContentStream) SetLineJoin(join int) {
 //
 // Takes name (string) which is the resource dictionary key.
 func (stream *ContentStream) SetExtGState(name string) {
-	fmt.Fprintf(&stream.builder, "/%s gs\n", name)
+	stream.builder.WriteByte('/')
+	stream.builder.WriteString(name)
+	stream.builder.WriteString(" gs\n")
 }
 
 // ConcatMatrix concatenates a 2D affine transformation matrix with the current
@@ -281,24 +352,30 @@ func (stream *ContentStream) SetExtGState(name string) {
 // Takes e (float64) which is the horizontal translation component of the affine matrix.
 // Takes f (float64) which is the vertical translation component of the affine matrix.
 func (stream *ContentStream) ConcatMatrix(a, b, c, d, e, f float64) {
-	fmt.Fprintf(&stream.builder, "%s %s %s %s %s %s cm\n",
-		formatFloat(a), formatFloat(b),
-		formatFloat(c), formatFloat(d),
-		formatFloat(e), formatFloat(f))
+	for _, value := range [...]float64{a, b, c, d, e} {
+		stream.writeFloat(value)
+		stream.builder.WriteByte(' ')
+	}
+	stream.writeFloat(f)
+	stream.builder.WriteString(" cm\n")
 }
 
 // PaintXObject paints the named XObject (image or form) from the page resources.
 //
 // Takes name (string) which is the XObject resource key.
 func (stream *ContentStream) PaintXObject(name string) {
-	fmt.Fprintf(&stream.builder, "/%s Do\n", name)
+	stream.builder.WriteByte('/')
+	stream.builder.WriteString(name)
+	stream.builder.WriteString(" Do\n")
 }
 
 // PaintShading paints a shading pattern identified by name.
 //
 // Takes name (string) which is the shading resource key.
 func (stream *ContentStream) PaintShading(name string) {
-	fmt.Fprintf(&stream.builder, "/%s sh\n", name)
+	stream.builder.WriteByte('/')
+	stream.builder.WriteString(name)
+	stream.builder.WriteString(" sh\n")
 }
 
 // BeginText begins a text object.
@@ -316,7 +393,8 @@ func (stream *ContentStream) EndText() {
 //
 // Takes spacing (float64) which is the extra character spacing in points.
 func (stream *ContentStream) SetCharSpacing(spacing float64) {
-	fmt.Fprintf(&stream.builder, "%s Tc\n", formatFloat(spacing))
+	stream.writeFloat(spacing)
+	stream.builder.WriteString(" Tc\n")
 }
 
 // SetWordSpacing sets extra spacing added after each ASCII space character (code 0x20) in
@@ -328,7 +406,8 @@ func (stream *ContentStream) SetCharSpacing(spacing float64) {
 //
 // Takes spacing (float64) which is the extra word spacing in points.
 func (stream *ContentStream) SetWordSpacing(spacing float64) {
-	fmt.Fprintf(&stream.builder, "%s Tw\n", formatFloat(spacing))
+	stream.writeFloat(spacing)
+	stream.builder.WriteString(" Tw\n")
 }
 
 // SetTextRenderingMode sets how text characters are painted (Tr operator). Mode 0 = fill
@@ -337,7 +416,8 @@ func (stream *ContentStream) SetWordSpacing(spacing float64) {
 //
 // Takes mode (int) which is the rendering mode index.
 func (stream *ContentStream) SetTextRenderingMode(mode int) {
-	fmt.Fprintf(&stream.builder, "%d Tr\n", mode)
+	stream.writeInt(mode)
+	stream.builder.WriteString(" Tr\n")
 }
 
 // SetFont selects a font by its resource name and size in points.
@@ -345,7 +425,11 @@ func (stream *ContentStream) SetTextRenderingMode(mode int) {
 // Takes name (string) which is the font resource key.
 // Takes size (float64) which is the font size in points.
 func (stream *ContentStream) SetFont(name string, size float64) {
-	fmt.Fprintf(&stream.builder, "/%s %s Tf\n", name, formatFloat(size))
+	stream.builder.WriteByte('/')
+	stream.builder.WriteString(name)
+	stream.builder.WriteByte(' ')
+	stream.writeFloat(size)
+	stream.builder.WriteString(" Tf\n")
 }
 
 // MoveText moves the text position by the given offsets.
@@ -353,7 +437,10 @@ func (stream *ContentStream) SetFont(name string, size float64) {
 // Takes x (float64) which is the horizontal text offset.
 // Takes y (float64) which is the vertical text offset.
 func (stream *ContentStream) MoveText(x, y float64) {
-	fmt.Fprintf(&stream.builder, "%s %s Td\n", formatFloat(x), formatFloat(y))
+	stream.writeFloat(x)
+	stream.builder.WriteByte(' ')
+	stream.writeFloat(y)
+	stream.builder.WriteString(" Td\n")
 }
 
 // SetTextMatrix sets the text matrix and text line matrix (Tm operator). The six values
@@ -367,17 +454,20 @@ func (stream *ContentStream) MoveText(x, y float64) {
 // Takes e (float64) which is the horizontal translation component of the affine matrix.
 // Takes f (float64) which is the vertical translation component of the affine matrix.
 func (stream *ContentStream) SetTextMatrix(a, b, c, d, e, f float64) {
-	fmt.Fprintf(&stream.builder, "%s %s %s %s %s %s Tm\n",
-		formatFloat(a), formatFloat(b),
-		formatFloat(c), formatFloat(d),
-		formatFloat(e), formatFloat(f))
+	for _, value := range [...]float64{a, b, c, d, e} {
+		stream.writeFloat(value)
+		stream.builder.WriteByte(' ')
+	}
+	stream.writeFloat(f)
+	stream.builder.WriteString(" Tm\n")
 }
 
 // ShowText paints the given text string using the Tj operator (Type1 fonts).
 //
 // Takes text (string) which is the text to render.
 func (stream *ContentStream) ShowText(text string) {
-	fmt.Fprintf(&stream.builder, "%s Tj\n", escapeString(text))
+	stream.builder.WriteString(escapeString(text))
+	stream.builder.WriteString(" Tj\n")
 }
 
 // ShowGlyphs emits a TJ operator that renders the given glyphs with per-glyph positioning
@@ -397,12 +487,13 @@ func (stream *ContentStream) ShowGlyphs(glyphIDs []uint16, shapedAdvances []floa
 
 	stream.builder.WriteByte('[')
 	for i, glyphID := range glyphIDs {
-		fmt.Fprintf(&stream.builder, "<%04X>", glyphID)
+		stream.writeGlyphHex(glyphID)
 		if i < len(glyphIDs)-1 && i < len(shapedAdvances) && i < len(defaultAdvances) {
 			diffPt := defaultAdvances[i] - shapedAdvances[i]
 			if diffPt != 0 && fontSize > 0 {
 				adjustment := diffPt * thousandthsOfEm / fontSize
-				fmt.Fprintf(&stream.builder, " %s", formatFloat(adjustment))
+				stream.builder.WriteByte(' ')
+				stream.writeFloat(adjustment)
 			}
 		}
 	}
@@ -415,7 +506,11 @@ func (stream *ContentStream) ShowGlyphs(glyphIDs []uint16, shapedAdvances []floa
 // Takes tag (string) which is the structure element type.
 // Takes mcid (int) which is the marked content identifier.
 func (stream *ContentStream) BeginMarkedContent(tag string, mcid int) {
-	fmt.Fprintf(&stream.builder, "/%s <</MCID %d>> BDC\n", tag, mcid)
+	stream.builder.WriteByte('/')
+	stream.builder.WriteString(tag)
+	stream.builder.WriteString(" <</MCID ")
+	stream.writeInt(mcid)
+	stream.builder.WriteString(">> BDC\n")
 }
 
 // EndMarkedContent ends the current marked content sequence (EMC operator).
@@ -430,6 +525,35 @@ func (stream *ContentStream) String() string {
 	return stream.builder.String()
 }
 
+// writeFloat appends a number in the same compact form as formatFloat without allocating.
+//
+// Takes value (float64) which is the number to append.
+func (stream *ContentStream) writeFloat(value float64) {
+	stream.scratch = appendPdfFloat(stream.scratch[:0], value)
+	_, _ = stream.builder.Write(stream.scratch)
+}
+
+// writeInt appends a decimal integer without allocating.
+//
+// Takes value (int) which is the number to append.
+func (stream *ContentStream) writeInt(value int) {
+	stream.scratch = strconv.AppendInt(stream.scratch[:0], int64(value), decimalBase)
+	_, _ = stream.builder.Write(stream.scratch)
+}
+
+// writeGlyphHex appends a glyph ID as <XXXX> (four uppercase hex digits) without
+// allocating.
+//
+// Takes glyphID (uint16) which is the glyph to encode.
+func (stream *ContentStream) writeGlyphHex(glyphID uint16) {
+	stream.builder.WriteByte('<')
+	stream.builder.WriteByte(hexDigitsUpper[glyphID>>glyphHexHighShift&glyphHexDigitMask])
+	stream.builder.WriteByte(hexDigitsUpper[glyphID>>glyphHexMiddleShift&glyphHexDigitMask])
+	stream.builder.WriteByte(hexDigitsUpper[glyphID>>glyphHexLowShift&glyphHexDigitMask])
+	stream.builder.WriteByte(hexDigitsUpper[glyphID&glyphHexDigitMask])
+	stream.builder.WriteByte('>')
+}
+
 // formatFloat formats a float64 as a compact string for PDF output. Whole numbers are
 // rendered without a decimal point; all others use two decimal places.
 //
@@ -437,13 +561,36 @@ func (stream *ContentStream) String() string {
 //
 // Returns string which holds the formatted representation.
 func formatFloat(value float64) string {
+	return string(appendPdfFloat(nil, value))
+}
+
+// appendPdfFloat appends a compact PDF number.
+//
+// Nonfinite values become zero. Finite values are clamped to the range from -1e15 to
+// 1e15. Whole numbers use no decimal point. Other values use two decimal places.
+//
+// Takes buffer ([]byte) which receives the formatted number.
+// Takes value (float64) which is the number to format.
+//
+// Returns []byte which is the buffer with the number appended.
+func appendPdfFloat(buffer []byte, value float64) []byte {
+	const (
+		maxPdfFloatMagnitude = 1e15
+		minInt64Float        = -9223372036854775808.0
+		maxInt64Float        = 9223372036854775808.0
+	)
 	if math.IsNaN(value) || math.IsInf(value, 0) {
-		return "0"
+		return append(buffer, '0')
 	}
-	if value == float64(int64(value)) {
-		return fmt.Sprintf("%d", int64(value))
+	if value > maxPdfFloatMagnitude {
+		value = maxPdfFloatMagnitude
+	} else if value < -maxPdfFloatMagnitude {
+		value = -maxPdfFloatMagnitude
 	}
-	return fmt.Sprintf("%.2f", value)
+	if math.Trunc(value) == value && value >= minInt64Float && value < maxInt64Float {
+		return strconv.AppendInt(buffer, int64(value), decimalBase)
+	}
+	return strconv.AppendFloat(buffer, value, 'f', 2, floatBitSize)
 }
 
 // escapeString wraps text in PDF literal string delimiters and escapes parentheses and

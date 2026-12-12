@@ -31,7 +31,8 @@ func TestSanitiseForEncoding(t *testing.T) {
 	t.Run("nil tree returns nil", func(t *testing.T) {
 		t.Parallel()
 
-		result := SanitiseForEncoding(nil, "/base")
+		result, sanitiseErr := SanitiseForEncoding(nil, "/base")
+		require.NoError(t, sanitiseErr)
 		assert.Nil(t, result)
 	})
 
@@ -48,7 +49,8 @@ func TestSanitiseForEncoding(t *testing.T) {
 			Diagnostics: []*Diagnostic{{Message: "test"}},
 		}
 
-		result := SanitiseForEncoding(tree, "")
+		result, sanitiseErr := SanitiseForEncoding(tree, "")
+		require.NoError(t, sanitiseErr)
 
 		require.NotNil(t, result)
 		assert.NotSame(t, tree, result)
@@ -69,7 +71,8 @@ func TestSanitiseForEncoding(t *testing.T) {
 			Diagnostics: []*Diagnostic{{Message: "ast diagnostic"}},
 		}
 
-		result := SanitiseForEncoding(tree, "/base")
+		result, sanitiseErr := SanitiseForEncoding(tree, "/base")
+		require.NoError(t, sanitiseErr)
 
 		require.NotNil(t, result)
 		assert.Nil(t, result.Diagnostics)
@@ -92,7 +95,8 @@ func TestSanitiseForEncoding(t *testing.T) {
 			},
 		}
 
-		result := SanitiseForEncoding(tree, "/base/path")
+		result, sanitiseErr := SanitiseForEncoding(tree, "/base/path")
+		require.NoError(t, sanitiseErr)
 
 		require.NotNil(t, result)
 		require.NotNil(t, result.RootNodes[0].GoAnnotations)
@@ -123,7 +127,8 @@ func TestSanitiseForEncoding(t *testing.T) {
 			},
 		}
 
-		result := SanitiseForEncoding(tree, "/home/user/project")
+		result, sanitiseErr := SanitiseForEncoding(tree, "/home/user/project")
+		require.NoError(t, sanitiseErr)
 
 		require.NotNil(t, result)
 		require.NotNil(t, result.RootNodes[0].GetDirective(DirectiveIf))
@@ -157,7 +162,8 @@ func TestSanitiseForEncoding(t *testing.T) {
 			},
 		}
 
-		result := SanitiseForEncoding(tree, "/workspace/src")
+		result, sanitiseErr := SanitiseForEncoding(tree, "/workspace/src")
+		require.NoError(t, sanitiseErr)
 
 		require.NotNil(t, result)
 		require.Len(t, result.RootNodes[0].DynamicAttributes(), 1)
@@ -186,7 +192,8 @@ func TestSanitiseForEncoding(t *testing.T) {
 			},
 		}
 
-		result := SanitiseForEncoding(tree, "/app/views")
+		result, sanitiseErr := SanitiseForEncoding(tree, "/app/views")
+		require.NoError(t, sanitiseErr)
 
 		require.NotNil(t, result)
 		require.Len(t, result.RootNodes[0].RichText(), 1)
@@ -217,7 +224,8 @@ func TestSanitiseForEncoding(t *testing.T) {
 			},
 		}
 
-		result := SanitiseForEncoding(tree, "/project/components")
+		result, sanitiseErr := SanitiseForEncoding(tree, "/project/components")
+		require.NoError(t, sanitiseErr)
 
 		require.NotNil(t, result)
 		require.Contains(t, result.RootNodes[0].OnEvents(), "click")
@@ -247,7 +255,8 @@ func TestSanitiseForEncoding(t *testing.T) {
 			},
 		}
 
-		result := SanitiseForEncoding(tree, "/root/templates")
+		result, sanitiseErr := SanitiseForEncoding(tree, "/root/templates")
+		require.NoError(t, sanitiseErr)
 
 		require.NotNil(t, result)
 		require.Contains(t, result.RootNodes[0].Binds(), "value")
@@ -284,7 +293,8 @@ func TestSanitiseForEncoding(t *testing.T) {
 			},
 		}
 
-		result := SanitiseForEncoding(tree, "/base")
+		result, sanitiseErr := SanitiseForEncoding(tree, "/base")
+		require.NoError(t, sanitiseErr)
 
 		require.NotNil(t, result)
 		require.NotNil(t, result.RootNodes[0].GoAnnotations)

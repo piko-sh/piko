@@ -41,6 +41,16 @@ import {
     _executeConnectedForPartials
 } from '@/pk';
 import {reportDiagnostic} from '@/services/DiagnosticReporter';
+import {
+    beginRemoteRender,
+    remoteRenderKey,
+    settleRemoteRender,
+    undoPartialHistory,
+    writePartialHistory,
+    type PartialHistoryMode,
+    type PartialHistoryWrite,
+    type RemoteHistoryTarget
+} from '@/core/partialHistory';
 
 /** Bit shift amount for simple hash calculation. */
 const HASH_SHIFT = 5;
@@ -211,6 +221,13 @@ export interface RemoteRenderOptions {
     preservePartialScopes?: boolean;
     /** Limits a morph to the listed attributes when the list is nonempty. */
     ownedAttributes?: string[];
+    /**
+     * Writes `args` to the URL so Back and Forward can repeat the render.
+     *
+     * The target must be a single element with a `partial_name` or `id`. Other query
+     * parameters are kept. Omit `history` to leave the URL unchanged.
+     */
+    history?: PartialHistoryMode;
 }
 
 /**
@@ -241,8 +258,14 @@ export interface RemoteRendererDependencies {
  * Fetches and patches remote HTML fragments into the DOM.
  */
 export interface RemoteRenderer {
-    /** Fetches remote content and patches it into the DOM. */
-    render(options: RemoteRenderOptions): Promise<void>;
+    /**
+     * Fetches remote content and patches the target elements.
+     *
+     * @param options - The fragment URL and patch settings.
+     * @returns True after a patch or when a newer render takes over, and false when the
+     * content cannot be fetched or applied or when a full page load begins.
+     */
+    render(options: RemoteRenderOptions): Promise<boolean>;
 
     /** Patches an HTML string directly into the DOM at the given selector. */
     patchPartial(htmlString: string, cssSelector: string): void;
@@ -361,20 +384,34 @@ interface FetchContext {
     runtimeVersionGate: RuntimeVersionGate;
 }
 
+/** Records the fragment HTML, a failure or a page reload. */
+type FragmentResult = {kind: 'html'; html: string} | {kind: 'failed'} | {kind: 'reloading'};
+
 /**
- * Requests a remote HTML fragment and applies its Link headers. A successful response
- * without fragment support triggers a page reload.
+ * Records whether the render patched, was superseded, reloaded or failed.
+ */
+type RenderOutcome = 'patched' | 'superseded' | 'reloading' | 'failed';
+
+/**
+ * Requests remote HTML and applies the response's `Link` headers.
  *
- * A fragment from a different runtime build is still patched in, so the partial keeps
- * working, but the tab's gate is marked stale and the next navigation loads a full page.
+ * A successful response without fragment support starts a full page reload. A fragment
+ * from a different build still patches the DOM, and the next navigation loads in full.
  *
  * @param fullUrl - The URL to fetch.
  * @param options - Render options that can supply form data for a POST.
  * @param ctx - The request, header parsing and page reload dependencies.
- * @returns A promise for the HTML or null if the response fails or lacks support.
+ * @param signal - Aborts the request when a newer render of the same target starts.
+ * @returns A promise for the HTML, a failure when the response is not OK, or a reload
+ * when the response lacks fragment support. Rejects when the request fails or is aborted.
  */
-async function fetchFragment(fullUrl: string, options: RemoteRenderOptions, ctx: FetchContext): Promise<string | null> {
-    const fetchOptions: RequestInit = {method: 'GET'};
+async function fetchFragment(
+    fullUrl: string,
+    options: RemoteRenderOptions,
+    ctx: FetchContext,
+    signal: AbortSignal
+): Promise<FragmentResult> {
+    const fetchOptions: RequestInit = {method: 'GET', signal};
 
     if (options.formData) {
         fetchOptions.method = 'POST';
@@ -391,14 +428,14 @@ async function fetchFragment(fullUrl: string, options: RemoteRenderOptions, ctx:
     ctx.runtimeVersionGate.observe(response.headers);
     if (!response.ok) {
         console.error('RemoteRenderer: fetch failed', response.status, response.statusText);
-        return null;
+        return {kind: 'failed'};
     }
 
     const responseType = response.headers.get('X-PP-Response-Support');
     if (responseType !== 'fragment-patch') {
         console.error(`RemoteRenderer: expected 'fragment-patch' response but got '${responseType ?? 'none'}'. Reloading page.`);
         ctx.windowOps.locationReload();
-        return null;
+        return {kind: 'reloading'};
     }
 
     const linkHeader = response.headers.get('Link');
@@ -406,7 +443,7 @@ async function fetchFragment(fullUrl: string, options: RemoteRenderOptions, ctx:
         ctx.linkHeaderParser.parseAndApply(linkHeader);
     }
 
-    return response.text();
+    return {kind: 'html', html: await response.text()};
 }
 
 /**
@@ -499,6 +536,217 @@ function applyRenderTargets(
 }
 
 /**
+ * Finds the only element a render will patch.
+ *
+ * @param options - The render options.
+ * @returns The inline patch location, or the patch location of the only target.
+ */
+function singlePatchLocation(options: RemoteRenderOptions): HTMLElement | undefined {
+    if (options.patchLocation) {
+        return options.patchLocation;
+    }
+    if (options.targets?.length === 1) {
+        return options.targets[0].patchLocation;
+    }
+    return undefined;
+}
+
+/**
+ * Stores render arguments in the URL before fetching the fragment.
+ *
+ * The render proceeds with a warning if it lacks a single named target or a
+ * same-origin source path.
+ *
+ * @param options - The render options with `history` set.
+ * @param mode - Whether to push or replace the history entry.
+ * @param windowOps - Window operations implementation.
+ * @returns The write, so a failed render can undo it, or null when nothing was written.
+ */
+function recordRemoteHistory(
+    options: RemoteRenderOptions,
+    mode: PartialHistoryMode,
+    windowOps: WindowOperations
+): PartialHistoryWrite | null {
+    const element = singlePatchLocation(options);
+    const partialName = element?.getAttribute('partial_name');
+    const name = partialName ?? element?.id;
+    if (!element || !name) {
+        console.warn('RemoteRenderer: history skipped: the render needs one target with a partial_name or an id');
+        return null;
+    }
+    const src = new URL(options.src, windowOps.getLocationOrigin());
+    if (src.origin !== windowOps.getLocationOrigin()) {
+        console.warn('RemoteRenderer: history skipped: src is not same-origin');
+        return null;
+    }
+    const remote = remoteHistoryTarget(options, src.pathname + src.search, partialName ? 'partial' : 'id');
+    return writePartialHistory({mode, name, args: options.args, remote}, windowOps);
+}
+
+/** Tracks the elements a render owns while its request is in flight. */
+interface TargetClaim {
+    /** Cancels the render request when a newer render takes over. */
+    controller: AbortController;
+    /** Lists the patch targets owned by this render. */
+    elements: HTMLElement[];
+    /** Maps each target to the previous content key, if known. */
+    shownBefore: Map<HTMLElement, string | undefined>;
+    /** Identifies the patched content when it can be restored from history. */
+    key: string | undefined;
+}
+
+/**
+ * Identifies rendered content so a later history restore can reuse it.
+ *
+ * @param options - The render options.
+ * @param origin - The page origin.
+ * @returns The key, or undefined for a POST, whose form data the key cannot describe.
+ */
+function renderKeyFor(options: RemoteRenderOptions, origin: string): string | undefined {
+    if (options.formData) {
+        return undefined;
+    }
+    const src = new URL(options.src, origin);
+    return remoteRenderKey(src.pathname + src.search, options.args);
+}
+
+/**
+ * Records how to repeat a render on Back or Forward.
+ *
+ * @param options - The render options.
+ * @param src - The same-origin path and query of the remote content.
+ * @param by - Whether the target is found by `partial_name` or by `id`.
+ * @returns The remote target to keep in history.
+ */
+function remoteHistoryTarget(options: RemoteRenderOptions, src: string, by: RemoteHistoryTarget['by']): RemoteHistoryTarget {
+    const firstTarget = options.targets?.[0];
+    return {
+        src,
+        by,
+        querySelector: options.querySelector ?? firstTarget?.querySelector,
+        patchMethod: options.patchMethod ?? firstTarget?.patchMethod,
+        childrenOnly: options.childrenOnly ?? firstTarget?.childrenOnly
+    };
+}
+
+/**
+ * Takes ownership of the patch targets and aborts older renders of them.
+ *
+ * @param inFlightRenders - The render in flight for each target.
+ * @param targets - The render's patch targets.
+ * @param key - The key of what the targets show once the render is patched in.
+ * @returns The claim.
+ */
+function claimTargets(
+    inFlightRenders: WeakMap<HTMLElement, AbortController>,
+    targets: PatchTarget[],
+    key: string | undefined
+): TargetClaim {
+    const controller = new AbortController();
+    const elements = targets.flatMap(target => target.patchLocation ? [target.patchLocation] : []);
+    const shownBefore = new Map<HTMLElement, string | undefined>();
+    for (const element of elements) {
+        inFlightRenders.get(element)?.abort(new DOMException('Superseded by a newer render', 'AbortError'));
+        inFlightRenders.set(element, controller);
+        shownBefore.set(element, beginRemoteRender(element));
+    }
+    return {controller, elements, shownBefore, key};
+}
+
+/**
+ * Records the content shown by each target the render still owns.
+ * A newer render keeps ownership of any target it has claimed.
+ *
+ * @param inFlightRenders - The render in flight for each target.
+ * @param claim - The render's claim.
+ * @param outcome - How the render ended.
+ */
+function releaseTargets(inFlightRenders: WeakMap<HTMLElement, AbortController>, claim: TargetClaim, outcome: RenderOutcome): void {
+    for (const element of claim.elements) {
+        if (inFlightRenders.get(element) !== claim.controller) {
+            continue;
+        }
+        inFlightRenders.delete(element);
+        settleRemoteRender(element, outcome === 'patched' ? claim.key : claim.shownBefore.get(element));
+    }
+}
+
+/** Supplies the services needed to fetch and patch a fragment. */
+interface FetchAndPatchContext {
+    /** Handles requests, response headers and page reloads. */
+    fetchCtx: FetchContext;
+    /** Supplies the DOM operations and lifecycle hooks for patches. */
+    renderTargetDeps: ApplyRenderTargetsDeps;
+    /** Parses the fragment HTML. */
+    domOps: DOMOperations;
+    /** Merges SVG sprites from the fragment. */
+    spriteSheetManager: SpriteSheetManager;
+    /** Loads the fragment's module scripts. */
+    moduleLoader: ModuleLoader;
+}
+
+/**
+ * Reports whether a newer render aborted this render.
+ *
+ * @param signal - The render's abort signal.
+ * @returns Whether the render was aborted.
+ */
+function wasSuperseded(signal: AbortSignal): boolean {
+    return signal.aborted;
+}
+
+/**
+ * Fetches the fragment and patches the targets.
+ *
+ * @param ctx - The fetch and patch dependencies.
+ * @param options - The fragment URL and patch settings.
+ * @param fullUrl - The URL to fetch.
+ * @param targets - The patch targets.
+ * @param signal - Aborted when a newer render of the same target starts.
+ * @returns How the render ended.
+ */
+async function fetchAndPatch(
+    ctx: FetchAndPatchContext,
+    options: RemoteRenderOptions,
+    fullUrl: string,
+    targets: PatchTarget[],
+    signal: AbortSignal
+): Promise<RenderOutcome> {
+    let fragment: FragmentResult;
+    try {
+        fragment = await fetchFragment(fullUrl, options, ctx.fetchCtx, signal);
+    } catch (error) {
+        if (wasSuperseded(signal)) {
+            return 'superseded';
+        }
+        console.error('RemoteRenderer: network error:', error);
+        return 'failed';
+    }
+    if (wasSuperseded(signal)) {
+        return 'superseded';
+    }
+    if (fragment.kind !== 'html') {
+        return fragment.kind;
+    }
+    if (!fragment.html) {
+        return 'failed';
+    }
+
+    const parsedDoc = ctx.domOps.parseHTML(fragment.html);
+    ctx.spriteSheetManager.merge(parsedDoc.getElementById('sprite') as SVGSVGElement | null);
+    processStyleBlocks(parsedDoc, ctx.domOps);
+
+    await reloadCachedModules(parsedDoc, ctx.moduleLoader);
+    if (wasSuperseded(signal)) {
+        return 'superseded';
+    }
+
+    const rootElement = parsedDoc.querySelector('#app') ?? parsedDoc.documentElement;
+    applyRenderTargets(targets, rootElement, options, ctx.renderTargetDeps);
+    return 'patched';
+}
+
+/**
  * Creates a RemoteRenderer instance for fetching and patching remote content.
  *
  * @param deps - Required dependencies for remote rendering.
@@ -512,42 +760,42 @@ export function createRemoteRenderer(deps: RemoteRendererDependencies): RemoteRe
     const runtimeVersionGate = deps.runtimeVersionGate ?? browserRuntimeVersionGate;
     const fetchCtx: FetchContext = {linkHeaderParser, http, windowOps, runtimeVersionGate};
     const renderTargetDeps: ApplyRenderTargetsDeps = {onDOMUpdated, domOps, hookManager};
+    const inFlightRenders = new WeakMap<HTMLElement, AbortController>();
+    const patchCtx: FetchAndPatchContext = {fetchCtx, renderTargetDeps, domOps, spriteSheetManager, moduleLoader};
 
     /**
-     * Fetches a same-origin HTML fragment and patches the configured targets.
+     * Fetches same-origin HTML and patches the configured targets.
+     *
+     * A newer render of the same target aborts the current render. A failed render undoes
+     * its history write while that entry is still current.
      *
      * @param options - The fragment URL and patch targets.
-     * @returns A promise that resolves after patching or skipping the request.
+     * @returns A promise for whether the render succeeded or was taken over by a newer
+     * one.
      */
-    async function render(options: RemoteRenderOptions): Promise<void> {
+    async function render(options: RemoteRenderOptions): Promise<boolean> {
         const fullUrl = buildRemoteUrl(options.src, options.args ?? {});
 
         if (!isSameOriginUrl(fullUrl)) {
             console.error('RemoteRenderer: refusing cross-origin fragment:', fullUrl);
-            return;
+            return false;
         }
 
-        let htmlContent: string | null;
-        try {
-            htmlContent = await fetchFragment(fullUrl, options, fetchCtx);
-        } catch (error) {
-            console.error('RemoteRenderer: network error:', error);
-            return;
-        }
-
-        if (!htmlContent) {
-            return;
-        }
-
-        const parsedDoc = domOps.parseHTML(htmlContent);
-        spriteSheetManager.merge(parsedDoc.getElementById('sprite') as SVGSVGElement | null);
-        processStyleBlocks(parsedDoc, domOps);
-
-        await reloadCachedModules(parsedDoc, moduleLoader);
-
-        const rootEl = parsedDoc.querySelector('#app') ?? parsedDoc.documentElement;
+        const historyWrite = options.history ? recordRemoteHistory(options, options.history, windowOps) : null;
         const targets = buildTargetsList(options);
-        applyRenderTargets(targets, rootEl, options, renderTargetDeps);
+        const claim = claimTargets(inFlightRenders, targets, renderKeyFor(options, windowOps.getLocationOrigin()));
+
+        let outcome: RenderOutcome = 'failed';
+        try {
+            outcome = await fetchAndPatch(patchCtx, options, fullUrl, targets, claim.controller.signal);
+        } finally {
+            releaseTargets(inFlightRenders, claim, outcome);
+        }
+
+        if (outcome === 'failed' && historyWrite) {
+            undoPartialHistory(historyWrite, windowOps);
+        }
+        return outcome === 'patched' || outcome === 'superseded';
     }
 
     /**

@@ -23,7 +23,7 @@ import (
 	"go/token"
 
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
+	"piko.sh/piko/internal/midend/midend_domain/analysis"
 )
 
 // strconvHandler defines the typed DirectWriter append that writes what a strconv
@@ -52,19 +52,14 @@ var (
 	}
 )
 
-// emitKeyWriterParts generates code to build a DirectWriter from expression parts via
-// AttributeWriters. It decomposes string concatenations into typed Append calls for
-// zero-allocation rendering.
+// emitKeyWriterParts emits a key attribute writer that appends values without
+// intermediate strings.
 //
-// Strategy: First emit the Piko expression to get the Go AST, ensuring it is converted to
-// string via valueToString. Then decompose the Go AST to intercept strconv patterns and
-// emit the optimal Append method for each part (AppendInt, AppendUint, etc.).
-//
-// Takes nodeVar (*goast.Ident) which identifies the node to append writers to.
-// Takes keyExpr (ast_domain.Expression) which is the key expression to emit.
+// Takes nodeVar (*goast.Ident) which names the node that receives the writer.
+// Takes keyExpr (ast_domain.Expression) which supplies the key expression.
 //
 // Returns []goast.Stmt which contains the generated statements.
-// Returns []*ast_domain.Diagnostic which contains any diagnostics produced.
+// Returns []*ast_domain.Diagnostic which lists any expression diagnostics.
 func (ae *attributeEmitter) emitKeyWriterParts(
 	nodeVar *goast.Ident,
 	keyExpr ast_domain.Expression,
@@ -81,7 +76,7 @@ func (ae *attributeEmitter) emitKeyWriterParts(
 		}),
 		&goast.ExprStmt{X: &goast.CallExpr{
 			Fun:  &goast.SelectorExpr{X: dwIdent, Sel: cachedIdent(directWriterMethodSetName)},
-			Args: []goast.Expr{strLit(optimisation.AttributeNameKey)},
+			Args: []goast.Expr{strLit(analysis.AttributeNameKey)},
 		}},
 	)
 
@@ -89,7 +84,7 @@ func (ae *attributeEmitter) emitKeyWriterParts(
 	statements = append(statements, prereqs...)
 	diagnostics = append(diagnostics, expressionDiagnostics...)
 
-	goExpr = ae.expressionEmitter.valueToString(goExpr, optimisation.AnnotationFromExpression(keyExpr))
+	goExpr = ae.expressionEmitter.valueToString(goExpr, analysis.AnnotationFromExpression(keyExpr))
 
 	statements = append(statements, ae.decomposeGoExpr(dwIdent, goExpr, decomposeContextPKey)...)
 

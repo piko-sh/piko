@@ -19,7 +19,9 @@
 package templater_domain_test
 
 import (
+	"bytes"
 	"context"
+	"errors"
 	"mime/multipart"
 	"net/http"
 	"net/http/httptest"
@@ -1196,4 +1198,132 @@ func TestParseURLEncodedFormData_RejectsOversizedBody(t *testing.T) {
 	router.ServeHTTP(rr, request)
 
 	require.Error(t, captured, "ParseRequestData should reject body that exceeds the configured cap")
+}
+
+func TestForEachQueryValue_MatchesParseQuery(t *testing.T) {
+	t.Parallel()
+
+	queries := []string{
+		"",
+		"a=1",
+		"a=1&a=2&b=",
+		"a&b=2",
+		"=x&&a=1",
+		"x%20y=a+b&c=%2F",
+		"bad=%zz&ok=1",
+		"semi=1;2&ok=1",
+		"locale=en-GB&params=%7B%22id%22%3A1%7D",
+	}
+	for _, query := range queries {
+		want, _ := url.ParseQuery(query)
+		got := url.Values{}
+		templater_domain.ForEachQueryValue(query, func(key, value string) {
+			got[key] = append(got[key], value)
+		})
+		assert.Equal(t, want, got, "query %q", query)
+	}
+}
+
+func TestForEachQueryValue_PlainQueryDoesNotAllocate(t *testing.T) {
+	count := 0
+	allocations := testing.AllocsPerRun(100, func() {
+		templater_domain.ForEachQueryValue("render_only=1&page=2&sort=name", func(string, string) { count++ })
+	})
+
+	assert.Zero(t, allocations)
+	assert.Positive(t, count)
+}
+
+func TestForEachQueryValue_OverParameterLimitMatchesParseQuery(t *testing.T) {
+	t.Parallel()
+
+	for _, params := range []int{9999, 10000, 10001, 12000} {
+		query := strings.TrimSuffix(strings.Repeat("a=1&", params), "&")
+		want, _ := url.ParseQuery(query)
+		got := url.Values{}
+		templater_domain.ForEachQueryValue(query, func(key, value string) {
+			got[key] = append(got[key], value)
+		})
+		assert.Equal(t, want, got, "params %d", params)
+	}
+}
+
+func FuzzForEachQueryValue(f *testing.F) {
+	for _, seed := range []string{
+		"", "a=1", "a=1&a=2&b=", "a&b=2", "=x&&a=1", "x%20y=a+b&c=%2F",
+		"bad=%zz&ok=1", "semi=1;2&ok=1", "locale=en-GB&params=%7B%22id%22%3A1%7D",
+		"%", "a=%2", "&&&", "a==b", "+=+", "%e2%82%ac=%E2%82%AC",
+	} {
+		f.Add(seed)
+	}
+	f.Fuzz(func(t *testing.T, query string) {
+		want, _ := url.ParseQuery(query)
+		got := url.Values{}
+		templater_domain.ForEachQueryValue(query, func(key, value string) {
+			got[key] = append(got[key], value)
+		})
+		if len(want) == 0 && len(got) == 0 {
+			return
+		}
+		assert.Equal(t, want, got, "query %q", query)
+	})
+}
+
+func TestParseRequestDataWithLimit_MultipartBoundedAndCaseInsensitive(t *testing.T) {
+	t.Parallel()
+
+	t.Run("oversized multipart body is rejected", func(t *testing.T) {
+		t.Parallel()
+
+		var payload bytes.Buffer
+		writer := multipart.NewWriter(&payload)
+		require.NoError(t, writer.WriteField("note", strings.Repeat("x", 4096)))
+		require.NoError(t, writer.Close())
+
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/upload", &payload)
+		request.Header.Set("Content-Type", writer.FormDataContentType())
+
+		_, err := templater_domain.ParseRequestDataWithLimit(request, "en", 512)
+		require.Error(t, err)
+		_, isMaxBytes := errors.AsType[*http.MaxBytesError](err)
+		assert.True(t, isMaxBytes, "expected MaxBytesError, got %v", err)
+	})
+
+	t.Run("uppercase multipart Content-Type is parsed", func(t *testing.T) {
+		t.Parallel()
+
+		var payload bytes.Buffer
+		writer := multipart.NewWriter(&payload)
+		require.NoError(t, writer.WriteField("greeting", "hello"))
+		require.NoError(t, writer.Close())
+
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/upload", &payload)
+		request.Header.Set("Content-Type", strings.Replace(writer.FormDataContentType(), "multipart/form-data", "MULTIPART/FORM-DATA", 1))
+
+		data, err := templater_domain.ParseRequestDataWithLimit(request, "en", 1<<20)
+		require.NoError(t, err)
+		defer data.Release()
+		assert.Equal(t, "hello", data.FormValue("greeting"))
+	})
+
+	t.Run("uppercase urlencoded Content-Type is parsed", func(t *testing.T) {
+		t.Parallel()
+
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/submit", strings.NewReader("name=alice"))
+		request.Header.Set("Content-Type", "APPLICATION/X-WWW-FORM-URLENCODED; charset=utf-8")
+
+		data, err := templater_domain.ParseRequestDataWithLimit(request, "en", 1<<20)
+		require.NoError(t, err)
+		defer data.Release()
+		assert.Equal(t, "alice", data.FormValue("name"))
+	})
+
+	t.Run("missing chi RouteContext does not panic", func(t *testing.T) {
+		t.Parallel()
+
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/no-chi", nil)
+		data := templater_domain.NewRequestDataFromAction(request)
+		require.NotNil(t, data)
+		defer data.Release()
+	})
 }

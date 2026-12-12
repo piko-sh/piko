@@ -34,6 +34,9 @@ const (
 
 	// decimalBase is the radix status codes are written in.
 	decimalBase = 10
+
+	// pkFileExtension is the file extension of an error page.
+	pkFileExtension = ".pk"
 )
 
 // errorPage describes the error page a filename names.
@@ -66,10 +69,10 @@ type errorPage struct {
 // Returns errorPage which describes the page, or the zero value when the filename is not
 // an error page.
 func parseErrorPage(filename string) errorPage {
-	if len(filename) < len(".pk") || !strings.EqualFold(filename[len(filename)-len(".pk"):], ".pk") {
+	if len(filename) < len(pkFileExtension) || !strings.EqualFold(filename[len(filename)-len(pkFileExtension):], pkFileExtension) {
 		return errorPage{}
 	}
-	codeString, ok := strings.CutPrefix(filename[:len(filename)-len(".pk")], "!")
+	codeString, ok := strings.CutPrefix(filename[:len(filename)-len(pkFileExtension)], "!")
 	if !ok {
 		return errorPage{}
 	}

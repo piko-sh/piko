@@ -163,13 +163,13 @@
                 <section class="demo-section">
                     <h3 class="demo-subtitle">Different Selected Index</h3>
                     <div class="demo-preview">
-                        <m3e-tabs selectedIndex="2">
+                        <m3e-tabs selected_index="2">
                             <m3e-tab>Home</m3e-tab>
                             <m3e-tab>Favourites</m3e-tab>
                             <m3e-tab active>Settings</m3e-tab>
                         </m3e-tabs>
                     </div>
-                    <pre class="demo-code"><code>&lt;m3e-tabs selectedIndex="2"&gt;
+                    <pre class="demo-code"><code>&lt;m3e-tabs selected_index="2"&gt;
   &lt;m3e-tab&gt;Home&lt;/m3e-tab&gt;
   &lt;m3e-tab&gt;Favourites&lt;/m3e-tab&gt;
   &lt;m3e-tab active&gt;Settings&lt;/m3e-tab&gt;

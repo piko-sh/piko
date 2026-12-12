@@ -38,7 +38,6 @@ import (
 	"piko.sh/piko/internal/security/security_domain"
 	"piko.sh/piko/internal/security/security_dto"
 	"piko.sh/piko/internal/templater/templater_domain"
-	"piko.sh/piko/internal/templater/templater_dto"
 	"piko.sh/piko/wdk/clock"
 )
 
@@ -589,7 +588,7 @@ func TestCheckRateLimit(t *testing.T) {
 			BurstSize:         10,
 		}
 
-		result := m.checkRateLimit(context.Background(), "192.168.1.1", "global", tier)
+		result := m.checkRateLimit(t.Context(), "192.168.1.1", "global", tier)
 
 		assert.True(t, result.Allowed)
 		assert.Equal(t, 100, result.Limit)
@@ -613,7 +612,7 @@ func TestCheckRateLimit(t *testing.T) {
 			BurstSize:         10,
 		}
 
-		result := m.checkRateLimit(context.Background(), "192.168.1.1", "action", tier)
+		result := m.checkRateLimit(t.Context(), "192.168.1.1", "action", tier)
 
 		assert.False(t, result.Allowed)
 		assert.Equal(t, 100, result.Limit)
@@ -635,7 +634,7 @@ func TestCheckRateLimit(t *testing.T) {
 		}
 		tier := security_dto.RateLimitTierValues{RequestsPerMinute: 100}
 
-		m.checkRateLimit(context.Background(), "10.0.0.1", "login", tier)
+		m.checkRateLimit(t.Context(), "10.0.0.1", "login", tier)
 
 		assert.Equal(t, "ratelimit:login:10.0.0.1", capturedKey)
 	})
@@ -1082,30 +1081,6 @@ func TestExtractOTelContextFromRequest_NoHeaders_StillMarksExtracted(t *testing.
 	assert.True(t, pctx.OtelExtracted)
 }
 
-func TestPageDefPool_GetReturnsBPageDefinition(t *testing.T) {
-	t.Parallel()
-
-	definition := pageDefPool.Get()
-	require.NotNil(t, definition)
-	_, ok := definition.(*templater_dto.PageDefinition)
-	assert.True(t, ok, "Pool should return *PageDefinition")
-	pageDefPool.Put(definition)
-}
-
-func TestPageDefPool_ReturnsToPool(t *testing.T) {
-	t.Parallel()
-
-	definition, ok := pageDefPool.Get().(*templater_dto.PageDefinition)
-	require.True(t, ok, "expected *templater_dto.PageDefinition")
-	require.NotNil(t, definition)
-
-	pageDefPool.Put(definition)
-
-	def2 := pageDefPool.Get()
-	assert.NotNil(t, def2)
-	pageDefPool.Put(def2)
-}
-
 func TestCompressedResponseWriter_DelegatesWriteToCompressor(t *testing.T) {
 	t.Parallel()
 
@@ -1174,7 +1149,7 @@ func TestCacheConstants_Values(t *testing.T) {
 	t.Parallel()
 
 	assert.Equal(t, 8192, htmlBufferPoolSize)
-	assert.Equal(t, 16, mapCarrierPoolSize)
+	assert.Equal(t, int64(16<<20), defaultMaxCacheablePageBytes)
 	assert.Equal(t, 21, cacheKeyLen)
 	assert.Equal(t, 22, jitETagLen)
 	assert.Equal(t, 16, hexDigitCount)
@@ -1487,7 +1462,7 @@ func TestSetupBrotliCompressor_SetsContentEncodingHeader(t *testing.T) {
 	t.Parallel()
 
 	recorder := httptest.NewRecorder()
-	compressor := setupBrotliCompressor(context.Background(), recorder)
+	compressor := setupBrotliCompressor(t.Context(), recorder)
 
 	assert.NotNil(t, compressor)
 	assert.Equal(t, "br", recorder.Header().Get("Content-Encoding"))
@@ -1501,7 +1476,7 @@ func TestSetupGzipCompressor_SetsContentEncodingHeader(t *testing.T) {
 	t.Parallel()
 
 	recorder := httptest.NewRecorder()
-	compressor := setupGzipCompressor(context.Background(), recorder)
+	compressor := setupGzipCompressor(t.Context(), recorder)
 
 	assert.NotNil(t, compressor)
 	assert.Equal(t, "gzip", recorder.Header().Get("Content-Encoding"))
@@ -1547,7 +1522,7 @@ func TestCheckRateLimit_FailClosed_UsesClockForResetAt(t *testing.T) {
 		RequestsPerMinute: 50,
 	}
 
-	result := m.checkRateLimit(context.Background(), "1.2.3.4", "test", tier)
+	result := m.checkRateLimit(t.Context(), "1.2.3.4", "test", tier)
 
 	assert.False(t, result.Allowed)
 	assert.Equal(t, 50, result.Limit)

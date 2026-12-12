@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"html"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -42,7 +43,6 @@ import (
 	"piko.sh/piko/internal/daemon/daemon_domain"
 	"piko.sh/piko/internal/daemon/daemon_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
-	"piko.sh/piko/internal/render/render_dto"
 	"piko.sh/piko/internal/route_pattern"
 	"piko.sh/piko/internal/safeerror"
 	"piko.sh/piko/internal/security/security_adapters"
@@ -54,6 +54,9 @@ import (
 )
 
 const (
+	// fragmentParamName is the query parameter that asks for a page fragment.
+	fragmentParamName = "_f"
+
 	// chiCatchAll is chi's wildcard path segment and the URL parameter that holds it.
 	chiCatchAll = "*"
 
@@ -185,7 +188,7 @@ type renderRespondParams struct {
 	Dependencies *daemon_domain.HTTPHandlerDependencies
 
 	// PageDef is the page definition describing the page to render.
-	PageDef *templater_dto.PageDefinition
+	PageDef templater_dto.PageDefinition
 
 	// Entry is the page entry view specifying the page configuration.
 	Entry templater_domain.PageEntryView
@@ -198,6 +201,9 @@ type renderRespondParams struct {
 
 	// Span is the tracing span for the current request.
 	Span trace.Span
+
+	// AutoLocaleHead holds an optional pre-computed immutable SEO head for static routes.
+	AutoLocaleHead *templater_domain.LocaleSEOHead
 
 	// PageProbe is the probe result containing page data and link headers.
 	PageProbe templater_dto.PageProbeResult
@@ -237,47 +243,50 @@ type errorPageRequest struct {
 	StatusCode int
 }
 
-// responseTracker wraps an http.ResponseWriter to track whether a response body or status
-// code has been written.
-type responseTracker struct {
-	http.ResponseWriter
+// pageRouteContext holds the immutable route configuration bound once when a page route
+// is mounted, avoiding repeated per-request lookups for the pattern and original path.
+type pageRouteContext struct {
+	// dependencies provides shared templating and rendering services.
+	dependencies *daemon_domain.HTTPHandlerDependencies
 
-	// started is true once Write or WriteHeader has been called.
-	started bool
+	// entry is the page entry view registered for this route.
+	entry templater_domain.PageEntryView
+
+	// store provides error page lookup for rendering custom error pages.
+	store templater_domain.ManifestStoreView
+
+	// websiteConfig provides site settings.
+	websiteConfig *config.WebsiteConfig
+
+	// staticAutoHead holds an optional pre-computed SEO head for static routes.
+	staticAutoHead *templater_domain.LocaleSEOHead
+
+	// hostAutoHead caches the latest immutable SEO head per origin and locale for static
+	// routes when CanonicalBaseURL is empty.
+	hostAutoHead *staticHostLocaleHeadCache
+
+	// originalPath is the page's source path in the manifest.
+	originalPath string
+
+	// routePattern is the registered route pattern for this locale variant.
+	routePattern string
 }
 
-// Write delegates to the underlying ResponseWriter and marks the response as started.
+// autoLocaleHead returns the precomputed or host-cached LocaleSEOHead for this static
+// route, or nil when the head must be computed per request.
 //
-// Takes b ([]byte) which is the data to write to the response body.
+// Takes request (*http.Request) which supplies the live origin and locale when
+// CanonicalBaseURL is empty.
 //
-// Returns int which is the number of bytes written.
-// Returns error when the underlying writer fails.
-func (rt *responseTracker) Write(b []byte) (int, error) {
-	rt.started = true
-	return rt.ResponseWriter.Write(b)
-}
-
-// WriteHeader delegates to the underlying ResponseWriter and marks the response as
-// started.
-//
-// Takes code (int) which is the HTTP status code to send.
-func (rt *responseTracker) WriteHeader(code int) {
-	rt.started = true
-	rt.ResponseWriter.WriteHeader(code)
-}
-
-// Flush delegates to the underlying ResponseWriter if it implements http.Flusher.
-func (rt *responseTracker) Flush() {
-	if f, ok := rt.ResponseWriter.(http.Flusher); ok {
-		f.Flush()
+// Returns *templater_domain.LocaleSEOHead which is immutable and safe to share, or nil.
+func (r *pageRouteContext) autoLocaleHead(request *http.Request) *templater_domain.LocaleSEOHead {
+	if r.staticAutoHead != nil {
+		return r.staticAutoHead
 	}
-}
-
-// Unwrap returns the underlying ResponseWriter for middleware that needs to inspect it.
-//
-// Returns http.ResponseWriter which is the wrapped response writer.
-func (rt *responseTracker) Unwrap() http.ResponseWriter {
-	return rt.ResponseWriter
+	if r.hostAutoHead != nil {
+		return r.hostAutoHead.resolve(request)
+	}
+	return nil
 }
 
 // MountRoutesFromManifest registers all page and partial routes from the manifest store
@@ -464,6 +473,21 @@ func buildPageRouteHandler(
 	entry templater_domain.PageEntryView,
 	locale, routePattern, aliasedParamName string,
 ) http.Handler {
+	staticAutoHead := precomputeStaticAutoLocaleHead(locale, entry, regDependencies.siteSettings)
+	var hostAutoHead *staticHostLocaleHeadCache
+	if staticAutoHead == nil {
+		hostAutoHead = newStaticHostLocaleHeadCache(entry, regDependencies.siteSettings)
+	}
+	route := &pageRouteContext{
+		dependencies:   regDependencies.dependencies,
+		entry:          entry,
+		store:          regDependencies.store,
+		websiteConfig:  regDependencies.siteSettings,
+		staticAutoHead: staticAutoHead,
+		hostAutoHead:   hostAutoHead,
+		originalPath:   entry.GetOriginalPath(),
+		routePattern:   routePattern,
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, request *http.Request) {
 		if aliasedParamName != "" {
 			if redirectCatchAllTrailingSlash(w, request) {
@@ -471,10 +495,11 @@ func buildPageRouteHandler(
 			}
 			aliasCatchAllParam(request, aliasedParamName)
 		}
-		pctx := daemon_dto.PikoRequestCtxFromContext(request.Context())
-		pctx.Locale = locale
-		pctx.MatchedPattern = routePattern
-		handlePageRequest(w, request, regDependencies.dependencies, entry, regDependencies.siteSettings, regDependencies.store)
+		if pctx := daemon_dto.PikoRequestCtxFromContext(request.Context()); pctx != nil {
+			pctx.Locale = locale
+			pctx.MatchedPattern = routePattern
+		}
+		handlePageRequest(w, request, route)
 	})
 }
 
@@ -829,6 +854,11 @@ func registerRoutesFromStore(
 
 // parseFragmentParam checks if the request is for a page fragment.
 //
+// Uses fast string matching to avoid creating a url.Values map when the parameter value
+// is clear (e.g. "_f=true" or "_f=1"). Otherwise it reads the first _f query parameter by
+// scanning the raw query in place, and a query that holds neither "_f" nor an escape
+// cannot carry the parameter, so it is rejected without scanning.
+//
 // Takes request (*http.Request) which provides the URL to check.
 //
 // Returns bool which is true when the _f query parameter indicates a fragment request.
@@ -838,19 +868,25 @@ func parseFragmentParam(request *http.Request) bool {
 		return false
 	}
 
-	if strings.Contains(rawQuery, "_f=true") || strings.Contains(rawQuery, "_f=1") {
+	if rawQuery == "_f=true" || rawQuery == "_f=1" {
 		return true
 	}
-	if strings.Contains(rawQuery, "_f=false") || strings.Contains(rawQuery, "_f=0") {
+	if rawQuery == "_f=false" || rawQuery == "_f=0" {
+		return false
+	}
+	if !strings.Contains(rawQuery, fragmentParamName) && !strings.Contains(rawQuery, "%") {
 		return false
 	}
 
-	if fParam := request.URL.Query().Get("_f"); fParam != "" {
-		if value, err := strconv.ParseBool(fParam); err == nil {
-			return value
+	isFragment, found := false, false
+	templater_domain.ForEachQueryValue(rawQuery, func(key, value string) {
+		if found || key != fragmentParamName {
+			return
 		}
-	}
-	return false
+		found = true
+		isFragment, _ = strconv.ParseBool(value)
+	})
+	return isFragment
 }
 
 // getMatchedPattern returns the matched route pattern from the request context.
@@ -868,9 +904,8 @@ func getMatchedPattern(request *http.Request) string {
 	return ""
 }
 
-// handlePageRenderError deals with errors from page rendering, treating redirect errors
-// as a special case and attempting to render a custom error page when the response has
-// not yet started.
+// handlePageRenderError handles redirects and cancellations before other render errors.
+// It attempts a custom error page only while the response is uncommitted.
 //
 // Takes w (http.ResponseWriter) which receives the error response.
 // Takes request (*http.Request) which holds the original client request.
@@ -890,24 +925,7 @@ func handlePageRenderError(
 		return
 	}
 
-	switch {
-	case errors.Is(err, context.Canceled):
-		cause := context.Cause(ctx)
-		if cause == nil {
-			cause = err
-		}
-		l.Trace(ctx, "Page rendering cancelled (client disconnected)",
-			logger_domain.String(logFieldOriginalPath, pageCtx.Entry.GetOriginalPath()),
-			logger_domain.String("cause", cause.Error()))
-		return
-	case errors.Is(err, context.DeadlineExceeded):
-		cause := context.Cause(ctx)
-		if cause == nil {
-			cause = err
-		}
-		l.Warn(ctx, "Page rendering timed out",
-			logger_domain.String(logFieldOriginalPath, pageCtx.Entry.GetOriginalPath()),
-			logger_domain.String("cause", cause.Error()))
+	if handleRenderCancellation(ctx, err, "Page", pageCtx.Entry.GetOriginalPath()) {
 		return
 	}
 
@@ -951,93 +969,136 @@ func handlePageRenderError(
 //
 // Takes w (http.ResponseWriter) which receives the rendered page response.
 // Takes request (*http.Request) which contains the incoming HTTP request.
-// Takes dependencies (*daemon_domain.HTTPHandlerDependencies) which provides shared
-// services for templating and other tasks.
-// Takes entry (templater_domain.PageEntryView) which specifies which page to render.
-// Takes websiteConfig (*config.WebsiteConfig) which provides site settings.
-// Takes store (templater_domain.ManifestStoreView) which provides error page lookup for
-// rendering custom error pages.
-func handlePageRequest(
-	w http.ResponseWriter, request *http.Request, dependencies *daemon_domain.HTTPHandlerDependencies,
-	entry templater_domain.PageEntryView, websiteConfig *config.WebsiteConfig,
-	store templater_domain.ManifestStoreView,
-) {
+// Takes route (*pageRouteContext) which bundles the mounted page entry, dependencies,
+// site settings, manifest store, and pre-resolved route metadata.
+func handlePageRequest(w http.ResponseWriter, request *http.Request, route *pageRouteContext) {
 	setDefaultCacheControl(w.Header(), headerValCachePrivateNoCache)
 
 	ctx, span := tracer.Start(request.Context(), "handlePageRequest")
+	recordRequestSpanAttributes(span, route.originalPath, request)
+	defer span.End()
+	ctx, l := logger_domain.From(ctx, log)
+
+	routePath := route.routePattern
+	if routePath == "" {
+		routePath = getMatchedPattern(request)
+	}
+	pageRequestCount.Add(ctx, 1, cachedAddOptions(routePath, request.Method)...)
+	l.Trace(ctx, "Handling page request")
+
+	pageDef := templater_dto.PageDefinition{
+		OriginalPath:   route.originalPath,
+		NormalisedPath: routePath,
+		TemplateHTML:   "",
+	}
+
+	recording := span.IsRecording()
+	var probeDurMs, renderDurMs int64
+	if recording {
+		defer func() {
+			span.SetAttributes(
+				attribute.Int64("probeDuration", probeDurMs),
+				attribute.Int64("renderDuration", renderDurMs),
+			)
+		}()
+	}
+
+	ctx = route.dependencies.Templater.PinRunner(ctx)
+	var pageProbe templater_dto.PageProbeResult
+	if !canSkipHTTP11PageProbe(ctx, request, route.entry) {
+		probeStartTime := nowIfRecording(recording)
+		var err error
+		pageProbe, err = route.dependencies.Templater.ProbePage(ctx, pageDef, request, route.websiteConfig)
+		probeDurMs = sinceMsIfRecording(recording, probeStartTime)
+		if err != nil {
+			handlePageProbeError(ctx, w, request, err, pageErrorContext{
+				Dependencies:  route.dependencies,
+				Store:         route.store,
+				WebsiteConfig: route.websiteConfig,
+				Entry:         route.entry,
+				Span:          span,
+			})
+			return
+		}
+	}
+
+	renderDurMs = renderAndRespond(ctx, w, request, renderRespondParams{
+		Dependencies:   route.dependencies,
+		PageDef:        pageDef,
+		Entry:          route.entry,
+		Store:          route.store,
+		Config:         route.websiteConfig,
+		PageProbe:      pageProbe,
+		Span:           span,
+		AutoLocaleHead: route.autoLocaleHead(request),
+	})
+}
+
+// canSkipHTTP11PageProbe checks whether route metadata rules out the need for a page
+// probe.
+//
+// HTTP/1.x requests can skip probing when static metadata rules out custom elements and
+// captcha. Development builds always probe because hot reload can change metadata.
+//
+// Takes request (*http.Request) which supplies the incoming HTTP request.
+// Takes entry (templater_domain.PageEntryView) which holds the route metadata.
+//
+// Returns bool which reports whether the page can render without a probe.
+func canSkipHTTP11PageProbe(ctx context.Context, request *http.Request, entry templater_domain.PageEntryView) bool {
+	if isDevelopmentModeFromContext(ctx) {
+		return false
+	}
+	if request == nil || request.ProtoMajor >= 2 || entry == nil {
+		return false
+	}
+	staticMeta := entry.GetStaticMetadata()
+	return staticMeta != nil && len(staticMeta.CustomTags) == 0 && !staticMeta.UsesCaptcha
+}
+
+// recordRequestSpanAttributes stamps standard page and partial attributes onto span when
+// recording is enabled.
+//
+// Takes span (trace.Span) which receives the request attributes.
+// Takes originalPath (string) which identifies the requested page.
+// Takes request (*http.Request) which supplies the incoming HTTP request.
+func recordRequestSpanAttributes(span trace.Span, originalPath string, request *http.Request) {
+	if !span.IsRecording() {
+		return
+	}
 	span.SetAttributes(
-		attribute.String(logFieldPath, entry.GetOriginalPath()),
+		attribute.String(logFieldPath, originalPath),
 		attribute.String(logFieldMethod, request.Method),
 		attribute.String("url.path", request.URL.Path),
 		attribute.String("url.query", request.URL.RawQuery),
 	)
-	defer span.End()
-	ctx, l := logger_domain.From(ctx, log)
-
-	routePath := getMatchedPattern(request)
-	pageRequestCount.Add(ctx, 1, cachedMetricOption(routePath, request.Method))
-	l.Trace(ctx, "Handling page request")
-
-	pageDef := acquirePageDef(entry.GetOriginalPath(), routePath)
-	defer releasePageDef(pageDef)
-
-	var probeDurMs, renderDurMs int64
-	defer func() {
-		span.SetAttributes(
-			attribute.Int64("probeDuration", probeDurMs),
-			attribute.Int64("renderDuration", renderDurMs),
-		)
-	}()
-
-	ctx = dependencies.Templater.PinRunner(ctx)
-	probeStartTime := time.Now()
-	pageProbe, err := dependencies.Templater.ProbePage(ctx, *pageDef, request, websiteConfig)
-	probeDurMs = time.Since(probeStartTime).Milliseconds()
-	if err != nil {
-		handlePageProbeError(ctx, w, request, err, pageErrorContext{
-			Dependencies:  dependencies,
-			Store:         store,
-			WebsiteConfig: websiteConfig,
-			Entry:         entry,
-			Span:          span,
-		})
-		return
-	}
-
-	renderDurMs = renderAndRespond(ctx, w, request, renderRespondParams{
-		Dependencies: dependencies,
-		PageDef:      pageDef,
-		Entry:        entry,
-		Store:        store,
-		Config:       websiteConfig,
-		PageProbe:    pageProbe,
-		Span:         span,
-	})
 }
 
-// acquirePageDef gets a PageDefinition from the pool and populates it.
+// nowIfRecording returns time.Now() only when recording is true, avoiding clock syscalls
+// when tracing is inactive.
 //
-// Takes originalPath (string) which is the page's original path.
-// Takes routePath (string) which is the normalised route pattern.
+// Takes recording (bool) which reports whether the span records events.
 //
-// Returns *templater_dto.PageDefinition which is the populated definition.
-func acquirePageDef(originalPath, routePath string) *templater_dto.PageDefinition {
-	pageDef, ok := pageDefPool.Get().(*templater_dto.PageDefinition)
-	if !ok {
-		pageDef = &templater_dto.PageDefinition{}
+// Returns time.Time which is the current time when recording, or the zero time otherwise.
+func nowIfRecording(recording bool) time.Time {
+	if !recording {
+		return time.Time{}
 	}
-	pageDef.OriginalPath = originalPath
-	pageDef.NormalisedPath = routePath
-	pageDef.TemplateHTML = ""
-	return pageDef
+	return time.Now()
 }
 
-// releasePageDef returns a PageDefinition to the pool after clearing it.
+// sinceMsIfRecording returns elapsed milliseconds since start only when recording is
+// true.
 //
-// Takes pageDef (*templater_dto.PageDefinition) which is the definition to release.
-func releasePageDef(pageDef *templater_dto.PageDefinition) {
-	*pageDef = templater_dto.PageDefinition{}
-	pageDefPool.Put(pageDef)
+// Takes recording (bool) which reports whether the span records events.
+// Takes start (time.Time) which marks the beginning of the measured interval.
+//
+// Returns int64 which is the elapsed time in milliseconds, or zero when recording is
+// disabled.
+func sinceMsIfRecording(recording bool, start time.Time) int64 {
+	if !recording {
+		return 0
+	}
+	return time.Since(start).Milliseconds()
 }
 
 // renderAndRespond renders the page and writes the HTTP response, returning the render
@@ -1057,19 +1118,25 @@ func renderAndRespond(
 	h[headerContentType] = headerValContentTypeHTML
 	h[headerXPPResponseSupport] = headerValFragmentPatch
 
-	tracker := &responseTracker{ResponseWriter: w, started: false}
-	renderStartTime := time.Now()
+	tracker := getResponseTracker(w)
+	defer putResponseTracker(tracker)
+	recording := p.Span.IsRecording()
+	renderStartTime := nowIfRecording(recording)
+	autoHead := p.AutoLocaleHead
+	if autoHead == nil {
+		autoHead = computeAutoLocaleHead(request, p.Entry, p.Config)
+	}
 	err := p.Dependencies.Templater.RenderPage(ctx, templater_domain.RenderRequest{
-		Page:           *p.PageDef,
+		Page:           p.PageDef,
 		Writer:         tracker,
 		Response:       tracker,
 		Request:        request,
 		IsFragment:     parseFragmentParam(request),
 		WebsiteConfig:  p.Config,
 		ProbeData:      p.PageProbe.ProbeData,
-		AutoLocaleHead: computeAutoLocaleHead(request, p.Entry, p.Config),
+		AutoLocaleHead: autoHead,
 	})
-	renderDurMs := time.Since(renderStartTime).Milliseconds()
+	renderDurMs := sinceMsIfRecording(recording, renderStartTime)
 	if err != nil {
 		handlePageRenderError(ctx, w, request, err, pageErrorContext{
 			Dependencies:  p.Dependencies,
@@ -1081,11 +1148,13 @@ func renderAndRespond(
 		return renderDurMs
 	}
 
-	if len(p.PageProbe.LinkHeaders) > 0 && request.ProtoMajor >= 2 && sendSpecificEarlyHints(w, request, p.PageProbe.LinkHeaders) {
-		p.Span.SetStatus(codes.Ok, "Page rendered successfully")
-		return renderDurMs
+	if !tracker.started {
+		if len(p.PageProbe.LinkHeaders) > 0 && request.ProtoMajor >= 2 && sendSpecificEarlyHints(w, request, p.PageProbe.LinkHeaders) {
+			p.Span.SetStatus(codes.Ok, "Page rendered successfully")
+			return renderDurMs
+		}
+		w.WriteHeader(http.StatusOK)
 	}
-	w.WriteHeader(http.StatusOK)
 	p.Span.SetStatus(codes.Ok, "Page rendered successfully")
 	return renderDurMs
 }
@@ -1152,12 +1221,15 @@ func validateRedirectStatusCode(ctx context.Context, statusCode int) int {
 // handleRedirect processes redirect metadata and sends an appropriate HTTP redirect
 // response.
 //
+// A fragment request is sent to the target's fragment; see withFragmentQuery.
+//
 // Takes w (http.ResponseWriter) which receives the redirect response.
+// Takes request (*http.Request) which is the redirected request, or nil.
 // Takes meta (*templater_dto.InternalMetadata) which contains the redirect target URL and
 // status code.
 // Takes span (trace.Span) which records tracing data for the redirect.
 func handleRedirect(
-	ctx context.Context, w http.ResponseWriter, _ *http.Request,
+	ctx context.Context, w http.ResponseWriter, request *http.Request,
 	meta *templater_dto.InternalMetadata, span trace.Span,
 ) {
 	ctx, l := logger_domain.From(ctx, log)
@@ -1187,6 +1259,9 @@ func handleRedirect(
 	}
 
 	statusCode = validateRedirectStatusCode(ctx, statusCode)
+	if request != nil && parseFragmentParam(request) {
+		targetURL = withFragmentQuery(targetURL)
+	}
 	l.Trace(ctx, "Issuing HTTP redirect", logger_domain.String("type", redirectType),
 		logger_domain.String("targetURL", targetURL), logger_domain.Int("statusCode", statusCode))
 
@@ -1200,161 +1275,44 @@ func handleRedirect(
 	span.SetStatus(codes.Ok, "Redirect issued successfully")
 }
 
-// handlePartialRequest handles an HTTP request for a partial route by probing and
-// rendering the partial template with tracing and metrics.
+// withFragmentQuery adds the fragment parameter to a same-origin redirect target.
 //
-// Like a page, a partial is HTML rendered for this request, so it is sent as private,
-// no-cache unless the app or the partial has already set a Cache-Control.
+// A page that redirects an SPA fragment fetch must send the client to the target's
+// fragment: the fetch follows the redirect itself and morphs in whatever comes back, so a
+// target without the parameter would hand it a whole page. Only a root-relative path is
+// changed; a target on another origin, a protocol-relative or a relative one, and one
+// that already names the parameter, are returned as they are. The query keeps its other
+// parameters and the URL fragment stays last.
 //
-// Takes w (http.ResponseWriter) which receives the rendered response.
-// Takes request (*http.Request) which is the incoming HTTP request.
-// Takes dependencies (*daemon_domain.HTTPHandlerDependencies) which provides shared
-// handler dependencies.
-// Takes entry (templater_domain.PageEntryView) which describes the partial route being
-// served.
-// Takes websiteConfig (*config.WebsiteConfig) which provides website configuration.
-func handlePartialRequest(
-	w http.ResponseWriter, request *http.Request, dependencies *daemon_domain.HTTPHandlerDependencies,
-	_ templater_domain.ManifestStoreView, entry templater_domain.PageEntryView, websiteConfig *config.WebsiteConfig,
-) {
-	setDefaultCacheControl(w.Header(), headerValCachePrivateNoCache)
-
-	ctx, span := tracer.Start(request.Context(), "handlePartialRequest")
-	span.SetAttributes(
-		attribute.String(logFieldPath, entry.GetOriginalPath()),
-		attribute.String(logFieldMethod, request.Method),
-		attribute.String("url.path", request.URL.Path),
-		attribute.String("url.query", request.URL.RawQuery),
-	)
-	defer span.End()
-	ctx, l := logger_domain.From(ctx, log)
-
-	routePath := entry.GetRoutePattern()
-	partialRequestCount.Add(ctx, 1, cachedMetricOption(routePath, request.Method))
-	l.Trace(ctx, "Handling partial request")
-
-	partialDef := acquirePartialDef(entry.GetOriginalPath(), routePath)
-	defer releasePartialDef(partialDef)
-
-	var probeDurMs, renderDurMs int64
-	defer func() {
-		span.SetAttributes(
-			attribute.Int64("probeDuration", probeDurMs),
-			attribute.Int64("renderDuration", renderDurMs),
-		)
-	}()
-
-	ctx = dependencies.Templater.PinRunner(ctx)
-	probeStartTime := time.Now()
-	partialProbe, err := dependencies.Templater.ProbePartial(ctx, *partialDef, request, websiteConfig)
-	probeDurMs = time.Since(probeStartTime).Milliseconds()
-	if err != nil {
-		handlePartialProbeError(ctx, w, err, entry, span)
-		return
+// Takes target (string) which is the redirect target the page asked for.
+//
+// Returns string which is the target asking for the fragment.
+func withFragmentQuery(target string) string {
+	if !strings.HasPrefix(target, "/") || strings.HasPrefix(target, "//") {
+		return target
 	}
-
-	writePartialResponseHeaders(w, request, partialProbe.LinkHeaders)
-
-	renderStartTime := time.Now()
-	err = dependencies.Templater.RenderPartial(ctx, templater_domain.RenderRequest{
-		Page:           *partialDef,
-		Writer:         w,
-		Response:       w,
-		Request:        request,
-		IsFragment:     parseFragmentParam(request),
-		WebsiteConfig:  websiteConfig,
-		ProbeData:      partialProbe.ProbeData,
-		AutoLocaleHead: nil,
-	})
-	renderDurMs = time.Since(renderStartTime).Milliseconds()
-	if err != nil {
-		handlePartialRenderError(ctx, err, entry, span)
-		return
+	location, urlFragment, hasURLFragment := strings.Cut(target, "#")
+	path, query, hasQuery := strings.Cut(location, "?")
+	if hasQuery {
+		if values, err := url.ParseQuery(query); err == nil && values.Has(fragmentParamName) {
+			return target
+		}
 	}
-
-	span.SetStatus(codes.Ok, "Partial rendered successfully")
-}
-
-// acquirePartialDef gets a PageDefinition from the pool and initialises it for the given
-// partial route.
-//
-// Takes originalPath (string) which is the raw request path.
-// Takes normalisedPath (string) which is the cleaned path for template lookup.
-//
-// Returns *templater_dto.PageDefinition which is the initialised definition ready for
-// partial rendering.
-func acquirePartialDef(originalPath, normalisedPath string) *templater_dto.PageDefinition {
-	partialDef, ok := pageDefPool.Get().(*templater_dto.PageDefinition)
-	if !ok {
-		partialDef = &templater_dto.PageDefinition{}
+	var builder strings.Builder
+	builder.Grow(len(target) + len(fragmentParamName) + len("?=1#"))
+	builder.WriteString(path)
+	builder.WriteByte('?')
+	if hasQuery && query != "" {
+		builder.WriteString(query)
+		builder.WriteByte('&')
 	}
-	partialDef.OriginalPath = originalPath
-	partialDef.NormalisedPath = normalisedPath
-	partialDef.TemplateHTML = ""
-	return partialDef
-}
-
-// releasePartialDef resets the PageDefinition and returns it to the pool.
-//
-// Takes partialDef (*templater_dto.PageDefinition) which is the definition to reset and
-// return.
-func releasePartialDef(partialDef *templater_dto.PageDefinition) {
-	*partialDef = templater_dto.PageDefinition{}
-	pageDefPool.Put(partialDef)
-}
-
-// writePartialResponseHeaders sets the content-type and response-support headers, then
-// either sends early hints or writes a 200 status immediately.
-//
-// Takes w (http.ResponseWriter) which receives the response headers.
-// Takes request (*http.Request) which provides the protocol version for early hints
-// support detection.
-// Takes linkHeaders ([]render_dto.LinkHeader) which contains the link headers to send as
-// early hints when HTTP/2+ is available.
-func writePartialResponseHeaders(w http.ResponseWriter, request *http.Request, linkHeaders []render_dto.LinkHeader) {
-	h := w.Header()
-	h[headerContentType] = headerValContentTypeHTML
-	h[headerXPPResponseSupport] = headerValFragmentPatch
-	if len(linkHeaders) == 0 || request.ProtoMajor < 2 || !sendSpecificEarlyHints(w, request, linkHeaders) {
-		w.WriteHeader(http.StatusOK)
+	builder.WriteString(fragmentParamName)
+	builder.WriteString("=1")
+	if hasURLFragment {
+		builder.WriteByte('#')
+		builder.WriteString(urlFragment)
 	}
-}
-
-// handlePartialProbeError handles errors that occur when probing a partial.
-//
-// Takes w (http.ResponseWriter) which receives the error response.
-// Takes err (error) which is the error to handle.
-// Takes entry (templater_domain.PageEntryView) which provides the path for logging.
-// Takes span (trace.Span) which records the error for tracing.
-func handlePartialProbeError(
-	ctx context.Context, w http.ResponseWriter, err error,
-	entry templater_domain.PageEntryView, span trace.Span,
-) {
-	ctx, l := logger_domain.From(ctx, log)
-
-	l.Error(ctx, "Error probing partial", logger_domain.String(logFieldError, err.Error()),
-		logger_domain.String(logFieldOriginalPath, entry.GetOriginalPath()))
-	span.RecordError(err)
-	span.SetStatus(codes.Error, "Error probing partial")
-	requestErrorCount.Add(ctx, 1)
-	http.Error(w, errMessageInternalServer, http.StatusInternalServerError)
-}
-
-// handlePartialRenderError logs and records an error from partial rendering.
-//
-// Takes err (error) which is the error that occurred during rendering.
-// Takes entry (templater_domain.PageEntryView) which provides page context for logging.
-// Takes span (trace.Span) which records the error for tracing.
-func handlePartialRenderError(
-	ctx context.Context, err error, entry templater_domain.PageEntryView, span trace.Span,
-) {
-	ctx, l := logger_domain.From(ctx, log)
-
-	l.Error(ctx, "Error during partial stream rendering", logger_domain.String(logFieldError, err.Error()),
-		logger_domain.String(logFieldOriginalPath, entry.GetOriginalPath()))
-	span.RecordError(err)
-	span.SetStatus(codes.Error, "Error during partial stream")
-	requestErrorCount.Add(ctx, 1)
+	return builder.String()
 }
 
 // mountActionRoutes mounts actions onto the router using ActionHandler.

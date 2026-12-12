@@ -182,3 +182,40 @@ func TestIsQuotedStringText(t *testing.T) {
 		})
 	}
 }
+
+func TestHasLinkCSPToken(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name  string
+		value string
+		want  bool
+	}{
+		{name: "a value with the token parameter", value: `</a.js>; rel=preload; nonce="abc"`, want: true},
+		{name: "the parameter name in any case", value: `</a.js>; rel=preload; NONCE="abc"`, want: true},
+		{name: "spaces around the parameter name", value: `</a.js>;nonce ="abc"`, want: true},
+		{name: "a value without the token parameter", value: `</a.js>; rel=preload; as=script`, want: false},
+		{name: "the name inside the URL is not a parameter", value: `</nonce.js>; rel=preload`, want: false},
+		{name: "a parameter that only ends with the name", value: `</a.js>; xnonce="abc"`, want: false},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			assert.Equal(t, testCase.want, hasLinkCSPToken(testCase.value))
+		})
+	}
+}
+
+func TestWithoutLinkCSPTokens(t *testing.T) {
+	t.Parallel()
+
+	values := []string{`</a.css>; rel=preload`, `</b.js>; rel=preload; nonce="abc"`}
+
+	kept := withoutLinkCSPTokens(values)
+
+	assert.Equal(t, []string{`</a.css>; rel=preload`}, kept)
+	assert.Equal(t, `</b.js>; rel=preload; nonce="abc"`, values[1], "the input must not be changed")
+	assert.Nil(t, withoutLinkCSPTokens([]string{`</b.js>; nonce="abc"`}))
+	assert.Nil(t, withoutLinkCSPTokens(nil))
+}

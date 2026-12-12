@@ -60,7 +60,7 @@ func newRenderFixture(tb testing.TB) renderFixture {
 	ctx := tb.Context()
 	page := os.Getenv("PIKO_BENCH_TARGET_PAGE")
 	require.NotEmpty(tb, page)
-	store, err := templater_adapters.NewManifestStore(ctx, pagecontract_adapters.NewFlatBufferManifestProvider(filepath.Join("dist", "manifest.bin")))
+	store, err := templater_adapters.LoadManifestStore(ctx, pagecontract_adapters.NewFlatBufferManifestProvider(filepath.Join("dist", "manifest.bin")))
 	require.NoError(tb, err)
 	sandbox, err := safedisk.NewNoOpSandbox(".", safedisk.ModeReadOnly)
 	require.NoError(tb, err)
@@ -81,9 +81,9 @@ func newRenderFixture(tb testing.TB) renderFixture {
 	require.NoError(tb, err)
 	tb.Cleanup(func() { cache.Shutdown(context.Background()) })
 	service := templater_domain.NewTemplaterService(templater_adapters.NewCachingManifestRunner(compiled, cache), templater_adapters.NewDrivenRenderer(renderer), i18n)
-	req := httptest.NewRequest("GET", "/test-path", nil).WithContext(context.WithValue(ctx, chi.RouteCtxKey, chi.NewRouteContext()))
+	request := httptest.NewRequest("GET", "/test-path", nil).WithContext(context.WithValue(ctx, chi.RouteCtxKey, chi.NewRouteContext()))
 	response := httptest.NewRecorder()
-	r := templater_domain.RenderRequest{Request: req, Response: response, Page: templater_dto.PageDefinition{OriginalPath: page}, WebsiteConfig: &config.WebsiteConfig{}}
+	r := templater_domain.RenderRequest{Request: request, Response: response, Page: templater_dto.PageDefinition{OriginalPath: page}, WebsiteConfig: &config.WebsiteConfig{}}
 	var first bytes.Buffer
 	r.Writer = &first
 	require.NoError(tb, service.RenderPage(ctx, r))
@@ -98,7 +98,7 @@ func BenchmarkCompiledRender(b *testing.B) {
 	b.ReportAllocs()
 	for b.Loop() {
 		if err := fixture.service.RenderPage(ctx, fixture.request); err != nil {
-			b.Fatal(err)
+			require.NoError(b, err)
 		}
 	}
 }

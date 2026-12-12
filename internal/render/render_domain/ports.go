@@ -115,7 +115,8 @@ type RegistryPort interface {
 	// Takes svgID (string) which identifies the SVG to remove from the cache.
 	ClearSvgCache(ctx context.Context, svgID string)
 
-	// UpsertArtefact creates or updates an artefact with the given profiles.
+	// UpsertArtefact creates or updates an artefact, adding the given profiles to the ones
+	// it already has rather than replacing them.
 	//
 	// Takes artefactID (string) which uniquely identifies the artefact.
 	// Takes sourcePath (string) which specifies the original file path.
@@ -169,6 +170,17 @@ type RenderService interface {
 	//
 	// Returns error when rendering fails.
 	RenderAST(ctx context.Context, w io.Writer, response http.ResponseWriter, request *http.Request, opts RenderASTOptions) error
+
+	// RenderBody renders a template's compiled DirectBody ahead of the page shell.
+	//
+	// Takes response (http.ResponseWriter) which receives the CSRF cookie, if one is set.
+	// Takes request (*http.Request) which is the incoming HTTP request.
+	// Takes opts (RenderASTOptions) which names the page and its template.
+	//
+	// Returns *render_dto.RenderedBody which RenderAST takes back through
+	// RenderASTOptions.Body.
+	// Returns error when the body cannot be rendered.
+	RenderBody(ctx context.Context, response http.ResponseWriter, request *http.Request, opts RenderASTOptions) (*render_dto.RenderedBody, error)
 
 	// RenderEmail writes the rendered email content to the provided writer.
 	//

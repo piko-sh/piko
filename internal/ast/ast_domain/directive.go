@@ -20,11 +20,7 @@ package ast_domain
 
 import (
 	"fmt"
-	"strings"
 	"unicode"
-
-	"golang.org/x/text/cases"
-	"golang.org/x/text/language"
 )
 
 // DirectiveType represents a kind of Piko directive and implements fmt.Stringer.
@@ -125,17 +121,21 @@ type Directive struct {
 	// Supported modifiers: prevent, stop, once, self.
 	EventModifiers []string
 
+	// Type specifies the kind of directive.
+	Type DirectiveType
+
+	// AttributeRange is the full span of the directive attribute in the source.
+	AttributeRange Range
+
 	// Location is where the directive value starts in the source file.
 	Location Location
 
 	// NameLocation is where the directive name starts in the source.
 	NameLocation Location
 
-	// AttributeRange is the full span of the directive attribute in the source.
-	AttributeRange Range
-
-	// Type specifies the kind of directive.
-	Type DirectiveType
+	// ChainID links p-if, p-else-if, and p-else directives belonging to the same conditional
+	// chain without depending on hydration keys. Zero means unassigned.
+	ChainID uint32
 
 	// IsStaticEvent indicates whether this event directive's expression uses only
 	// client-side values (like $event, function names, static literals) and no dynamic
@@ -222,6 +222,30 @@ var (
 		DirectiveScaffold: "p-scaffold",
 		DirectiveTimeline: "p-timeline",
 	}
+
+	// directiveTypeNames maps directive types to their display names.
+	directiveTypeNames = [...]string{
+		DirectiveIf:       "If",
+		DirectiveElseIf:   "ElseIf",
+		DirectiveElse:     "Else",
+		DirectiveFor:      "For",
+		DirectiveShow:     "Show",
+		DirectiveBind:     "Bind",
+		DirectiveModel:    "Model",
+		DirectiveOn:       "On",
+		DirectiveEvent:    "Event",
+		DirectiveClass:    "Class",
+		DirectiveStyle:    "Style",
+		DirectiveText:     "Text",
+		DirectiveHTML:     "Html",
+		DirectiveRef:      "Ref",
+		DirectiveMemo:     "Memo",
+		DirectiveSlot:     "Slot",
+		DirectiveKey:      "Key",
+		DirectiveContext:  "Context",
+		DirectiveScaffold: "Scaffold",
+		DirectiveTimeline: "Timeline",
+	}
 )
 
 // String returns the readable name of the directive type.
@@ -229,17 +253,11 @@ var (
 // Returns string which is the name in title case, or "Unknown(n)" for values that are not
 // known.
 func (d DirectiveType) String() string {
-	titleCaser := cases.Title(language.English)
-	for name, typ := range DirectiveNameToType {
-		if typ == d {
-			parts := strings.Split(name[2:], "-")
-			for i, part := range parts {
-				parts[i] = titleCaser.String(part)
-			}
-			return strings.Join(parts, "")
+	if d >= 0 && int(d) < len(directiveTypeNames) {
+		if name := directiveTypeNames[d]; name != "" {
+			return name
 		}
 	}
-
 	return fmt.Sprintf("Unknown(%d)", d)
 }
 

@@ -25,6 +25,7 @@ import (
 	"io"
 	"log/slog"
 	"maps"
+	"math/rand/v2"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -34,6 +35,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"go.opentelemetry.io/otel/trace/noop"
 	"piko.sh/piko/internal/cache/cache_domain"
 	"piko.sh/piko/internal/daemon/daemon_domain"
 	"piko.sh/piko/internal/daemon/daemon_dto"
@@ -42,6 +44,21 @@ import (
 	"piko.sh/piko/internal/registry/registry_domain"
 	"piko.sh/piko/internal/registry/registry_dto"
 	"piko.sh/piko/internal/security/security_dto"
+	"piko.sh/piko/internal/testutil/variantlayers"
+)
+
+type hotEditChains struct {
+	build   [5]registry_dto.Variant
+	runtime [5]registry_dto.Variant
+}
+
+const (
+	generatedEncodingCases = 300
+	generatedEncodingBytes = 96
+)
+
+var (
+	acceptEncodings = []string{"", "gzip", "br", "gzip, deflate, br", "identity"}
 )
 
 func TestBuildAllowedOrigins(t *testing.T) {
@@ -1092,7 +1109,7 @@ func TestGetPipeResponseWriter_SetsDefaults(t *testing.T) {
 	_, pw := io.Pipe()
 	defer func() { _ = pw.Close() }()
 
-	prw := getPipeResponseWriter(pw)
+	prw := getPipeResponseWriter(pw, nil)
 	defer releasePipeResponseWriter(prw)
 
 	assert.NotNil(t, prw)
@@ -1106,7 +1123,7 @@ func TestReleasePipeResponseWriter_ClearsWriter(t *testing.T) {
 	_, pw := io.Pipe()
 	defer func() { _ = pw.Close() }()
 
-	prw := getPipeResponseWriter(pw)
+	prw := getPipeResponseWriter(pw, nil)
 
 	assert.NotNil(t, prw.Writer)
 
@@ -1147,7 +1164,9 @@ func TestQueueRemainingVariants_GeneratesMissingProfilesAfterTheRequest(t *testi
 	}
 	registry := &registry_domain.MockRegistryService{
 		GetArtefactFunc: func(context.Context, string) (*registry_dto.ArtefactMeta, error) {
-			return &registry_dto.ArtefactMeta{ActualVariants: []registry_dto.Variant{{VariantID: "existing"}}}, nil
+			return &registry_dto.ArtefactMeta{ActualVariants: []registry_dto.Variant{
+				{VariantID: "existing", Status: registry_dto.VariantStatusReady},
+			}}, nil
 		},
 	}
 	artefact := &registry_dto.ArtefactMeta{
@@ -1937,4 +1956,262 @@ func TestSetupBaseMiddleware_InvalidPublicDomainIgnoredWithoutForceHTTPS(t *test
 	builder := &HTTPRouterBuilder{}
 	err := builder.setupBaseMiddleware(chi.NewRouter(), &daemon_domain.RouterConfig{PublicDomain: "https://example.com"}, security_dto.CSPRuntimeConfig{})
 	assert.NoError(t, err)
+}
+
+func TestEncodedVariantReaders_ServeTheBasesOwnLineageOverGeneratedLayers(t *testing.T) {
+	t.Parallel()
+
+	random := rand.New(rand.NewPCG(20261210, 11))
+	for range generatedEncodingCases {
+		data := make([]byte, generatedEncodingBytes)
+		for position := range data {
+			data[position] = byte(random.UintN(256))
+		}
+		assertEncodedReadersServeTheBasesLineage(t, data)
+	}
+}
+
+func FuzzEncodedVariantReaders_ServeTheBasesOwnLineage(f *testing.F) {
+	f.Add([]byte{})
+	f.Add([]byte{1, 0, 0, 2, 0, 0, 0, 1, 2, 3, 0, 0, 0, 1, 0, 2, 0, 1})
+	f.Add([]byte{2, 1, 2, 1, 0, 0, 1, 0, 0, 0, 0, 0, 2, 0, 0, 0, 1, 1, 0, 4, 1, 0, 0})
+	f.Add([]byte{3, 0, 3, 0, 1, 2, 0, 0, 3, 1, 1, 2, 0, 0, 0, 0, 2, 5, 9, 1, 0, 2, 7, 4, 1, 0, 0, 6})
+	f.Add([]byte("a cached page rendered twice with a compressed body from the first render"))
+
+	f.Fuzz(func(t *testing.T, data []byte) {
+		assertEncodedReadersServeTheBasesLineage(t, data)
+	})
+}
+
+func assertEncodedReadersServeTheBasesLineage(t *testing.T, data []byte) {
+	t.Helper()
+	artefact := variantlayers.Generate(data)
+	for _, acceptEncoding := range acceptEncodings {
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/asset", nil)
+		request.Header.Set(headerAcceptEncoding, acceptEncoding)
+		for _, id := range variantlayers.VariantIDs(artefact) {
+			base := artefact.ServableVariantByID(id, "")
+			served := findBestCompressedVariant(request, artefact, base)
+			if base == nil {
+				assert.Nil(t, served, "nothing is served for a missing %q (input %v)", id, data)
+				continue
+			}
+			assertServesBaseOrItsEncoding(t, data, artefact, base, served, "asset "+id+" with "+acceptEncoding)
+		}
+
+		source := artefact.ServableVariantByID(variantSource, "")
+		page := selectBestVariantForRequest(artefact, acceptEncoding)
+		if source == nil || page.variant == nil {
+			continue
+		}
+		if page.variantName == variantSource {
+			assert.Same(t, source, page.variant, "the page cache serves the registry's servable source (input %v)", data)
+			continue
+		}
+		assertServesBaseOrItsEncoding(t, data, artefact, source, page.variant, "cached page with "+acceptEncoding)
+	}
+}
+
+func assertServesBaseOrItsEncoding(
+	t *testing.T,
+	data []byte,
+	artefact *registry_dto.ArtefactMeta,
+	base *registry_dto.Variant,
+	served *registry_dto.Variant,
+	label string,
+) {
+	t.Helper()
+	require.NotNil(t, served, "%s serves something (input %v)", label, data)
+	if served == base {
+		return
+	}
+	encoding := served.MetadataTags.Get(registry_dto.TagContentEncoding)
+	legacy := served.VariantID == base.VariantID+"_"+variantlayers.EncodingBrotli || served.VariantID == base.VariantID+"_"+variantlayers.EncodingGzip
+	assert.True(t, encoding != "" || legacy, "%s served %s, which is not an encoding (input %v)", label, served.StorageKey, data)
+	if served.Transform.ParentVariantID == "" {
+		return
+	}
+	assert.Equal(t, registry_dto.VariantStatusReady, served.Status, "%s served a %s encoding (input %v)", label, served.Status, data)
+	assert.True(t, variantlayers.DescendsFrom(artefact, served, base),
+		"%s served %s, which compresses another chain than the base %s (input %v)", label, served.StorageKey, base.StorageKey, data)
+}
+
+func TestHotEditServesTheEditInEveryEncoding(t *testing.T) {
+	t.Parallel()
+
+	artefact, chains := hotEditedComponentArtefact()
+	cases := []struct {
+		acceptEncoding string
+		wantStorageKey string
+		requested      registry_dto.Variant
+	}{
+		{requested: chains.runtime[1], acceptEncoding: "identity", wantStorageKey: chains.runtime[1].StorageKey},
+		{requested: chains.runtime[1], acceptEncoding: "gzip", wantStorageKey: chains.runtime[3].StorageKey},
+		{requested: chains.runtime[1], acceptEncoding: "br", wantStorageKey: chains.runtime[4].StorageKey},
+		{requested: chains.build[1], acceptEncoding: "identity", wantStorageKey: chains.build[1].StorageKey},
+		{requested: chains.build[1], acceptEncoding: "gzip", wantStorageKey: chains.build[3].StorageKey},
+		{requested: chains.build[1], acceptEncoding: "br", wantStorageKey: chains.build[4].StorageKey},
+	}
+
+	for _, testCase := range cases {
+		served := serveForTest(t, artefact, &testCase.requested, testCase.acceptEncoding)
+		assert.Equal(t, testCase.wantStorageKey, served,
+			"%s requested with Accept-Encoding %q", testCase.requested.StorageKey, testCase.acceptEncoding)
+	}
+}
+
+func serveForTest(t *testing.T, artefact *registry_dto.ArtefactMeta, requested *registry_dto.Variant, acceptEncoding string) string {
+	t.Helper()
+	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/_piko/assets/"+requested.StorageKey, nil)
+	request.Header.Set("Accept-Encoding", acceptEncoding)
+	recorder := httptest.NewRecorder()
+	registryService := &registry_domain.MockRegistryService{
+		GetVariantDataFunc: func(_ context.Context, variant *registry_dto.Variant) (io.ReadCloser, error) {
+			return io.NopCloser(strings.NewReader(variant.StorageKey)), nil
+		},
+	}
+	_, span := noop.NewTracerProvider().Tracer("test").Start(t.Context(), "serve")
+	serveVariantResponse(t.Context(), variantResolutionContext{
+		span:              span,
+		w:                 recorder,
+		r:                 request,
+		registryService:   registryService,
+		foundByStorageKey: true,
+	}, artefact, requested)
+	return recorder.Body.String()
+}
+
+func hotEditedComponentArtefact() (*registry_dto.ArtefactMeta, hotEditChains) {
+	generatedAt := time.Date(2026, 12, 10, 6, 8, 1, 0, time.UTC)
+	editedAt := generatedAt.Add(10 * time.Second)
+	build := hotEditChain("one", registry_dto.ProducerBuild, "unversioned", generatedAt)
+	runtime := hotEditChain("hot", registry_dto.ProducerRuntime, "", editedAt)
+	artefact := &registry_dto.ArtefactMeta{
+		ID: "app/components/pp-button.pkc",
+		ActualVariants: []registry_dto.Variant{
+			runtime[0], build[0], build[1], build[2], build[3], build[4],
+			runtime[1], runtime[2], runtime[3], runtime[4],
+		},
+	}
+	return artefact, hotEditChains{build: build, runtime: runtime}
+}
+
+func hotEditChain(label string, producer registry_dto.VariantProducer, release string, createdAt time.Time) [5]registry_dto.Variant {
+	variant := func(id, parentID, parentHash string, kind registry_dto.VariantKind, tags map[string]string) registry_dto.Variant {
+		return registry_dto.Variant{
+			CreatedAt:        createdAt,
+			MetadataTags:     registry_dto.TagsFromMap(tags),
+			VariantID:        id,
+			StorageKey:       "generated/pp-button_" + label + "_" + id,
+			StorageBackendID: "local_disk_cache",
+			ContentHash:      label + "-" + id,
+			Status:           registry_dto.VariantStatusReady,
+			BuildRelease:     release,
+			Kind:             kind,
+			Producer:         producer,
+			Transform:        registry_dto.VariantTransform{ParentVariantID: parentID, ParentContentHash: parentHash},
+		}
+	}
+	source := variant("source", "", "", registry_dto.KindSource, map[string]string{"type": "source"})
+	compiled := variant("compiled_js", "source", source.ContentHash, registry_dto.KindDerived,
+		map[string]string{"type": "component-js", "role": "entrypoint", "tagName": "pp-button"})
+	minified := variant("minified", "compiled_js", compiled.ContentHash, registry_dto.KindDerived,
+		map[string]string{"type": "minified-js"})
+	gzip := variant("gzip", "minified", minified.ContentHash, registry_dto.KindDerived,
+		map[string]string{"type": "compressed-js", "contentEncoding": "gzip"})
+	brotli := variant("br", "minified", minified.ContentHash, registry_dto.KindDerived,
+		map[string]string{"type": "compressed-js", "contentEncoding": "br"})
+	return [5]registry_dto.Variant{source, compiled, minified, gzip, brotli}
+}
+
+func TestVideoRoutesServeTheRenditionOfTheServedSource(t *testing.T) {
+	t.Parallel()
+
+	registry := layeredVideoRegistry()
+	handler := mountStaticRoutes(t, &daemon_domain.RouterConfig{ArtefactServePath: "/_piko/assets"}, registry)
+
+	playlist := serveRoute(t, handler, "/_piko/video/intro/720p/manifest.m3u8", nil)
+	require.Equal(t, http.StatusOK, playlist.Code)
+	assert.Contains(t, playlist.Body.String(), "seg-runtime.ts")
+	assert.NotContains(t, playlist.Body.String(), "seg-build.ts")
+
+	segment := serveRoute(t, handler, "/_piko/video/intro/720p/seg-runtime.ts", nil)
+	assert.Equal(t, http.StatusOK, segment.Code, "the served playlist's segment must be found")
+	assert.Equal(t, "runtime/hls_720p:seg-runtime.ts", segment.Body.String())
+}
+
+func layeredVideoRegistry() *registry_domain.MockRegistryService {
+	uploadedAt := time.Date(2026, 12, 10, 6, 0, 0, 0, time.UTC)
+	rendition := func(label, parentHash string, producer registry_dto.VariantProducer, createdAt time.Time) registry_dto.Variant {
+		return registry_dto.Variant{
+			CreatedAt:   createdAt,
+			VariantID:   hlsVariantPrefix + "720p",
+			StorageKey:  label + "/" + hlsVariantPrefix + "720p",
+			ContentHash: label + "-720p",
+			Status:      registry_dto.VariantStatusReady,
+			Kind:        registry_dto.KindDerived,
+			Producer:    producer,
+			Transform:   registry_dto.VariantTransform{ParentVariantID: "source", ParentContentHash: parentHash},
+			Chunks: []registry_dto.VariantChunk{
+				{ChunkID: "seg-" + label + ".ts", MimeType: "video/mp2t", DurationSeconds: new(6.0), SizeBytes: 1},
+			},
+		}
+	}
+	artefact := &registry_dto.ArtefactMeta{
+		ID:              "videos/intro.mp4",
+		DesiredProfiles: []registry_dto.NamedProfile{{Name: hlsVariantPrefix + "720p"}},
+		ActualVariants: []registry_dto.Variant{
+			{VariantID: "source", StorageKey: "runtime/source", ContentHash: "runtime-source", Kind: registry_dto.KindSource,
+				Status: registry_dto.VariantStatusReady, Producer: registry_dto.ProducerRuntime, CreatedAt: uploadedAt},
+			{VariantID: "source", StorageKey: "build/source", ContentHash: "build-source", Kind: registry_dto.KindSource,
+				Status: registry_dto.VariantStatusReady, Producer: registry_dto.ProducerBuild, BuildRelease: "rel-2", CreatedAt: uploadedAt},
+			rendition("runtime", "runtime-source", registry_dto.ProducerRuntime, uploadedAt.Add(time.Minute)),
+			rendition("build", "build-source", registry_dto.ProducerBuild, uploadedAt.Add(time.Hour)),
+		},
+	}
+	return &registry_domain.MockRegistryService{
+		GetArtefactFunc: func(_ context.Context, id string) (*registry_dto.ArtefactMeta, error) {
+			if id != "intro" {
+				return nil, registry_domain.ErrArtefactNotFound
+			}
+			return artefact, nil
+		},
+		GetVariantChunkFunc: func(_ context.Context, variant *registry_dto.Variant, chunkID string) (io.ReadCloser, error) {
+			return io.NopCloser(strings.NewReader(variant.StorageKey + ":" + chunkID)), nil
+		},
+	}
+}
+
+func TestBackgroundGenerationRebuildsAnOutdatedVariant(t *testing.T) {
+	t.Parallel()
+
+	generatedAt := time.Date(2026, 12, 10, 6, 0, 0, 0, time.UTC)
+	artefact := &registry_dto.ArtefactMeta{
+		ID: "images/hero.png",
+		ActualVariants: []registry_dto.Variant{
+			{VariantID: "source", StorageKey: "runtime/source.png", ContentHash: "runtime-source", Kind: registry_dto.KindSource,
+				Status: registry_dto.VariantStatusReady, Producer: registry_dto.ProducerRuntime, CreatedAt: generatedAt.Add(time.Hour)},
+			{VariantID: "image_w480_webp", StorageKey: "old/w480.webp", ContentHash: "old-w480", Kind: registry_dto.KindDerived,
+				Status: registry_dto.VariantStatusReady, Producer: registry_dto.ProducerRuntime, CreatedAt: generatedAt,
+				Transform: registry_dto.VariantTransform{ParentVariantID: "source", ParentContentHash: "replaced-source"}},
+			{VariantID: "image_w960_webp", StorageKey: "new/w960.webp", ContentHash: "new-w960", Kind: registry_dto.KindDerived,
+				Status: registry_dto.VariantStatusReady, Producer: registry_dto.ProducerRuntime, CreatedAt: generatedAt.Add(time.Hour),
+				Transform: registry_dto.VariantTransform{ParentVariantID: "source", ParentContentHash: "runtime-source"}},
+		},
+	}
+	registry := &registry_domain.MockRegistryService{
+		GetArtefactFunc: func(_ context.Context, _ string) (*registry_dto.ArtefactMeta, error) { return artefact, nil },
+	}
+	var generated []string
+	generator := &daemon_domain.MockOnDemandVariantGenerator{
+		GenerateVariantFunc: func(_ context.Context, _ *registry_dto.ArtefactMeta, profileName string) (*registry_dto.Variant, error) {
+			generated = append(generated, profileName)
+			return &registry_dto.Variant{VariantID: profileName}, nil
+		},
+	}
+
+	generateMissingVariants(t.Context(), registry, generator, artefact, []string{"image_w480_webp", "image_w960_webp"})
+
+	assert.Equal(t, []string{"image_w480_webp"}, generated,
+		"only the variant made from the replaced source is regenerated")
 }

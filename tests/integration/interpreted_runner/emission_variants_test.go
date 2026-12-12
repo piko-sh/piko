@@ -23,6 +23,7 @@ import (
 	"path/filepath"
 	"testing"
 
+	"github.com/stretchr/testify/require"
 	"piko.sh/piko"
 	"piko.sh/piko/internal/bootstrap"
 )
@@ -35,7 +36,16 @@ type emissionVariant struct {
 	styleFolding bool
 }
 
+type emissionTarget struct {
+	name   string
+	target piko.EmissionTarget
+}
+
 var (
+	emissionTargets = []emissionTarget{
+		{name: "tree target", target: piko.TargetTree},
+		{name: "html target", target: piko.TargetHTML},
+	}
 	emissionVariants = []emissionVariant{
 		{name: "every optimisation", hoisting: true, prerendering: true, classFolding: true, styleFolding: true},
 		{name: "without prerendering", hoisting: true, prerendering: false, classFolding: true, styleFolding: true},
@@ -57,9 +67,7 @@ func TestInterpretedRunner_EmissionVariantsRenderTheGolden(t *testing.T) {
 	}
 
 	entries, err := os.ReadDir("testdata")
-	if err != nil {
-		t.Fatalf("reading the testdata directory: %v", err)
-	}
+	require.NoError(t, err, "reading the testdata directory")
 	for _, entry := range entries {
 		if !entry.IsDir() {
 			continue
@@ -69,14 +77,17 @@ func TestInterpretedRunner_EmissionVariantsRenderTheGolden(t *testing.T) {
 			continue
 		}
 		for _, variant := range emissionVariants {
-			t.Run(tc.Name+"/"+variant.name, func(t *testing.T) {
-				runTestCase(t, tc,
-					bootstrap.WithStaticHoisting(variant.hoisting),
-					piko.WithExperimentalPrerendering(variant.prerendering),
-					bootstrap.WithClassObjectFolding(variant.classFolding),
-					bootstrap.WithStyleObjectFolding(variant.styleFolding),
-				)
-			})
+			for _, target := range emissionTargets {
+				t.Run(tc.Name+"/"+variant.name+"/"+target.name, func(t *testing.T) {
+					runTestCase(t, tc,
+						bootstrap.WithStaticHoisting(variant.hoisting),
+						piko.WithExperimentalPrerendering(variant.prerendering),
+						bootstrap.WithClassObjectFolding(variant.classFolding),
+						bootstrap.WithStyleObjectFolding(variant.styleFolding),
+						piko.WithEmissionTarget(target.target, piko.ComponentPage, piko.ComponentPartial),
+					)
+				})
+			}
 		}
 	}
 }

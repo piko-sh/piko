@@ -25,7 +25,7 @@ import (
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
+	"piko.sh/piko/internal/midend/midend_domain/analysis"
 )
 
 // ifEmitter generates Go code for conditional directive chains such as p-if, p-else-if,
@@ -39,7 +39,7 @@ type ifEmitter struct {
 
 	// astBuilder is the main code builder used to create nodes inside conditional block
 	// bodies.
-	astBuilder AstBuilder
+	astBuilder astBuilderPort
 
 	// currentPartialScopeID is the HashedName of the current partial for CSS scoping, set
 	// during emitChain to be used by buildConditionalBody.
@@ -176,18 +176,18 @@ func (ie *ifEmitter) buildElseIfBlock(
 	})
 }
 
-// buildConditionalIfStatement builds the if statement structure used by both p-if and
-// p-else-if directives.
+// buildConditionalIfStatement builds the Go conditional for p-if or p-else-if.
 //
 // Takes node (*ast_domain.TemplateNode) which is the template node to process.
-// Takes parentSliceExpr (goast.Expr) which is the parent slice expression.
-// Takes condExpr (ast_domain.Expression) which is the condition expression.
-// Takes clearDirective (func(...)) which clears the directive after processing.
+// Takes parentSliceExpr (goast.Expr) which identifies the generated node slice.
+// Takes condExpr (ast_domain.Expression) which is the template condition.
+// Takes clearDirective (func(*ast_domain.TemplateNode)) which clears the processed
+// directive.
 //
-// Returns *goast.IfStmt which is the built if statement.
-// Returns []goast.Stmt which contains statements that must run before the if.
-// Returns int which is the count of processed nodes.
-// Returns []*ast_domain.Diagnostic which contains any errors or warnings.
+// Returns *goast.IfStmt which is the generated conditional.
+// Returns []goast.Stmt which must run before the conditional.
+// Returns int which counts the processed nodes.
+// Returns []*ast_domain.Diagnostic which reports problems found during emission.
 func (ie *ifEmitter) buildConditionalIfStatement(
 	ctx context.Context,
 	node *ast_domain.TemplateNode,
@@ -200,7 +200,7 @@ func (ie *ifEmitter) buildConditionalIfStatement(
 	partialStmts, bodyStmts, bodyDiags := ie.buildConditionalBody(ctx, node, parentSliceExpr, clearDirective)
 	condDiags = append(condDiags, bodyDiags...)
 
-	if conditionalIsPartialOwnRoot(node) {
+	if analysis.ConditionalIsPartialOwnRoot(node) {
 		prereqStmts = append(partialStmts, prereqStmts...)
 	} else {
 		bodyStmts = append(partialStmts, bodyStmts...)
@@ -327,10 +327,10 @@ func (ie *ifEmitter) generateConditionalPartialCalls(node *ast_domain.TemplateNo
 //
 // Takes emitter (*emitter) which provides the base output methods.
 // Takes expressionEmitter (ExpressionEmitter) which builds expressions.
-// Takes astBuilder (AstBuilder) which builds AST nodes.
+// Takes astBuilder (astBuilderPort) which builds AST nodes.
 //
 // Returns *ifEmitter which is ready to output if statement code.
-func newIfEmitter(emitter *emitter, expressionEmitter ExpressionEmitter, astBuilder AstBuilder) *ifEmitter {
+func newIfEmitter(emitter *emitter, expressionEmitter ExpressionEmitter, astBuilder astBuilderPort) *ifEmitter {
 	return &ifEmitter{
 		emitter:                   emitter,
 		expressionEmitter:         expressionEmitter,
@@ -347,11 +347,10 @@ func newIfEmitter(emitter *emitter, expressionEmitter ExpressionEmitter, astBuil
 // Takes startNode (*ast_domain.TemplateNode) which is the first node in the conditional
 // chain.
 //
-// Returns bool which is true if the node is a chained else-if with a matching chain key.
+// Returns bool which is true if the node is a chained else-if belonging to startNode's
+// chain.
 func isChainedElseIf(node, startNode *ast_domain.TemplateNode) bool {
-	return node.GetDirective(ast_domain.DirectiveElseIf) != nil &&
-		node.GetDirective(ast_domain.DirectiveElseIf).ChainKey != nil &&
-		node.GetDirective(ast_domain.DirectiveElseIf).ChainKey.String() == startNode.Key.String()
+	return isChainedBranch(node, startNode, ast_domain.DirectiveElseIf)
 }
 
 // isChainedElse checks whether a node is a chained else linked to startNode.
@@ -359,12 +358,30 @@ func isChainedElseIf(node, startNode *ast_domain.TemplateNode) bool {
 // Takes node (*ast_domain.TemplateNode) which is the node to check.
 // Takes startNode (*ast_domain.TemplateNode) which is the node to match against.
 //
-// Returns bool which is true when the node has an else directive with a chain key that
-// matches the start node's key.
+// Returns bool which is true when the node has an else directive belonging to startNode's
+// chain.
 func isChainedElse(node, startNode *ast_domain.TemplateNode) bool {
-	return node.GetDirective(ast_domain.DirectiveElse) != nil &&
-		node.GetDirective(ast_domain.DirectiveElse).ChainKey != nil &&
-		node.GetDirective(ast_domain.DirectiveElse).ChainKey.String() == startNode.Key.String()
+	return isChainedBranch(node, startNode, ast_domain.DirectiveElse)
+}
+
+// isChainedBranch matches a branch by chain ID when both directives have IDs. Otherwise
+// it compares the branch's chain key with the opening node's key.
+//
+// Takes node (*ast_domain.TemplateNode) which carries the candidate branch.
+// Takes startNode (*ast_domain.TemplateNode) which opens the conditional chain.
+// Takes directiveType (ast_domain.DirectiveType) which selects the branch directive to
+// match.
+//
+// Returns bool which reports whether the directive belongs to the chain.
+func isChainedBranch(node, startNode *ast_domain.TemplateNode, directiveType ast_domain.DirectiveType) bool {
+	directive := node.GetDirective(directiveType)
+	if directive == nil {
+		return false
+	}
+	if ifDirective := startNode.GetDirective(ast_domain.DirectiveIf); ifDirective != nil && ifDirective.ChainID != 0 && directive.ChainID != 0 {
+		return directive.ChainID == ifDirective.ChainID
+	}
+	return directive.ChainKey != nil && startNode.Key != nil && directive.ChainKey.String() == startNode.Key.String()
 }
 
 // isWhitespaceOrComment checks whether a template node contains only whitespace or is a
@@ -385,23 +402,18 @@ func isWhitespaceOrComment(node *ast_domain.TemplateNode) bool {
 //
 // Returns goast.Expr which is a boolean expression for use in if conditions.
 func wrapInTruthinessCallIfNeeded(condGoExpr goast.Expr, directiveExpr ast_domain.Expression) goast.Expr {
-	return emitTruthinessCheck(condGoExpr, optimisation.AnnotationFromExpression(directiveExpr))
+	return emitTruthinessCheck(condGoExpr, analysis.AnnotationFromExpression(directiveExpr))
 }
 
-// emitTruthinessCheck converts a Go expression to a boolean condition.
+// emitTruthinessCheck emits the boolean test for a Go expression.
 //
-// Uses type-specific checks when the type is known:
-//   - bool: returns as-is
-//   - numeric types: expr != 0
-//   - string: expr != ""
-//   - pointer types: expr != nil
-//   - slices/maps: len(expr) > 0
-//   - unknown types: calls pikoruntime.EvaluateTruthiness
+// Known types use comparisons for their zero or empty values. Expressions without a known
+// check use pikoruntime.EvaluateTruthiness.
 //
-// Takes goExpr (goast.Expr) which is the expression to convert.
-// Takes ann (*ast_domain.GoGeneratorAnnotation) which provides type details.
+// Takes goExpr (goast.Expr) which is the expression to test.
+// Takes ann (*ast_domain.GoGeneratorAnnotation) which supplies the resolved type.
 //
-// Returns goast.Expr which is a boolean expression for use in if conditions.
+// Returns goast.Expr which evaluates the expression's truthiness.
 func emitTruthinessCheck(goExpr goast.Expr, ann *ast_domain.GoGeneratorAnnotation) goast.Expr {
 	if ann == nil || ann.ResolvedType == nil || ann.ResolvedType.TypeExpression == nil {
 		return wrapInTruthinessCall(goExpr)
@@ -409,7 +421,7 @@ func emitTruthinessCheck(goExpr goast.Expr, ann *ast_domain.GoGeneratorAnnotatio
 
 	typeExpr := ann.ResolvedType.TypeExpression
 
-	if optimisation.IsBoolType(typeExpr) {
+	if isBoolType(typeExpr) {
 		return goExpr
 	}
 	if isNumeric(ann.ResolvedType) {

@@ -39,6 +39,16 @@ func isStringType(expression goast.Expr) bool {
 	return false
 }
 
+// isBoolType checks whether a Go AST type expression is the predeclared bool type.
+//
+// Takes expression (goast.Expr) which is the type expression to check.
+//
+// Returns bool which is true when expression is the bool identifier.
+func isBoolType(expression goast.Expr) bool {
+	identifier, ok := expression.(*goast.Ident)
+	return ok && identifier.Name == typefacts.NameBool
+}
+
 // isNillableType checks if a resolved type can be nil.
 //
 // A missing type is treated as nillable, so callers keep their nil guards.

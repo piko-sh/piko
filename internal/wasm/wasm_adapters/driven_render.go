@@ -26,8 +26,10 @@ import (
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/generator/generator_domain"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
+	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/inspector/inspector_dto"
+	"piko.sh/piko/internal/midend/midend_domain"
+	"piko.sh/piko/internal/midend/midend_dto"
 	"piko.sh/piko/internal/templater/templater_dto"
 	"piko.sh/piko/internal/wasm/wasm_domain"
 	"piko.sh/piko/internal/wasm/wasm_dto"
@@ -245,20 +247,21 @@ func previewTemplate(ctx context.Context, component *annotator_dto.AnnotationRes
 	if err != nil {
 		return nil, fmt.Errorf("finding the previewed component: %w", err)
 	}
-	optimised, err := optimisation.Run(ctx, nil, optimisation.Input{
-		Template:              component.AnnotatedAST,
-		MainComponent:         mainComponent,
-		Components:            component.VirtualModule.ComponentsByHash,
-		ClientScripts:         component.ClientScriptFacts,
-		ComponentHash:         mainComponent.HashedName,
-		Passes:                optimisation.NoPasses,
-		StripHTMLComments:     false,
-		RendersWithoutWriters: true,
+	kind := previewComponentKind(mainComponent)
+	compiled, err := midend_domain.PreparePreview(ctx, midend_dto.PreviewRequest{
+		Template:          component.AnnotatedAST,
+		MainComponent:     mainComponent,
+		Components:        component.VirtualModule.ComponentsByHash,
+		ClientScripts:     component.ClientScriptFacts,
+		Kind:              kind,
+		StripHTMLComments: false,
+		CollectRemarks:    false,
+		VerifyAfterPasses: false,
 	})
 	if err != nil {
-		return nil, fmt.Errorf("optimising the previewed template: %w", err)
+		return nil, fmt.Errorf("preparing the previewed template: %w", err)
 	}
-	return optimised.Template, nil
+	return compiled.Tree.Template, nil
 }
 
 // errorResponse creates a failed response with the given error message.
@@ -419,4 +422,20 @@ func WithHeadlessRenderer(renderer wasm_domain.HeadlessRendererPort) RenderAdapt
 	return func(a *RenderAdapter) {
 		a.headlessRenderer = renderer
 	}
+}
+
+// previewComponentKind classifies component using generator_dto.ComponentKindOf.
+//
+// Takes component (*annotator_dto.VirtualComponent) which describes the previewed file.
+//
+// Returns midend_dto.ComponentKind matching email, PDF, page or partial.
+func previewComponentKind(component *annotator_dto.VirtualComponent) midend_dto.ComponentKind {
+	if component == nil {
+		return midend_dto.ComponentPartial
+	}
+	var request generator_dto.GenerateRequest
+	request.IsEmail = component.IsEmail
+	request.IsPdf = component.IsPdf
+	request.IsPage = component.IsPage
+	return generator_dto.ComponentKindOf(request)
 }

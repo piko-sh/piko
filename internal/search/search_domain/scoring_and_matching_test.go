@@ -22,6 +22,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 
 	"piko.sh/piko/internal/search/search_dto"
@@ -497,7 +498,7 @@ func TestDeduplicateTerms(t *testing.T) {
 			}
 
 			for _, term := range tc.queryTerms {
-				if !uniqueTerms[term] {
+				if !slices.Contains(uniqueTerms, term) {
 					t.Errorf("Expected term %q to be in result", term)
 				}
 			}
@@ -592,7 +593,7 @@ func TestScoreTerms_ContextCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancelCause(context.Background())
 	cancel(fmt.Errorf("test: simulating cancelled context"))
 
-	uniqueTerms := map[string]bool{"test": true}
+	uniqueTerms := []string{"test"}
 
 	_, err := scorer.scoreTerms(ctx, uniqueTerms, 0, 1.0, reader, config)
 

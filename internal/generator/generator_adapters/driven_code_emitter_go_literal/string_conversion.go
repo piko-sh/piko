@@ -19,7 +19,6 @@
 package driven_code_emitter_go_literal
 
 import (
-	"fmt"
 	goast "go/ast"
 	"go/token"
 
@@ -54,6 +53,9 @@ func (sc *stringConverter) valueToString(goExpr goast.Expr, ann *ast_domain.GoGe
 	}
 
 	stringability := inspector_dto.StringabilityMethod(ann.Stringability)
+	if stringability == inspector_dto.StringableNone && hasDirectBasicConversion(ann.ResolvedType) {
+		stringability = inspector_dto.StringablePrimitive
+	}
 
 	switch stringability {
 	case inspector_dto.StringablePrimitive:
@@ -98,13 +100,15 @@ func (*stringConverter) emitPikoFormatterDefault(goExpr goast.Expr) goast.Expr {
 // Takes goExpr (goast.Expr) which is the pointer expression to convert.
 // Takes ann (*ast_domain.GoGeneratorAnnotation) which provides type metadata.
 //
-// Returns goast.Expr which is the IIFE call expression.
-//
-// Panics if ann.ResolvedType.TypeExpr is not a pointer type.
+// Returns goast.Expr which is the IIFE call expression, or a safe ValueToString fallback
+// when ann does not carry a pointer type expression.
 func (sc *stringConverter) emitPointerToStringerIIFE(goExpr goast.Expr, ann *ast_domain.GoGeneratorAnnotation) goast.Expr {
+	if ann == nil || ann.ResolvedType == nil {
+		return callHelper(helperValueToString, goExpr)
+	}
 	starExpr, ok := ann.ResolvedType.TypeExpression.(*goast.StarExpr)
 	if !ok {
-		panic(fmt.Sprintf("emitPointerToStringerIIFE called with non-pointer type: %T", ann.ResolvedType.TypeExpression))
+		return callHelper(helperValueToString, goExpr)
 	}
 
 	ptrIdent := cachedIdent("_ptr")
@@ -386,5 +390,31 @@ func callStrconv(functionName string, arguments ...goast.Expr) *goast.CallExpr {
 	return &goast.CallExpr{
 		Fun:  &goast.SelectorExpr{X: cachedIdent(pkgStrconv), Sel: cachedIdent(functionName)},
 		Args: arguments,
+	}
+}
+
+// hasDirectBasicConversion reports whether a resolved type is a predeclared string, bool,
+// integer or float type whose direct conversion writes the same text as ValueToString.
+//
+// Imported constants and variables can have a known basic type without a stringability
+// annotation. Runes require ValueToString to preserve numeric formatting.
+//
+// Takes typeInfo (*ast_domain.ResolvedTypeInfo) which is the type to check.
+//
+// Returns bool which is true when the value can be converted directly.
+func hasDirectBasicConversion(typeInfo *ast_domain.ResolvedTypeInfo) bool {
+	if typeInfo == nil {
+		return false
+	}
+	identifier, isIdent := typeInfo.TypeExpression.(*goast.Ident)
+	if !isIdent {
+		return false
+	}
+	switch typefacts.StringerKindOf(identifier.Name) {
+	case typefacts.StringerIdentity, typefacts.StringerBool, typefacts.StringerSignedInteger,
+		typefacts.StringerUnsignedInteger, typefacts.StringerFloat32, typefacts.StringerFloat64:
+		return true
+	default:
+		return false
 	}
 }

@@ -57,11 +57,11 @@ type EmitterConfig struct {
 	// VirtualInstances holds virtual page instance data used in code generation.
 	VirtualInstances []generator_dto.VirtualPageInstanceData
 
-	// IsPage indicates whether the node is a full page rather than a partial.
-	IsPage bool
-
 	// Policy is the emission policy the component is emitted under.
 	Policy generator_dto.EmissionPolicy
+
+	// IsPage indicates whether the node is a full page rather than a partial.
+	IsPage bool
 }
 
 // LoopIterableInfo holds information about an extracted p-for collection variable. This
@@ -100,6 +100,17 @@ type EmitterContext struct {
 	// fetcherDecls holds the generated functions that fetch collections.
 	fetcherDecls []goast.Decl
 
+	// directBodyDecls holds the html target's package-level body function and, when the body
+	// reads values from BuildAST, its pooled state type.
+	directBodyDecls []goast.Decl
+
+	// renderDirectDecl holds the single-pass RenderDirect entry point for island-free HTML
+	// components, or nil when CapNeedsArena is set or TargetTree is used.
+	renderDirectDecl *goast.FuncDecl
+
+	// streamEmitErr holds any fatal error returned while emitting a StreamProgram.
+	streamEmitErr error
+
 	// userCodeLineDirectives collects //line directives for user-authored declarations that
 	// need to be injected during post-processing.
 	userCodeLineDirectives []userCodeLineDirective
@@ -130,6 +141,9 @@ func NewEmitterContext() *EmitterContext {
 		requiredImports:        make(map[string]string),
 		usedAliases:            make(map[string]string),
 		fetcherDecls:           make([]goast.Decl, 0),
+		directBodyDecls:        nil,
+		renderDirectDecl:       nil,
+		streamEmitErr:          nil,
 		fetcherCtr:             0,
 		customTagsVarName:      "",
 		userCodeLineDirectives: nil,

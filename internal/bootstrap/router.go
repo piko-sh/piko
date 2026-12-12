@@ -282,7 +282,8 @@ func (op *routerOperation) createCacheMiddleware(ctx context.Context) *daemon_ad
 	_, l := logger_domain.From(ctx, log)
 
 	cacheMiddleware := daemon_adapters.NewCacheMiddleware(
-		buildCacheMiddlewareConfig(op.cspConfig, op.container.registryBlobsReadOnly(), op.container.coreRuntimeBuild),
+		buildCacheMiddlewareConfig(op.cspConfig, op.container.registryBlobsReadOnly(), op.container.coreRuntimeBuild,
+			deref(op.container.serverConfig.Network.MaxCacheablePageBytes, 0)),
 		op.store,
 		op.services.registry,
 		op.services.capability,
@@ -421,19 +422,24 @@ func buildRouter(
 // Takes persistenceDisabled (bool) which is true when rendered pages cannot be stored.
 // Takes coreRuntimeBuild (daemon_frontend.CoreRuntimeBuild) which is the core runtime
 // build the server sends, whose SRI hash cached pages carry.
+// Takes maxCacheablePageBytes (int64) which bounds the raw page bytes the cache buffers;
+// zero or less keeps the middleware default.
 //
 // Returns daemon_adapters.CacheMiddlewareConfig which holds the settings.
 func buildCacheMiddlewareConfig(
 	cspConfig security_dto.CSPRuntimeConfig,
 	persistenceDisabled bool,
 	coreRuntimeBuild daemon_frontend.CoreRuntimeBuild,
+	maxCacheablePageBytes int64,
 ) daemon_adapters.CacheMiddlewareConfig {
 	return daemon_adapters.CacheMiddlewareConfig{
-		CacheWriteConcurrency:  defaultCacheWriteConcurrency,
-		PersistenceDisabled:    persistenceDisabled,
-		StreamCompressionLevel: 0,
-		CSPUsesRequestTokens:   cspConfig.UsesRequestTokens,
-		CoreRuntimeBuild:       coreRuntimeBuild,
+		CacheWriteConcurrency:       defaultCacheWriteConcurrency,
+		MaxCacheablePageBytes:       maxCacheablePageBytes,
+		MaxRememberedOversizedPages: 0,
+		PersistenceDisabled:         persistenceDisabled,
+		StreamCompressionLevel:      0,
+		CSPUsesRequestTokens:        cspConfig.UsesRequestTokens,
+		CoreRuntimeBuild:            coreRuntimeBuild,
 	}
 }
 

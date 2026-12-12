@@ -1,0 +1,72 @@
+<!--
+  Copyright 2026 PolitePixels Limited
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+
+  This project stands against fascism, authoritarianism, and all forms of
+  oppression. We built this to empower people, not to enable those who would
+  strip others of their rights and dignity.
+-->
+
+<template>
+  <div>
+    <h1>p-if conditions</h1>
+    <p p-if="state.Enabled">bool true</p>
+    <p p-if="state.Disabled">bool false (never shown)</p>
+    <p p-if="!state.Disabled">negated bool false</p>
+    <p p-if="~state.Name">string non-empty: {{ state.Name }}</p>
+    <p p-if="~state.Empty">string empty (never shown)</p>
+    <p p-if="~state.Items">slice non-empty: {{ len(state.Items) }}</p>
+    <p p-if="~state.NoItems">slice empty (never shown)</p>
+    <p p-if="~state.Count">int non-zero: {{ state.Count }}</p>
+    <p p-if="~state.Zero">int zero (never shown)</p>
+    <p p-if="state.Count > 2">int comparison</p>
+    <p p-if="state.Name == 'piko'">string equality</p>
+    <p p-if="len(state.Items) == 3">slice length</p>
+    <section p-if="~state.Zero">if</section>
+    <section p-else-if="state.Disabled">else-if one</section>
+    <section p-else-if="~state.Name">else-if string: <b>{{ state.Name }}</b></section>
+    <section p-else>else</section>
+    <div p-if="state.Enabled">
+      <span p-if="~state.Count">nested int</span>
+      <span p-if="~state.Empty">nested empty string (never shown)</span>
+      <span p-else>nested else</span>
+    </div>
+  </div>
+</template>
+
+<script type="application/x-go">
+package main
+
+import "piko.sh/piko"
+
+type Response struct {
+	Name     string
+	Empty    string
+	Items    []string
+	NoItems  []string
+	Count    int
+	Zero     int
+	Enabled  bool
+	Disabled bool
+}
+
+func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, error) {
+	return Response{
+		Name:    "piko",
+		Items:   []string{"a", "b", "c"},
+		Count:   3,
+		Enabled: true,
+	}, piko.Metadata{}, nil
+}
+</script>

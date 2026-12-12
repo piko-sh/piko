@@ -343,8 +343,20 @@ func (rcv *GoGeneratorAnnotationFB) MutateIsTypeInstantiation(n bool) bool {
 	return rcv._tab.MutateBoolSlot(52, n)
 }
 
+func (rcv *GoGeneratorAnnotationFB) CollectionKind() byte {
+	o := flatbuffers.UOffsetT(rcv._tab.Offset(54))
+	if o != 0 {
+		return rcv._tab.GetByte(o + rcv._tab.Pos)
+	}
+	return 0
+}
+
+func (rcv *GoGeneratorAnnotationFB) MutateCollectionKind(n byte) bool {
+	return rcv._tab.MutateByteSlot(54, n)
+}
+
 func GoGeneratorAnnotationFBStart(builder *flatbuffers.Builder) {
-	builder.StartObject(25)
+	builder.StartObject(26)
 }
 func GoGeneratorAnnotationFBAddResolvedType(builder *flatbuffers.Builder, resolvedType flatbuffers.UOffsetT) {
 	builder.PrependUOffsetTSlot(0, flatbuffers.UOffsetT(resolvedType), 0)
@@ -426,6 +438,9 @@ func GoGeneratorAnnotationFBAddIsFullyPrerenderable(builder *flatbuffers.Builder
 }
 func GoGeneratorAnnotationFBAddIsTypeInstantiation(builder *flatbuffers.Builder, isTypeInstantiation bool) {
 	builder.PrependBoolSlot(24, isTypeInstantiation, false)
+}
+func GoGeneratorAnnotationFBAddCollectionKind(builder *flatbuffers.Builder, collectionKind byte) {
+	builder.PrependByteSlot(25, collectionKind, 0)
 }
 func GoGeneratorAnnotationFBEnd(builder *flatbuffers.Builder) flatbuffers.UOffsetT {
 	return builder.EndObject()

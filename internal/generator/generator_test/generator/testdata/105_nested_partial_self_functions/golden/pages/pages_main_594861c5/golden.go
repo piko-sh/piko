@@ -41,7 +41,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -60,7 +60,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_outer_796b96ddData_outer_value_42_669718d0, partials_outer_796b96ddMeta_outer_value_42_669718d0, partials_outer_796b96ddErr_outer_value_42_669718d0 := partials_outer_796b96dd.Render(r, props_outer_value_42_669718d0)
 	if partials_outer_796b96ddErr_outer_value_42_669718d0 != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_outer_796b96ddErr_outer_value_42_669718d0.Error(), "R002", "", "Partial Render() error for partials_outer_796b96dd", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_outer_796b96ddErr_outer_value_42_669718d0}, diagnostics
 	}
 	_ = partials_outer_796b96ddData_outer_value_42_669718d0
 	_ = partials_outer_796b96ddMeta_outer_value_42_669718d0
@@ -69,7 +69,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_inner_8c3dbfddData_inner_outer_value_42_669718d0_value_props_value_aefe5006, partials_inner_8c3dbfddMeta_inner_outer_value_42_669718d0_value_props_value_aefe5006, partials_inner_8c3dbfddErr_inner_outer_value_42_669718d0_value_props_value_aefe5006 := partials_inner_8c3dbfdd.Render(r, props_inner_outer_value_42_669718d0_value_props_value_aefe5006)
 	if partials_inner_8c3dbfddErr_inner_outer_value_42_669718d0_value_props_value_aefe5006 != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_inner_8c3dbfddErr_inner_outer_value_42_669718d0_value_props_value_aefe5006.Error(), "R002", "", "Partial Render() error for partials_inner_8c3dbfdd", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_inner_8c3dbfddErr_inner_outer_value_42_669718d0_value_props_value_aefe5006}, diagnostics
 	}
 	_ = partials_inner_8c3dbfddData_inner_outer_value_42_669718d0_value_props_value_aefe5006
 	_ = partials_inner_8c3dbfddMeta_inner_outer_value_42_669718d0_value_props_value_aefe5006

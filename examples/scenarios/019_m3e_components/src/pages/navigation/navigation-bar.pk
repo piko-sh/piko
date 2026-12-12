@@ -31,7 +31,7 @@
                 <section class="demo-section">
                     <h3 class="demo-subtitle">3 Items</h3>
                     <div class="demo-preview">
-                        <m3e-navigation-bar selectedIndex="0">
+                        <m3e-navigation-bar selected_index="0">
                             <button data-nav-item>
                                 <piko:svg src="@/lib/icons/home.svg" fill="currentColor" width="24" height="24"></piko:svg>
                                 <span>Home</span>
@@ -46,7 +46,7 @@
                             </button>
                         </m3e-navigation-bar>
                     </div>
-                    <pre class="demo-code"><code>&lt;m3e-navigation-bar selectedIndex="0"&gt;
+                    <pre class="demo-code"><code>&lt;m3e-navigation-bar selected_index="0"&gt;
   &lt;button data-nav-item&gt;
     &lt;piko:svg src="@/lib/icons/home.svg"&gt;&lt;/piko:svg&gt;
     &lt;span&gt;Home&lt;/span&gt;
@@ -66,7 +66,7 @@
                 <section class="demo-section">
                     <h3 class="demo-subtitle">4 Items</h3>
                     <div class="demo-preview">
-                        <m3e-navigation-bar selectedIndex="0">
+                        <m3e-navigation-bar selected_index="0">
                             <button data-nav-item>
                                 <piko:svg src="@/lib/icons/home.svg" fill="currentColor" width="24" height="24"></piko:svg>
                                 <span>Home</span>
@@ -85,7 +85,7 @@
                             </button>
                         </m3e-navigation-bar>
                     </div>
-                    <pre class="demo-code"><code>&lt;m3e-navigation-bar selectedIndex="0"&gt;
+                    <pre class="demo-code"><code>&lt;m3e-navigation-bar selected_index="0"&gt;
   &lt;button data-nav-item&gt;
     &lt;piko:svg src="@/lib/icons/home.svg"&gt;&lt;/piko:svg&gt;
     &lt;span&gt;Home&lt;/span&gt;
@@ -109,7 +109,7 @@
                 <section class="demo-section">
                     <h3 class="demo-subtitle">5 Items</h3>
                     <div class="demo-preview">
-                        <m3e-navigation-bar selectedIndex="0">
+                        <m3e-navigation-bar selected_index="0">
                             <button data-nav-item>
                                 <piko:svg src="@/lib/icons/home.svg" fill="currentColor" width="24" height="24"></piko:svg>
                                 <span>Home</span>
@@ -132,7 +132,7 @@
                             </button>
                         </m3e-navigation-bar>
                     </div>
-                    <pre class="demo-code"><code>&lt;m3e-navigation-bar selectedIndex="0"&gt;
+                    <pre class="demo-code"><code>&lt;m3e-navigation-bar selected_index="0"&gt;
   &lt;button data-nav-item&gt;
     &lt;piko:svg src="@/lib/icons/home.svg"&gt;&lt;/piko:svg&gt;
     &lt;span&gt;Home&lt;/span&gt;

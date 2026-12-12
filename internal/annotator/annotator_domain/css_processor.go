@@ -178,6 +178,17 @@ type processAndScopeParams struct {
 	startLocation ast_domain.Location
 }
 
+// cssScopeBlockSummary reports the scoping outcome and conservative selector filter for
+// one processed CSS block.
+type cssScopeBlockSummary struct {
+	// selectorFilter conservatively describes which elements in scopeID can match a
+	// surviving scoped rule.
+	selectorFilter annotator_dto.ScopeSelectorFilter
+
+	// styledScopeApplied is true when at least one surviving scoped rule targets scopeID.
+	styledScopeApplied bool
+}
+
 // ProcessAndScope processes and bundles a CSS block, then applies scoped CSS rules. This
 // is used for component-specific, non-global style blocks.
 //
@@ -188,6 +199,35 @@ type processAndScopeParams struct {
 // processing.
 // Returns error when the input validation fails.
 func (cp *CSSProcessor) ProcessAndScope(ctx context.Context, params *processAndScopeParams) ([]*ast_domain.Diagnostic, error) {
+	_, diagnostics, err := cp.processAndScopeWithSummary(ctx, params)
+	return diagnostics, err
+}
+
+// processAndScopeWithSummary processes and scopes a CSS block and reports whether at
+// least one surviving rule received a scoped selector for params.scopeID.
+//
+// Takes params (*processAndScopeParams) which contains the CSS block, scope ID, template,
+// and other processing options.
+//
+// Returns bool which is true when at least one scoped rule targeting params.scopeID
+// survived CSS processing.
+// Returns []*ast_domain.Diagnostic which contains any warnings or issues found.
+// Returns error when input validation fails.
+func (cp *CSSProcessor) processAndScopeWithSummary(ctx context.Context, params *processAndScopeParams) (bool, []*ast_domain.Diagnostic, error) {
+	summary, diagnostics, err := cp.processAndScopeWithFilter(ctx, params)
+	return summary.styledScopeApplied, diagnostics, err
+}
+
+// processAndScopeWithFilter scopes the CSS block in place and records which selectors
+// survive. A fatal import failure clears the block and returns diagnostics.
+//
+// Takes params (*processAndScopeParams) which contains the CSS block, scope ID, template,
+// and other processing options.
+//
+// Returns cssScopeBlockSummary which records surviving scoped rules and their filter.
+// Returns []*ast_domain.Diagnostic which contains any warnings or issues found.
+// Returns error when input validation fails.
+func (cp *CSSProcessor) processAndScopeWithFilter(ctx context.Context, params *processAndScopeParams) (cssScopeBlockSummary, []*ast_domain.Diagnostic, error) {
 	var l *logger_domain.Logger
 	ctx, l = logger_domain.From(ctx, log)
 	ctx, span, l := l.Span(ctx, "CSSProcessor.ProcessAndScope", logger_domain.String("scopeID", params.scopeID))
@@ -200,14 +240,14 @@ func (cp *CSSProcessor) ProcessAndScope(ctx context.Context, params *processAndS
 	}()
 
 	if err := cp.validateCSSProcessingInputs(ctx, params.template, params.cssBlock, params.scopeID); err != nil {
-		return nil, fmt.Errorf("validating CSS processing inputs: %w", err)
+		return cssScopeBlockSummary{}, nil, fmt.Errorf("validating CSS processing inputs: %w", err)
 	}
 
 	trimmed := strings.TrimSpace(*params.cssBlock)
 	if trimmed == "" {
 		l.Trace(ctx, "Empty CSS block, nothing to scope")
 		*params.cssBlock = ""
-		return nil, nil
+		return cssScopeBlockSummary{}, nil, nil
 	}
 
 	preprocessed, markers := preprocessScopingPseudoClasses(trimmed)
@@ -218,16 +258,17 @@ func (cp *CSSProcessor) ProcessAndScope(ctx context.Context, params *processAndS
 		CSSScopeErrorCount.Add(ctx, 1)
 		l.Error(ctx, "Failed to scope CSS with fatal error during import resolution")
 		*params.cssBlock = ""
-		return inlinerDiags, nil
+		return cssScopeBlockSummary{}, inlinerDiags, nil
 	}
 
-	*params.cssBlock = string(cp.transformAndPrintCSS(tree, params.scopeID, params.template, markers))
+	printedCSS, summary := cp.transformAndPrintCSS(tree, params.scopeID, params.template, markers)
+	*params.cssBlock = string(printedCSS)
 
 	l.Trace(ctx, "CSS scoped and bundled successfully",
 		logger_domain.Int("inputSize", len(trimmed)),
 		logger_domain.Int("outputSize", len(*params.cssBlock)),
 	)
-	return inlinerDiags, nil
+	return summary, inlinerDiags, nil
 }
 
 // validateCSSProcessingInputs checks that all required inputs are present.
@@ -256,11 +297,18 @@ func (*CSSProcessor) validateCSSProcessingInputs(ctx context.Context, template *
 // Takes markers (*scopingMarkers) which tracks elements that need scope attributes.
 //
 // Returns []byte which is the printed CSS output.
-func (cp *CSSProcessor) transformAndPrintCSS(tree *css_ast.AST, scopeID string, template *ast_domain.TemplateAST, markers *scopingMarkers) []byte {
+// Returns cssScopeBlockSummary which records surviving scoped rules and their filter.
+func (cp *CSSProcessor) transformAndPrintCSS(tree *css_ast.AST, scopeID string, template *ast_domain.TemplateAST, markers *scopingMarkers) ([]byte, cssScopeBlockSummary) {
 	transformer := newCSSScopeTransformer(scopeID, template, tree.Symbols)
 	transformer.markers = markers
 	transformer.transform(tree.Rules)
 	tree.Rules = cssinliner.CleanCSSTree(tree.Rules)
+	styledScopeApplied := transformer.styledScopeApplied && rulesContainScopeID(tree.Rules, scopeID, 0)
+
+	var selectorFilter annotator_dto.ScopeSelectorFilter
+	if styledScopeApplied {
+		selectorFilter = transformer.selectorFilter.build()
+	}
 
 	options := cp.processor.GetOptions()
 	symMap := es_ast.NewSymbolMap(1)
@@ -270,7 +318,10 @@ func (cp *CSSProcessor) transformAndPrintCSS(tree *css_ast.AST, scopeID string, 
 		ASCIIOnly:        options.ASCIIOnly,
 	}
 
-	return css_printer.Print(*tree, symMap, printOpts).CSS
+	return css_printer.Print(*tree, symMap, printOpts).CSS, cssScopeBlockSummary{
+		selectorFilter:     selectorFilter,
+		styledScopeApplied: styledScopeApplied,
+	}
 }
 
 // scopingMarkers holds information about :global() and :deep() pseudo-classes that were
@@ -305,26 +356,53 @@ func scopeDescendant(selector css_ast.ComplexSelector, scopeID string, location 
 	return css_ast.ComplexSelector{Selectors: newComps}
 }
 
-// scopeDirect adds a scope attribute to each compound selector in a complex selector
-// chain.
+// scopeDirect restricts each compound selector to the partial's scope.
 //
-// This maintains proper CSS isolation: each element in a descendant chain must have the
-// scope attribute to match. Elements like html, body, or those with :root are skipped
-// since they exist outside partial boundaries.
-//
-// The scope attribute is placed before any pseudo-class selectors to keep the correct
-// specificity order.
+// Selectors for html, body and :root stay unscoped because they can match outside the
+// partial.
 //
 // Takes selector (css_ast.ComplexSelector) which is the selector to scope.
 // Takes scopeID (string) which is the unique identifier for the scope.
 //
-// Returns css_ast.ComplexSelector which is a cloned selector with the scope attribute
-// added to each suitable compound selector.
+// Returns css_ast.ComplexSelector which holds the scoped copy, or the empty input as is.
 func scopeDirect(selector css_ast.ComplexSelector, scopeID string) css_ast.ComplexSelector {
+	out, _ := scopeDirectWithStatus(selector, scopeID)
+	return out
+}
+
+// scopeDirectWithStatus adds a scope attribute to each suitable compound selector and
+// reports whether at least one compound received the scope attribute.
+//
+// Takes selector (css_ast.ComplexSelector) which is the selector to scope.
+// Takes scopeID (string) which is the unique identifier for the scope.
+//
+// Returns css_ast.ComplexSelector which is the updated selector.
+// Returns bool which is true when at least one compound selector was scoped.
+func scopeDirectWithStatus(selector css_ast.ComplexSelector, scopeID string) (css_ast.ComplexSelector, bool) {
+	return scopeDirectWithFilter(selector, scopeID, nil, nil)
+}
+
+// scopeDirectWithFilter adds a scope attribute to each suitable compound selector,
+// recording every scoped compound into filter when non-nil.
+//
+// Takes selector (css_ast.ComplexSelector) which is the selector to scope.
+// Takes scopeID (string) which is the unique identifier for the scope.
+// Takes filter (*scopeSelectorFilterBuilder) which receives scoped compounds, or nil.
+// Takes symbols ([]es_ast.Symbol) which resolves class and ID symbol names.
+//
+// Returns css_ast.ComplexSelector which is the updated selector.
+// Returns bool which is true when at least one compound selector was scoped.
+func scopeDirectWithFilter(
+	selector css_ast.ComplexSelector,
+	scopeID string,
+	filter *scopeSelectorFilterBuilder,
+	symbols []es_ast.Symbol,
+) (css_ast.ComplexSelector, bool) {
 	if len(selector.Selectors) == 0 {
-		return selector
+		return selector, false
 	}
 	out := selector.Clone()
+	applied := false
 
 	for i := range out.Selectors {
 		comp := &out.Selectors[i]
@@ -333,10 +411,12 @@ func scopeDirect(selector css_ast.ComplexSelector, scopeID string) css_ast.Compl
 			continue
 		}
 
+		filter.recordCompound(comp, symbols)
 		addScopeToCompound(comp, scopeID)
+		applied = true
 	}
 
-	return out
+	return out, applied
 }
 
 // shouldSkipCompoundScoping checks if a compound selector should not be scoped.

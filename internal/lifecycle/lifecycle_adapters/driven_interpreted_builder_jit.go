@@ -252,6 +252,8 @@ func (o *InterpretedBuildOrchestrator) collectJITSources(
 		}
 	}
 
+	mergePackageMaps(packages, o.supportPackages)
+
 	return packages, compiledDirtyCode
 }
 

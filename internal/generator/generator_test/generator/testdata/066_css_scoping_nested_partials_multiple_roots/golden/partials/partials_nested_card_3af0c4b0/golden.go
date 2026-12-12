@@ -35,7 +35,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -75,6 +75,7 @@ var (
 func init() {
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("<div p-key=\"r.0\" class=\"nested-card\" partial=\"partials_nested_card_3af0c4b0\" partial_name=\"nested_card\"><h3 partial=\"partials_nested_card_3af0c4b0\" p-key=\"r.0:0\" class=\"nested-title\">Nested Card Title</h3><p partial=\"partials_nested_card_3af0c4b0\" p-key=\"r.0:1\" class=\"nested-content\">This text should be RED due to nested_card&#39;s scoped CSS</p><div partial=\"partials_nested_card_3af0c4b0\" p-key=\"r.0:2\" class=\"nested-highlight\">This should have yellow background</div></div>")
 }
 func init() {

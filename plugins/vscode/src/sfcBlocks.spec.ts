@@ -283,8 +283,9 @@ describe('script classification', () => {
 describe('findBlockAtOffset', () => {
     const blocks = parseSfcBlocks(PK_PUBLIC_TEMPLATE);
 
-    it('returns undefined in the leading comment', () => {
-        expect(findBlockAtOffset(blocks, 5)).toBeUndefined();
+    it('returns undefined before the first block and between blocks', () => {
+        expect(findBlockAtOffset(blocks, 0)).toBeUndefined();
+        expect(findBlockAtOffset(blocks, PK_PUBLIC_TEMPLATE.indexOf('</template>') + '</template>'.length + 1)).toBeUndefined();
     });
 
     it('finds the template, including its tags', () => {

@@ -52,7 +52,7 @@ func TestOtterComponentCache_GetOrSet_CacheMissCallsLoader(t *testing.T) {
 		return expected, nil
 	}
 
-	result, err := cache.GetOrSet(context.Background(), "test-key", loader)
+	result, err := cache.GetOrSet(t.Context(), "test-key", loader)
 	require.NoError(t, err)
 	assert.Equal(t, expected, result)
 	assert.Equal(t, int32(1), loaderCallCount.Load())
@@ -73,11 +73,11 @@ func TestOtterComponentCache_GetOrSet_CacheHitSkipsLoader(t *testing.T) {
 		return expected, nil
 	}
 
-	firstResult, err := cache.GetOrSet(context.Background(), "same-key", loader)
+	firstResult, err := cache.GetOrSet(t.Context(), "same-key", loader)
 	require.NoError(t, err)
 	assert.Equal(t, expected, firstResult)
 
-	secondResult, err := cache.GetOrSet(context.Background(), "same-key", loader)
+	secondResult, err := cache.GetOrSet(t.Context(), "same-key", loader)
 	require.NoError(t, err)
 	assert.Equal(t, expected, secondResult)
 
@@ -94,7 +94,7 @@ func TestOtterComponentCache_GetOrSet_LoaderErrorPropagates(t *testing.T) {
 		return nil, loaderError
 	}
 
-	result, err := cache.GetOrSet(context.Background(), "error-key", loader)
+	result, err := cache.GetOrSet(t.Context(), "error-key", loader)
 	require.Error(t, err)
 	assert.Nil(t, result)
 	assert.ErrorIs(t, err, loaderError)
@@ -110,14 +110,14 @@ func TestOtterComponentCache_GetOrSet_DifferentKeysCallLoaderSeparately(t *testi
 
 	var loaderCallCount atomic.Int32
 
-	resultA, err := cache.GetOrSet(context.Background(), "key-a", func(_ context.Context) (*annotator_dto.ParsedComponent, error) {
+	resultA, err := cache.GetOrSet(t.Context(), "key-a", func(_ context.Context) (*annotator_dto.ParsedComponent, error) {
 		loaderCallCount.Add(1)
 		return componentA, nil
 	})
 	require.NoError(t, err)
 	assert.Equal(t, componentA, resultA)
 
-	resultB, err := cache.GetOrSet(context.Background(), "key-b", func(_ context.Context) (*annotator_dto.ParsedComponent, error) {
+	resultB, err := cache.GetOrSet(t.Context(), "key-b", func(_ context.Context) (*annotator_dto.ParsedComponent, error) {
 		loaderCallCount.Add(1)
 		return componentB, nil
 	})
@@ -139,13 +139,13 @@ func TestOtterComponentCache_Clear(t *testing.T) {
 		return expected, nil
 	}
 
-	_, err := cache.GetOrSet(context.Background(), "clear-key", loader)
+	_, err := cache.GetOrSet(t.Context(), "clear-key", loader)
 	require.NoError(t, err)
 	assert.Equal(t, int32(1), loaderCallCount.Load())
 
-	cache.Clear(context.Background())
+	cache.Clear(t.Context())
 
-	_, err = cache.GetOrSet(context.Background(), "clear-key", loader)
+	_, err = cache.GetOrSet(t.Context(), "clear-key", loader)
 	require.NoError(t, err)
 	assert.Equal(t, int32(2), loaderCallCount.Load())
 }
@@ -210,8 +210,8 @@ func TestOtterComponentCache_Sweep(t *testing.T) {
 	})
 
 	testCases := []struct {
-		key     string
 		want    *annotator_dto.ParsedComponent
+		key     string
 		present bool
 	}{
 		{key: "kept", want: kept, present: true},
@@ -242,4 +242,15 @@ func TestOtterComponentCache_SweepKeepsAComponentStoredConcurrently(t *testing.T
 	component, found := cache.cache.GetIfPresent("page")
 	require.True(t, found)
 	assert.Same(t, newer, component, "a parse stored while the sweep ran is not replaced by a copy of the older one")
+}
+
+func TestOtterComponentCache_Close(t *testing.T) {
+	t.Parallel()
+
+	cache := NewComponentCache()
+	closer, ok := cache.(interface{ Close() })
+	require.True(t, ok, "component cache should support Close")
+
+	assert.NotPanics(t, closer.Close)
+	assert.NotPanics(t, closer.Close, "repeated Close must be idempotent")
 }

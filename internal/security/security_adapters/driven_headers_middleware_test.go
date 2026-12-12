@@ -138,7 +138,7 @@ func TestSecurityHeadersMiddleware_SetSecurityHeaders(t *testing.T) {
 			w := httptest.NewRecorder()
 			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 
-			m.setSecurityHeaders(w, r)
+			m.setSecurityHeadersWithToken(w.Header(), r, "")
 
 			for header, expected := range tc.expectedHeader {
 				assert.Equal(t, expected, w.Header().Get(header), "header %s", header)
@@ -187,7 +187,7 @@ func TestSecurityHeadersMiddleware_CSP(t *testing.T) {
 			w := httptest.NewRecorder()
 			r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 
-			m.setCSPHeader(w.Header(), r)
+			m.setCSPHeaderWithToken(w.Header(), r, "")
 
 			if tc.absent {
 				assert.Empty(t, w.Header().Get("Content-Security-Policy"))
@@ -223,6 +223,36 @@ func TestSecurityHeadersMiddleware_CSP_RequestTokenReplacement(t *testing.T) {
 
 	assert.Equal(t, "test-token-123", capturedToken)
 	assert.Equal(t, "script-src 'nonce-test-token-123'", w.Header().Get("Content-Security-Policy"))
+}
+
+func TestSecurityHeadersMiddleware_CSP_RequestTokenOmittedWithoutPikoRequestCtx(t *testing.T) {
+	t.Parallel()
+
+	cspConfig := security_dto.CSPRuntimeConfig{
+		Policy:            "script-src {{REQUEST_TOKEN}}",
+		UsesRequestTokens: true,
+	}
+
+	generatorCalled := false
+	m := NewSecurityHeadersMiddleware(SecurityHeadersValues{}, false, cspConfig, ReportingValues{})
+	m.tokenGenerator = func() string {
+		generatorCalled = true
+		return "should-not-emit"
+	}
+
+	var capturedToken string
+	next := http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		capturedToken = daemon_dto.CSPTokenFromContext(r.Context())
+	})
+
+	w := httptest.NewRecorder()
+	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
+
+	m.Handler(next).ServeHTTP(w, r)
+
+	assert.False(t, generatorCalled, "token generator must not run when PikoRequestCtx is absent")
+	assert.Empty(t, capturedToken)
+	assert.Empty(t, w.Header().Get("Content-Security-Policy"))
 }
 
 func TestSecurityHeadersMiddleware_Handler_StripHeaders(t *testing.T) {
@@ -352,12 +382,11 @@ func TestHeaderStripperWriter_Flush(t *testing.T) {
 		t.Parallel()
 
 		recorder := httptest.NewRecorder()
-		writer := &headerStripperWriter{
-			ResponseWriter: recorder,
-		}
+		writer := acquireHeaderStripperWriter(recorder, true, true)
+		defer releaseHeaderStripperWriter(writer)
 
-		flusher, ok := http.ResponseWriter(writer).(http.Flusher)
-		require.True(t, ok, "headerStripperWriter must implement http.Flusher")
+		flusher, ok := writer.(http.Flusher)
+		require.True(t, ok, "flushing writer must be wrapped with http.Flusher")
 
 		_, err := writer.Write([]byte("data"))
 		require.NoError(t, err)
@@ -366,38 +395,155 @@ func TestHeaderStripperWriter_Flush(t *testing.T) {
 		assert.True(t, recorder.Flushed, "underlying recorder should be flushed")
 	})
 
-	t.Run("triggers implicit WriteHeader before flush", func(t *testing.T) {
+	t.Run("triggers implicit WriteHeader and strips headers before flush", func(t *testing.T) {
 		t.Parallel()
 
 		recorder := httptest.NewRecorder()
-		writer := &headerStripperWriter{
-			ResponseWriter: recorder,
-		}
+		recorder.Header().Set("Server", "Apache")
+		writer := acquireHeaderStripperWriter(recorder, true, true)
+		defer releaseHeaderStripperWriter(writer)
 
-		writer.Flush()
+		flusher, ok := writer.(http.Flusher)
+		require.True(t, ok)
+		flusher.Flush()
 
-		assert.True(t, writer.wroteHeader, "Flush should trigger implicit WriteHeader")
 		assert.Equal(t, http.StatusOK, recorder.Code)
+		assert.Empty(t, recorder.Header().Get("Server"))
+		assert.True(t, recorder.Flushed)
+	})
+
+	t.Run("omits http.Flusher when wrapping non-flushing writer", func(t *testing.T) {
+		t.Parallel()
+
+		underlying := &statusRecordingWriter{header: make(http.Header)}
+		writer := acquireHeaderStripperWriter(underlying, true, true)
+		defer releaseHeaderStripperWriter(writer)
+
+		_, implementsFlusher := writer.(http.Flusher)
+		assert.False(t, implementsFlusher, "non-flushing underlying writer must not be masked as http.Flusher")
+		assert.False(t, daemon_dto.SupportsFlushing(writer))
+		assert.ErrorIs(t, http.NewResponseController(writer).Flush(), http.ErrNotSupported)
+	})
+
+	t.Run("detects flusher through Unwrap chain", func(t *testing.T) {
+		t.Parallel()
+
+		recorder := httptest.NewRecorder()
+		pctx := &daemon_dto.PikoRequestCtx{ResponseWriter: recorder}
+		writer := acquireHeaderStripperWriter(pctx, true, true)
+		defer releaseHeaderStripperWriter(writer)
+
+		flusher, ok := writer.(http.Flusher)
+		require.True(t, ok)
+		flusher.Flush()
+		assert.True(t, recorder.Flushed)
 	})
 }
 
-func TestFormatCSPToken(t *testing.T) {
+func TestHeaderStripperWriter_WriteWholePagePreservesPriorStatus(t *testing.T) {
+	t.Parallel()
+
+	underlying := &statusRecordingWriter{header: make(http.Header)}
+	underlying.Header().Set("Server", "Apache")
+	writer := acquireHeaderStripperWriter(underlying, true, false)
+	defer releaseHeaderStripperWriter(writer)
+
+	writer.WriteHeader(http.StatusNotFound)
+	wholeWriter, ok := writer.(daemon_dto.WholePageWriter)
+	require.True(t, ok)
+	require.NoError(t, wholeWriter.WriteWholePage(0, []byte("<h>"), []byte("404"), []byte("<f>")))
+
+	assert.Equal(t, []int{http.StatusNotFound}, underlying.statuses)
+	assert.Empty(t, underlying.Header().Get("Server"))
+}
+
+func TestSecurityHeadersMiddleware_BuildDynamicCSP(t *testing.T) {
 	t.Parallel()
 
 	testCases := []struct {
 		name     string
-		input    string
+		policy   string
+		token    string
 		expected string
 	}{
-		{name: "normal token", input: "abc123", expected: "'nonce-abc123'"},
-		{name: "empty token", input: "", expected: "'nonce-'"},
-		{name: "base64 token", input: "dGVzdA==", expected: "'nonce-dGVzdA=='"},
+		{
+			name:     "single placeholder",
+			policy:   "script-src {{REQUEST_TOKEN}}",
+			token:    "abc123",
+			expected: "script-src 'nonce-abc123'",
+		},
+		{
+			name:     "multiple placeholders",
+			policy:   "script-src {{REQUEST_TOKEN}}; style-src {{REQUEST_TOKEN}}",
+			token:    "dGVzdA==",
+			expected: "script-src 'nonce-dGVzdA=='; style-src 'nonce-dGVzdA=='",
+		},
+		{
+			name:     "empty token",
+			policy:   "script-src {{REQUEST_TOKEN}}",
+			token:    "",
+			expected: "script-src 'nonce-'",
+		},
 	}
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			assert.Equal(t, tc.expected, formatCSPToken(tc.input))
+
+			m := NewSecurityHeadersMiddleware(SecurityHeadersValues{}, false, security_dto.CSPRuntimeConfig{
+				Policy:            tc.policy,
+				UsesRequestTokens: true,
+			}, ReportingValues{})
+			assert.Equal(t, tc.expected, m.buildDynamicCSP(tc.token))
 		})
 	}
+}
+
+type statusRecordingWriter struct {
+	header   http.Header
+	statuses []int
+}
+
+func (w *statusRecordingWriter) Header() http.Header       { return w.header }
+func (*statusRecordingWriter) Write(b []byte) (int, error) { return len(b), nil }
+func (w *statusRecordingWriter) WriteHeader(statusCode int) {
+	w.statuses = append(w.statuses, statusCode)
+}
+
+func TestHeaderStripperWriter_Interim1xxDoesNotLockFinalStatus(t *testing.T) {
+	t.Parallel()
+
+	for _, finalStatus := range []int{http.StatusOK, http.StatusNotFound} {
+		t.Run(http.StatusText(finalStatus), func(t *testing.T) {
+			t.Parallel()
+
+			underlying := &statusRecordingWriter{header: make(http.Header)}
+			underlying.Header().Set("Server", "Apache")
+			underlying.Header().Set("X-Powered-By", "Express")
+
+			writer := &headerStripperWriter{
+				ResponseWriter: underlying,
+				stripServer:    true,
+				stripPoweredBy: true,
+			}
+
+			writer.WriteHeader(http.StatusEarlyHints)
+			assert.False(t, writer.wroteHeader, "103 Early Hints must not commit headers")
+
+			writer.WriteHeader(finalStatus)
+			assert.True(t, writer.wroteHeader)
+			assert.Equal(t, []int{http.StatusEarlyHints, finalStatus}, underlying.statuses)
+			assert.Empty(t, underlying.Header().Get("Server"))
+			assert.Empty(t, underlying.Header().Get("X-Powered-By"))
+		})
+	}
+}
+
+func TestGenerateSecureToken(t *testing.T) {
+	t.Parallel()
+
+	first := generateSecureToken()
+	second := generateSecureToken()
+	assert.NotEmpty(t, first)
+	assert.NotEqual(t, first, second)
 }

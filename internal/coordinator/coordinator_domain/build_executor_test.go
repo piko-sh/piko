@@ -250,9 +250,9 @@ func TestFailedBuild_KeepsTheLastSuccessfulResult(t *testing.T) {
 	h.service.updateStatus(ctx, stateReady, good, nil, "good-build")
 
 	partial := &annotator_dto.ProjectAnnotationResult{AnnotatedComponentCount: 1}
-	_, err := h.service.handleSemanticError(ctx, &annotator_domain.SemanticError{}, partial, nil, nil,
+	_, err := h.service.handleSemanticError(ctx, &annotator_dto.SemanticError{}, partial, nil, nil,
 		&coordinator_dto.BuildRequest{EntryPoints: h.entryPoints, CausationID: "failed-build"})
-	_, isSemantic := errors.AsType[*annotator_domain.SemanticError](err)
+	_, isSemantic := errors.AsType[*annotator_dto.SemanticError](err)
 	require.True(t, isSemantic, "the build fails with the semantic error")
 
 	last, ok := h.service.GetLastSuccessfulBuild()

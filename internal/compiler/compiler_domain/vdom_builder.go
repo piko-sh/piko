@@ -43,6 +43,10 @@ type nodeBuildContext struct {
 	// moduleName is the Go module name for resolving @/ aliases in asset paths.
 	moduleName string
 
+	// artefactServePath is the URL path prefix assets are served under; empty means
+	// assetpath.DefaultServePath.
+	artefactServePath string
+
 	// booleanProps lists component properties that should be treated as boolean.
 	booleanProps []string
 }
@@ -238,10 +242,11 @@ func buildForLoopAST(
 
 	loopScope := copyLoopVarsWith(buildContext.loopVars, itemName, idxName)
 	innerBuildContext := &nodeBuildContext{
-		events:       buildContext.events,
-		loopVars:     loopScope,
-		booleanProps: buildContext.booleanProps,
-		moduleName:   buildContext.moduleName,
+		events:            buildContext.events,
+		loopVars:          loopScope,
+		booleanProps:      buildContext.booleanProps,
+		moduleName:        buildContext.moduleName,
+		artefactServePath: buildContext.artefactServePath,
 	}
 	mapBodyExpr, err := buildNodeAST(ctx, clone, innerBuildContext)
 	if err != nil {

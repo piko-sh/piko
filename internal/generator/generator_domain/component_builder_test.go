@@ -33,8 +33,9 @@ import (
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/midend/midend_domain"
+	"piko.sh/piko/internal/midend/midend_dto"
 	"piko.sh/piko/internal/workbudget"
 )
 
@@ -254,10 +255,12 @@ func TestComponentArtefactBuilder_BuildEmitsComponentsInParallelUnderTheBudget(t
 	var started sync.WaitGroup
 	started.Add(2)
 	rendezvous := make(chan struct{})
-	go func() {
+	var rendezvousCloser sync.WaitGroup
+	rendezvousCloser.Go(func() {
 		started.Wait()
 		close(rendezvous)
-	}()
+	})
+	defer rendezvousCloser.Wait()
 	factory := &mockCodeEmitterFactory{NewEmitterFunc: func() CodeEmitterPort {
 		return &mockCodeEmitter{EmitCodeFunc: func(ctx context.Context, _ *annotator_dto.AnnotationResult, request generator_dto.GenerateRequest) ([]byte, []*ast_domain.Diagnostic, error) {
 			started.Done()
@@ -284,11 +287,11 @@ func TestComponentArtefactBuilder_BuildRejectsPrerenderingWithoutHoisting(t *tes
 	t.Parallel()
 
 	factory := &countingEmitterFactory{}
-	policy := generator_dto.InterpretedPolicy(generator_dto.EmissionSettings{Prerendering: true})
+	policy := generator_dto.InterpretedPolicy(generator_dto.EmissionSettings{Prerendering: midend_dto.KindsOf(midend_dto.ComponentPage, midend_dto.ComponentPartial)})
 
 	_, _, err := newTestBuilder(t, factory).Build(t.Context(), builderTestResult([]string{"a"}, "a"), policy)
 
-	require.ErrorIs(t, err, optimisation.ErrPassRequirement)
+	require.ErrorIs(t, err, midend_domain.ErrPassRequirement)
 	assert.Empty(t, factory.requests, "nothing is emitted")
 }
 
@@ -296,11 +299,11 @@ func TestComponentArtefactBuilder_BuildRejectsPrerenderingWithoutARenderer(t *te
 	t.Parallel()
 
 	factory := &countingEmitterFactory{}
-	policy := generator_dto.InterpretedPolicy(generator_dto.EmissionSettings{StaticHoisting: true, Prerendering: true})
+	policy := generator_dto.InterpretedPolicy(generator_dto.EmissionSettings{StaticHoisting: midend_dto.AllKinds, Prerendering: midend_dto.KindsOf(midend_dto.ComponentPage, midend_dto.ComponentPartial)})
 
 	_, _, err := newTestBuilder(t, factory).Build(t.Context(), builderTestResult([]string{"a"}, "a"), policy)
 
-	require.ErrorIs(t, err, optimisation.ErrMissingStaticRenderer)
+	require.ErrorIs(t, err, midend_domain.ErrMissingStaticRenderer)
 	assert.Empty(t, factory.requests, "nothing is emitted")
 }
 
@@ -478,14 +481,14 @@ func TestComponentArtefactBuilder_CompileClientScript(t *testing.T) {
 	}
 
 	tests := []struct {
-		component           *annotator_dto.VirtualComponent
 		emitterError        error
-		wantTarget          generator_dto.ClientScriptTarget
+		component           *annotator_dto.VirtualComponent
 		name                string
 		script              string
 		emitterID           string
 		wantID              string
 		wantPage            string
+		wantTarget          generator_dto.ClientScriptTarget
 		wantCalls           int
 		wantErrorDiagnostic bool
 	}{
@@ -608,11 +611,11 @@ func TestWitness_AnIncompleteComponentFailsEveryOrigin(t *testing.T) {
 }
 
 type resultRecordingEmitter struct {
-	record func(optimised *optimisation.Result)
+	record func(compiled *midend_dto.CompileResult)
 }
 
-func (e *resultRecordingEmitter) EmitCode(_ context.Context, _ *annotator_dto.AnnotationResult, optimised *optimisation.Result, _ generator_dto.GenerateRequest) ([]byte, []*ast_domain.Diagnostic, error) {
-	e.record(optimised)
+func (e *resultRecordingEmitter) EmitCode(_ context.Context, _ *annotator_dto.AnnotationResult, compiled *midend_dto.CompileResult, _ generator_dto.GenerateRequest) ([]byte, []*ast_domain.Diagnostic, error) {
+	e.record(compiled)
 	return []byte("package gen"), nil, nil
 }
 
@@ -622,12 +625,12 @@ func (*resultRecordingEmitter) EmissionStats() generator_dto.EmissionStats {
 
 func TestComponentArtefactBuilder_TheOptimisedTemplateIsReleasedWhenEmissionReturns(t *testing.T) {
 	var mutex sync.Mutex
-	var emitted []weak.Pointer[optimisation.Result]
+	var emitted []weak.Pointer[midend_dto.CompileResult]
 	factory := &mockCodeEmitterFactory{NewEmitterFunc: func() CodeEmitterPort {
-		return &resultRecordingEmitter{record: func(optimised *optimisation.Result) {
+		return &resultRecordingEmitter{record: func(compiled *midend_dto.CompileResult) {
 			mutex.Lock()
 			defer mutex.Unlock()
-			emitted = append(emitted, weak.Make(optimised))
+			emitted = append(emitted, weak.Make(compiled))
 		}}
 	}}
 	project := builderTestResult([]string{"a", "b"}, "a", "b")
@@ -646,4 +649,41 @@ func TestComponentArtefactBuilder_TheOptimisedTemplateIsReleasedWhenEmissionRetu
 		assert.Nil(t, pointer.Value(), "nothing keeps a stage result once its component is emitted")
 	}
 	assert.Len(t, artefacts, 2)
+}
+
+func TestWithStageCounts_ReportsTheHTMLLowering(t *testing.T) {
+	t.Parallel()
+
+	compiled := &midend_dto.CompileResult{
+		Stream: &midend_dto.StreamProgram{},
+		Stats: midend_dto.LoweringStats{
+			LoweredNodes: 5,
+			HoleCount:    2,
+			HoleNodes:    7,
+		},
+		Verdict: midend_dto.VerdictHTML,
+	}
+
+	stats := withStageCounts(t.Context(), generator_dto.EmissionStats{ComponentsEmitted: 1}, compiled)
+
+	assert.Equal(t, generator_dto.EmissionStats{ComponentsEmitted: 1, HTMLIslands: 2, HTMLIslandNodes: 7, HTMLLoweredNodes: 5}, stats)
+}
+
+func TestWithStageCounts_CountsACachePolicyFallback(t *testing.T) {
+	t.Parallel()
+
+	compiled := &midend_dto.CompileResult{Verdict: midend_dto.VerdictTreeCachePolicy}
+
+	stats := withStageCounts(t.Context(), generator_dto.EmissionStats{}, compiled)
+
+	assert.Equal(t, 1, stats.HTMLCachePolicyFallbacks)
+	assert.Zero(t, stats.HTMLIslands)
+}
+
+func TestWithStageCounts_LeavesTheTreeTargetUncounted(t *testing.T) {
+	t.Parallel()
+
+	stats := withStageCounts(t.Context(), generator_dto.EmissionStats{}, &midend_dto.CompileResult{})
+
+	assert.Equal(t, generator_dto.EmissionStats{}, stats)
 }

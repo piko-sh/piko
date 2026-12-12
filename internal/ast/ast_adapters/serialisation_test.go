@@ -41,6 +41,23 @@ const (
 	decodeAllocationBaseBytes           = 4 << 20
 )
 
+type astDecoder struct {
+	fn   func(context.Context, []byte) (*ast_domain.TemplateAST, error)
+	name string
+}
+
+func TestEncodeAST_RefusesADirectBody(t *testing.T) {
+	tree := &ast_domain.TemplateAST{DirectBody: func(*ast_domain.DirectEmitContext) {}}
+
+	encoded, err := EncodeAST(tree)
+	require.ErrorIs(t, err, ast_domain.ErrDirectBodyNotSerialisable)
+	assert.Nil(t, encoded)
+
+	encoded, err = EncodeAnnotatedTemplate(AnnotatedTemplate{AST: tree})
+	require.ErrorIs(t, err, ast_domain.ErrDirectBodyNotSerialisable)
+	assert.Nil(t, encoded)
+}
+
 func TestDecodeAST_CorruptData(t *testing.T) {
 	encoded := encodeCorruptionTestTemplate(t)
 	headerSize := len(encoded) - len(mustUnpackPayload(t, encoded))
@@ -77,7 +94,7 @@ func TestDecodeAST_CorruptData(t *testing.T) {
 			corrupt := testCase.mutate(append([]byte(nil), encoded...))
 
 			for _, decode := range astDecoders() {
-				ast, err := decode.fn(context.Background(), corrupt)
+				ast, err := decode.fn(t.Context(), corrupt)
 				if err != nil {
 					assert.Nil(t, ast, decode.name)
 					assert.NotContains(t, err.Error(), "goroutine", decode.name)
@@ -106,7 +123,7 @@ func TestDecodeAST_CorruptPayloadErrorsAreSentinel(t *testing.T) {
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
 			for _, decode := range astDecoders() {
-				ast, err := decode.fn(context.Background(), testCase.data)
+				ast, err := decode.fn(t.Context(), testCase.data)
 				require.Error(t, err, decode.name)
 				assert.ErrorIs(t, err, errCorruptAST, decode.name)
 				assert.Nil(t, ast, decode.name)
@@ -134,7 +151,7 @@ func TestDecodeAST_EveryByteCorruptedStaysBounded(t *testing.T) {
 			corrupt[offset] = replacement
 
 			for _, decode := range astDecoders() {
-				allocated, err := measureDecodeAllocation(decode.fn, corrupt)
+				allocated, err := measureDecodeAllocation(t.Context(), decode.fn, corrupt)
 				require.LessOrEqualf(t, allocated, allocationLimit,
 					"%s allocated %d bytes for a %d byte buffer with byte %d set to %#x",
 					decode.name, allocated, len(corrupt), offset, replacement)
@@ -161,7 +178,7 @@ func TestDecodeAST_SchemaVersionMismatch(t *testing.T) {
 	encoded[0] ^= 0xff
 
 	for _, decode := range astDecoders() {
-		ast, err := decode.fn(context.Background(), encoded)
+		ast, err := decode.fn(t.Context(), encoded)
 		require.ErrorIs(t, err, errASTSchemaVersionMismatch, decode.name)
 		assert.NotErrorIs(t, err, errCorruptAST, decode.name)
 		assert.Nil(t, ast, decode.name)
@@ -202,17 +219,12 @@ func TestDecodeAST_ParsedTemplateRoundTrip(t *testing.T) {
 	encoded := encodeCorruptionTestTemplate(t)
 
 	for _, decode := range astDecoders() {
-		ast, err := decode.fn(context.Background(), encoded)
+		ast, err := decode.fn(t.Context(), encoded)
 		require.NoError(t, err, decode.name)
 		require.NotNil(t, ast, decode.name)
 		require.Len(t, ast.RootNodes, 1, decode.name)
 		assert.Equal(t, "div", ast.RootNodes[0].TagName, decode.name)
 	}
-}
-
-type astDecoder struct {
-	fn   func(context.Context, []byte) (*ast_domain.TemplateAST, error)
-	name string
 }
 
 func astDecoders() []astDecoder {
@@ -225,7 +237,7 @@ func astDecoders() []astDecoder {
 func encodeCorruptionTestTemplate(t *testing.T) []byte {
 	t.Helper()
 
-	tree, err := ast_domain.Parse(context.Background(), corruptionTestTemplate, "corrupt.pk", nil)
+	tree, err := ast_domain.Parse(t.Context(), corruptionTestTemplate, "corrupt.pk", nil)
 	require.NoError(t, err)
 
 	encoded, err := EncodeAST(tree)
@@ -248,10 +260,10 @@ func flipByteAt(offset int) func([]byte) []byte {
 	}
 }
 
-func measureDecodeAllocation(decode func(context.Context, []byte) (*ast_domain.TemplateAST, error), data []byte) (uint64, error) {
+func measureDecodeAllocation(ctx context.Context, decode func(context.Context, []byte) (*ast_domain.TemplateAST, error), data []byte) (uint64, error) {
 	var before, after runtime.MemStats
 	runtime.ReadMemStats(&before)
-	_, err := decode(context.Background(), data)
+	_, err := decode(ctx, data)
 	runtime.ReadMemStats(&after)
 	return after.TotalAlloc - before.TotalAlloc, err
 }

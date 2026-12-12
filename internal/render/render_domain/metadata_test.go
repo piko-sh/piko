@@ -19,6 +19,8 @@
 package render_domain
 
 import (
+	"fmt"
+	"math/rand/v2"
 	"sort"
 	"strings"
 	"testing"
@@ -29,6 +31,11 @@ import (
 	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/daemon/daemon_frontend"
 	"piko.sh/piko/internal/render/render_dto"
+)
+
+const (
+	spriteDeterminismSymbols = 6
+	spriteDeterminismRepeats = 4
 )
 
 func TestBuildSvgSpriteSheet_CollectsSymbols(t *testing.T) {
@@ -751,4 +758,118 @@ func TestBuildPreloadLogic_LeavesTheCachedModuleListAlone(t *testing.T) {
 
 	assert.Equal(t, []string{"/lib/z.js", "/lib/a.js"}, cached,
 		"the module list belongs to a shared cache entry and must not be sorted in place")
+}
+
+func spriteDeterminismEntry(namespace string, index int) svgSymbolEntry {
+	id := fmt.Sprintf("%s-icon-%d", namespace, index)
+	if index%2 == 0 {
+		return svgSymbolEntry{
+			id:           id,
+			staticSymbol: fmt.Sprintf(`<symbol id="%s" viewBox="0 0 %d %d"><path d="M0 %d"/></symbol>`, id, index+1, index+1, index),
+		}
+	}
+	data := &ParsedSvgData{
+		InnerHTML:  fmt.Sprintf(`<defs><linearGradient id="g%d"/></defs><rect fill="url(#g%d)" width="%d"/>`, index, index, index),
+		Attributes: []ast_domain.HTMLAttribute{{Name: "viewBox", Value: "0 0 24 24"}},
+	}
+	data.CachedSymbol, data.CachedDefs, _ = ComputeSymbolAndDefs(id, data)
+	return svgSymbolEntry{id: id, data: data}
+}
+
+func expectedSpriteSheet(entries []svgSymbolEntry) string {
+	if len(entries) == 0 {
+		return ""
+	}
+	seen := make(map[string]struct{}, len(entries))
+	var defs, symbols strings.Builder
+	for _, entry := range entries {
+		if _, duplicate := seen[entry.id]; duplicate {
+			continue
+		}
+		seen[entry.id] = struct{}{}
+		if entry.data != nil {
+			defs.WriteString(entry.data.CachedDefs)
+			symbols.WriteString(entry.data.CachedSymbol)
+			continue
+		}
+		defs.WriteString(entry.staticDefs)
+		symbols.WriteString(entry.staticSymbol)
+	}
+	var sheet strings.Builder
+	sheet.WriteString(spriteSheetOpenTag)
+	if defs.Len() > 0 {
+		sheet.WriteString("<defs>" + defs.String() + "</defs>")
+	}
+	sheet.WriteString(symbols.String() + "</svg>")
+	return sheet.String()
+}
+
+func buildSpriteSheetFor(t *testing.T, entries []svgSymbolEntry) string {
+	t.Helper()
+	rctx := NewTestRenderContextBuilder().Build()
+	for _, entry := range entries {
+		rctx.recordSVGSymbol(entry)
+	}
+	sheet, err := NewTestOrchestratorBuilder().Build().buildSvgSpriteSheet(rctx)
+	require.NoError(t, err)
+	return strings.Clone(sheet)
+}
+
+func spriteRegistrations(namespace string, order []byte) []svgSymbolEntry {
+	entries := make([]svgSymbolEntry, 0, len(order))
+	for _, selector := range order {
+		entries = append(entries, spriteDeterminismEntry(namespace, int(selector)%spriteDeterminismSymbols))
+	}
+	return entries
+}
+
+func assertSpriteSheetIsDeterministic(t *testing.T, namespace string, order []byte, seed uint64) {
+	t.Helper()
+	random := rand.New(rand.NewPCG(seed, seed^0x2545f4914f6cdd1d))
+	shuffled := append([]byte(nil), order...)
+	for range spriteDeterminismRepeats {
+		entries := spriteRegistrations(namespace, shuffled)
+		want := expectedSpriteSheet(entries)
+		for range spriteDeterminismRepeats {
+			assert.Equal(t, want, buildSpriteSheetFor(t, entries), "registration order %v", shuffled)
+		}
+		random.Shuffle(len(shuffled), func(i, j int) { shuffled[i], shuffled[j] = shuffled[j], shuffled[i] })
+	}
+}
+
+func TestBuildSvgSpriteSheet_IsDeterministicForEveryRegistrationOrder(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name  string
+		order []byte
+	}{
+		{name: "no symbols", order: nil},
+		{name: "one static symbol", order: []byte{0}},
+		{name: "one symbol with definitions", order: []byte{1}},
+		{name: "every symbol once", order: []byte{0, 1, 2, 3, 4, 5}},
+		{name: "repeated symbols", order: []byte{3, 0, 3, 5, 0, 1, 5}},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			assertSpriteSheetIsDeterministic(t, "sprite-order-"+testCase.name, testCase.order, 1)
+		})
+	}
+}
+
+func FuzzBuildSvgSpriteSheet_IsDeterministicForEveryRegistrationOrder(f *testing.F) {
+	f.Add([]byte{}, uint64(1))
+	f.Add([]byte{0, 1, 2, 3, 4, 5}, uint64(2))
+	f.Add([]byte{5, 4, 3, 2, 1, 0}, uint64(3))
+	f.Add([]byte{3, 0, 3, 5, 0, 1, 5}, uint64(4))
+	f.Add([]byte{1, 1, 1, 1}, uint64(5))
+
+	f.Fuzz(func(t *testing.T, order []byte, seed uint64) {
+		if len(order) > 64 {
+			t.Skip("long sequences add nothing over short ones")
+		}
+		assertSpriteSheetIsDeterministic(t, "sprite-fuzz", order, seed)
+	})
 }

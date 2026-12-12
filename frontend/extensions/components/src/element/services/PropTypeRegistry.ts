@@ -28,7 +28,10 @@ export interface PropTypeRegistry {
     /** Gets all registered property names. */
     getPropertyNames(): string[];
 
-    /** Derives the list of observed attribute names from prop types. */
+    /**
+     * Lists the observed names and aliases for registered
+     * properties.
+     */
     deriveObservedAttributes(): string[];
 
     /** Gets the default value for a property, evaluating factory functions to produce fresh values. */
@@ -40,7 +43,10 @@ export interface PropTypeRegistry {
     /** Converts a property name to attribute name (camelCase to kebab-case). */
     propertyToAttributeName(propertyName: string): string;
 
-    /** Converts an attribute name to property name (kebab-case to camelCase). */
+    /**
+     * Resolves a reflected attribute name or an unambiguous
+     * alias.
+     */
     attributeToPropertyName(attributeName: string): string;
 }
 
@@ -63,24 +69,82 @@ export function propertyToAttributeName(propertyName: string): string {
 }
 
 /**
- * Converts an attribute name to a property name (kebab-case to camelCase).
+ * Splits a property name into lowercase words at case or separator
+ * boundaries.
  *
- * Attempts to match against known propTypes first, then falls back to standard conversion.
- *
- * @param attributeName - The kebab-case attribute name.
- * @param propTypes - The registered property type definitions to match against.
- * @returns The camelCase property name.
+ * @param propertyName - The property name, such as `supportingText` or `prefix_text`.
+ * @returns The lowercase words, such as `['supporting', 'text']`.
  */
-function attributeToPropertyNameFn(
-    attributeName: string,
-    propTypes: Partial<Record<string, PropTypeDefinition>>
-): string {
+function propertyNameWords(propertyName: string): string[] {
+    return propertyName
+        .replace(/([a-z0-9])([A-Z])/g, '$1-$2')
+        .split(/[-_]+/)
+        .filter(word => word !== '')
+        .map(word => word.toLowerCase());
+}
+
+/**
+ * Lists the spellings accepted for a property's attribute.
+ * The reflected name comes first, followed by aliases such as the lowercase form HTML
+ * produces from a camelCase name.
+ *
+ * @param propertyName - The property name.
+ * @returns The attribute names, without duplicates.
+ */
+export function attributeNamesForProperty(propertyName: string): string[] {
+    const words = propertyNameWords(propertyName);
+    return [...new Set([
+        propertyToAttributeName(propertyName),
+        propertyName.toLowerCase(),
+        words.join('-'),
+        words.join('_'),
+        words.join('')
+    ])];
+}
+
+/**
+ * Maps accepted attribute names to registered properties.
+ * Reflected names take precedence. An alias shared by multiple properties is omitted.
+ *
+ * @param propTypes - The registered property type definitions.
+ * @returns The map from every accepted attribute name to its property.
+ */
+function buildAttributeLookup(propTypes: Partial<Record<string, PropTypeDefinition>>): Map<string, string> {
+    const names = new Map<string, string>();
+    const owners = new Map<string, string[]>();
     for (const propName in propTypes) {
-        if (propertyToAttributeName(propName) === attributeName) {
-            return propName;
+        for (const alias of attributeNamesForProperty(propName).slice(1)) {
+            const aliasOwners = owners.get(alias) ?? [];
+            if (!aliasOwners.includes(propName)) {
+                aliasOwners.push(propName);
+            }
+            owners.set(alias, aliasOwners);
+            names.set(alias, propName);
         }
     }
-    return attributeName.replace(/-([a-z])/g, (_match, letter: string) => letter.toUpperCase());
+    for (const [alias, aliasOwners] of owners) {
+        if (aliasOwners.length > 1) {
+            names.delete(alias);
+        }
+    }
+    for (const propName in propTypes) {
+        names.set(propertyToAttributeName(propName), propName);
+    }
+    return names;
+}
+
+/**
+ * Looks up an attribute name, then converts unknown kebab-case
+ * names to camelCase.
+ *
+ * @param attributeName - The attribute name as the element holds it.
+ * @param lookup - The map from accepted attribute names to property names.
+ * @returns The property name.
+ */
+function attributeToPropertyNameFn(attributeName: string, lookup: Map<string, string>): string {
+    return lookup.get(attributeName)
+        ?? lookup.get(attributeName.toLowerCase())
+        ?? attributeName.replace(/-([a-z])/g, (_match, letter: string) => letter.toUpperCase());
 }
 
 /**
@@ -118,6 +182,7 @@ export function shouldReflectProperty(propertyName: string, propDef: PropTypeDef
  */
 export function createPropTypeRegistry(options: PropTypeRegistryOptions): PropTypeRegistry {
     const propTypes: Partial<Record<string, PropTypeDefinition>> = options.propTypes ?? {};
+    const attributeLookup = buildAttributeLookup(propTypes);
 
     return {
         get(propertyName: string): PropTypeDefinition | undefined {
@@ -133,7 +198,7 @@ export function createPropTypeRegistry(options: PropTypeRegistryOptions): PropTy
             for (const propName in propTypes) {
                 const propDef = propTypes[propName];
                 if (shouldReflectProperty(propName, propDef)) {
-                    attributesToObserve.push(propertyToAttributeName(propName));
+                    attributesToObserve.push(...attributeNamesForProperty(propName).filter(name => attributeLookup.get(name) === propName));
                 }
             }
             return attributesToObserve;
@@ -156,7 +221,7 @@ export function createPropTypeRegistry(options: PropTypeRegistryOptions): PropTy
         propertyToAttributeName,
 
         attributeToPropertyName(attributeName: string): string {
-            return attributeToPropertyNameFn(attributeName, propTypes);
+            return attributeToPropertyNameFn(attributeName, attributeLookup);
         },
     };
 }

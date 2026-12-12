@@ -171,8 +171,12 @@ func (s *buildSeedSink) upsert(ctx context.Context, file lifecycle_domain.SeedFi
 	return nil
 }
 
-// publishSRIHash records the first variant SRI hash of an upserted artefact for the
+// publishSRIHash records the SRI hash of an upserted artefact's served source for the
 // frontend.
+//
+// The source is the one the registry serves (registry_dto.ArtefactMeta
+// .ServableVariantByID), so the published hash always matches the bytes a browser
+// receives for the artefact.
 //
 // Takes artefactID (string) which identifies the artefact.
 // Takes meta (*registry_dto.ArtefactMeta) which holds the stored artefact metadata, or is
@@ -181,11 +185,8 @@ func publishSRIHash(artefactID string, meta *registry_dto.ArtefactMeta) {
 	if meta == nil {
 		return
 	}
-	for i := range meta.ActualVariants {
-		if meta.ActualVariants[i].SRIHash != "" {
-			daemon_frontend.SetSRIHash(artefactID, meta.ActualVariants[i].SRIHash)
-			return
-		}
+	if source := meta.ServableVariantByID("source", ""); source != nil && source.SRIHash != "" {
+		daemon_frontend.SetSRIHash(artefactID, source.SRIHash)
 	}
 }
 

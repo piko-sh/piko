@@ -25,7 +25,7 @@ import (
 	"slices"
 
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
+	"piko.sh/piko/internal/midend/midend_domain/analysis"
 )
 
 // tryEmitCompositeExpression handles composite expressions such as identifiers, object
@@ -84,7 +84,7 @@ func (ee *expressionEmitter) emitTemplateLiteral(n *ast_domain.TemplateLiteral) 
 			nestedGoExpr, partPrereqs, partDiags = ee.emit(part.Expression)
 			allStmts = append(allStmts, partPrereqs...)
 			allDiags = append(allDiags, partDiags...)
-			currentPartGoExpr = ee.valueToString(nestedGoExpr, optimisation.AnnotationFromExpression(part.Expression))
+			currentPartGoExpr = ee.valueToString(nestedGoExpr, analysis.AnnotationFromExpression(part.Expression))
 		}
 
 		if i == 0 {
@@ -125,7 +125,7 @@ func (ee *expressionEmitter) emitTemplateLiteralParts(n *ast_domain.TemplateLite
 			nestedGoExpr, partPrereqs, partDiags := ee.emit(part.Expression)
 			allStmts = append(allStmts, partPrereqs...)
 			allDiags = append(allDiags, partDiags...)
-			parts = append(parts, ee.valueToString(nestedGoExpr, optimisation.AnnotationFromExpression(part.Expression)))
+			parts = append(parts, ee.valueToString(nestedGoExpr, analysis.AnnotationFromExpression(part.Expression)))
 		}
 	}
 
@@ -143,7 +143,7 @@ func (ee *expressionEmitter) emitObjectLiteral(n *ast_domain.ObjectLiteral) (goa
 	var allStmts []goast.Stmt
 	var allDiags []*ast_domain.Diagnostic
 
-	ann := optimisation.AnnotationFromExpression(n)
+	ann := analysis.AnnotationFromExpression(n)
 	var mapType goast.Expr = &goast.MapType{Key: cachedIdent("string"), Value: cachedIdent("any")}
 	if ann != nil && ann.ResolvedType != nil && ann.ResolvedType.TypeExpression != nil {
 		if mt, ok := ann.ResolvedType.TypeExpression.(*goast.MapType); ok {
@@ -177,7 +177,7 @@ func (ee *expressionEmitter) emitArrayLiteral(n *ast_domain.ArrayLiteral) (goast
 	var allStmts []goast.Stmt
 	var allDiags []*ast_domain.Diagnostic
 
-	ann := optimisation.AnnotationFromExpression(n)
+	ann := analysis.AnnotationFromExpression(n)
 	var arrayType goast.Expr = &goast.ArrayType{Elt: cachedIdent("any")}
 	if ann != nil && ann.ResolvedType != nil && ann.ResolvedType.TypeExpression != nil {
 		if at, ok := ann.ResolvedType.TypeExpression.(*goast.ArrayType); ok {

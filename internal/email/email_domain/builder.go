@@ -562,6 +562,7 @@ func DefaultPremailerOptions() premailer.Options {
 		Theme:                    nil,
 		LinkQueryParams:          nil,
 		ExternalCSS:              "",
+		RuleSetCache:             nil,
 		RemoveClasses:            false,
 		RemoveIDs:                false,
 		ResolvePseudoElements:    false,

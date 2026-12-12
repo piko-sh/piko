@@ -1608,6 +1608,10 @@ func (m *mockTrackingRenderer) RenderAST(_ context.Context, _ io.Writer, _ http.
 	return nil
 }
 
+func (*mockTrackingRenderer) RenderBody(_ context.Context, _ http.ResponseWriter, _ *http.Request, _ render_domain.RenderASTOptions) (*render_dto.RenderedBody, error) {
+	return nil, nil
+}
+
 func (m *mockTrackingRenderer) RenderEmail(_ context.Context, _ io.Writer, _ *http.Request, _ render_domain.RenderEmailOptions) ([]*email_dto.EmailAssetRequest, error) {
 	return nil, nil
 }
@@ -2917,5 +2921,136 @@ func TestSourceClassifier_WatchesEveryDirectoryDiscoveryReads(t *testing.T) {
 	for _, relPath := range []string{"emails/welcome.pk", "pdfs/invoice.pk", "e2e/pages/test.pk"} {
 		assert.True(t, classifier.IsRelevant(relPath), "%s must be relevant", relPath)
 		assert.True(t, classifier.IsCoreSource(relPath), "an edit to %s must trigger a rebuild", relPath)
+	}
+}
+
+type mockSubscribeCountingCoordinatorService struct {
+	mockTrackingCoordinatorService
+	subscribeCalls atomic.Int64
+}
+
+func (m *mockSubscribeCountingCoordinatorService) Subscribe(name string) (<-chan coordinator_domain.BuildNotification, coordinator_domain.UnsubscribeFunc) {
+	m.subscribeCalls.Add(1)
+	return m.mockTrackingCoordinatorService.Subscribe(name)
+}
+
+func TestLifecycleService_Start_SkipsBuildSubscriptionWithoutWatcher(t *testing.T) {
+	t.Parallel()
+
+	mockFS := NewMockFileSystem()
+	mockFS.AddDir("/project/pages")
+	mockFS.AddFile("/project/pages/home.pk", []byte("home page"))
+
+	coordinator := &mockSubscribeCountingCoordinatorService{}
+	dependencies := newLifecycleTestBuilder().GetDependencies()
+	dependencies.FileSystem = mockFS
+	dependencies.Resolver = &resolver_domain.MockResolver{
+		GetModuleNameFunc: func() string { return "test-module" },
+		GetBaseDirFunc:    func() string { return "/project" },
+	}
+	dependencies.PathsConfig.BaseDir = "/project"
+	dependencies.PathsConfig.PagesSourceDir = "pages"
+	dependencies.CoordinatorService = coordinator
+	dependencies.WatcherAdapter = nil
+
+	service := mustBuildLifecycleService(t, dependencies)
+
+	require.NoError(t, service.Start(t.Context()))
+	t.Cleanup(func() {
+		assert.NoError(t, service.Stop(context.WithoutCancel(t.Context())))
+	})
+
+	assert.Zero(t, coordinator.subscribeCalls.Load())
+	assert.Nil(t, service.unsubscribe)
+}
+
+func TestLifecycleService_Start_SubscribesForInterpretedRunnerWithoutWatcher(t *testing.T) {
+	t.Parallel()
+
+	mockFS := NewMockFileSystem()
+	mockFS.AddDir("/project/pages")
+
+	coordinator := &mockSubscribeCountingCoordinatorService{}
+	dependencies := newLifecycleTestBuilder().GetDependencies()
+	dependencies.FileSystem = mockFS
+	dependencies.Resolver = &resolver_domain.MockResolver{
+		GetModuleNameFunc: func() string { return "test-module" },
+		GetBaseDirFunc:    func() string { return "/project" },
+	}
+	dependencies.PathsConfig.BaseDir = "/project"
+	dependencies.PathsConfig.PagesSourceDir = "pages"
+	dependencies.CoordinatorService = coordinator
+	dependencies.WatcherAdapter = nil
+	dependencies.InterpretedOrchestrator = &mockTrackingInterpretedOrchestrator{}
+
+	service := mustBuildLifecycleService(t, dependencies)
+
+	require.NoError(t, service.Start(t.Context()))
+	t.Cleanup(func() {
+		assert.NoError(t, service.Stop(context.WithoutCancel(t.Context())))
+	})
+
+	assert.Equal(t, int64(1), coordinator.subscribeCalls.Load())
+	assert.NotNil(t, service.unsubscribe)
+}
+
+func TestLifecycleService_ConsumesBuildNotifications(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		configure func(dependencies *LifecycleServiceDependencies)
+		name      string
+		expected  bool
+	}{
+		{
+			name:      "no consumers",
+			configure: func(dependencies *LifecycleServiceDependencies) {},
+			expected:  false,
+		},
+		{
+			name: "file watcher",
+			configure: func(dependencies *LifecycleServiceDependencies) {
+				dependencies.WatcherAdapter = &MockFileSystemWatcher{}
+			},
+			expected: true,
+		},
+		{
+			name: "interpreted orchestrator",
+			configure: func(dependencies *LifecycleServiceDependencies) {
+				dependencies.InterpretedOrchestrator = &mockTrackingInterpretedOrchestrator{}
+			},
+			expected: true,
+		},
+		{
+			name: "dev-i publisher",
+			configure: func(dependencies *LifecycleServiceDependencies) {
+				dependencies.Publisher = newTestPublisher(&publisherFakes{})
+			},
+			expected: true,
+		},
+		{
+			name: "asset pipeline",
+			configure: func(dependencies *LifecycleServiceDependencies) {
+				dependencies.AssetPipeline = &mockTrackingAssetPipeline{}
+			},
+			expected: true,
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			dependencies := newLifecycleTestBuilder().GetDependencies()
+			dependencies.WatcherAdapter = nil
+			dependencies.InterpretedOrchestrator = nil
+			dependencies.AssetPipeline = nil
+			dependencies.Publisher = nil
+			testCase.configure(dependencies)
+
+			service := mustBuildLifecycleService(t, dependencies)
+
+			assert.Equal(t, testCase.expected, service.consumesBuildNotifications())
+		})
 	}
 }

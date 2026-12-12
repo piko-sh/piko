@@ -50,7 +50,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -855,89 +855,111 @@ func init() {
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0"}, pikoruntime.HTMLAttribute{Name: "id", Value: "test1-single-loop"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("<h2 partial=\"pages_main_594861c5\" p-key=\"r.0:0:0\">Single Loop</h2>")
 	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0:1"}}
 	staticAttrs_4 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}}
 	staticAttrs_5 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"}, pikoruntime.HTMLAttribute{Name: "id", Value: "test2-multiple-loops"}}
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
+	staticNode_2.IsHoisted = true
 	staticNode_2.PrerenderedHTML = []byte("<h2 partial=\"pages_main_594861c5\" p-key=\"r.0:1:0\">Multiple Loops</h2>")
 	staticAttrs_6 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:1"}}
 	staticAttrs_7 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2"}, pikoruntime.HTMLAttribute{Name: "id", Value: "test3-static-before"}}
 	staticNode_3 = &pikoruntime.TemplateNode{}
 	staticNode_3.NodeType = pikoruntime.NodeElement
+	staticNode_3.IsHoisted = true
 	staticNode_3.PrerenderedHTML = []byte("<h2 partial=\"pages_main_594861c5\" p-key=\"r.0:2:0\">Static Before Loop</h2>")
 	staticAttrs_8 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2:1"}}
 	staticNode_4 = &pikoruntime.TemplateNode{}
 	staticNode_4.NodeType = pikoruntime.NodeElement
+	staticNode_4.IsHoisted = true
 	staticNode_4.PrerenderedHTML = []byte("<span partial=\"pages_main_594861c5\" p-key=\"r.0:2:1:0\">Static First</span>")
 	staticAttrs_9 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:3"}, pikoruntime.HTMLAttribute{Name: "id", Value: "test4-static-after"}}
 	staticNode_5 = &pikoruntime.TemplateNode{}
 	staticNode_5.NodeType = pikoruntime.NodeElement
+	staticNode_5.IsHoisted = true
 	staticNode_5.PrerenderedHTML = []byte("<h2 partial=\"pages_main_594861c5\" p-key=\"r.0:3:0\">Static After Loop</h2>")
 	staticAttrs_10 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:3:1"}}
 	staticNode_6 = &pikoruntime.TemplateNode{}
 	staticNode_6.NodeType = pikoruntime.NodeElement
+	staticNode_6.IsHoisted = true
 	staticNode_6.PrerenderedHTML = []byte("<span partial=\"pages_main_594861c5\" p-key=\"r.0:3:1:1\">Static Last</span>")
 	staticAttrs_11 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:4"}, pikoruntime.HTMLAttribute{Name: "id", Value: "test5-static-around"}}
 	staticNode_7 = &pikoruntime.TemplateNode{}
 	staticNode_7.NodeType = pikoruntime.NodeElement
+	staticNode_7.IsHoisted = true
 	staticNode_7.PrerenderedHTML = []byte("<h2 partial=\"pages_main_594861c5\" p-key=\"r.0:4:0\">Static Around Loop</h2>")
 	staticAttrs_12 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:4:1"}}
 	staticNode_8 = &pikoruntime.TemplateNode{}
 	staticNode_8.NodeType = pikoruntime.NodeElement
+	staticNode_8.IsHoisted = true
 	staticNode_8.PrerenderedHTML = []byte("<span partial=\"pages_main_594861c5\" p-key=\"r.0:4:1:0\">Static First</span>")
 	staticNode_9 = &pikoruntime.TemplateNode{}
 	staticNode_9.NodeType = pikoruntime.NodeElement
+	staticNode_9.IsHoisted = true
 	staticNode_9.PrerenderedHTML = []byte("<span partial=\"pages_main_594861c5\" p-key=\"r.0:4:1:2\">Static Last</span>")
 	staticAttrs_13 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:5"}, pikoruntime.HTMLAttribute{Name: "id", Value: "test6-mixed"}}
 	staticNode_10 = &pikoruntime.TemplateNode{}
 	staticNode_10.NodeType = pikoruntime.NodeElement
+	staticNode_10.IsHoisted = true
 	staticNode_10.PrerenderedHTML = []byte("<h2 partial=\"pages_main_594861c5\" p-key=\"r.0:5:0\">Mixed Static and Loops</h2>")
 	staticAttrs_14 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:5:1"}}
 	staticNode_11 = &pikoruntime.TemplateNode{}
 	staticNode_11.NodeType = pikoruntime.NodeElement
+	staticNode_11.IsHoisted = true
 	staticNode_11.PrerenderedHTML = []byte("<span partial=\"pages_main_594861c5\" p-key=\"r.0:5:1:0\">Header</span>")
 	staticNode_12 = &pikoruntime.TemplateNode{}
 	staticNode_12.NodeType = pikoruntime.NodeElement
+	staticNode_12.IsHoisted = true
 	staticNode_12.PrerenderedHTML = []byte("<span partial=\"pages_main_594861c5\" p-key=\"r.0:5:1:2\">Separator</span>")
 	staticNode_13 = &pikoruntime.TemplateNode{}
 	staticNode_13.NodeType = pikoruntime.NodeElement
+	staticNode_13.IsHoisted = true
 	staticNode_13.PrerenderedHTML = []byte("<span partial=\"pages_main_594861c5\" p-key=\"r.0:5:1:4\">Footer</span>")
 	staticAttrs_15 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:6"}, pikoruntime.HTMLAttribute{Name: "id", Value: "test7-nested"}}
 	staticNode_14 = &pikoruntime.TemplateNode{}
 	staticNode_14.NodeType = pikoruntime.NodeElement
+	staticNode_14.IsHoisted = true
 	staticNode_14.PrerenderedHTML = []byte("<h2 partial=\"pages_main_594861c5\" p-key=\"r.0:6:0\">Nested Loops</h2>")
 	staticAttrs_16 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:7"}, pikoruntime.HTMLAttribute{Name: "id", Value: "test8-map-loop"}}
 	staticNode_15 = &pikoruntime.TemplateNode{}
 	staticNode_15.NodeType = pikoruntime.NodeElement
+	staticNode_15.IsHoisted = true
 	staticNode_15.PrerenderedHTML = []byte("<h2 partial=\"pages_main_594861c5\" p-key=\"r.0:7:0\">Map Loop</h2>")
 	staticAttrs_17 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:7:1"}}
 	staticAttrs_18 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:8"}, pikoruntime.HTMLAttribute{Name: "id", Value: "test9-multiple-maps"}}
 	staticNode_16 = &pikoruntime.TemplateNode{}
 	staticNode_16.NodeType = pikoruntime.NodeElement
+	staticNode_16.IsHoisted = true
 	staticNode_16.PrerenderedHTML = []byte("<h2 partial=\"pages_main_594861c5\" p-key=\"r.0:8:0\">Multiple Map Loops</h2>")
 	staticAttrs_19 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:8:1"}}
 	staticAttrs_20 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:9"}, pikoruntime.HTMLAttribute{Name: "id", Value: "test10-mixed-types"}}
 	staticNode_17 = &pikoruntime.TemplateNode{}
 	staticNode_17.NodeType = pikoruntime.NodeElement
+	staticNode_17.IsHoisted = true
 	staticNode_17.PrerenderedHTML = []byte("<h2 partial=\"pages_main_594861c5\" p-key=\"r.0:9:0\">Mixed Types</h2>")
 	staticAttrs_21 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:9:1"}}
 	staticNode_18 = &pikoruntime.TemplateNode{}
 	staticNode_18.NodeType = pikoruntime.NodeElement
+	staticNode_18.IsHoisted = true
 	staticNode_18.PrerenderedHTML = []byte("<span partial=\"pages_main_594861c5\" p-key=\"r.0:9:1:0\">Fruits:</span>")
 	staticNode_19 = &pikoruntime.TemplateNode{}
 	staticNode_19.NodeType = pikoruntime.NodeElement
+	staticNode_19.IsHoisted = true
 	staticNode_19.PrerenderedHTML = []byte("<span partial=\"pages_main_594861c5\" p-key=\"r.0:9:1:2\">Prices:</span>")
 	staticNode_20 = &pikoruntime.TemplateNode{}
 	staticNode_20.NodeType = pikoruntime.NodeElement
+	staticNode_20.IsHoisted = true
 	staticNode_20.PrerenderedHTML = []byte("<span partial=\"pages_main_594861c5\" p-key=\"r.0:9:1:4\">End</span>")
 	staticNode_21 = &pikoruntime.TemplateNode{}
 	staticNode_21.NodeType = pikoruntime.NodeElement
+	staticNode_21.IsHoisted = true
 	staticNode_21.PrerenderedHTML = []byte("<section partial=\"pages_main_594861c5\" p-key=\"r.0:10\" id=\"test11-no-loops\"><h2 partial=\"pages_main_594861c5\" p-key=\"r.0:10:0\">No Loops</h2><div partial=\"pages_main_594861c5\" p-key=\"r.0:10:1\"><span partial=\"pages_main_594861c5\" p-key=\"r.0:10:1:0\">Static Only 1</span><span partial=\"pages_main_594861c5\" p-key=\"r.0:10:1:1\">Static Only 2</span><span partial=\"pages_main_594861c5\" p-key=\"r.0:10:1:2\">Static Only 3</span></div></section>")
 	staticAttrs_22 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:11"}, pikoruntime.HTMLAttribute{Name: "id", Value: "test12-three-loops"}}
 	staticNode_22 = &pikoruntime.TemplateNode{}
 	staticNode_22.NodeType = pikoruntime.NodeElement
+	staticNode_22.IsHoisted = true
 	staticNode_22.PrerenderedHTML = []byte("<h2 partial=\"pages_main_594861c5\" p-key=\"r.0:11:0\">Three Loops</h2>")
 	staticAttrs_23 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:11:1"}}
 }

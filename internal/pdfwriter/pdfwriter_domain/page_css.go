@@ -23,6 +23,7 @@ import (
 	"strconv"
 	"strings"
 
+	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/layouter/layouter_dto"
 )
 
@@ -81,7 +82,9 @@ func applyPageCSS(css string, page layouter_dto.PageConfig) layouter_dto.PageCon
 		return page
 	}
 
-	for decl := range strings.SplitSeq(block, ";") {
+	for remaining := block; remaining != ""; {
+		decl, rest, _ := ast_domain.CutStyleDeclaration(remaining)
+		remaining = rest
 		name, rawValue, found := strings.Cut(decl, ":")
 		if !found {
 			continue

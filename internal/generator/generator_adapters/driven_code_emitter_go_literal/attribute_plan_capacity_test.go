@@ -27,7 +27,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
+	"piko.sh/piko/internal/midend/midend_dto"
 )
 
 var (
@@ -43,12 +43,12 @@ func TestAttributeCapacity(t *testing.T) {
 
 	testCases := []struct {
 		name string
-		plan optimisation.AttributePlan
+		plan midend_dto.AttributePlan
 		want int
 	}{
-		{name: "static and runtime slots each take an entry", plan: optimisation.AttributePlan{StaticCount: 2, RuntimeCount: 1, WriterCount: 2}, want: 3},
-		{name: "writers take no Attributes entry", plan: optimisation.AttributePlan{WriterCount: 2}, want: 0},
-		{name: "an empty plan needs nothing", plan: optimisation.AttributePlan{}, want: 0},
+		{name: "static and runtime slots each take an entry", plan: midend_dto.AttributePlan{StaticCount: 2, RuntimeCount: 1, WriterCount: 2}, want: 3},
+		{name: "writers take no Attributes entry", plan: midend_dto.AttributePlan{WriterCount: 2}, want: 0},
+		{name: "an empty plan needs nothing", plan: midend_dto.AttributePlan{}, want: 0},
 	}
 
 	for _, tc := range testCases {
@@ -65,15 +65,15 @@ func TestCanShareStaticSlice(t *testing.T) {
 
 	testCases := []struct {
 		name     string
-		plan     optimisation.AttributePlan
+		plan     midend_dto.AttributePlan
 		nodeType ast_domain.NodeType
 		want     bool
 	}{
-		{name: "an element with only static slots shares", plan: optimisation.AttributePlan{StaticCount: 1}, nodeType: ast_domain.NodeElement, want: true},
-		{name: "writers never stop static attributes from sharing a slice", plan: optimisation.AttributePlan{StaticCount: 1, WriterCount: 1}, nodeType: ast_domain.NodeElement, want: true},
-		{name: "a fragment never shares", plan: optimisation.AttributePlan{StaticCount: 1}, nodeType: ast_domain.NodeFragment, want: false},
-		{name: "a runtime slot needs a slice of its own", plan: optimisation.AttributePlan{StaticCount: 2, RuntimeCount: 1, WriterCount: 2}, nodeType: ast_domain.NodeElement, want: false},
-		{name: "an element without static slots has nothing to share", plan: optimisation.AttributePlan{}, nodeType: ast_domain.NodeElement, want: false},
+		{name: "an element with only static slots shares", plan: midend_dto.AttributePlan{StaticCount: 1}, nodeType: ast_domain.NodeElement, want: true},
+		{name: "writers never stop static attributes from sharing a slice", plan: midend_dto.AttributePlan{StaticCount: 1, WriterCount: 1}, nodeType: ast_domain.NodeElement, want: true},
+		{name: "a fragment never shares", plan: midend_dto.AttributePlan{StaticCount: 1}, nodeType: ast_domain.NodeFragment, want: false},
+		{name: "a runtime slot needs a slice of its own", plan: midend_dto.AttributePlan{StaticCount: 2, RuntimeCount: 1, WriterCount: 2}, nodeType: ast_domain.NodeElement, want: false},
+		{name: "an element without static slots has nothing to share", plan: midend_dto.AttributePlan{}, nodeType: ast_domain.NodeElement, want: false},
 	}
 
 	for _, tc := range testCases {
@@ -164,10 +164,11 @@ func TestAttributePlan_SharedSliceInvariant(t *testing.T) {
 func queryPropsComponent(t *testing.T) *annotator_dto.VirtualComponent {
 	t.Helper()
 	return &annotator_dto.VirtualComponent{
-		HashedName:  testPartialScope,
-		PartialName: "card",
-		PartialSrc:  "/partials/card",
-		IsPublic:    true,
+		HashedName:             testPartialScope,
+		PartialName:            "card",
+		PartialSrc:             "/partials/card",
+		IsPublic:               true,
+		HasPrimitiveQueryProps: true,
 		RewrittenScriptAST: mustParseGoSource(t, `package card
 
 type Props struct {

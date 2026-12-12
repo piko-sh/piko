@@ -46,7 +46,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -105,7 +105,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	tempVar9.NodeType = pikoruntime.NodeText
 	tempVar10 := arena.GetDirectWriter()
 	tempVar10.AppendString("Version: ")
-	tempVar10.AppendEscapeString(pikoruntime.ValueToString(partials_config_76488b1c.Version))
+	tempVar10.AppendEscapeString(partials_config_76488b1c.Version)
 	tempVar9.TextContentWriter = tempVar10
 	tempVar7.Children = append(tempVar7.Children, tempVar9)
 	tempVar1.Children = append(tempVar1.Children, tempVar7)

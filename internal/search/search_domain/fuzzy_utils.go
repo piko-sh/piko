@@ -97,7 +97,7 @@ func findSimilarTermsJaroWinkler(
 	}
 
 	slices.SortFunc(results, func(a, b fuzzyMatchResult) int {
-		return cmp.Compare(b.Similarity, a.Similarity)
+		return cmp.Or(cmp.Compare(b.Similarity, a.Similarity), cmp.Compare(a.Term, b.Term))
 	})
 
 	if maxResults > 0 && len(results) > maxResults {
@@ -157,7 +157,7 @@ func findTermsWithinEditDistance(
 	}
 
 	slices.SortFunc(results, func(a, b fuzzyMatchResult) int {
-		return cmp.Compare(a.Distance, b.Distance)
+		return cmp.Or(cmp.Compare(a.Distance, b.Distance), cmp.Compare(a.Term, b.Term))
 	})
 
 	return results

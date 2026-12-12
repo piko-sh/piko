@@ -26,6 +26,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/collection/collection_domain"
 )
 
@@ -79,4 +80,27 @@ func TestSearchService(t *testing.T) {
 			assert.Same(t, testCase.wantService, got)
 		})
 	}
+}
+
+type stubBodyRenderer struct{}
+
+func (stubBodyRenderer) RenderDirectBodyToString(context.Context, *ast_domain.TemplateAST, string) (string, error) {
+	return "", nil
+}
+
+func TestAppBodyRenderer(t *testing.T) {
+	t.Cleanup(func() { SetBodyRendererSource(nil) })
+
+	SetBodyRendererSource(nil)
+	_, published := AppBodyRenderer()
+	assert.False(t, published)
+
+	SetBodyRendererSource(func() BodyRenderer { return nil })
+	_, published = AppBodyRenderer()
+	assert.False(t, published, "a source without a renderer publishes nothing")
+
+	SetBodyRendererSource(func() BodyRenderer { return stubBodyRenderer{} })
+	renderer, published := AppBodyRenderer()
+	require.True(t, published)
+	assert.Equal(t, stubBodyRenderer{}, renderer)
 }

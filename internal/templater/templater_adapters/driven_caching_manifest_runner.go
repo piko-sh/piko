@@ -23,7 +23,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
 	"sync"
 	"time"
 
@@ -73,6 +72,8 @@ const (
 var (
 	_ templater_domain.ManifestRunnerPort = (*CachingManifestRunner)(nil)
 
+	_ templater_domain.DirectManifestRunnerPort = (*CachingManifestRunner)(nil)
+
 	// backgroundCacheWriteSem bounds in-flight backgroundCacheWrite goroutines to
 	// backgroundCacheWriteConcurrency.
 	backgroundCacheWriteSem = make(chan struct{}, backgroundCacheWriteConcurrency)
@@ -100,6 +101,20 @@ type missFunction func(
 	templater_dto.PageDefinition,
 	*http.Request,
 ) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, string, error)
+
+// directRunFunction renders an uncached page or partial through the wrapped direct
+// runner.
+//
+// Returns templater_dto.InternalMetadata which holds the component metadata.
+// Returns string which contains the CSS.
+// Returns bool which reports whether a direct renderer handled the request.
+// Returns error when direct rendering fails.
+type directRunFunction func(
+	context.Context,
+	templater_dto.PageDefinition,
+	*http.Request,
+	*ast_domain.DirectEmitContext,
+) (templater_dto.InternalMetadata, string, bool, error)
 
 // RunPage returns a page from the cache if it is available.
 //
@@ -139,6 +154,58 @@ func (c *CachingManifestRunner) RunPartial(
 	return c.runWithCache(ctx, pageDef, request, c.next.RunPartial)
 }
 
+// RunPageDirect delegates uncached pages to the wrapped runner's direct render path.
+// Pages with an active cache policy return handled=false so RunPage serves from and
+// populates the AST cache.
+//
+// Takes pageDef (templater_dto.PageDefinition) which specifies the page to render.
+// Takes request (*http.Request) which provides the HTTP request context.
+// Takes emitContext (*ast_domain.DirectEmitContext) which receives the rendered body
+// bytes.
+//
+// Returns templater_dto.InternalMetadata which holds internal page metadata.
+// Returns string which is the page's scoped CSS.
+// Returns bool which reports whether the direct path handled the page.
+// Returns error when execution fails.
+func (c *CachingManifestRunner) RunPageDirect(
+	ctx context.Context,
+	pageDef templater_dto.PageDefinition,
+	request *http.Request,
+	emitContext *ast_domain.DirectEmitContext,
+) (templater_dto.InternalMetadata, string, bool, error) {
+	directNext, ok := c.next.(templater_domain.DirectManifestRunnerPort)
+	if !ok {
+		return templater_dto.InternalMetadata{}, "", false, nil
+	}
+	return c.runDirectWithCacheCheck(ctx, pageDef, request, emitContext, directNext.RunPageDirect)
+}
+
+// RunPartialDirect delegates uncached partials to the wrapped runner's direct render
+// path. Partials with an active cache policy return handled=false so RunPartial uses the
+// AST cache.
+//
+// Takes pageDef (templater_dto.PageDefinition) which defines the partial to render.
+// Takes request (*http.Request) which provides the HTTP request context.
+// Takes emitContext (*ast_domain.DirectEmitContext) which receives the rendered body
+// bytes.
+//
+// Returns templater_dto.InternalMetadata which holds rendering metadata.
+// Returns string which is the partial's scoped CSS.
+// Returns bool which reports whether the direct path handled the partial.
+// Returns error when execution fails.
+func (c *CachingManifestRunner) RunPartialDirect(
+	ctx context.Context,
+	pageDef templater_dto.PageDefinition,
+	request *http.Request,
+	emitContext *ast_domain.DirectEmitContext,
+) (templater_dto.InternalMetadata, string, bool, error) {
+	directNext, ok := c.next.(templater_domain.DirectManifestRunnerPort)
+	if !ok {
+		return templater_dto.InternalMetadata{}, "", false, nil
+	}
+	return c.runDirectWithCacheCheck(ctx, pageDef, request, emitContext, directNext.RunPartialDirect)
+}
+
 // RunPartialWithProps bypasses caching for prop-driven renders and delegates directly to
 // the next runner. Caching with arbitrary props is non-trivial and outside current scope;
 // this preserves correctness.
@@ -170,6 +237,36 @@ func (c *CachingManifestRunner) GetPageEntry(ctx context.Context, manifestKey st
 	return c.next.GetPageEntry(ctx, manifestKey)
 }
 
+// runDirectWithCacheCheck checks whether the component uses AST caching and delegates to
+// directRun only when caching is disabled or bypassed.
+//
+// Takes pageDef (templater_dto.PageDefinition) which specifies the component to run.
+// Takes request (*http.Request) which provides the HTTP request context.
+// Takes emitContext (*ast_domain.DirectEmitContext) which receives the rendered body
+// bytes.
+// Takes directRun (directRunFunction) which executes the wrapped runner's direct path.
+//
+// Returns templater_dto.InternalMetadata which contains rendering metadata.
+// Returns string which is the component's scoped CSS.
+// Returns bool which reports whether the direct path handled the component.
+// Returns error when direct execution fails.
+func (c *CachingManifestRunner) runDirectWithCacheCheck(
+	ctx context.Context,
+	pageDef templater_dto.PageDefinition,
+	request *http.Request,
+	emitContext *ast_domain.DirectEmitContext,
+	directRun directRunFunction,
+) (templater_dto.InternalMetadata, string, bool, error) {
+	pageEntry, err := c.GetPageEntry(ctx, pageDef.OriginalPath)
+	if err != nil {
+		return templater_dto.InternalMetadata{}, "", false, nil
+	}
+	if pageEntry.GetHasCachePolicy() && isCacheableMethod(request) {
+		return templater_dto.InternalMetadata{}, "", false, nil
+	}
+	return directRun(ctx, pageDef, request, emitContext)
+}
+
 // runWithCache contains the core, shared logic for the caching strategy.
 //
 // Takes pageDef (templater_dto.PageDefinition) which specifies the page to render.
@@ -189,36 +286,42 @@ func (c *CachingManifestRunner) runWithCache(
 ) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, string, error) {
 	ctx, l := logger_domain.From(ctx, log)
 
+	if !isCacheableMethod(request) {
+		l.Trace(ctx, "Non-cacheable HTTP method, bypassing AST cache",
+			logger_domain.String(logFieldPath, pageDef.OriginalPath))
+		return missFunction(ctx, pageDef, request)
+	}
+
 	pageEntry, err := c.GetPageEntry(ctx, pageDef.OriginalPath)
 	if err != nil {
 		return nil, templater_dto.InternalMetadata{}, "", fmt.Errorf("getting page entry for %q: %w", pageDef.OriginalPath, err)
 	}
 
-	reqData, err := templater_domain.ParseRequestData(request, "")
+	requestData, err := templater_domain.ParseRequestData(request, "")
 	if err != nil {
 		l.Error(ctx, "Failed to parse request data for cache policy",
 			logger_domain.Error(err),
-			logger_domain.String("path", pageDef.OriginalPath))
+			logger_domain.String(logFieldPath, pageDef.OriginalPath))
 		return nil, templater_dto.InternalMetadata{}, "", fmt.Errorf("parsing request data for cache policy on %q: %w", pageDef.OriginalPath, err)
 	}
-	defer reqData.Release()
+	defer requestData.Release()
 
-	policy := pageEntry.GetCachePolicy(reqData)
+	policy := pageEntry.GetCachePolicy(requestData)
 	ttl := time.Duration(policy.MaxAgeSeconds) * time.Second
 
 	if !policy.Enabled || policy.NoStore {
 		l.Trace(ctx, "Caching disabled for this page, bypassing",
-			logger_domain.String("path", pageDef.OriginalPath))
+			logger_domain.String(logFieldPath, pageDef.OriginalPath))
 		return missFunction(ctx, pageDef, request)
 	}
 
-	cacheKey := generateCacheKey(request, pageEntry)
+	cacheKey := generateCacheKey(request, pageEntry, requestData.Locale(), policy.Key)
 
 	cachedEntry, err := c.cache.Get(ctx, cacheKey)
 
 	if err == nil {
 		l.Trace(ctx, "AST cache hit",
-			logger_domain.String("path", pageDef.OriginalPath),
+			logger_domain.String(logFieldPath, pageDef.OriginalPath),
 			logger_domain.String(logFieldCacheKey, cacheKey))
 
 		var metadata templater_dto.InternalMetadata
@@ -230,7 +333,11 @@ func (c *CachingManifestRunner) runWithCache(
 			return c.handleCacheMiss(ctx, pageDef, request, missFunction, cacheKey, ttl)
 		}
 
-		return cachedEntry.AST.DeepClone(), metadata, pageEntry.GetStyling(), nil
+		cachedAST, err := cachedEntry.AST.DeepClone()
+		if err != nil {
+			return nil, templater_dto.InternalMetadata{}, "", fmt.Errorf("copying cached page %s: %w", cacheKey, err)
+		}
+		return cachedAST, metadata, pageEntry.GetStyling(), nil
 	}
 
 	return c.processCacheMiss(ctx, err, pageDef, request, missFunction, cacheKey, ttl)
@@ -271,24 +378,21 @@ func (c *CachingManifestRunner) processCacheMiss(
 	return c.handleCacheMiss(ctx, pageDef, request, missFunction, cacheKey, ttl)
 }
 
-// handleCacheMiss creates, encodes, and caches a new entry when the cache does not
-// contain the requested page.
+// handleCacheMiss renders and caches a page missing from the cache.
 //
 // Takes pageDef (templater_dto.PageDefinition) which specifies the page to render.
-// Takes request (*http.Request) which provides the HTTP request context.
-// Takes missFunction (missFunction) which creates fresh content when called.
+// Takes request (*http.Request) which provides the HTTP request.
+// Takes missFunction (missFunction) which renders uncached content.
 // Takes cacheKey (string) which identifies the cache entry.
-// Takes ttl (time.Duration) which is how long the new entry stays cached.
+// Takes ttl (time.Duration) which sets the lifetime of the cache entry.
 //
-// Returns *ast_domain.TemplateAST which contains the newly created AST.
-// Returns templater_dto.InternalMetadata which contains the page metadata.
-// Returns string which contains the styling data.
-// Returns error when the wrapped runner fails to create content.
+// Returns *ast_domain.TemplateAST which holds the rendered template.
+// Returns templater_dto.InternalMetadata which holds the page metadata.
+// Returns string which holds the page CSS.
+// Returns error when the wrapped runner fails.
 //
-// Concurrent goroutine is started to write the entry to the cache in the background. The
-// goroutine runs under daemon_dto.DetachRequestContext with its own 10-second timeout, so
-// the write can finish after the request and never reads the request or its pooled
-// carrier.
+// Concurrency: The cache write can outlive the request. It runs with a separate 10-second
+// timeout and does not access the request or its pooled carrier.
 func (c *CachingManifestRunner) handleCacheMiss(
 	ctx context.Context,
 	pageDef templater_dto.PageDefinition,
@@ -311,6 +415,14 @@ func (c *CachingManifestRunner) handleCacheMiss(
 		return nil, templater_dto.InternalMetadata{}, "", fmt.Errorf("generating fresh AST on cache miss for %q: %w", pageDef.OriginalPath, err)
 	}
 
+	if err := freshAST.RequireTree(); err != nil {
+		ast_domain.PutTree(freshAST)
+		l.Error(ctx, "A page with a cache policy produced a compiled body, which cannot be cached",
+			logger_domain.Error(err),
+			logger_domain.String(logFieldPath, pageDef.OriginalPath))
+		return nil, templater_dto.InternalMetadata{}, "", fmt.Errorf("caching page %q: %w", pageDef.OriginalPath, err)
+	}
+
 	metadataBytes, err := json.Marshal(metadata)
 	if err != nil {
 		l.Error(ctx, "Failed to encode metadata for caching; serving uncached response",
@@ -321,7 +433,14 @@ func (c *CachingManifestRunner) handleCacheMiss(
 
 	select {
 	case backgroundCacheWriteSem <- struct{}{}:
-		clonedForCache := freshAST.DeepClone()
+		clonedForCache, cloneErr := freshAST.DeepClone()
+		if cloneErr != nil {
+			<-backgroundCacheWriteSem
+			l.Warn(ctx, "Page cannot be copied for caching; serving it uncached",
+				logger_domain.Error(cloneErr),
+				logger_domain.String(logFieldCacheKey, cacheKey))
+			return freshAST, metadata, styling, nil
+		}
 		backgroundCtx := daemon_dto.DetachRequestContext(ctx)
 		go func() {
 			defer func() { <-backgroundCacheWriteSem }()
@@ -390,16 +509,30 @@ func NewCachingManifestRunner(next templater_domain.ManifestRunnerPort, cache as
 	}
 }
 
-// generateCacheKey creates a stable, unique key for a given request and page.
+// isCacheableMethod checks whether the request method permits AST caching.
 //
-// Takes r (*http.Request) which provides the URL path and query parameters.
-// Takes entry (templater_domain.PageEntryView) which provides the page path.
+// Takes request (*http.Request) which supplies the incoming HTTP request.
 //
-// Returns string which is the hex-encoded hash key.
+// Returns bool which reports whether request is nil or uses GET or HEAD.
+func isCacheableMethod(request *http.Request) bool {
+	if request == nil {
+		return true
+	}
+	return request.Method == http.MethodGet || request.Method == http.MethodHead
+}
+
+// generateCacheKey hashes the request, page, locale and cache policy key.
 //
-// Uses xxhash for speed and to make it clear this is not for cryptographic purposes. Uses
-// a pooled hasher and direct hex encoding to avoid allocations.
-func generateCacheKey(r *http.Request, entry templater_domain.PageEntryView) string {
+// The raw query is hashed as it is, so a fragment request never shares a key with the
+// full page.
+//
+// Takes r (*http.Request) which supplies the URL path and query parameters.
+// Takes entry (templater_domain.PageEntryView) which supplies the page path.
+// Takes locale (string) which is the active request locale.
+// Takes policyKey (string) which is the optional custom key from the page policy.
+//
+// Returns string which holds the hex-encoded cache key.
+func generateCacheKey(r *http.Request, entry templater_domain.PageEntryView, locale, policyKey string) string {
 	hasher, ok := cacheKeyHasherPool.Get().(*xxhash.Digest)
 	if !ok {
 		hasher = xxhash.New()
@@ -411,12 +544,9 @@ func generateCacheKey(r *http.Request, entry templater_domain.PageEntryView) str
 	_, _ = hasher.WriteString("?")
 	_, _ = hasher.WriteString(r.URL.RawQuery)
 	_, _ = hasher.Write(cacheKeyNullSeparator)
-
-	if strings.Contains(r.URL.RawQuery, "_f=true") {
-		_, _ = hasher.WriteString("fragment")
-	} else {
-		_, _ = hasher.WriteString("full")
-	}
+	_, _ = hasher.WriteString(locale)
+	_, _ = hasher.Write(cacheKeyNullSeparator)
+	_, _ = hasher.WriteString(policyKey)
 
 	sum := hasher.Sum64()
 	hasher.Reset()

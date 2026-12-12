@@ -22,14 +22,15 @@ import (
 	goast "go/ast"
 
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
+	"piko.sh/piko/internal/midend/midend_domain/analysis"
+	"piko.sh/piko/internal/midend/midend_dto"
 )
 
 // emitClassAttribute builds the class writer of a node with a dynamic class expression.
 //
 // It merges the static class the stage left raw in its merge form, using DirectWriter
 // with *Bytes helpers for zero-allocation rendering. A class the stage folded into
-// optimisation.ClassParts lowers to its parts. Any other expression keeps its lowering. A
+// midend_dto.ClassParts lowers to its parts. Any other expression keeps its lowering. A
 // static class without a dynamic expression is a static attribute the stage materialised
 // and is not emitted here.
 //
@@ -41,12 +42,12 @@ import (
 // Returns []*ast_domain.Diagnostic which holds any diagnostics from parsing dynamic
 // expressions.
 func (ae *attributeEmitter) emitClassAttribute(nodeVar *goast.Ident, node *ast_domain.TemplateNode) ([]goast.Stmt, []*ast_domain.Diagnostic) {
-	staticClass, dynamicExpr := optimisation.WrittenClass(node)
+	staticClass, dynamicExpr := analysis.WrittenClass(node)
 	if dynamicExpr == nil {
 		return nil, nil
 	}
 
-	if folded, ok := (*dynamicExpr).(*optimisation.ClassParts); ok {
+	if folded, ok := (*dynamicExpr).(*midend_dto.ClassParts); ok {
 		return ae.emitClassPartsWriter(nodeVar, folded)
 	}
 	if staticClass == "" {
@@ -75,7 +76,7 @@ func (ae *attributeEmitter) emitDynamicOnlyClassWriter(nodeVar *goast.Ident, dyn
 	}
 
 	goExpr, prereqs, diagnostics := ae.expressionEmitter.emit(dynamicExpr)
-	ann := optimisation.AnnotationFromExpression(dynamicExpr)
+	ann := analysis.AnnotationFromExpression(dynamicExpr)
 
 	if ann != nil && isExpressionStringType(ann.ResolvedType) {
 		if parts := appendConcatenationOperands(nil, goExpr); len(parts) > 1 {
@@ -114,7 +115,7 @@ func (ae *attributeEmitter) emitMergedClassWriter(nodeVar *goast.Ident, staticCl
 	}
 
 	goExpr, prereqs, diagnostics := ae.expressionEmitter.emit(dynamicExpr)
-	if ann := optimisation.AnnotationFromExpression(dynamicExpr); ann != nil && isExpressionStringType(ann.ResolvedType) {
+	if ann := analysis.AnnotationFromExpression(dynamicExpr); ann != nil && isExpressionStringType(ann.ResolvedType) {
 		return ae.emitStringClassWriter(nodeVar, staticClass, goExpr, prereqs), diagnostics
 	}
 
@@ -146,7 +147,7 @@ func (ae *attributeEmitter) buildClassWriterStmts(nodeVar *goast.Ident, prereqs 
 			Fun:  &goast.SelectorExpr{X: cachedIdent(runtimePackageName), Sel: cachedIdent(helperName)},
 			Args: arenaArgs,
 		}),
-		ae.buildDirectWriterBlock(nodeVar, optimisation.AttributeNameClass, bufferPointerIdent, "AppendEscapePooledBytes"),
+		ae.buildDirectWriterBlock(nodeVar, analysis.AttributeNameClass, bufferPointerIdent, "AppendEscapePooledBytes"),
 	)
 
 	return statements

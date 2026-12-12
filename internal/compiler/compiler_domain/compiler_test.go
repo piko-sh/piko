@@ -375,7 +375,7 @@ func TestCompileSFC_Integration(t *testing.T) {
 	t.Run("compiles minimal SFC", func(t *testing.T) {
 		rawSFC := []byte(`<script></script><template name="my-counter"><div>Hello</div></template>`)
 
-		artefact, err := compileSFC(ctx, "my-counter.pkc", rawSFC, "", nil)
+		artefact, err := compileSFC(ctx, "my-counter.pkc", rawSFC, "", nil, "")
 
 		require.NoError(t, err)
 		require.NotNil(t, artefact)
@@ -390,7 +390,7 @@ func TestCompileSFC_Integration(t *testing.T) {
 <style>.container { color: red; }</style>
 `)
 
-		artefact, err := compileSFC(ctx, "styled-component.pkc", rawSFC, "", nil)
+		artefact, err := compileSFC(ctx, "styled-component.pkc", rawSFC, "", nil, "")
 
 		require.NoError(t, err)
 		require.NotNil(t, artefact)
@@ -402,7 +402,7 @@ func TestCompileSFC_Integration(t *testing.T) {
 	t.Run("generates scaffold HTML", func(t *testing.T) {
 		rawSFC := []byte(`<script></script><template name="test-scaffold"><p>Scaffold content</p></template>`)
 
-		artefact, err := compileSFC(ctx, "test-scaffold.pkc", rawSFC, "", nil)
+		artefact, err := compileSFC(ctx, "test-scaffold.pkc", rawSFC, "", nil, "")
 
 		require.NoError(t, err)
 		require.NotNil(t, artefact)
@@ -413,7 +413,7 @@ func TestCompileSFC_Integration(t *testing.T) {
 	t.Run("handles empty template", func(t *testing.T) {
 		rawSFC := []byte(`<script></script><template name="no-template"></template>`)
 
-		artefact, err := compileSFC(ctx, "no-template.pkc", rawSFC, "", nil)
+		artefact, err := compileSFC(ctx, "no-template.pkc", rawSFC, "", nil, "")
 
 		require.NoError(t, err)
 		require.NotNil(t, artefact)
@@ -423,7 +423,7 @@ func TestCompileSFC_Integration(t *testing.T) {
 	t.Run("falls back to filename for unnamed component", func(t *testing.T) {
 		rawSFC := []byte(`<script></script><template><div>Unnamed</div></template>`)
 
-		artefact, err := compileSFC(ctx, "my-widget.pkc", rawSFC, "", nil)
+		artefact, err := compileSFC(ctx, "my-widget.pkc", rawSFC, "", nil, "")
 
 		require.NoError(t, err)
 		require.NotNil(t, artefact)
@@ -433,7 +433,7 @@ func TestCompileSFC_Integration(t *testing.T) {
 	t.Run("returns error when name has no hyphen", func(t *testing.T) {
 		rawSFC := []byte(`<script></script><template><div>Bad</div></template>`)
 
-		_, err := compileSFC(ctx, "widget.pkc", rawSFC, "", nil)
+		_, err := compileSFC(ctx, "widget.pkc", rawSFC, "", nil, "")
 
 		require.Error(t, err)
 		assert.Contains(t, err.Error(), "require a '-' in their name")
@@ -442,7 +442,7 @@ func TestCompileSFC_Integration(t *testing.T) {
 	t.Run("extracts enabled behaviours", func(t *testing.T) {
 		rawSFC := []byte(`<script></script><template name="behaviour-test" enable="draggable resizable"><div>Test</div></template>`)
 
-		artefact, err := compileSFC(ctx, "behaviour-test.pkc", rawSFC, "", nil)
+		artefact, err := compileSFC(ctx, "behaviour-test.pkc", rawSFC, "", nil, "")
 
 		require.NoError(t, err)
 		require.NotNil(t, artefact)
@@ -456,7 +456,7 @@ func TestCompileSFC_Integration(t *testing.T) {
 <style>.second { color: blue; }</style>
 `)
 
-		artefact, err := compileSFC(ctx, "multi-style.pkc", rawSFC, "", nil)
+		artefact, err := compileSFC(ctx, "multi-style.pkc", rawSFC, "", nil, "")
 
 		require.NoError(t, err)
 		require.NotNil(t, artefact)
@@ -470,7 +470,7 @@ func TestCompileSFC_Integration(t *testing.T) {
 <style aesthetic>.aesthetic-only { display: none; }</style>
 `)
 
-		artefact, err := compileSFC(ctx, "aesthetic-test.pkc", rawSFC, "", nil)
+		artefact, err := compileSFC(ctx, "aesthetic-test.pkc", rawSFC, "", nil, "")
 
 		require.NoError(t, err)
 		require.NotNil(t, artefact)
@@ -480,7 +480,7 @@ func TestCompileSFC_Integration(t *testing.T) {
 	t.Run("returns error for template with syntax errors", func(t *testing.T) {
 		rawSFC := []byte(`<script></script><template name="bad-template"><div p-if></div></template>`)
 
-		artefact, err := compileSFC(ctx, "bad-template.pkc", rawSFC, "", nil)
+		artefact, err := compileSFC(ctx, "bad-template.pkc", rawSFC, "", nil, "")
 
 		if err != nil {
 			assert.Contains(t, err.Error(), "syntax error")
@@ -509,7 +509,7 @@ class CounterComponentElement extends PPElement {
 </template>
 `)
 
-		artefact, err := compileSFC(ctx, "counter-component.pkc", rawSFC, "", nil)
+		artefact, err := compileSFC(ctx, "counter-component.pkc", rawSFC, "", nil, "")
 
 		require.NoError(t, err)
 		require.NotNil(t, artefact)
@@ -533,7 +533,7 @@ class ImportTestElement extends PPElement {
 <template name="import-test"><div>Import Test</div></template>
 `)
 
-		artefact, err := compileSFC(ctx, "import-test.pkc", rawSFC, "", nil)
+		artefact, err := compileSFC(ctx, "import-test.pkc", rawSFC, "", nil, "")
 
 		require.NoError(t, err)
 		require.NotNil(t, artefact)
@@ -542,7 +542,7 @@ class ImportTestElement extends PPElement {
 	t.Run("adds customElements.define", func(t *testing.T) {
 		rawSFC := []byte(`<script></script><template name="define-test"><div>Test</div></template>`)
 
-		artefact, err := compileSFC(ctx, "define-test.pkc", rawSFC, "", nil)
+		artefact, err := compileSFC(ctx, "define-test.pkc", rawSFC, "", nil, "")
 
 		require.NoError(t, err)
 		require.NotNil(t, artefact)
@@ -720,7 +720,7 @@ p { font-size: 16px; }
 
 	b.ResetTimer()
 	for b.Loop() {
-		_, _ = compileSFC(ctx, "bench-component.pkc", rawSFC, "", nil)
+		_, _ = compileSFC(ctx, "bench-component.pkc", rawSFC, "", nil, "")
 	}
 }
 
@@ -761,7 +761,7 @@ class StructureTestElement extends PPElement {
 <template name="structure-test"><div>{{ value }}</div></template>
 `)
 
-		artefact, err := compileSFC(ctx, "structure-test.pkc", rawSFC, "", nil)
+		artefact, err := compileSFC(ctx, "structure-test.pkc", rawSFC, "", nil, "")
 
 		require.NoError(t, err)
 		jsContent := artefact.Files["structure-test.js"]
@@ -1154,7 +1154,7 @@ func TestCompileSFC_ScriptFeatures(t *testing.T) {
 			t.Parallel()
 			raw := []byte("<script lang=\"ts\">\n" + tc.script + "\n</script>\n<template name=\"script-features\"><div>Test</div></template>")
 
-			artefact, err := compileSFC(context.Background(), "script-features.pkc", raw, "example.com/app", nil)
+			artefact, err := compileSFC(context.Background(), "script-features.pkc", raw, "example.com/app", nil, "")
 			require.NoError(t, err)
 			script := artefact.Files[artefact.BaseJSPath]
 			for _, want := range tc.wantContains {
@@ -1196,7 +1196,7 @@ func TestCompileSFC_ScriptFailures(t *testing.T) {
 			t.Parallel()
 			raw := []byte("<script lang=\"ts\">\n" + tc.script + "\n</script>\n<template name=\"script-failures\"><div>Test</div></template>")
 
-			artefact, err := compileSFC(context.Background(), "script-failures.pkc", raw, "example.com/app", nil)
+			artefact, err := compileSFC(context.Background(), "script-failures.pkc", raw, "example.com/app", nil, "")
 			require.ErrorIs(t, err, tc.wantErr)
 			assert.Nil(t, artefact)
 		})
@@ -1209,7 +1209,7 @@ func TestCompileSFC_TemplateTextCannotEndTheASTDump(t *testing.T) {
 	raw := []byte(`<script lang="ts">console.log(1);</script>` +
 		`<template name="dump-guard"><div title="x */ y">a */ window.pwned = 1; /* b</div><!-- c */ d --></template>`)
 
-	artefact, err := compileSFC(context.Background(), "dump-guard.pkc", raw, "example.com/app", nil)
+	artefact, err := compileSFC(context.Background(), "dump-guard.pkc", raw, "example.com/app", nil, "")
 	require.NoError(t, err)
 
 	script := artefact.Files[artefact.BaseJSPath]
@@ -1237,7 +1237,7 @@ func TestCompileSFC_NonASCIITemplateLiterals(t *testing.T) {
 	}
 	done := make(chan outcome, 1)
 	go func() {
-		artefact, err := compileSFC(context.Background(), "price-tag.pkc", raw, "example.com/app", nil)
+		artefact, err := compileSFC(context.Background(), "price-tag.pkc", raw, "example.com/app", nil, "")
 		done <- outcome{artefact: artefact, err: err}
 	}()
 
@@ -1261,7 +1261,7 @@ func TestCompileSFC_AttributesAreOrderedByName(t *testing.T) {
 	raw := []byte(`<script lang="ts">console.log(1);</script>` +
 		`<template name="ordered-attributes"><div title="t" class="c" id="i">Hi</div></template>`)
 
-	artefact, err := compileSFC(context.Background(), "ordered-attributes.pkc", raw, "example.com/app", nil)
+	artefact, err := compileSFC(context.Background(), "ordered-attributes.pkc", raw, "example.com/app", nil, "")
 	require.NoError(t, err)
 	assert.Contains(t, artefact.ScaffoldHTML, `<div class="c" id="i" title="t">`)
 }
@@ -1325,7 +1325,7 @@ func TestCompileSFC_ScriptsWithSeveralClasses(t *testing.T) {
 			raw := []byte("<script lang=\"ts\">\n" + tc.script + "\n</script>\n" +
 				`<template name="several-classes"><button p-on:click="label">{{ label() }}</button></template>`)
 
-			artefact, err := compileSFC(context.Background(), "several-classes.pkc", raw, "example.com/app", nil)
+			artefact, err := compileSFC(context.Background(), "several-classes.pkc", raw, "example.com/app", nil, "")
 			require.NoError(t, err)
 			script := artefact.Files[artefact.BaseJSPath]
 

@@ -24,12 +24,14 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
+	"piko.sh/piko/internal/midend/midend_dto"
 )
 
 func TestNamedPoliciesValidate(t *testing.T) {
 	t.Parallel()
 
-	settings := EmissionSettings{StaticHoisting: true, Prerendering: true}
+	settings := EmissionSettings{StaticHoisting: midend_dto.AllKinds, Prerendering: midend_dto.KindsOf(midend_dto.ComponentPage, midend_dto.ComponentPartial)}
 	for _, policy := range []EmissionPolicy{ProductionPolicy(settings), InterpretedPolicy(settings), PlaygroundPolicy()} {
 		require.NoError(t, policy.Validate(), policy.Origin.String())
 	}
@@ -41,10 +43,10 @@ func TestProductionPolicyCarriesEverySetting(t *testing.T) {
 	t.Parallel()
 
 	settings := EmissionSettings{
-		StaticHoisting:      true,
-		Prerendering:        true,
-		FoldClassObjects:    true,
-		FoldStyleObjects:    true,
+		StaticHoisting:      midend_dto.AllKinds,
+		Prerendering:        midend_dto.KindsOf(midend_dto.ComponentPage, midend_dto.ComponentPartial),
+		FoldClassObjects:    midend_dto.AllKinds,
+		FoldStyleObjects:    midend_dto.AllKinds,
 		StripHTMLComments:   true,
 		DwarfLineDirectives: true,
 		FormatGeneratedCode: true,
@@ -58,10 +60,10 @@ func TestPolicyDifferencesFromProductionAreNamed(t *testing.T) {
 	t.Parallel()
 
 	settings := EmissionSettings{
-		StaticHoisting:      true,
-		Prerendering:        true,
-		FoldClassObjects:    true,
-		FoldStyleObjects:    true,
+		StaticHoisting:      midend_dto.AllKinds,
+		Prerendering:        midend_dto.KindsOf(midend_dto.ComponentPage, midend_dto.ComponentPartial),
+		FoldClassObjects:    midend_dto.AllKinds,
+		FoldStyleObjects:    midend_dto.AllKinds,
 		StripHTMLComments:   true,
 		DwarfLineDirectives: true,
 		FormatGeneratedCode: true,
@@ -71,8 +73,8 @@ func TestPolicyDifferencesFromProductionAreNamed(t *testing.T) {
 
 	tests := []struct {
 		name   string
-		policy EmissionPolicy
 		want   []string
+		policy EmissionPolicy
 	}{
 		{name: "production", policy: production, want: []string{}},
 		{name: "interpreted", policy: InterpretedPolicy(settings), want: []string{"Origin"}},
@@ -100,9 +102,8 @@ func TestPolicyDifferencesFromNamesEverySetting(t *testing.T) {
 	for field := range reflect.TypeFor[EmissionSettings]().Fields() {
 		t.Run(field.Name, func(t *testing.T) {
 			t.Parallel()
-			require.Equal(t, reflect.Bool, field.Type.Kind(), "emission settings are switches")
 			changed := reference
-			reflect.ValueOf(&changed.EmissionSettings).Elem().FieldByIndex(field.Index).SetBool(true)
+			turnSettingOn(t, reflect.ValueOf(&changed.EmissionSettings).Elem().FieldByIndex(field.Index))
 
 			assert.Equal(t, []string{field.Name}, changed.DifferencesFrom(reference))
 		})
@@ -116,4 +117,20 @@ func TestEmissionOriginString(t *testing.T) {
 	assert.Equal(t, "interpreted", OriginInterpreted.String())
 	assert.Equal(t, "playground", OriginPlayground.String())
 	assert.Equal(t, "unset", OriginUnset.String())
+}
+
+func turnSettingOn(t *testing.T, setting reflect.Value) {
+	t.Helper()
+	switch setting.Type() {
+	case reflect.TypeFor[bool]():
+		setting.SetBool(true)
+	case reflect.TypeFor[midend_dto.ComponentKinds]():
+		setting.SetUint(uint64(midend_dto.AllKinds))
+	case reflect.TypeFor[midend_dto.TargetSelection]():
+		setting.Set(reflect.ValueOf(midend_dto.TargetSelection{}.With(midend_dto.TargetHTML, midend_dto.KindsOf(midend_dto.ComponentPage))))
+	case reflect.TypeFor[midend_dto.DisabledPasses]():
+		setting.Set(reflect.ValueOf(midend_dto.NewDisabledPasses(midend_dto.PassFoldClassObjects)))
+	default:
+		require.Failf(t, "unknown setting type", "emission settings are switches or component kinds, not %s", setting.Type())
+	}
 }

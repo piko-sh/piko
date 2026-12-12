@@ -41,7 +41,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -60,7 +60,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	testdata_modules_layout_primitives_layouts_container_5c8b63f6Data_container_37e22e6d, testdata_modules_layout_primitives_layouts_container_5c8b63f6Meta_container_37e22e6d, testdata_modules_layout_primitives_layouts_container_5c8b63f6Err_container_37e22e6d := testdata_modules_layout_primitives_layouts_container_5c8b63f6.Render(r, props_container_37e22e6d)
 	if testdata_modules_layout_primitives_layouts_container_5c8b63f6Err_container_37e22e6d != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, testdata_modules_layout_primitives_layouts_container_5c8b63f6Err_container_37e22e6d.Error(), "R002", "", "Partial Render() error for testdata_modules_layout_primitives_layouts_container_5c8b63f6", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: testdata_modules_layout_primitives_layouts_container_5c8b63f6Err_container_37e22e6d}, diagnostics
 	}
 	_ = testdata_modules_layout_primitives_layouts_container_5c8b63f6Data_container_37e22e6d
 	_ = testdata_modules_layout_primitives_layouts_container_5c8b63f6Meta_container_37e22e6d
@@ -113,13 +113,16 @@ func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("<h1 partial=\"pages_main_594861c5\" p-key=\"r.0:0\">External Module Component Test</h1>")
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
+	staticNode_2.IsHoisted = true
 	staticNode_2.PrerenderedHTML = []byte("<p partial=\"pages_main_594861c5\" p-key=\"r.0:1\">This page uses components from external Go modules to verify the ChainedResolver works correctly.</p>")
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "testdata_modules_layout_primitives_layouts_container_5c8b63f6"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "layouts/Container"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2"}, pikoruntime.HTMLAttribute{Name: "class", Value: "container"}}
 	staticNode_3 = &pikoruntime.TemplateNode{}
 	staticNode_3.NodeType = pikoruntime.NodeElement
+	staticNode_3.IsHoisted = true
 	staticNode_3.PrerenderedHTML = []byte("<slot partial=\"testdata_modules_layout_primitives_layouts_container_5c8b63f6\" p-key=\"r.0:2:0\"></slot>")
 }
 func init() {

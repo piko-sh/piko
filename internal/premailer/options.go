@@ -26,6 +26,10 @@ type Options struct {
 	// Theme maps CSS variable names to their styling values.
 	Theme map[string]string
 
+	// RuleSetCache caches the document-independent CSS work between renders. Nil uses a
+	// cache shared by the whole process with DefaultRuleSetCacheLimits.
+	RuleSetCache *RuleSetCache
+
 	// ExternalCSS is additional CSS to include before processing; empty means none.
 	ExternalCSS string
 
@@ -112,6 +116,9 @@ func (o *Options) ToFunctionalOptions() []Option {
 	}
 	if o.ExternalCSS != "" {
 		opts = append(opts, WithExternalCSS(o.ExternalCSS))
+	}
+	if o.RuleSetCache != nil {
+		opts = append(opts, WithRuleSetCache(o.RuleSetCache))
 	}
 
 	return opts
@@ -309,6 +316,22 @@ func WithSkipStyleExtraction(skip bool) Option {
 func WithExternalCSS(css string) Option {
 	return func(o *Options) {
 		o.ExternalCSS = css
+	}
+}
+
+// WithRuleSetCache returns an Option that sets the cache used for the
+// document-independent CSS work (parsing, variable resolution, shorthand expansion,
+// specificity sorting, validation and printing the leftover CSS).
+//
+// Use NewRuleSetCache to choose the limits, or a cache with zero limits to turn caching
+// off. Nil uses the shared process-wide cache.
+//
+// Takes cache (*RuleSetCache) which is the cache to use.
+//
+// Returns Option which sets the RuleSetCache setting.
+func WithRuleSetCache(cache *RuleSetCache) Option {
+	return func(o *Options) {
+		o.RuleSetCache = cache
 	}
 }
 

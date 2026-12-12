@@ -19,10 +19,12 @@
 package render_adapters
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"path"
 	"runtime"
 	"strings"
@@ -37,11 +39,12 @@ import (
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/daemon/daemon_frontend"
 	"piko.sh/piko/internal/logger/logger_domain"
-	"piko.sh/piko/internal/mem"
 	"piko.sh/piko/internal/registry/registry_domain"
 	"piko.sh/piko/internal/registry/registry_dto"
 	"piko.sh/piko/internal/render/render_domain"
 	"piko.sh/piko/internal/render/render_dto"
+	"piko.sh/piko/internal/svgasset"
+	"piko.sh/piko/wdk/clock"
 	"piko.sh/piko/wdk/contextaware"
 	"piko.sh/safeconv"
 )
@@ -68,6 +71,9 @@ const (
 	// defaultSVGBufferCapacity is the initial buffer size in bytes for SVG data.
 	defaultSVGBufferCapacity = 4096
 
+	// maxPooledSVGBufferCapacity limits the capacity retained when recycling SVG buffers.
+	maxPooledSVGBufferCapacity = 64 * 1024
+
 	// sequentialSVGThreshold is the batch size at or below which SVGs are loaded one at a
 	// time rather than in parallel. Small batches run faster without the extra cost of
 	// starting goroutines.
@@ -80,6 +86,15 @@ const (
 
 	// minifiedVariantID names the variant served once subresource integrity is enabled.
 	minifiedVariantID = "minified"
+
+	// logFieldArtefactID is the structured log key for an artefact identifier.
+	logFieldArtefactID = "artefactID"
+
+	// svgSnapshotMaxEntries caps the read-through SVG snapshot.
+	//
+	// Each new entry copies the whole map, so the cap also limits that copy cost. It is set
+	// well above the number of icons a real app uses; past it, reads go to the otter cache.
+	svgSnapshotMaxEntries = 4096
 )
 
 var (
@@ -99,6 +114,10 @@ var (
 // DataLoaderAdapterConfig holds configuration for DataLoaderRegistryAdapter. It specifies
 // cache capacities and TTLs for both component and SVG caches.
 type DataLoaderAdapterConfig struct {
+	// Clock provides the current time for SVG snapshot expiry checks; nil uses the real
+	// system clock.
+	Clock clock.Clock
+
 	// ComponentCacheCapacity is the maximum number of entries in the component cache; 0 uses
 	// the default capacity.
 	ComponentCacheCapacity int
@@ -121,6 +140,9 @@ type DataLoaderRegistryAdapter struct {
 	// registryService provides the underlying registry operations.
 	registryService registry_domain.RegistryService
 
+	// clock provides the current time for SVG snapshot expiry checks.
+	clock clock.Clock
+
 	// componentBulkLoader fetches component metadata in batches on cache miss.
 	componentBulkLoader otter.BulkLoader[string, *render_dto.ComponentMetadata]
 
@@ -133,11 +155,38 @@ type DataLoaderRegistryAdapter struct {
 	// svgCache stores parsed SVG data with the asset ID as the key.
 	svgCache *otter.Cache[string, *render_domain.ParsedSvgData]
 
-	// artefactServePath is the base URL path for serving artefacts.
-	artefactServePath string
+	// svgSnapshot is a copy-on-write map read before svgCache.
+	//
+	// A heavy page reads hundreds of icons per request, and each otter lookup hashes the
+	// key, updates its read buffers and checks expiry. An entry is only served from the
+	// snapshot until otter would refresh or expire it, so a read past that time goes to
+	// otter (and its loader) and the result is copied into a new snapshot.
+	// ClearSvgCache drops entries, and the map is capped at svgSnapshotMaxEntries.
+	svgSnapshot atomic.Pointer[map[string]svgSnapshotEntry]
 
 	// artefactServePathCache caches resolved serve paths for artefacts.
 	artefactServePathCache sync.Map
+
+	// artefactServePath is the base URL path for serving artefacts.
+	artefactServePath string
+
+	// svgSnapshotGeneration goes up each time an entry is dropped from svgSnapshot. A load
+	// that started before a drop sees a different value when it finishes, so it does not put
+	// stale data back into the snapshot.
+	svgSnapshotGeneration atomic.Uint64
+
+	// svgSnapshotMu makes svgSnapshot rebuilds happen one at a time. Reads never take it.
+	svgSnapshotMu sync.Mutex
+}
+
+// svgSnapshotEntry is one SVG held in the read-through snapshot.
+type svgSnapshotEntry struct {
+	// data is the parsed SVG that otter held when the entry was stored.
+	data *render_domain.ParsedSvgData
+
+	// validUntilNano is the unix time in nanoseconds at which otter would refresh or expire
+	// the entry; the snapshot stops serving it from then on.
+	validUntilNano int64
 }
 
 // cacheMetrics groups the three metric counters used by the cache fast path.
@@ -208,14 +257,24 @@ func (r *DataLoaderRegistryAdapter) GetComponentMetadata(ctx context.Context, co
 }
 
 // GetAssetRawSVG retrieves parsed SVG data from the cache or loads it if not present.
-// Uses a fast path for cache hits to avoid tracing and loader allocation overhead.
+//
+// It reads the copy-on-write snapshot first (one atomic load and a map lookup) and falls
+// back to the otter cache fast path, and then its loader, on a miss. A snapshot hit
+// counts as a cache hit, as the otter fast path does.
 //
 // Takes assetID (string) which identifies the SVG asset to retrieve.
 //
 // Returns *render_domain.ParsedSvgData which contains the parsed SVG content.
 // Returns error when the assetID is empty or the asset cannot be loaded.
 func (r *DataLoaderRegistryAdapter) GetAssetRawSVG(ctx context.Context, assetID string) (*render_domain.ParsedSvgData, error) {
-	return getCacheWithFastPath(ctx, assetID, "cannot load SVG: empty assetID", r.svgCache, r.svgBulkLoader,
+	if snapshot := r.svgSnapshot.Load(); snapshot != nil {
+		if entry, ok := (*snapshot)[assetID]; ok && r.nowNano() < entry.validUntilNano {
+			svgLoaderCacheHitCount.Add(ctx, 1)
+			return entry.data, nil
+		}
+	}
+	generation := r.svgSnapshotGeneration.Load()
+	data, err := getCacheWithFastPath(ctx, assetID, "cannot load SVG: empty assetID", r.svgCache, r.svgBulkLoader,
 		cacheMetrics{
 			ErrorCounter: svgLoaderErrorCount,
 			HitCounter:   svgLoaderCacheHitCount,
@@ -227,6 +286,13 @@ func (r *DataLoaderRegistryAdapter) GetAssetRawSVG(ctx context.Context, assetID 
 			errorCounter: svgLoaderErrorCount,
 			errorMessage: "Failed to get SVG asset",
 		})
+	if err != nil {
+		return nil, err
+	}
+	if data != nil {
+		r.storeSVGSnapshotEntry(assetID, data, generation)
+	}
+	return data, nil
 }
 
 // BulkGetAssetRawSVG retrieves multiple SVG assets efficiently using bulk loading.
@@ -245,6 +311,8 @@ func (r *DataLoaderRegistryAdapter) BulkGetAssetRawSVG(ctx context.Context, asse
 }
 
 // Close releases all resources held by the component and SVG caches.
+//
+// Concurrency: Close stops cache workers and clears the SVG snapshot under its lock.
 func (r *DataLoaderRegistryAdapter) Close() {
 	if r.componentCache != nil {
 		r.componentCache.StopAllGoroutines()
@@ -252,6 +320,10 @@ func (r *DataLoaderRegistryAdapter) Close() {
 	if r.svgCache != nil {
 		r.svgCache.StopAllGoroutines()
 	}
+	r.svgSnapshotMu.Lock()
+	r.svgSnapshotGeneration.Add(1)
+	r.svgSnapshot.Store(nil)
+	r.svgSnapshotMu.Unlock()
 }
 
 // GetStats returns statistics about the cache sizes.
@@ -289,13 +361,15 @@ func (r *DataLoaderRegistryAdapter) ClearComponentCache(_ context.Context, compo
 	}
 }
 
-// ClearSvgCache invalidates a specific SVG from the cache.
+// ClearSvgCache removes a specific SVG from both the otter cache and the read-through
+// snapshot, so the next read loads it again from the registry.
 //
 // Takes svgID (string) which identifies the SVG to remove from the cache.
 func (r *DataLoaderRegistryAdapter) ClearSvgCache(_ context.Context, svgID string) {
 	if r.svgCache != nil {
 		r.svgCache.Invalidate(svgID)
 	}
+	r.dropSVGSnapshotEntry(svgID)
 	render_domain.InvalidateSpriteSheetCache()
 }
 
@@ -329,7 +403,7 @@ func (r *DataLoaderRegistryAdapter) GetArtefactServePath(ctx context.Context, ar
 	artefact, err := r.registryService.GetArtefact(ctx, artefactID)
 	if err != nil {
 		l.Warn(ctx, "Failed to resolve artefact serve path",
-			logger_domain.String("artefactID", artefactID),
+			logger_domain.String(logFieldArtefactID, artefactID),
 			logger_domain.Error(err))
 		return ""
 	}
@@ -340,7 +414,7 @@ func (r *DataLoaderRegistryAdapter) GetArtefactServePath(ctx context.Context, ar
 	variant := findServableVariant(artefact)
 	if variant == nil {
 		l.Warn(ctx, "Artefact has no servable variant",
-			logger_domain.String("artefactID", artefactID))
+			logger_domain.String(logFieldArtefactID, artefactID))
 		return ""
 	}
 
@@ -350,28 +424,65 @@ func (r *DataLoaderRegistryAdapter) GetArtefactServePath(ctx context.Context, ar
 	return servePath
 }
 
-// findServableVariant prefers a ready minified variant over the source variant.
+// findServableVariant prefers a ready minified variant of the served source over the
+// source itself (see selectMinifiedOrSource).
 //
 // Takes artefact (*registry_dto.ArtefactMeta) which contains the variants to search.
 //
 // Returns *registry_dto.Variant which is the servable variant, or nil if none exists.
 func findServableVariant(artefact *registry_dto.ArtefactMeta) *registry_dto.Variant {
-	var sourceVariant *registry_dto.Variant
-	for i := range artefact.ActualVariants {
-		v := &artefact.ActualVariants[i]
-		if v.VariantID == minifiedVariantID && v.Status == registry_dto.VariantStatusReady {
-			return v
-		}
-		if v.MetadataTags.Get(registry_dto.TagType) == "source" {
-			sourceVariant = v
-		}
+	return selectMinifiedOrSource(artefact, func(variant *registry_dto.Variant) bool {
+		return variant.VariantID == minifiedVariantID
+	})
+}
+
+// selectMinifiedOrSource returns an asset's ready minified variant derived from its
+// served source, or that source while no such minified variant exists.
+//
+// The source is the registry's servable source (registry_dto.ArtefactMeta
+// .ServableVariantMatching on the source tag), and the minified variant must derive from
+// it (registry_dto.ArtefactMeta.SelectDescendant), so after a source is replaced, for
+// example by a dev-mode edit, the earlier minified bytes are never served in its place.
+// An artefact without a source falls back to its servable ready minified variant.
+//
+// Takes artefact (*registry_dto.ArtefactMeta) which contains the variants to search.
+// Takes isMinified (func(*registry_dto.Variant) bool) which recognises the minified
+// variant.
+//
+// Returns *registry_dto.Variant which is the variant to serve, or nil if none exists.
+func selectMinifiedOrSource(artefact *registry_dto.ArtefactMeta, isMinified func(*registry_dto.Variant) bool) *registry_dto.Variant {
+	isReadyMinified := func(variant *registry_dto.Variant) bool {
+		return isMinified(variant) && variant.Status == registry_dto.VariantStatusReady
 	}
-	return sourceVariant
+	source := findServedSourceVariant(artefact)
+	if source == nil {
+		return artefact.ServableVariantMatching(isReadyMinified, "")
+	}
+	if minified := artefact.SelectDescendant(source, isReadyMinified); minified != nil {
+		return minified
+	}
+	return source
+}
+
+// findServedSourceVariant returns the source variant the registry serves for an asset.
+//
+// Takes artefact (*registry_dto.ArtefactMeta) which contains the variants to search.
+//
+// Returns *registry_dto.Variant which is the servable source-tagged variant, or nil.
+func findServedSourceVariant(artefact *registry_dto.ArtefactMeta) *registry_dto.Variant {
+	return artefact.ServableVariantMatching(func(variant *registry_dto.Variant) bool {
+		return variant.MetadataTags.Get(registry_dto.TagType) == "source"
+	}, "")
 }
 
 // UpsertArtefact registers a dynamic asset with metadata-only profiles. This delegates to
 // the underlying registry service for metadata-only registration, then drops the cached
 // serve path so the next GetArtefactServePath reflects the upserted variants.
+//
+// The profiles are merged into the artefact's existing ones, never replacing them. The
+// same image is often rendered with different sizes by different pages and partials, and
+// the build registers its own profiles for it; replacing would drop profiles whose
+// compilation tasks are already queued, and those tasks would then fail and retry.
 //
 // Takes artefactID (string) which identifies the artefact to register.
 // Takes sourcePath (string) which specifies the path to the source file.
@@ -390,9 +501,95 @@ func (r *DataLoaderRegistryAdapter) UpsertArtefact(
 	storageBackendID string,
 	desiredProfiles []registry_dto.NamedProfile,
 ) (*registry_dto.ArtefactMeta, error) {
-	artefact, err := r.registryService.UpsertArtefact(ctx, artefactID, sourcePath, sourceData, storageBackendID, desiredProfiles)
+	artefact, err := r.registryService.UpsertArtefact(ctx, artefactID, sourcePath, sourceData, storageBackendID, desiredProfiles,
+		registry_domain.WithProfileMerge())
 	r.artefactServePathCache.Delete(artefactID)
 	return artefact, err
+}
+
+// storeSVGSnapshotEntry copies the snapshot with one more entry and publishes it.
+//
+// The entry is valid until otter would refresh or expire the cached value, read from
+// otter's own entry. It does nothing when an entry was dropped since the load began, when
+// otter no longer holds this data, when the same entry is already stored, or when the
+// snapshot is full.
+//
+// Takes assetID (string) which identifies the SVG asset.
+// Takes data (*render_domain.ParsedSvgData) which is the loaded asset to publish.
+// Takes generation (uint64) which is the svgSnapshotGeneration value read before the
+// load.
+//
+// Safe for concurrent use. Holds svgSnapshotMu while checking the generation and
+// publishing a replacement map. Snapshot readers do not acquire the mutex.
+func (r *DataLoaderRegistryAdapter) storeSVGSnapshotEntry(assetID string, data *render_domain.ParsedSvgData, generation uint64) {
+	if r.svgCache == nil {
+		return
+	}
+	cached, ok := r.svgCache.GetEntryQuietly(assetID)
+	if !ok || cached.Value != data {
+		return
+	}
+	entry := svgSnapshotEntry{data: data, validUntilNano: min(cached.RefreshableAtNano, cached.ExpiresAtNano)}
+
+	r.svgSnapshotMu.Lock()
+	defer r.svgSnapshotMu.Unlock()
+	if r.svgSnapshotGeneration.Load() != generation {
+		return
+	}
+	previous := r.svgSnapshot.Load()
+	if previous == nil {
+		next := make(map[string]svgSnapshotEntry, 1)
+		next[assetID] = entry
+		r.svgSnapshot.Store(&next)
+		return
+	}
+	existing, exists := (*previous)[assetID]
+	if exists && existing == entry {
+		return
+	}
+	if !exists && len(*previous) >= svgSnapshotMaxEntries {
+		return
+	}
+	next := make(map[string]svgSnapshotEntry, len(*previous)+1)
+	maps.Copy(next, *previous)
+	next[assetID] = entry
+	r.svgSnapshot.Store(&next)
+}
+
+// dropSVGSnapshotEntry copies the snapshot without one entry and publishes it, so the
+// next read loads the asset again through otter.
+//
+// It always moves the generation on, so a load already running cannot put the old data
+// back.
+//
+// Takes svgID (string) which identifies the SVG asset to drop.
+//
+// Safe for concurrent use. Holds svgSnapshotMu while advancing the generation and
+// publishing a replacement map. Existing readers may finish using an earlier snapshot.
+func (r *DataLoaderRegistryAdapter) dropSVGSnapshotEntry(svgID string) {
+	r.svgSnapshotMu.Lock()
+	defer r.svgSnapshotMu.Unlock()
+	r.svgSnapshotGeneration.Add(1)
+	previous := r.svgSnapshot.Load()
+	if previous == nil {
+		return
+	}
+	if _, ok := (*previous)[svgID]; !ok {
+		return
+	}
+	next := maps.Clone(*previous)
+	delete(next, svgID)
+	r.svgSnapshot.Store(&next)
+}
+
+// nowNano returns the current Unix timestamp in nanoseconds using the adapter's clock.
+//
+// Returns int64 which is the current time in nanoseconds since the Unix epoch.
+func (r *DataLoaderRegistryAdapter) nowNano() int64 {
+	if r.clock != nil {
+		return r.clock.Now().UnixNano()
+	}
+	return clock.RealClock().Now().UnixNano()
 }
 
 // NewDataLoaderRegistryAdapter creates a new DataLoaderRegistryAdapter with the specified
@@ -415,12 +612,16 @@ func NewDataLoaderRegistryAdapter(
 
 	adapter := &DataLoaderRegistryAdapter{
 		registryService:        registryService,
+		clock:                  config.Clock,
 		artefactServePath:      artefactServePath,
 		componentBulkLoader:    nil,
 		svgBulkLoader:          nil,
 		componentCache:         nil,
 		svgCache:               nil,
 		artefactServePathCache: sync.Map{},
+		svgSnapshot:            atomic.Pointer[map[string]svgSnapshotEntry]{},
+		svgSnapshotGeneration:  atomic.Uint64{},
+		svgSnapshotMu:          sync.Mutex{},
 	}
 
 	adapter.componentBulkLoader = createComponentBulkLoader(registryService, artefactServePath)
@@ -439,6 +640,9 @@ func NewDataLoaderRegistryAdapter(
 func applyConfigDefaults(config *DataLoaderAdapterConfig) *DataLoaderAdapterConfig {
 	if config == nil {
 		config = &DataLoaderAdapterConfig{}
+	}
+	if config.Clock == nil {
+		config.Clock = clock.RealClock()
 	}
 	if config.ComponentCacheCapacity == 0 {
 		config.ComponentCacheCapacity = defaultComponentCacheCapacity
@@ -538,7 +742,7 @@ func collectComponentModuleScans(
 	scans := make([]componentModuleScan, 0, len(artefacts))
 
 	for _, artefact := range artefacts {
-		jsVariant := findJSVariant(artefact.ActualVariants)
+		jsVariant := findJSVariant(artefact)
 		if jsVariant == nil {
 			continue
 		}
@@ -652,6 +856,12 @@ func scanComponentModules(
 // selectComponentServeVariant returns the variant whose bytes the browser will actually
 // receive for a component.
 //
+// With SRI enabled this is the minified variant derived from jsVariant, resolved through
+// the registry's lineage rule (registry_dto.ArtefactMeta.SelectDescendant), so the page
+// never pairs the entrypoint with a minified module from another chain of the artefact,
+// such as the previous build's while a dev-mode edit is served. Without one, or with SRI
+// disabled, it is jsVariant itself.
+//
 // Takes artefact (*registry_dto.ArtefactMeta) which owns the variants.
 // Takes jsVariant (*registry_dto.Variant) which is the component entrypoint.
 //
@@ -664,10 +874,11 @@ func selectComponentServeVariant(
 		return jsVariant
 	}
 
-	for i := range artefact.ActualVariants {
-		if artefact.ActualVariants[i].VariantID == minifiedVariantID {
-			return &artefact.ActualVariants[i]
-		}
+	minified := artefact.SelectDescendant(jsVariant, func(candidate *registry_dto.Variant) bool {
+		return candidate.VariantID == minifiedVariantID
+	})
+	if minified != nil {
+		return minified
 	}
 
 	return jsVariant
@@ -795,7 +1006,7 @@ func extractComponentMetadata(
 	requestedTypes map[string]struct{},
 	artefactServePath string,
 ) *render_dto.ComponentMetadata {
-	jsVariant := findJSVariant(artefact.ActualVariants)
+	jsVariant := findJSVariant(artefact)
 	if jsVariant == nil {
 		return nil
 	}
@@ -820,8 +1031,8 @@ func extractComponentMetadata(
 	}
 }
 
-// createSVGBulkLoader creates an Otter bulk loader for SVG assets. Uses zero-copy buffer
-// pooling and adaptive sequential/parallel processing.
+// createSVGBulkLoader builds a batch loader that omits missing or unreadable SVGs. A
+// registry lookup error or cancellation of the batch returns an error.
 //
 // Takes registryService (registry_domain.RegistryService) which provides access to SVG
 // artefact data.
@@ -852,18 +1063,15 @@ func createSVGBulkLoader(
 
 			results := make(map[string]*render_domain.ParsedSvgData, len(artefactIDs))
 
-			frozenBuffers := make([]*[]byte, 0, len(artefactIDs))
-			defer func() {
-				for _, buffer := range frozenBuffers {
-					svgBufferPool.Put(buffer)
-				}
-			}()
-
 			var failedIDs []string
 			if len(artefactIDs) <= sequentialSVGThreshold {
-				failedIDs = processSVGsSequential(ctx, artefactIDs, artefactMap, results, &frozenBuffers, registryService)
+				failedIDs = processSVGsSequential(ctx, artefactIDs, artefactMap, results, registryService)
 			} else {
-				failedIDs = processSVGsParallel(ctx, artefactIDs, artefactMap, results, &frozenBuffers, registryService)
+				failedIDs = processSVGsParallel(ctx, artefactIDs, artefactMap, results, registryService)
+			}
+
+			if ctx.Err() != nil {
+				return nil, fmt.Errorf("loading SVG artefacts cancelled: %w", context.Cause(ctx))
 			}
 
 			if len(failedIDs) > 0 {
@@ -880,15 +1088,13 @@ func createSVGBulkLoader(
 	)
 }
 
-// processSVGsSequential processes SVGs one at a time, used for small batches where
-// additional overhead exceeds benefit.
+// processSVGsSequential loads a batch one SVG at a time.
 //
 // Takes artefactIDs ([]string) which lists the IDs to process.
 // Takes artefactMap (map[string]*registry_dto.ArtefactMeta) which maps IDs to their
 // artefact metadata.
 // Takes results (map[string]*render_domain.ParsedSvgData) which receives the parsed SVG
 // data.
-// Takes frozenBuffers (*[]*[]byte) which collects buffers for deferred pool return.
 // Takes registryService (registry_domain.RegistryService) which provides variant data
 // access.
 //
@@ -898,97 +1104,140 @@ func processSVGsSequential(
 	artefactIDs []string,
 	artefactMap map[string]*registry_dto.ArtefactMeta,
 	results map[string]*render_domain.ParsedSvgData,
-	frozenBuffers *[]*[]byte,
 	registryService registry_domain.RegistryService,
 ) []string {
 	var failedIDs []string
 	for _, artefactID := range artefactIDs {
+		if ctx.Err() != nil {
+			break
+		}
+
 		artefact, found := artefactMap[artefactID]
 		if !found {
 			continue
 		}
 
-		rawSvg, err := getRawSVGFromArtefactZeroCopy(ctx, registryService, artefact, frozenBuffers)
-		if err != nil {
+		parsedData, failed := loadAndParseSVG(ctx, registryService, artefactID, artefact)
+		if failed {
 			failedIDs = append(failedIDs, artefactID)
 			continue
 		}
-
-		tagContent, innerHTML := extractTagContent(rawSvg, "svg")
-		attributes := render_domain.ParseSVGAttributes(tagContent)
-		results[artefactID] = buildParsedSVGData(ctx, artefactID, attributes, innerHTML)
+		if parsedData != nil {
+			results[artefactID] = parsedData
+		}
 	}
 	return failedIDs
 }
 
-// processSVGsParallel processes SVGs simultaneously for larger batches, limited to
-// GOMAXPROCS workers.
+// processSVGsParallel loads a batch with up to GOMAXPROCS workers. Callers must grant
+// exclusive access to results until all workers finish and the call returns.
 //
 // Takes artefactIDs ([]string) which lists the IDs to process.
 // Takes artefactMap (map[string]*registry_dto.ArtefactMeta) which maps IDs to their
 // artefact metadata.
 // Takes results (map[string]*render_domain.ParsedSvgData) which receives the parsed SVG
 // data.
-// Takes frozenBuffers (*[]*[]byte) which collects buffers for deferred pool return.
 // Takes registryService (registry_domain.RegistryService) which provides variant data
 // access.
 //
-// Returns []string which contains IDs of failed SVG loads, or nil if none failed.
-//
-// Concurrent goroutines are spawned up to GOMAXPROCS via errgroup. Shared results and
-// frozenBuffers are protected by local mutexes.
+// Returns []string which lists failed reads in unspecified order, or nil if none failed.
 func processSVGsParallel(
 	ctx context.Context,
 	artefactIDs []string,
 	artefactMap map[string]*registry_dto.ArtefactMeta,
 	results map[string]*render_domain.ParsedSvgData,
-	frozenBuffers *[]*[]byte,
 	registryService registry_domain.RegistryService,
 ) []string {
 	var mu sync.Mutex
-	var bufMutex sync.Mutex
 	var failedIDs []string
 
 	g := new(errgroup.Group)
 	g.SetLimit(runtime.GOMAXPROCS(0))
 
 	for _, artefactID := range artefactIDs {
+		if ctx.Err() != nil {
+			break
+		}
+		artefact, found := artefactMap[artefactID]
+		if !found {
+			continue
+		}
 		g.Go(func() error {
-			artefact, found := artefactMap[artefactID]
-			if !found {
+			if ctx.Err() != nil {
 				return nil
 			}
-
-			var localBuffers []*[]byte
-			rawSvg, err := getRawSVGFromArtefactZeroCopy(ctx, registryService, artefact, &localBuffers)
-			if err != nil {
-				mu.Lock()
-				failedIDs = append(failedIDs, artefactID)
-				mu.Unlock()
-				for _, buffer := range localBuffers {
-					svgBufferPool.Put(buffer)
-				}
-				return nil
-			}
-
-			tagContent, innerHTML := extractTagContent(rawSvg, "svg")
-			attributes := render_domain.ParseSVGAttributes(tagContent)
-			parsedData := buildParsedSVGData(ctx, artefactID, attributes, innerHTML)
-
-			mu.Lock()
-			results[artefactID] = parsedData
-			mu.Unlock()
-
-			bufMutex.Lock()
-			*frozenBuffers = append(*frozenBuffers, localBuffers...)
-			bufMutex.Unlock()
-
+			parsedData, failed := loadAndParseSVG(ctx, registryService, artefactID, artefact)
+			recordSVGLoadResult(&mu, artefactID, parsedData, failed, results, &failedIDs)
 			return nil
 		})
 	}
 
 	_ = g.Wait()
 	return failedIDs
+}
+
+// recordSVGLoadResult stores a parallel SVG load outcome under mu.
+//
+// Takes mu (*sync.Mutex) which guards results and failedIDs.
+// Takes artefactID (string) which identifies the SVG asset.
+// Takes parsedData (*render_domain.ParsedSvgData) which holds the parsed SVG, or nil.
+// Takes failed (bool) which reports whether loading failed.
+// Takes results (map[string]*render_domain.ParsedSvgData) which receives successful
+// loads.
+// Takes failedIDs (*[]string) which receives failed artefact IDs.
+//
+// Concurrency: Workers sharing results or failedIDs must use the same mutex.
+func recordSVGLoadResult(
+	mu *sync.Mutex,
+	artefactID string,
+	parsedData *render_domain.ParsedSvgData,
+	failed bool,
+	results map[string]*render_domain.ParsedSvgData,
+	failedIDs *[]string,
+) {
+	if failed {
+		mu.Lock()
+		*failedIDs = append(*failedIDs, artefactID)
+		mu.Unlock()
+		return
+	}
+	if parsedData != nil {
+		mu.Lock()
+		results[artefactID] = parsedData
+		mu.Unlock()
+	}
+}
+
+// loadAndParseSVG reads an SVG and builds a cache entry independent of the pooled input
+// buffer.
+//
+// Takes registryService (registry_domain.RegistryService) which provides variant streams.
+// Takes artefactID (string) which identifies the SVG asset.
+// Takes artefact (*registry_dto.ArtefactMeta) which provides variant metadata.
+//
+// Returns *render_domain.ParsedSvgData which is the parsed SVG, or nil on error or
+// cancellation.
+// Returns bool which is true when loading failed for a non-cancellation reason.
+func loadAndParseSVG(
+	ctx context.Context,
+	registryService registry_domain.RegistryService,
+	artefactID string,
+	artefact *registry_dto.ArtefactMeta,
+) (*render_domain.ParsedSvgData, bool) {
+	buffer, err := readRawSVGFromArtefact(ctx, registryService, artefact)
+	if err != nil {
+		if isContextCancellation(ctx, err) {
+			return nil, false
+		}
+		ctx, l := logger_domain.From(ctx, log)
+		l.Warn(ctx, "Failed to read SVG asset",
+			logger_domain.String(logFieldArtefactID, artefactID),
+			logger_domain.Error(err))
+		return nil, true
+	}
+	parsedData := parseRawSVGData(ctx, artefactID, *buffer)
+	putSVGBuffer(buffer)
+	return parsedData, false
 }
 
 // createCaches initialises both component and SVG caches with the specified
@@ -1147,19 +1396,27 @@ func getCacheSlow[T any](
 	return result, nil
 }
 
-// findJSVariant finds the first variant with component-js type and entrypoint role.
+// findJSVariant returns the component entrypoint variant to serve.
 //
-// Takes variants ([]registry_dto.Variant) which is the list to search.
+// Several entrypoints can coexist, for example the previous build's and the one the dev
+// server compiled after an edit, so the choice is the registry's servable variant
+// (registry_dto.ArtefactMeta.ServableVariantMatching) rather than the first listed.
 //
-// Returns *registry_dto.Variant which is the matching variant, or nil if not found.
-func findJSVariant(variants []registry_dto.Variant) *registry_dto.Variant {
-	for i := range variants {
-		v := &variants[i]
-		if v.MetadataTags.Get(registry_dto.TagType) == "component-js" && v.MetadataTags.Get(registry_dto.TagRole) == "entrypoint" {
-			return v
-		}
-	}
-	return nil
+// Takes artefact (*registry_dto.ArtefactMeta) which holds the variants to search.
+//
+// Returns *registry_dto.Variant which is the entrypoint to serve, or nil if none exists.
+func findJSVariant(artefact *registry_dto.ArtefactMeta) *registry_dto.Variant {
+	return artefact.ServableVariantMatching(isComponentEntrypoint, "")
+}
+
+// isComponentEntrypoint reports whether a variant is a component's JavaScript entrypoint.
+//
+// Takes variant (*registry_dto.Variant) which is the variant to check.
+//
+// Returns bool which is true for a component-js variant with the entrypoint role.
+func isComponentEntrypoint(variant *registry_dto.Variant) bool {
+	return variant.MetadataTags.Get(registry_dto.TagType) == "component-js" &&
+		variant.MetadataTags.Get(registry_dto.TagRole) == "entrypoint"
 }
 
 // openSVGVariantStream opens the data stream for the preferred SVG variant.
@@ -1169,9 +1426,10 @@ func findJSVariant(variants []registry_dto.Variant) *registry_dto.Variant {
 // (minified) variant, so it is the reliable fallback; falling back only on a missing blob
 // keeps genuine read failures and parse errors surfaced.
 //
-// Takes registryService (RegistryService) which provides access to variant data.
-// Takes artefact (*ArtefactMeta) which owns the variants.
-// Takes preferred (*Variant) which is the preferred variant to load first.
+// Takes registryService (registry_domain.RegistryService) which provides access to
+// variant data.
+// Takes artefact (*registry_dto.ArtefactMeta) which owns the variants.
+// Takes preferred (*registry_dto.Variant) which is the preferred variant to load first.
 //
 // Returns io.ReadCloser which streams the SVG bytes; the caller must close it.
 // Returns error when the preferred stream fails for any reason other than a missing blob,
@@ -1190,7 +1448,7 @@ func openSVGVariantStream(
 		return nil, fmt.Errorf("failed to get stream for SVG '%s': %w", artefact.ID, err)
 	}
 
-	sourceVariant := findSVGSourceVariant(artefact)
+	sourceVariant := findServedSourceVariant(artefact)
 	if sourceVariant == nil || sourceVariant == preferred {
 		return nil, fmt.Errorf("failed to get stream for SVG '%s': %w", artefact.ID, err)
 	}
@@ -1202,36 +1460,44 @@ func openSVGVariantStream(
 	return sourceStream, nil
 }
 
-// getRawSVGFromArtefactZeroCopy loads SVG content using pooled buffers and zero-copy
-// string conversion.
+// putSVGBuffer resets buffer and returns it to svgBufferPool unless its capacity grew
+// beyond maxPooledSVGBufferCapacity.
 //
-// The frozenBuffers slice tracks buffers for deferred pool return after the result is
-// processed.
+// Takes buffer (*[]byte) which is the pooled byte slice to recycle.
+func putSVGBuffer(buffer *[]byte) {
+	if buffer == nil || cap(*buffer) > maxPooledSVGBufferCapacity {
+		return
+	}
+	*buffer = (*buffer)[:0]
+	svgBufferPool.Put(buffer)
+}
+
+// readRawSVGFromArtefact reads the preferred SVG variant into a pooled buffer. The caller
+// must return a successful result to putSVGBuffer after use.
 //
-// Takes registryService (RegistryService) which provides access to variant data.
-// Takes artefact (*ArtefactMeta) which specifies the SVG artefact to load.
-// Takes frozenBuffers (*[]*[]byte) which collects buffers for later pool return.
+// Takes registryService (registry_domain.RegistryService) which opens variant streams.
+// Takes artefact (*registry_dto.ArtefactMeta) which supplies the available variants.
 //
-// Returns string which contains the raw SVG content.
-// Returns error when the artefact is nil, no suitable variant exists, or reading fails.
-func getRawSVGFromArtefactZeroCopy(
+// Returns *[]byte which holds the SVG bytes on success or is nil on error.
+// Returns error when the artefact or variant is missing, opening or reading fails, or the
+// input exceeds svgasset.DefaultMaxInputBytes.
+func readRawSVGFromArtefact(
 	ctx context.Context,
 	registryService registry_domain.RegistryService,
 	artefact *registry_dto.ArtefactMeta,
-	frozenBuffers *[]*[]byte,
-) (string, error) {
+) (*[]byte, error) {
 	if artefact == nil {
-		return "", errors.New("cannot get SVG from a nil artefact")
+		return nil, errors.New("cannot get SVG from a nil artefact")
 	}
 
 	bestVariant := findSVGVariant(artefact)
 	if bestVariant == nil {
-		return "", fmt.Errorf("no suitable variant (minified or source) found for SVG artefact '%s'", artefact.ID)
+		return nil, fmt.Errorf("no suitable variant (minified or source) found for SVG artefact '%s'", artefact.ID)
 	}
 
 	svgStream, err := openSVGVariantStream(ctx, registryService, artefact, bestVariant)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer func() { _ = svgStream.Close() }()
 
@@ -1239,17 +1505,69 @@ func getRawSVGFromArtefactZeroCopy(
 	if !ok {
 		buffer = new(make([]byte, 0, defaultSVGBufferCapacity))
 	}
-	*buffer = (*buffer)[:0]
 
-	*buffer, err = io.ReadAll(svgStream)
+	limited := io.LimitReader(contextaware.NewReader(ctx, svgStream), int64(svgasset.DefaultMaxInputBytes)+1)
+	bytesBuffer := bytes.NewBuffer((*buffer)[:0])
+	_, err = bytesBuffer.ReadFrom(limited)
+	*buffer = bytesBuffer.Bytes()
 	if err != nil {
-		svgBufferPool.Put(buffer)
-		return "", fmt.Errorf("failed to read from SVG stream for '%s': %w", artefact.ID, err)
+		putSVGBuffer(buffer)
+		return nil, fmt.Errorf("failed to read from SVG stream for '%s': %w", artefact.ID, err)
+	}
+	if len(*buffer) > svgasset.DefaultMaxInputBytes {
+		putSVGBuffer(buffer)
+		return nil, fmt.Errorf("SVG '%s' exceeds %d bytes: %w", artefact.ID, svgasset.DefaultMaxInputBytes, svgasset.ErrInputTooLarge)
 	}
 
-	*frozenBuffers = append(*frozenBuffers, buffer)
+	return buffer, nil
+}
 
-	return mem.String(*buffer), nil
+// parseRawSVGData builds a cache entry from SVG markup.
+//
+// For malformed markup, the entry owns a copy of the original bytes to use verbatim.
+// Exceeding a parser limit logs a warning and leaves the entry empty.
+//
+// Takes artefactID (string) which identifies the SVG asset.
+// Takes rawBytes ([]byte) which contains the original SVG markup.
+//
+// Returns *render_domain.ParsedSvgData which contains the parsed sprite data or the
+// fallback representation.
+func parseRawSVGData(ctx context.Context, artefactID string, rawBytes []byte) *render_domain.ParsedSvgData {
+	parsed, err := svgasset.Parse(rawBytes)
+	if err != nil {
+		if isSVGLimitError(err) {
+			ctx, l := logger_domain.From(ctx, log)
+			l.Warn(ctx, "SVG asset exceeds a parser limit; rendering an empty symbol instead of embedding it",
+				logger_domain.String(logFieldArtefactID, artefactID),
+				logger_domain.Error(err))
+			return buildParsedSVGData(ctx, artefactID, nil, "")
+		}
+		return buildParsedSVGData(ctx, artefactID, nil, string(rawBytes))
+	}
+
+	attributes := make([]ast_domain.HTMLAttribute, len(parsed.RootAttributes))
+	for index, attribute := range parsed.RootAttributes {
+		attributes[index] = ast_domain.HTMLAttribute{
+			Name:           attribute.Name,
+			Value:          attribute.Value,
+			Location:       ast_domain.Location{},
+			NameLocation:   ast_domain.Location{},
+			AttributeRange: ast_domain.Range{},
+		}
+	}
+
+	symbolResult := svgasset.BuildSymbolAndDefs(artefactID, parsed)
+	if symbolResult.FellBack {
+		warnSVGSpriteFallback(ctx, artefactID)
+	}
+
+	return &render_domain.ParsedSvgData{
+		Attributes:        attributes,
+		InnerHTML:         parsed.InnerHTML,
+		CachedSymbol:      symbolResult.Symbol,
+		CachedDefs:        symbolResult.Defs,
+		EscapedArtefactID: symbolResult.EscapedArtefactID,
+	}
 }
 
 // buildParsedSVGData creates a ParsedSvgData with all fields populated, pre-computing the
@@ -1267,132 +1585,53 @@ func getRawSVGFromArtefactZeroCopy(
 // symbol.
 func buildParsedSVGData(ctx context.Context, artefactID string, attributes []ast_domain.HTMLAttribute, innerHTML string) *render_domain.ParsedSvgData {
 	data := &render_domain.ParsedSvgData{
-		Attributes:   attributes,
-		InnerHTML:    innerHTML,
-		CachedSymbol: "",
-		CachedDefs:   "",
+		Attributes:        attributes,
+		InnerHTML:         innerHTML,
+		CachedSymbol:      "",
+		CachedDefs:        "",
+		EscapedArtefactID: svgasset.FormatEscapedArtefactID(artefactID),
 	}
 
 	var fellBack bool
 	data.CachedSymbol, data.CachedDefs, fellBack = render_domain.ComputeSymbolAndDefs(artefactID, data)
 	if fellBack {
-		ctx, l := logger_domain.From(ctx, log)
-		svgTransformFallbackCount.Add(ctx, 1)
-		l.Warn(ctx, "SVG sprite transform fell back to a verbatim copy; gradients may not paint and identifiers are not namespaced",
-			logger_domain.String("artefactID", artefactID))
+		warnSVGSpriteFallback(ctx, artefactID)
 	}
 	return data
 }
 
-// findSVGVariant selects a ready minified SVG variant, falling back to the source.
+// warnSVGSpriteFallback records the sprite fallback metric and logs a warning once.
+//
+// Takes artefactID (string) which identifies the SVG asset.
+func warnSVGSpriteFallback(ctx context.Context, artefactID string) {
+	ctx, l := logger_domain.From(ctx, log)
+	svgTransformFallbackCount.Add(ctx, 1)
+	l.Warn(ctx, "SVG sprite transform fell back to a verbatim copy; gradients may not paint and identifiers are not namespaced",
+		logger_domain.String(logFieldArtefactID, artefactID))
+}
+
+// findSVGVariant selects the ready minified SVG variant derived from the served source,
+// falling back to that source (see selectMinifiedOrSource).
 //
 // Takes artefact (*registry_dto.ArtefactMeta) which contains the variants to search.
 //
 // Returns *registry_dto.Variant which is the ready minified-svg variant if found,
 // otherwise the source variant, or nil if neither exists.
 func findSVGVariant(artefact *registry_dto.ArtefactMeta) *registry_dto.Variant {
-	for i := range artefact.ActualVariants {
-		v := &artefact.ActualVariants[i]
-		if v.MetadataTags.Get(registry_dto.TagType) == "minified-svg" && v.Status == registry_dto.VariantStatusReady {
-			return v
-		}
-	}
-	return findSVGSourceVariant(artefact)
+	return selectMinifiedOrSource(artefact, func(variant *registry_dto.Variant) bool {
+		return variant.MetadataTags.Get(registry_dto.TagType) == "minified-svg"
+	})
 }
 
-// findSVGSourceVariant finds the unminified source variant of an SVG artefact. It is the
-// fallback when the preferred (minified) variant's blob is not yet on disk, since the
-// source blob is materialised before any derived variant.
+// isSVGLimitError reports whether err is one of svgasset's resource limit errors, as
+// opposed to malformed markup.
 //
-// Takes artefact (*registry_dto.ArtefactMeta) which contains the variants to search.
+// Takes err (error) which is the parse error.
 //
-// Returns *registry_dto.Variant which is the source variant, or nil if none exists.
-func findSVGSourceVariant(artefact *registry_dto.ArtefactMeta) *registry_dto.Variant {
-	for i := range artefact.ActualVariants {
-		v := &artefact.ActualVariants[i]
-		if v.MetadataTags.Get(registry_dto.TagType) == "source" {
-			return v
-		}
-	}
-	return nil
-}
-
-// indexFoldCase returns the index of the first case-insensitive match of substr in s.
-//
-// Takes s (string) which is the string to search within.
-// Takes substr (string) which is the substring to find.
-//
-// Returns int which is the index of the match, or -1 if not found.
-//
-// This avoids allocating by not converting the entire string.
-func indexFoldCase(s, substr string) int {
-	if len(substr) == 0 {
-		return 0
-	}
-	if len(substr) > len(s) {
-		return -1
-	}
-
-	for i := 0; i <= len(s)-len(substr); i++ {
-		if strings.EqualFold(s[i:i+len(substr)], substr) {
-			return i
-		}
-	}
-	return -1
-}
-
-// lastIndexFoldCase finds the last occurrence of substr in s, ignoring case.
-//
-// Takes s (string) which is the string to search within.
-// Takes substr (string) which is the substring to find.
-//
-// Returns int which is the index of the last match, or -1 if not found.
-func lastIndexFoldCase(s, substr string) int {
-	if len(substr) == 0 {
-		return len(s)
-	}
-	if len(substr) > len(s) {
-		return -1
-	}
-
-	for i := len(s) - len(substr); i >= 0; i-- {
-		if strings.EqualFold(s[i:i+len(substr)], substr) {
-			return i
-		}
-	}
-	return -1
-}
-
-// extractTagContent finds a named HTML tag and returns its parts.
-//
-// Takes rawHTML (string) which is the HTML source to search.
-// Takes tagName (string) which is the tag name to find (e.g. "svg").
-//
-// Returns tagContent (string) which holds the tag's attributes.
-// Returns innerContent (string) which holds the content between the opening and closing
-// tags, or the full HTML if the tag is not found.
-func extractTagContent(rawHTML, tagName string) (tagContent string, innerContent string) {
-	tagOpen := "<" + tagName
-
-	start := indexFoldCase(rawHTML, tagOpen)
-	if start == -1 {
-		return "", rawHTML
-	}
-
-	endOfOpenTag := strings.Index(rawHTML[start:], ">")
-	if endOfOpenTag == -1 {
-		return rawHTML[start+len(tagOpen):], ""
-	}
-	endOfOpenTag += start
-
-	tagContent = rawHTML[start+len(tagOpen) : endOfOpenTag]
-
-	closeTag := "</" + tagName + ">"
-	closeTagStart := lastIndexFoldCase(rawHTML, closeTag)
-	if closeTagStart == -1 || closeTagStart < endOfOpenTag {
-		return tagContent, ""
-	}
-
-	innerContent = rawHTML[endOfOpenTag+1 : closeTagStart]
-	return tagContent, innerContent
+// Returns bool which is true for a size, token, depth or identifier limit.
+func isSVGLimitError(err error) bool {
+	return errors.Is(err, svgasset.ErrInputTooLarge) ||
+		errors.Is(err, svgasset.ErrTooManyTokens) ||
+		errors.Is(err, svgasset.ErrNestingTooDeep) ||
+		errors.Is(err, svgasset.ErrTooManyIDs)
 }

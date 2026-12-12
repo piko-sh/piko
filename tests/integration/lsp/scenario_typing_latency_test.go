@@ -33,7 +33,7 @@ import (
 )
 
 const (
-	typingKeystrokes = 24
+	typingKeystrokes  = 24
 	typingSettleBound = 8 * time.Second
 )
 

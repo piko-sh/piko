@@ -19,7 +19,6 @@
 package layouter_adapters
 
 import (
-	"context"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -55,7 +54,7 @@ func TestCSSResolutionAdapter_TruncatedFunctionsDoNotPanic(t *testing.T) {
 			tree := &ast_domain.TemplateAST{RootNodes: []*ast_domain.TemplateNode{node}}
 
 			assert.NotPanics(t, func() {
-				styles, _, err := NewCSSResolutionAdapter(16).ResolveStyles(context.Background(), tree, "", nil)
+				styles, _, err := NewCSSResolutionAdapter(16).ResolveStyles(t.Context(), tree, "", nil)
 				require.NoError(t, err)
 				assert.Empty(t, styles[node].BgImages)
 			})
@@ -72,7 +71,7 @@ func TestCSSResolutionAdapter_TruncatedFunctionsDoNotPanic(t *testing.T) {
 			tree := &ast_domain.TemplateAST{RootNodes: []*ast_domain.TemplateNode{node}}
 
 			assert.NotPanics(t, func() {
-				_, _, err := NewCSSResolutionAdapter(16).ResolveStyles(context.Background(), tree, ".x { "+declaration+" }", nil)
+				_, _, err := NewCSSResolutionAdapter(16).ResolveStyles(t.Context(), tree, ".x { "+declaration+" }", nil)
 				require.NoError(t, err)
 			})
 		})
@@ -92,9 +91,91 @@ func TestCSSResolutionAdapter_SetLimitTrackerAppliesToStyles(t *testing.T) {
 
 	adapter := NewCSSResolutionAdapter(16)
 	adapter.SetLimitTracker(tracker)
-	styles, _, err := adapter.ResolveStyles(context.Background(), tree, "", nil)
+	styles, _, err := adapter.ResolveStyles(t.Context(), tree, "", nil)
 
 	require.NoError(t, err)
 	assert.Empty(t, styles[node].GridTemplateColumns)
 	assert.ErrorIs(t, tracker.Err(), layouter_dto.ErrRepeatCountTooLarge)
+}
+
+func TestCSSResolutionAdapter_SetArenaMatchesHeapStyles(t *testing.T) {
+	t.Parallel()
+
+	newTree := func() (*ast_domain.TemplateAST, *ast_domain.TemplateNode, *ast_domain.TemplateNode) {
+		child := &ast_domain.TemplateNode{
+			NodeType: ast_domain.NodeElement,
+			TagName:  "span",
+		}
+		parent := &ast_domain.TemplateNode{
+			NodeType:   ast_domain.NodeElement,
+			TagName:    "div",
+			Attributes: []ast_domain.HTMLAttribute{{Name: "style", Value: "color: red; width: 40px"}},
+			Children:   []*ast_domain.TemplateNode{child},
+		}
+		return &ast_domain.TemplateAST{RootNodes: []*ast_domain.TemplateNode{parent}}, parent, child
+	}
+
+	heapTree, heapParent, heapChild := newTree()
+	heapStyles, _, err := NewCSSResolutionAdapter(16).ResolveStyles(t.Context(), heapTree, "", nil)
+	require.NoError(t, err)
+
+	arena := layouter_domain.GetLayoutArena()
+	t.Cleanup(func() { layouter_domain.PutLayoutArena(arena) })
+
+	arenaTree, arenaParent, arenaChild := newTree()
+	adapter := NewCSSResolutionAdapter(16)
+	adapter.SetArena(arena)
+	arenaStyles, _, err := adapter.ResolveStyles(t.Context(), arenaTree, "", nil)
+	require.NoError(t, err)
+
+	assert.Equal(t, *heapStyles[heapParent], *arenaStyles[arenaParent])
+	assert.Equal(t, *heapStyles[heapChild], *arenaStyles[arenaChild])
+	assert.Equal(t, arenaStyles[arenaParent].Colour, arenaStyles[arenaChild].Colour)
+}
+
+func TestCSSResolutionAdapter_BuildNodePropertiesDoesNotShareBuffer(t *testing.T) {
+	t.Parallel()
+
+	adapter := NewCSSResolutionAdapter(16)
+	parentMap := map[*ast_domain.TemplateNode]*ast_domain.TemplateNode{}
+	first := &ast_domain.TemplateNode{
+		TagName:    "img",
+		Attributes: []ast_domain.HTMLAttribute{{Name: "width", Value: "100"}},
+	}
+	second := &ast_domain.TemplateNode{
+		TagName:    "img",
+		Attributes: []ast_domain.HTMLAttribute{{Name: "height", Value: "50"}},
+	}
+
+	firstResult := adapter.buildNodeProperties(first, nil, parentMap)
+	secondResult := adapter.buildNodeProperties(second, nil, parentMap)
+
+	assert.Equal(t, "100px", firstResult["width"])
+	assert.NotContains(t, firstResult, "height")
+	assert.Equal(t, "50px", secondResult["height"])
+	assert.NotContains(t, secondResult, "width")
+}
+
+func TestCSSResolutionAdapter_EmbeddedStyleElementsApply(t *testing.T) {
+	t.Parallel()
+
+	rawHTML := `<style>.parent > div:only-child { width: 100px; }</style>` +
+		`<style media="speech">.parent > div:only-child { width: 300px; }</style>` +
+		`<div class="parent"><div id="target"></div></div>`
+
+	tree, err := ast_domain.ParseWithOptions(t.Context(), rawHTML, "embedded.html", nil, &ast_domain.ParseOptions{
+		RawMode:                true,
+		DecodeStaticAttributes: true,
+		PreserveRawText:        true,
+	})
+	require.NoError(t, err)
+
+	styles, _, err := NewCSSResolutionAdapter(16).ResolveStyles(t.Context(), tree, "", nil)
+	require.NoError(t, err)
+
+	target := ast_domain.MustQuery(tree, "#target")
+	require.NotNil(t, target)
+	computed := styles[target]
+	require.NotNil(t, computed)
+	assert.InDelta(t, 75.0, computed.Width.Value, 0.01)
 }

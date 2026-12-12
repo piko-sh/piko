@@ -21,6 +21,7 @@ package premailer
 import (
 	"html"
 	"net/url"
+	"slices"
 	"strings"
 
 	"piko.sh/piko/internal/ast/ast_domain"
@@ -42,6 +43,17 @@ type Premailer struct {
 
 	// originalInlineStyles caches the original inline styles before CSS application.
 	originalInlineStyles map[*ast_domain.TemplateNode]map[string]bool
+
+	// inlineParseCache holds parsed (and shorthand-expanded) inline style attributes, keyed
+	// by the exact attribute text, paired with monotonic identifiers.
+	//
+	// Repeated elements such as table rows often have the same style attribute, and the
+	// parsed maps are only read later, so they can share one map. It belongs to this
+	// instance so style text is never kept between documents.
+	inlineParseCache map[string]identifiedProperties
+
+	// nextInlinePropertiesID assigns monotonic identifiers to inlineParseCache entries.
+	nextInlinePropertiesID uint32
 }
 
 // Transform processes an email template by inlining CSS and preparing it for email
@@ -125,21 +137,34 @@ func (p *Premailer) ResolveProperties() (*ResolvedProperties, error) {
 // element nodes, parsing !important flags. When ExpandShorthands is enabled, shorthand
 // properties are expanded to longhands.
 //
-// Returns map[*ast_domain.TemplateNode]map[string]property which maps nodes to their
-// parsed inline style properties with importance tracking.
-func (p *Premailer) collectInlineStyles() map[*ast_domain.TemplateNode]map[string]property {
-	inlineStyles := make(map[*ast_domain.TemplateNode]map[string]property)
+// Returns map[*ast_domain.TemplateNode]identifiedProperties which maps nodes to their
+// parsed inline style properties and monotonic identifiers.
+func (p *Premailer) collectInlineStyles() map[*ast_domain.TemplateNode]identifiedProperties {
+	inlineStyles := make(map[*ast_domain.TemplateNode]identifiedProperties)
 	p.tree.Walk(func(node *ast_domain.TemplateNode) bool {
 		if node.NodeType != ast_domain.NodeElement {
 			return true
 		}
 		styleAttr, ok := node.GetAttribute("style")
 		if ok && styleAttr != "" {
+			if cached, seen := p.inlineParseCache[styleAttr]; seen {
+				inlineStyles[node] = cached
+				return true
+			}
 			parsed := parseInlineStyleWithImportance(styleAttr)
 			if p.options.ExpandShorthands {
 				parsed = expandInlineShorthandsWithImportance(parsed)
 			}
-			inlineStyles[node] = parsed
+			if p.inlineParseCache == nil {
+				p.inlineParseCache = make(map[string]identifiedProperties)
+			}
+			p.nextInlinePropertiesID++
+			entry := identifiedProperties{
+				properties: parsed,
+				id:         p.nextInlinePropertiesID,
+			}
+			p.inlineParseCache[styleAttr] = entry
+			inlineStyles[node] = entry
 		}
 		return true
 	})
@@ -162,13 +187,15 @@ func parseInlineStyleWithImportance(styleAttr string) map[string]property {
 	if strings.Contains(styleAttr, "&") {
 		styleAttr = html.UnescapeString(styleAttr)
 	}
-	for declaration := range strings.SplitSeq(styleAttr, ";") {
-		parts := strings.SplitN(declaration, ":", 2)
-		if len(parts) != 2 {
+	for remaining := styleAttr; remaining != ""; {
+		declaration, rest, _ := ast_domain.CutStyleDeclaration(remaining)
+		remaining = rest
+		rawName, rawValue, ok := strings.Cut(declaration, ":")
+		if !ok {
 			continue
 		}
-		propName := strings.TrimSpace(parts[0])
-		propValue := strings.TrimSpace(parts[1])
+		propName := strings.TrimSpace(rawName)
+		propValue := strings.TrimSpace(rawValue)
 		if propName == "" || propValue == "" {
 			continue
 		}
@@ -219,48 +246,66 @@ func (p *Premailer) parseRuleSet(cssString string, result *ResolvedProperties) *
 		return &RuleSet{}
 	}
 
-	source := logger.Source{Contents: cssString}
-	cssAST := css_parser.Parse(p.log, source, css_parser.Options{})
-	p.propagateDiagnostics()
-
 	sourcePath := determineSourcePath(p.tree.SourcePath)
-	ruleSet := ProcessCSS(cssAST, p.options, &result.Diagnostics, sourcePath)
+	cached := p.resolveRuleSet(cssString, sourcePath)
 
+	p.tree.Diagnostics = appendDiagnosticCopies(p.tree.Diagnostics, cached.parseDiagnostics)
+	result.Diagnostics = appendDiagnosticCopies(result.Diagnostics, cached.processDiagnostics)
 	if !p.options.SkipEmailValidation {
-		validationDiags := validateEmailCompatibility(ruleSet, sourcePath)
-		result.Diagnostics = append(result.Diagnostics, validationDiags...)
+		result.Diagnostics = appendDiagnosticCopies(result.Diagnostics, cached.validationDiagnostics)
 	}
 
-	return ruleSet
+	return &RuleSet{
+		InlineableRules:    cached.inlineableRules,
+		PseudoElementRules: cached.pseudoElementRules,
+		LeftoverRules:      nil,
+	}
 }
 
-// mergeMatchedWithInline walks the tree and merges rule-matched properties with inline
-// styles, respecting cascade priorities. The merged results are stored in
-// result.Elements.
+// mergeMatchedWithInline merges matched rules and inline styles in cascade order.
+//
+// Nodes with the same pair of input identifiers share a read-only map in result.Elements.
 //
 // Takes tree (*ast_domain.TemplateAST) which is the template to walk.
-// Takes matched (map) which contains rule-matched properties per node.
-// Takes inlineStyles (map) which contains parsed inline style properties.
+// Takes matched (map[*ast_domain.TemplateNode]identifiedProperties) which contains
+// rule-matched properties and identifiers per node.
+// Takes inlineStyles (map[*ast_domain.TemplateNode]identifiedProperties) which contains
+// parsed inline style properties and identifiers.
 // Takes result (*ResolvedProperties) which receives the merged properties.
 func mergeMatchedWithInline(
 	tree *ast_domain.TemplateAST,
-	matched map[*ast_domain.TemplateNode]map[string]property,
-	inlineStyles map[*ast_domain.TemplateNode]map[string]property,
+	matched map[*ast_domain.TemplateNode]identifiedProperties,
+	inlineStyles map[*ast_domain.TemplateNode]identifiedProperties,
 	result *ResolvedProperties,
 ) {
+	type mergeInputs struct {
+		rulesID  uint32
+		inlineID uint32
+	}
+	mergeCache := make(map[mergeInputs]map[string]string)
+
 	tree.Walk(func(node *ast_domain.TemplateNode) bool {
 		if node.NodeType != ast_domain.NodeElement {
 			return true
 		}
 
-		ruleProps := matched[node]
-		nodeInline := inlineStyles[node]
+		ruleEntry := matched[node]
+		inlineEntry := inlineStyles[node]
 
-		if ruleProps == nil && nodeInline == nil {
+		if ruleEntry.id == 0 && inlineEntry.id == 0 {
 			return true
 		}
 
-		result.Elements[node] = mergeRuleAndInlineProperties(ruleProps, nodeInline)
+		key := mergeInputs{
+			rulesID:  ruleEntry.id,
+			inlineID: inlineEntry.id,
+		}
+		merged, seen := mergeCache[key]
+		if !seen {
+			merged = mergeRuleAndInlineProperties(ruleEntry.properties, inlineEntry.properties)
+			mergeCache[key] = merged
+		}
+		result.Elements[node] = merged
 		return true
 	})
 }
@@ -283,7 +328,7 @@ func mergeRuleAndInlineProperties(
 	ruleProps map[string]property,
 	nodeInline map[string]property,
 ) map[string]string {
-	merged := make(map[string]string)
+	merged := make(map[string]string, len(ruleProps)+len(nodeInline))
 
 	for propName, propVal := range ruleProps {
 		merged[propName] = propVal.value
@@ -354,23 +399,104 @@ func convertPseudoProperties(
 //
 // Takes cssString (string) which contains the raw CSS to process.
 func (p *Premailer) processCSS(cssString string) {
-	source := logger.Source{Contents: cssString}
-	cssAST := css_parser.Parse(p.log, source, css_parser.Options{})
-
-	p.propagateDiagnostics()
-
 	sourcePath := determineSourcePath(p.tree.SourcePath)
 
-	ruleSet := ProcessCSS(cssAST, p.options, &p.tree.Diagnostics, sourcePath)
+	cached := p.resolveRuleSet(cssString, sourcePath)
 
+	p.tree.Diagnostics = appendDiagnosticCopies(p.tree.Diagnostics, cached.parseDiagnostics)
+	p.tree.Diagnostics = appendDiagnosticCopies(p.tree.Diagnostics, cached.processDiagnostics)
 	if !p.options.SkipEmailValidation {
-		validationDiags := validateEmailCompatibility(ruleSet, sourcePath)
-		p.tree.Diagnostics = append(p.tree.Diagnostics, validationDiags...)
+		p.tree.Diagnostics = appendDiagnosticCopies(p.tree.Diagnostics, cached.validationDiagnostics)
 	}
 
-	p.applyRuleSet(ruleSet, cssAST)
+	p.applyInlineableRules(cached.inlineableRules)
+	p.reinsertLeftoverCSSString(cached)
 
 	p.removeAttributesIfConfigured()
+}
+
+// reinsertLeftoverCSSString puts the cached leftover CSS (media queries and so on) into a
+// <style> tag.
+//
+// It uses the !important version when Options.MakeLeftoverImportant is set. Both versions
+// are printed when the cache entry is built, so no CSS AST is needed here.
+//
+// Takes cached (*cachedRuleSet) which holds the printed leftover CSS.
+func (p *Premailer) reinsertLeftoverCSSString(cached *cachedRuleSet) {
+	leftover := cached.leftoverCSSPlain
+	if p.options.MakeLeftoverImportant {
+		leftover = cached.leftoverCSSImportant
+	}
+	if leftover == "" {
+		return
+	}
+	p.insertStyleTag(leftover)
+}
+
+// resolveRuleSet returns the cached, fully resolved rule set for the CSS, the options
+// that change the output, and the source path. On a miss it builds the entry and caches
+// it.
+//
+// Building an entry does all the work that does not depend on the document: parsing,
+// ProcessCSS (var() and theme resolution, shorthand expansion, specificity sorting),
+// email validation, and printing the leftover CSS both as written and with !important
+// forced. Later renders of the same stylesheet skip all of this and only match the rules
+// against the document.
+//
+// Takes cssString (string) which is the combined CSS to resolve.
+// Takes sourcePath (string) which names the source in diagnostics.
+//
+// Returns *cachedRuleSet which is the shared, read-only rule set.
+func (p *Premailer) resolveRuleSet(cssString, sourcePath string) *cachedRuleSet {
+	key := ruleSetCacheKey{
+		css:           cssString,
+		options:       optionsCacheKey(p.options),
+		sourcePath:    sourcePath,
+		hasSourcePath: p.tree.SourcePath != nil,
+	}
+	cache := p.options.RuleSetCache
+	if cache == nil {
+		cache = sharedRuleSetCache()
+	}
+	if hit := cache.get(key); hit != nil {
+		return hit
+	}
+	return cache.put(key, p.buildCachedRuleSet(cssString, sourcePath))
+}
+
+// buildCachedRuleSet parses and processes the CSS and returns a rule set that holds no
+// reference to the parsed AST.
+//
+// Takes cssString (string) which is the combined CSS to process.
+// Takes sourcePath (string) which names the source in diagnostics.
+//
+// Returns *cachedRuleSet which is ready to be shared.
+func (p *Premailer) buildCachedRuleSet(cssString, sourcePath string) *cachedRuleSet {
+	source := logger.Source{Contents: cssString}
+	cssAST := css_parser.Parse(p.log, source, css_parser.Options{})
+	parseDiagnostics := p.collectParseDiagnostics()
+
+	var processDiagnostics []*ast_domain.Diagnostic
+	ruleSet := ProcessCSS(cssAST, p.options, &processDiagnostics, sourcePath)
+
+	var validationDiagnostics []*ast_domain.Diagnostic
+	if !p.options.SkipEmailValidation {
+		validationDiagnostics = validateEmailCompatibility(ruleSet, sourcePath)
+	}
+
+	plain := rulesToCSSString(ruleSet.LeftoverRules, cssAST)
+	makeLeftoverRulesImportant(ruleSet.LeftoverRules)
+	important := rulesToCSSString(ruleSet.LeftoverRules, cssAST)
+
+	return &cachedRuleSet{
+		inlineableRules:       ruleSet.InlineableRules,
+		pseudoElementRules:    ruleSet.PseudoElementRules,
+		leftoverCSSPlain:      plain,
+		leftoverCSSImportant:  important,
+		parseDiagnostics:      parseDiagnostics,
+		processDiagnostics:    processDiagnostics,
+		validationDiagnostics: validationDiagnostics,
+	}
 }
 
 // collectionData holds data gathered during the first tree walk.
@@ -398,11 +524,11 @@ type collectionData struct {
 //
 // Returns *collectionData which contains all collected information.
 func (p *Premailer) collectAndValidate() *collectionData {
-	data := p.initializeCollectionData()
-	cssBuilder := p.initializeCSSBuilder(data)
+	data := p.initialiseCollectionData()
+	cssBuilder := p.initialiseCSSBuilder()
 	sourcePath := determineSourcePath(p.tree.SourcePath)
 
-	p.tree.Walk(p.createCollectionWalker(data, &cssBuilder, sourcePath))
+	p.tree.Walk(p.createCollectionWalker(data, cssBuilder, sourcePath))
 
 	if cssBuilder.Len() > 0 {
 		data.cssString = cssBuilder.String()
@@ -412,10 +538,10 @@ func (p *Premailer) collectAndValidate() *collectionData {
 	return data
 }
 
-// initializeCollectionData creates and initialises the collection data structure.
+// initialiseCollectionData creates and initialises the collection data structure.
 //
 // Returns *collectionData which holds the state for CSS inlining operations.
-func (*Premailer) initializeCollectionData() *collectionData {
+func (*Premailer) initialiseCollectionData() *collectionData {
 	return &collectionData{
 		cssString:            "",
 		nodesToRemove:        make([]*ast_domain.TemplateNode, 0),
@@ -425,25 +551,19 @@ func (*Premailer) initializeCollectionData() *collectionData {
 	}
 }
 
-// initializeCSSBuilder creates a CSS builder with external CSS if provided.
+// initialiseCSSBuilder creates a CSS builder with external CSS if provided.
 //
-// Takes data (*collectionData) which holds the collected CSS string to append.
-//
-// Returns strings.Builder which contains the combined external and collected CSS.
-func (p *Premailer) initializeCSSBuilder(data *collectionData) strings.Builder {
+// Returns *strings.Builder which contains the external CSS followed by a newline, or an
+// empty builder when no external CSS is configured.
+func (p *Premailer) initialiseCSSBuilder() *strings.Builder {
 	var cssBuilder strings.Builder
 
 	if p.options.ExternalCSS != "" {
 		cssBuilder.WriteString(p.options.ExternalCSS)
 		cssBuilder.WriteString(literalNewline)
-		data.cssString = cssBuilder.String()
 	}
 
-	if data.cssString != "" {
-		cssBuilder.WriteString(data.cssString)
-	}
-
-	return cssBuilder
+	return &cssBuilder
 }
 
 // createCollectionWalker returns a walker function that processes each node.
@@ -566,12 +686,12 @@ func (p *Premailer) captureAnchorTargets(node *ast_domain.TemplateNode, data *co
 	}
 
 	href, ok := node.GetAttribute("href")
-	if !ok || !strings.HasPrefix(href, "#") {
+	if !ok {
 		return
 	}
 
-	targetID := strings.TrimPrefix(href, "#")
-	if targetID != "" {
+	targetID, hasPrefix := strings.CutPrefix(href, "#")
+	if hasPrefix && targetID != "" {
 		data.anchorTargets[targetID] = true
 	}
 }
@@ -683,10 +803,12 @@ func (p *Premailer) appendLinkParamsIfConfigured(node *ast_domain.TemplateNode) 
 // Returns *Premailer which is ready to inline CSS styles.
 func New(tree *ast_domain.TemplateAST, opts ...Option) *Premailer {
 	return &Premailer{
-		tree:                 tree,
-		log:                  logger.NewDeferLog(logger.DeferLogAll, nil),
-		options:              applyOptions(opts...),
-		originalInlineStyles: nil,
+		tree:                   tree,
+		log:                    logger.NewDeferLog(logger.DeferLogAll, nil),
+		options:                applyOptions(opts...),
+		originalInlineStyles:   nil,
+		inlineParseCache:       nil,
+		nextInlinePropertiesID: 0,
 	}
 }
 
@@ -700,11 +822,13 @@ func parseInlineStyle(styleAttr string) map[string]string {
 	if styleAttr == "" {
 		return styles
 	}
-	for declaration := range strings.SplitSeq(styleAttr, ";") {
-		parts := strings.SplitN(declaration, ":", 2)
-		if len(parts) == 2 {
-			property := strings.TrimSpace(parts[0])
-			value := strings.TrimSpace(parts[1])
+	for remaining := styleAttr; remaining != ""; {
+		declaration, rest, _ := ast_domain.CutStyleDeclaration(remaining)
+		remaining = rest
+		rawProperty, rawValue, ok := strings.Cut(declaration, ":")
+		if ok {
+			property := strings.TrimSpace(rawProperty)
+			value := strings.TrimSpace(rawValue)
 			if property != "" && value != "" {
 				styles[property] = value
 			}
@@ -749,4 +873,29 @@ func shouldIgnoreStyleNode(node *ast_domain.TemplateNode) bool {
 func shouldSkipStyleNodeMedia(node *ast_domain.TemplateNode) bool {
 	media, exists := node.GetAttribute("media")
 	return exists && media != "all" && media != "screen"
+}
+
+// appendDiagnosticCopies appends a shallow copy of each diagnostic in source to
+// destination.
+//
+// Cached diagnostics are shared by every render of the same stylesheet. Copying them
+// means a caller that changes a diagnostic on its own tree cannot change what other
+// renders see.
+//
+// Takes destination ([]*ast_domain.Diagnostic) which receives the copies.
+// Takes source ([]*ast_domain.Diagnostic) which holds the shared diagnostics.
+//
+// Returns []*ast_domain.Diagnostic which is destination with the copies added.
+func appendDiagnosticCopies(destination, source []*ast_domain.Diagnostic) []*ast_domain.Diagnostic {
+	if len(source) == 0 {
+		return destination
+	}
+	destination = slices.Grow(destination, len(source))
+	for _, diagnostic := range source {
+		if diagnostic == nil {
+			continue
+		}
+		destination = append(destination, new(*diagnostic))
+	}
+	return destination
 }

@@ -40,7 +40,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -59,7 +59,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_layout_ee037d9aData_layout_1745aa65, partials_layout_ee037d9aMeta_layout_1745aa65, partials_layout_ee037d9aErr_layout_1745aa65 := partials_layout_ee037d9a.Render(r, props_layout_1745aa65)
 	if partials_layout_ee037d9aErr_layout_1745aa65 != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_layout_ee037d9aErr_layout_1745aa65.Error(), "R002", "", "Partial Render() error for partials_layout_ee037d9a", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_layout_ee037d9aErr_layout_1745aa65}, diagnostics
 	}
 	_ = partials_layout_ee037d9aData_layout_1745aa65
 	_ = partials_layout_ee037d9aMeta_layout_1745aa65
@@ -103,12 +103,15 @@ func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_layout_ee037d9a"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "layout"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "layout-container"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("<header partial=\"partials_layout_ee037d9a\" p-key=\"r.0:0\" class=\"layout-header\"><span partial=\"partials_layout_ee037d9a\" p-key=\"r.0:0:0\" class=\"title\">Site Header</span></header>")
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
+	staticNode_2.IsHoisted = true
 	staticNode_2.PrerenderedHTML = []byte("<main partial=\"partials_layout_ee037d9a\" p-key=\"r.0:1\" class=\"layout-main\"><section partial=\"partials_layout_ee037d9a pages_main_594861c5\" p-key=\"r.0:1:0\" class=\"page-section\"><h1 partial=\"pages_main_594861c5\" p-key=\"r.0:1:0:0\" class=\"title\">Page Title</h1><div partial=\"pages_main_594861c5\" p-key=\"r.0:1:0:1\" class=\"card\"><p partial=\"pages_main_594861c5\" p-key=\"r.0:1:0:1:0\" class=\"card-text\">This card is in the PAGE, not the layout.</p><p partial=\"pages_main_594861c5\" p-key=\"r.0:1:0:1:1\" class=\"card-text\">It should have the PAGE&#39;s partial scope.</p></div><span partial=\"pages_main_594861c5\" p-key=\"r.0:1:0:2\" class=\"helper-text\">Helper text from page</span></section></main>")
 	staticNode_3 = &pikoruntime.TemplateNode{}
 	staticNode_3.NodeType = pikoruntime.NodeElement
+	staticNode_3.IsHoisted = true
 	staticNode_3.PrerenderedHTML = []byte("<footer partial=\"partials_layout_ee037d9a\" p-key=\"r.0:2\" class=\"layout-footer\"><span partial=\"partials_layout_ee037d9a\" p-key=\"r.0:2:0\" class=\"title\">Site Footer</span></footer>")
 }
 func init() {

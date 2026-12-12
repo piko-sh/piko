@@ -19,15 +19,14 @@
 package driven_code_emitter_go_literal
 
 import (
-	"fmt"
 	goast "go/ast"
 	"go/token"
 	"strings"
 
 	"piko.sh/goastutil"
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 	"piko.sh/piko/internal/inspector/inspector_dto"
+	"piko.sh/piko/internal/midend/midend_domain/analysis"
 	"piko.sh/piko/internal/typefacts"
 )
 
@@ -57,7 +56,7 @@ func (ae *attributeEmitter) getSourcePath(ann *ast_domain.GoGeneratorAnnotation)
 // value is not empty.
 func (*attributeEmitter) buildAttributeIfNotEmpty(attributeSlice goast.Expr, attributeName string, valueVar goast.Expr) []goast.Stmt {
 	attributeLiteral := &goast.CompositeLit{
-		Type: cachedIdent(fmt.Sprintf(HTMLAttributeTypeFmt, runtimePackageName)),
+		Type: cachedIdent(qualifiedHTMLAttributeType),
 		Elts: []goast.Expr{
 			&goast.KeyValueExpr{Key: cachedIdent(FieldNameName), Value: strLit(attributeName)},
 			&goast.KeyValueExpr{Key: cachedIdent(FieldNameValue), Value: valueVar},
@@ -237,7 +236,7 @@ func isSafeStrconvFunction(property ast_domain.Expression) bool {
 //
 // Returns bool which is true if the expression is a safe primitive type.
 func isSafePrimitiveIdentifier(expression ast_domain.Expression) bool {
-	ann := optimisation.AnnotationFromExpression(expression)
+	ann := analysis.AnnotationFromExpression(expression)
 	if ann == nil || ann.ResolvedType == nil {
 		return false
 	}

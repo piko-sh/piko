@@ -37,7 +37,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -56,7 +56,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_action_button_e1fd1a8aData_action_button_60b66065, partials_action_button_e1fd1a8aMeta_action_button_60b66065, partials_action_button_e1fd1a8aErr_action_button_60b66065 := partials_action_button_e1fd1a8a.Render(r, props_action_button_60b66065)
 	if partials_action_button_e1fd1a8aErr_action_button_60b66065 != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_action_button_e1fd1a8aErr_action_button_60b66065.Error(), "R002", "", "Partial Render() error for partials_action_button_e1fd1a8a", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_action_button_e1fd1a8aErr_action_button_60b66065}, diagnostics
 	}
 	_ = partials_action_button_e1fd1a8aData_action_button_60b66065
 	_ = partials_action_button_e1fd1a8aMeta_action_button_60b66065
@@ -120,6 +120,7 @@ func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.TagName = "h1"
 	staticNode_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
 	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
@@ -127,10 +128,12 @@ func init() {
 	staticNode_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_1_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_1_child_0.NodeType = pikoruntime.NodeText
+	staticNode_1_child_0.IsHoisted = true
 	staticNode_1_child_0.TextContent = "Embedded Partial with Client Script Test"
 	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_0)
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
+	staticNode_2.IsHoisted = true
 	staticNode_2.TagName = "p"
 	staticNode_2.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
 	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
@@ -138,10 +141,12 @@ func init() {
 	staticNode_2.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_2_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_2_child_0.NodeType = pikoruntime.NodeText
+	staticNode_2_child_0.IsHoisted = true
 	staticNode_2_child_0.TextContent = "This page tests that p-on:click handlers in embedded partials work correctly."
 	staticNode_2.Children = append(staticNode_2.Children, staticNode_2_child_0)
 	staticNode_3 = &pikoruntime.TemplateNode{}
 	staticNode_3.NodeType = pikoruntime.NodeElement
+	staticNode_3.IsHoisted = true
 	staticNode_3.TagName = "p"
 	staticNode_3.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
 	staticNode_3.Attributes = append(staticNode_3.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
@@ -149,11 +154,13 @@ func init() {
 	staticNode_3.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_3_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_3_child_0.NodeType = pikoruntime.NodeText
+	staticNode_3_child_0.IsHoisted = true
 	staticNode_3_child_0.TextContent = "When a partial is embedded (not rendered as fragment), its client script must be available."
 	staticNode_3.Children = append(staticNode_3.Children, staticNode_3_child_0)
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_action_button_e1fd1a8a"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "action-button"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:3"}, pikoruntime.HTMLAttribute{Name: "class", Value: "action-button-wrapper"}}
 	staticNode_4 = &pikoruntime.TemplateNode{}
 	staticNode_4.NodeType = pikoruntime.NodeElement
+	staticNode_4.IsHoisted = true
 	staticNode_4.TagName = "p"
 	staticNode_4.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
 	staticNode_4.Attributes = append(staticNode_4.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_action_button_e1fd1a8a"})
@@ -161,10 +168,12 @@ func init() {
 	staticNode_4.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_4_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_4_child_0.NodeType = pikoruntime.NodeText
+	staticNode_4_child_0.IsHoisted = true
 	staticNode_4_child_0.TextContent = "Click the button to trigger the client-side handler:"
 	staticNode_4.Children = append(staticNode_4.Children, staticNode_4_child_0)
 	staticNode_5 = &pikoruntime.TemplateNode{}
 	staticNode_5.NodeType = pikoruntime.NodeElement
+	staticNode_5.IsHoisted = true
 	staticNode_5.TagName = "button"
 	staticNode_5.Attributes = make([]pikoruntime.HTMLAttribute, 0, 4)
 	staticNode_5.Attributes = append(staticNode_5.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_action_button_e1fd1a8a"})
@@ -174,10 +183,12 @@ func init() {
 	staticNode_5.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_5_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_5_child_0.NodeType = pikoruntime.NodeText
+	staticNode_5_child_0.IsHoisted = true
 	staticNode_5_child_0.TextContent = " Perform Action "
 	staticNode_5.Children = append(staticNode_5.Children, staticNode_5_child_0)
 	staticNode_6 = &pikoruntime.TemplateNode{}
 	staticNode_6.NodeType = pikoruntime.NodeElement
+	staticNode_6.IsHoisted = true
 	staticNode_6.TagName = "div"
 	staticNode_6.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
 	staticNode_6.Attributes = append(staticNode_6.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_action_button_e1fd1a8a"})

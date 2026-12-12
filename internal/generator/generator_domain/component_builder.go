@@ -27,9 +27,10 @@ import (
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/midend/midend_domain"
+	"piko.sh/piko/internal/midend/midend_dto"
 	"piko.sh/piko/internal/workbudget"
 )
 
@@ -55,9 +56,24 @@ type ComponentArtefactBuilder struct {
 	// emitterFactory creates a fresh code emitter per component.
 	emitterFactory CodeEmitterFactoryPort
 
-	// renderer renders the static subtrees the optimisation stage prerenders, or nil when no
-	// policy the builder is used with prerenders.
-	renderer optimisation.StaticRenderer
+	// renderer renders the static subtrees the midend prerenders, or
+	// DisabledStaticRenderer() when no policy the builder is used with prerenders.
+	renderer midend_domain.StaticRenderer
+
+	// svgCatalogue supplies build-time SVG lookup, or DisabledSVGCatalogue().
+	svgCatalogue midend_domain.SVGCataloguePort
+
+	// svgCatalogueLoader loads per-component SVG snapshots on demand when svgCatalogue is
+	// disabled.
+	svgCatalogueLoader SVGCatalogueLoaderPort
+
+	// svgCatalogueHelperEmitter formats dist/svgcatalogue/svg_catalogue_gen.go when any
+	// built component references dynamic <piko:svg :src> directories.
+	svgCatalogueHelperEmitter SVGCatalogueHelperEmitter
+
+	// svgLimitWarnings records the SVG catalogue limits already reported. Copies made by the
+	// With methods share it.
+	svgLimitWarnings *svgLimitWarnings
 
 	// jsEmitter compiles client scripts. It never stores them.
 	jsEmitter PKJSEmitterPort
@@ -70,14 +86,17 @@ type ComponentArtefactBuilder struct {
 
 	// moduleName is the project module name.
 	moduleName string
+
+	// i18nEnabled indicates whether website i18n locale routing is active.
+	i18nEnabled bool
 }
 
 // NewComponentArtefactBuilder creates a builder.
 //
 // Takes emitterFactory (CodeEmitterFactoryPort) which creates code emitters.
-// Takes renderer (optimisation.StaticRenderer) which renders the static subtrees the
-// optimisation stage prerenders, or nil only when no policy the builder is used with
-// prerenders, since such a build then fails.
+// Takes renderer (midend_domain.StaticRenderer) which renders the static subtrees the
+// midend prerenders, or nil/DisabledStaticRenderer() when no policy the builder is used
+// with prerenders.
 // Takes jsEmitter (PKJSEmitterPort) which compiles client scripts.
 // Takes budget (*workbudget.Budget) which supplies the emission slots, or nil to keep a
 // GOMAXPROCS limit.
@@ -88,7 +107,7 @@ type ComponentArtefactBuilder struct {
 // Returns error when the emitter factory or the client script emitter is nil.
 func NewComponentArtefactBuilder(
 	emitterFactory CodeEmitterFactoryPort,
-	renderer optimisation.StaticRenderer,
+	renderer midend_domain.StaticRenderer,
 	jsEmitter PKJSEmitterPort,
 	budget *workbudget.Budget,
 	baseDir, moduleName string,
@@ -99,14 +118,74 @@ func NewComponentArtefactBuilder(
 	if jsEmitter == nil {
 		return nil, errNoPKJSEmitter
 	}
+	if renderer == nil {
+		renderer = midend_domain.DisabledStaticRenderer()
+	}
 	return &ComponentArtefactBuilder{
-		emitterFactory: emitterFactory,
-		renderer:       renderer,
-		jsEmitter:      jsEmitter,
-		budget:         budget,
-		baseDir:        baseDir,
-		moduleName:     moduleName,
+		emitterFactory:            emitterFactory,
+		renderer:                  renderer,
+		svgCatalogue:              midend_domain.DisabledSVGCatalogue(),
+		svgCatalogueLoader:        disabledSVGCatalogueLoader(),
+		svgCatalogueHelperEmitter: nil,
+		svgLimitWarnings:          newSVGLimitWarnings(),
+		jsEmitter:                 jsEmitter,
+		budget:                    budget,
+		baseDir:                   baseDir,
+		moduleName:                moduleName,
+		i18nEnabled:               false,
 	}, nil
+}
+
+// WithSVGCatalogue returns a shallow copy of b configured with catalogue.
+//
+// Takes catalogue (midend_domain.SVGCataloguePort) which supplies build-time SVG assets,
+// or nil to disable SVG inlining.
+//
+// Returns *ComponentArtefactBuilder configured with catalogue.
+func (b *ComponentArtefactBuilder) WithSVGCatalogue(catalogue midend_domain.SVGCataloguePort) *ComponentArtefactBuilder {
+	clone := *b
+	if catalogue == nil {
+		catalogue = midend_domain.DisabledSVGCatalogue()
+	}
+	clone.svgCatalogue = catalogue
+	return &clone
+}
+
+// WithSVGCatalogueLoader returns a shallow copy of b configured with loader.
+//
+// Takes loader (SVGCatalogueLoaderPort) which loads per-component SVG snapshots from
+// disk, or nil to disable build-time SVG loading.
+//
+// Returns *ComponentArtefactBuilder configured with loader.
+func (b *ComponentArtefactBuilder) WithSVGCatalogueLoader(loader SVGCatalogueLoaderPort) *ComponentArtefactBuilder {
+	clone := *b
+	clone.svgCatalogueLoader = orDisabledSVGCatalogueLoader(loader)
+	return &clone
+}
+
+// WithSVGCatalogueHelperEmitter returns a shallow copy of b configured with emitter for
+// generating the shared dist/svgcatalogue/svg_catalogue_gen.go helper file.
+//
+// Takes emitter (SVGCatalogueHelperEmitter) which formats the helper source, or nil to
+// disable helper generation.
+//
+// Returns *ComponentArtefactBuilder configured with emitter.
+func (b *ComponentArtefactBuilder) WithSVGCatalogueHelperEmitter(emitter SVGCatalogueHelperEmitter) *ComponentArtefactBuilder {
+	clone := *b
+	clone.svgCatalogueHelperEmitter = emitter
+	return &clone
+}
+
+// WithI18nEnabled returns a shallow copy of b configured with i18n locale routing active
+// when enabled is true.
+//
+// Takes enabled (bool) which enables runtime locale href resolution when true.
+//
+// Returns *ComponentArtefactBuilder configured with enabled.
+func (b *ComponentArtefactBuilder) WithI18nEnabled(enabled bool) *ComponentArtefactBuilder {
+	clone := *b
+	clone.i18nEnabled = enabled
+	return &clone
 }
 
 // Build emits annotated components in parallel and collects results in component-hash
@@ -133,25 +212,83 @@ func (b *ComponentArtefactBuilder) Build(
 	result *annotator_dto.ProjectAnnotationResult,
 	policy generator_dto.EmissionPolicy,
 ) ([]*EmittedComponent, []*ast_domain.Diagnostic, error) {
+	artefacts, _, diagnostics, err := b.BuildWithSupportFiles(ctx, result, policy)
+	return artefacts, diagnostics, err
+}
+
+// BuildWithSupportFiles emits annotated components in parallel and collects both the
+// emitted artefacts and any shared support files (such as
+// dist/svgcatalogue/svg_catalogue_gen.go) required by those components.
+//
+// Takes result (*annotator_dto.ProjectAnnotationResult) which holds the annotated
+// components and their virtual module.
+// Takes policy (generator_dto.EmissionPolicy) which shapes the emitted code.
+//
+// Returns []*EmittedComponent which lists the emitted artefacts in component-hash order.
+// Returns []StagedFile which lists generated support files needed by the emitted code.
+// Returns []*ast_domain.Diagnostic which collects diagnostics from the emitted components
+// in the same order.
+// Returns error when the policy was not built by a named constructor, the result or
+// virtual module is missing, a component is incomplete, the build is cancelled or an
+// emitter fails.
+func (b *ComponentArtefactBuilder) BuildWithSupportFiles(
+	ctx context.Context,
+	result *annotator_dto.ProjectAnnotationResult,
+	policy generator_dto.EmissionPolicy,
+) ([]*EmittedComponent, []StagedFile, []*ast_domain.Diagnostic, error) {
 	if err := policy.Validate(); err != nil {
-		return nil, nil, fmt.Errorf("emitting components: %w", err)
+		return nil, nil, nil, fmt.Errorf("emitting components: %w", err)
 	}
 	if result == nil || result.VirtualModule == nil {
-		return nil, nil, errNoVirtualModule
+		return nil, nil, nil, errNoVirtualModule
 	}
 	if err := checkComponentsComplete(result); err != nil {
-		return nil, nil, fmt.Errorf("emitting components: %w", err)
+		return nil, nil, nil, fmt.Errorf("emitting components: %w", err)
 	}
 
 	hashedNames := slices.Sorted(maps.Keys(result.ComponentResults))
 	outcomes := make([]componentBuildOutcome, len(hashedNames))
+	dynamicSVGs := newDynamicSVGCollector()
 	err := runComponentTasks(ctx, b.budget, len(hashedNames), func(taskCtx context.Context, index int) {
-		outcomes[index] = b.buildNamedComponent(taskCtx, result, hashedNames[index], policy)
+		outcomes[index] = b.buildNamedComponentWithSVGs(taskCtx, result, hashedNames[index], policy, dynamicSVGs)
 	})
 	if err != nil {
-		return nil, nil, fmt.Errorf("emitting components: %w", err)
+		return nil, nil, nil, fmt.Errorf("emitting components: %w", err)
 	}
-	return collectComponentOutcomes(hashedNames, outcomes)
+	artefacts, diagnostics, err := collectComponentOutcomes(hashedNames, outcomes)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	supportFiles, err := b.buildSupportFiles(dynamicSVGs)
+	if err != nil {
+		return nil, nil, nil, fmt.Errorf("emitting support files: %w", err)
+	}
+	return artefacts, supportFiles, diagnostics, nil
+}
+
+// buildSupportFiles formats any shared support files collected during a Build.
+//
+// Takes dynamicSVGs (*dynamicSVGCollector) which collects dynamic directories for shared
+// lookup helpers.
+//
+// Returns []StagedFile which contains shared support files.
+// Returns error when a helper cannot be generated.
+func (b *ComponentArtefactBuilder) buildSupportFiles(dynamicSVGs *dynamicSVGCollector) ([]StagedFile, error) {
+	if b.svgCatalogueHelperEmitter == nil || dynamicSVGs == nil {
+		return nil, nil
+	}
+	snapshot := dynamicSVGs.snapshot()
+	if snapshot == nil {
+		return nil, nil
+	}
+	content, err := b.svgCatalogueHelperEmitter(svgCatalogueHelperPackageName, snapshot)
+	if err != nil {
+		return nil, err
+	}
+	if len(content) == 0 {
+		return nil, nil
+	}
+	return []StagedFile{{Path: svgCatalogueHelperStagedPath, Content: content}}, nil
 }
 
 // componentBuildOutcome is one component's emission within a Build.
@@ -166,19 +303,21 @@ type componentBuildOutcome struct {
 	diagnostics []*ast_domain.Diagnostic
 }
 
-// buildNamedComponent emits one component of a result, supplying the result's virtual
-// module on a shallow copy when its annotation lacks one.
+// buildNamedComponentWithSVGs emits a component and collects its dynamic SVG directories.
 //
-// Takes result (*annotator_dto.ProjectAnnotationResult) which holds the component.
+// Takes result (*annotator_dto.ProjectAnnotationResult) which holds the annotated
+// component.
 // Takes hashedName (string) which names the component.
-// Takes policy (generator_dto.EmissionPolicy) which shapes the emitted code.
+// Takes policy (generator_dto.EmissionPolicy) which selects emission settings.
+// Takes dynamicSVGs (*dynamicSVGCollector) which collects referenced SVG directories.
 //
 // Returns componentBuildOutcome which holds the artefact and diagnostics, or the error.
-func (b *ComponentArtefactBuilder) buildNamedComponent(
+func (b *ComponentArtefactBuilder) buildNamedComponentWithSVGs(
 	ctx context.Context,
 	result *annotator_dto.ProjectAnnotationResult,
 	hashedName string,
 	policy generator_dto.EmissionPolicy,
+	dynamicSVGs *dynamicSVGCollector,
 ) componentBuildOutcome {
 	annotationResult := result.ComponentResults[hashedName]
 	if annotationResult.VirtualModule == nil {
@@ -186,7 +325,7 @@ func (b *ComponentArtefactBuilder) buildNamedComponent(
 		withModule.VirtualModule = result.VirtualModule
 		annotationResult = &withModule
 	}
-	artefact, diagnostics, err := b.buildComponent(ctx, result.VirtualModule.ComponentsByHash[hashedName], annotationResult, policy)
+	artefact, diagnostics, err := b.buildComponentWithSVGs(ctx, result.VirtualModule.ComponentsByHash[hashedName], annotationResult, policy, dynamicSVGs)
 	return componentBuildOutcome{err: err, artefact: artefact, diagnostics: diagnostics}
 }
 
@@ -232,10 +371,32 @@ func (b *ComponentArtefactBuilder) buildComponent(
 	annotationResult *annotator_dto.AnnotationResult,
 	policy generator_dto.EmissionPolicy,
 ) (*EmittedComponent, []*ast_domain.Diagnostic, error) {
+	return b.buildComponentWithSVGs(ctx, vc, annotationResult, policy, nil)
+}
+
+// buildComponentWithSVGs generates one component and collects its dynamic SVG lookups.
+//
+// Takes vc (*annotator_dto.VirtualComponent) which identifies the component.
+// Takes annotationResult (*annotator_dto.AnnotationResult) which supplies its template.
+// Takes policy (generator_dto.EmissionPolicy) which configures generation.
+// Takes dynamicSVGs (*dynamicSVGCollector) which collects shared lookup directories.
+//
+// Returns *EmittedComponent which contains the generated component.
+// Returns []*ast_domain.Diagnostic which lists generation diagnostics.
+// Returns error when the component is incomplete or generation fails.
+func (b *ComponentArtefactBuilder) buildComponentWithSVGs(
+	ctx context.Context,
+	vc *annotator_dto.VirtualComponent,
+	annotationResult *annotator_dto.AnnotationResult,
+	policy generator_dto.EmissionPolicy,
+	dynamicSVGs *dynamicSVGCollector,
+) (*EmittedComponent, []*ast_domain.Diagnostic, error) {
 	if vc == nil || vc.Source == nil || annotationResult == nil {
 		return nil, nil, errIncompleteComponent
 	}
-	return b.emitRequest(ctx, newComponentRequest(vc, policy, b.baseDir, b.moduleName), annotationResult, vc)
+	request := newComponentRequest(vc, policy, b.baseDir, b.moduleName)
+	request.I18nEnabled = b.i18nEnabled
+	return b.emitRequestWithDynamicSVGs(ctx, request, annotationResult, vc, dynamicSVGs)
 }
 
 // emitRequest emits a component with a fresh emitter from the optimised template.
@@ -259,12 +420,105 @@ func (b *ComponentArtefactBuilder) emitRequest(
 	annotationResult *annotator_dto.AnnotationResult,
 	vc *annotator_dto.VirtualComponent,
 ) (*EmittedComponent, []*ast_domain.Diagnostic, error) {
-	optimised, err := optimiseComponent(ctx, b.renderer, request, annotationResult, vc)
+	return b.emitRequestWithDynamicSVGs(ctx, request, annotationResult, vc, nil)
+}
+
+// emitRequestWithDynamicSVGs emits a component while recording any discovered dynamic SVG
+// directories in dynamicSVGs.
+//
+// Takes request (generator_dto.GenerateRequest) which specifies the component generation
+// settings.
+// Takes annotationResult (*annotator_dto.AnnotationResult) which supplies the component's
+// annotated template.
+// Takes vc (*annotator_dto.VirtualComponent) which identifies the component being
+// generated.
+// Takes dynamicSVGs (*dynamicSVGCollector) which collects dynamic directories for shared
+// lookup helpers.
+//
+// Returns *EmittedComponent which contains the generated component.
+// Returns []*ast_domain.Diagnostic which lists emission diagnostics.
+// Returns error when catalogue loading or emission fails.
+func (b *ComponentArtefactBuilder) emitRequestWithDynamicSVGs(
+	ctx context.Context,
+	request generator_dto.GenerateRequest,
+	annotationResult *annotator_dto.AnnotationResult,
+	vc *annotator_dto.VirtualComponent,
+	dynamicSVGs *dynamicSVGCollector,
+) (*EmittedComponent, []*ast_domain.Diagnostic, error) {
+	catalogue, err := b.resolveCatalogueForComponent(ctx, annotationResult, dynamicSVGs)
+	if err != nil {
+		return nil, nil, fmt.Errorf("loading svg catalogue for %s: %w", request.SourcePath, err)
+	}
+	return b.emitRequestWithCatalogue(ctx, request, annotationResult, vc, catalogue)
+}
+
+// resolveCatalogueForComponent selects the SVG catalogue port for one component,
+// preferring an explicitly configured static catalogue and otherwise loading referenced
+// SVGs through svgCatalogueLoader.
+//
+// Takes annotationResult (*annotator_dto.AnnotationResult) which supplies the component's
+// annotated template.
+// Takes dynamicSVGs (*dynamicSVGCollector) which collects dynamic directories for shared
+// lookup helpers.
+//
+// Returns midend_domain.SVGCataloguePort which provides SVG assets for this component.
+// Returns error when loading the component catalogue fails.
+func (b *ComponentArtefactBuilder) resolveCatalogueForComponent(
+	ctx context.Context,
+	annotationResult *annotator_dto.AnnotationResult,
+	dynamicSVGs *dynamicSVGCollector,
+) (midend_domain.SVGCataloguePort, error) {
+	if b.svgCatalogue != nil && b.svgCatalogue.IsEnabled() {
+		dynamicSVGs.record(b.svgCatalogue.Snapshot())
+		return b.svgCatalogue, nil
+	}
+	if annotationResult == nil || annotationResult.AnnotatedAST == nil {
+		return midend_domain.DisabledSVGCatalogue(), nil
+	}
+	snapshot, _, err := loadComponentSVGCatalogue(ctx, b.svgCatalogueLoader, b.svgLimitWarnings, annotationResult.AnnotatedAST)
+	if err != nil {
+		return nil, err
+	}
+	if snapshot == nil {
+		return midend_domain.DisabledSVGCatalogue(), nil
+	}
+	dynamicSVGs.record(snapshot)
+	return staticSVGCataloguePort{snapshot: snapshot}, nil
+}
+
+// emitRequestWithCatalogue emits a component using catalogueOverride as its SVG catalogue
+// port so callers that already loaded SVG digests for cache keying do not re-read disk
+// files.
+//
+// Takes request (generator_dto.GenerateRequest) which specifies the component generation
+// settings.
+// Takes annotationResult (*annotator_dto.AnnotationResult) which supplies the component's
+// annotated template.
+// Takes vc (*annotator_dto.VirtualComponent) which identifies the component being
+// generated.
+// Takes catalogueOverride (midend_domain.SVGCataloguePort) which supplies a
+// component-specific SVG catalogue.
+//
+// Returns *EmittedComponent which contains the generated component.
+// Returns []*ast_domain.Diagnostic which lists emission diagnostics.
+// Returns error when component emission fails.
+func (b *ComponentArtefactBuilder) emitRequestWithCatalogue(
+	ctx context.Context,
+	request generator_dto.GenerateRequest,
+	annotationResult *annotator_dto.AnnotationResult,
+	vc *annotator_dto.VirtualComponent,
+	catalogueOverride midend_domain.SVGCataloguePort,
+) (*EmittedComponent, []*ast_domain.Diagnostic, error) {
+	catalogue := catalogueOverride
+	if catalogue == nil {
+		catalogue = midend_domain.DisabledSVGCatalogue()
+	}
+	compiled, err := compileComponent(ctx, b.renderer, catalogue, request, annotationResult, vc)
 	if err != nil {
 		return nil, nil, fmt.Errorf("optimising %s: %w", request.SourcePath, err)
 	}
 	codeEmitter := b.emitterFactory.NewEmitter()
-	code, diagnostics, err := codeEmitter.EmitCode(ctx, annotationResult, optimised, request)
+	code, diagnostics, err := codeEmitter.EmitCode(ctx, annotationResult, compiled, request)
 	if err != nil {
 		return nil, nil, fmt.Errorf("fatal error emitting code for %s: %w", request.SourcePath, err)
 	}
@@ -273,79 +527,150 @@ func (b *ComponentArtefactBuilder) emitRequest(
 	}
 	logCodeEmissionDebug(ctx, request.SourcePath, code)
 
-	script, scriptDiagnostics, err := b.compileClientScript(ctx, vc, annotationResult)
+	useShortScopes := shouldUseShortScopes(request)
+	script, scriptDiagnostics, err := b.compileClientScriptWithScope(ctx, vc, annotationResult, useShortScopes)
 	if err != nil {
 		return nil, nil, fmt.Errorf("compiling the client script of %s: %w", request.SourcePath, err)
 	}
 	diagnostics = append(diagnostics, scriptDiagnostics...)
 	return &EmittedComponent{
-		Result:    annotationResult,
-		Component: vc,
+		Result:     annotationResult,
+		Component:  vc,
+		styleBlock: resolveComponentStyleBlock(annotationResult, useShortScopes),
 		GeneratedArtefact: generator_dto.GeneratedArtefact{
 			SuggestedPath: request.OutputPath,
 			Content:       code,
 			JSArtefactID:  script.ID,
 			JSCode:        script.Code,
 			OutputKey:     "",
-			EmissionStats: withStageCounts(ctx, codeEmitter.EmissionStats(), optimised.Report),
+			EmissionStats: withStageCounts(ctx, codeEmitter.EmissionStats(), compiled),
 			ReusedOutput:  false,
 		},
 	}, diagnostics, nil
 }
 
-// withStageCounts adds the optimisation stage's hoisting and prerendering counts to an
-// emitter's counts and to the generator's metrics.
+// withStageCounts adds the midend stage's hoisting, prerendering and html lowering counts
+// to an emitter's counts and to the generator's metrics. A component kept on the tree
+// target because of its cache policy is logged, so the build names it.
 //
 // Takes stats (generator_dto.EmissionStats) which holds the emitter's counts.
-// Takes report (optimisation.Report) which counts the work of each row.
+// Takes compiled (*midend_dto.CompileResult) which holds the stage's reports and
+// lowering.
 //
 // Returns generator_dto.EmissionStats which holds the emitter's counts with the stage's.
-func withStageCounts(ctx context.Context, stats generator_dto.EmissionStats, report optimisation.Report) generator_dto.EmissionStats {
-	stats.PrerenderedNodes = report.Rewrites[optimisation.PrerenderStaticSubtrees]
-	stats.StaticNodesHoisted = report.Rewrites[optimisation.HoistStaticSubtrees] - stats.PrerenderedNodes
+func withStageCounts(ctx context.Context, stats generator_dto.EmissionStats, compiled *midend_dto.CompileResult) generator_dto.EmissionStats {
+	if compiled == nil {
+		return stats
+	}
+	hoistRewrites := 0
+	prerenderRewrites := 0
+	for _, report := range compiled.PassReports {
+		switch report.Pass {
+		case midend_dto.PassHoistStaticSubtrees:
+			hoistRewrites = report.Rewrites
+		case midend_dto.PassPrerenderStaticSubtrees:
+			prerenderRewrites = report.Rewrites
+		default:
+		}
+	}
+	stats.PrerenderedNodes = prerenderRewrites
+	stats.StaticNodesHoisted = hoistRewrites - stats.PrerenderedNodes
 	staticNodesHoistedCount.Add(ctx, int64(stats.StaticNodesHoisted))
 	prerenderedNodesCount.Add(ctx, int64(stats.PrerenderedNodes))
+	if compiled.Stream != nil {
+		stats.HTMLIslands = compiled.Stats.HoleCount
+		stats.HTMLIslandNodes = compiled.Stats.HoleNodes
+		stats.HTMLLoweredNodes = compiled.Stats.LoweredNodes
+	}
+	if compiled.Verdict == midend_dto.VerdictTreeCachePolicy {
+		stats.HTMLCachePolicyFallbacks = 1
+		ctx, l := logger_domain.From(ctx, log)
+		l.Info(ctx, "Component stays on the tree target because it declares a cache policy",
+			logger_domain.String("component", compiledName(compiled)))
+	}
 	return stats
 }
 
-// optimiseComponent selects a component's optimisation rows and runs the stage on its
-// template.
+// compiledName names the component of a compile result for the build log.
 //
-// Takes renderer (optimisation.StaticRenderer) which renders the subtrees the prerender
-// row folds.
+// Takes compiled (*midend_dto.CompileResult) which is the result.
+//
+// Returns string which is the template's source path, or empty when it has none.
+func compiledName(compiled *midend_dto.CompileResult) string {
+	if compiled == nil || compiled.Tree == nil || compiled.Tree.Template == nil || compiled.Tree.Template.SourcePath == nil {
+		return ""
+	}
+	return *compiled.Tree.Template.SourcePath
+}
+
+// shouldUseShortScopes reports whether request emits short scope tokens for its component
+// kind under the configured emission policy.
+//
+// Takes request (generator_dto.GenerateRequest) which specifies the component generation
+// settings.
+//
+// Returns bool which is false when the component keeps its full scope hash.
+func shouldUseShortScopes(request generator_dto.GenerateRequest) bool {
+	return request.Policy.ShortenScopes.Has(generator_dto.ComponentKindOf(request)) &&
+		!request.Policy.DisabledPasses.Has(midend_dto.PassShortenScopes)
+}
+
+// compileComponent compiles a component's template through the pure midend pipeline.
+//
+// Takes renderer (midend_domain.StaticRenderer) which renders the subtrees the prerender
+// pass folds.
+// Takes svgCatalogue (midend_domain.SVGCataloguePort) which supplies build-time SVG
+// assets.
 // Takes request (generator_dto.GenerateRequest) which carries the emission policy and the
 // component's kind.
 // Takes annotationResult (*annotator_dto.AnnotationResult) which holds the annotated
 // template and the build's components.
 // Takes vc (*annotator_dto.VirtualComponent) which is the component being emitted.
 //
-// Returns *optimisation.Result which holds the optimised template.
-// Returns error when the settings select an invalid set of rows or the stage fails.
-func optimiseComponent(
+// Returns *midend_dto.CompileResult which holds the compiled tree unit and stream IR.
+// Returns error when the settings select an invalid set of passes or compilation fails.
+func compileComponent(
 	ctx context.Context,
-	renderer optimisation.StaticRenderer,
+	renderer midend_domain.StaticRenderer,
+	svgCatalogue midend_domain.SVGCataloguePort,
 	request generator_dto.GenerateRequest,
 	annotationResult *annotator_dto.AnnotationResult,
 	vc *annotator_dto.VirtualComponent,
-) (*optimisation.Result, error) {
-	passes, err := optimisation.Select(request.Policy, optimisation.ComponentKindOf(request))
-	if err != nil {
-		return nil, err
+) (*midend_dto.CompileResult, error) {
+	deps := midend_domain.CompilerDependencies{
+		StaticRenderer: renderer,
+		SVGCatalogue:   svgCatalogue,
 	}
-	input := optimisation.Input{
-		Template:              annotationResult.AnnotatedAST,
-		MainComponent:         vc,
-		Components:            nil,
-		ClientScripts:         annotationResult.ClientScriptFacts,
-		ComponentHash:         request.HashedName,
-		Passes:                passes,
-		StripHTMLComments:     request.Policy.StripHTMLComments,
-		RendersWithoutWriters: false,
+	if deps.StaticRenderer == nil {
+		deps.StaticRenderer = midend_domain.DisabledStaticRenderer()
 	}
+	if deps.SVGCatalogue == nil {
+		deps.SVGCatalogue = midend_domain.DisabledSVGCatalogue()
+	}
+	var (
+		components          map[string]*annotator_dto.VirtualComponent
+		scopeTable          *annotator_dto.ScopeTable
+		clientRuntimeActive = true
+	)
 	if annotationResult.VirtualModule != nil {
-		input.Components = annotationResult.VirtualModule.ComponentsByHash
+		components = annotationResult.VirtualModule.ComponentsByHash
+		scopeTable = annotationResult.VirtualModule.ScopeTable
+		clientRuntimeActive = annotationResult.VirtualModule.ClientRuntimeActive
 	}
-	return optimisation.Run(ctx, renderer, input)
+	return midend_domain.Compile(ctx, deps, midend_dto.CompileRequest{
+		Template:            annotationResult.AnnotatedAST,
+		MainComponent:       vc,
+		Components:          components,
+		SVGCatalogue:        nil,
+		ScopeTable:          scopeTable,
+		ScopedCSS:           annotationResult.ScopedCSSSummary,
+		ClientScripts:       annotationResult.ClientScriptFacts,
+		Invocations:         annotationResult.UniqueInvocations,
+		Policy:              MidendPolicyFromEmissionSettings(request.Policy.EmissionSettings),
+		Kind:                generator_dto.ComponentKindOf(request),
+		ClientRuntimeActive: clientRuntimeActive,
+		I18nEnabled:         request.I18nEnabled,
+	})
 }
 
 // compileClientScript compiles a component's client script without storing it. The script
@@ -368,6 +693,28 @@ func (b *ComponentArtefactBuilder) compileClientScript(
 	vc *annotator_dto.VirtualComponent,
 	annotationResult *annotator_dto.AnnotationResult,
 ) (CompiledScript, []*ast_domain.Diagnostic, error) {
+	return b.compileClientScriptWithScope(ctx, vc, annotationResult, false)
+}
+
+// compileClientScriptWithScope compiles a component's client script, attaching the
+// component's effective scope token (short when useShortScopes is true) so the module
+// exports __PARTIAL_ID__ when the component has a scope identifier.
+//
+// Takes vc (*annotator_dto.VirtualComponent) which identifies the component being
+// generated.
+// Takes annotationResult (*annotator_dto.AnnotationResult) which supplies the component's
+// annotated template.
+// Takes useShortScopes (bool) which selects shortened component scope tokens.
+//
+// Returns CompiledScript which contains the compiled client script.
+// Returns []*ast_domain.Diagnostic which lists script diagnostics.
+// Returns error when compilation fails.
+func (b *ComponentArtefactBuilder) compileClientScriptWithScope(
+	ctx context.Context,
+	vc *annotator_dto.VirtualComponent,
+	annotationResult *annotator_dto.AnnotationResult,
+	useShortScopes bool,
+) (CompiledScript, []*ast_domain.Diagnostic, error) {
 	if annotationResult.ClientScript == "" {
 		return CompiledScript{}, nil, nil
 	}
@@ -381,6 +728,9 @@ func (b *ComponentArtefactBuilder) compileClientScript(
 		l.Warn(ctx, "Failed to decide the target of the client-side JS, continuing without it",
 			logger_domain.String(logger_domain.KeySource, vc.Source.SourcePath), logger_domain.Error(err))
 		return CompiledScript{}, nil, nil
+	}
+	if scopeToken := vc.EffectiveScopeID(useShortScopes); scopeToken != "" {
+		target = target.WithScopeToken(scopeToken)
 	}
 	pagePath := componentPagePath(vc.Source.SourcePath, b.baseDir)
 	compiled, err := b.jsEmitter.CompileJS(ctx, annotationResult.ClientScript, pagePath, target, b.moduleName)

@@ -21,20 +21,29 @@ package piko
 import (
 	"context"
 	"errors"
+	"maps"
+	"net/http"
+	"path/filepath"
+	"reflect"
+	"slices"
 	"sync"
 	"testing"
 	"testing/fstest"
 	"time"
 
+	"github.com/go-chi/chi/v5"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/bootstrap"
 	"piko.sh/piko/internal/bootstrap/embedregistry"
+	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/daemon/daemon_dto"
 	"piko.sh/piko/internal/daemon/daemon_frontend"
 	"piko.sh/piko/internal/pikotest/pikotest_dto"
+	"piko.sh/piko/internal/registry/registry_domain"
 	"piko.sh/piko/internal/render/render_domain"
 	"piko.sh/piko/internal/shutdown"
+	"piko.sh/piko/internal/templater/templater_domain"
 	"piko.sh/piko/internal/templater/templater_dto"
 )
 
@@ -449,6 +458,26 @@ func TestEnvironmentDefaultOptions(t *testing.T) {
 		assert.Len(t, options, 1)
 	})
 
+	t.Run("a health probe port reaches the resolved health probe config", func(t *testing.T) {
+		t.Parallel()
+
+		options, err := environmentDefaultOptions(environment(map[string]string{envHealthProbePort: " 9555 "}))
+		require.NoError(t, err)
+		container, err := bootstrap.ConfigAndContainer(t.Context(), &bootstrap.Dependencies{AppRouter: chi.NewRouter()}, options...)
+		require.NoError(t, err)
+		assert.Equal(t, "9555", *container.GetServerConfig().HealthProbe.Port)
+		assert.Equal(t, "9555", bootstrap.NewDaemonConfig(container.GetServerConfig()).HealthPort)
+	})
+
+	t.Run("an invalid health probe port is reported and ignored", func(t *testing.T) {
+		t.Parallel()
+
+		options, err := environmentDefaultOptions(environment(map[string]string{envHealthProbePort: "70000"}))
+		require.ErrorIs(t, err, errInvalidEnvironmentValue)
+		assert.ErrorContains(t, err, envHealthProbePort)
+		assert.Empty(t, options)
+	})
+
 	t.Run("a port that is not a number or out of range is reported and ignored", func(t *testing.T) {
 		t.Parallel()
 
@@ -529,4 +558,334 @@ func TestCoreRuntimeBuildFor(t *testing.T) {
 			assert.Equal(t, testCase.want, coreRuntimeBuildFor(testCase.runMode))
 		})
 	}
+}
+
+type recordingInterpreterPool struct {
+	loadErr error
+	loads   int
+}
+
+func (p *recordingInterpreterPool) LoadModules(context.Context) error {
+	p.loads++
+	return p.loadErr
+}
+
+func (*recordingInterpreterPool) Get() (templater_domain.InterpreterPort, error) {
+	return nil, errors.New("no interpreter in tests")
+}
+
+type recordingInterpreterProvider struct {
+	pool    *recordingInterpreterPool
+	symbols []templater_domain.SymbolExports
+}
+
+func (p *recordingInterpreterProvider) RegisterSymbols(exports templater_domain.SymbolExports) {
+	p.symbols = append(p.symbols, exports)
+}
+
+func (p *recordingInterpreterProvider) NewInterpreterPool() templater_domain.InterpreterPoolPort {
+	return p.pool
+}
+
+type runnableDaemon struct {
+	runProdErr error
+	runDevErr  error
+	calls      []string
+}
+
+func (d *runnableDaemon) RunDev(context.Context) error {
+	d.calls = append(d.calls, "dev")
+	return d.runDevErr
+}
+
+func (d *runnableDaemon) RunProd(context.Context) error {
+	d.calls = append(d.calls, "prod")
+	return d.runProdErr
+}
+
+func (*runnableDaemon) Stop(context.Context) error { return nil }
+
+func (*runnableDaemon) GetHandler() http.Handler { return http.NotFoundHandler() }
+
+func TestConfigure_AppliesThePublicConfigToTheServerConfig(t *testing.T) {
+	baseDirectory := t.TempDir()
+	server := New()
+	server.Configure(PublicConfig{
+		Port:            5151,
+		BaseDir:         baseDirectory,
+		PagesSourceDir:  "views",
+		AssetsSourceDir: "static",
+		WatchMode:       true,
+	})
+	t.Cleanup(server.Close)
+
+	require.NoError(t, server.Setup())
+
+	serverConfig := server.Container.GetServerConfig()
+	assert.Equal(t, "5151", *serverConfig.Network.Port)
+	assert.Equal(t, baseDirectory, *serverConfig.Paths.BaseDir)
+	assert.Equal(t, "views", *serverConfig.Paths.PagesSourceDir)
+	assert.Equal(t, "static", *serverConfig.Paths.AssetsSourceDir)
+	assert.True(t, *serverConfig.Build.WatchMode)
+}
+
+func TestSetup_ReportsInvalidProviderConfiguration(t *testing.T) {
+	server := New(WithBaseDir(t.TempDir()), WithDefaultCacheProvider("missing"))
+	t.Cleanup(server.Close)
+
+	err := server.Setup()
+
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "failed to initialise container")
+	assert.Nil(t, server.Container)
+}
+
+func TestRegisterLifecycle_IgnoresNilAndStartsComponentsInOrder(t *testing.T) {
+	t.Parallel()
+
+	recorder := &callRecorder{}
+	server := New()
+	server.RegisterLifecycle(nil)
+	server.RegisterLifecycle(&fakeLifecycleComponent{name: "first", recorder: recorder})
+	server.RegisterLifecycle(&fakeLifecycleComponent{name: "second", recorder: recorder})
+
+	require.NoError(t, server.startLifecycleComponents(t.Context()))
+
+	require.Len(t, server.lifecycleComponents, 2)
+	assert.Equal(t, "first", server.lifecycleComponents[0].Name())
+	assert.Equal(t, int64(2), server.lifecycleStartedCount.Load())
+}
+
+func TestWithSymbols_MergesExportsBeforeTheyReachTheInterpreter(t *testing.T) {
+	t.Parallel()
+
+	provider := &recordingInterpreterProvider{pool: &recordingInterpreterPool{}}
+	server := New()
+	server.WithInterpreterProvider(provider)
+	server.WithSymbols(
+		templater_domain.SymbolExports{"example/a": {"One": reflect.ValueOf(1)}},
+		templater_domain.SymbolExports{"example/a": {"Two": reflect.ValueOf(2)}, "example/empty": {}},
+	)
+
+	dependencies, err := server.buildDependencies(t.Context(), RunModeDevInterpreted)
+
+	require.NoError(t, err)
+	assert.Same(t, provider.pool, dependencies.InterpreterPool)
+	assert.Same(t, provider, dependencies.InterpreterProvider)
+	assert.Equal(t, 1, provider.pool.loads)
+	require.Len(t, provider.symbols, 1)
+	assert.ElementsMatch(t, []string{"example/a"}, slices.Collect(maps.Keys(provider.symbols[0])))
+	assert.ElementsMatch(t, []string{"One", "Two"}, slices.Collect(maps.Keys(provider.symbols[0]["example/a"])))
+}
+
+func TestBuildDependencies_LeavesTheInterpreterOutsideDevInterpretedMode(t *testing.T) {
+	t.Parallel()
+
+	server := New()
+
+	dependencies, err := server.buildDependencies(t.Context(), RunModeProd)
+
+	require.NoError(t, err)
+	assert.Same(t, server.AppRouter, dependencies.AppRouter)
+	assert.Nil(t, dependencies.InterpreterPool)
+	assert.Nil(t, dependencies.InterpreterProvider)
+}
+
+func TestDevInterpretedMode_ReportsInterpreterProblems(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name     string
+		provider *recordingInterpreterProvider
+		wantErr  string
+	}{
+		{name: "no interpreter provider", provider: nil, wantErr: "requires an interpreter provider"},
+		{name: "modules that fail to load", provider: &recordingInterpreterProvider{pool: &recordingInterpreterPool{loadErr: errors.New("bad module")}}, wantErr: "bad module"},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			server := New()
+			if testCase.provider != nil {
+				server.WithInterpreterProvider(testCase.provider)
+			}
+
+			generateErr := server.Generate(t.Context(), RunModeDevInterpreted)
+			runErr := server.Run(RunModeDevInterpreted)
+
+			require.Error(t, generateErr)
+			assert.ErrorContains(t, generateErr, testCase.wantErr)
+			require.Error(t, runErr)
+			assert.ErrorContains(t, runErr, testCase.wantErr)
+		})
+	}
+}
+
+func TestStopAndGetHandler_DependOnTheDaemon(t *testing.T) {
+	t.Parallel()
+
+	t.Run("before the daemon is built", func(t *testing.T) {
+		t.Parallel()
+
+		server := New()
+
+		assert.NoError(t, server.Stop())
+		assert.Nil(t, server.GetHandler())
+	})
+
+	t.Run("after the daemon is built", func(t *testing.T) {
+		t.Parallel()
+
+		daemon := &stoppableDaemon{}
+		server := &SSRServer{daemon: daemon}
+
+		require.NoError(t, server.Stop())
+		assert.Equal(t, 1, daemon.stops)
+		assert.NotNil(t, server.GetHandler())
+	})
+}
+
+func TestRunDaemonForMode_SelectsTheRunMethodForTheMode(t *testing.T) {
+	t.Parallel()
+
+	failure := errors.New("listener failed")
+
+	testCases := []struct {
+		name      string
+		runMode   string
+		daemon    *runnableDaemon
+		wantCalls []string
+		wantErr   error
+		wantText  string
+	}{
+		{name: "prod runs the production server", runMode: RunModeProd, daemon: &runnableDaemon{}, wantCalls: []string{"prod"}},
+		{name: "dev runs the development server", runMode: RunModeDev, daemon: &runnableDaemon{}, wantCalls: []string{"dev"}},
+		{name: "dev-i runs the development server", runMode: RunModeDevInterpreted, daemon: &runnableDaemon{}, wantCalls: []string{"dev"}},
+		{name: "a closed server is a graceful stop", runMode: RunModeProd, daemon: &runnableDaemon{runProdErr: http.ErrServerClosed}, wantCalls: []string{"prod"}},
+		{name: "an unexpected error is returned", runMode: RunModeDev, daemon: &runnableDaemon{runDevErr: failure}, wantCalls: []string{"dev"}, wantErr: failure},
+		{name: "an unknown mode is rejected", runMode: "staging", daemon: &runnableDaemon{}, wantCalls: nil, wantText: "invalid run mode"},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			server := &SSRServer{daemon: testCase.daemon}
+
+			err := server.runDaemonForMode(t.Context(), testCase.runMode)
+
+			assert.Equal(t, testCase.wantCalls, testCase.daemon.calls)
+			switch {
+			case testCase.wantErr != nil:
+				assert.ErrorIs(t, err, testCase.wantErr)
+			case testCase.wantText != "":
+				assert.ErrorContains(t, err, testCase.wantText)
+			default:
+				assert.NoError(t, err)
+			}
+		})
+	}
+}
+
+func TestInstallCrashOutput_MirrorsCrashesToTheConfiguredFile(t *testing.T) {
+	shutdown.Reset()
+	t.Cleanup(shutdown.Reset)
+
+	testCases := []struct {
+		name     string
+		option   func(directory string) Option
+		wantFile func(directory string) string
+	}{
+		{
+			name:     "an explicit crash output path",
+			option:   func(directory string) Option { return WithCrashOutput(filepath.Join(directory, "explicit.log")) },
+			wantFile: func(directory string) string { return filepath.Join(directory, "explicit.log") },
+		},
+		{
+			name:     "a diagnostic directory",
+			option:   WithDiagnosticDirectory,
+			wantFile: func(directory string) string { return filepath.Join(directory, "crash.log") },
+		},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			directory := t.TempDir()
+			container := bootstrap.NewContainer(testCase.option(directory))
+
+			require.NoError(t, (&SSRServer{}).installCrashOutput(t.Context(), container))
+			shutdown.Cleanup(t.Context(), 5*time.Second)
+
+			assert.FileExists(t, testCase.wantFile(directory))
+		})
+	}
+}
+
+func TestInstallCrashOutput_RejectsAnUnknownTracebackLevel(t *testing.T) {
+	t.Cleanup(shutdown.Reset)
+
+	container := bootstrap.NewContainer(WithCrashTraceback("everything"))
+
+	err := (&SSRServer{}).installCrashOutput(t.Context(), container)
+
+	require.Error(t, err)
+	assert.ErrorContains(t, err, "installing crash output")
+}
+
+func TestPrepareContainerForMode_RunsGlobalSetup(t *testing.T) {
+	baseDirectory := t.TempDir()
+	server := New(
+		WithBaseDir(baseDirectory),
+		WithSRI(false),
+		WithFrontendModule(ModuleToasts),
+		WithCustomFrontendModule("prepare-test", []byte("export const ready = true;")),
+	)
+	t.Cleanup(server.Close)
+	require.NoError(t, server.Setup())
+
+	require.NoError(t, prepareContainerForMode(t.Context(), server.Container, RunModeProd))
+
+	assert.DirExists(t, filepath.Join(baseDirectory, config.PikoInternalPath))
+	assert.False(t, daemon_frontend.IsSRIEnabled())
+	assert.Contains(t, daemon_frontend.GetModuleScriptHTML(), "prepare-test")
+}
+
+func TestGenerate_SQLModeOnAProjectWithoutDatabases(t *testing.T) {
+	baseDirectory := t.TempDir()
+	server := New(WithBaseDir(baseDirectory))
+	t.Cleanup(server.Close)
+
+	require.NoError(t, server.Generate(t.Context(), GenerateModeSQL))
+
+	require.NotNil(t, server.Container)
+	assert.DirExists(t, filepath.Join(baseDirectory, config.PikoInternalPath))
+}
+
+func TestRetireRelease_ReportsAContainerThatCannotBeBuilt(t *testing.T) {
+	server := New(WithBaseDir(t.TempDir()), WithDefaultCacheProvider("missing"))
+	t.Cleanup(server.Close)
+
+	err := server.RetireRelease(t.Context(), "release-1")
+
+	require.Error(t, err)
+	assert.ErrorContains(t, err, `initialising container to retire release "release-1"`)
+}
+
+func TestRetireRelease_IgnoresRegistriesWithoutReleases(t *testing.T) {
+	t.Cleanup(shutdown.Reset)
+
+	server := &SSRServer{Container: bootstrap.NewContainer(WithRegistryService(&registry_domain.MockRegistryService{}))}
+
+	assert.NoError(t, server.RetireRelease(t.Context(), "release-1"))
+}
+
+func TestRunHeadless_ReportsInvalidProviderConfiguration(t *testing.T) {
+	t.Cleanup(shutdown.Reset)
+
+	container, err := RunHeadless(WithDefaultCacheProvider("missing"))
+
+	require.Error(t, err)
+	assert.Nil(t, container)
 }

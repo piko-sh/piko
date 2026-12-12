@@ -42,7 +42,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := Props{}
 	if propsData != nil {
@@ -61,7 +61,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_inner_8c3dbfddData_inner_component_label_props_label_63e0ae2c, partials_inner_8c3dbfddMeta_inner_component_label_props_label_63e0ae2c, partials_inner_8c3dbfddErr_inner_component_label_props_label_63e0ae2c := partials_inner_8c3dbfdd.Render(r, props_inner_component_label_props_label_63e0ae2c)
 	if partials_inner_8c3dbfddErr_inner_component_label_props_label_63e0ae2c != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_inner_8c3dbfddErr_inner_component_label_props_label_63e0ae2c.Error(), "R002", "", "Partial Render() error for partials_inner_8c3dbfdd", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_inner_8c3dbfddErr_inner_component_label_props_label_63e0ae2c}, diagnostics
 	}
 	_ = partials_inner_8c3dbfddData_inner_component_label_props_label_63e0ae2c
 	_ = partials_inner_8c3dbfddMeta_inner_component_label_props_label_63e0ae2c
@@ -129,6 +129,7 @@ func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "outer-wrapper"}, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_outer_796b96dd"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "outer"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.TagName = "p"
 	staticNode_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
 	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_outer_796b96dd"})
@@ -136,12 +137,14 @@ func init() {
 	staticNode_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_1_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_1_child_0.NodeType = pikoruntime.NodeText
+	staticNode_1_child_0.IsHoisted = true
 	staticNode_1_child_0.TextContent = "This is a wrapper component."
 	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_0)
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_inner_8c3dbfdd"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "inner"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "inner-component"}}
 	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_inner_8c3dbfdd"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:0"}}
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
+	staticNode_2.IsHoisted = true
 	staticNode_2.TagName = "input"
 	staticNode_2.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
 	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_inner_8c3dbfdd"})

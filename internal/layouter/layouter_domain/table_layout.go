@@ -704,7 +704,7 @@ func collectCellsFromRow(rowBox *LayoutBox) tableRow {
 	row := tableRow{box: rowBox, cells: nil}
 	for _, child := range rowBox.Children {
 		if child.Type == BoxTableCell {
-			row.cells = append(row.cells, child)
+			row.cells = appendBoxIn(rowBox.arena, row.cells, child)
 		}
 	}
 	return row

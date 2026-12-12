@@ -36,6 +36,7 @@ The how-to section [render outside the server](../how-to/pdf-generation.md#rende
 | `WithSVGVectorRendering()` | Renders SVG data URIs as native PDF vector paths instead of raster images. |
 | `WithLayoutLimits(limits LayoutLimits)` | Sets service-wide layout limits, and unset fields keep the defaults described under [Limits](#limits). |
 | `WithMaxImagePixels(pixels int)` | Sets a service-wide cap on the pixel area of any embedded image. Non-positive values keep the default. |
+| `WithFontTableCacheLimits(limits FontTableCacheLimits)` | Sets the process-wide cache limits for parsed TrueType tables. Setting both fields to zero leaves the cache alone. Otherwise, applying the limits clears the cache and nonpositive fields use their defaults of 64 entries and 512 KiB. |
 
 ## Builder
 

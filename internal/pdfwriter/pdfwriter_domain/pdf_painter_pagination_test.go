@@ -21,13 +21,56 @@ package pdfwriter_domain
 import (
 	"context"
 	"errors"
+	"sync"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko/internal/layouter/layouter_domain"
 )
+
+type cancelAfterErrChecksContext struct {
+	done           chan struct{}
+	cause          error
+	remainingCalls *atomic.Int32
+	closeOnce      *sync.Once
+}
+
+func newCancelAfterErrChecksContext(allowedChecks int32, cause error) cancelAfterErrChecksContext {
+	remaining := &atomic.Int32{}
+	remaining.Store(allowedChecks)
+	return cancelAfterErrChecksContext{
+		done:           make(chan struct{}),
+		cause:          cause,
+		remainingCalls: remaining,
+		closeOnce:      &sync.Once{},
+	}
+}
+
+func (cancelAfterErrChecksContext) Deadline() (time.Time, bool) {
+	return time.Time{}, false
+}
+
+func (c cancelAfterErrChecksContext) Done() <-chan struct{} {
+	return c.done
+}
+
+func (c cancelAfterErrChecksContext) Err() error {
+	if c.remainingCalls.Add(-1) >= 0 {
+		return nil
+	}
+	c.closeOnce.Do(func() {
+		close(c.done)
+	})
+	return c.cause
+}
+
+func (cancelAfterErrChecksContext) Value(any) any {
+	return nil
+}
 
 func TestPaintPageBoxes_ChildOnLaterPageNotDuplicated(t *testing.T) {
 	t.Parallel()
@@ -174,14 +217,44 @@ func TestRenderPageStreams_MatchesWholeTreeWalk(t *testing.T) {
 func TestRenderPageStreams_CancelledContext(t *testing.T) {
 	t.Parallel()
 
+	cause := errors.New("stopped by test")
 	ctx, cancel := context.WithCancelCause(context.Background())
-	cancel(errors.New("stopped by test"))
+	cancel(cause)
 
 	root := newLayoutBox().WithBoxType(layouter_domain.BoxBlock).Build()
 	streams, err := newPainterWithDefaults().renderPageStreams(ctx, root, 2, "")
 
 	assert.Nil(t, streams)
 	assert.ErrorIs(t, err, context.Canceled)
+	assert.ErrorIs(t, err, cause)
+}
+
+func TestRenderPageStreams_CancelledAfterLastPageLoopWrapsCause(t *testing.T) {
+	t.Parallel()
+
+	cause := errors.New("cancelled mid-page")
+	ctx := newCancelAfterErrChecksContext(1, cause)
+
+	root := newLayoutBox().WithBoxType(layouter_domain.BoxBlock).Build()
+	streams, err := newPainterWithDefaults().renderPageStreams(ctx, root, 1, "")
+
+	assert.Nil(t, streams)
+	assert.ErrorIs(t, err, cause)
+}
+
+func TestCollectPageEntryBoxes_UnsplitFastPathAllocations(t *testing.T) {
+	children := make([]*layouter_domain.LayoutBox, 64)
+	for index := range children {
+		children[index] = newLayoutBox().WithBoxType(layouter_domain.BoxBlock).WithPageIndex(index % 4).Build()
+	}
+	root := newLayoutBox().WithBoxType(layouter_domain.BoxBlock).WithPageIndex(0).WithChildren(children...).Build()
+
+	entries := collectPageEntryBoxes(root, 4)
+	require.Len(t, entries, 4)
+	assert.Equal(t, []*layouter_domain.LayoutBox{root}, entries[0])
+	assert.Len(t, entries[1], 16)
+	assert.Len(t, entries[2], 16)
+	assert.Len(t, entries[3], 16)
 }
 
 func TestRenderPageStreams_SplitBoxDecoratesEveryPage(t *testing.T) {

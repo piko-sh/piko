@@ -45,7 +45,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -212,13 +212,16 @@ func init() {
 	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0:0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "shown"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeText
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("Detail")
 	staticAttrs_4 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0:1"}}
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeText
+	staticNode_2.IsHoisted = true
 	staticNode_2.PrerenderedHTML = []byte("Classy")
 	staticNode_3 = &pikoruntime.TemplateNode{}
 	staticNode_3.NodeType = pikoruntime.NodeElement
+	staticNode_3.IsHoisted = true
 	staticNode_3.TagName = "span"
 	staticNode_3.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
 	staticNode_3.Attributes = append(staticNode_3.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
@@ -226,10 +229,12 @@ func init() {
 	staticNode_3.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_3_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_3_child_0.NodeType = pikoruntime.NodeText
+	staticNode_3_child_0.IsHoisted = true
 	staticNode_3_child_0.TextContent = "Inner yes"
 	staticNode_3.Children = append(staticNode_3.Children, staticNode_3_child_0)
 	staticNode_4 = &pikoruntime.TemplateNode{}
 	staticNode_4.NodeType = pikoruntime.NodeElement
+	staticNode_4.IsHoisted = true
 	staticNode_4.TagName = "span"
 	staticNode_4.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
 	staticNode_4.Attributes = append(staticNode_4.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
@@ -237,19 +242,23 @@ func init() {
 	staticNode_4.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_4_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_4_child_0.NodeType = pikoruntime.NodeText
+	staticNode_4_child_0.IsHoisted = true
 	staticNode_4_child_0.TextContent = "Inner no"
 	staticNode_4.Children = append(staticNode_4.Children, staticNode_4_child_0)
 	staticAttrs_5 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0:4"}}
 	staticNode_5 = &pikoruntime.TemplateNode{}
 	staticNode_5.NodeType = pikoruntime.NodeText
+	staticNode_5.IsHoisted = true
 	staticNode_5.PrerenderedHTML = []byte("Link")
 	staticAttrs_6 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0:5"}}
 	staticNode_6 = &pikoruntime.TemplateNode{}
 	staticNode_6.NodeType = pikoruntime.NodeText
+	staticNode_6.IsHoisted = true
 	staticNode_6.PrerenderedHTML = []byte("Count")
 	staticAttrs_7 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0:6"}, pikoruntime.HTMLAttribute{Name: "src", Value: "testcase_188_hoisting_p_if_dynamic_children/lib/images/logo.png"}, pikoruntime.HTMLAttribute{Name: "alt", Value: "Logo"}}
 	staticNode_7 = &pikoruntime.TemplateNode{}
 	staticNode_7.NodeType = pikoruntime.NodeElement
+	staticNode_7.IsHoisted = true
 	staticNode_7.TagName = "section"
 	staticNode_7.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
 	staticNode_7.Attributes = append(staticNode_7.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
@@ -258,6 +267,7 @@ func init() {
 	staticNode_7.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_7_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_7_child_0.NodeType = pikoruntime.NodeElement
+	staticNode_7_child_0.IsHoisted = true
 	staticNode_7_child_0.TagName = "p"
 	staticNode_7_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
 	staticNode_7_child_0.Attributes = append(staticNode_7_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
@@ -265,6 +275,7 @@ func init() {
 	staticNode_7_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_7_child_0_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_7_child_0_child_0.NodeType = pikoruntime.NodeText
+	staticNode_7_child_0_child_0.IsHoisted = true
 	staticNode_7_child_0_child_0.TextContent = "Plain static body"
 	staticNode_7_child_0.Children = append(staticNode_7_child_0.Children, staticNode_7_child_0_child_0)
 	staticNode_7.Children = append(staticNode_7.Children, staticNode_7_child_0)

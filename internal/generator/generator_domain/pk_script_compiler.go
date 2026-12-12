@@ -38,7 +38,7 @@ import (
 
 const (
 	// pkScriptCompilerVersion identifies the compiler version used in script cache keys.
-	pkScriptCompilerVersion = "pk-script-compiler/1"
+	pkScriptCompilerVersion = "pk-script-compiler/2"
 
 	// pkScriptArtefactPrefix is the artefact namespace of compiled PK scripts. The registry
 	// matches it to choose the PK script profiles.
@@ -114,6 +114,7 @@ func (s PKScriptSource) ContentHash() string {
 		s.ModuleName,
 		strconv.Itoa(int(s.Target.Kind)),
 		s.Target.PartialName,
+		s.Target.ScopeToken,
 	} {
 		_, _ = digest.WriteString(field)
 		_, _ = digest.WriteString(pkScriptHashSeparator)

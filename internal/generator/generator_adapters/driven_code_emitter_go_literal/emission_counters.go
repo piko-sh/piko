@@ -53,8 +53,8 @@ func (c *emissionCounters) reset() {
 
 // snapshot copies the counters into the generator's DTO.
 //
-// The hoisting and prerendering counts are the optimisation stage's, which the generator
-// adds from the stage's report. The emitter leaves them zero.
+// The hoisting, prerendering and html lowering counts are the optimisation stage's, which
+// the generator adds from the stage's result. The emitter leaves them zero.
 //
 // Returns generator_dto.EmissionStats which holds the current counts.
 func (c *emissionCounters) snapshot() generator_dto.EmissionStats {
@@ -65,6 +65,11 @@ func (c *emissionCounters) snapshot() generator_dto.EmissionStats {
 		StaticAttributeSlices: int(c.staticAttributeSlices.Load()),
 		PooledAttributeSlices: int(c.pooledAttributeSlices.Load()),
 		PrivateWalkerCalls:    int(c.privateWalkerCalls.Load()),
+
+		HTMLIslands:              0,
+		HTMLIslandNodes:          0,
+		HTMLLoweredNodes:         0,
+		HTMLCachePolicyFallbacks: 0,
 	}
 }
 

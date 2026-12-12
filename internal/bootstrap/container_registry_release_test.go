@@ -20,6 +20,7 @@ package bootstrap
 
 import (
 	"context"
+	"errors"
 	"sync/atomic"
 	"testing"
 
@@ -31,8 +32,11 @@ import (
 
 type releaseOverlayFake struct {
 	*registry_domain.MockMetadataStore
+	leaseErr     error
+	lease        registry_domain.ReleaseLease
 	layerDeletes atomic.Int64
 	leaseDeletes atomic.Int64
+	leaseExists  bool
 }
 
 func newReleaseOverlayFake() *releaseOverlayFake {
@@ -66,7 +70,7 @@ func (f *releaseOverlayFake) ClaimRelease(_ context.Context, _, _ string, _, _ i
 }
 
 func (f *releaseOverlayFake) GetRelease(_ context.Context, _ string) (registry_domain.ReleaseLease, bool, error) {
-	return registry_domain.ReleaseLease{}, false, nil
+	return f.lease, f.leaseExists, f.leaseErr
 }
 
 func (f *releaseOverlayFake) MarkReleasePublished(_ context.Context, _ string, _, _ int64) error {
@@ -106,7 +110,7 @@ func TestRetireRegistryRelease_UsesReleaseOverlay(t *testing.T) {
 func TestShouldStartReleaseHeartbeat(t *testing.T) {
 	t.Parallel()
 
-	cases := []struct {
+	testCases := []struct {
 		outcome registry_domain.PublishOutcome
 		want    bool
 	}{
@@ -115,8 +119,153 @@ func TestShouldStartReleaseHeartbeat(t *testing.T) {
 		{registry_domain.PublishOutcomeInProgress, false},
 		{registry_domain.PublishOutcomeUnsupported, false},
 	}
-	for _, testCase := range cases {
+	for _, testCase := range testCases {
 		assert.Equal(t, testCase.want, shouldStartReleaseHeartbeat(testCase.outcome),
 			"outcome %s must gate the heartbeat correctly", testCase.outcome)
 	}
+}
+
+func TestShouldReplaceConflictingDevRelease(t *testing.T) {
+	t.Parallel()
+
+	for _, devMode := range []string{runModeDev, runModeDevInterpreted} {
+		devContainer := NewContainer()
+		devContainer.setRunMode(devMode)
+		assert.True(t, devContainer.shouldReplaceConflictingDevRelease(),
+			"%s without WithReleaseID should replace a stale local release on digest conflict", devMode)
+	}
+
+	devWithOverride := NewContainer(WithReleaseID("rel-explicit"))
+	devWithOverride.setRunMode(runModeDev)
+	assert.False(t, devWithOverride.shouldReplaceConflictingDevRelease(),
+		"explicit WithReleaseID must never be auto-retired")
+
+	prodContainer := NewContainer()
+	prodContainer.setRunMode(runModeProd)
+	assert.False(t, prodContainer.shouldReplaceConflictingDevRelease(),
+		"production mode must never auto-retire on digest conflict")
+
+	nonProductionSEO := NewContainer()
+	nonProductionSEO.SetSEOProductionMode(false)
+	assert.False(t, nonProductionSEO.shouldReplaceConflictingDevRelease(),
+		"a non-production SEO flag without a development run mode must not auto-retire")
+
+	unknownMode := NewContainer()
+	assert.False(t, unknownMode.shouldReplaceConflictingDevRelease(),
+		"unknown mode must fail safe and never auto-retire")
+}
+
+func newConflictCheckContainer(t *testing.T, runMode string, overlay *releaseOverlayFake) *Container {
+	t.Helper()
+	container := NewContainer(WithReleaseID("rel-conflict"))
+	container.setRunMode(runMode)
+	container.registryReleaseOverlay = overlay
+	container.registryReleaseSeed = []*registry_dto.ArtefactMeta{{ID: "pages/index.pk"}}
+	return container
+}
+
+func TestVerifyReleaseHasNoConflict(t *testing.T) {
+	t.Parallel()
+
+	seedDigest := registry_domain.SeedDigest([]*registry_dto.ArtefactMeta{{ID: "pages/index.pk"}})
+	publishedElsewhere := registry_domain.ReleaseLease{
+		ReleaseID: "rel-conflict", PublishDigest: "another-build", State: registry_domain.ReleaseStatePublished,
+	}
+	testCases := []struct {
+		configure    func(*releaseOverlayFake)
+		name         string
+		runMode      string
+		wantConflict bool
+	}{
+		{
+			name:         "production refuses a release another build published",
+			runMode:      runModeProd,
+			configure:    func(f *releaseOverlayFake) { f.lease, f.leaseExists = publishedElsewhere, true },
+			wantConflict: true,
+		},
+		{
+			name:         "an unknown run mode refuses a release another build published",
+			runMode:      "",
+			configure:    func(f *releaseOverlayFake) { f.lease, f.leaseExists = publishedElsewhere, true },
+			wantConflict: true,
+		},
+		{
+			name:    "production accepts its own published release",
+			runMode: runModeProd,
+			configure: func(f *releaseOverlayFake) {
+				f.lease = registry_domain.ReleaseLease{PublishDigest: seedDigest, State: registry_domain.ReleaseStatePublished}
+				f.leaseExists = true
+			},
+		},
+		{
+			name:      "production accepts a release nobody published yet",
+			runMode:   runModeProd,
+			configure: func(*releaseOverlayFake) {},
+		},
+		{
+			name:      "an unreadable lease does not stop the node serving its own base",
+			runMode:   runModeProd,
+			configure: func(f *releaseOverlayFake) { f.leaseErr = errors.New("store offline") },
+		},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			overlay := newReleaseOverlayFake()
+			testCase.configure(overlay)
+			container := newConflictCheckContainer(t, testCase.runMode, overlay)
+
+			err := container.verifyReleaseHasNoConflict(t.Context())
+
+			if !testCase.wantConflict {
+				require.NoError(t, err)
+				return
+			}
+			require.ErrorIs(t, err, registry_domain.ErrReleaseDigestConflict)
+			assert.Contains(t, err.Error(), "rel-conflict")
+			assert.Zero(t, overlay.layerDeletes.Load(), "a conflict must never replace the other build's release")
+		})
+	}
+}
+
+func TestVerifyReleaseHasNoConflict_SkippedInDevelopment(t *testing.T) {
+	t.Parallel()
+
+	overlay := newReleaseOverlayFake()
+	overlay.lease = registry_domain.ReleaseLease{PublishDigest: "another-build", State: registry_domain.ReleaseStatePublished}
+	overlay.leaseExists = true
+	container := NewContainer()
+	container.setRunMode(runModeDev)
+	container.registryReleaseOverlay = overlay
+	container.registryReleaseSeed = []*registry_dto.ArtefactMeta{{ID: "pages/index.pk"}}
+
+	require.NoError(t, container.verifyReleaseHasNoConflict(t.Context()))
+}
+
+func TestVerifyReleaseHasNoConflict_DerivedReleaseIDOnlyWarns(t *testing.T) {
+	t.Parallel()
+
+	for _, runMode := range []string{runModeProd, ""} {
+		overlay := newReleaseOverlayFake()
+		overlay.lease = registry_domain.ReleaseLease{PublishDigest: "another-build", State: registry_domain.ReleaseStatePublished}
+		overlay.leaseExists = true
+		container := NewContainer()
+		container.setRunMode(runMode)
+		container.registryReleaseOverlay = overlay
+		container.registryReleaseSeed = []*registry_dto.ArtefactMeta{{ID: "pages/index.pk"}}
+
+		require.NoError(t, container.verifyReleaseHasNoConflict(t.Context()),
+			"a conflict on a release id that WithReleaseID did not set must not stop the node in mode %q", runMode)
+		assert.Zero(t, overlay.layerDeletes.Load(), "a conflict must never replace the other build's release")
+	}
+}
+
+func TestVerifyReleaseHasNoConflict_WithoutAnEmbeddedReleaseHasNothingToCheck(t *testing.T) {
+	t.Parallel()
+
+	container := NewContainer()
+	container.setRunMode(runModeProd)
+
+	require.NoError(t, container.verifyReleaseHasNoConflict(t.Context()))
 }

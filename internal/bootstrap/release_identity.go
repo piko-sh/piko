@@ -28,6 +28,14 @@ const (
 	// unversionedReleaseID is the release identifier stamped on build variants when a build
 	// carries neither an explicit WithReleaseID override nor a VCS revision.
 	unversionedReleaseID = "unversioned"
+
+	// dirtyReleaseSuffix is added to a release identifier derived from a VCS revision when
+	// the build had uncommitted changes, so it does not share an id with the clean build.
+	dirtyReleaseSuffix = "-dirty"
+
+	// vcsModifiedTrue is the vcs.modified build setting value for a tree with uncommitted
+	// changes.
+	vcsModifiedTrue = "true"
 )
 
 // buildReleaseIdentity returns the release identifier and full build hash.
@@ -40,11 +48,27 @@ func buildReleaseIdentity(override string) (release, hash string) {
 	if info, ok := debug.ReadBuildInfo(); ok {
 		hash = appBuildHashFromBuildInfo(info)
 	}
-	revision := hash
-	if index := strings.IndexByte(revision, ':'); index >= 0 {
-		revision = revision[:index]
+	return releaseIDFromBuildHash(override, hash), hash
+}
+
+// releaseIDFromBuildHash returns the release identifier for an override and build hash.
+//
+// Without an override, the id is the VCS revision, with dirtyReleaseSuffix added when the
+// build had uncommitted changes.
+//
+// Takes override (string) which is the explicit release identifier, or empty for none.
+// Takes hash (string) which is the "<vcs.revision>:<vcs.modified>" build hash, or empty.
+//
+// Returns string which is the override, the derived id, or unversionedReleaseID.
+func releaseIDFromBuildHash(override, hash string) string {
+	if override != "" {
+		return override
 	}
-	return cmp.Or(override, revision, unversionedReleaseID), hash
+	revision, modified, _ := strings.Cut(hash, ":")
+	if revision != "" && modified == vcsModifiedTrue {
+		revision += dirtyReleaseSuffix
+	}
+	return cmp.Or(revision, unversionedReleaseID)
 }
 
 // appBuildHashFromBuildInfo returns "<vcs.revision>:<vcs.modified>" from the build

@@ -50,7 +50,7 @@
                     </span>
                 </div>
                 <span class="selected-text"
-                      p-text="state.displayText || state.value"></span>
+                      p-text="state.display_text || state.value"></span>
                 <span class="trailing-icon">
                     <piko:svg src="piko.sh/piko/lib/icons/arrow-drop-down.svg" fill="currentColor" width="24" height="24"></piko:svg>
                 </span>
@@ -60,9 +60,9 @@
         <div class="menu" p-if="state.open" p-on:click="stopPropagation">
             <slot></slot>
         </div>
-        <div class="supporting" p-if="state.supportingText || (state.error && state.errorText)">
+        <div class="supporting" p-if="state.supporting_text || (state.error && state.error_text)">
             <span class="supporting-text"
-                  p-text="state.error && state.errorText ? state.errorText : state.supportingText"></span>
+                  p-text="state.error && state.error_text ? state.error_text : state.supporting_text"></span>
         </div>
         <input p-if="state.name" type="hidden" :name="state.name" :value="state.value" />
     </div>
@@ -73,13 +73,13 @@
         variant: 'filled' as string,
         label: '' as string,
         value: '' as string,
-        displayText: '' as string,
+        display_text: '' as string,
         disabled: false as boolean,
         open: false as boolean,
         required: false as boolean,
         error: false as boolean,
-        errorText: '' as string,
-        supportingText: '' as string,
+        error_text: '' as string,
+        supporting_text: '' as string,
         name: '' as string,
     };
 
@@ -177,7 +177,7 @@
         const detail = event.detail;
         if (detail) {
             state.value = detail.value || '';
-            state.displayText = detail.text || detail.value || '';
+            state.display_text = detail.text || detail.value || '';
         }
         closeMenu();
 

@@ -25,8 +25,8 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 	"piko.sh/piko/internal/inspector/inspector_dto"
+	"piko.sh/piko/internal/midend/midend_dto"
 )
 
 func TestEmitClassAttribute(t *testing.T) {
@@ -105,7 +105,7 @@ func TestEmitClassAttribute(t *testing.T) {
 			}
 
 			nodeVar := cachedIdent("node")
-			statements, diagnostics := ae.emitClassAttribute(nodeVar, materialised(t, node, optimisation.Input{}))
+			statements, diagnostics := ae.emitClassAttribute(nodeVar, materialised(t, node, midend_dto.CompileRequest{}))
 
 			assert.Empty(t, diagnostics)
 
@@ -323,7 +323,7 @@ func TestEmitStyleAttribute(t *testing.T) {
 			}
 
 			nodeVar := cachedIdent("node")
-			statements, diagnostics := ae.emitStyleAttribute(nodeVar, materialised(t, node, optimisation.Input{}))
+			statements, diagnostics := ae.emitStyleAttribute(nodeVar, materialised(t, node, midend_dto.CompileRequest{}))
 
 			assert.Empty(t, diagnostics)
 
@@ -414,7 +414,7 @@ func TestEmitStyleAttribute_TemplateLiteral(t *testing.T) {
 			node.SetDirective(ast_domain.DirectiveStyle, &ast_domain.Directive{Expression: template})
 
 			nodeVar := cachedIdent("node")
-			statements, diagnostics := ae.emitStyleAttribute(nodeVar, materialised(t, node, optimisation.Input{}))
+			statements, diagnostics := ae.emitStyleAttribute(nodeVar, materialised(t, node, midend_dto.CompileRequest{}))
 
 			assert.Empty(t, diagnostics)
 			assert.GreaterOrEqual(t, len(statements), 2, "Expected at least 2 statements for dynamic style")

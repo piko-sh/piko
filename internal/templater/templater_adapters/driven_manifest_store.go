@@ -173,6 +173,10 @@ type PageEntry struct {
 	// SetASTFunc.
 	astFunc templater_domain.ASTFunc
 
+	// directRenderFunc holds the compiled RenderDirect entry point for island-free HTML
+	// components, set by LinkFuncs or SetDirectRenderFunc.
+	directRenderFunc templater_domain.DirectRenderFunc
+
 	// cachePolicyFunc returns the cache policy for a given request.
 	cachePolicyFunc templater_domain.CachePolicyFunc
 
@@ -226,21 +230,17 @@ var (
 // ManifestStoreOption is a function type that sets options for a ManifestStore.
 type ManifestStoreOption func(*ManifestStore)
 
-// NewManifestStore creates a runtime manifest store from the given provider.
+// LoadManifestStore links manifest entries to registered functions.
 //
-// It loads the manifest data, then links that data to the registered functions. Static
-// routes are sorted before dynamic routes to ensure exact matches take precedence over
-// pattern matches.
+// Exact routes are checked before dynamic routes.
 //
-// Optional configuration can be provided via functional options:
-//   - withRegistry: Inject a custom registry (useful for testing)
+// Takes provider (pagecontract_domain.ManifestProviderPort) which loads the manifest
+// data.
+// Takes opts (...ManifestStoreOption) which configure the store.
 //
-// Takes provider (ManifestProviderPort) which loads the manifest data.
-// Takes opts (ManifestStoreOption) which configure the store behaviour.
-//
-// Returns *ManifestStore which contains the linked manifest entries.
-// Returns error when the manifest cannot be loaded from the provider.
-func NewManifestStore(ctx context.Context, provider pagecontract_domain.ManifestProviderPort, opts ...ManifestStoreOption) (*ManifestStore, error) {
+// Returns *ManifestStore which contains the linked entries.
+// Returns error when the provider cannot load the manifest.
+func LoadManifestStore(ctx context.Context, provider pagecontract_domain.ManifestProviderPort, opts ...ManifestStoreOption) (*ManifestStore, error) {
 	manifest, err := provider.Load(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("failed to load manifest: %w", err)
@@ -314,6 +314,7 @@ func (pe *PageEntry) LinkFuncsFor(packagePath string) {
 	}
 
 	pe.astFunc, _ = registry.GetASTFunc(packagePath)
+	pe.directRenderFunc, _ = registry.GetDirectRenderFunc(packagePath)
 	pe.cachePolicyFunc = registry.GetCachePolicyFunc(packagePath)
 	pe.middlewareFunc = registry.GetMiddlewareFunc(packagePath)
 	pe.supportedLocalesFunc = registry.GetSupportedLocalesFunc(packagePath)
@@ -369,6 +370,46 @@ func (pe *PageEntry) GetStaticMetadata() *templater_dto.InternalMetadata {
 // AST.
 func (pe *PageEntry) SetASTFunc(registryFunction templater_domain.ASTFunc) {
 	pe.astFunc = registryFunction
+}
+
+// SetDirectRenderFunc sets the direct render function for this page entry.
+//
+// Takes registryFunction (templater_domain.DirectRenderFunc) which renders the component
+// straight into a DirectEmitContext.
+func (pe *PageEntry) SetDirectRenderFunc(registryFunction templater_domain.DirectRenderFunc) {
+	pe.directRenderFunc = registryFunction
+}
+
+// HasDirectRender reports whether a compiled RenderDirect function is linked for this
+// component.
+//
+// Returns bool which is true when RenderDirect can be called.
+func (pe *PageEntry) HasDirectRender() bool {
+	return pe.directRenderFunc != nil
+}
+
+// RenderDirect executes the compiled RenderDirect function, writing the component body
+// straight into ec without allocating a TemplateAST.
+//
+// Takes r (*templater_dto.RequestData) which provides the request context.
+// Takes props (any) which supplies optional component props.
+// Takes ec (*ast_domain.DirectEmitContext) which receives the rendered body bytes.
+//
+// Returns templater_dto.InternalMetadata which holds the component's metadata.
+// Returns bool which is false when no RenderDirect function is linked.
+func (pe *PageEntry) RenderDirect(
+	r *templater_dto.RequestData,
+	props any,
+	ec *ast_domain.DirectEmitContext,
+) (templater_dto.InternalMetadata, bool) {
+	if pe.directRenderFunc == nil {
+		return templater_dto.InternalMetadata{}, false
+	}
+	metadata, diagnostics := pe.directRenderFunc(r, props, ec)
+	if len(diagnostics) > 0 {
+		pe.logRenderDiagnostics(r.Context(), diagnostics)
+	}
+	return metadata, true
 }
 
 // SetCachePolicyFunc sets the cache policy function for this page entry.

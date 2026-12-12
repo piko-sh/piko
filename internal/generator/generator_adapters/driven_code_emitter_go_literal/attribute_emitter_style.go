@@ -23,7 +23,8 @@ import (
 	"go/token"
 
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
+	"piko.sh/piko/internal/midend/midend_domain/analysis"
+	"piko.sh/piko/internal/midend/midend_dto"
 )
 
 // emitStyleAttribute creates the style writer of a node with a dynamic style expression
@@ -38,10 +39,10 @@ import (
 // the node has no style writer.
 // Returns []*ast_domain.Diagnostic which contains any errors found.
 func (ae *attributeEmitter) emitStyleAttribute(nodeVar *goast.Ident, node *ast_domain.TemplateNode) ([]goast.Stmt, []*ast_domain.Diagnostic) {
-	if !optimisation.HasStyleWriter(node) {
+	if !analysis.HasStyleWriter(node) {
 		return nil, nil
 	}
-	staticStyle, dynamicExpr := optimisation.WrittenStyle(node)
+	staticStyle, dynamicExpr := analysis.WrittenStyle(node)
 	return ae.emitDynamicStyle(nodeVar, node, staticStyle, dynamicExpr)
 }
 
@@ -77,7 +78,7 @@ func (ae *attributeEmitter) emitDynamicStyle(
 // buildStyleExpression builds a style expression from fixed and dynamic sources.
 //
 // It uses *BytesArena helpers for zero-allocation rendering via arena allocation. A style
-// the stage folded into optimisation.StyleDeclarations lowers to its declarations. Other
+// the stage folded into midend_dto.StyleDeclarations lowers to its declarations. Other
 // values keep the runtime merge.
 //
 // Takes staticStyle (string) which is the fixed CSS style string.
@@ -105,7 +106,7 @@ func (ae *attributeEmitter) buildStyleExpression(
 	}
 
 	if dynamicExpr != nil {
-		if folded, ok := (*dynamicExpr).(*optimisation.StyleDeclarations); ok {
+		if folded, ok := (*dynamicExpr).(*midend_dto.StyleDeclarations); ok {
 			return ae.emitStyleDeclarations(folded)
 		}
 	}
@@ -123,7 +124,7 @@ func (ae *attributeEmitter) buildStyleExpression(
 
 	var finalStyleVar goast.Expr
 	if staticStyle == "" && dynamicExpr != nil {
-		ann := optimisation.AnnotationFromExpression(*dynamicExpr)
+		ann := analysis.AnnotationFromExpression(*dynamicExpr)
 		helperName := getSpecialisedHelperName(ann, "MergeStylesBytesArena", map[string]string{
 			"string":            "StylesFromStringBytesArena",
 			"map[string]string": "StylesFromStringMapBytesArena",
@@ -172,29 +173,22 @@ func (ae *attributeEmitter) applyShowDirective(
 	return tempStyleVar, allStmts, allDiags
 }
 
-// buildStyleWithDirectWriter builds statements that output a style attribute using a
-// direct writer.
+// buildStyleWithDirectWriter emits an escaped style attribute when the style buffer is
+// non-nil.
 //
-// Generated code pattern: bufferPointerVar := styleExpr // *[]byte from *Bytes helper
+// The writer takes ownership of the pooled buffer.
 //
-//	if bufferPointerVar != nil {
-//	    dwVar := pikoruntime.GetDirectWriter()
-//	    dwVar.SetName("style")
-//	    dwVar.AppendEscapePooledBytes(bufferPointerVar)
-//	    nodeVar.AttributeWriters = append(nodeVar.AttributeWriters, dwVar)
-//	}
+// Takes nodeVar (*goast.Ident) which names the node that receives the style.
+// Takes styleVar (goast.Expr) which evaluates to a *[]byte holding the style.
 //
-// Takes nodeVar (*goast.Ident) which is the node to attach the style to.
-// Takes styleVar (goast.Expr) which is the style expression (*[]byte) to output.
-//
-// Returns []goast.Stmt which contains the built AST statements.
+// Returns []goast.Stmt which contains the generated statements.
 func (ae *attributeEmitter) buildStyleWithDirectWriter(nodeVar *goast.Ident, styleVar goast.Expr) []goast.Stmt {
 	bufferPointerVar := ae.emitter.nextTempName()
 	bufferPointerIdent := cachedIdent(bufferPointerVar)
 
 	return []goast.Stmt{
 		defineAndAssign(bufferPointerVar, styleVar),
-		ae.buildDirectWriterBlock(nodeVar, optimisation.AttributeNameStyle, bufferPointerIdent, "AppendEscapePooledBytes"),
+		ae.buildDirectWriterBlock(nodeVar, analysis.AttributeNameStyle, bufferPointerIdent, "AppendEscapePooledBytes"),
 	}
 }
 
@@ -216,5 +210,28 @@ func selectBuildStyleBytesHelper(partCount int) string {
 		return "BuildStyleStringBytes4Arena"
 	default:
 		return "BuildStyleStringBytesVArena"
+	}
+}
+
+// selectResolveModulePathBytesHelper returns the name of the fixed-arity
+// ResolveModulePathBytes*Arena helper for the given number of template-literal parts.
+//
+// Fixed arities avoid allocating a variadic argument slice when calling through a
+// function variable.
+//
+// Takes partCount (int) which is the number of string parts.
+//
+// Returns string which is the helper function name.
+// Returns bool which is false when no fixed-arity helper takes that many parts.
+func selectResolveModulePathBytesHelper(partCount int) (string, bool) {
+	switch partCount {
+	case 2:
+		return "ResolveModulePathBytes2Arena", true
+	case stylePartsCount3:
+		return "ResolveModulePathBytes3Arena", true
+	case stylePartsCount4:
+		return "ResolveModulePathBytes4Arena", true
+	default:
+		return "", false
 	}
 }

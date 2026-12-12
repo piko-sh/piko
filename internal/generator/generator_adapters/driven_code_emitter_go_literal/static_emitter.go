@@ -20,7 +20,6 @@ package driven_code_emitter_go_literal
 
 import (
 	"context"
-	"fmt"
 	goast "go/ast"
 	"go/token"
 	"slices"
@@ -28,7 +27,7 @@ import (
 	"strings"
 
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
+	"piko.sh/piko/internal/midend/midend_dto"
 )
 
 const (
@@ -132,6 +131,11 @@ func (se *staticEmitter) buildPrerenderedNodeStatements(node *ast_domain.Templat
 			Rhs: []goast.Expr{&goast.SelectorExpr{X: cachedIdent(runtimePackageName), Sel: cachedIdent(node.NodeType.String())}},
 		},
 		&goast.AssignStmt{
+			Lhs: []goast.Expr{&goast.SelectorExpr{X: nodeVarIdent, Sel: cachedIdent("IsHoisted")}},
+			Tok: token.ASSIGN,
+			Rhs: []goast.Expr{cachedIdent("true")},
+		},
+		&goast.AssignStmt{
 			Lhs: []goast.Expr{&goast.SelectorExpr{X: nodeVarIdent, Sel: cachedIdent("PrerenderedHTML")}},
 			Tok: token.ASSIGN,
 			Rhs: []goast.Expr{byteLit(node.PrerenderedHTML)},
@@ -163,13 +167,12 @@ func (se *staticEmitter) buildStaticNodeRecursive(ctx context.Context, node *ast
 	se.setBasicNodeProperties(node, nodeVarIdent, &statements)
 
 	if se.isContainerNode(node) {
-		planner := se.emitter.planner()
-		plan := planner.PlanMaterialised(node, partialScopeID)
+		plan := se.emitter.attributePlanOf(node, partialScopeID)
 		attributeStatements, attributeDiagnostics := se.buildStaticAttributes(node, nodeVarIdent, &plan)
 		statements = append(statements, attributeStatements...)
 		allDiags = append(allDiags, attributeDiagnostics...)
 
-		childStmts, childDiags := se.buildStaticChildren(ctx, node, nodeVarIdent, varName, planner.ChildContextScopeID(node, plan.ScopeID))
+		childStmts, childDiags := se.buildStaticChildren(ctx, node, nodeVarIdent, varName, se.emitter.childContextScopeID(node, plan.ScopeID))
 		statements = append(statements, childStmts...)
 		allDiags = append(allDiags, childDiags...)
 	}
@@ -219,6 +222,7 @@ func (*staticEmitter) setBasicNodeProperties(node *ast_domain.TemplateNode, node
 	}
 
 	addStmt("NodeType", &goast.SelectorExpr{X: cachedIdent(runtimePackageName), Sel: cachedIdent(node.NodeType.String())})
+	addStmt("IsHoisted", cachedIdent("true"))
 	if node.TagName != "" {
 		addStmt("TagName", strLit(node.TagName))
 	}
@@ -241,11 +245,11 @@ func (*staticEmitter) isContainerNode(node *ast_domain.TemplateNode) bool {
 //
 // Takes node (*ast_domain.TemplateNode) which is the hoisted node.
 // Takes nodeVarIdent (*goast.Ident) which identifies the Go variable for the node.
-// Takes plan (*optimisation.AttributePlan) which is the node's attribute plan.
+// Takes plan (*midend_dto.AttributePlan) which is the node's attribute plan.
 //
 // Returns []goast.Stmt which contains the attribute assignment statements.
 // Returns []*ast_domain.Diagnostic which reports a slot that needs render-time work.
-func (*staticEmitter) buildStaticAttributes(node *ast_domain.TemplateNode, nodeVarIdent *goast.Ident, plan *optimisation.AttributePlan) ([]goast.Stmt, []*ast_domain.Diagnostic) {
+func (*staticEmitter) buildStaticAttributes(node *ast_domain.TemplateNode, nodeVarIdent *goast.Ident, plan *midend_dto.AttributePlan) ([]goast.Stmt, []*ast_domain.Diagnostic) {
 	if slot, ok := plan.FirstRenderTimeSlot(); ok {
 		return nil, []*ast_domain.Diagnostic{renderTimeSlotDiagnostic(node, slot)}
 	}
@@ -262,7 +266,7 @@ func (*staticEmitter) buildStaticAttributes(node *ast_domain.TemplateNode, nodeV
 		Tok: token.ASSIGN,
 		Rhs: []goast.Expr{&goast.CallExpr{
 			Fun:  cachedIdent(MakeFuncName),
-			Args: []goast.Expr{&goast.ArrayType{Elt: cachedIdent(fmt.Sprintf(HTMLAttributeTypeFmt, runtimePackageName))}, intLit(0), intLit(len(attrs))},
+			Args: []goast.Expr{&goast.ArrayType{Elt: cachedIdent(qualifiedHTMLAttributeType)}, intLit(0), intLit(len(attrs))},
 		}},
 	})
 
@@ -279,11 +283,11 @@ func (*staticEmitter) buildStaticAttributes(node *ast_domain.TemplateNode, nodeV
 // needs render-time work.
 //
 // Takes node (*ast_domain.TemplateNode) which is the hoisted node.
-// Takes slot (optimisation.AttributeSlot) which is the offending slot.
+// Takes slot (midend_dto.AttributeSlot) which is the offending slot.
 //
 // Returns *ast_domain.Diagnostic which is the internal error.
-func renderTimeSlotDiagnostic(node *ast_domain.TemplateNode, slot optimisation.AttributeSlot) *ast_domain.Diagnostic {
-	if slot.Source == optimisation.AttributeSourceKey {
+func renderTimeSlotDiagnostic(node *ast_domain.TemplateNode, slot midend_dto.AttributeSlot) *ast_domain.Diagnostic {
+	if slot.Source == midend_dto.AttributeSourceKey {
 		return ast_domain.NewDiagnostic(ast_domain.Error, "Internal Emitter Error: a static node's key was not a StringLiteral", slot.Key.String(), node.Location, "")
 	}
 	return ast_domain.NewDiagnostic(ast_domain.Error, "Internal Emitter Error: a static node's "+slot.Name+" attribute needs render-time work", slot.Name, node.Location, "")
@@ -325,13 +329,13 @@ func (se *staticEmitter) buildStaticChildren(
 		Tok: token.ASSIGN,
 		Rhs: []goast.Expr{&goast.CallExpr{
 			Fun:  cachedIdent(MakeFuncName),
-			Args: []goast.Expr{&goast.ArrayType{Elt: &goast.StarExpr{X: cachedIdent(fmt.Sprintf("%s.TemplateNode", runtimePackageName))}}, intLit(0), intLit(len(node.Children))},
+			Args: []goast.Expr{&goast.ArrayType{Elt: &goast.StarExpr{X: cachedIdent(qualifiedTemplateNodeType)}}, intLit(0), intLit(len(node.Children))},
 		}},
 	})
 
 	childrenSliceExpr := &goast.SelectorExpr{X: nodeVarIdent, Sel: cachedIdent("Children")}
 	for i, child := range node.Children {
-		childVarName := fmt.Sprintf("%s_child_%d", varName, i)
+		childVarName := varName + "_child_" + strconv.Itoa(i)
 		childStmts, childDiags := se.buildStaticNodeRecursive(ctx, child, childVarName, partialScopeID)
 		statements = append(statements, childStmts...)
 		diagnostics = append(diagnostics, childDiags...)
@@ -345,12 +349,12 @@ func (se *staticEmitter) buildStaticChildren(
 // that use the slice must treat it as read-only.
 //
 // Takes node (*ast_domain.TemplateNode) which provides the source mapping.
-// Takes attrs ([]optimisation.AttributeEntry) which are the plan's static entries in
+// Takes attrs ([]midend_dto.AttributeEntry) which are the plan's static entries in
 // canonical order.
 //
 // Returns string which is the variable name for the static attribute slice, or empty when
 // there are no entries.
-func (se *staticEmitter) registerStaticAttributes(node *ast_domain.TemplateNode, attrs []optimisation.AttributeEntry) string {
+func (se *staticEmitter) registerStaticAttributes(node *ast_domain.TemplateNode, attrs []midend_dto.AttributeEntry) string {
 	if len(attrs) == 0 {
 		return ""
 	}
@@ -526,11 +530,11 @@ func writeLengthPrefixed(builder *strings.Builder, value string) {
 
 // computeAttrHash builds a unique key from a list of attributes.
 //
-// Takes attrs ([]optimisation.AttributeEntry) which contains the attributes to turn into
-// a key.
+// Takes attrs ([]midend_dto.AttributeEntry) which contains the attributes to turn into a
+// key.
 //
 // Returns string which is a key for finding duplicate attribute sets.
-func computeAttrHash(attrs []optimisation.AttributeEntry) string {
+func computeAttrHash(attrs []midend_dto.AttributeEntry) string {
 	var builder strings.Builder
 	for _, a := range attrs {
 		builder.WriteString(a.Name)

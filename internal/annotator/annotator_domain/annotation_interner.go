@@ -213,6 +213,9 @@ type annotationKey struct {
 
 	// flags packs the annotation's boolean fields.
 	flags annotationFlags
+
+	// collectionKind mirrors CollectionKind.
+	collectionKind ast_domain.CollectionKind
 }
 
 // annotationFlags packs an annotation's boolean fields.
@@ -351,6 +354,7 @@ func (i *annotationInterner) annotation(plan *internPlan, entry *internEntry) *a
 		IsMapAccess:             representative.IsMapAccess,
 		IsTypeInstantiation:     representative.IsTypeInstantiation,
 		IsFullyPrerenderable:    representative.IsFullyPrerenderable,
+		CollectionKind:          representative.CollectionKind,
 	}
 	i.annotations[key] = sharedCopy
 	i.shared[sharedCopy] = struct{}{}
@@ -488,6 +492,7 @@ func (p *internPlan) collect(annotation *ast_domain.GoGeneratorAnnotation) *ast_
 		sourceInvocationKey:  textOf(annotation.SourceInvocationKey),
 		stringability:        annotation.Stringability,
 		flags:                flagsOf(annotation),
+		collectionKind:       annotation.CollectionKind,
 	}
 	index, found := p.annotationByKey[key]
 	if !found {

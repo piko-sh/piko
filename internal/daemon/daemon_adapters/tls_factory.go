@@ -20,11 +20,9 @@ package daemon_adapters
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
-	"net/http"
 	"path/filepath"
-	"sync"
-	"sync/atomic"
 
 	"piko.sh/piko/internal/daemon/daemon_domain"
 	"piko.sh/piko/internal/tlscert"
@@ -32,51 +30,56 @@ import (
 )
 
 // SandboxFactory creates a sandbox for a given directory with the specified access mode.
-// When nil is passed as a factory to NewServerAdapterFromTLSConfig, the default
-// safedisk.NewNoOpSandbox is used.
 type SandboxFactory func(name, baseDir string, mode safedisk.Mode) (safedisk.Sandbox, error)
 
-// NewServerAdapterFromTLSConfig creates the appropriate ServerAdapter based on the
-// resolved TLS configuration.
+// NewServerAdapterFromTLSConfig creates a net/http ServerAdapter from the resolved TLS
+// configuration, with the default limits.
 //
 // Takes tlsValues (tlscert.TLSValues) which provides the resolved TLS settings.
 // Takes purpose (serverPurpose) which identifies the server role for logging.
 // Takes sandboxFactory (SandboxFactory) which creates sandboxes for loading client CA
-// files. When nil, a default no-op sandbox is used.
+// files or defaults to safedisk.NewSandbox when nil.
 //
 // Returns daemon_domain.ServerAdapter which is the configured adapter.
 // Returns func() error which is a cleanup callback that releases TLS resources when
 // called.
-// Returns error when certificate loading fails.
+// Returns error when the TLS mode is unsupported or certificate or client CA setup fails.
 func NewServerAdapterFromTLSConfig(
 	ctx context.Context,
 	tlsValues tlscert.TLSValues,
 	purpose serverPurpose,
 	sandboxFactory SandboxFactory,
 ) (daemon_domain.ServerAdapter, func() error, error) {
-	noopCleanup := func() error { return nil }
+	tlsConfig, cleanup, err := ResolveServerTLSConfig(ctx, tlsValues, sandboxFactory)
+	if err != nil {
+		return nil, nil, err
+	}
+	return newDriverHTTPServerAdapter(purpose, tlsConfig), cleanup, nil
+}
 
+// ResolveServerTLSConfig builds the listener TLS configuration and its cleanup callback.
+//
+// Takes tlsValues (tlscert.TLSValues) which provides the resolved TLS settings.
+// Takes sandboxFactory (SandboxFactory) which creates sandboxes for loading client CA
+// files or defaults to safedisk.NewSandbox when nil.
+//
+// Returns *tls.Config which is the resolved config, or nil when TLS is off.
+// Returns func() error which releases TLS resources and is non-nil on success.
+// Returns error when the TLS mode is unsupported or certificate or client CA setup fails.
+func ResolveServerTLSConfig(
+	ctx context.Context,
+	tlsValues tlscert.TLSValues,
+	sandboxFactory SandboxFactory,
+) (*tls.Config, func() error, error) {
 	if !tlsValues.Enabled() {
-		adapter := &driverHTTPServerAdapter{}
-		adapter.purpose = purpose
-		return adapter, noopCleanup, nil
+		return nil, func() error { return nil }, nil
 	}
 
 	adapterConfig, cleanup, err := buildTLSAdapterConfig(ctx, tlsValues, sandboxFactory)
 	if err != nil {
 		return nil, nil, err
 	}
-
-	adapter := &driverHTTPServerAdapter{
-		purpose:     purpose,
-		tlsConfig:   adapterConfig,
-		server:      atomic.Pointer[http.Server]{},
-		onBound:     nil,
-		boundChan:   nil,
-		boundMu:     sync.Mutex{},
-		boundClosed: false,
-	}
-	return adapter, cleanup, nil
+	return tlsConfigFromAdapterConfig(adapterConfig), cleanup, nil
 }
 
 // buildTLSAdapterConfig constructs the TLSAdapterConfig from resolved TLS values,
@@ -102,8 +105,8 @@ func buildTLSAdapterConfig(ctx context.Context, tlsValues tlscert.TLSValues, san
 // buildCertFileTLSConfig creates a TLS config from certificate files.
 //
 // Takes tlsValues (tlscert.TLSValues) which provides the resolved TLS settings.
-// Takes sandboxFactory (SandboxFactory) which creates sandboxes for loading CA files.
-// When nil, falls back to safedisk.NewNoOpSandbox.
+// Takes sandboxFactory (SandboxFactory) which creates sandboxes for loading CA files. A
+// nil factory selects safedisk.NewSandbox.
 //
 // Returns *TLSAdapterConfig which is the constructed TLS config.
 // Returns func() error which closes the certificate loader when called to release TLS
@@ -131,7 +134,7 @@ func buildCertFileTLSConfig(ctx context.Context, tlsValues tlscert.TLSValues, sa
 		if sandboxFactory != nil {
 			caSandbox, err = sandboxFactory("tls-client-ca", caDir, safedisk.ModeReadOnly)
 		} else {
-			caSandbox, err = safedisk.NewNoOpSandbox(caDir, safedisk.ModeReadOnly)
+			caSandbox, err = safedisk.NewSandbox(caDir, safedisk.ModeReadOnly)
 		}
 		if err != nil {
 			_ = loader.Close()

@@ -110,3 +110,17 @@ func TestGetEntryPoints(t *testing.T) {
 		assert.False(t, mc.entryPointsValid, "the stale result is not cached")
 	})
 }
+
+func TestClonePathsConfigForModule_KeepsSVGProjectRoots(t *testing.T) {
+	pagesDir := "pages"
+	basePaths := &config.PathsConfig{
+		PagesSourceDir:  &pagesDir,
+		SVGProjectRoots: []string{"assets/icons", "lib/svg"},
+	}
+
+	cloned := clonePathsConfigForModule(basePaths, "/module/root")
+
+	require.NotNil(t, cloned.BaseDir)
+	assert.Equal(t, "/module/root", *cloned.BaseDir)
+	assert.Equal(t, []string{"assets/icons", "lib/svg"}, cloned.SVGProjectRoots)
+}

@@ -114,6 +114,13 @@ func (m *msoConditionalCollector) GenerateConditionalBlock() string {
 	return builder.String()
 }
 
+// New returns a fresh, empty MSOConditionalCollector for per-render isolation.
+//
+// Returns pml_domain.MSOConditionalCollector which starts with no registered rules.
+func (*msoConditionalCollector) New() pml_domain.MSOConditionalCollector {
+	return NewMSOConditionalCollector()
+}
+
 // NewMSOConditionalCollector creates a new, empty MSOConditionalCollector. This should be
 // called once at the start of a transformation pass.
 //

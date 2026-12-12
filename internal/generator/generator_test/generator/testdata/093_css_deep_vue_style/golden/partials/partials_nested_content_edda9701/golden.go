@@ -38,7 +38,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -78,6 +78,7 @@ var (
 func init() {
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("<div p-key=\"r.0\" class=\"nested-wrapper\" partial=\"partials_nested_content_edda9701\" partial_name=\"nested_content\"><span partial=\"partials_nested_content_edda9701\" p-key=\"r.0:0\" class=\"nested-item\">Nested content from child partial</span><div partial=\"partials_nested_content_edda9701\" p-key=\"r.0:1\" class=\"sub-item\">Sub item</div><div partial=\"partials_nested_content_edda9701\" p-key=\"r.0:2\" class=\"a\"><div partial=\"partials_nested_content_edda9701\" p-key=\"r.0:2:0\" class=\"b\"><div partial=\"partials_nested_content_edda9701\" p-key=\"r.0:2:0:0\" class=\"c\">Deeply nested</div></div></div></div>")
 }
 func init() {

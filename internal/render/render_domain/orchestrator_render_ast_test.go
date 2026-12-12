@@ -328,9 +328,7 @@ func TestRenderFragment(t *testing.T) {
 	testCases := []struct {
 		name           string
 		buildRO        func() *RenderOrchestrator
-		buildRCtx      func() *renderContext
 		opts           RenderASTOptions
-		scriptHTML     string
 		wantContains   []string
 		wantNotContain []string
 		wantErr        bool
@@ -339,11 +337,6 @@ func TestRenderFragment(t *testing.T) {
 			name: "renders text content in fragment",
 			buildRO: func() *RenderOrchestrator {
 				return NewTestOrchestratorBuilder().Build()
-			},
-			buildRCtx: func() *renderContext {
-				return NewTestRenderContextBuilder().
-					WithHTTPRequest(testHTTPRequest()).
-					Build()
 			},
 			opts: RenderASTOptions{
 				Template: &ast_domain.TemplateAST{
@@ -366,11 +359,6 @@ func TestRenderFragment(t *testing.T) {
 			buildRO: func() *RenderOrchestrator {
 				return NewTestOrchestratorBuilder().Build()
 			},
-			buildRCtx: func() *renderContext {
-				return NewTestRenderContextBuilder().
-					WithHTTPRequest(testHTTPRequest()).
-					Build()
-			},
 			opts: RenderASTOptions{
 				Template: &ast_domain.TemplateAST{
 					RootNodes: []*ast_domain.TemplateNode{
@@ -383,18 +371,12 @@ func TestRenderFragment(t *testing.T) {
 				Metadata: &templater_dto.InternalMetadata{},
 				PageID:   "frag-scripts",
 			},
-			scriptHTML:   `<script type="module" src="/app.js"></script>`,
 			wantContains: []string{"with scripts"},
 		},
 		{
 			name: "nil template renders header and footer only",
 			buildRO: func() *RenderOrchestrator {
 				return NewTestOrchestratorBuilder().Build()
-			},
-			buildRCtx: func() *renderContext {
-				return NewTestRenderContextBuilder().
-					WithHTTPRequest(testHTTPRequest()).
-					Build()
 			},
 			opts: RenderASTOptions{
 				Template: nil,
@@ -409,11 +391,6 @@ func TestRenderFragment(t *testing.T) {
 			name: "renders nested elements",
 			buildRO: func() *RenderOrchestrator {
 				return NewTestOrchestratorBuilder().Build()
-			},
-			buildRCtx: func() *renderContext {
-				return NewTestRenderContextBuilder().
-					WithHTTPRequest(testHTTPRequest()).
-					Build()
 			},
 			opts: RenderASTOptions{
 				Template: &ast_domain.TemplateAST{
@@ -454,12 +431,6 @@ func TestRenderFragment(t *testing.T) {
 					WithCSRFService(newTestCSRFMock()).
 					Build()
 			},
-			buildRCtx: func() *renderContext {
-				return NewTestRenderContextBuilder().
-					WithCSRFService(newTestCSRFMock()).
-					WithHTTPRequest(testHTTPRequest()).
-					Build()
-			},
 			opts: RenderASTOptions{
 				Template: &ast_domain.TemplateAST{
 					RootNodes: []*ast_domain.TemplateNode{
@@ -478,14 +449,9 @@ func TestRenderFragment(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			ro := tc.buildRO()
-			rctx := tc.buildRCtx()
-
-			var buffer bytes.Buffer
-			qw := qt.AcquireWriter(&buffer)
-			defer qt.ReleaseWriter(qw)
-
-			err := ro.renderFragment(context.Background(), qw, rctx, tc.opts, tc.scriptHTML)
+			options := tc.opts
+			options.IsFragment = true
+			output, err := renderThroughRenderAST(t.Context(), tc.buildRO(), options)
 
 			if tc.wantErr {
 				require.Error(t, err)
@@ -494,7 +460,6 @@ func TestRenderFragment(t *testing.T) {
 
 			require.NoError(t, err)
 
-			output := buffer.String()
 			for _, want := range tc.wantContains {
 				assert.Contains(t, output, want, "output should contain %q", want)
 			}
@@ -509,10 +474,7 @@ func TestRenderFullPage(t *testing.T) {
 	testCases := []struct {
 		name         string
 		buildRO      func() *RenderOrchestrator
-		buildRCtx    func() *renderContext
 		opts         RenderASTOptions
-		preloadHTML  string
-		scriptHTML   string
 		wantContains []string
 		wantErr      bool
 	}{
@@ -520,11 +482,6 @@ func TestRenderFullPage(t *testing.T) {
 			name: "renders full HTML document structure",
 			buildRO: func() *RenderOrchestrator {
 				return NewTestOrchestratorBuilder().Build()
-			},
-			buildRCtx: func() *renderContext {
-				return NewTestRenderContextBuilder().
-					WithHTTPRequest(testHTTPRequest()).
-					Build()
 			},
 			opts: RenderASTOptions{
 				Template: &ast_domain.TemplateAST{
@@ -553,11 +510,6 @@ func TestRenderFullPage(t *testing.T) {
 			buildRO: func() *RenderOrchestrator {
 				return NewTestOrchestratorBuilder().Build()
 			},
-			buildRCtx: func() *renderContext {
-				return NewTestRenderContextBuilder().
-					WithHTTPRequest(testHTTPRequest()).
-					Build()
-			},
 			opts: RenderASTOptions{
 				Template: &ast_domain.TemplateAST{
 					RootNodes: []*ast_domain.TemplateNode{
@@ -581,11 +533,6 @@ func TestRenderFullPage(t *testing.T) {
 			buildRO: func() *RenderOrchestrator {
 				return NewTestOrchestratorBuilder().Build()
 			},
-			buildRCtx: func() *renderContext {
-				return NewTestRenderContextBuilder().
-					WithHTTPRequest(testHTTPRequest()).
-					Build()
-			},
 			opts: RenderASTOptions{
 				Template: nil,
 				Metadata: &templater_dto.InternalMetadata{
@@ -602,11 +549,6 @@ func TestRenderFullPage(t *testing.T) {
 			name: "includes styling when provided",
 			buildRO: func() *RenderOrchestrator {
 				return NewTestOrchestratorBuilder().Build()
-			},
-			buildRCtx: func() *renderContext {
-				return NewTestRenderContextBuilder().
-					WithHTTPRequest(testHTTPRequest()).
-					Build()
 			},
 			opts: RenderASTOptions{
 				Template: &ast_domain.TemplateAST{
@@ -630,11 +572,6 @@ func TestRenderFullPage(t *testing.T) {
 			name: "renders with multiple root nodes",
 			buildRO: func() *RenderOrchestrator {
 				return NewTestOrchestratorBuilder().Build()
-			},
-			buildRCtx: func() *renderContext {
-				return NewTestRenderContextBuilder().
-					WithHTTPRequest(testHTTPRequest()).
-					Build()
 			},
 			opts: RenderASTOptions{
 				Template: &ast_domain.TemplateAST{
@@ -674,11 +611,6 @@ func TestRenderFullPage(t *testing.T) {
 			buildRO: func() *RenderOrchestrator {
 				return NewTestOrchestratorBuilder().Build()
 			},
-			buildRCtx: func() *renderContext {
-				return NewTestRenderContextBuilder().
-					WithHTTPRequest(testHTTPRequest()).
-					Build()
-			},
 			opts: RenderASTOptions{
 				Template: &ast_domain.TemplateAST{
 					RootNodes: []*ast_domain.TemplateNode{
@@ -703,16 +635,7 @@ func TestRenderFullPage(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			ro := tc.buildRO()
-			rctx := tc.buildRCtx()
-
-			var buffer bytes.Buffer
-			qw := qt.AcquireWriter(&buffer)
-			defer qt.ReleaseWriter(qw)
-
-			err := ro.renderFullPage(
-				context.Background(), qw, rctx, tc.opts, tc.preloadHTML, tc.scriptHTML,
-			)
+			output, err := renderThroughRenderAST(t.Context(), tc.buildRO(), tc.opts)
 
 			if tc.wantErr {
 				require.Error(t, err)
@@ -721,7 +644,6 @@ func TestRenderFullPage(t *testing.T) {
 
 			require.NoError(t, err)
 
-			output := buffer.String()
 			for _, want := range tc.wantContains {
 				assert.Contains(t, output, want, "output should contain %q", want)
 			}
@@ -735,16 +657,7 @@ func TestRenderFullPage_ContextCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancelCause(context.Background())
 	cancel(fmt.Errorf("test: simulating cancelled context"))
 
-	rctx := NewTestRenderContextBuilder().
-		WithContext(ctx).
-		WithHTTPRequest(testHTTPRequest()).
-		Build()
-
-	var buffer bytes.Buffer
-	qw := qt.AcquireWriter(&buffer)
-	defer qt.ReleaseWriter(qw)
-
-	err := ro.renderFullPage(context.Background(), qw, rctx, RenderASTOptions{
+	output, err := renderThroughRenderAST(ctx, ro, RenderASTOptions{
 		Template: &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
 				{
@@ -753,12 +666,14 @@ func TestRenderFullPage_ContextCancellation(t *testing.T) {
 				},
 			},
 		},
-		Metadata: &templater_dto.InternalMetadata{},
-		PageID:   "cancel-full",
-	}, "", "")
+		Metadata:   &templater_dto.InternalMetadata{},
+		PageID:     "cancel-full",
+		IsFragment: false,
+	})
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "cancel-full")
+	assert.Empty(t, output, "a failed render writes nothing, leaving the response free for an error page")
 }
 
 func TestRenderFragment_ContextCancellation(t *testing.T) {
@@ -767,16 +682,7 @@ func TestRenderFragment_ContextCancellation(t *testing.T) {
 	ctx, cancel := context.WithCancelCause(context.Background())
 	cancel(fmt.Errorf("test: simulating cancelled context"))
 
-	rctx := NewTestRenderContextBuilder().
-		WithContext(ctx).
-		WithHTTPRequest(testHTTPRequest()).
-		Build()
-
-	var buffer bytes.Buffer
-	qw := qt.AcquireWriter(&buffer)
-	defer qt.ReleaseWriter(qw)
-
-	err := ro.renderFragment(context.Background(), qw, rctx, RenderASTOptions{
+	output, err := renderThroughRenderAST(ctx, ro, RenderASTOptions{
 		Template: &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{
 				{
@@ -785,12 +691,14 @@ func TestRenderFragment_ContextCancellation(t *testing.T) {
 				},
 			},
 		},
-		Metadata: &templater_dto.InternalMetadata{},
-		PageID:   "cancel-frag",
-	}, "")
+		Metadata:   &templater_dto.InternalMetadata{},
+		PageID:     "cancel-frag",
+		IsFragment: true,
+	})
 
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "cancel-frag")
+	assert.Empty(t, output, "a failed render writes nothing, leaving the response free for an error page")
 }
 
 func TestWriteElementDirectivesExcluding(t *testing.T) {
@@ -1465,23 +1373,21 @@ func newTestPageOrchestrator(options ...RenderOrchestratorOption) *RenderOrchest
 func renderTestPage(t *testing.T, ro *RenderOrchestrator, isFragment bool) string {
 	t.Helper()
 
-	rctx := NewTestRenderContextBuilder().WithHTTPRequest(testHTTPRequest()).Build()
-	opts := RenderASTOptions{
+	output, err := renderThroughRenderAST(t.Context(), ro, RenderASTOptions{
 		Template: &ast_domain.TemplateAST{
 			RootNodes: []*ast_domain.TemplateNode{{NodeType: ast_domain.NodeText, TextContent: "page body"}},
 		},
-		Metadata: &templater_dto.InternalMetadata{},
-		PageID:   "pages/test",
-	}
+		Metadata:   &templater_dto.InternalMetadata{},
+		PageID:     "pages/test",
+		IsFragment: isFragment,
+	})
+	require.NoError(t, err)
+	return output
+}
 
-	var buffer bytes.Buffer
-	qw := qt.AcquireWriter(&buffer)
-	defer qt.ReleaseWriter(qw)
-
-	if isFragment {
-		require.NoError(t, ro.renderFragment(t.Context(), qw, rctx, opts, ""))
-	} else {
-		require.NoError(t, ro.renderFullPage(t.Context(), qw, rctx, opts, "", ""))
-	}
-	return buffer.String()
+func renderThroughRenderAST(ctx context.Context, ro *RenderOrchestrator, options RenderASTOptions) (string, error) {
+	var output bytes.Buffer
+	request := httptest.NewRequestWithContext(ctx, http.MethodGet, "/test", nil)
+	err := ro.RenderAST(ctx, &output, httptest.NewRecorder(), request, options)
+	return output.String(), err
 }

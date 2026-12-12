@@ -49,6 +49,13 @@ type scopedStyleResult struct {
 
 	// importedPaths lists the stylesheets the block pulled in via @import.
 	importedPaths []string
+
+	// selectorFilter conservatively describes which elements in the scope can match a
+	// surviving scoped rule from this block.
+	selectorFilter annotator_dto.ScopeSelectorFilter
+
+	// styledScopeApplied is true when at least one surviving CSS rule targets the scope.
+	styledScopeApplied bool
 }
 
 // scopedStyleRequest describes one style block to scope.
@@ -96,7 +103,14 @@ func (a *buildAnalysisContext) scopedStyle(ctx context.Context, request scopedSt
 		a.scopedStyleComputations.Add(1)
 	}
 	if err != nil {
-		return scopedStyleResult{err: err, css: "", diagnostics: nil, importedPaths: nil}
+		return scopedStyleResult{
+			err:                err,
+			css:                "",
+			diagnostics:        nil,
+			importedPaths:      nil,
+			selectorFilter:     annotator_dto.ScopeSelectorFilter{},
+			styledScopeApplied: false,
+		}
 	}
 	return result
 }
@@ -111,7 +125,7 @@ func (a *buildAnalysisContext) scopedStyle(ctx context.Context, request scopedSt
 func scopeStyleBlock(ctx context.Context, request scopedStyleRequest) scopedStyleResult {
 	recorder := newRecordingFSReader(request.reader)
 	css := request.content
-	diagnostics, err := request.processor.ProcessAndScope(ctx, &processAndScopeParams{
+	summary, diagnostics, err := request.processor.processAndScopeWithFilter(ctx, &processAndScopeParams{
 		template:      request.component.Template,
 		cssBlock:      &css,
 		scopeID:       request.hashedName,
@@ -120,10 +134,12 @@ func scopeStyleBlock(ctx context.Context, request scopedStyleRequest) scopedStyl
 		fsReader:      recorder,
 	})
 	return scopedStyleResult{
-		err:           err,
-		css:           css,
-		diagnostics:   diagnostics,
-		importedPaths: recorder.recordedPaths(),
+		err:                err,
+		css:                css,
+		diagnostics:        diagnostics,
+		importedPaths:      recorder.recordedPaths(),
+		selectorFilter:     summary.selectorFilter,
+		styledScopeApplied: summary.styledScopeApplied,
 	}
 }
 

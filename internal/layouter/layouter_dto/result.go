@@ -31,6 +31,14 @@ type LayoutResult struct {
 	// any to avoid a circular import.
 	RootFragment any
 
+	// Release returns the layout's allocation arena to its pool.
+	//
+	// Callers must call it, usually through ReleaseArena, once nothing uses RootBox,
+	// RootFragment or any box or fragment reachable from them. This means after painting,
+	// not before. Calling it more than once is safe. Nil when the layout was made without an
+	// arena.
+	Release func()
+
 	// Pages holds the paginated output. Each PageOutput describes a single page with its
 	// assigned boxes.
 	Pages []PageOutput
@@ -49,4 +57,15 @@ type PageOutput struct {
 
 	// Height is the page height in points.
 	Height float64
+}
+
+// ReleaseArena calls the result's Release hook when it is set. It is safe to call with a
+// nil result or a result without an arena.
+//
+// Takes result (*LayoutResult) which is the layout to release.
+func ReleaseArena(result *LayoutResult) {
+	if result == nil || result.Release == nil {
+		return
+	}
+	result.Release()
 }

@@ -41,8 +41,8 @@ import (
 	"piko.sh/piko/internal/collection/collection_adapters"
 	"piko.sh/piko/internal/coordinator/coordinator_dto"
 	"piko.sh/piko/internal/generator/generator_domain"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/midend/midend_dto"
 	"piko.sh/piko/internal/pagecontract/pagecontract_adapters"
 	"piko.sh/piko/internal/registry/registry_domain"
 	"piko.sh/piko/internal/registry/registry_dto"
@@ -305,12 +305,12 @@ var (
 )
 
 type faultPlan struct {
+	failure []string
+	log     []string
 	writes  atomic.Int64
 	failAt  int64
 	crashAt int64
 	mu      sync.Mutex
-	failure []string
-	log     []string
 }
 
 func (p *faultPlan) write(operation, target string) error {
@@ -471,7 +471,7 @@ type variantEmitter struct {
 	variant string
 }
 
-func (e *variantEmitter) EmitCode(_ context.Context, _ *annotator_dto.AnnotationResult, _ *optimisation.Result, request generator_dto.GenerateRequest) ([]byte, []*ast_domain.Diagnostic, error) {
+func (e *variantEmitter) EmitCode(_ context.Context, _ *annotator_dto.AnnotationResult, _ *midend_dto.CompileResult, request generator_dto.GenerateRequest) ([]byte, []*ast_domain.Diagnostic, error) {
 	return fmt.Appendf(nil, "package %s\n\nconst variant = %q\n", request.PackageName, e.variant), nil, nil
 }
 

@@ -68,7 +68,7 @@ func TestCompleteProjectResult_DecidesTheErrorByFaultTolerance(t *testing.T) {
 	failure := &ast_domain.Diagnostic{Severity: ast_domain.Error, Message: "bad", SourcePath: "/project/pages/a.pk"}
 
 	err := service.CompleteProjectResult(t.Context(), projectWideTestResult(failure), false)
-	_, isSemantic := errors.AsType[*SemanticError](err)
+	_, isSemantic := errors.AsType[*annotator_dto.SemanticError](err)
 	assert.True(t, isSemantic)
 
 	assert.NoError(t, service.CompleteProjectResult(t.Context(), projectWideTestResult(failure), true))

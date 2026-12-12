@@ -1,0 +1,7 @@
+{
+  "description": "p-key in loops over int, string, float64 and bool fields, expression keys, inferred keys, nested loops and map keys.",
+  "requestURL": "/main",
+  "expectedStatus": 200,
+  "shouldError": false,
+  "isFragment": false
+}

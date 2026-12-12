@@ -1424,3 +1424,19 @@ func TestParseCompactsDirectiveSlotsToTheSlottedDirectives(t *testing.T) {
 		})
 	}
 }
+
+func TestParse_CustomElementAttributeNameCase(t *testing.T) {
+	source := `<m3e-text-field supportingText="Hint" supporting-text="Kebab" :errorText="state.Message" :error="state.Invalid"></m3e-text-field>`
+
+	tree, err := ParseAndTransform(context.Background(), source, "test")
+	require.NoError(t, err)
+
+	field := findNodeByTagFromRoots(t, tree.RootNodes, "m3e-text-field")
+	assert.Equal(t, "Hint", getAttribute(t, field, "supportingtext").Value)
+	assert.Equal(t, "Kebab", getAttribute(t, field, "supporting-text").Value)
+	assert.Equal(t, "state.Message", getDynamicAttribute(t, field, "errorText").RawExpression)
+	assert.Equal(t, "state.Invalid", getDynamicAttribute(t, field, "error").RawExpression)
+	for _, attribute := range field.Attributes {
+		assert.NotEqual(t, "supportingText", attribute.Name)
+	}
+}

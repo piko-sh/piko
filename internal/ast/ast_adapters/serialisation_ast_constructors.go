@@ -65,5 +65,6 @@ func newDecodedDirective(fb *ast_schema_gen.DirectiveFB, directiveType ast_domai
 		Location:       ast_domain.Location{},
 		NameLocation:   ast_domain.Location{},
 		AttributeRange: ast_domain.Range{},
+		ChainID:        fb.ChainId(),
 	}
 }

@@ -48,6 +48,8 @@ type CompiledManifestRunner struct {
 
 var (
 	_ templater_domain.ManifestRunnerPort = (*CompiledManifestRunner)(nil)
+
+	_ templater_domain.DirectManifestRunnerPort = (*CompiledManifestRunner)(nil)
 )
 
 const (
@@ -100,6 +102,50 @@ func (r *CompiledManifestRunner) RunPartial(
 	return r.RunPage(ctx, pageDef, request)
 }
 
+// RunPageDirect runs a page's compiled RenderDirect entry point straight into emitContext
+// without allocating a TemplateAST or body-state wrapper. When the initial page has no
+// RenderDirect function, it returns handled=false with a nil error before running any
+// user code so the caller falls back to RunPage cleanly.
+//
+// Takes pageDef (templater_dto.PageDefinition) which specifies the page to render.
+// Takes request (*http.Request) which provides the incoming HTTP request data.
+// Takes emitContext (*ast_domain.DirectEmitContext) which receives the rendered body
+// bytes.
+//
+// Returns templater_dto.InternalMetadata which contains internal page metadata.
+// Returns string which is the page's scoped CSS.
+// Returns bool which reports whether the direct path handled the request.
+// Returns error when execution fails or a redirect loop is detected.
+func (r *CompiledManifestRunner) RunPageDirect(
+	ctx context.Context,
+	pageDef templater_dto.PageDefinition,
+	request *http.Request,
+	emitContext *ast_domain.DirectEmitContext,
+) (templater_dto.InternalMetadata, string, bool, error) {
+	return r.runPageDirectWithRedirectLoop(ctx, pageDef, request, emitContext, 0)
+}
+
+// RunPartialDirect runs a partial's compiled RenderDirect entry point straight into
+// emitContext.
+//
+// Takes pageDef (templater_dto.PageDefinition) which specifies the partial to render.
+// Takes request (*http.Request) which provides the incoming HTTP request data.
+// Takes emitContext (*ast_domain.DirectEmitContext) which receives the rendered body
+// bytes.
+//
+// Returns templater_dto.InternalMetadata which contains rendering metadata.
+// Returns string which is the partial's scoped CSS.
+// Returns bool which reports whether the direct path handled the request.
+// Returns error when execution fails.
+func (r *CompiledManifestRunner) RunPartialDirect(
+	ctx context.Context,
+	pageDef templater_dto.PageDefinition,
+	request *http.Request,
+	emitContext *ast_domain.DirectEmitContext,
+) (templater_dto.InternalMetadata, string, bool, error) {
+	return r.RunPageDirect(ctx, pageDef, request, emitContext)
+}
+
 // RunPartialWithProps runs a partial and passes props to the compiled BuildAST function.
 //
 // Takes pageDef (templater_dto.PageDefinition) which specifies the page to render.
@@ -134,7 +180,7 @@ func (r *CompiledManifestRunner) RunPartialWithProps(
 		return nil, templater_dto.InternalMetadata{}, "", fmt.Errorf("getting page entry for %q: %w", pageDef.OriginalPath, err)
 	}
 
-	reqData, err := templater_domain.ParseRequestData(request, r.defaultLocale)
+	requestData, err := templater_domain.ParseRequestData(request, r.defaultLocale)
 	if err != nil {
 		l.Error(ctx, "Failed to parse incoming request data",
 			logger_domain.Error(err),
@@ -142,19 +188,22 @@ func (r *CompiledManifestRunner) RunPartialWithProps(
 		CompiledManifestRunnerRunPageErrorCount.Add(ctx, 1)
 		return nil, templater_dto.InternalMetadata{}, "", fmt.Errorf("bad request for %s: %w", pageDef.NormalisedPath, err)
 	}
-	defer reqData.Release()
 
 	if r.i18nService != nil {
 		if store := r.i18nService.GetStore(); store != nil {
-			reqData.SetI18n(store, pageEntry.GetLocalStore(), r.i18nService.GetStrBufPool())
+			requestData.SetI18n(store, pageEntry.GetLocalStore(), r.i18nService.GetStrBufPool())
 		}
 	}
 
-	astRoot, internalMetadata := pageEntry.GetASTRootWithProps(reqData, props)
+	astRoot, internalMetadata := pageEntry.GetASTRootWithProps(requestData, props)
+	if err := releaseOrHold(astRoot, requestData); err != nil {
+		return nil, templater_dto.InternalMetadata{}, "", err
+	}
 
 	internalMetadata.JSScriptMetas = pageEntry.GetJSScriptMetas()
 
 	if internalMetadata.RenderError != nil {
+		releaseUnrendered(astRoot)
 		return nil, templater_dto.InternalMetadata{}, "", internalMetadata.RenderError
 	}
 
@@ -217,26 +266,216 @@ func (r *CompiledManifestRunner) runPageWithRedirectLoop(
 		CompiledManifestRunnerRunPageDuration.Record(ctx, float64(time.Since(startTime).Milliseconds()))
 	}()
 
-	pageEntry, reqData, err := r.preparePageExecution(ctx, pageDef, request)
+	pageEntry, requestData, err := r.preparePageExecution(ctx, pageDef, request)
 	if err != nil {
 		return nil, templater_dto.InternalMetadata{}, "", fmt.Errorf("preparing page execution for %q: %w", pageDef.OriginalPath, err)
 	}
-	defer reqData.Release()
 
 	l.Trace(ctx, "Executing compiled BuildAST function for page",
 		logger_domain.String(logFieldPath, pageDef.OriginalPath))
-	astRoot, internalMetadata := pageEntry.GetASTRoot(reqData)
+	astRoot, internalMetadata := pageEntry.GetASTRoot(requestData)
+	if err := releaseOrHold(astRoot, requestData); err != nil {
+		return nil, templater_dto.InternalMetadata{}, "", err
+	}
 	internalMetadata.JSScriptMetas = pageEntry.GetJSScriptMetas()
 
 	if internalMetadata.RenderError != nil {
+		releaseUnrendered(astRoot)
 		return nil, templater_dto.InternalMetadata{}, "", internalMetadata.RenderError
 	}
 
 	if internalMetadata.ServerRedirect != "" {
+		releaseUnrendered(astRoot)
 		return r.handleServerRedirect(ctx, internalMetadata.ServerRedirect, request, hopCount)
 	}
 
 	return astRoot, internalMetadata, pageEntry.GetStyling(), nil
+}
+
+// runPageDirectWithRedirectLoop executes RenderDirect and follows ServerRedirect hops up
+// to maxServerRedirectHops. If a hop lands on a page without RenderDirect after hop 0 has
+// already run, it runs the target through BuildAST and writes its output into emitContext
+// so hop 0 never executes twice.
+//
+// Takes pageDef (templater_dto.PageDefinition) which specifies the page to run.
+// Takes request (*http.Request) which provides the incoming HTTP request data.
+// Takes emitContext (*ast_domain.DirectEmitContext) which receives the rendered body
+// bytes.
+// Takes hopCount (int) which tracks the current server redirect depth.
+//
+// Returns templater_dto.InternalMetadata which contains internal page metadata.
+// Returns string which is the resolved page's scoped CSS.
+// Returns bool which reports whether the direct path handled the request.
+// Returns error when execution fails or too many redirects occur.
+func (r *CompiledManifestRunner) runPageDirectWithRedirectLoop(
+	ctx context.Context,
+	pageDef templater_dto.PageDefinition,
+	request *http.Request,
+	emitContext *ast_domain.DirectEmitContext,
+	hopCount int,
+) (templater_dto.InternalMetadata, string, bool, error) {
+	ctx, l := logger_domain.From(ctx, log)
+
+	if hopCount >= maxServerRedirectHops {
+		_, _, _, err := r.handleRedirectLoopError(ctx, pageDef.OriginalPath)
+		return templater_dto.InternalMetadata{}, "", true, err
+	}
+
+	directEntry, handled, err := r.resolveDirectPageEntry(ctx, pageDef, hopCount)
+	if err != nil {
+		return templater_dto.InternalMetadata{}, "", true, err
+	}
+	if !handled {
+		return templater_dto.InternalMetadata{}, "", false, nil
+	}
+	if directEntry == nil {
+		emitContext.ResetForRedirect()
+		return r.finishRedirectFallbackDirect(ctx, pageDef, request, emitContext, hopCount)
+	}
+
+	CompiledManifestRunnerRunPageCount.Add(ctx, 1)
+	startTime := time.Now()
+	defer func() {
+		CompiledManifestRunnerRunPageDuration.Record(ctx, float64(time.Since(startTime).Milliseconds()))
+	}()
+
+	requestData, err := r.prepareRequestData(ctx, pageDef, request, directEntry)
+	if err != nil {
+		return templater_dto.InternalMetadata{}, "", true, fmt.Errorf("preparing page execution for %q: %w", pageDef.OriginalPath, err)
+	}
+
+	l.Trace(ctx, "Executing compiled RenderDirect function for page",
+		logger_domain.String(logFieldPath, pageDef.OriginalPath))
+	internalMetadata, ok := directEntry.RenderDirect(requestData, nil, emitContext)
+	requestData.Release()
+	if !ok {
+		return r.fallbackWhenDirectUnavailable(ctx, pageDef, request, emitContext, hopCount)
+	}
+	internalMetadata.JSScriptMetas = directEntry.GetJSScriptMetas()
+
+	if internalMetadata.RenderError != nil {
+		return templater_dto.InternalMetadata{}, "", true, internalMetadata.RenderError
+	}
+
+	if internalMetadata.ServerRedirect != "" {
+		emitContext.ResetForRedirect()
+		targetPage := serverRedirectPage(ctx, internalMetadata.ServerRedirect, hopCount)
+		return r.runPageDirectWithRedirectLoop(ctx, targetPage, request, emitContext, hopCount+1)
+	}
+
+	return internalMetadata, directEntry.GetStyling(), true, nil
+}
+
+// resolveDirectPageEntry finds the compiled entry for direct rendering.
+//
+// An initial page without a direct entry yields to RunPage. A redirect to a page without
+// direct rendering uses the tree fallback. A missing redirect target is an error.
+//
+// Takes pageDef (templater_dto.PageDefinition) which identifies the target page.
+// Takes hopCount (int) which tracks the current server redirect depth.
+//
+// Returns *PageEntry which is non-nil when direct rendering can run.
+// Returns bool which is false when hop 0 should fall back to RunPage before running code.
+// Returns error when a redirect target is missing from the manifest store.
+func (r *CompiledManifestRunner) resolveDirectPageEntry(
+	ctx context.Context,
+	pageDef templater_dto.PageDefinition,
+	hopCount int,
+) (*PageEntry, bool, error) {
+	if hopCount == 0 {
+		entry, found := r.store.GetPageEntry(pageDef.OriginalPath)
+		if !found {
+			return nil, false, nil
+		}
+		directEntry, hasDirect := entry.(*PageEntry)
+		if !hasDirect || !directEntry.HasDirectRender() {
+			return nil, false, nil
+		}
+		return directEntry, true, nil
+	}
+
+	ctx, l := logger_domain.From(ctx, log)
+	pageEntry, err := r.GetPageEntry(ctx, pageDef.OriginalPath)
+	if err != nil {
+		l.Error(ctx, "Failed to get page entry from manifest store",
+			logger_domain.Error(err),
+			logger_domain.String(logFieldPath, pageDef.OriginalPath))
+		CompiledManifestRunnerRunPageErrorCount.Add(ctx, 1)
+		return nil, true, fmt.Errorf("preparing page execution for %q: getting page entry: %w", pageDef.OriginalPath, err)
+	}
+	directEntry, hasDirect := pageEntry.(*PageEntry)
+	if !hasDirect || !directEntry.HasDirectRender() {
+		return nil, true, nil
+	}
+	return directEntry, true, nil
+}
+
+// fallbackWhenDirectUnavailable resets the output buffer when direct rendering is
+// unavailable.
+//
+// The initial request yields to RunPage. A redirect target renders through BuildAST.
+//
+// Takes pageDef (templater_dto.PageDefinition) which identifies the target page.
+// Takes request (*http.Request) which provides the HTTP request data.
+// Takes emitContext (*ast_domain.DirectEmitContext) which holds the active body buffer.
+// Takes hopCount (int) which tracks the current server redirect depth.
+//
+// Returns templater_dto.InternalMetadata which contains fallback metadata.
+// Returns string which is the page's scoped CSS.
+// Returns bool which reports whether the request was handled.
+// Returns error when fallback execution fails.
+func (r *CompiledManifestRunner) fallbackWhenDirectUnavailable(
+	ctx context.Context,
+	pageDef templater_dto.PageDefinition,
+	request *http.Request,
+	emitContext *ast_domain.DirectEmitContext,
+	hopCount int,
+) (templater_dto.InternalMetadata, string, bool, error) {
+	emitContext.ResetForRedirect()
+	if hopCount == 0 {
+		return templater_dto.InternalMetadata{}, "", false, nil
+	}
+	return r.finishRedirectFallbackDirect(ctx, pageDef, request, emitContext, hopCount)
+}
+
+// finishRedirectFallbackDirect executes a non-direct server redirect target via BuildAST
+// and streams its output into emitContext so an already-executed hop 0 never runs a
+// second time.
+//
+// Takes pageDef (templater_dto.PageDefinition) which identifies the redirect target.
+// Takes request (*http.Request) which provides the HTTP request data.
+// Takes emitContext (*ast_domain.DirectEmitContext) which receives the rendered body
+// bytes.
+// Takes hopCount (int) which tracks the current redirect depth.
+//
+// Returns templater_dto.InternalMetadata which holds the target page's metadata.
+// Returns string which is the target page's scoped CSS.
+// Returns bool which is always true because the request was handled.
+// Returns error when running the target page fails.
+func (r *CompiledManifestRunner) finishRedirectFallbackDirect(
+	ctx context.Context,
+	pageDef templater_dto.PageDefinition,
+	request *http.Request,
+	emitContext *ast_domain.DirectEmitContext,
+	hopCount int,
+) (templater_dto.InternalMetadata, string, bool, error) {
+	astRoot, internalMetadata, styling, err := r.runPageWithRedirectLoop(ctx, pageDef, request, hopCount)
+	if err != nil {
+		return templater_dto.InternalMetadata{}, "", true, err
+	}
+	if internalMetadata.ClientRedirect != "" || internalMetadata.ServerRedirect != "" {
+		releaseUnrendered(astRoot)
+		return internalMetadata, styling, true, nil
+	}
+	if astRoot != nil {
+		if astRoot.DirectBody != nil {
+			astRoot.WriteDirectBody(emitContext)
+		} else if len(astRoot.RootNodes) > 0 {
+			emitContext.Nodes(astRoot.RootNodes, nil)
+		}
+		ast_domain.PutTree(astRoot)
+	}
+	return internalMetadata, styling, true, nil
 }
 
 // handleRedirectLoopError returns an error when the maximum redirect hops are exceeded.
@@ -285,22 +524,48 @@ func (r *CompiledManifestRunner) preparePageExecution(
 		return nil, nil, fmt.Errorf("getting page entry for %q: %w", pageDef.OriginalPath, err)
 	}
 
-	reqData, err := templater_domain.ParseRequestData(request, r.defaultLocale)
+	requestData, err := r.prepareRequestData(ctx, pageDef, request, pageEntry)
+	if err != nil {
+		return nil, nil, err
+	}
+
+	return pageEntry, requestData, nil
+}
+
+// prepareRequestData parses HTTP request data and binds i18n stores for an already
+// resolved page entry.
+//
+// Takes pageDef (templater_dto.PageDefinition) which defines the page to load.
+// Takes request (*http.Request) which provides the incoming HTTP request data.
+// Takes pageEntry (templater_domain.PageEntryView) which supplies the page's local i18n
+// store.
+//
+// Returns *templater_dto.RequestData which contains parsed request information.
+// Returns error when request parsing fails.
+func (r *CompiledManifestRunner) prepareRequestData(
+	ctx context.Context,
+	pageDef templater_dto.PageDefinition,
+	request *http.Request,
+	pageEntry templater_domain.PageEntryView,
+) (*templater_dto.RequestData, error) {
+	ctx, l := logger_domain.From(ctx, log)
+
+	requestData, err := templater_domain.ParseRequestData(request, r.defaultLocale)
 	if err != nil {
 		l.Error(ctx, "Failed to parse incoming request data",
 			logger_domain.Error(err),
 			logger_domain.String("path", pageDef.NormalisedPath))
 		CompiledManifestRunnerRunPageErrorCount.Add(ctx, 1)
-		return nil, nil, fmt.Errorf("bad request for %s: %w", pageDef.NormalisedPath, err)
+		return nil, fmt.Errorf("bad request for %s: %w", pageDef.NormalisedPath, err)
 	}
 
 	if r.i18nService != nil {
 		if store := r.i18nService.GetStore(); store != nil {
-			reqData.SetI18n(store, pageEntry.GetLocalStore(), r.i18nService.GetStrBufPool())
+			requestData.SetI18n(store, pageEntry.GetLocalStore(), r.i18nService.GetStrBufPool())
 		}
 	}
 
-	return pageEntry, reqData, nil
+	return requestData, nil
 }
 
 // handleServerRedirect handles a server-side redirect by fetching the target page.

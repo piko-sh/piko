@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 
 	"piko.sh/piko/internal/daemon/daemon_dto"
@@ -34,9 +35,13 @@ const (
 	// type + crossorigin).
 	buildHeadersMaxParts = 5
 
+	// linkCSPTokenParameterName is the name of the Link header parameter that carries the
+	// CSP token. The name is fixed by the HTML standard.
+	linkCSPTokenParameterName = "nonce"
+
 	// linkCSPTokenParameterStart opens the Link header parameter that carries the CSP token.
-	// The parameter name is fixed by the HTML standard.
-	linkCSPTokenParameterStart = `; nonce="`
+	linkCSPTokenParameterStart = "; " + linkCSPTokenParameterName + `="`
+
 	// asciiDelete is the DEL control character, which an HTTP quoted-string cannot hold.
 	asciiDelete = 0x7f
 )
@@ -112,7 +117,7 @@ func sendSpecificEarlyHints(w http.ResponseWriter, r *http.Request, headersToSen
 	l.Trace(ctx, "Attempting to send 103 Early Hints", logger_domain.Int("count", len(headersToSend)))
 	w.WriteHeader(http.StatusEarlyHints)
 
-	flusher, ok := w.(http.Flusher)
+	flusher, ok := daemon_dto.ResolveFlusher(w)
 	if !ok {
 		l.Warn(ctx, "ResponseWriter does not support flushing, 103 Early Hints might not be sent effectively.")
 		return false
@@ -139,6 +144,39 @@ func withLinkCSPToken(value, cspToken string) (string, error) {
 		return value, errUnsafeLinkCSPToken
 	}
 	return value + linkCSPTokenParameterStart + cspToken + `"`, nil
+}
+
+// withoutLinkCSPTokens returns the Link header values that carry no CSP token.
+//
+// A CSP token belongs to one request, so a value that carries one must never be stored or
+// sent again with another response.
+//
+// Takes values ([]string) which holds the Link header values to filter. It is not
+// changed.
+//
+// Returns []string which is a new slice of the values without a token, or nil when none
+// are left.
+func withoutLinkCSPTokens(values []string) []string {
+	kept := slices.DeleteFunc(slices.Clone(values), hasLinkCSPToken)
+	if len(kept) == 0 {
+		return nil
+	}
+	return kept
+}
+
+// hasLinkCSPToken reports whether a Link header value carries the CSP token parameter.
+//
+// Takes value (string) which is the Link header value to check.
+//
+// Returns bool which is true when any parameter has the CSP token parameter name.
+func hasLinkCSPToken(value string) bool {
+	for parameter := range strings.SplitSeq(value, ";") {
+		name, _, found := strings.Cut(parameter, "=")
+		if found && strings.EqualFold(strings.TrimSpace(name), linkCSPTokenParameterName) {
+			return true
+		}
+	}
+	return false
 }
 
 // isQuotedStringText reports whether text can sit inside an HTTP quoted-string without

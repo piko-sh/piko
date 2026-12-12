@@ -24,9 +24,11 @@ import (
 	"errors"
 	"io"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"piko.sh/piko/internal/email/email_domain"
 	"piko.sh/piko/internal/email/email_dto"
 	"piko.sh/piko/internal/registry/registry_dto"
@@ -251,7 +253,7 @@ func TestFindExactMatch(t *testing.T) {
 			Density: "x2",
 		}
 
-		result := findExactMatch(variants, request)
+		result := findExactMatch(&registry_dto.ArtefactMeta{ActualVariants: variants}, request)
 		require.NotNil(t, result)
 		assert.Equal(t, "email-default", result.VariantID)
 		assert.Equal(t, "x2", result.MetadataTags.Get(registry_dto.TagDensity))
@@ -268,7 +270,7 @@ func TestFindExactMatch(t *testing.T) {
 			Density: "x2",
 		}
 
-		result := findExactMatch(variants, request)
+		result := findExactMatch(&registry_dto.ArtefactMeta{ActualVariants: variants}, request)
 		assert.Nil(t, result)
 	})
 
@@ -280,7 +282,7 @@ func TestFindExactMatch(t *testing.T) {
 			Density: "x2",
 		}
 
-		result := findExactMatch(nil, request)
+		result := findExactMatch(&registry_dto.ArtefactMeta{}, request)
 		assert.Nil(t, result)
 	})
 
@@ -295,7 +297,7 @@ func TestFindExactMatch(t *testing.T) {
 			Density: "",
 		}
 
-		result := findExactMatch(variants, request)
+		result := findExactMatch(&registry_dto.ArtefactMeta{ActualVariants: variants}, request)
 		require.NotNil(t, result)
 		assert.Equal(t, "email-default", result.VariantID)
 	})
@@ -315,7 +317,7 @@ func TestFindProfileAndWidthMatch(t *testing.T) {
 			Density: "x3",
 		}
 
-		result := findProfileAndWidthMatch(variants, request)
+		result := findProfileAndWidthMatch(&registry_dto.ArtefactMeta{ActualVariants: variants}, request)
 		require.NotNil(t, result)
 		assert.Equal(t, "email-default", result.VariantID)
 	})
@@ -331,7 +333,7 @@ func TestFindProfileAndWidthMatch(t *testing.T) {
 			Density: "",
 		}
 
-		result := findProfileAndWidthMatch(variants, request)
+		result := findProfileAndWidthMatch(&registry_dto.ArtefactMeta{ActualVariants: variants}, request)
 		assert.Nil(t, result)
 	})
 
@@ -346,7 +348,7 @@ func TestFindProfileAndWidthMatch(t *testing.T) {
 			Density: "x2",
 		}
 
-		result := findProfileAndWidthMatch(variants, request)
+		result := findProfileAndWidthMatch(&registry_dto.ArtefactMeta{ActualVariants: variants}, request)
 		assert.Nil(t, result)
 	})
 
@@ -361,7 +363,7 @@ func TestFindProfileAndWidthMatch(t *testing.T) {
 			Density: "x2",
 		}
 
-		result := findProfileAndWidthMatch(variants, request)
+		result := findProfileAndWidthMatch(&registry_dto.ArtefactMeta{ActualVariants: variants}, request)
 		assert.Nil(t, result)
 	})
 }
@@ -380,7 +382,7 @@ func TestFindProfileOnlyMatch(t *testing.T) {
 			Density: "",
 		}
 
-		result := findProfileOnlyMatch(variants, request)
+		result := findProfileOnlyMatch(&registry_dto.ArtefactMeta{ActualVariants: variants}, request)
 		require.NotNil(t, result)
 		assert.Equal(t, "email-default", result.VariantID)
 	})
@@ -396,7 +398,7 @@ func TestFindProfileOnlyMatch(t *testing.T) {
 			Density: "x2",
 		}
 
-		result := findProfileOnlyMatch(variants, request)
+		result := findProfileOnlyMatch(&registry_dto.ArtefactMeta{ActualVariants: variants}, request)
 		require.NotNil(t, result)
 		assert.Equal(t, "email-default", result.VariantID)
 	})
@@ -412,7 +414,7 @@ func TestFindProfileOnlyMatch(t *testing.T) {
 			Density: "",
 		}
 
-		result := findProfileOnlyMatch(variants, request)
+		result := findProfileOnlyMatch(&registry_dto.ArtefactMeta{ActualVariants: variants}, request)
 		assert.Nil(t, result)
 	})
 
@@ -427,7 +429,7 @@ func TestFindProfileOnlyMatch(t *testing.T) {
 			Density: "x1",
 		}
 
-		result := findProfileOnlyMatch(variants, request)
+		result := findProfileOnlyMatch(&registry_dto.ArtefactMeta{ActualVariants: variants}, request)
 		assert.Nil(t, result)
 	})
 }
@@ -446,7 +448,7 @@ func TestFindDimensionMatch(t *testing.T) {
 			Density: "x2",
 		}
 
-		result := findDimensionMatch(variants, request)
+		result := findDimensionMatch(&registry_dto.ArtefactMeta{ActualVariants: variants}, request)
 		require.NotNil(t, result)
 		assert.Equal(t, "other-profile", result.VariantID)
 	})
@@ -462,7 +464,7 @@ func TestFindDimensionMatch(t *testing.T) {
 			Density: "x2",
 		}
 
-		result := findDimensionMatch(variants, request)
+		result := findDimensionMatch(&registry_dto.ArtefactMeta{ActualVariants: variants}, request)
 		assert.Nil(t, result)
 	})
 
@@ -477,7 +479,7 @@ func TestFindDimensionMatch(t *testing.T) {
 			Density: "x2",
 		}
 
-		result := findDimensionMatch(variants, request)
+		result := findDimensionMatch(&registry_dto.ArtefactMeta{ActualVariants: variants}, request)
 		assert.Nil(t, result)
 	})
 
@@ -492,7 +494,7 @@ func TestFindDimensionMatch(t *testing.T) {
 			Density: "",
 		}
 
-		result := findDimensionMatch(variants, request)
+		result := findDimensionMatch(&registry_dto.ArtefactMeta{ActualVariants: variants}, request)
 		require.NotNil(t, result)
 		assert.Equal(t, "other-profile", result.VariantID)
 	})
@@ -509,7 +511,7 @@ func TestFindSourceVariant(t *testing.T) {
 			makeVariant("email-outlook", "image/png", makeTags("300px", "x2")),
 		}
 
-		result := findSourceVariant(variants)
+		result := findSourceVariant(&registry_dto.ArtefactMeta{ActualVariants: variants})
 		require.NotNil(t, result)
 		assert.Equal(t, "source", result.VariantID)
 	})
@@ -521,14 +523,14 @@ func TestFindSourceVariant(t *testing.T) {
 			makeVariant("email-outlook", "image/png", makeTags("300px", "x2")),
 		}
 
-		result := findSourceVariant(variants)
+		result := findSourceVariant(&registry_dto.ArtefactMeta{ActualVariants: variants})
 		assert.Nil(t, result)
 	})
 
 	t.Run("returns nil for empty variants slice", func(t *testing.T) {
 		t.Parallel()
 
-		result := findSourceVariant(nil)
+		result := findSourceVariant(&registry_dto.ArtefactMeta{})
 		assert.Nil(t, result)
 	})
 }
@@ -544,7 +546,7 @@ func TestFindBestMatchingVariant(t *testing.T) {
 			Profile: "email-default",
 		}
 
-		variant, fallback := a.findBestMatchingVariant(nil, request)
+		variant, fallback := a.findBestMatchingVariant(&registry_dto.ArtefactMeta{}, request)
 		assert.Nil(t, variant)
 		assert.Empty(t, fallback)
 	})
@@ -561,7 +563,7 @@ func TestFindBestMatchingVariant(t *testing.T) {
 			Density: "x2",
 		}
 
-		variant, fallback := a.findBestMatchingVariant(variants, request)
+		variant, fallback := a.findBestMatchingVariant(&registry_dto.ArtefactMeta{ActualVariants: variants}, request)
 		require.NotNil(t, variant)
 		assert.Equal(t, "email-default", variant.VariantID)
 		assert.Empty(t, fallback)
@@ -579,7 +581,7 @@ func TestFindBestMatchingVariant(t *testing.T) {
 			Density: "x3",
 		}
 
-		variant, fallback := a.findBestMatchingVariant(variants, request)
+		variant, fallback := a.findBestMatchingVariant(&registry_dto.ArtefactMeta{ActualVariants: variants}, request)
 		require.NotNil(t, variant)
 		assert.Equal(t, "email-default", variant.VariantID)
 		assert.Contains(t, fallback, "density")
@@ -597,7 +599,7 @@ func TestFindBestMatchingVariant(t *testing.T) {
 			Density: "",
 		}
 
-		variant, fallback := a.findBestMatchingVariant(variants, request)
+		variant, fallback := a.findBestMatchingVariant(&registry_dto.ArtefactMeta{ActualVariants: variants}, request)
 		require.NotNil(t, variant)
 		assert.Equal(t, "email-default", variant.VariantID)
 		assert.Contains(t, fallback, "profile matches")
@@ -615,7 +617,7 @@ func TestFindBestMatchingVariant(t *testing.T) {
 			Density: "x2",
 		}
 
-		variant, fallback := a.findBestMatchingVariant(variants, request)
+		variant, fallback := a.findBestMatchingVariant(&registry_dto.ArtefactMeta{ActualVariants: variants}, request)
 		require.NotNil(t, variant)
 		assert.Equal(t, "other-profile", variant.VariantID)
 		assert.Contains(t, fallback, "profile")
@@ -634,7 +636,7 @@ func TestFindBestMatchingVariant(t *testing.T) {
 			Density: "x2",
 		}
 
-		variant, fallback := a.findBestMatchingVariant(variants, request)
+		variant, fallback := a.findBestMatchingVariant(&registry_dto.ArtefactMeta{ActualVariants: variants}, request)
 		require.NotNil(t, variant)
 		assert.Equal(t, "source", variant.VariantID)
 		assert.Contains(t, fallback, "source variant")
@@ -652,7 +654,7 @@ func TestFindBestMatchingVariant(t *testing.T) {
 			Density: "x2",
 		}
 
-		variant, fallback := a.findBestMatchingVariant(variants, request)
+		variant, fallback := a.findBestMatchingVariant(&registry_dto.ArtefactMeta{ActualVariants: variants}, request)
 		require.NotNil(t, variant)
 		assert.Equal(t, "compressed", variant.VariantID)
 		assert.Contains(t, fallback, "first available")
@@ -669,7 +671,7 @@ func TestFindBestMatchingVariant(t *testing.T) {
 			Density: "",
 		}
 
-		variant, fallback := a.findBestMatchingVariant(variants, request)
+		variant, fallback := a.findBestMatchingVariant(&registry_dto.ArtefactMeta{ActualVariants: variants}, request)
 		require.NotNil(t, variant)
 		assert.Equal(t, "email-default", variant.VariantID)
 		assert.Empty(t, fallback)
@@ -782,7 +784,7 @@ func TestSelectVariant(t *testing.T) {
 			Density:    "x2",
 		}
 
-		variant, fallback, err := a.selectVariant(variants, request)
+		variant, fallback, err := a.selectVariant(&registry_dto.ArtefactMeta{ActualVariants: variants}, request)
 		require.NoError(t, err)
 		require.NotNil(t, variant)
 		assert.Equal(t, "email-default", variant.VariantID)
@@ -796,7 +798,7 @@ func TestSelectVariant(t *testing.T) {
 			Profile:    "email-default",
 		}
 
-		variant, _, err := a.selectVariant(nil, request)
+		variant, _, err := a.selectVariant(&registry_dto.ArtefactMeta{}, request)
 		require.Error(t, err)
 		assert.Nil(t, variant)
 		assert.Contains(t, err.Error(), "no usable variants")
@@ -814,7 +816,7 @@ func TestSelectVariant(t *testing.T) {
 			Density:    "x2",
 		}
 
-		variant, fallback, err := a.selectVariant(variants, request)
+		variant, fallback, err := a.selectVariant(&registry_dto.ArtefactMeta{ActualVariants: variants}, request)
 		require.NoError(t, err)
 		require.NotNil(t, variant)
 		assert.Equal(t, "source", variant.VariantID)
@@ -1122,7 +1124,7 @@ func TestFallbackPriorityOrdering(t *testing.T) {
 			Density: "x2",
 		}
 
-		variant, fallback := a.findBestMatchingVariant(variants, request)
+		variant, fallback := a.findBestMatchingVariant(&registry_dto.ArtefactMeta{ActualVariants: variants}, request)
 		require.NotNil(t, variant)
 		assert.Equal(t, "email-default", variant.VariantID)
 		assert.Equal(t, "x2", variant.MetadataTags.Get(registry_dto.TagDensity))
@@ -1144,7 +1146,7 @@ func TestFallbackPriorityOrdering(t *testing.T) {
 			Density: "x3",
 		}
 
-		variant, fallback := a.findBestMatchingVariant(variants, request)
+		variant, fallback := a.findBestMatchingVariant(&registry_dto.ArtefactMeta{ActualVariants: variants}, request)
 		require.NotNil(t, variant)
 		assert.Equal(t, "email-default", variant.VariantID)
 		assert.Equal(t, "300px", variant.MetadataTags.Get(registry_dto.TagWidth))
@@ -1165,7 +1167,7 @@ func TestFallbackPriorityOrdering(t *testing.T) {
 			Density: "",
 		}
 
-		variant, fallback := a.findBestMatchingVariant(variants, request)
+		variant, fallback := a.findBestMatchingVariant(&registry_dto.ArtefactMeta{ActualVariants: variants}, request)
 		require.NotNil(t, variant)
 		assert.Equal(t, "email-default", variant.VariantID)
 		assert.Contains(t, fallback, "profile matches")
@@ -1184,7 +1186,7 @@ func TestFallbackPriorityOrdering(t *testing.T) {
 			Density: "x2",
 		}
 
-		variant, fallback := a.findBestMatchingVariant(variants, request)
+		variant, fallback := a.findBestMatchingVariant(&registry_dto.ArtefactMeta{ActualVariants: variants}, request)
 		require.NotNil(t, variant)
 		assert.Equal(t, "other-profile", variant.VariantID)
 		assert.Contains(t, fallback, "not configured")
@@ -1203,7 +1205,7 @@ func TestFallbackPriorityOrdering(t *testing.T) {
 			Density: "x2",
 		}
 
-		variant, fallback := a.findBestMatchingVariant(variants, request)
+		variant, fallback := a.findBestMatchingVariant(&registry_dto.ArtefactMeta{ActualVariants: variants}, request)
 		require.NotNil(t, variant)
 		assert.Equal(t, "source", variant.VariantID)
 		assert.Contains(t, fallback, "source variant")
@@ -1233,4 +1235,33 @@ func TestVariantMatchesWidthEdgeCases(t *testing.T) {
 		variant := &registry_dto.Variant{MetadataTags: tags}
 		assert.True(t, variantMatchesWidth(variant, 1))
 	})
+}
+
+func TestEmailAssetUsesTheVariantOfTheServedSource(t *testing.T) {
+	t.Parallel()
+
+	generatedAt := time.Date(2026, 12, 10, 6, 0, 0, 0, time.UTC)
+	profileVariant := func(label, parentHash string, createdAt time.Time) registry_dto.Variant {
+		return registry_dto.Variant{
+			VariantID: "email-default", StorageKey: label + "/email-default.png", ContentHash: label + "-email",
+			MimeType: "image/png", Status: registry_dto.VariantStatusReady, Kind: registry_dto.KindDerived,
+			Producer: registry_dto.ProducerRuntime, CreatedAt: createdAt,
+			Transform: registry_dto.VariantTransform{ParentVariantID: "source", ParentContentHash: parentHash},
+		}
+	}
+	variants := []registry_dto.Variant{
+		{VariantID: "source", StorageKey: "runtime/source.png", ContentHash: "runtime-source", Kind: registry_dto.KindSource,
+			Status: registry_dto.VariantStatusReady, Producer: registry_dto.ProducerRuntime, CreatedAt: generatedAt.Add(time.Hour)},
+		{VariantID: "source", StorageKey: "build/source.png", ContentHash: "build-source", Kind: registry_dto.KindSource,
+			Status: registry_dto.VariantStatusReady, Producer: registry_dto.ProducerBuild, BuildRelease: "rel-1", CreatedAt: generatedAt},
+		profileVariant("build", "build-source", generatedAt),
+		profileVariant("runtime", "runtime-source", generatedAt.Add(2*time.Hour)),
+	}
+	a := &adapter{}
+
+	variant, fallback := a.findBestMatchingVariant(&registry_dto.ArtefactMeta{ActualVariants: variants}, &email_dto.EmailAssetRequest{Profile: "email-default"})
+
+	require.NotNil(t, variant)
+	assert.Empty(t, fallback)
+	assert.Equal(t, "runtime/email-default.png", variant.StorageKey)
 }

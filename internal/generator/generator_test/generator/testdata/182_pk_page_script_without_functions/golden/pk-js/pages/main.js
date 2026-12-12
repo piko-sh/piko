@@ -1,5 +1,6 @@
 import { _createPagePKContext, _currentPageVisit } from "/_piko/dist/ppframework.core.es.js";
 const __instances__ = /* @__PURE__ */ new WeakMap();
+export const __PARTIAL_ID__ = "pages_main_594861c5";
 async function __createInstance__(__scope__, __visit__) {
   const pk = _createPagePKContext(__scope__, __visit__);
   const host = window;

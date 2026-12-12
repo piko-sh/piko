@@ -20,7 +20,6 @@ package driven_code_emitter_go_literal
 
 import (
 	"bytes"
-	"context"
 	goast "go/ast"
 	"go/format"
 	"go/parser"
@@ -33,8 +32,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/midend/midend_domain/analysis"
+	"piko.sh/piko/internal/midend/midend_dto"
 	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 )
 
@@ -48,7 +48,7 @@ func TestNewEmitter(t *testing.T) {
 }
 
 func TestEmitCode_SimpleComponent(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	emitter := NewEmitter()
 
 	result := createMinimalAnnotationResult("test_hash")
@@ -90,7 +90,7 @@ func TestEmitCode_SimpleComponent(t *testing.T) {
 }
 
 func TestEmitCode_MissingComponent(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	emitter := NewEmitter()
 
 	result := createMinimalAnnotationResult("existing_hash")
@@ -115,7 +115,7 @@ func TestEmitCode_MissingComponent(t *testing.T) {
 }
 
 func TestEmitCode_WithAnnotatedAST(t *testing.T) {
-	ctx := context.Background()
+	ctx := t.Context()
 	emitter := NewEmitter()
 
 	result := createAnnotationResultWithAST("test_hash")
@@ -1363,7 +1363,7 @@ func TestClientScriptLookup_PlanCapacityMatchesEmission(t *testing.T) {
 			require.Empty(t, diagnostics)
 			eventSlots := 0
 			for _, slot := range plan.Slots {
-				if slot.Source == optimisation.AttributeSourceEvent {
+				if slot.Source == midend_dto.AttributeSourceEvent {
 					eventSlots++
 				}
 			}
@@ -1405,7 +1405,7 @@ func TestPartialsWithQueryProps(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			assert.Equal(t, tc.want, partialsWithQueryProps(tc.template, components))
+			assert.Equal(t, tc.want, analysis.PartialsWithQueryProps(tc.template, components))
 		})
 	}
 }

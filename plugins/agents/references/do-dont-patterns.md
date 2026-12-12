@@ -24,14 +24,14 @@ Don't:
 Do:
 - Set `name="component-name"` on `<template>` (must contain a hyphen); `name` on `<script>` is ignored
 - Use `pp-` prefix for component names
-- Prefer snake_case for state variables (round-trips to attributes unchanged)
+- Use snake_case so state keys match their HTML attribute names
 - Use `as type` annotations on all state properties
 - Co-locate cleanup with setup (`pkc.onCleanup()` inside `pkc.onConnected()`)
 - Use `<slot>` for content projection (Web Component slots)
 
 Don't:
 - Forget the `name` attribute on the template
-- Use camelCase state vars (lowers to kebab-case attributes; snake_case avoids the rename)
+- Use camelCase for state keys that sync with HTML attributes
 - Nest PKC components inside each other's templates (use slots from PK files)
 - Use `<piko:slot>` in PKC files (that's for server partials)
 - Use React/Vue patterns (`useState`, `@click`, `v-bind`)

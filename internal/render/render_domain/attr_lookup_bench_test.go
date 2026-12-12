@@ -240,7 +240,7 @@ func BenchmarkAttrLookup_FullFunction_Baseline(b *testing.B) {
 					_ = hasAttributeWriterLinear(writers, nodeAttrs[i].Name)
 				}
 				for i := range fragAttrs {
-					_ = hasAttrByName(nodeAttrs, fragAttrs[i].Name)
+					_ = ast_domain.ContainsAttribute(nodeAttrs, fragAttrs[i].Name)
 					_ = hasAttributeWriterLinear(writers, fragAttrs[i].Name)
 				}
 			}
@@ -277,7 +277,7 @@ func BenchmarkAttrLookup_FullFunction_MapOptimised(b *testing.B) {
 					}
 				}
 				for i := range fragAttrs {
-					_ = hasAttrByName(nodeAttrs, fragAttrs[i].Name)
+					_ = ast_domain.ContainsAttribute(nodeAttrs, fragAttrs[i].Name)
 					if writerNames != nil {
 						_ = hasAttributeWriterMap(writerNames, fragAttrs[i].Name)
 					}
@@ -316,7 +316,7 @@ func BenchmarkAttrLookup_FullFunction_LengthCheck(b *testing.B) {
 					}
 				}
 				for i := range fragAttrs {
-					_ = hasAttrByName(nodeAttrs, fragAttrs[i].Name)
+					_ = ast_domain.ContainsAttribute(nodeAttrs, fragAttrs[i].Name)
 					if hasWriters && hasAttributeWriterLinear(writers, fragAttrs[i].Name) {
 						continue
 					}

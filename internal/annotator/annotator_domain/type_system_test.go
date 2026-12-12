@@ -1346,7 +1346,7 @@ func TestIsLenable(t *testing.T) {
 			}
 
 			tr := &TypeResolver{inspector: mockInspector}
-			result := tr.isLenable(t.Context(), tc.typeInfo)
+			result := tr.isLenable(t.Context(), nil, tc.typeInfo)
 			assert.Equal(t, tc.expected, result)
 		})
 	}
@@ -1417,7 +1417,7 @@ func TestGetSliceElementType(t *testing.T) {
 			}
 
 			tr := &TypeResolver{inspector: mockInspector}
-			result, ok := tr.getSliceElementType(t.Context(), tc.typeInfo)
+			result, ok := tr.getSliceElementType(t.Context(), nil, tc.typeInfo)
 
 			assert.Equal(t, tc.expectOk, ok)
 			if tc.expectOk {
@@ -2738,4 +2738,40 @@ func TestNilComparabilityFollowsTheUnderlyingType(t *testing.T) {
 	assert.True(t, isComparableWithNil(typeInfoFor("error", "")))
 	assert.True(t, isComparableWithNil(typeInfoFor("Items", "[]string")))
 	assert.False(t, isComparableWithNil(typeInfoFor("Cart", "struct{}")))
+}
+
+func TestIsLenableAndSliceElement_NamedCollections(t *testing.T) {
+	t.Parallel()
+
+	namedTypes := map[string]*inspector_dto.Type{
+		"Tags":  testNamedType("Tags", "map[string]int"),
+		"Names": testNamedType("Names", "[]string"),
+		"User":  testNamedType("User", "struct{...}"),
+	}
+
+	t.Run("named map is lenable but not a slice", func(t *testing.T) {
+		t.Parallel()
+		h := newNamedTypeHarness(t, namedTypes)
+
+		assert.True(t, h.Resolver.isLenable(t.Context(), h.Context, namedTypeInfo("Tags")))
+		_, isSlice := h.Resolver.getSliceElementType(t.Context(), h.Context, namedTypeInfo("Tags"))
+		assert.False(t, isSlice)
+	})
+
+	t.Run("named slice is lenable and has an element type", func(t *testing.T) {
+		t.Parallel()
+		h := newNamedTypeHarness(t, namedTypes)
+
+		assert.True(t, h.Resolver.isLenable(t.Context(), h.Context, namedTypeInfo("Names")))
+		element, isSlice := h.Resolver.getSliceElementType(t.Context(), h.Context, namedTypeInfo("Names"))
+		require.True(t, isSlice)
+		assert.Equal(t, "string", goastutil.ASTToTypeString(element.TypeExpression))
+	})
+
+	t.Run("named struct is not lenable", func(t *testing.T) {
+		t.Parallel()
+		h := newNamedTypeHarness(t, namedTypes)
+
+		assert.False(t, h.Resolver.isLenable(t.Context(), h.Context, namedTypeInfo("User")))
+	})
 }

@@ -23,8 +23,17 @@ import type {FormStateManager} from '@/services/FormStateManager';
 import type {A11yAnnouncer} from '@/services/A11yAnnouncer';
 import {HookEvent, type HookManager} from '@/services/HookManager';
 import {type WindowOperations, type DOMOperations, browserWindowOperations, browserDOMOperations} from '@/core/BrowserAPIs';
-import {addFragmentQuery, isSameDomain} from '@/core/URLUtils';
+import {addFragmentQuery, isSameDomain, isSamePageUrl, landedPageUrl} from '@/core/URLUtils';
 import {runtimeVersionGate as browserRuntimeVersionGate, type RuntimeVersionGate} from '@/core/RuntimeVersion';
+import {
+    createPartialHistoryRestorer,
+    noteShownPartialHistory,
+    readPartialHistoryRecords,
+    shownPartialHistoryRecords,
+    PARTIAL_HISTORY_STATE_KEY,
+    type PartialHistoryRecord,
+    type PartialHistoryRestorer
+} from '@/core/partialHistory';
 
 /**
  * Options for navigation operations.
@@ -58,6 +67,8 @@ export interface NavigateOptions {
 export interface HistoryState {
     /** Vertical scroll position in pixels. */
     scrollY: number;
+    /** Lists the partials this entry restores. */
+    [PARTIAL_HISTORY_STATE_KEY]?: PartialHistoryRecord[];
 }
 
 /**
@@ -106,6 +117,11 @@ export interface RouterDependencies {
     a11yAnnouncer?: A11yAnnouncer;
     /** Tracks whether the server still runs this tab's runtime build. Defaults to the tab's gate. */
     runtimeVersionGate?: RuntimeVersionGate;
+    /**
+     * Restores partials in place on Back or Forward.
+     * The default handles partial reloads.
+     */
+    restorePartialHistory?: PartialHistoryRestorer;
 }
 
 /**
@@ -158,8 +174,12 @@ function safeInvokeCallback(callback: ((url: string) => void) | undefined, url: 
 interface NavigationState {
     /** Whether a navigation is currently in progress. */
     navigating: boolean;
+    /** Identifies the latest navigation or in-place restore. */
+    navigationId: number;
     /** Global navigation callbacks. */
     globalConfig: RouterConfig;
+    /** Identifies the page currently in the DOM. */
+    renderedPathname: string;
 }
 
 /**
@@ -237,6 +257,8 @@ interface PageFragment {
     html: string | null;
     /** Whether the response came from a different runtime build than this tab's. */
     fromOtherRuntime: boolean;
+    /** Holds the final response URL after redirects. */
+    responseUrl: string;
 }
 
 /**
@@ -250,10 +272,11 @@ interface PageFragment {
  * @returns The fragment HTML and whether a different runtime build served it.
  */
 async function fetchPageFragment(deps: NavigationDeps, targetUrl: string): Promise<PageFragment> {
-    const observed = {fromOtherRuntime: false};
+    const observed = {fromOtherRuntime: false, responseUrl: ''};
     try {
         const [success, htmlString] = await deps.fetchClient.get(addFragmentQuery(targetUrl), {
-            onHeadersReceived: (headers) => {
+            onHeadersReceived: (headers, responseUrl) => {
+                observed.responseUrl = responseUrl;
                 deps.loader.headersReceived();
                 observed.fromOtherRuntime = deps.runtimeVersionGate.observe(headers);
                 if (observed.fromOtherRuntime) {
@@ -267,15 +290,45 @@ async function fetchPageFragment(deps: NavigationDeps, targetUrl: string): Promi
             }
         });
         if (observed.fromOtherRuntime) {
-            return {html: null, fromOtherRuntime: true};
+            return {html: null, fromOtherRuntime: true, responseUrl: observed.responseUrl};
         }
-        return {html: success ? htmlString : null, fromOtherRuntime: false};
+        return {html: success ? htmlString : null, fromOtherRuntime: false, responseUrl: observed.responseUrl};
     } catch (error) {
         if (observed.fromOtherRuntime && isAbortError(error)) {
-            return {html: null, fromOtherRuntime: true};
+            return {html: null, fromOtherRuntime: true, responseUrl: observed.responseUrl};
         }
         throw error;
     }
+}
+
+/**
+ * Updates the current history entry after a redirect.
+ *
+ * Same-origin redirects replace the entry and preserve its state. An equivalent URL
+ * keeps the entry and its query text. A cross-origin redirect loads the page in full.
+ *
+ * @param windowOps - Window operations implementation.
+ * @param targetUrl - The URL the navigation asked for.
+ * @param responseUrl - The final URL of the fragment response.
+ * @returns The URL of the page on screen: the landed URL, or targetUrl when the
+ * response was not redirected. Null when the page is being loaded in full.
+ */
+function settleOnLandedUrl(windowOps: WindowOperations, targetUrl: string, responseUrl: string): string | null {
+    const landed = landedPageUrl(responseUrl, targetUrl);
+    if (landed === null) {
+        return targetUrl;
+    }
+    const origin = windowOps.getLocationOrigin();
+    const landedUrl = new URL(landed);
+    if (landedUrl.origin !== origin) {
+        windowOps.setLocationHref(landed);
+        return null;
+    }
+    if (isSamePageUrl(landedUrl, new URL(targetUrl, origin))) {
+        return targetUrl;
+    }
+    windowOps.historyReplaceState(windowOps.getHistoryState(), '', landed);
+    return landed;
 }
 
 /**
@@ -311,7 +364,8 @@ function loadFullPageForOtherRuntime(deps: NavigationDeps, targetUrl: string): v
 }
 
 /**
- * Saves the current scroll position and pushes or replaces the history entry.
+ * Records the scroll position and pushes or replaces the entry.
+ * It preserves the previous entry's partial records when pushing a new entry.
  *
  * @param windowOps - Window operations implementation.
  * @param targetUrl - The URL to set in the history entry.
@@ -322,7 +376,11 @@ function updateHistoryState(
     targetUrl: string,
     replaceHistory: boolean | undefined
 ): void {
-    const currentState: HistoryState = {scrollY: windowOps.getScrollY()};
+    const existingState = windowOps.getHistoryState();
+    const currentState: HistoryState = {
+        ...(typeof existingState === 'object' && existingState !== null ? existingState : {}),
+        scrollY: windowOps.getScrollY()
+    };
     windowOps.historyReplaceState(currentState, '', windowOps.getLocationHref());
 
     const newState: HistoryState = {scrollY: 0};
@@ -331,6 +389,7 @@ function updateHistoryState(
     } else {
         windowOps.historyPushState(newState, '', targetUrl);
     }
+    noteShownPartialHistory([]);
 }
 
 /**
@@ -465,7 +524,7 @@ async function performNavigation(
     event: Event | undefined,
     options: NavigateOptions
 ): Promise<void> {
-    const {fetchClient, loader, onPageLoad, windowOps, domOps, formStateManager, runtimeVersionGate} = deps;
+    const {fetchClient, loader, windowOps, formStateManager, runtimeVersionGate} = deps;
 
     if (event) {
         event.preventDefault();
@@ -483,6 +542,7 @@ async function performNavigation(
     }
 
     state.navigating = true;
+    const navigationId = ++state.navigationId;
 
     loader.show();
 
@@ -503,43 +563,72 @@ async function performNavigation(
         if (!isPopNavigation) {
             updateHistoryState(windowOps, targetUrl, options.replaceHistory);
         }
+        state.renderedPathname = new URL(targetUrl, windowOps.getLocationOrigin()).pathname;
 
         if (runtimeVersionGate.isStale()) {
             loadFullPageForOtherRuntime(deps, targetUrl);
             return;
         }
 
-        const {html: htmlString, fromOtherRuntime} = await fetchPageFragment(deps, targetUrl);
-
-        if (fromOtherRuntime) {
-            loadFullPageForOtherRuntime(deps, targetUrl);
-            return;
+        const fragment = await fetchPageFragment(deps, targetUrl);
+        if (navigationId === state.navigationId) {
+            await showFetchedPage(state, deps, ctx, fragment);
         }
-
-        if (!htmlString) {
-            emitNavigationError(deps, targetUrl, 'Fetch failed');
-            return;
-        }
-
-        const parsedDocument = domOps.parseHTML(htmlString);
-        if (!parsedDocument.querySelector('#app')) {
-            emitNavigationError(deps, targetUrl, 'No #app in response', 'No #app in fragment. Loading full page...');
-            return;
-        }
-
-        const scrollOptions = buildScrollOptions(ctx, options, windowOps);
-
-        await onPageLoad(parsedDocument, targetUrl, scrollOptions);
-        focusMainContent(domOps);
-        emitNavigationSuccess(deps, ctx, parsedDocument.title || document.title);
     } catch (error) {
         handleNavigationError(deps, targetUrl, error);
     } finally {
-        state.navigating = false;
-
-        loader.hide();
+        if (navigationId === state.navigationId) {
+            state.navigating = false;
+            loader.hide();
+        }
         safeInvokeCallback(localAfterNavigate, targetUrl);
     }
+}
+
+/**
+ * Displays the fragment or falls back to a full page load.
+ *
+ * @param state - Shared mutable navigation state.
+ * @param deps - Resolved navigation dependencies.
+ * @param ctx - The current navigation context.
+ * @param fragment - The fetched page fragment.
+ */
+async function showFetchedPage(
+    state: NavigationState,
+    deps: NavigationDeps,
+    ctx: NavigationContext,
+    fragment: PageFragment
+): Promise<void> {
+    const {onPageLoad, windowOps, domOps} = deps;
+    const {targetUrl, options} = ctx;
+
+    if (fragment.fromOtherRuntime) {
+        loadFullPageForOtherRuntime(deps, targetUrl);
+        return;
+    }
+
+    const pageUrl = settleOnLandedUrl(windowOps, targetUrl, fragment.responseUrl);
+    if (pageUrl === null) {
+        return;
+    }
+    state.renderedPathname = new URL(pageUrl, windowOps.getLocationOrigin()).pathname;
+
+    if (!fragment.html) {
+        emitNavigationError(deps, targetUrl, 'Fetch failed');
+        return;
+    }
+
+    const parsedDocument = domOps.parseHTML(fragment.html);
+    if (!parsedDocument.querySelector('#app')) {
+        emitNavigationError(deps, targetUrl, 'No #app in response', 'No #app in fragment. Loading full page...');
+        return;
+    }
+
+    const scrollOptions = buildScrollOptions(ctx, options, windowOps);
+
+    await onPageLoad(parsedDocument, pageUrl, scrollOptions);
+    focusMainContent(domOps);
+    emitNavigationSuccess(deps, ctx, parsedDocument.title || document.title);
 }
 
 /**
@@ -566,6 +655,48 @@ function focusMainContent(domOps: DOMOperations): void {
 }
 
 /**
+ * Restores recorded partials when the entry matches the rendered
+ * page's path. It aborts pending navigation before any partial can be patched.
+ * A failed restore loads the full page from the current URL.
+ *
+ * @param state - Shared navigation state holding the rendered path.
+ * @param deps - Navigation dependencies.
+ * @param location - The location after the popstate.
+ * @param records - The partial records of the entry Back or Forward moved to.
+ * @param previousRecords - The partial records of the entry it left.
+ * @param restore - Re-renders the recorded partials.
+ * @returns Whether the partials are being restored, so navigation must be skipped.
+ */
+function restorePartialsInPlace(
+    state: NavigationState,
+    deps: NavigationDeps,
+    location: Location,
+    records: PartialHistoryRecord[],
+    previousRecords: PartialHistoryRecord[],
+    restore: PartialHistoryRestorer
+): boolean {
+    const {windowOps, fetchClient} = deps;
+    if (records.length === 0 || location.pathname !== state.renderedPathname) {
+        return false;
+    }
+    if (state.navigating) {
+        fetchClient.abort();
+        state.navigationId++;
+        state.navigating = false;
+        deps.loader.hide();
+    }
+    const pending = restore(records, location, previousRecords);
+    if (!pending) {
+        return false;
+    }
+    void pending.catch((error: unknown) => {
+        console.error('[Router] Failed to restore partials from history; loading the full page.', error);
+        windowOps.locationReload();
+    });
+    return true;
+}
+
+/**
  * Creates a Router instance for SPA navigation.
  *
  * @param deps - Required and optional dependencies for the router.
@@ -574,9 +705,16 @@ function focusMainContent(domOps: DOMOperations): void {
 export function createRouter(deps: RouterDependencies): Router {
     const windowOps = deps.windowOps ?? browserWindowOperations;
     const domOps = deps.domOps ?? browserDOMOperations;
-    const state: NavigationState = {navigating: false, globalConfig: {}};
+    const state: NavigationState = {
+        navigating: false,
+        navigationId: 0,
+        globalConfig: {},
+        renderedPathname: windowOps.getLocation().pathname
+    };
+    const restorePartialHistory = deps.restorePartialHistory ?? createPartialHistoryRestorer();
 
     windowOps.setScrollRestoration('manual');
+    noteShownPartialHistory(readPartialHistoryRecords(windowOps.getHistoryState()));
 
     const navDeps: NavigationDeps = {
         fetchClient: deps.fetchClient,
@@ -602,6 +740,12 @@ export function createRouter(deps: RouterDependencies): Router {
         }
 
         const historyState = windowOps.getHistoryState() as HistoryState | null;
+        const records = readPartialHistoryRecords(historyState);
+        const previousRecords = shownPartialHistoryRecords();
+        noteShownPartialHistory(records);
+        if (restorePartialsInPlace(state, navDeps, location, records, previousRecords, restorePartialHistory)) {
+            return;
+        }
         const restoreScrollY = historyState?.scrollY;
 
         void navigateTo(windowOps.getLocationHref(), undefined, {

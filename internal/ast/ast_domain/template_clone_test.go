@@ -19,7 +19,6 @@
 package ast_domain
 
 import (
-	"context"
 	"fmt"
 	"testing"
 
@@ -347,7 +346,8 @@ func TestTemplateAST_Cloning(t *testing.T) {
 
 	t.Run("shallow clone of TemplateAST", func(t *testing.T) {
 		originalAST := createOriginalAST()
-		clone := originalAST.Clone()
+		clone, cloneErr := originalAST.Clone()
+		require.NoError(t, cloneErr)
 		require.NotNil(t, clone)
 		assert.NotSame(t, originalAST, clone)
 
@@ -363,7 +363,8 @@ func TestTemplateAST_Cloning(t *testing.T) {
 
 	t.Run("deep clone of TemplateAST", func(t *testing.T) {
 		originalAST := createOriginalAST()
-		deepClone := originalAST.DeepClone()
+		deepClone, cloneErr := originalAST.DeepClone()
+		require.NoError(t, cloneErr)
 		require.NotNil(t, deepClone)
 		assert.NotSame(t, originalAST, deepClone)
 
@@ -488,8 +489,8 @@ func TestTemplateASTDeepCloneChecked(t *testing.T) {
 		return &TemplateAST{RootNodes: []*TemplateNode{root}}
 	}
 	testCases := []struct {
-		name    string
 		tree    *TemplateAST
+		name    string
 		wantErr bool
 	}{
 		{name: "a tree within the bound is copied", tree: nested(MaxCloneDepth)},
@@ -527,13 +528,13 @@ func TestDeepCloneAllocationBudget(t *testing.T) {
 		{
 			name:   "an element with static attributes",
 			source: `<div class="card" id="main"></div>`,
-			budget: allocbudget.Budget{Allocs: 4.5, Bytes: 580},
+			budget: allocbudget.Budget{Allocs: 4.5, Bytes: 600},
 		},
 		{
 			name:   "a hoisted element copies its mark without allocating",
 			source: `<div class="card" id="main"></div>`,
 			hoist:  true,
-			budget: allocbudget.Budget{Allocs: 4.5, Bytes: 580},
+			budget: allocbudget.Budget{Allocs: 4.5, Bytes: 600},
 		},
 		{
 			name:   "an element with one slotted directive shares the directive and its slot",
@@ -563,12 +564,14 @@ func TestDeepCloneAllocationBudget(t *testing.T) {
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
-			tree, err := Parse(context.Background(), testCase.source, "budget.pk", nil)
+			tree, err := Parse(t.Context(), testCase.source, "budget.pk", nil)
 			require.NoError(t, err)
 			tree.RootNodes[0].IsHoisted = testCase.hoist
 
 			allocbudget.Assert(t, testCase.budget, func() {
-				require.NotNil(t, tree.DeepClone())
+				copied, cloneErr := tree.DeepClone()
+				require.NoError(t, cloneErr)
+				require.NotNil(t, copied)
 			})
 		})
 	}
@@ -588,7 +591,7 @@ func TestDeepCloneKeepsSlotsAndExtrasIndependent(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			tree, err := Parse(context.Background(), testCase.source, "clone.pk", nil)
+			tree, err := Parse(t.Context(), testCase.source, "clone.pk", nil)
 			require.NoError(t, err)
 			original := tree.RootNodes[0]
 

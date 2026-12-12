@@ -37,6 +37,7 @@ import (
 	"piko.sh/piko/internal/healthprobe/healthprobe_dto"
 	"piko.sh/piko/internal/pml/pml_domain"
 	"piko.sh/piko/internal/render/render_dto"
+	"piko.sh/piko/internal/render/render_templates"
 	"piko.sh/piko/internal/security/security_domain"
 	"piko.sh/piko/internal/security/security_dto"
 	"piko.sh/piko/internal/templater/templater_dto"
@@ -93,7 +94,7 @@ func TestRenderNode_DispatchesToCorrectHandler(t *testing.T) {
 			qw := qt.AcquireWriter(&buffer)
 			defer qt.ReleaseWriter(qw)
 
-			err := ro.renderNode(context.Background(), tc.node, qw, rctx)
+			err := ro.renderNode(t.Context(), tc.node, qw, rctx)
 			require.NoError(t, err)
 
 			assert.Equal(t, tc.expectedOutput, buffer.String())
@@ -158,7 +159,7 @@ func TestRenderElement_WritesAttributes(t *testing.T) {
 			qw := qt.AcquireWriter(&buffer)
 			defer qt.ReleaseWriter(qw)
 
-			err := ro.renderNode(context.Background(), node, qw, rctx)
+			err := ro.renderNode(t.Context(), node, qw, rctx)
 			require.NoError(t, err)
 
 			output := buffer.String()
@@ -189,7 +190,7 @@ func TestRenderElement_HandlesVoidElements(t *testing.T) {
 			qw := qt.AcquireWriter(&buffer)
 			defer qt.ReleaseWriter(qw)
 
-			err := ro.renderNode(context.Background(), node, qw, rctx)
+			err := ro.renderNode(t.Context(), node, qw, rctx)
 			require.NoError(t, err)
 
 			output := buffer.String()
@@ -226,7 +227,7 @@ func TestRenderElement_WritesChildren(t *testing.T) {
 	qw := qt.AcquireWriter(&buffer)
 	defer qt.ReleaseWriter(qw)
 
-	err := ro.renderNode(context.Background(), node, qw, rctx)
+	err := ro.renderNode(t.Context(), node, qw, rctx)
 	require.NoError(t, err)
 
 	expected := "<div>Before <span>nested</span> After</div>"
@@ -257,7 +258,7 @@ func TestRenderElement_HandlesCSRF(t *testing.T) {
 	qw := qt.AcquireWriter(&buffer)
 	defer qt.ReleaseWriter(qw)
 
-	err := ro.renderNode(context.Background(), node, qw, rctx)
+	err := ro.renderNode(t.Context(), node, qw, rctx)
 	require.NoError(t, err)
 
 	output := buffer.String()
@@ -291,7 +292,7 @@ func TestRenderNode_HandlesPikoSvg(t *testing.T) {
 	qw := qt.AcquireWriter(&buffer)
 	defer qt.ReleaseWriter(qw)
 
-	err := ro.renderNode(context.Background(), node, qw, rctx)
+	err := ro.renderNode(t.Context(), node, qw, rctx)
 	require.NoError(t, err)
 
 	output := buffer.String()
@@ -319,7 +320,7 @@ func TestRenderNode_HandlesPikoA(t *testing.T) {
 	qw := qt.AcquireWriter(&buffer)
 	defer qt.ReleaseWriter(qw)
 
-	err := ro.renderNode(context.Background(), node, qw, rctx)
+	err := ro.renderNode(t.Context(), node, qw, rctx)
 	require.NoError(t, err)
 
 	output := buffer.String()
@@ -346,7 +347,7 @@ func TestRenderNode_HandlesPikoImg(t *testing.T) {
 	qw := qt.AcquireWriter(&buffer)
 	defer qt.ReleaseWriter(qw)
 
-	err := ro.renderNode(context.Background(), node, qw, rctx)
+	err := ro.renderNode(t.Context(), node, qw, rctx)
 	require.NoError(t, err)
 
 	output := buffer.String()
@@ -395,7 +396,7 @@ func TestRenderNode_HandlesDeeplyNestedStructure(t *testing.T) {
 	qw := qt.AcquireWriter(&buffer)
 	defer qt.ReleaseWriter(qw)
 
-	err := ro.renderNode(context.Background(), current, qw, rctx)
+	err := ro.renderNode(t.Context(), current, qw, rctx)
 	require.NoError(t, err)
 
 	output := buffer.String()
@@ -792,7 +793,7 @@ func TestIsVoidElement_AllVoidElements(t *testing.T) {
 
 	for _, tag := range voidElements {
 		t.Run(tag, func(t *testing.T) {
-			assert.True(t, isVoidElement(tag), "%s should be a void element", tag)
+			assert.True(t, ast_domain.IsVoidElement(tag), "%s should be a void element", tag)
 		})
 	}
 }
@@ -804,7 +805,7 @@ func TestIsVoidElement_NonVoidElements(t *testing.T) {
 
 	for _, tag := range nonVoidElements {
 		t.Run(tag, func(t *testing.T) {
-			assert.False(t, isVoidElement(tag), "%s should not be a void element", tag)
+			assert.False(t, ast_domain.IsVoidElement(tag), "%s should not be a void element", tag)
 		})
 	}
 }
@@ -866,7 +867,7 @@ func TestLogCollectedDiagnostics_LogsWarnings(t *testing.T) {
 	rctx.diagnostics.AddWarning("anotherLocation", "Another warning", nil)
 
 	assert.NotPanics(t, func() {
-		logCollectedDiagnostics(context.Background(), rctx)
+		logCollectedDiagnostics(t.Context(), rctx)
 	})
 }
 
@@ -876,7 +877,7 @@ func TestLogCollectedDiagnostics_LogsErrors(t *testing.T) {
 	rctx.diagnostics.AddError("testLocation", errors.New("test error"), "Error message", map[string]string{"key": "value"})
 
 	assert.NotPanics(t, func() {
-		logCollectedDiagnostics(context.Background(), rctx)
+		logCollectedDiagnostics(t.Context(), rctx)
 	})
 }
 
@@ -884,7 +885,7 @@ func TestLogCollectedDiagnostics_EmptyDiagnostics(t *testing.T) {
 	rctx := NewTestRenderContextBuilder().Build()
 
 	assert.NotPanics(t, func() {
-		logCollectedDiagnostics(context.Background(), rctx)
+		logCollectedDiagnostics(t.Context(), rctx)
 	})
 }
 
@@ -913,7 +914,7 @@ func TestRenderNode_WithNestedElements(t *testing.T) {
 	qw := qt.AcquireWriter(&buffer)
 	defer qt.ReleaseWriter(qw)
 
-	err := ro.renderNode(context.Background(), node, qw, rctx)
+	err := ro.renderNode(t.Context(), node, qw, rctx)
 	require.NoError(t, err)
 
 	output := buffer.String()
@@ -935,7 +936,7 @@ func TestRenderNode_WithCommentNode(t *testing.T) {
 	qw := qt.AcquireWriter(&buffer)
 	defer qt.ReleaseWriter(qw)
 
-	err := ro.renderNode(context.Background(), node, qw, rctx)
+	err := ro.renderNode(t.Context(), node, qw, rctx)
 	require.NoError(t, err)
 
 	output := buffer.String()
@@ -958,7 +959,7 @@ func TestRenderNode_WithRawHTMLNode(t *testing.T) {
 	qw := qt.AcquireWriter(&buffer)
 	defer qt.ReleaseWriter(qw)
 
-	err := ro.renderNode(context.Background(), node, qw, rctx)
+	err := ro.renderNode(t.Context(), node, qw, rctx)
 	require.NoError(t, err)
 
 	output := buffer.String()
@@ -991,7 +992,7 @@ func TestRenderNode_FragmentWithMixedChildren(t *testing.T) {
 	qw := qt.AcquireWriter(&buffer)
 	defer qt.ReleaseWriter(qw)
 
-	err := ro.renderNode(context.Background(), node, qw, rctx)
+	err := ro.renderNode(t.Context(), node, qw, rctx)
 	require.NoError(t, err)
 
 	output := buffer.String()
@@ -1022,7 +1023,7 @@ func TestRenderNode_NestedFragments(t *testing.T) {
 	qw := qt.AcquireWriter(&buffer)
 	defer qt.ReleaseWriter(qw)
 
-	err := ro.renderNode(context.Background(), node, qw, rctx)
+	err := ro.renderNode(t.Context(), node, qw, rctx)
 	require.NoError(t, err)
 
 	assert.Equal(t, "Nested fragment content", buffer.String())
@@ -1030,7 +1031,7 @@ func TestRenderNode_NestedFragments(t *testing.T) {
 
 func TestRenderNode_ContextCancellation(t *testing.T) {
 
-	ctx, cancel := context.WithCancelCause(context.Background())
+	ctx, cancel := context.WithCancelCause(t.Context())
 	cancel(fmt.Errorf("test: simulating cancelled context"))
 
 	rctx := NewTestRenderContextBuilder().Build()
@@ -1048,7 +1049,7 @@ func TestRenderNode_ContextCancellation(t *testing.T) {
 	qw := qt.AcquireWriter(&buffer)
 	defer qt.ReleaseWriter(qw)
 
-	err := ro.renderNode(context.Background(), node, qw, rctx)
+	err := ro.renderNode(t.Context(), node, qw, rctx)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "rendering cancelled")
 	assert.Contains(t, err.Error(), "test-page")
@@ -1079,7 +1080,7 @@ func TestRenderNode_FragmentPassesAttributesToChildren(t *testing.T) {
 	qw := qt.AcquireWriter(&buffer)
 	defer qt.ReleaseWriter(qw)
 
-	err := ro.renderNode(context.Background(), node, qw, rctx)
+	err := ro.renderNode(t.Context(), node, qw, rctx)
 	require.NoError(t, err)
 
 	output := buffer.String()
@@ -1163,7 +1164,7 @@ func TestRenderNode_FragmentChildWithPrerenderedHTML(t *testing.T) {
 			qw := qt.AcquireWriter(&buffer)
 			defer qt.ReleaseWriter(qw)
 
-			err := ro.renderNode(context.Background(), node, qw, rctx)
+			err := ro.renderNode(t.Context(), node, qw, rctx)
 			if tc.wantErr != nil {
 				require.ErrorIs(t, err, tc.wantErr)
 				return
@@ -1175,37 +1176,6 @@ func TestRenderNode_FragmentChildWithPrerenderedHTML(t *testing.T) {
 			assert.NotContains(t, buffer.String(), "</>")
 		})
 	}
-}
-
-func TestPopulateTagMap_PopulatesTags(t *testing.T) {
-	dest := make(map[string]struct{})
-	tags := []string{"my-component", "another-component", "third-component"}
-
-	populateTagMap(dest, tags)
-
-	assert.Len(t, dest, 3)
-	_, exists := dest["my-component"]
-	assert.True(t, exists)
-	_, exists = dest["another-component"]
-	assert.True(t, exists)
-	_, exists = dest["third-component"]
-	assert.True(t, exists)
-}
-
-func TestPopulateTagMap_EmptyTags(t *testing.T) {
-	dest := make(map[string]struct{})
-
-	populateTagMap(dest, []string{})
-
-	assert.Empty(t, dest)
-}
-
-func TestPopulateTagMap_NilTags(t *testing.T) {
-	dest := make(map[string]struct{})
-
-	populateTagMap(dest, nil)
-
-	assert.Empty(t, dest)
 }
 
 func TestRenderOrchestrator_Name(t *testing.T) {
@@ -1283,7 +1253,7 @@ func TestCheck_LivenessType(t *testing.T) {
 		registry:  mockReg,
 	}
 
-	status := ro.Check(context.Background(), healthprobe_dto.CheckTypeLiveness)
+	status := ro.Check(t.Context(), healthprobe_dto.CheckTypeLiveness)
 
 	assert.Equal(t, healthprobe_dto.StateHealthy, status.State)
 }
@@ -1313,7 +1283,7 @@ func TestAddTransformPipelineStatus_WithTransforms(t *testing.T) {
 func TestRenderASTToPlainText_NilAST(t *testing.T) {
 	ro := NewTestOrchestratorBuilder().Build()
 
-	result, err := ro.RenderASTToPlainText(context.Background(), nil)
+	result, err := ro.RenderASTToPlainText(t.Context(), nil)
 
 	require.NoError(t, err)
 	assert.Empty(t, result)
@@ -1328,7 +1298,7 @@ func TestRenderASTToPlainText_SimpleText(t *testing.T) {
 		},
 	}
 
-	result, err := ro.RenderASTToPlainText(context.Background(), ast)
+	result, err := ro.RenderASTToPlainText(t.Context(), ast)
 
 	require.NoError(t, err)
 	assert.Equal(t, "Hello World", result)
@@ -1349,7 +1319,7 @@ func TestRenderASTToPlainText_WithElements(t *testing.T) {
 		},
 	}
 
-	result, err := ro.RenderASTToPlainText(context.Background(), ast)
+	result, err := ro.RenderASTToPlainText(t.Context(), ast)
 
 	require.NoError(t, err)
 	assert.Contains(t, result, "Paragraph text")
@@ -1363,7 +1333,7 @@ func TestCheckReadiness_Healthy(t *testing.T) {
 		transformSteps: []TransformationPort{},
 	}
 
-	status := ro.checkReadiness(context.Background(), healthprobe_dto.CheckTypeReadiness, time.Now())
+	status := ro.checkReadiness(t.Context(), healthprobe_dto.CheckTypeReadiness, time.Now())
 
 	assert.Equal(t, healthprobe_dto.StateHealthy, status.State)
 	assert.Contains(t, status.Message, "operational")
@@ -1378,7 +1348,7 @@ func TestCheck_ReadinessType(t *testing.T) {
 		transformSteps: []TransformationPort{},
 	}
 
-	status := ro.Check(context.Background(), healthprobe_dto.CheckTypeReadiness)
+	status := ro.Check(t.Context(), healthprobe_dto.CheckTypeReadiness)
 
 	assert.Equal(t, healthprobe_dto.StateHealthy, status.State)
 }
@@ -1391,7 +1361,7 @@ func TestCheckRegistryHealth_NoHealthProbeInterface(t *testing.T) {
 	}
 
 	dependencies := make([]*healthprobe_dto.Status, 0)
-	result := ro.checkRegistryHealth(context.Background(), healthprobe_dto.CheckTypeReadiness, &dependencies, healthprobe_dto.StateHealthy)
+	result := ro.checkRegistryHealth(t.Context(), healthprobe_dto.CheckTypeReadiness, &dependencies, healthprobe_dto.StateHealthy)
 
 	assert.Equal(t, healthprobe_dto.StateHealthy, result)
 	assert.Empty(t, dependencies)
@@ -1410,7 +1380,7 @@ func TestCheckRegistryHealth_WithHealthProbeInterface(t *testing.T) {
 	}
 
 	dependencies := make([]*healthprobe_dto.Status, 0)
-	result := ro.checkRegistryHealth(context.Background(), healthprobe_dto.CheckTypeReadiness, &dependencies, healthprobe_dto.StateHealthy)
+	result := ro.checkRegistryHealth(t.Context(), healthprobe_dto.CheckTypeReadiness, &dependencies, healthprobe_dto.StateHealthy)
 
 	assert.Equal(t, healthprobe_dto.StateHealthy, result)
 	assert.Len(t, dependencies, 1)
@@ -1428,7 +1398,7 @@ func TestCheckRegistryHealth_UnhealthyRegistry(t *testing.T) {
 		registry: mockReg,
 	}
 
-	result := ro.checkRegistryHealth(context.Background(), healthprobe_dto.CheckTypeReadiness, new(make([]*healthprobe_dto.Status, 0)), healthprobe_dto.StateHealthy)
+	result := ro.checkRegistryHealth(t.Context(), healthprobe_dto.CheckTypeReadiness, new(make([]*healthprobe_dto.Status, 0)), healthprobe_dto.StateHealthy)
 
 	assert.Equal(t, healthprobe_dto.StateUnhealthy, result)
 }
@@ -1445,7 +1415,7 @@ func TestCheckRegistryHealth_DegradedRegistry(t *testing.T) {
 		registry: mockReg,
 	}
 
-	result := ro.checkRegistryHealth(context.Background(), healthprobe_dto.CheckTypeReadiness, new(make([]*healthprobe_dto.Status, 0)), healthprobe_dto.StateHealthy)
+	result := ro.checkRegistryHealth(t.Context(), healthprobe_dto.CheckTypeReadiness, new(make([]*healthprobe_dto.Status, 0)), healthprobe_dto.StateHealthy)
 
 	assert.Equal(t, healthprobe_dto.StateDegraded, result)
 }
@@ -1466,7 +1436,7 @@ func (m *mockRegistryWithHealthProbe) Check(_ context.Context, _ healthprobe_dto
 func TestGetRenderContext_InitialisesFields(t *testing.T) {
 	ro := NewTestOrchestratorBuilder().Build()
 	request := testHTTPRequest()
-	ctx := context.Background()
+	ctx := t.Context()
 
 	rctx := ro.getRenderContext(ctx, "test-page", nil, request, nil)
 	defer ro.putRenderContext(rctx)
@@ -1482,11 +1452,10 @@ func TestGetRenderContext_InitialisesFields(t *testing.T) {
 
 func TestGetRenderContext_ClearsPreviousState(t *testing.T) {
 	ro := NewTestOrchestratorBuilder().Build()
-	ctx := context.Background()
+	ctx := t.Context()
 
 	rctx := ro.getRenderContext(ctx, "page-1", nil, nil, nil)
 	rctx.requiredSvgSymbols = append(rctx.requiredSvgSymbols, svgSymbolEntry{id: "icon-a"})
-	rctx.collectedCustomComponents["comp-a"] = struct{}{}
 	rctx.diagnostics.AddWarning("test", "warning", nil)
 
 	ro.putRenderContext(rctx)
@@ -1495,14 +1464,13 @@ func TestGetRenderContext_ClearsPreviousState(t *testing.T) {
 	defer ro.putRenderContext(rctx2)
 
 	assert.Empty(t, rctx2.requiredSvgSymbols)
-	assert.Empty(t, rctx2.collectedCustomComponents)
 	assert.Empty(t, rctx2.diagnostics.Warnings)
 	assert.Equal(t, "page-2", rctx2.pageID)
 }
 
 func TestPutRenderContext_ClearsNonPoolableFields(t *testing.T) {
 	ro := NewTestOrchestratorBuilder().Build()
-	ctx := context.Background()
+	ctx := t.Context()
 	request := testHTTPRequest()
 
 	rctx := ro.getRenderContext(ctx, "test-page", nil, request, nil)
@@ -1529,7 +1497,7 @@ func TestGetRenderContext_ExtractsLocaleFromRequest(t *testing.T) {
 	})
 	request = request.WithContext(ctx)
 
-	rctx := ro.getRenderContext(context.Background(), "test-page", nil, request, nil)
+	rctx := ro.getRenderContext(t.Context(), "test-page", nil, request, nil)
 	defer ro.putRenderContext(rctx)
 
 	assert.Equal(t, "de", rctx.currentLocale)
@@ -1539,7 +1507,7 @@ func TestGetRenderContext_NoLocaleInRequest(t *testing.T) {
 	ro := NewTestOrchestratorBuilder().Build()
 	request := testHTTPRequest()
 
-	rctx := ro.getRenderContext(context.Background(), "test-page", nil, request, nil)
+	rctx := ro.getRenderContext(t.Context(), "test-page", nil, request, nil)
 	defer ro.putRenderContext(rctx)
 
 	assert.Empty(t, rctx.currentLocale)
@@ -1548,7 +1516,7 @@ func TestGetRenderContext_NoLocaleInRequest(t *testing.T) {
 func TestGetRenderContext_NilRequest(t *testing.T) {
 	ro := NewTestOrchestratorBuilder().Build()
 
-	rctx := ro.getRenderContext(context.Background(), "test-page", nil, nil, nil)
+	rctx := ro.getRenderContext(t.Context(), "test-page", nil, nil, nil)
 	defer ro.putRenderContext(rctx)
 
 	assert.Nil(t, rctx.httpRequest)
@@ -1559,7 +1527,7 @@ func TestBuildSvgSpriteSheetIfNeeded_NoSymbols(t *testing.T) {
 	ro := NewTestOrchestratorBuilder().Build()
 	rctx := NewTestRenderContextBuilder().Build()
 
-	result := ro.buildSvgSpriteSheetIfNeeded(context.Background(), rctx)
+	result := ro.buildSvgSpriteSheetIfNeeded(t.Context(), rctx)
 
 	assert.Empty(t, result)
 }
@@ -1585,7 +1553,7 @@ func TestBuildSvgSpriteSheetIfNeeded_WithSymbols(t *testing.T) {
 	rctx.requiredSvgSymbols = append(rctx.requiredSvgSymbols,
 		svgSymbolEntry{id: "icon-home", data: svgData})
 
-	result := ro.buildSvgSpriteSheetIfNeeded(context.Background(), rctx)
+	result := ro.buildSvgSpriteSheetIfNeeded(t.Context(), rctx)
 
 	assert.Contains(t, result, "<svg")
 	assert.Contains(t, result, "icon-home")
@@ -1607,7 +1575,7 @@ func TestBuildSvgSpriteSheetIfNeeded_WithError(t *testing.T) {
 	rctx.requiredSvgSymbols = append(rctx.requiredSvgSymbols,
 		svgSymbolEntry{id: "missing-icon", data: nil})
 
-	result := ro.buildSvgSpriteSheetIfNeeded(context.Background(), rctx)
+	result := ro.buildSvgSpriteSheetIfNeeded(t.Context(), rctx)
 
 	assert.True(t, result == "" || !strings.Contains(result, "<symbol"))
 }
@@ -1958,7 +1926,7 @@ func TestRenderASTToString(t *testing.T) {
 			ro := tc.buildOpts()
 			opts := tc.opts()
 
-			result, err := ro.RenderASTToString(context.Background(), opts)
+			result, err := ro.RenderASTToString(t.Context(), opts)
 
 			if tc.wantErr {
 				require.Error(t, err)
@@ -2198,15 +2166,14 @@ func TestNewRenderContext(t *testing.T) {
 	rctx := newRenderContext()
 	require.NotNil(t, rctx)
 
-	assert.NotNil(t, rctx.collectedCustomComponents)
-	assert.NotNil(t, rctx.requiredSvgSymbols)
-	assert.NotNil(t, rctx.customTags)
-	assert.NotNil(t, rctx.mergedAttrsCache)
-	assert.NotNil(t, rctx.registeredDynamicAssets)
-	assert.NotNil(t, rctx.srcsetCache)
-	assert.NotNil(t, rctx.linkHeaderSet)
-	assert.NotNil(t, rctx.collectedLinkHeaders)
-	assert.NotNil(t, rctx.frozenBuffers)
+	assert.Nil(t, rctx.requiredSvgSymbols)
+	assert.Nil(t, rctx.mergedAttrsCache)
+	assert.Nil(t, rctx.registeredDynamicAssets)
+	assert.Nil(t, rctx.srcsetCache)
+	assert.Nil(t, rctx.linkHeaderSet)
+	assert.Nil(t, rctx.collectedLinkHeaders)
+	assert.Nil(t, rctx.frozenBuffers)
+	assert.Nil(t, rctx.collectedCaptchaScripts)
 
 	assert.Nil(t, rctx.registry)
 	assert.Nil(t, rctx.csrfService)
@@ -2219,39 +2186,6 @@ func TestNewRenderContext(t *testing.T) {
 	assert.Empty(t, rctx.currentLocale)
 	assert.Empty(t, rctx.i18nStrategy)
 	assert.Empty(t, rctx.defaultLocale)
-}
-
-func TestGetBufferedWriter_RoundTrip(t *testing.T) {
-	var buffer bytes.Buffer
-	bw := getBufferedWriter(&buffer)
-	require.NotNil(t, bw)
-
-	_, err := bw.WriteString("hello")
-	require.NoError(t, err)
-	require.NoError(t, bw.Flush())
-
-	releaseBufferedWriter(bw)
-	assert.Equal(t, "hello", buffer.String())
-}
-
-func TestGetBufferedWriter_MultipleRoundTrips(t *testing.T) {
-
-	var buf1 bytes.Buffer
-	bw := getBufferedWriter(&buf1)
-	_, err := bw.WriteString("first")
-	require.NoError(t, err)
-	require.NoError(t, bw.Flush())
-	releaseBufferedWriter(bw)
-
-	var buf2 bytes.Buffer
-	bw2 := getBufferedWriter(&buf2)
-	_, err = bw2.WriteString("second")
-	require.NoError(t, err)
-	require.NoError(t, bw2.Flush())
-	releaseBufferedWriter(bw2)
-
-	assert.Equal(t, "first", buf1.String())
-	assert.Equal(t, "second", buf2.String())
 }
 
 func TestEnsureCSRFForMeta(t *testing.T) {
@@ -2365,7 +2299,7 @@ func TestEnsureCSRFForMeta_CalledTwiceOnlyGeneratesOnce(t *testing.T) {
 	assert.Equal(t, pair1.RawEphemeralToken, pair2.RawEphemeralToken)
 }
 
-func TestFilterValidJSON(t *testing.T) {
+func TestAppendSocialAndStructuredHeadMeta_DropsInvalidJSONLD(t *testing.T) {
 	testCases := []struct {
 		name     string
 		input    []string
@@ -2405,17 +2339,15 @@ func TestFilterValidJSON(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			result := filterValidJSON(context.Background(), tc.input)
+			output := appendSocialAndStructuredHeadMeta(t.Context(), nil, &templater_dto.InternalMetadata{StructuredData: tc.input}, nil)
 
-			if tc.expected == nil {
-				assert.Nil(t, result)
-				return
+			var want []byte
+			for _, expected := range tc.expected {
+				want = append(want, `<script type="application/ld+json">`...)
+				want = render_templates.AppendSafeJSONLD(want, expected)
+				want = append(want, `</script>`...)
 			}
-
-			require.Len(t, result, len(tc.expected))
-			for i, expected := range tc.expected {
-				assert.Equal(t, expected, result[i])
-			}
+			assert.Equal(t, string(want), string(output))
 		})
 	}
 }
@@ -2425,4 +2357,52 @@ func TestSiteThemeVariables(t *testing.T) {
 	assert.Equal(t,
 		map[string]string{"g-colour-primary": "#ff0000"},
 		SiteThemeVariables(map[string]string{"colour-primary": "#ff0000"}))
+}
+
+func TestRenderAndDeliverTreePage_RefusesAPageThatPassesTheCap(t *testing.T) {
+	t.Parallel()
+
+	fixture := newDirectBodyFixture()
+	WithMaxPageBodyBytes(testPageBodyLimit)(fixture.ro)
+
+	page, err := fixture.renderWithBody(t, treeTemplate(dbElement("p", dbText(strings.Repeat("x", 4*testPageBodyLimit)))), nil, true)
+
+	require.ErrorIs(t, err, ErrPageBodyTooLarge)
+	assert.Contains(t, err.Error(), "pages/direct.pk")
+	assert.Empty(t, page.body, "a page past the cap is never sent")
+}
+
+func TestRenderAndDeliverTreePage_SendsAPageWithinTheCap(t *testing.T) {
+	t.Parallel()
+
+	fixture := newDirectBodyFixture()
+
+	page, err := fixture.renderWithBody(t, treeTemplate(dbElement("p", dbText("hello"))), nil, true)
+
+	require.NoError(t, err)
+	assert.Contains(t, page.body, "<p>hello</p>")
+}
+
+func TestPageWriteError(t *testing.T) {
+	t.Parallel()
+
+	t.Run("a successful write is not an error", func(t *testing.T) {
+		t.Parallel()
+		assert.NoError(t, pageWriteError(t.Context(), nil))
+	})
+
+	t.Run("a cancelled request is treated as done", func(t *testing.T) {
+		t.Parallel()
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+		assert.NoError(t, pageWriteError(ctx, errors.New("write failed")))
+	})
+
+	t.Run("any other failure is wrapped and returned", func(t *testing.T) {
+		t.Parallel()
+		writeErr := errors.New("disk full")
+		err := pageWriteError(t.Context(), writeErr)
+		require.ErrorIs(t, err, writeErr)
+		assert.Contains(t, err.Error(), "writing the rendered page")
+	})
 }

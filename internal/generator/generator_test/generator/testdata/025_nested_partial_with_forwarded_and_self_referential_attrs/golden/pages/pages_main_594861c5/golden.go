@@ -37,7 +37,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -56,7 +56,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_parent_f5d0595cData_nested_partial_b08d62d9, partials_parent_f5d0595cMeta_nested_partial_b08d62d9, partials_parent_f5d0595cErr_nested_partial_b08d62d9 := partials_parent_f5d0595c.Render(r, props_nested_partial_b08d62d9)
 	if partials_parent_f5d0595cErr_nested_partial_b08d62d9 != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_parent_f5d0595cErr_nested_partial_b08d62d9.Error(), "R002", "", "Partial Render() error for partials_parent_f5d0595c", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_parent_f5d0595cErr_nested_partial_b08d62d9}, diagnostics
 	}
 	_ = partials_parent_f5d0595cData_nested_partial_b08d62d9
 	_ = partials_parent_f5d0595cMeta_nested_partial_b08d62d9
@@ -65,7 +65,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_child_d247007eData_child_partial_nested_partial_b08d62d9_label_state_parentmessage_a91c5dd2, partials_child_d247007eMeta_child_partial_nested_partial_b08d62d9_label_state_parentmessage_a91c5dd2, partials_child_d247007eErr_child_partial_nested_partial_b08d62d9_label_state_parentmessage_a91c5dd2 := partials_child_d247007e.Render(r, props_child_partial_nested_partial_b08d62d9_label_state_parentmessage_a91c5dd2)
 	if partials_child_d247007eErr_child_partial_nested_partial_b08d62d9_label_state_parentmessage_a91c5dd2 != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_child_d247007eErr_child_partial_nested_partial_b08d62d9_label_state_parentmessage_a91c5dd2.Error(), "R002", "", "Partial Render() error for partials_child_d247007e", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_child_d247007eErr_child_partial_nested_partial_b08d62d9_label_state_parentmessage_a91c5dd2}, diagnostics
 	}
 	_ = partials_child_d247007eData_child_partial_nested_partial_b08d62d9_label_state_parentmessage_a91c5dd2
 	_ = partials_child_d247007eMeta_child_partial_nested_partial_b08d62d9_label_state_parentmessage_a91c5dd2
@@ -150,11 +150,13 @@ func init() {
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_parent_f5d0595c"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeText
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("Parent says: ")
 	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_parent_f5d0595c"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0:1"}}
 	staticAttrs_4 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_child_d247007e"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "child"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "child"}}
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeText
+	staticNode_2.IsHoisted = true
 	staticNode_2.PrerenderedHTML = []byte(" Child content here. ")
 }
 func init() {

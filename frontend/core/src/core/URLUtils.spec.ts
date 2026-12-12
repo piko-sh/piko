@@ -17,7 +17,7 @@
 // strip others of their rights and dignity.
 
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { addFragmentQuery, buildRemoteUrl, isSameDomain, isSameOriginUrl } from '@/core/URLUtils';
+import { addFragmentQuery, buildRemoteUrl, isSameDomain, isSameOriginUrl, isSamePageUrl, landedPageUrl } from '@/core/URLUtils';
 
 describe('URLUtils', () => {
   let originalLocation: Location;
@@ -51,6 +51,55 @@ describe('URLUtils', () => {
   afterEach(() => {
     vi.stubGlobal('location', originalLocation);
     Reflect.deleteProperty(document, 'baseURI');
+  });
+
+  describe('landedPageUrl()', () => {
+    it('returns the response URL without the fragment parameter', () => {
+      expect(landedPageUrl('http://localhost/docs/intro?_f=1', 'http://localhost/docs/')).toBe('http://localhost/docs/intro');
+    });
+
+    it('keeps the other query parameters', () => {
+      expect(landedPageUrl('http://localhost/docs/intro?tab=2&_f=1', 'http://localhost/docs/')).toBe('http://localhost/docs/intro?tab=2');
+    });
+
+    it('keeps the hash the navigation asked for', () => {
+      expect(landedPageUrl('http://localhost/docs/intro?_f=1', 'http://localhost/docs/#install')).toBe('http://localhost/docs/intro#install');
+    });
+
+    it('returns null when there is no response URL', () => {
+      expect(landedPageUrl('', 'http://localhost/docs/')).toBeNull();
+    });
+
+    it('returns null for a response URL that cannot be parsed', () => {
+      expect(landedPageUrl('not a url', 'http://localhost/docs/')).toBeNull();
+    });
+
+    it('keeps the text of the other query parameters as the server wrote it', () => {
+      expect(landedPageUrl('http://localhost/search?q=a%20b&_f=1&tag=x', 'http://localhost/search')).toBe('http://localhost/search?q=a%20b&tag=x');
+    });
+
+    it('removes an encoded fragment parameter', () => {
+      expect(landedPageUrl('http://localhost/page?%5Ff=1&tab=2', 'http://localhost/page')).toBe('http://localhost/page?tab=2');
+    });
+  });
+
+  describe('isSamePageUrl()', () => {
+    it.each([
+      ['reordered parameters', 'http://localhost/search?a=1&b=2', 'http://localhost/search?b=2&a=1'],
+      ['different encodings', 'http://localhost/search?q=a%20b', 'http://localhost/search?q=a+b'],
+      ['a fragment parameter', 'http://localhost/page?_f=1', 'http://localhost/page'],
+      ['different hashes', 'http://localhost/page#top', 'http://localhost/page'],
+    ])('treats URLs with %s as the same page', (_label, first, second) => {
+      expect(isSamePageUrl(new URL(first), new URL(second))).toBe(true);
+    });
+
+    it.each([
+      ['another origin', 'http://localhost/page', 'https://example.com/page'],
+      ['another path', 'http://localhost/page', 'http://localhost/other'],
+      ['another parameter value', 'http://localhost/page?a=1', 'http://localhost/page?a=2'],
+    ])('treats URLs with %s as different pages', (_label, first, second) => {
+      expect(isSamePageUrl(new URL(first), new URL(second))).toBe(false);
+    });
   });
 
   describe('addFragmentQuery()', () => {

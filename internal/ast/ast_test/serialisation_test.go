@@ -73,7 +73,8 @@ func TestEncodingRoundTrip(t *testing.T) {
 
 			basePath, err := filepath.Abs(".")
 			require.NoError(t, err)
-			sanitisedOriginal := ast_domain.SanitiseForEncoding(tc.ast, basePath)
+			sanitisedOriginal, sanitiseErr := ast_domain.SanitiseForEncoding(tc.ast, basePath)
+			require.NoError(t, sanitiseErr)
 			require.NotNil(t, sanitisedOriginal)
 
 			data, err := ast_adapters.EncodeAST(sanitisedOriginal)
@@ -395,7 +396,8 @@ func TestSerialisation_MemoDirectiveRoundTrip(t *testing.T) {
 
 			basePath, err := filepath.Abs(".")
 			require.NoError(t, err)
-			original := ast_domain.SanitiseForEncoding(mustParse(t, tc.source), basePath)
+			original, sanitiseErr := ast_domain.SanitiseForEncoding(mustParse(t, tc.source), basePath)
+			require.NoError(t, sanitiseErr)
 			require.NotNil(t, original.RootNodes[0].GetDirective(ast_domain.DirectiveMemo), "the parse must produce a memo directive to round-trip")
 
 			data, err := ast_adapters.EncodeAST(original)

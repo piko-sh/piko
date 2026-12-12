@@ -106,6 +106,6 @@ func (e *EmptyOutputs) BuiltEmpty(artefact *registry_dto.ArtefactMeta, profile, 
 	if !recorded {
 		return false
 	}
-	source := findVariantByID(artefact.ActualVariants, sourceVariantID)
+	source := registry_dto.ActiveVariantByID(artefact.ActualVariants, sourceVariantID)
 	return source != nil && source.ContentHash == sourceHash
 }

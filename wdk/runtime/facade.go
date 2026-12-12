@@ -93,6 +93,14 @@ type (
 
 	// WriterPartType discriminates between part types in a DirectWriter.
 	WriterPartType = ast_domain.WriterPartType
+
+	// DirectEmitContext is the handle a compiled TemplateAST.DirectBody writes the page body
+	// through. Generated code for the html target receives it.
+	DirectEmitContext = ast_domain.DirectEmitContext
+
+	// SVGSymbolRef holds a pre-built static SVG sprite symbol referenced by a compiled
+	// stream component.
+	SVGSymbolRef = ast_domain.SVGSymbolRef
 )
 
 const (
@@ -282,6 +290,9 @@ var (
 	// EvaluateTruthiness provides JavaScript-like truthiness evaluation for any Go type.
 	EvaluateTruthiness = generator_helpers.EvaluateTruthiness
 
+	// EvaluateStringTruthiness is EvaluateTruthiness for a string, without boxing it.
+	EvaluateStringTruthiness = generator_helpers.EvaluateStringTruthiness
+
 	// EvaluateStrictEquality provides Go-style strict equality comparison using the ==
 	// operator. It returns false if types do not match and uses optimised type-specific
 	// comparisons.
@@ -404,6 +415,18 @@ var (
 	// ResolveModulePath resolves module alias (@/) paths at runtime. Used by generated code
 	// when dynamic src attributes contain @ alias paths.
 	ResolveModulePath = generator_helpers.ResolveModulePath
+
+	// ResolveModulePathBytes2Arena joins two template-literal pieces of a src path and
+	// resolves its module alias straight into an arena buffer.
+	ResolveModulePathBytes2Arena = generator_helpers.ResolveModulePathBytes2Arena
+
+	// ResolveModulePathBytes3Arena is the three-piece variant of
+	// ResolveModulePathBytes2Arena.
+	ResolveModulePathBytes3Arena = generator_helpers.ResolveModulePathBytes3Arena
+
+	// ResolveModulePathBytes4Arena is the four-piece variant of
+	// ResolveModulePathBytes2Arena.
+	ResolveModulePathBytes4Arena = generator_helpers.ResolveModulePathBytes4Arena
 
 	// EncodeActionPayloadBytes encodes an ActionPayload to a base64 URL-safe byte slice.
 	//
@@ -593,6 +616,10 @@ var (
 
 	// RegisterASTFunc registers a component's compiled BuildAST function with the runtime.
 	RegisterASTFunc = templater_domain.RegisterASTFunc
+
+	// RegisterDirectRenderFunc registers a component's compiled RenderDirect function with
+	// the runtime.
+	RegisterDirectRenderFunc = templater_domain.RegisterDirectRenderFunc
 
 	// RegisterCachePolicyFunc registers a CachePolicy function for a component.
 	RegisterCachePolicyFunc = templater_domain.RegisterCachePolicyFunc
@@ -1926,4 +1953,168 @@ func applyAdvancedSearchOptions(opts ...AdvancedSearchOption) advancedSearchConf
 	}
 
 	return advancedSearchConfig
+}
+
+// AppendHTMLEscaped appends HTML-escaped text to destination in a single pass.
+//
+// Takes destination ([]byte) which receives the escaped bytes.
+// Takes text (string) which is the raw text to escape.
+//
+// Returns []byte which is destination with the escaped bytes appended.
+func AppendHTMLEscaped(destination []byte, text string) []byte {
+	return ast_domain.AppendHTMLEscaped(destination, text)
+}
+
+// AppendHTMLEscapedBytes appends HTML-escaped bytes to destination in a single pass.
+//
+// Takes destination ([]byte) which receives the escaped bytes.
+// Takes data ([]byte) which is the raw byte slice to escape.
+//
+// Returns []byte which is destination with the escaped bytes appended.
+func AppendHTMLEscapedBytes(destination, data []byte) []byte {
+	return ast_domain.AppendHTMLEscapedBytes(destination, data)
+}
+
+// AppendIntFast appends the base-10 string form of value to destination.
+//
+// Takes destination ([]byte) which receives the formatted bytes.
+// Takes value (int64) which is the integer to format.
+//
+// Returns []byte which is destination with the formatted integer appended.
+func AppendIntFast(destination []byte, value int64) []byte {
+	return ast_domain.AppendIntFast(destination, value)
+}
+
+// AppendUintFast appends the base-10 string form of value to destination.
+//
+// Takes destination ([]byte) which receives the formatted bytes.
+// Takes value (uint64) which is the unsigned integer to format.
+//
+// Returns []byte which is destination with the formatted integer appended.
+func AppendUintFast(destination []byte, value uint64) []byte {
+	return ast_domain.AppendUintFast(destination, value)
+}
+
+// AppendValueEscaped formats an arbitrary Go value and appends its HTML-escaped bytes to
+// destination. Nil values leave destination unchanged.
+//
+// Takes destination ([]byte) which receives the escaped bytes.
+// Takes value (any) which is the value to format and escape.
+//
+// Returns []byte which is destination with the escaped bytes appended.
+func AppendValueEscaped(destination []byte, value any) []byte {
+	return ast_domain.AppendValueEscaped(destination, value)
+}
+
+// AppendFNVString hashes a string with FNV-1a 32-bit and appends 8 lowercase hex bytes.
+//
+// Takes destination ([]byte) which receives the hash bytes.
+// Takes text (string) which is the string to hash.
+//
+// Returns []byte which is destination with the 8-byte hex hash appended.
+func AppendFNVString(destination []byte, text string) []byte {
+	return ast_domain.AppendFNVString(destination, text)
+}
+
+// AppendFNVInt64 hashes a signed integer with FNV-1a 32-bit and appends 8 hex bytes.
+//
+// Takes destination ([]byte) which receives the hash bytes.
+// Takes value (int64) which is the integer to hash.
+//
+// Returns []byte which is destination with the 8-byte hex hash appended.
+func AppendFNVInt64(destination []byte, value int64) []byte {
+	return ast_domain.AppendFNVInt64(destination, value)
+}
+
+// AppendFNVUint64 hashes an unsigned integer with FNV-1a 32-bit and appends 8 hex bytes.
+//
+// Takes destination ([]byte) which receives the hash bytes.
+// Takes value (uint64) which is the unsigned integer to hash.
+//
+// Returns []byte which is destination with the 8-byte hex hash appended.
+func AppendFNVUint64(destination []byte, value uint64) []byte {
+	return ast_domain.AppendFNVUint64(destination, value)
+}
+
+// AppendFNVFloat64 hashes a float64 with FNV-1a 32-bit and appends 8 hex bytes.
+//
+// Takes destination ([]byte) which receives the hash bytes.
+// Takes value (float64) which is the float to hash.
+//
+// Returns []byte which is destination with the 8-byte hex hash appended.
+func AppendFNVFloat64(destination []byte, value float64) []byte {
+	return ast_domain.AppendFNVFloat64(destination, value)
+}
+
+// AppendFNVAny appends the 32-bit FNV-1a hash as eight hex digits for non-nil input.
+//
+// Takes destination ([]byte) which receives the hash bytes.
+// Takes value (any) which is the value to hash.
+//
+// Returns []byte which is destination for nil input or destination with the hash
+// appended.
+func AppendFNVAny(destination []byte, value any) []byte {
+	return ast_domain.AppendFNVAny(destination, value)
+}
+
+// AppendStyleAttrFromString parses and normalises a raw CSS style string and appends the
+// HTML-escaped style attribute directly to destination. When raw produces no valid
+// declarations, destination is returned unchanged.
+//
+// Takes destination ([]byte) which receives the formatted attribute bytes.
+// Takes raw (string) which is the raw CSS style string to normalise.
+//
+// Returns []byte which is destination with the style attribute appended when non-empty.
+func AppendStyleAttrFromString(destination []byte, raw string) []byte {
+	return generator_helpers.AppendStyleAttrFromString(destination, raw)
+}
+
+// AppendClassAttrFromString splits raw on whitespace, deduplicates tokens in first-seen
+// order, and appends the HTML-escaped class attribute directly to destination. When raw
+// contains no non-whitespace tokens, destination is returned unchanged.
+//
+// Takes destination ([]byte) which receives the formatted attribute bytes.
+// Takes raw (string) which is the raw CSS class string.
+//
+// Returns []byte which is destination with the class attribute appended when non-empty.
+func AppendClassAttrFromString(destination []byte, raw string) []byte {
+	return generator_helpers.AppendClassAttrFromString(destination, raw)
+}
+
+// SortedMapKeys returns the keys of m in a deterministic order for p-for loops over maps
+// whose key order the generator cannot fix statically, such as named map or key types.
+//
+// Takes m (map[K]V) which is the map to iterate. A named map type is accepted too.
+//
+// Returns []K which holds every key of m, sorted by underlying kind.
+//
+//piko:link SortedMapKeysLink
+func SortedMapKeys[K comparable, V any](m map[K]V) []K {
+	return generator_helpers.SortedMapKeys(m)
+}
+
+// SortedMapKeysLink sorts a map's keys for interpreted template loops.
+//
+// It uses the same ordering as SortedMapKeys.
+//
+// Takes kType (reflect.Type) which is the map's key type.
+// Takes m (any) which is the map to iterate.
+//
+// Returns reflect.Value which wraps the sorted keys as a slice, or a nil slice for an
+// empty or nil map.
+func SortedMapKeysLink(kType, _ reflect.Type, m any) reflect.Value {
+	return generator_helpers.SortedMapKeyValues(reflect.ValueOf(m), kType)
+}
+
+// AppendMergedClassAttrStrings merges staticClass and dynamicClass, splits on whitespace,
+// deduplicates tokens in first-seen order, and appends the HTML-escaped class attribute
+// directly to destination.
+//
+// Takes destination ([]byte) which receives the formatted attribute bytes.
+// Takes staticClass (string) which is the static class attribute value.
+// Takes dynamicClass (string) which is the dynamic class attribute value.
+//
+// Returns []byte which is destination with the class attribute appended when non-empty.
+func AppendMergedClassAttrStrings(destination []byte, staticClass, dynamicClass string) []byte {
+	return generator_helpers.AppendMergedClassAttrStrings(destination, staticClass, dynamicClass)
 }

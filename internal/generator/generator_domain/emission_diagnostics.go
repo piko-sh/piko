@@ -22,7 +22,7 @@ import (
 	"context"
 	"fmt"
 
-	"piko.sh/piko/internal/annotator/annotator_domain"
+	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/logger/logger_domain"
 )
@@ -34,14 +34,14 @@ import (
 // whole build.
 // Takes diagnostics ([]*ast_domain.Diagnostic) which are the emitter's diagnostics.
 //
-// Returns error which is a *annotator_domain.SemanticError holding every diagnostic when
-// any of them is an error, or nil.
+// Returns error which is a *annotator_dto.SemanticError holding every diagnostic when any
+// of them is an error, or nil.
 func CheckEmissionDiagnostics(ctx context.Context, sourcePath string, diagnostics []*ast_domain.Diagnostic) error {
 	if len(diagnostics) == 0 {
 		return nil
 	}
 	if ast_domain.HasErrors(diagnostics) {
-		return annotator_domain.NewSemanticError(diagnostics)
+		return annotator_dto.NewSemanticError(diagnostics)
 	}
 	_, l := logger_domain.From(ctx, log)
 	l.Warn(ctx, "Code emission reported warnings",

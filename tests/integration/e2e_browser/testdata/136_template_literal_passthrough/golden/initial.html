@@ -1,15 +1,15 @@
 <div id="app">
-  <div partial="pages_main_594861c5" p-key="r.0" id="root">
-    <h1 partial="pages_main_594861c5" p-key="r.0:0">Template Leak Probe</h1>
-    <section partial="pages_main_594861c5" p-key="r.0:1" id="pk-plain">
-      <p partial="pages_main_594861c5" p-key="r.0:1:0">before</p>
-      <p partial="pages_main_594861c5" p-key="r.0:1:1:0" class="pk-probe" id="pk-literal" data-marker="pk">PK literal template child</p>
-      <p partial="pages_main_594861c5" p-key="r.0:1:2">after</p>
+  <div partial="sjabr" p-key="r.0" id="root">
+    <h1>Template Leak Probe</h1>
+    <section id="pk-plain">
+      <p>before</p>
+      <p class="pk-probe" id="pk-literal" data-marker="pk">PK literal template child</p>
+      <p>after</p>
     </section>
-    <section partial="pages_main_594861c5" p-key="r.0:2" id="pk-dsd">
-      <div partial="pages_main_594861c5" p-key="r.0:2:0" id="pk-dsd-host"></div>
+    <section id="pk-dsd">
+      <div id="pk-dsd-host"></div>
     </section>
-    <template-probe partial="pages_main_594861c5" p-key="r.0:3">
+    <template-probe p-key="r.0:3">
       <template shadowrootmode="open" shadowrootserializable>
         <style>*, *::before, *::after { margin:0; padding:0; box-sizing:border-box; } :host { display: block; }</style>
         <div id="pkc-root">

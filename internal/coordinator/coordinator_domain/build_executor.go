@@ -83,8 +83,8 @@ func (s *coordinatorService) outputDiagnosticsIfPresent(
 // Semantic errors indicate user errors (syntax/type errors) but may still have a partial
 // result that LSP features can use.
 //
-// Takes semanticErr (*annotator_domain.SemanticError) which contains the semantic error
-// to process.
+// Takes semanticErr (*annotator_dto.SemanticError) which contains the semantic error to
+// process.
 // Takes buildResult (*annotator_dto.ProjectAnnotationResult) which holds the partial
 // build result, if available.
 // Takes allSourceContents (map[string][]byte) which maps file paths to their source
@@ -99,7 +99,7 @@ func (s *coordinatorService) outputDiagnosticsIfPresent(
 // Returns error when semantic errors occurred during the build.
 func (s *coordinatorService) handleSemanticError(
 	ctx context.Context,
-	semanticErr *annotator_domain.SemanticError,
+	semanticErr *annotator_dto.SemanticError,
 	buildResult *annotator_dto.ProjectAnnotationResult,
 	allSourceContents map[string][]byte,
 	compilationLogs *annotator_domain.CompilationLogStore,
@@ -302,7 +302,7 @@ func (s *coordinatorService) executeSlowPathBuild(
 	if buildErr != nil {
 		l.ReportError(ctx, span, buildErr, "Annotation pipeline failed")
 
-		if semanticErr, ok := errors.AsType[*annotator_domain.SemanticError](buildErr); ok && phase1Result != nil {
+		if semanticErr, ok := errors.AsType[*annotator_dto.SemanticError](buildErr); ok && phase1Result != nil {
 			return s.handleSemanticError(ctx, semanticErr, phase1Result.Annotations, allSourceContents, phase1Result.Logs, request)
 		}
 
@@ -583,8 +583,8 @@ func (s *coordinatorService) executePartialBuild(
 	s.updateStatus(ctx, stateBuilding, s.GetStatus().Result, nil, request.CausationID)
 
 	startTime := time.Now()
-	plan := s.planEntryReuse(ctx, request, introspectionEntry, introspectionHash, allSourceContents, sources)
-	annotatorOpts := s.fastPathAnnotatorOptions(ctx, sources, request, tier1Result, plan)
+	entryReuse := s.newFastPathEntryReuse(ctx, request, introspectionEntry, sources, allSourceContents, introspectionHash)
+	annotatorOpts := s.fastPathAnnotatorOptions(ctx, sources, request, tier1Result, entryReuse)
 
 	buildResult, snapshot, compilationLogs, buildErr := s.annotateWithCachedIntrospection(ctx, introspectionEntry, annotatorOpts)
 	duration := time.Since(startTime)
@@ -598,15 +598,15 @@ func (s *coordinatorService) executePartialBuild(
 		return nil, buildErr
 	}
 
-	buildResult, buildErr = composeEntryResults(ctx, plan, request, buildResult, buildErr)
-	plan.recordEntryKeys(buildResult)
+	buildResult, buildErr = entryReuse.compose(ctx, buildResult, buildErr)
+	entryReuse.recordEntryKeysForSnapshot(ctx, buildResult, snapshot, introspectionEntry)
 
 	s.outputDiagnosticsIfPresent(ctx, buildResult, buildErr, allSourceContents)
 
 	if buildErr != nil {
 		l.ReportError(ctx, span, buildErr, "Fast path annotation pipeline failed")
 
-		if semanticErr, ok := errors.AsType[*annotator_domain.SemanticError](buildErr); ok {
+		if semanticErr, ok := errors.AsType[*annotator_dto.SemanticError](buildErr); ok {
 			return s.handleSemanticError(ctx, semanticErr, buildResult, allSourceContents, compilationLogs, request)
 		}
 
@@ -622,9 +622,9 @@ func (s *coordinatorService) executePartialBuild(
 		s.writeTier2Cache(ctx, span, fullHash, buildEpoch, buildResult)
 	}
 
-	if plan != nil {
-		s.storeEntryResults(ctx, entryKeySet{keys: plan.keys, durable: plan.durable, usedOnce: request.Lifetime.UsedOnce(), treeDemand: request.TreeDemand},
-			plan.collector, buildResult, allSourceContents, buildEpoch, sources)
+	if entryReuse != nil {
+		s.storeEntryResults(ctx, entryReuse.keysForSnapshot(ctx, snapshot, introspectionEntry),
+			entryReuse.collector, buildResult, allSourceContents, buildEpoch, sources)
 		s.fitEntryResults(request, buildResult)
 	}
 	s.markReadyFor(ctx, buildResult, request)
@@ -638,7 +638,7 @@ func (s *coordinatorService) executePartialBuild(
 // Takes request (*coordinator_dto.BuildRequest) which supplies the build configuration.
 // Takes tier1Result (tier1CacheResult) which holds the cached entry and the version the
 // build's sources reflect.
-// Takes plan (*entryReusePlan) which is the entry reuse plan, or nil.
+// Takes entryReuse (*slowPathEntryReuse) which coordinates deferred entry reuse, or nil.
 //
 // Returns []annotator_domain.AnnotationOption which contains the assembled options.
 func (s *coordinatorService) fastPathAnnotatorOptions(
@@ -646,10 +646,13 @@ func (s *coordinatorService) fastPathAnnotatorOptions(
 	snapshot *sourceSnapshot,
 	request *coordinator_dto.BuildRequest,
 	tier1Result tier1CacheResult,
-	plan *entryReusePlan,
+	entryReuse *slowPathEntryReuse,
 ) []annotator_domain.AnnotationOption {
-	annotatorOpts := s.buildPartialAnnotatorOptions(ctx, snapshot, request, tier1Result.entry, plan == nil, plan.entryKeyStamp())
-	annotatorOpts = append(annotatorOpts, plan.annotationOptions()...)
+	annotatorOpts := s.buildPartialAnnotatorOptions(ctx, snapshot, request, tier1Result.entry, entryReuse == nil, entryReuse.entryKeyStamp())
+	if collector := entryReuse.entryCollector(); collector != nil {
+		annotatorOpts = append(annotatorOpts, annotator_domain.WithAnnotatedComponentSink(collector.sink()))
+	}
+	annotatorOpts = append(annotatorOpts, entryReuse.annotationOptions()...)
 	if unchanged := unchangedSinceCached(ctx, request, tier1Result.entry, snapshot, tier1Result.contentBase); unchanged != nil {
 		annotatorOpts = append(annotatorOpts, annotator_domain.WithUnchangedSinceCached(unchanged))
 	}

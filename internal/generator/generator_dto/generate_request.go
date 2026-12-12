@@ -77,6 +77,9 @@ type GenerateRequest struct {
 	// registry to serve all instances.
 	VirtualInstances []VirtualPageInstanceData
 
+	// Policy is the emission policy the component is emitted under.
+	Policy EmissionPolicy
+
 	// IsPage indicates whether the source file is a page entry point.
 	IsPage bool
 
@@ -86,6 +89,7 @@ type GenerateRequest struct {
 	// IsPdf indicates whether this is a PDF template.
 	IsPdf bool
 
-	// Policy is the emission policy the component is emitted under.
-	Policy EmissionPolicy
+	// I18nEnabled indicates whether site-wide locale routing is active so <piko:a> emits
+	// runtime locale resolution hooks.
+	I18nEnabled bool
 }

@@ -62,6 +62,7 @@ import (
 	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/markdown/markdown_domain"
 	"piko.sh/piko/internal/markdown/markdown_testparser"
+	"piko.sh/piko/internal/midend/midend_adapters"
 	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 	"piko.sh/piko/internal/render/render_domain"
 	"piko.sh/piko/internal/resolver/resolver_adapters"
@@ -125,7 +126,7 @@ func newGoldenStack(t *testing.T, srcDir string, spec TopLevelTestSpec, policy g
 	cacheResolver, err := resolver_adapters.NewGoModuleCacheResolverWithWorkingDir(absSrcDir)
 	require.NoError(t, err, "failed to create go module cache resolver")
 	resolver := resolver_adapters.NewChainedResolver(localResolver, cacheResolver)
-	err = resolver.DetectLocalModule(context.Background())
+	err = resolver.DetectLocalModule(t.Context())
 	require.NoError(t, err)
 
 	fsReader := &realFSReader{}
@@ -155,7 +156,7 @@ func newGoldenStack(t *testing.T, srcDir string, spec TopLevelTestSpec, policy g
 	markdownProvider := driver_markdown.NewMarkdownProvider("markdown", markdownSandbox, markdownService, nil, nil)
 	_ = providerRegistry.Register(markdownProvider)
 
-	collectionService := collection_domain.NewCollectionService(context.Background(), providerRegistry,
+	collectionService := collection_domain.NewCollectionService(t.Context(), providerRegistry,
 		collection_domain.WithDefaultSandbox(markdownSandbox),
 	)
 
@@ -178,17 +179,17 @@ func newGoldenStack(t *testing.T, srcDir string, spec TopLevelTestSpec, policy g
 		DebugLogDir:         "tmp/logs",
 	}, annotator_domain.WithGoSourceTree(sourceset_adapters.NewReadOnlyDiskTree))
 	cacheService := newTestCacheService()
-	coordinatorCache, err := coordinator_adapters.NewBuildResultCache(context.Background(), cacheService)
+	coordinatorCache, err := coordinator_adapters.NewBuildResultCache(t.Context(), cacheService)
 	require.NoError(t, err)
-	introspectionCache, err := coordinator_adapters.NewIntrospectionCache(context.Background(), cacheService)
+	introspectionCache, err := coordinator_adapters.NewIntrospectionCache(t.Context(), cacheService)
 	require.NoError(t, err)
 	coordinatorService := coordinator_domain.NewService(
-		context.Background(),
+		t.Context(),
 		annotatorService, coordinatorCache, introspectionCache, fsReader, resolver,
 		coordinator_domain.WithDiagnosticOutput(coordinator_adapters.NewSilentDiagnosticOutput()),
 	)
 	t.Cleanup(func() { coordinatorService.Shutdown(context.Background()) })
-	staticRenderer := render_domain.NewRenderOrchestrator(nil, nil, nil, nil)
+	staticRenderer := midend_adapters.NewStaticRendererAdapter(render_domain.NewRenderOrchestrator(nil, nil, nil, nil))
 	codeEmitterFactory := generator_adapters_driven_code_emitter_go_literal.NewEmitterFactory()
 	registerEmitter := generator_adapters.NewRegisterEmitter()
 
@@ -206,6 +207,9 @@ func newGoldenStack(t *testing.T, srcDir string, spec TopLevelTestSpec, policy g
 	t.Cleanup(func() { _ = projectRoot.Close() })
 	websiteConfig, err := config_domain.ResolveWebsiteConfig(t.Context(), spec.WebsiteConfig, projectRoot)
 	require.NoError(t, err)
+	baseSandbox, err := safedisk.NewNoOpSandbox(absSrcDir, safedisk.ModeReadWrite)
+	require.NoError(t, err)
+	t.Cleanup(func() { _ = baseSandbox.Close() })
 	generatorService, err := generator_domain.NewGeneratorService(generatorPaths, "", generator_domain.GeneratorPorts{
 		GeneratedFiles:     noGeneratedFiles{},
 		Coordinator:        coordinatorService,
@@ -220,9 +224,10 @@ func newGoldenStack(t *testing.T, srcDir string, spec TopLevelTestSpec, policy g
 		ActionGenerator:    actionGenerator,
 		SEOViewTranslator:  generator_domain.DisabledSEOViewTranslator(),
 		OutputReuse:        outputReuse,
+		BaseSandbox:        baseSandbox,
 	}, policy, generator_domain.WithWebsiteConfig(websiteConfig))
 	require.NoError(t, err)
-	require.NoError(t, generatorService.EnsureDistPackage(context.Background()))
+	require.NoError(t, generatorService.EnsureDistPackage(t.Context()))
 
 	moduleName := resolver.GetModuleName()
 	require.NotEmpty(t, moduleName, "Resolver failed to detect a module name from go.mod")
@@ -304,7 +309,9 @@ func runGoldenCase(t *testing.T, tc testCase, policy generator_dto.EmissionPolic
 
 	require.NotNil(t, entryPointArtefact, "Could not find the artefact for the main entry point")
 	goldenASTPath := filepath.Join(tc.Path, "golden", "golden_ast.go")
-	astFileContent := ast_domain.SerialiseASTToGoFileContent(ast_domain.SanitiseForEncoding(entryPointArtefact.Result.AnnotatedAST, absSrcDir), spec.PackageName)
+	sanitisedAST, sanitiseErr := ast_domain.SanitiseForEncoding(entryPointArtefact.Result.AnnotatedAST, absSrcDir)
+	require.NoError(t, sanitiseErr)
+	astFileContent := ast_domain.SerialiseASTToGoFileContent(sanitisedAST, spec.PackageName)
 	astFormattedBytes, fmtErr := format.Source([]byte(astFileContent))
 	require.NoError(t, fmtErr)
 	assertGoldenFile(t, goldenASTPath, astFormattedBytes, "Serialised AST for %s", tc.Name)

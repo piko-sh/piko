@@ -138,6 +138,28 @@ piko.partials.reload('cart', {
 });
 ```
 
+## Keep reload arguments in the URL
+
+Set `history` to write reload arguments into the page's query string. A reload leaves the URL alone by default.
+
+```ts
+piko.partials.reload('paper-stocks', {
+    args: { page: 3 },
+    history: 'push',
+});
+```
+
+- `'push'` adds a history entry, so Back returns to the previous page of results.
+- `'replace'` updates the current entry. Use it for filters that change on every keystroke.
+
+Reloading replaces the partial's previous arguments and preserves other query parameters. Back and Forward on the same page restore the saved arguments, including the original arguments before the first push. If the reload fails while the URL still matches its history write, Piko undoes the write.
+
+The router navigates as usual if the destination is another page or the partial is missing. To support deep links, pass the query parameters to the partial when the server renders the page.
+
+The partial needs a `partial_name`. Use up to 16 arguments. Names start with an ASCII letter and use up to 64 ASCII letters, digits, `_`, `.` or `-`. Values may be strings, finite numbers or booleans of up to 512 characters. Piko omits `null` and `undefined` values. The URL may use up to 2048 characters and each history entry can track eight partials. Invalid arguments or exceeded limits log a warning and skip the history write. The reload still runs.
+
+`piko.partials.render()` also accepts `history` when targeting a single element with a `partial_name` or an `id`. Back and Forward render it from the same `src`. A failed history restore reloads the full page.
+
 ## Style the loading state
 
 Piko adds the `pk-loading` class to the partial element while the refresh runs, then removes it when the response replaces the content:

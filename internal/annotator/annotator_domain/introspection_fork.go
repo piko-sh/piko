@@ -110,6 +110,9 @@ func (s *AnnotatorService) refreshChangedComponentData(
 	if err := refreshVirtualBodies(ctx, fork, resolver, s.virtualisationMemo, bodyRefreshed); err != nil {
 		return nil, err
 	}
+	if fork.VirtualModule != nil {
+		fork.VirtualModule.ClientRuntimeActive = computeProjectClientRuntimeActive(fork.VirtualModule, s.componentRegistry)
+	}
 	return fork, nil
 }
 

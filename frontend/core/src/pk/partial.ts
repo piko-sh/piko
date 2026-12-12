@@ -22,6 +22,7 @@ import {applyLoadingIndicator, removeLoadingIndicator} from '@/pk/loadingState';
 import {getNodeKey, transformRelativeKeys} from '@/pk/getNodeKey';
 import {runtimeVersionGate} from '@/core/RuntimeVersion';
 import {reportDiagnostic} from '@/services/DiagnosticReporter';
+import {escapeCSSAttrValue} from '@/pk/utils';
 
 /**
  * Controls which parts of a partial root a reload updates.
@@ -34,8 +35,8 @@ import {reportDiagnostic} from '@/services/DiagnosticReporter';
  */
 export type ReloadMode = 'merge' | 'replace' | 'children-only' | 'attrs-only';
 
-/** Lists framework attributes to keep during root attribute merges. */
-const NEVER_SYNC_ATTRS = new Set(['pk-ev-bound', 'pk-sync-bound']);
+/** Lists framework attributes preserved by root attribute merges. */
+const NEVER_SYNC_ATTRS = new Set(['pk-ev-bound', 'pk-sync-bound', 'p-key']);
 
 /** Names the attribute that stores the partial scope before its parent scopes. */
 const SCOPE_ATTR = 'partial';
@@ -285,6 +286,16 @@ function isLatestReload(el: HTMLElement, controller: AbortController): boolean {
 }
 
 /**
+ * Reports whether the partial is waiting for a reload response.
+ *
+ * @param element - The live partial root.
+ * @returns Whether a reload of the element is in flight.
+ */
+export function hasInFlightReload(element: HTMLElement): boolean {
+    return inFlightReloads.has(element);
+}
+
+/**
  * Fetches and reconciles the server fragment for a partial. A newer reload of the same
  * element aborts the pending reload.
  *
@@ -387,7 +398,8 @@ export function partial(nameOrElement: string | Element): PartialHandle {
 
     if (typeof nameOrElement === 'string') {
         name = nameOrElement;
-        el = document.querySelector(`[partial_name="${name}"]`) as HTMLElement | null;
+        const escapedName = escapeCSSAttrValue(name);
+        el = document.querySelector(`[partial_name="${escapedName}"]`) as HTMLElement | null;
     } else {
         el = nameOrElement as HTMLElement;
         name = el.getAttribute('partial_name') ?? el.getAttribute('partial') ?? 'unknown';

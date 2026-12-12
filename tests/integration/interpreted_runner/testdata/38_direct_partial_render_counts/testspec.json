@@ -1,0 +1,18 @@
+{
+  "description": "A partial whose Render counts its calls, used hoisted, inside p-for, inside a true and a false p-if, and inside p-for inside p-if. Each invocation must run Render exactly once in both variants.",
+  "requestURL": "/main",
+  "expectedStatus": 200,
+  "shouldError": false,
+  "isFragment": false,
+  "expectedRenderCounts": {
+    "page": 1,
+    "card": 7,
+    "card:hoisted": 1,
+    "card:alpha": 1,
+    "card:beta": 1,
+    "card:gamma": 1,
+    "card:shown": 1,
+    "card:nested-x": 1,
+    "card:nested-y": 1
+  }
+}

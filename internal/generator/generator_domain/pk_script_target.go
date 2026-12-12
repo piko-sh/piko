@@ -65,6 +65,11 @@ type pkScriptTarget interface {
 	// Returns string which is the label of the script's component.
 	label() string
 
+	// partialID returns the optional component scope token exported as __PARTIAL_ID__.
+	//
+	// Returns string which is empty when no scope token is set.
+	partialID() string
+
 	// runtimeImports lists the runtime functions the generated scaffolding calls.
 	//
 	// Returns []string which holds the names of the runtime functions.
@@ -175,7 +180,10 @@ type pkScriptTarget interface {
 // loaded the module for, and the instance's pk context gets that visit. A pk context made
 // for a visit that has ended never connects. Exported functions only use the instance of
 // the visit shown now and never create one.
-type pagePKScript struct{}
+type pagePKScript struct {
+	// scopeToken is the optional component scope token exported as __PARTIAL_ID__.
+	scopeToken string
+}
 
 // partialPKScript is the target of a partial's script.
 //
@@ -185,6 +193,9 @@ type pagePKScript struct{}
 type partialPKScript struct {
 	// partialName is the partial_name attribute of the partial's root element.
 	partialName string
+
+	// scopeToken is the optional component scope token exported as __PARTIAL_ID__.
+	scopeToken string
 }
 
 var (
@@ -198,6 +209,13 @@ var (
 // Returns string which is a fixed label for page scripts.
 func (pagePKScript) label() string {
 	return pageScriptLabel
+}
+
+// partialID returns the optional component scope token exported as __PARTIAL_ID__.
+//
+// Returns string which is empty when no scope token is set.
+func (t pagePKScript) partialID() string {
+	return t.scopeToken
 }
 
 // runtimeImports lists the runtime functions the generated scaffolding calls.
@@ -348,6 +366,13 @@ func (t pagePKScript) transformWithoutFunctions(source string) string {
 // Returns string which is the partial's name.
 func (t partialPKScript) label() string {
 	return t.partialName
+}
+
+// partialID returns the optional component scope token exported as __PARTIAL_ID__.
+//
+// Returns string which is empty when no scope token is set.
+func (t partialPKScript) partialID() string {
+	return t.scopeToken
 }
 
 // runtimeImports lists the runtime functions the generated scaffolding calls.
@@ -506,9 +531,9 @@ func (t partialPKScript) transformWithoutFunctions(source string) string {
 // Returns pkScriptTarget which shapes the generated code.
 func newPKScriptTarget(target generator_dto.ClientScriptTarget) pkScriptTarget {
 	if target.Kind == generator_dto.ClientScriptPartial {
-		return partialPKScript{partialName: target.PartialName}
+		return partialPKScript{partialName: target.PartialName, scopeToken: target.ScopeToken}
 	}
-	return pagePKScript{}
+	return pagePKScript{scopeToken: target.ScopeToken}
 }
 
 // partialSelector returns the CSS selector for the root element of a named partial.

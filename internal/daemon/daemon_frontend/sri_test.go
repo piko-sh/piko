@@ -22,6 +22,7 @@ import (
 	"crypto/sha512"
 	"encoding/base64"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -135,4 +136,48 @@ func TestResetSRIState(t *testing.T) {
 		SetSRIEnabled(true)
 		assert.Empty(t, GetSRIHash("built/app.js"))
 	})
+}
+
+func TestSRIAndModuleHTML_ConcurrentResetAndReadSafe(t *testing.T) {
+	previousPreload := GetModulePreloadHTML()
+	previousScript := GetModuleScriptHTML()
+	previousConfig := GetModuleConfigHTML()
+	previousDevWidget := GetDevWidgetHTML()
+	previousSRI := IsSRIEnabled()
+	t.Cleanup(func() {
+		SetModuleHTML(previousPreload, previousScript, previousConfig)
+		SetDevWidgetHTML(previousDevWidget)
+		SetSRIEnabled(previousSRI)
+	})
+
+	generationBefore := AssetsGeneration()
+	SetSRIEnabled(true)
+	assert.Greater(t, AssetsGeneration(), generationBefore)
+	assert.Equal(t, "sha384-abc", FilterSRIHash("sha384-abc"))
+	SetSRIEnabled(false)
+	assert.Empty(t, FilterSRIHash("sha384-abc"))
+
+	var waitGroup sync.WaitGroup
+	waitGroup.Go(func() {
+		for range 100 {
+			SetSRIEnabled(true)
+			SetSRIHash("built/test.js", "sha384-test")
+			ResetSRIState()
+			SetModuleHTML("<link>", "<script>", "<config>")
+			SetDevWidgetHTML("<dev-widget>")
+		}
+	})
+	waitGroup.Go(func() {
+		for range 100 {
+			_ = IsSRIEnabled()
+			_ = GetSRIHash("built/test.js")
+			_ = FilterSRIHash("sha384-test")
+			_ = AssetsGeneration()
+			_ = GetModulePreloadHTML()
+			_ = GetModuleScriptHTML()
+			_ = GetModuleConfigHTML()
+			_ = GetDevWidgetHTML()
+		}
+	})
+	waitGroup.Wait()
 }

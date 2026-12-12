@@ -186,7 +186,8 @@ func checkASTGoldenFiles(t *testing.T, tc testCase, artefactAST *ast_domain.Temp
 		return
 	}
 
-	sanitisedAST := ast_domain.SanitiseForEncoding(artefactAST, tc.Path)
+	sanitisedAST, sanitiseErr := ast_domain.SanitiseForEncoding(artefactAST, tc.Path)
+	require.NoError(t, sanitiseErr)
 	actualASTDump := ast_domain.DumpAST(context.Background(), sanitisedAST)
 	actualGoCompile := ast_domain.SerialiseASTToGoFileContent(sanitisedAST, "testgolden")
 

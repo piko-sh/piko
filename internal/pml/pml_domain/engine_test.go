@@ -25,6 +25,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"piko.sh/piko/internal/ast/ast_domain"
@@ -98,7 +99,7 @@ func TestEngine_AutowrapPass(t *testing.T) {
 
 			e, ok := transformer.(*engine)
 			require.True(t, ok, "Expected transformer to be *engine")
-			e.autowrapTree(context.Background(), ast)
+			e.autowrapTree(t.Context(), ast)
 
 			actualASTString := astToDebugString(ast.RootNodes)
 			assert.Equal(t, tc.expectedAST, actualASTString)
@@ -138,7 +139,7 @@ func TestEngine_TransformPass_ValidInput(t *testing.T) {
 			ast, err := parsePML(t, tc.validPML)
 			require.NoError(t, err)
 
-			transformedAST, _, diagnostics := engine.Transform(context.Background(), ast, config)
+			transformedAST, _, diagnostics := engine.Transform(t.Context(), ast, config)
 			require.Empty(t, diagnostics, "Expected no diagnostics, but got: %v", diagnostics)
 
 			actualHTML := renderASTToHTML(transformedAST)
@@ -199,7 +200,7 @@ func TestEngine_Transform_EndToEnd(t *testing.T) {
 			ast, err := parsePML(t, tc.lenientPML)
 			require.NoError(t, err)
 
-			transformedAST, _, diagnostics := engine.Transform(context.Background(), ast, config)
+			transformedAST, _, diagnostics := engine.Transform(t.Context(), ast, config)
 			require.Empty(t, diagnostics, "Expected no diagnostics, but got: %v", diagnostics)
 
 			actualHTML := renderASTToHTML(transformedAST)
@@ -304,7 +305,7 @@ func TestEngine_ErrorHandling(t *testing.T) {
 
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
-			transformedAST, _, diagnostics := engine.Transform(context.Background(), tc.inputAST, tc.inputConfig)
+			transformedAST, _, diagnostics := engine.Transform(t.Context(), tc.inputAST, tc.inputConfig)
 
 			if tc.expectError {
 				require.NotNil(t, diagnostics, "Expected error diagnostics")
@@ -334,7 +335,7 @@ func TestEngine_ErrorHandling(t *testing.T) {
 func TestEngine_CSSCollection(t *testing.T) {
 	registry := buildMockRegistry()
 
-	_ = registry.(*mockRegistry).Register(context.Background(), &mockComponent{
+	_ = registry.(*mockRegistry).Register(t.Context(), &mockComponent{
 		tagName:     "pml-responsive",
 		isEndingTag: false,
 		transformFunc: func(node *ast_domain.TemplateNode, ctx *TransformationContext) (*ast_domain.TemplateNode, []*Error) {
@@ -390,7 +391,7 @@ func TestEngine_CSSCollection(t *testing.T) {
 			ast, err := parsePML(t, tc.inputPML)
 			require.NoError(t, err)
 
-			_, cssOutput, diagnostics := engine.Transform(context.Background(), ast, config)
+			_, cssOutput, diagnostics := engine.Transform(t.Context(), ast, config)
 			require.Empty(t, diagnostics, "Expected no diagnostics")
 
 			if tc.expectMediaCSS || tc.expectMSOCSS {
@@ -449,7 +450,7 @@ func TestEngine_ConfigurationVariations(t *testing.T) {
 			ast, err := parsePML(t, tc.inputPML)
 			require.NoError(t, err)
 
-			transformedAST, css, diagnostics := engine.Transform(context.Background(), ast, tc.config)
+			transformedAST, css, diagnostics := engine.Transform(t.Context(), ast, tc.config)
 
 			tc.verifyFunc(t, transformedAST, css, diagnostics)
 		})
@@ -515,7 +516,7 @@ func TestEngine_ComplexStructures(t *testing.T) {
 			ast, err := parsePML(t, tc.inputPML)
 			require.NoError(t, err)
 
-			transformedAST, _, diagnostics := engine.Transform(context.Background(), ast, config)
+			transformedAST, _, diagnostics := engine.Transform(t.Context(), ast, config)
 			require.Empty(t, diagnostics, "Expected no diagnostics")
 
 			actualHTML := renderASTToHTML(transformedAST)
@@ -556,7 +557,7 @@ func TestEngine_EndingTagBehaviour(t *testing.T) {
 			ast, err := parsePML(t, tc.inputPML)
 			require.NoError(t, err)
 
-			transformedAST, _, diagnostics := engine.Transform(context.Background(), ast, config)
+			transformedAST, _, diagnostics := engine.Transform(t.Context(), ast, config)
 			require.Empty(t, diagnostics, "Expected no diagnostics")
 
 			actualHTML := renderASTToHTML(transformedAST)
@@ -597,7 +598,7 @@ func TestEngine_MixedHTMLPML(t *testing.T) {
 			ast, err := parsePML(t, tc.inputPML)
 			require.NoError(t, err)
 
-			transformedAST, _, diagnostics := engine.Transform(context.Background(), ast, config)
+			transformedAST, _, diagnostics := engine.Transform(t.Context(), ast, config)
 			require.Empty(t, diagnostics, "Expected no diagnostics")
 
 			actualHTML := renderASTToHTML(transformedAST)
@@ -637,7 +638,7 @@ func TestEngine_TransformForEmail(t *testing.T) {
 			ast, err := parsePML(t, tc.inputPML)
 			require.NoError(t, err)
 
-			transformedAST, _, assetRequests, diagnostics := engine.TransformForEmail(context.Background(), ast, config)
+			transformedAST, _, assetRequests, diagnostics := engine.TransformForEmail(t.Context(), ast, config)
 
 			if tc.expectedDiagnosticCount > 0 {
 				require.Len(t, diagnostics, tc.expectedDiagnosticCount)
@@ -659,7 +660,7 @@ func TestEngine_TransformForEmail_NilAST(t *testing.T) {
 	engine := NewTransformer(registry, newMockMediaQueryCollector(), newMockMSOConditionalCollector())
 	config := pml_dto.DefaultConfig()
 
-	transformedAST, css, assetRequests, diagnostics := engine.TransformForEmail(context.Background(), nil, config)
+	transformedAST, css, assetRequests, diagnostics := engine.TransformForEmail(t.Context(), nil, config)
 
 	assert.Nil(t, transformedAST)
 	assert.Empty(t, css)
@@ -694,7 +695,7 @@ func TestEngine_TransformForEmail_NilConfig(t *testing.T) {
 		},
 	}
 
-	transformedAST, _, assetRequests, diagnostics := engine.TransformForEmail(context.Background(), ast, nil)
+	transformedAST, _, assetRequests, diagnostics := engine.TransformForEmail(t.Context(), ast, nil)
 
 	require.Empty(t, diagnostics)
 	assert.NotNil(t, transformedAST)
@@ -756,7 +757,7 @@ func TestEngine_LogFirstChildDetails_LongText(t *testing.T) {
 		},
 	}
 
-	e.logFirstChildDetails(context.Background(), node)
+	e.logFirstChildDetails(t.Context(), node)
 }
 
 func TestEngine_LogFirstChildDetails_NoChildren(t *testing.T) {
@@ -770,7 +771,369 @@ func TestEngine_LogFirstChildDetails_NoChildren(t *testing.T) {
 		Children: nil,
 	}
 
-	e.logFirstChildDetails(context.Background(), node)
+	e.logFirstChildDetails(t.Context(), node)
+}
+
+func buildNestedPMLTemplate(depth int) *ast_domain.TemplateAST {
+	current := &ast_domain.TemplateNode{
+		NodeType: ast_domain.NodeElement,
+		TagName:  "pml-p",
+		Children: []*ast_domain.TemplateNode{
+			{NodeType: ast_domain.NodeText, TextContent: "Leaf"},
+		},
+	}
+
+	for range depth {
+		col := &ast_domain.TemplateNode{
+			NodeType: ast_domain.NodeElement,
+			TagName:  "pml-col",
+			Children: []*ast_domain.TemplateNode{current},
+		}
+		row := &ast_domain.TemplateNode{
+			NodeType: ast_domain.NodeElement,
+			TagName:  "pml-row",
+			Children: []*ast_domain.TemplateNode{col},
+		}
+		wrapper := &ast_domain.TemplateNode{
+			NodeType:   ast_domain.NodeElement,
+			TagName:    "div",
+			Attributes: []ast_domain.HTMLAttribute{{Name: "class", Value: "layer"}},
+			Children:   []*ast_domain.TemplateNode{row},
+		}
+		current = wrapper
+	}
+
+	return &ast_domain.TemplateAST{RootNodes: []*ast_domain.TemplateNode{current}}
+}
+
+func TestEngine_TransformNestedTreeAvoidsQuadraticCloning(t *testing.T) {
+	registry := buildMockRegistry()
+	config := pml_dto.DefaultConfig()
+
+	const verifyDepth = 8
+	transformer := NewTransformer(registry, newMockMediaQueryCollector(), newMockMSOConditionalCollector())
+	transformed, _, diagnostics := transformer.Transform(t.Context(), buildNestedPMLTemplate(verifyDepth), config)
+	require.Empty(t, diagnostics)
+
+	expected := strings.Repeat(`<div class="layer"><div class="row"><div class="col">`, verifyDepth) +
+		`<p>Leaf</p>` +
+		strings.Repeat(`</div></div></div>`, verifyDepth)
+	assert.Equal(t, expected, renderASTToHTML(transformed))
+
+	measureAllocs := func(depth int) float64 {
+		t.Helper()
+		const runs = 5
+		trees := make([]*ast_domain.TemplateAST, runs+1)
+		for index := range trees {
+			trees[index] = buildNestedPMLTemplate(depth)
+		}
+		runIndex := 0
+		return testing.AllocsPerRun(runs, func() {
+			localTransformer := NewTransformer(registry, newMockMediaQueryCollector(), newMockMSOConditionalCollector())
+			_, _, runDiagnostics := localTransformer.Transform(t.Context(), trees[runIndex], config)
+			runIndex++
+			require.Empty(t, runDiagnostics)
+		})
+	}
+
+	allocsShallow := measureAllocs(10)
+	allocsDeep := measureAllocs(30)
+	require.Positive(t, allocsShallow)
+
+	ratio := allocsDeep / allocsShallow
+	assert.Less(t, ratio, 4.0,
+		"tripling nesting depth should scale linearly (got %.2fx: shallow=%.0f, deep=%.0f)",
+		ratio, allocsShallow, allocsDeep)
+}
+
+func TestEngine_IsolatesPerRenderCollectorsConcurrently(t *testing.T) {
+	t.Parallel()
+
+	registry := newMockRegistry()
+	require.NoError(t, registry.Register(t.Context(), &mockComponent{
+		tagName: "pml-col",
+		transformFunc: func(node *ast_domain.TemplateNode, ctx *TransformationContext) (*ast_domain.TemplateNode, []*Error) {
+			className, _ := node.GetAttribute("class")
+			if ctx.MediaQueryCollector != nil && className != "" {
+				ctx.MediaQueryCollector.RegisterClass(className, "width: 100% !important;")
+			}
+			if ctx.MSOConditionalCollector != nil && className != "" {
+				ctx.MSOConditionalCollector.RegisterStyle("."+className, "margin: 0 !important;")
+			}
+			return &ast_domain.TemplateNode{NodeType: ast_domain.NodeElement, TagName: "div"}, nil
+		},
+	}))
+
+	transformer := NewTransformer(registry, &spawningMockMediaQueryCollector{}, &spawningMockMSOCollector{})
+
+	const workers = 12
+	var waitGroup sync.WaitGroup
+	for worker := range workers {
+		waitGroup.Go(func() {
+			className := fmt.Sprintf("pml-col-%d", worker)
+			tree, err := parsePML(t, fmt.Sprintf(`<pml-col class="%s"></pml-col>`, className))
+			require.NoError(t, err)
+
+			_, css, diagnostics := transformer.Transform(t.Context(), tree, pml_dto.DefaultConfig())
+			require.Empty(t, diagnostics)
+			assert.Contains(t, css, "."+className)
+			for other := range workers {
+				if other != worker {
+					assert.NotContains(t, css, fmt.Sprintf(".pml-col-%d ", other))
+				}
+			}
+		})
+	}
+	waitGroup.Wait()
+}
+
+func TestEngine_DoesNotMutateHoistedNodesInPlace(t *testing.T) {
+	t.Parallel()
+
+	t.Run("autowrapPostOrderRecursive clones hoisted parent and child instead of mutating", func(t *testing.T) {
+		t.Parallel()
+
+		textChild := &ast_domain.TemplateNode{
+			NodeType:    ast_domain.NodeText,
+			TextContent: "hello",
+			IsHoisted:   true,
+		}
+		hoistedRow := &ast_domain.TemplateNode{
+			NodeType:  ast_domain.NodeElement,
+			TagName:   "pml-row",
+			Children:  []*ast_domain.TemplateNode{textChild},
+			IsHoisted: true,
+		}
+		hoistedWrapper := &ast_domain.TemplateNode{
+			NodeType:  ast_domain.NodeElement,
+			TagName:   "div",
+			Children:  []*ast_domain.TemplateNode{hoistedRow},
+			IsHoisted: true,
+		}
+		ast := &ast_domain.TemplateAST{
+			RootNodes: []*ast_domain.TemplateNode{hoistedWrapper},
+		}
+
+		transformer := NewTransformer(buildMockRegistry(), newMockMediaQueryCollector(), newMockMSOConditionalCollector())
+		transformedAST, _, diagnostics := transformer.Transform(t.Context(), ast, nil)
+
+		require.Empty(t, diagnostics)
+		require.NotNil(t, transformedAST)
+
+		assert.True(t, hoistedWrapper.IsHoisted)
+		require.Len(t, hoistedWrapper.Children, 1)
+		assert.Same(t, hoistedRow, hoistedWrapper.Children[0])
+
+		assert.True(t, hoistedRow.IsHoisted)
+		require.Len(t, hoistedRow.Children, 1)
+		assert.Same(t, textChild, hoistedRow.Children[0])
+
+		rendered := normaliseHTML(renderASTToHTML(transformedAST))
+		assert.Contains(t, rendered, `<div class="row"><div class="col"><p>hello</p></div></div>`)
+	})
+
+	t.Run("transformPMLComponent clones hoisted component before replacing children", func(t *testing.T) {
+		t.Parallel()
+
+		pmlParagraph := &ast_domain.TemplateNode{
+			NodeType: ast_domain.NodeElement,
+			TagName:  "pml-p",
+			Children: []*ast_domain.TemplateNode{
+				{NodeType: ast_domain.NodeText, TextContent: "body"},
+			},
+			IsHoisted: true,
+		}
+		hoistedCol := &ast_domain.TemplateNode{
+			NodeType:  ast_domain.NodeElement,
+			TagName:   "pml-col",
+			Children:  []*ast_domain.TemplateNode{pmlParagraph},
+			IsHoisted: true,
+		}
+		ast := &ast_domain.TemplateAST{
+			RootNodes: []*ast_domain.TemplateNode{hoistedCol},
+		}
+
+		transformer := NewTransformer(buildMockRegistry(), newMockMediaQueryCollector(), newMockMSOConditionalCollector())
+		transformedAST, _, diagnostics := transformer.Transform(t.Context(), ast, nil)
+
+		require.Empty(t, diagnostics)
+		require.NotNil(t, transformedAST)
+
+		assert.True(t, hoistedCol.IsHoisted)
+		require.Len(t, hoistedCol.Children, 1)
+		assert.Same(t, pmlParagraph, hoistedCol.Children[0])
+
+		rendered := normaliseHTML(renderASTToHTML(transformedAST))
+		assert.Equal(t, `<div class="col"><p>body</p></div>`, rendered)
+	})
+
+	t.Run("transformNonPMLNode clones hoisted non-PML container before updating children", func(t *testing.T) {
+		t.Parallel()
+
+		pmlRow := &ast_domain.TemplateNode{
+			NodeType: ast_domain.NodeElement,
+			TagName:  "pml-row",
+			Children: []*ast_domain.TemplateNode{
+				{
+					NodeType: ast_domain.NodeElement,
+					TagName:  "pml-col",
+					Children: []*ast_domain.TemplateNode{
+						{
+							NodeType: ast_domain.NodeElement,
+							TagName:  "pml-p",
+							Children: []*ast_domain.TemplateNode{
+								{NodeType: ast_domain.NodeText, TextContent: "inside"},
+							},
+						},
+					},
+				},
+			},
+			IsHoisted: true,
+		}
+		hoistedSection := &ast_domain.TemplateNode{
+			NodeType:  ast_domain.NodeElement,
+			TagName:   "section",
+			Children:  []*ast_domain.TemplateNode{pmlRow},
+			IsHoisted: true,
+		}
+		ast := &ast_domain.TemplateAST{
+			RootNodes: []*ast_domain.TemplateNode{hoistedSection},
+		}
+
+		transformer := NewTransformer(buildMockRegistry(), newMockMediaQueryCollector(), newMockMSOConditionalCollector())
+		transformedAST, _, diagnostics := transformer.Transform(t.Context(), ast, nil)
+
+		require.Empty(t, diagnostics)
+		require.NotNil(t, transformedAST)
+
+		assert.True(t, hoistedSection.IsHoisted)
+		require.Len(t, hoistedSection.Children, 1)
+		assert.Same(t, pmlRow, hoistedSection.Children[0])
+
+		require.Len(t, transformedAST.RootNodes, 1)
+		assert.NotSame(t, hoistedSection, transformedAST.RootNodes[0])
+		assert.False(t, transformedAST.RootNodes[0].IsHoisted)
+
+		rendered := normaliseHTML(renderASTToHTML(transformedAST))
+		assert.Equal(t, `<section><div class="row"><div class="col"><p>inside</p></div></div></section>`, rendered)
+	})
+
+	t.Run("transformNonPMLNode clones hoisted leaf and unchanged container so attribute mutations do not leak", func(t *testing.T) {
+		t.Parallel()
+
+		hoistedLeaf := &ast_domain.TemplateNode{
+			NodeType: ast_domain.NodeElement,
+			TagName:  "img",
+			Attributes: []ast_domain.HTMLAttribute{
+				{Name: "class", Value: "hero-img"},
+				{Name: "src", Value: "logo.png"},
+			},
+			PrerenderedHTML: []byte(`<img class="hero-img" src="logo.png">`),
+			IsHoisted:       true,
+		}
+		hoistedContainer := &ast_domain.TemplateNode{
+			NodeType: ast_domain.NodeElement,
+			TagName:  "div",
+			Attributes: []ast_domain.HTMLAttribute{
+				{Name: "class", Value: "card"},
+			},
+			Children:  []*ast_domain.TemplateNode{hoistedLeaf},
+			IsHoisted: true,
+		}
+		ast := &ast_domain.TemplateAST{
+			RootNodes: []*ast_domain.TemplateNode{hoistedContainer},
+		}
+
+		transformer := NewTransformer(buildMockRegistry(), newMockMediaQueryCollector(), newMockMSOConditionalCollector())
+		transformedAST, _, diagnostics := transformer.Transform(t.Context(), ast, nil)
+
+		require.Empty(t, diagnostics)
+		require.Len(t, transformedAST.RootNodes, 1)
+
+		outputContainer := transformedAST.RootNodes[0]
+		require.NotSame(t, hoistedContainer, outputContainer)
+		assert.False(t, outputContainer.IsHoisted)
+		require.Len(t, outputContainer.Children, 1)
+
+		outputLeaf := outputContainer.Children[0]
+		require.NotSame(t, hoistedLeaf, outputLeaf)
+		assert.False(t, outputLeaf.IsHoisted)
+
+		outputContainer.SetAttribute("style", "color: red")
+		outputContainer.RemoveAttribute("class")
+		outputLeaf.SetAttribute("style", "width: 100%")
+		outputLeaf.RemoveAttribute("class")
+		if len(outputLeaf.PrerenderedHTML) > 0 {
+			outputLeaf.PrerenderedHTML[0] = 'X'
+		}
+
+		assert.True(t, hoistedContainer.IsHoisted)
+		containerClass, hasContainerClass := hoistedContainer.GetAttribute("class")
+		assert.True(t, hasContainerClass)
+		assert.Equal(t, "card", containerClass)
+		_, hasContainerStyle := hoistedContainer.GetAttribute("style")
+		assert.False(t, hasContainerStyle)
+
+		assert.True(t, hoistedLeaf.IsHoisted)
+		leafClass, hasLeafClass := hoistedLeaf.GetAttribute("class")
+		assert.True(t, hasLeafClass)
+		assert.Equal(t, "hero-img", leafClass)
+		_, hasLeafStyle := hoistedLeaf.GetAttribute("style")
+		assert.False(t, hasLeafStyle)
+		assert.Equal(t, `<img class="hero-img" src="logo.png">`, string(hoistedLeaf.PrerenderedHTML))
+	})
+
+	t.Run("transformNonPMLNode clones hoisted container with non-hoisted children unchanged", func(t *testing.T) {
+		t.Parallel()
+
+		plainChild := &ast_domain.TemplateNode{
+			NodeType:    ast_domain.NodeText,
+			TextContent: "unchanged",
+		}
+		hoistedDiv := &ast_domain.TemplateNode{
+			NodeType: ast_domain.NodeElement,
+			TagName:  "div",
+			Attributes: []ast_domain.HTMLAttribute{
+				{Name: "class", Value: "badge"},
+			},
+			Children:  []*ast_domain.TemplateNode{plainChild},
+			IsHoisted: true,
+		}
+		ast := &ast_domain.TemplateAST{
+			RootNodes: []*ast_domain.TemplateNode{hoistedDiv},
+		}
+
+		transformer := NewTransformer(buildMockRegistry(), newMockMediaQueryCollector(), newMockMSOConditionalCollector())
+		transformedAST, _, diagnostics := transformer.Transform(t.Context(), ast, nil)
+
+		require.Empty(t, diagnostics)
+		require.Len(t, transformedAST.RootNodes, 1)
+
+		outputDiv := transformedAST.RootNodes[0]
+		require.NotSame(t, hoistedDiv, outputDiv)
+		assert.False(t, outputDiv.IsHoisted)
+
+		outputDiv.SetAttribute("class", "mutated")
+		originalClass, ok := hoistedDiv.GetAttribute("class")
+		assert.True(t, ok)
+		assert.Equal(t, "badge", originalClass)
+	})
+}
+
+type spawningMockMediaQueryCollector struct {
+	mockMediaQueryCollector
+}
+
+func (*spawningMockMediaQueryCollector) New() MediaQueryCollector {
+	return newMockMediaQueryCollector()
+}
+
+type spawningMockMSOCollector struct {
+	mockMSOConditionalCollector
+}
+
+func (*spawningMockMSOCollector) New() MSOConditionalCollector {
+	return newMockMSOConditionalCollector()
 }
 
 type mockMediaQueryCollector struct {
@@ -843,7 +1206,7 @@ func (m *mockMSOConditionalCollector) GenerateConditionalBlock() string {
 
 func parsePML(t *testing.T, pml string) (*ast_domain.TemplateAST, error) {
 	t.Helper()
-	return ast_domain.Parse(context.Background(), `<template>`+pml+`</template>`, "test.pml", nil)
+	return ast_domain.Parse(t.Context(), `<template>`+pml+`</template>`, "test.pml", nil)
 }
 
 func renderASTToHTML(ast *ast_domain.TemplateAST) string {

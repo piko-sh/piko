@@ -1,5 +1,6 @@
 import { _createPKContext, getGlobalPageContext } from "/_piko/dist/ppframework.core.es.js";
 const __instances__ = /* @__PURE__ */ new WeakMap();
+export const __PARTIAL_ID__ = "partials_accordion_panel_192a8185";
 function __getScope__(e) {
   const t = e?.currentTarget ?? e?.target;
   if (!(t instanceof Element)) return document.body;

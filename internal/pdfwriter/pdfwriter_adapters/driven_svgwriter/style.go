@@ -21,6 +21,8 @@ package driven_svgwriter
 import (
 	"strconv"
 	"strings"
+
+	"piko.sh/piko/internal/ast/ast_domain"
 )
 
 const (
@@ -445,7 +447,9 @@ func applyTextProperties(s *Style, key, val string) {
 // Returns map[string]string which holds the parsed property name-value pairs.
 func parseInlineStyle(s string) map[string]string {
 	result := make(map[string]string)
-	for decl := range strings.SplitSeq(s, ";") {
+	for remaining := s; remaining != ""; {
+		decl, rest, _ := ast_domain.CutStyleDeclaration(remaining)
+		remaining = rest
 		decl = strings.TrimSpace(decl)
 		if decl == "" {
 			continue

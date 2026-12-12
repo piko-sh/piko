@@ -111,8 +111,9 @@ func NewRegistryImageDataAdapter(registryService registry_domain.RegistryService
 }
 
 // GetImageData fetches the raw image bytes for the given source path from the registry.
-// It looks up the artefact, selects the source variant, and returns the bytes with the
-// detected format.
+// It looks up the artefact, selects the source the registry serves
+// (registry_dto.ArtefactMeta.ServableVariantByID), or the first variant when the artefact
+// has no source, and returns the bytes with the detected format.
 //
 // Takes source (string) which is the image source path.
 //
@@ -133,24 +134,14 @@ func (a *RegistryImageDataAdapter) GetImageData(ctx context.Context, source stri
 		return nil, "", fmt.Errorf("image %q: %w", source, errImageArtefactNotFound)
 	}
 
-	var selectedVariant *struct {
-		index int
+	variant := artefact.ServableVariantByID("source", "")
+	if variant == nil && len(artefact.ActualVariants) > 0 {
+		variant = &artefact.ActualVariants[0]
 	}
-	for i := range artefact.ActualVariants {
-		if artefact.ActualVariants[i].VariantID == "source" {
-			selectedVariant = &struct{ index int }{i}
-			break
-		}
-	}
-
-	if selectedVariant == nil && len(artefact.ActualVariants) > 0 {
-		selectedVariant = &struct{ index int }{0}
-	}
-	if selectedVariant == nil {
+	if variant == nil {
 		return nil, "", fmt.Errorf("image %q: %w", source, errImageNoVariants)
 	}
 
-	variant := &artefact.ActualVariants[selectedVariant.index]
 	dataReader, err := a.registryService.GetVariantData(ctx, variant)
 	if err != nil {
 		return nil, "", fmt.Errorf("fetching variant data for image '%s': %w", source, err)

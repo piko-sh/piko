@@ -22,7 +22,7 @@ import (
 	"fmt"
 	"os"
 
-	"piko.sh/piko/internal/annotator/annotator_domain"
+	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
 )
 
@@ -59,6 +59,6 @@ func (*CLIDiagnosticOutput) OutputDiagnostics(
 		return
 	}
 
-	formattedDiags := annotator_domain.FormatAllDiagnostics(diagnostics, sourceContents)
+	formattedDiags := annotator_dto.FormatAllDiagnostics(diagnostics, sourceContents)
 	_, _ = fmt.Fprintf(os.Stderr, "\n%s\n", formattedDiags)
 }

@@ -19,7 +19,6 @@
 package premailer
 
 import (
-	"context"
 	"flag"
 	"os"
 	"path/filepath"
@@ -54,37 +53,10 @@ func TestGoldenFiles(t *testing.T) {
 			inputHTML, err := os.ReadFile(inputPath)
 			require.NoError(t, err, "Failed to read input file: %s", inputPath)
 
-			tree, err := ast_domain.Parse(context.Background(), string(inputHTML), entry.Name(), nil)
+			tree, err := ast_domain.Parse(t.Context(), string(inputHTML), entry.Name(), nil)
 			require.NoError(t, err, "Failed to parse input HTML")
 
-			var opts []Option
-			switch testName {
-			case "09_remove_classes":
-				opts = append(opts, WithRemoveClasses(true))
-			case "10_keep_bang_important":
-				opts = append(opts, WithKeepBangImportant(true))
-			case "13_leftover_important":
-				opts = append(opts, WithMakeLeftoverImportant(true))
-			case "15_link_query_params":
-
-				opts = append(opts, WithLinkQueryParams(map[string]string{
-					"utm_source":   "newsletter",
-					"utm_campaign": "test_campaign",
-					"utm_medium":   "email",
-				}))
-			case "16_remove_ids", "18_smart_anchor_links":
-
-				opts = append(opts, WithRemoveIDs(true))
-			case "17_css_variables":
-
-				opts = append(opts, WithTheme(map[string]string{
-					"colour-primary":    "#6F47EB",
-					"border-color":      "var(--g-colour-grey-200)",
-					"g-colour-grey-200": "#CAD1D8",
-					"border-width":      "2px",
-					"spacing":           "1.5rem",
-				}))
-			}
+			opts := goldenOptions(testName)
 
 			premailer := New(tree, opts...)
 			transformedTree, err := premailer.Transform()
@@ -118,6 +90,35 @@ func TestGoldenFiles(t *testing.T) {
 			}
 		})
 	}
+}
+
+func goldenOptions(testName string) []Option {
+	var opts []Option
+	switch testName {
+	case "09_remove_classes":
+		opts = append(opts, WithRemoveClasses(true))
+	case "10_keep_bang_important":
+		opts = append(opts, WithKeepBangImportant(true))
+	case "13_leftover_important":
+		opts = append(opts, WithMakeLeftoverImportant(true))
+	case "15_link_query_params":
+		opts = append(opts, WithLinkQueryParams(map[string]string{
+			"utm_source":   "newsletter",
+			"utm_campaign": "test_campaign",
+			"utm_medium":   "email",
+		}))
+	case "16_remove_ids", "18_smart_anchor_links":
+		opts = append(opts, WithRemoveIDs(true))
+	case "17_css_variables":
+		opts = append(opts, WithTheme(map[string]string{
+			"colour-primary":    "#6F47EB",
+			"border-color":      "var(--g-colour-grey-200)",
+			"g-colour-grey-200": "#CAD1D8",
+			"border-width":      "2px",
+			"spacing":           "1.5rem",
+		}))
+	}
+	return opts
 }
 
 func renderTreeToHTML(tree *ast_domain.TemplateAST) string {

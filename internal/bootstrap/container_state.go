@@ -39,6 +39,7 @@ import (
 	"piko.sh/piko/internal/config/config_domain"
 	"piko.sh/piko/internal/coordinator/coordinator_domain"
 	"piko.sh/piko/internal/crypto/crypto_domain"
+	"piko.sh/piko/internal/daemon/daemon_domain"
 	"piko.sh/piko/internal/daemon/daemon_dto"
 	"piko.sh/piko/internal/daemon/daemon_frontend"
 	"piko.sh/piko/internal/email/email_domain"
@@ -55,6 +56,7 @@ import (
 	"piko.sh/piko/internal/layouter/layouter_dto"
 	"piko.sh/piko/internal/llm/llm_domain"
 	"piko.sh/piko/internal/markdown/markdown_domain"
+	"piko.sh/piko/internal/midend/midend_dto"
 	"piko.sh/piko/internal/monitoring/monitoring_domain"
 	"piko.sh/piko/internal/notification/notification_domain"
 	"piko.sh/piko/internal/orchestrator/orchestrator_adapters"
@@ -87,6 +89,11 @@ type containerOnceGuards struct {
 	// replaceDirectoryWatcher publishes the watcher for local module replacements, or nil
 	// before installation.
 	replaceDirectoryWatcher atomic.Pointer[replaceDirectoryWatcherBox]
+
+	// resolvedServices names the overridable services whose getter has run, so a service
+	// supplied afterwards is rejected rather than silently ignored. Guarded by
+	// resolvedServicesMu.
+	resolvedServices map[string]struct{}
 
 	// capabilityOnce guards single initialisation of the capability service.
 	capabilityOnce sync.Once
@@ -227,6 +234,9 @@ type containerOnceGuards struct {
 
 	// rateLimiterOnce guards single initialisation of the centralised rate limiter.
 	rateLimiterOnce sync.Once
+
+	// resolvedServicesMu guards resolvedServices.
+	resolvedServicesMu sync.Mutex
 }
 
 // containerServiceErrors holds the errors recorded when a lazily created service fails to
@@ -649,6 +659,10 @@ type containerOverrides struct {
 	// eventsProviderOverride holds a custom events provider; nil uses the default.
 	eventsProviderOverride events_domain.Provider
 
+	// httpServerProviderOverride holds a custom HTTP server engine provider for the main
+	// production server; nil uses the default net/http provider.
+	httpServerProviderOverride daemon_domain.HTTPServerProvider
+
 	// validatorOverride is a custom validator instance; nil uses the default.
 	validatorOverride StructValidator
 
@@ -986,6 +1000,10 @@ type containerFeatureFlags struct {
 	// from the daemon run mode.
 	seoProductionMode *bool
 
+	// runMode is the run mode the daemon was assembled for ("dev", "dev-i" or "prod"), or
+	// empty before Daemon selects one.
+	runMode string
+
 	// compilerDebugLogsEnabled overrides the default for compiler debug log files. nil means
 	// use the constant default (true).
 	compilerDebugLogsEnabled *bool
@@ -994,17 +1012,20 @@ type containerFeatureFlags struct {
 	// set (defaults to true).
 	startupBannerEnabled *bool
 
-	// experimentalPrerendering enables static HTML prerendering at generation time.
-	experimentalPrerendering bool
+	// renderArenaRetainedBytes is the memory budget for the render arenas kept across
+	// garbage collections, or nil for ast_domain.DefaultArenaRetainedBytes.
+	renderArenaRetainedBytes *int64
 
-	// staticHoistingDisabled disables hoisting of static subtrees.
-	staticHoistingDisabled bool
+	// optimisationKinds holds the component kinds each optimisation pass was configured to
+	// run for. A pass with no entry uses defaultOptimisationKinds.
+	optimisationKinds map[midend_dto.PassID]midend_dto.ComponentKinds
 
-	// classObjectFoldingDisabled disables compile-time folding of p-class objects.
-	classObjectFoldingDisabled bool
+	// disabledPasses lists optional pass IDs explicitly disabled via WithDisabledPasses.
+	disabledPasses []midend_dto.PassID
 
-	// styleObjectFoldingDisabled disables compile-time folding of p-style objects.
-	styleObjectFoldingDisabled bool
+	// emissionTargets holds the back end each component kind is lowered by. The zero value
+	// lowers every kind to a tree.
+	emissionTargets midend_dto.TargetSelection
 
 	// devWidgetEnabled controls whether the dev tools overlay widget is rendered on pages in
 	// dev mode.

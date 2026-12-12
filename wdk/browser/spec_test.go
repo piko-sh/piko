@@ -150,8 +150,6 @@ func TestStepDetail(t *testing.T) {
 	}
 }
 
-// specRecordingTB captures the failures a spec reports so that tests can assert on them.
-// Fatal and Fatalf stop the calling goroutine, as they do on a real testing.T.
 type specRecordingTB struct {
 	testing.TB
 	fatal  string
@@ -176,12 +174,6 @@ func (r *specRecordingTB) Fatalf(format string, args ...any) {
 	runtime.Goexit()
 }
 
-// runRecorded waits for body to return or stop its goroutine with Fatal or Fatalf.
-//
-// Takes t (*testing.T) which supplies the underlying test.
-// Takes body (func(tb testing.TB)) which runs with the recorder.
-//
-// Returns *specRecordingTB which holds the reported failures.
 func runRecorded(t *testing.T, body func(tb testing.TB)) *specRecordingTB {
 	t.Helper()
 

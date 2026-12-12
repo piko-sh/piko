@@ -203,6 +203,11 @@ type LayoutBox struct {
 	// nil when no transformed ancestor exists.
 	TransformAncestor *LayoutBox
 
+	// arena is the allocation arena this box came from, so descendant boxes and fragments
+	// use the same arena without passing it through every call. Nil when the box was
+	// allocated on the heap.
+	arena *LayoutArena
+
 	// Children are the child boxes in document order.
 	Children []*LayoutBox
 
@@ -237,10 +242,6 @@ type LayoutBox struct {
 
 	// Margin holds the resolved margin values in points.
 	Margin BoxEdges
-
-	// ContentX is the X coordinate of the content area's top-left corner in document
-	// coordinates (points).
-	ContentX float64
 
 	// ContentY is the Y coordinate of the content area's top-left corner.
 	ContentY float64
@@ -299,6 +300,10 @@ type LayoutBox struct {
 	// BaselineOffset is the distance from the top of the text content box to the text
 	// baseline, computed from font metrics and half-leading during inline layout.
 	BaselineOffset float64
+
+	// ContentX is the X coordinate of the content area's top-left corner in document
+	// coordinates (points).
+	ContentX float64
 
 	// IsListMarker is true for text runs that represent a list marker generated for
 	// list-style-position: inside.

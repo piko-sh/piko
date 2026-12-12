@@ -690,20 +690,36 @@ func (ph *PageHelper) Close() {
 //
 // Returns error when navigation fails or the page does not become ready.
 func (ph *PageHelper) Navigate(url string) error {
+	_, err := ph.NavigateStatus(url)
+	return err
+}
+
+// NavigateStatus navigates to a URL, waits for the page to stabilise and reports the HTTP
+// status of the document it landed on, after any redirects.
+//
+// Takes url (string) which specifies the target URL to navigate to.
+//
+// Returns int which is the final document's HTTP status, or zero when the navigation
+// produced no HTTP response.
+// Returns error when navigation fails or the page does not become ready.
+func (ph *PageHelper) NavigateStatus(url string) (int, error) {
 	timedCtx, cancel := context.WithTimeoutCause(ph.ctx, navigationTimeout, fmt.Errorf("browser Navigate exceeded %s timeout", navigationTimeout))
 	defer cancel()
 
-	err := chromedp.Run(timedCtx,
-		chromedp.Navigate(url),
-		chromedp.WaitReady("body"),
-	)
+	response, err := chromedp.RunResponse(timedCtx, chromedp.Navigate(url))
 	if err != nil {
-		return fmt.Errorf("navigating to %s: %w", url, err)
+		return 0, fmt.Errorf("navigating to %s: %w", url, err)
+	}
+	if err := chromedp.Run(timedCtx, chromedp.WaitReady("body")); err != nil {
+		return 0, fmt.Errorf("waiting for %s to be ready: %w", url, err)
 	}
 
 	_ = WaitStable(timedCtx, stableCheckInterval)
 
-	return nil
+	if response == nil {
+		return 0, nil
+	}
+	return int(response.Status), nil
 }
 
 // setupConsoleCapture begins capturing console logs and document response headers from

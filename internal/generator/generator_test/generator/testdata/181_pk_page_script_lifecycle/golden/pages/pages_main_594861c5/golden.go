@@ -35,7 +35,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -75,7 +75,8 @@ var (
 func init() {
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
-	staticNode_1.PrerenderedHTML = []byte("<div partial=\"pages_main_594861c5\" p-key=\"r.0\"><h1 partial=\"pages_main_594861c5\" p-key=\"r.0:0\">Page script lifecycle</h1><p partial=\"pages_main_594861c5\" p-key=\"r.0:1\"> The page script binds a listener to the counter button when the page connects and removes it when the page is left. </p><button partial=\"pages_main_594861c5\" p-key=\"r.0:2\" p-ref=\"counter\" data-pk-partial=\"pages_main_594861c5\" type=\"button\">Count</button></div>")
+	staticNode_1.IsHoisted = true
+	staticNode_1.PrerenderedHTML = []byte("<div partial=\"pages_main_594861c5\" p-key=\"r.0\"><h1 partial=\"pages_main_594861c5\" p-key=\"r.0:0\">Page script lifecycle</h1><p partial=\"pages_main_594861c5\" p-key=\"r.0:1\"> The page script binds a listener to the counter button when the page connects and removes it when the page is left. </p><button partial=\"pages_main_594861c5\" p-key=\"r.0:2\" p-ref=\"counter\" type=\"button\">Count</button></div>")
 }
 func init() {
 	pikoruntime.RegisterASTFunc("testcase_181_pk_page_script_lifecycle/dist/pages/pages_main_594861c5", BuildAST)

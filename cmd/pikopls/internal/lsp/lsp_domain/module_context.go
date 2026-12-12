@@ -24,6 +24,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"sync"
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
@@ -366,13 +367,15 @@ func FindGoModRoot(ctx context.Context, filePath string, factory safedisk.Factor
 	}
 }
 
-// clonePathsConfigForModule creates a copy of the base path settings with BaseDir set for
-// a given module root folder.
+// clonePathsConfigForModule builds path settings for a module.
 //
-// Takes basePaths (*config.PathsConfig) which is the path settings to copy.
-// Takes moduleRoot (string) which is the root folder for the new configuration.
+// The new configuration owns its SVG project root slice and shares template and asset
+// directory pointers with basePaths. Serve paths use defaults.
 //
-// Returns *config.PathsConfig which is a new path configuration set up for this module.
+// Takes basePaths (*config.PathsConfig) which supplies the source path settings.
+// Takes moduleRoot (string) which is the root directory of the module.
+//
+// Returns *config.PathsConfig which holds the module's path settings.
 func clonePathsConfigForModule(basePaths *config.PathsConfig, moduleRoot string) *config.PathsConfig {
 	return &config.PathsConfig{
 		BaseDir:             &moduleRoot,
@@ -390,6 +393,7 @@ func clonePathsConfigForModule(basePaths *config.PathsConfig, moduleRoot string)
 		LibServePath:        nil,
 		DistServePath:       nil,
 		ArtefactServePath:   nil,
+		SVGProjectRoots:     slices.Clone(basePaths.SVGProjectRoots),
 	}
 }
 

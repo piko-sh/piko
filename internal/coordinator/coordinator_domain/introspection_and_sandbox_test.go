@@ -1544,7 +1544,7 @@ func TestHandleSemanticError_NilDiagnosticOutput(t *testing.T) {
 		applyCoordinatorOptions(),
 	)
 
-	semErr := annotator_domain.NewSemanticError([]*ast_domain.Diagnostic{
+	semErr := annotator_dto.NewSemanticError([]*ast_domain.Diagnostic{
 		{Message: "error", SourcePath: "/a.pk"},
 	})
 

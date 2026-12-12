@@ -34,7 +34,7 @@ import (
 //
 // Returns string which is the path with each segment percent-encoded.
 func EscapePathSegments(path string) string {
-	if path == "" {
+	if path == "" || !pathNeedsEscaping(path) {
 		return path
 	}
 
@@ -43,4 +43,28 @@ func EscapePathSegments(path string) string {
 		segments[i] = url.PathEscape(segments[i])
 	}
 	return strings.Join(segments, "/")
+}
+
+// pathNeedsEscaping reports whether url.PathEscape would change any segment of path.
+//
+// A segment keeps letters, digits, '-', '_', '.', '~' and the sub-delimiters '$', '&',
+// '+', ':', '=', '@' (url.shouldEscape with encodePathSegment), and '/' only separates
+// segments, so a path made only of those characters is returned as it is without
+// splitting it.
+//
+// Takes path (string) which is the path to check.
+//
+// Returns bool which is true when some character would be escaped.
+func pathNeedsEscaping(path string) bool {
+	for index := range len(path) {
+		c := path[index]
+		switch {
+		case c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z', c >= '0' && c <= '9':
+		case c == '-', c == '_', c == '.', c == '~', c == '/',
+			c == '$', c == '&', c == '+', c == ':', c == '=', c == '@':
+		default:
+			return true
+		}
+	}
+	return false
 }

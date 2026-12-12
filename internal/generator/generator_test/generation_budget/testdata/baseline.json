@@ -1,0 +1,26 @@
+{
+  "fixture": "019_m3e_components",
+  "machine": {
+    "go_version": "go1.27.1",
+    "goos": "linux",
+    "goarch": "amd64",
+    "cpu_model": "Intel(R) Core(TM) Ultra 7 155U",
+    "num_cpu": 14,
+    "gomaxprocs": 14,
+    "gomemlimit": "6560MiB",
+    "ci": "",
+    "recorded_at": "2026-12-10T10:25:48Z"
+  },
+  "metrics": {
+    "wall_seconds": 2.185365457,
+    "total_alloc_bytes": 940883240,
+    "mallocs": 5193301,
+    "peak_heap_bytes": 425794392,
+    "gc_cycles": 7,
+    "svg_file_opens": 56,
+    "svg_distinct_files": 13,
+    "source_walks": 3,
+    "dist_files": 525,
+    "dist_bytes": 4745597
+  }
+}

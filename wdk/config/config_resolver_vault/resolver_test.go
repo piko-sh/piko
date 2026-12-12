@@ -75,7 +75,6 @@ var (
 )
 
 const (
-	// fakeVaultSecretPath is the only KV v2 path the fake Vault server answers.
 	fakeVaultSecretPath = "/v1/secret/data/my-app/production"
 )
 

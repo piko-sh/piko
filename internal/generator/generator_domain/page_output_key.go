@@ -22,16 +22,19 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
-	"fmt"
 	"hash"
+	"maps"
+	"slices"
+	"strconv"
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/midend/midend_dto"
 )
 
 const (
 	// pageOutputKeyVersion invalidates saved output keys when their derivation changes.
-	pageOutputKeyVersion = "page-output-key/1"
+	pageOutputKeyVersion = "page-output-key/3"
 )
 
 // PageOutputKey identifies the annotation, emission policy, Piko build and project that
@@ -52,6 +55,9 @@ type pageOutputScope struct {
 
 	// policy is the emission policy the pages are emitted under.
 	policy generator_dto.EmissionPolicy
+
+	// i18nEnabled records whether website locale routing is enabled.
+	i18nEnabled bool
 }
 
 // keyOf derives a component's page output key.
@@ -69,24 +75,96 @@ type pageOutputScope struct {
 // Returns bool which is false when the component has no entry key or no source, so its
 // output is never reused.
 func (s pageOutputScope) keyOf(entryKey string, vc *annotator_dto.VirtualComponent) (PageOutputKey, bool) {
+	return s.keyOfWithSVGs(entryKey, vc, nil)
+}
+
+// keyOfWithSVGs derives a component's page output key including any per-component SVG
+// asset and dynamic directory digests read from disk during compilation.
+//
+// Takes entryKey (string) which is the component's per-entry annotation key.
+// Takes vc (*annotator_dto.VirtualComponent) which is the component.
+// Takes svgDigests (map[string]string) which maps referenced static SVG paths and dynamic
+// directory prefixes to their SHA-256 digests, or nil when none were read.
+//
+// Returns PageOutputKey which is the key.
+// Returns bool which is false when the component has no entry key or no source, so its
+// output is never reused.
+func (s pageOutputScope) keyOfWithSVGs(
+	entryKey string,
+	vc *annotator_dto.VirtualComponent,
+	svgDigests map[string]string,
+) (PageOutputKey, bool) {
 	if entryKey == "" || s.buildIdentity == "" || vc == nil || vc.Source == nil {
 		return "", false
 	}
 	hasher := sha256.New()
 	writePageOutputKeyFields(hasher,
 		pageOutputKeyVersion,
+		midend_dto.SchemaVersion,
 		s.buildIdentity,
-		fmt.Sprintf("%#v", s.policy),
 		s.baseDir,
 		s.moduleName,
 		entryKey,
 		vc.HashedName,
+		vc.ShortScopeID,
 		vc.Source.SourcePath,
 		vc.VirtualGoFilePath,
 		vc.CanonicalGoPackagePath,
 		pkScriptCompilerVersion,
+		"i18n_enabled="+strconv.FormatBool(s.i18nEnabled),
 	)
+	writeEmissionPolicyFields(hasher, s.policy)
+	if len(svgDigests) > 0 {
+		writeSVGDigestFields(hasher, svgDigests)
+	}
 	return PageOutputKey(hex.EncodeToString(hasher.Sum(nil))), true
+}
+
+// writeSVGDigestFields writes sorted per-component SVG source and directory digests into
+// hasher so editing an icon invalidates only components that reference it.
+//
+// Takes hasher (hash.Hash) which receives length-prefixed cache key fields.
+// Takes svgDigests (map[string]string) which maps asset paths and directory prefixes to
+// digests.
+func writeSVGDigestFields(hasher hash.Hash, svgDigests map[string]string) {
+	keys := slices.Sorted(maps.Keys(svgDigests))
+	writePageOutputKeyFields(hasher, "svg_digests_count="+strconv.Itoa(len(keys)))
+	for _, key := range keys {
+		writePageOutputKeyFields(hasher, "svg_digest["+key+"]="+svgDigests[key])
+	}
+}
+
+// writeEmissionPolicyFields writes every field of policy in an explicit, deterministic,
+// length-prefixed form so key derivation never depends on fmt formatting internals.
+//
+// Takes hasher (hash.Hash) which receives length-prefixed cache key fields.
+// Takes policy (generator_dto.EmissionPolicy) which selects the emission settings.
+func writeEmissionPolicyFields(hasher hash.Hash, policy generator_dto.EmissionPolicy) {
+	writePageOutputKeyFields(hasher,
+		"origin="+strconv.FormatUint(uint64(policy.Origin), 10),
+		"static_hoisting="+strconv.FormatUint(uint64(policy.StaticHoisting), 10),
+		"prerendering="+strconv.FormatUint(uint64(policy.Prerendering), 10),
+		"fold_class_objects="+strconv.FormatUint(uint64(policy.FoldClassObjects), 10),
+		"fold_style_objects="+strconv.FormatUint(uint64(policy.FoldStyleObjects), 10),
+		"elide_hydration_keys="+strconv.FormatUint(uint64(policy.ElideHydrationKeys), 10),
+		"elide_scope_attributes="+strconv.FormatUint(uint64(policy.ElideScopeAttributes), 10),
+		"shorten_scopes="+strconv.FormatUint(uint64(policy.ShortenScopes), 10),
+		"prune_tree_offline="+strconv.FormatUint(uint64(policy.PruneTreeOffline), 10),
+		"strip_html_comments="+strconv.FormatBool(policy.StripHTMLComments),
+		"dwarf_line_directives="+strconv.FormatBool(policy.DwarfLineDirectives),
+		"format_generated_code="+strconv.FormatBool(policy.FormatGeneratedCode),
+		"verify_generated_code="+strconv.FormatBool(policy.VerifyGeneratedCode),
+	)
+	for index, target := range policy.Targets {
+		writePageOutputKeyFields(hasher,
+			"target["+strconv.Itoa(index)+"]="+strconv.FormatUint(uint64(target), 10),
+		)
+	}
+	disabledPasses := policy.DisabledPasses.Strings()
+	writePageOutputKeyFields(hasher, "disabled_passes_count="+strconv.Itoa(len(disabledPasses)))
+	for _, passID := range disabledPasses {
+		writePageOutputKeyFields(hasher, "disabled_pass="+passID)
+	}
 }
 
 // writePageOutputKeyFields writes each field with its length, so no two field lists write

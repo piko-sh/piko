@@ -31,31 +31,33 @@ import (
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/coordinator/coordinator_dto"
 	"piko.sh/piko/internal/generator/generator_domain"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/lifecycle/lifecycle_adapters"
+	"piko.sh/piko/internal/midend/midend_adapters"
+	"piko.sh/piko/internal/midend/midend_domain"
+	"piko.sh/piko/internal/midend/midend_dto"
 	"piko.sh/piko/internal/render/render_domain"
 )
 
 var (
 	expectedOriginParityDifferences = []string{}
-	namedInterpretedRowDifferences  = map[optimisation.ComponentKind][]string{
-		optimisation.ComponentPage:    {},
-		optimisation.ComponentPartial: {},
-		optimisation.ComponentEmail:   {},
-		optimisation.ComponentPDF:     {},
+	namedInterpretedRowDifferences  = map[midend_dto.ComponentKind][]string{
+		midend_dto.ComponentPage:    {},
+		midend_dto.ComponentPartial: {},
+		midend_dto.ComponentEmail:   {},
+		midend_dto.ComponentPDF:     {},
 	}
-	namedPlaygroundRowDifferences = map[optimisation.ComponentKind][]string{
-		optimisation.ComponentPage:    {"prerender-static-subtrees"},
-		optimisation.ComponentPartial: {"prerender-static-subtrees"},
-		optimisation.ComponentEmail:   {},
-		optimisation.ComponentPDF:     {},
+	namedPlaygroundRowDifferences = map[midend_dto.ComponentKind][]string{
+		midend_dto.ComponentPage:    {"prerender-static-subtrees"},
+		midend_dto.ComponentPartial: {"prerender-static-subtrees"},
+		midend_dto.ComponentEmail:   {"elide-hydration-keys"},
+		midend_dto.ComponentPDF:     {"elide-hydration-keys"},
 	}
-	namedPreviewRowDifferences = map[optimisation.ComponentKind][]string{
-		optimisation.ComponentPage:    {"hoist-static-subtrees", "prerender-static-subtrees", "fold-class-objects", "fold-style-objects"},
-		optimisation.ComponentPartial: {"hoist-static-subtrees", "prerender-static-subtrees", "fold-class-objects", "fold-style-objects"},
-		optimisation.ComponentEmail:   {"hoist-static-subtrees", "fold-class-objects", "fold-style-objects"},
-		optimisation.ComponentPDF:     {"hoist-static-subtrees", "fold-class-objects", "fold-style-objects"},
+	namedPreviewRowDifferences = map[midend_dto.ComponentKind][]string{
+		midend_dto.ComponentPage:    {"fold-class-objects", "fold-style-objects", "hoist-static-subtrees", "prerender-static-subtrees"},
+		midend_dto.ComponentPartial: {"fold-class-objects", "fold-style-objects", "hoist-static-subtrees", "prerender-static-subtrees"},
+		midend_dto.ComponentEmail:   {"elide-hydration-keys", "fold-class-objects", "fold-style-objects", "hoist-static-subtrees"},
+		midend_dto.ComponentPDF:     {"elide-hydration-keys", "fold-class-objects", "fold-style-objects", "hoist-static-subtrees"},
 	}
 )
 
@@ -70,21 +72,73 @@ func TestOriginParity_PoliciesDifferFromProductionOnlyWhereNamed(t *testing.T) {
 	t.Parallel()
 
 	for kind, named := range namedInterpretedRowDifferences {
-		assert.Equal(t, named, selectedRows(t, interpretedGoldenPolicy(), kind).DifferencesFrom(selectedRows(t, productionGoldenPolicy(), kind)), "interpreted, kind %d", kind)
+		assert.Equal(t, named, passSetDifferences(selectedRows(t, interpretedGoldenPolicy(), kind), selectedRows(t, productionGoldenPolicy(), kind)), "interpreted, kind %d", kind)
 	}
 	for kind, named := range namedPlaygroundRowDifferences {
-		assert.Equal(t, named, selectedRows(t, playgroundGoldenPolicy(), kind).DifferencesFrom(selectedRows(t, productionGoldenPolicy(), kind)), "playground, kind %d", kind)
+		assert.Equal(t, named, passSetDifferences(selectedRows(t, playgroundGoldenPolicy(), kind), selectedRows(t, productionGoldenPolicy(), kind)), "playground, kind %d", kind)
 	}
 	for kind, named := range namedPreviewRowDifferences {
-		assert.Equal(t, named, optimisation.NoPasses.DifferencesFrom(selectedRows(t, productionGoldenPolicy(), kind)), "preview, kind %d", kind)
+		assert.Equal(t, named, passSetDifferences(nil, selectedRows(t, productionGoldenPolicy(), kind)), "preview, kind %d", kind)
 	}
 }
 
-func selectedRows(t *testing.T, policy generator_dto.EmissionPolicy, kind optimisation.ComponentKind) optimisation.Set {
+func selectedRows(t *testing.T, policy generator_dto.EmissionPolicy, kind midend_dto.ComponentKind) map[midend_dto.PassID]bool {
 	t.Helper()
-	selected, err := optimisation.Select(policy, kind)
-	require.NoError(t, err)
-	return selected
+	midendPolicy := generator_domain.MidendPolicyFromEmissionSettings(policy.EmissionSettings)
+	require.NoError(t, midend_domain.ValidatePolicy(midendPolicy))
+	active := make(map[midend_dto.PassID]bool)
+	for _, meta := range midend_domain.PassTable() {
+		if meta.Mandatory {
+			continue
+		}
+		if !meta.Targets.Allows(midendPolicy.TargetFor(kind)) {
+			continue
+		}
+		if midendPolicy.IsPassDisabled(meta.ID) {
+			continue
+		}
+		var enabled midend_dto.ComponentKinds
+		switch meta.ID {
+		case midend_dto.PassElideHydrationKeys:
+			enabled = midendPolicy.ElideHydrationKeys
+		case midend_dto.PassElideScopeAttributes:
+			enabled = midendPolicy.ElideScopeAttributes
+		case midend_dto.PassShortenScopes:
+			enabled = midendPolicy.ShortenScopes
+		case midend_dto.PassFoldClassObjects:
+			enabled = midendPolicy.FoldClassObjects
+		case midend_dto.PassFoldStyleObjects:
+			enabled = midendPolicy.FoldStyleObjects
+		case midend_dto.PassHoistStaticSubtrees:
+			enabled = midendPolicy.StaticHoisting
+		case midend_dto.PassPrerenderStaticSubtrees:
+			enabled = midendPolicy.Prerendering
+		case midend_dto.PassPruneTreeOffline:
+			enabled = midendPolicy.PruneTreeOffline
+		case midend_dto.PassSpecialisePartials:
+			enabled = midend_dto.KindsOf(midend_dto.ComponentPage, midend_dto.ComponentPartial)
+		}
+		if enabled.Has(kind) {
+			active[meta.ID] = true
+		}
+	}
+	return active
+}
+
+func passSetDifferences(a, b map[midend_dto.PassID]bool) []string {
+	var diffs []string
+	for _, meta := range midend_domain.PassTable() {
+		if meta.Mandatory {
+			continue
+		}
+		if a[meta.ID] != b[meta.ID] {
+			diffs = append(diffs, string(meta.ID))
+		}
+	}
+	if len(diffs) == 0 {
+		return []string{}
+	}
+	return diffs
 }
 
 func TestOriginParity_ProductionAndInterpretedEmitTheSameArtefacts(t *testing.T) {
@@ -124,7 +178,7 @@ func originParityDifferences(t *testing.T, tc testCase) []string {
 		return nil
 	}
 
-	builder, err := generator_domain.NewComponentArtefactBuilder(stack.codeEmitterFactory, render_domain.NewRenderOrchestrator(nil, nil, nil, nil), stack.jsEmitter, nil, stack.absSrcDir, stack.moduleName)
+	builder, err := generator_domain.NewComponentArtefactBuilder(stack.codeEmitterFactory, midend_adapters.NewStaticRendererAdapter(render_domain.NewRenderOrchestrator(nil, nil, nil, nil)), stack.jsEmitter, nil, stack.absSrcDir, stack.moduleName)
 	require.NoError(t, err)
 	interpretedArtefacts, interpretedErr := lifecycle_adapters.NewInterpretedEmission(builder, stack.jsEmitter, interpretedGoldenPolicy()).Emit(t.Context(), annotation, coordinator_dto.BuildGeneration{})
 	differences := compareOrigins(tc.Name, productionArtefacts, productionErr, interpretedArtefacts, interpretedErr)

@@ -31,7 +31,6 @@ import (
 	"sync"
 	"time"
 
-	"piko.sh/piko/internal/annotator/annotator_adapters"
 	"piko.sh/piko/internal/annotator/annotator_domain"
 	"piko.sh/piko/internal/bootstrap/runtimeservices"
 	"piko.sh/piko/internal/collection/collection_adapters"
@@ -41,6 +40,7 @@ import (
 	"piko.sh/piko/internal/coordinator/coordinator_domain"
 	"piko.sh/piko/internal/generator/generator_adapters"
 	"piko.sh/piko/internal/generator/generator_adapters/driven_code_emitter_go_literal"
+	"piko.sh/piko/internal/generator/generator_adapters/driven_code_emitter_go_stream"
 	"piko.sh/piko/internal/generator/generator_domain"
 	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/i18n/i18n_domain"
@@ -162,7 +162,7 @@ func (c *Container) createAnnotatorServiceInstance(
 		CSSProcessor:          profile.NewCSSProcessor(resolver),
 		PathsConfig:           NewAnnotatorPathsConfig(&c.serverConfig),
 		AssetsConfig:          c.GetAssetsConfig(),
-		Cache:                 annotator_adapters.NewComponentCache(c.annotatorMemoLimits.componentCacheOptions()...),
+		Cache:                 c.newResettableComponentCache(c.annotatorMemoLimits.componentCacheOptions()...),
 		CompilationLogLevel:   profile.CompilationLogLevel,
 		EnableDebugLogFiles:   profile.EnableDebugLogFiles,
 		DebugLogDir:           profile.DebugLogDir,
@@ -665,6 +665,22 @@ func (c *Container) newDefaultGeneratorService(serverConfig *ServerConfig, sandb
 	if err != nil {
 		return nil, err
 	}
+	resolver, err := c.GetResolver()
+	if err != nil {
+		return nil, fmt.Errorf("getting resolver for generator: %w", err)
+	}
+	svgCatalogueLoader, err := generator_adapters.NewSVGCatalogueAdapter(
+		sandboxes.source,
+		generator_adapters.WithSVGModuleName(resolver.GetModuleName()),
+		generator_adapters.WithSVGProjectRoots(c.svgProjectRoots()...),
+		generator_adapters.WithSVGSourceDirectories(c.svgSourceDirectories()...),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("creating the svg catalogue loader: %w", err)
+	}
+	if err := c.validateOptimisationKinds(); err != nil {
+		return nil, fmt.Errorf("creating the generator service: %w", err)
+	}
 	generatorService, err := generator_domain.NewGeneratorService(NewGeneratorPathsConfig(serverConfig), deref(serverConfig.I18nDefaultLocale, "en"), ports,
 		generator_dto.ProductionPolicy(c.emissionSettings()),
 		generator_domain.WithGenerationSequence(generations),
@@ -672,6 +688,8 @@ func (c *Container) newDefaultGeneratorService(serverConfig *ServerConfig, sandb
 		generator_domain.WithWebsiteConfig(c.websiteConfig),
 		generator_domain.WithWebsiteConfigFingerprint(c.websiteConfigFingerprint),
 		generator_domain.WithMaxStagedBytes(deref(serverConfig.Build.GenerationMaxStagedBytes, generator_domain.DefaultMaxStagedBytes)),
+		generator_domain.WithSVGCatalogueLoader(svgCatalogueLoader),
+		generator_domain.WithSVGCatalogueHelperEmitter(driven_code_emitter_go_stream.EmitSVGCatalogueHelper),
 	)
 	if err != nil {
 		return nil, err
@@ -766,6 +784,7 @@ func (c *Container) createGeneratorPorts(serverConfig *ServerConfig, sandboxes *
 		RegisterEmitter:    generator_adapters.NewRegisterEmitter(),
 		CodeEmitterFactory: driven_code_emitter_go_literal.NewEmitterFactory(),
 		StaticRenderer:     newStaticRenderer(),
+		SVGCatalogue:       nil,
 		CollectionEmitter:  c.createCollectionEmitter(resolver),
 		SearchIndexEmitter: c.createSearchIndexEmitter(resolver),
 		PKJSEmitter:        pkJSEmitter,
@@ -1174,6 +1193,7 @@ func (c *Container) createDefaultCollectionService() {
 // Returns error when the search service cannot be initialised.
 func (c *Container) GetSearchService() (collection_domain.SearchServicePort, error) {
 	c.searchServiceOnce.Do(func() {
+		c.markServiceResolved(serviceNameSearch)
 		c.createDefaultSearchService()
 	})
 	return c.searchService, c.searchServiceErr
@@ -1196,18 +1216,49 @@ func (c *Container) createDefaultSearchService() {
 // SetSearchService sets a custom search service implementation. This is typically used
 // for testing with mock implementations.
 //
-// Takes service (SearchServicePort) which is the search service to use.
+// Takes service (collection_domain.SearchServicePort) which is the search service to use.
 func (c *Container) SetSearchService(service collection_domain.SearchServicePort) {
-	c.searchServiceOverride = service
+	if !c.applyServiceOverride(serviceNameSearch, service, func() { c.searchServiceOverride = service }) {
+		return
+	}
 }
 
 // publishRuntimeServices publishes the global container's search service for generated
-// code.
+// code, and its renderer for tools such as layout position extraction that render page
+// bodies outside a request.
+//
+// The renderer is withdrawn when the container shuts down, so no tool renders with
+// dependencies that have been closed.
 func (c *Container) publishRuntimeServices() {
 	if globalContainer.Load() != c {
 		return
 	}
 	runtimeservices.SetSearchServiceSource(c.GetSearchService)
+	runtimeservices.SetBodyRendererSource(c.appBodyRenderer)
+	shutdown.Register(c.GetAppContext(), "RuntimeBodyRenderer", c.withdrawRuntimeBodyRenderer)
+}
+
+// withdrawRuntimeBodyRenderer withdraws the renderer that publishRuntimeServices
+// published, when this container is still the global one.
+//
+// Returns error which is always nil; the signature matches a shutdown cleanup function.
+func (c *Container) withdrawRuntimeBodyRenderer(context.Context) error {
+	if globalContainer.Load() == c {
+		runtimeservices.SetBodyRendererSource(nil)
+	}
+	return nil
+}
+
+// appBodyRenderer returns the container's renderer as a body renderer.
+//
+// Returns runtimeservices.BodyRenderer which is the renderer, or nil when the renderer
+// cannot render compiled bodies to a string.
+func (c *Container) appBodyRenderer() runtimeservices.BodyRenderer {
+	renderer, ok := c.GetRenderer().(runtimeservices.BodyRenderer)
+	if !ok {
+		return nil
+	}
+	return renderer
 }
 
 // resolveTypeInspectorCacheDir resolves a writable directory for the type inspector's

@@ -204,6 +204,9 @@ func TestPKScriptSource_ContentHash(t *testing.T) {
 		{Target: generator_dto.ModuleScriptTarget(), Source: base.Source, PagePath: base.PagePath, ModuleName: base.ModuleName},
 		{Target: generator_dto.PartialScriptTarget("a"), Source: base.Source, PagePath: base.PagePath, ModuleName: base.ModuleName},
 		{Target: generator_dto.PartialScriptTarget("b"), Source: base.Source, PagePath: base.PagePath, ModuleName: base.ModuleName},
+		{Target: base.Target.WithScopeToken("s4k9a"), Source: base.Source, PagePath: base.PagePath, ModuleName: base.ModuleName},
+		{Target: base.Target.WithScopeToken("b2x1c"), Source: base.Source, PagePath: base.PagePath, ModuleName: base.ModuleName},
+		{Target: generator_dto.PartialScriptTarget("a").WithScopeToken("s4k9a"), Source: base.Source, PagePath: base.PagePath, ModuleName: base.ModuleName},
 		{Target: base.Target, Source: "const x = 1;\n\x00", PagePath: "", ModuleName: base.ModuleName},
 	}
 	seen := map[string]int{base.ContentHash(): -1}
@@ -253,4 +256,43 @@ func TestPKScriptCompiler_RemembersCompiledScripts(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestPKScriptCompiler_ScopeTokenInvalidatesMemoAndEmitsPartialID(t *testing.T) {
+	t.Parallel()
+
+	compiler := NewPKScriptCompiler()
+	transpiles := 0
+	transpile := compiler.transpile
+	compiler.transpile = func(ctx context.Context, source string, options TranspileOptions) (*TranspileResult, error) {
+		transpiles++
+		return transpile(ctx, source, options)
+	}
+
+	withoutToken := PKScriptSource{
+		Target:     generator_dto.PartialScriptTarget("widgets/card"),
+		Source:     "export function open() { return 1; }\n",
+		PagePath:   "partials/widgets/card",
+		ModuleName: "example.com/site",
+	}
+	firstToken := withoutToken
+	firstToken.Target = withoutToken.Target.WithScopeToken("s4k9a")
+	secondToken := withoutToken
+	secondToken.Target = withoutToken.Target.WithScopeToken("b2x1c")
+
+	assert.NotEqual(t, withoutToken.ContentHash(), firstToken.ContentHash())
+	assert.NotEqual(t, firstToken.ContentHash(), secondToken.ContentHash())
+
+	compiledWithout, err := compiler.Compile(t.Context(), withoutToken)
+	require.NoError(t, err)
+	compiledFirst, err := compiler.Compile(t.Context(), firstToken)
+	require.NoError(t, err)
+	compiledSecond, err := compiler.Compile(t.Context(), secondToken)
+	require.NoError(t, err)
+
+	assert.Equal(t, 3, transpiles)
+	assert.NotContains(t, string(compiledWithout.Code), "__PARTIAL_ID__")
+	assert.Contains(t, string(compiledFirst.Code), `export const __PARTIAL_ID__ = "s4k9a";`)
+	assert.Contains(t, string(compiledSecond.Code), `export const __PARTIAL_ID__ = "b2x1c";`)
+	assert.NotEqual(t, compiledFirst.Code, compiledSecond.Code)
 }

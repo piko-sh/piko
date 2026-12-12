@@ -239,20 +239,21 @@ function isBlockedScheme(href: string): boolean {
 }
 
 /**
- * Walks up the DOM to find the closest partial's hashed ID.
+ * Reads the nearest nonempty `partial` attribute starting at `el`.
+ *
  * @param el - The starting element.
- * @returns The partial ID, or undefined if the element is not within a partial.
+ * @returns Scope tokens in attribute order, or an empty array if none are set.
  */
-function findPartialScope(el: HTMLElement): string | undefined {
+function findPartialScopes(el: HTMLElement): string[] {
     let current: HTMLElement | null = el;
     while (current) {
-        const partialId = current.getAttribute('partial');
-        if (partialId) {
-            return partialId;
+        const partialAttr = current.getAttribute('partial')?.trim();
+        if (partialAttr) {
+            return partialAttr.split(/\s+/);
         }
         current = current.parentElement;
     }
-    return undefined;
+    return [];
 }
 
 /**
@@ -311,6 +312,34 @@ interface ModifierContext {
     isCustomEvent: boolean;
     /** The name of the event being handled. */
     eventName: string;
+    /** Records whether dispatch has already waited for module loads. */
+    awaitedModules?: boolean;
+}
+
+/**
+ * Delays an unregistered handler until pending module loads
+ * settle.
+ *
+ * The DOM can fire events before its modules register handlers. A noncancelable event
+ * can wait once and be dispatched again in arrival order. A cancelable event dispatches
+ * immediately because a delayed handler could no longer prevent the default action.
+ *
+ * @param ctx - The modifier context of the event being dispatched.
+ * @returns True when the dispatch was deferred, false when the event is cancelable, no
+ * module is loading or this dispatch has already waited.
+ */
+function deferUntilModulesLoaded(ctx: ModifierContext): boolean {
+    if (ctx.awaitedModules === true || ctx.event.cancelable) {
+        return false;
+    }
+    const modulesLoaded = getGlobalPageContext().whenModulesLoaded();
+    if (modulesLoaded === undefined) {
+        return false;
+    }
+    void modulesLoaded.then(() => {
+        dispatchHandler({...ctx, awaitedModules: true});
+    });
+    return true;
 }
 
 /**
@@ -460,6 +489,10 @@ function handleCustomEventNoModifier(ctx: ModifierContext): void {
         return;
     }
 
+    if (deferUntilModulesLoaded(ctx)) {
+        return;
+    }
+
     const available = pageContext.getExportedFunctions();
     const suggestion = __DEV__ ? findClosestMatch(ctx.payload.f, available) : undefined;
 
@@ -515,6 +548,10 @@ function handleExplicitPartialCall(ctx: ModifierContext, explicitPartial: string
         return;
     }
 
+    if (deferUntilModulesLoaded(ctx)) {
+        return;
+    }
+
     const available = pageContext.getRegisteredPartialNames();
     const suggestion = __DEV__ ? findClosestMatch(explicitPartial, available) : undefined;
 
@@ -538,11 +575,14 @@ function handleExplicitPartialCall(ctx: ModifierContext, explicitPartial: string
  */
 function handleImplicitScopeCall(ctx: ModifierContext, fnName: string): void {
     const pageContext = getGlobalPageContext();
-    const partialId = findPartialScope(ctx.el);
+    const partialScopes = findPartialScopes(ctx.el);
     let pageFunction: ((...args: unknown[]) => unknown) | undefined;
 
-    if (partialId) {
-        pageFunction = pageContext.getScopedFunction(fnName, partialId);
+    for (const scopeToken of partialScopes) {
+        pageFunction = pageContext.getScopedFunction(fnName, scopeToken);
+        if (pageFunction) {
+            break;
+        }
     }
 
     pageFunction ??= pageContext.getFunction(fnName);
@@ -564,13 +604,17 @@ function handleImplicitScopeCall(ctx: ModifierContext, fnName: string): void {
         return;
     }
 
+    if (deferUntilModulesLoaded(ctx)) {
+        return;
+    }
+
     const available = pageContext.getExportedFunctions();
     const suggestion = __DEV__ ? findClosestMatch(fnName, available) : undefined;
 
-    reportDiagnostic({kind: 'handler-not-found', name: fnName, source: 'p-on', context: partialId ?? undefined});
+    reportDiagnostic({kind: 'handler-not-found', name: fnName, source: 'p-on', context: partialScopes[0]});
 
     let message = `[DOMBinder] Function "${fnName}" not found.`;
-    if (partialId) {
+    if (partialScopes.length > 0) {
         message += ` (searched partial scope and global)`;
     }
     message += ` Did you forget to export it?`;

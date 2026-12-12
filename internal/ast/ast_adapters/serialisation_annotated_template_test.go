@@ -197,7 +197,7 @@ func TestGoGeneratorAnnotationFieldsArePersistedOrListed(t *testing.T) {
 		"OriginalSourcePath", "OriginalPackageAlias", "FieldTag", "SourceInvocationKey", "Srcset",
 		"Stringability", "IsStatic", "NeedsCSRF", "NeedsRuntimeSafetyCheck", "IsStructurallyStatic",
 		"IsPointerToStringable", "IsCollectionCall", "IsHybridCollection", "IsMapAccess",
-		"IsTypeInstantiation", "IsFullyPrerenderable",
+		"IsTypeInstantiation", "IsFullyPrerenderable", "CollectionKind",
 	}
 	nonPersisted := []string{"DynamicCollectionInfo", "StaticCollectionLiteral", "StaticCollectionData"}
 	annotationType := reflect.TypeFor[ast_domain.GoGeneratorAnnotation]()

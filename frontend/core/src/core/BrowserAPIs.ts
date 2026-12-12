@@ -77,6 +77,9 @@ export interface WindowOperations {
     /** Replaces the current history entry. */
     historyReplaceState(data: unknown, unused: string, url: string): void;
 
+    /** Moves one entry back in the browser history. */
+    historyBack(): void;
+
     /** Returns the current history state. */
     getHistoryState(): unknown;
 
@@ -212,6 +215,10 @@ export const browserWindowOperations: WindowOperations = {
     /** Replaces the current history entry. */
     historyReplaceState(data: unknown, unused: string, url: string): void {
         window.history.replaceState(data, unused, url);
+    },
+
+    historyBack(): void {
+        window.history.back();
     },
 
     /** Returns the current history state. */

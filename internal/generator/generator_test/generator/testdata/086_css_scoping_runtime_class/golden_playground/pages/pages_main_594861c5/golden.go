@@ -37,7 +37,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -56,7 +56,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_modal_wrapper_d5dc2916Data_modal_wrapper_e8c3f9d3, partials_modal_wrapper_d5dc2916Meta_modal_wrapper_e8c3f9d3, partials_modal_wrapper_d5dc2916Err_modal_wrapper_e8c3f9d3 := partials_modal_wrapper_d5dc2916.Render(r, props_modal_wrapper_e8c3f9d3)
 	if partials_modal_wrapper_d5dc2916Err_modal_wrapper_e8c3f9d3 != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_modal_wrapper_d5dc2916Err_modal_wrapper_e8c3f9d3.Error(), "R002", "", "Partial Render() error for partials_modal_wrapper_d5dc2916", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_modal_wrapper_d5dc2916Err_modal_wrapper_e8c3f9d3}, diagnostics
 	}
 	_ = partials_modal_wrapper_d5dc2916Data_modal_wrapper_e8c3f9d3
 	_ = partials_modal_wrapper_d5dc2916Meta_modal_wrapper_e8c3f9d3
@@ -119,6 +119,7 @@ func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.TagName = "h1"
 	staticNode_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
 	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
@@ -126,10 +127,12 @@ func init() {
 	staticNode_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_1_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_1_child_0.NodeType = pikoruntime.NodeText
+	staticNode_1_child_0.IsHoisted = true
 	staticNode_1_child_0.TextContent = "CSS Scoping Runtime Class Test"
 	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_0)
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
+	staticNode_2.IsHoisted = true
 	staticNode_2.TagName = "p"
 	staticNode_2.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
 	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
@@ -137,11 +140,13 @@ func init() {
 	staticNode_2.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_2_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_2_child_0.NodeType = pikoruntime.NodeText
+	staticNode_2_child_0.IsHoisted = true
 	staticNode_2_child_0.TextContent = "Tests that CSS rules with runtime-added classes are scoped correctly."
 	staticNode_2.Children = append(staticNode_2.Children, staticNode_2_child_0)
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_modal_wrapper_d5dc2916"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "modal-wrapper"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2"}, pikoruntime.HTMLAttribute{Name: "class", Value: "modal-wrapper"}}
 	staticNode_3 = &pikoruntime.TemplateNode{}
 	staticNode_3.NodeType = pikoruntime.NodeElement
+	staticNode_3.IsHoisted = true
 	staticNode_3.TagName = "div"
 	staticNode_3.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
 	staticNode_3.Attributes = append(staticNode_3.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_modal_wrapper_d5dc2916"})
@@ -149,6 +154,7 @@ func init() {
 	staticNode_3.Attributes = append(staticNode_3.Attributes, pikoruntime.HTMLAttribute{Name: "class", Value: "modal-backdrop"})
 	staticNode_4 = &pikoruntime.TemplateNode{}
 	staticNode_4.NodeType = pikoruntime.NodeElement
+	staticNode_4.IsHoisted = true
 	staticNode_4.TagName = "div"
 	staticNode_4.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
 	staticNode_4.Attributes = append(staticNode_4.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_modal_wrapper_d5dc2916"})
@@ -157,6 +163,7 @@ func init() {
 	staticNode_4.Children = make([]*pikoruntime.TemplateNode, 0, 3)
 	staticNode_4_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_4_child_0.NodeType = pikoruntime.NodeElement
+	staticNode_4_child_0.IsHoisted = true
 	staticNode_4_child_0.TagName = "h2"
 	staticNode_4_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
 	staticNode_4_child_0.Attributes = append(staticNode_4_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_modal_wrapper_d5dc2916"})
@@ -164,11 +171,13 @@ func init() {
 	staticNode_4_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_4_child_0_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_4_child_0_child_0.NodeType = pikoruntime.NodeText
+	staticNode_4_child_0_child_0.IsHoisted = true
 	staticNode_4_child_0_child_0.TextContent = "Modal Title"
 	staticNode_4_child_0.Children = append(staticNode_4_child_0.Children, staticNode_4_child_0_child_0)
 	staticNode_4.Children = append(staticNode_4.Children, staticNode_4_child_0)
 	staticNode_4_child_1 = &pikoruntime.TemplateNode{}
 	staticNode_4_child_1.NodeType = pikoruntime.NodeElement
+	staticNode_4_child_1.IsHoisted = true
 	staticNode_4_child_1.TagName = "p"
 	staticNode_4_child_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
 	staticNode_4_child_1.Attributes = append(staticNode_4_child_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_modal_wrapper_d5dc2916"})
@@ -176,11 +185,13 @@ func init() {
 	staticNode_4_child_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_4_child_1_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_4_child_1_child_0.NodeType = pikoruntime.NodeText
+	staticNode_4_child_1_child_0.IsHoisted = true
 	staticNode_4_child_1_child_0.TextContent = "Modal content goes here."
 	staticNode_4_child_1.Children = append(staticNode_4_child_1.Children, staticNode_4_child_1_child_0)
 	staticNode_4.Children = append(staticNode_4.Children, staticNode_4_child_1)
 	staticNode_4_child_2 = &pikoruntime.TemplateNode{}
 	staticNode_4_child_2.NodeType = pikoruntime.NodeElement
+	staticNode_4_child_2.IsHoisted = true
 	staticNode_4_child_2.TagName = "button"
 	staticNode_4_child_2.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
 	staticNode_4_child_2.Attributes = append(staticNode_4_child_2.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_modal_wrapper_d5dc2916"})
@@ -189,6 +200,7 @@ func init() {
 	staticNode_4_child_2.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_4_child_2_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_4_child_2_child_0.NodeType = pikoruntime.NodeText
+	staticNode_4_child_2_child_0.IsHoisted = true
 	staticNode_4_child_2_child_0.TextContent = "Close"
 	staticNode_4_child_2.Children = append(staticNode_4_child_2.Children, staticNode_4_child_2_child_0)
 	staticNode_4.Children = append(staticNode_4.Children, staticNode_4_child_2)

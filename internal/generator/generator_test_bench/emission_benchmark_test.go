@@ -25,23 +25,24 @@ import (
 	"path/filepath"
 	"runtime"
 	"testing"
-	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+
 	"piko.sh/piko/internal/annotator/annotator_dto"
-	"piko.sh/piko/internal/config"
 	generator_adapters_driven_code_emitter_go_literal "piko.sh/piko/internal/generator/generator_adapters/driven_code_emitter_go_literal"
 	"piko.sh/piko/internal/generator/generator_domain"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/midend/midend_adapters"
+	"piko.sh/piko/internal/midend/midend_domain"
+	"piko.sh/piko/internal/midend/midend_dto"
 	"piko.sh/piko/internal/render/render_domain"
 )
 
 func BenchmarkComponentArtefactBuilder_Build(b *testing.B) {
 	policies := map[string]generator_dto.EmissionPolicy{
-		"hoisting":     generator_dto.InterpretedPolicy(generator_dto.EmissionSettings{StaticHoisting: config.CompilerEnableStaticHoisting, FoldClassObjects: true, FoldStyleObjects: true}),
-		"prerendering": generator_dto.InterpretedPolicy(generator_dto.EmissionSettings{StaticHoisting: config.CompilerEnableStaticHoisting, Prerendering: true, FoldClassObjects: true, FoldStyleObjects: true}),
+		"hoisting":     generator_dto.InterpretedPolicy(generator_dto.EmissionSettings{StaticHoisting: midend_dto.AllKinds, FoldClassObjects: midend_dto.AllKinds, FoldStyleObjects: midend_dto.AllKinds}),
+		"prerendering": generator_dto.InterpretedPolicy(generator_dto.EmissionSettings{StaticHoisting: midend_dto.AllKinds, Prerendering: midend_dto.KindsOf(midend_dto.ComponentPage, midend_dto.ComponentPartial), FoldClassObjects: midend_dto.AllKinds, FoldStyleObjects: midend_dto.AllKinds}),
 	}
 	entries, err := os.ReadDir("./testdata")
 	require.NoError(b, err)
@@ -57,17 +58,17 @@ func BenchmarkComponentArtefactBuilder_Build(b *testing.B) {
 				components := len(annotation.ComponentResults)
 				var before, after runtime.MemStats
 				runtime.ReadMemStats(&before)
-				started := time.Now()
+				var iterations int
 				b.ReportAllocs()
 				for b.Loop() {
 					if _, _, buildErr := builder.Build(b.Context(), annotation, policy); buildErr != nil {
 						b.Fatal(buildErr)
 					}
+					iterations++
 				}
-				elapsed := time.Since(started)
 				runtime.ReadMemStats(&after)
-				runs := float64(b.N) * float64(components)
-				b.ReportMetric(float64(elapsed.Nanoseconds())/runs, "ns/component")
+				runs := float64(iterations) * float64(components)
+				b.ReportMetric(float64(b.Elapsed().Nanoseconds())/runs, "ns/component")
 				b.ReportMetric(float64(after.Mallocs-before.Mallocs)/runs, "allocs/component")
 				b.ReportMetric(float64(components), "components")
 			})
@@ -87,7 +88,7 @@ func annotateForEmission(b testing.TB, tc testCase) (*annotator_dto.ProjectAnnot
 	require.NotNil(b, annotation)
 	resolver := stack.generatorService.Resolver()
 	factory := generator_adapters_driven_code_emitter_go_literal.NewEmitterFactory()
-	builder, err := generator_domain.NewComponentArtefactBuilder(factory, render_domain.NewRenderOrchestrator(nil, nil, nil, nil), generator_domain.DisabledPKJSEmitter(), nil, resolver.GetBaseDir(), resolver.GetModuleName())
+	builder, err := generator_domain.NewComponentArtefactBuilder(factory, midend_adapters.NewStaticRendererAdapter(render_domain.NewRenderOrchestrator(nil, nil, nil, nil)), generator_domain.DisabledPKJSEmitter(), nil, resolver.GetBaseDir(), resolver.GetModuleName())
 	require.NoError(b, err)
 	return annotation, builder
 }
@@ -103,30 +104,30 @@ var (
 
 func TestRun_StaysWithinItsAllocationBudget(t *testing.T) {
 	policy := generator_dto.InterpretedPolicy(generator_dto.EmissionSettings{
-		StaticHoisting: config.CompilerEnableStaticHoisting, Prerendering: true, FoldClassObjects: true, FoldStyleObjects: true,
+		StaticHoisting: midend_dto.AllKinds, Prerendering: midend_dto.KindsOf(midend_dto.ComponentPage, midend_dto.ComponentPartial), FoldClassObjects: midend_dto.AllKinds, FoldStyleObjects: midend_dto.AllKinds,
 	})
-	renderer := render_domain.NewRenderOrchestrator(nil, nil, nil, nil)
+	renderer := midend_adapters.NewStaticRendererAdapter(render_domain.NewRenderOrchestrator(nil, nil, nil, nil))
+	deps := midend_domain.DefaultCompilerDependencies(renderer)
+	midendPolicy := generator_domain.MidendPolicyFromEmissionSettings(policy.EmissionSettings)
 	for fixture, budget := range runAllocationBudgets {
 		t.Run(fixture, func(t *testing.T) {
 			annotation, _ := annotateForEmission(t, testCase{Name: fixture, Path: filepath.Join("./testdata", fixture)})
-			inputs := make([]optimisation.Input, 0, len(annotation.ComponentResults))
+			inputs := make([]midend_dto.CompileRequest, 0, len(annotation.ComponentResults))
 			for hashedName, result := range annotation.ComponentResults {
 				component := annotation.VirtualModule.ComponentsByHash[hashedName]
-				passes, err := optimisation.Select(policy, optimisation.ComponentKindOf(generator_dto.GenerateRequest{IsPage: component.IsPage}))
-				require.NoError(t, err)
-				inputs = append(inputs, optimisation.Input{
+				inputs = append(inputs, midend_dto.CompileRequest{
 					Template:      result.AnnotatedAST,
 					MainComponent: component,
 					Components:    annotation.VirtualModule.ComponentsByHash,
 					ClientScripts: result.ClientScriptFacts,
-					ComponentHash: hashedName,
-					Passes:        passes,
+					Policy:        midendPolicy,
+					Kind:          generator_dto.ComponentKindOf(generator_dto.GenerateRequest{IsPage: component.IsPage}),
 				})
 			}
 
 			allocations := testing.AllocsPerRun(20, func() {
 				for _, input := range inputs {
-					_, err := optimisation.Run(t.Context(), renderer, input)
+					_, err := midend_domain.Compile(t.Context(), deps, input)
 					require.NoError(t, err)
 				}
 			})

@@ -272,7 +272,8 @@ func (s *BM25Scorer) calculateLengthNorm(documentID uint32, reader IndexReaderPo
 
 // scoreTerms calculates the total BM25 score across all query terms.
 //
-// Takes uniqueTerms (map[string]bool) which contains the unique terms to score.
+// Takes uniqueTerms ([]string) which contains the unique terms to score, in the fixed
+// order their scores are summed.
 // Takes documentID (uint32) which identifies the document to score.
 // Takes lengthNorm (float64) which provides the length normalisation factor.
 // Takes reader (IndexReaderPort) which provides access to the index.
@@ -282,7 +283,7 @@ func (s *BM25Scorer) calculateLengthNorm(documentID uint32, reader IndexReaderPo
 // Returns error when the context is cancelled.
 func (s *BM25Scorer) scoreTerms(
 	ctx context.Context,
-	uniqueTerms map[string]bool,
+	uniqueTerms []string,
 	documentID uint32,
 	lengthNorm float64,
 	reader IndexReaderPort,
@@ -295,7 +296,7 @@ func (s *BM25Scorer) scoreTerms(
 
 	fieldWeights := buildFieldWeightMap(config)
 
-	for term := range uniqueTerms {
+	for _, term := range uniqueTerms {
 		select {
 		case <-ctx.Done():
 			return ScoreResult{}, ctx.Err()
@@ -338,7 +339,7 @@ func (s *BM25Scorer) scoreTermsWithExplanation(
 
 	var totalScore float64
 
-	for term := range uniqueTerms {
+	for _, term := range uniqueTerms {
 		select {
 		case <-ctx.Done():
 			return 0, ctx.Err()
@@ -504,15 +505,25 @@ type termScoreResult struct {
 	score float64
 }
 
-// deduplicateTerms removes duplicate terms from a query.
+// deduplicateTerms removes duplicate terms from a query, keeping each term's first
+// position.
+//
+// The order is fixed so that the per-term scores are always summed in the same order.
+// Floating-point addition is not associative, so summing in map order gave one document
+// slightly different scores from one search to the next and reordered results.
 //
 // Takes queryTerms ([]string) which contains the search terms to deduplicate.
 //
-// Returns map[string]bool which contains the unique terms as keys.
-func deduplicateTerms(queryTerms []string) map[string]bool {
-	uniqueTerms := make(map[string]bool)
+// Returns []string which holds the unique terms in query order.
+func deduplicateTerms(queryTerms []string) []string {
+	seen := make(map[string]struct{}, len(queryTerms))
+	uniqueTerms := make([]string, 0, len(queryTerms))
 	for _, term := range queryTerms {
-		uniqueTerms[term] = true
+		if _, duplicate := seen[term]; duplicate {
+			continue
+		}
+		seen[term] = struct{}{}
+		uniqueTerms = append(uniqueTerms, term)
 	}
 	return uniqueTerms
 }

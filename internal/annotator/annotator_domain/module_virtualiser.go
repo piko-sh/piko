@@ -137,6 +137,10 @@ type virtualisationContext struct {
 	// rewriting so the overlay reuses it.
 	printed map[string][]byte
 
+	// defaultRenderComponents records which components had no user-authored Render function
+	// before default boilerplate was injected.
+	defaultRenderComponents map[string]bool
+
 	// entryPoints holds the entry points to check for virtualisation.
 	entryPoints []annotator_dto.EntryPoint
 }
@@ -187,23 +191,26 @@ func (mv *ModuleVirtualiser) Virtualise(
 	l.Internal(ctx, "Received component graph.", logger_domain.Int("components", len(graph.Components)), logger_domain.Int("go_files", len(originalGoFiles)))
 
 	vCtx := &virtualisationContext{
-		graph:           graph,
-		originalGoFiles: originalGoFiles,
-		resolver:        mv.resolver,
-		pathsConfig:     mv.pathsConfig,
-		entryPoints:     entryPoints,
-		memo:            mv.memo,
-		printed:         make(map[string][]byte, len(graph.Components)),
+		graph:                   graph,
+		originalGoFiles:         originalGoFiles,
+		resolver:                mv.resolver,
+		pathsConfig:             mv.pathsConfig,
+		entryPoints:             entryPoints,
+		memo:                    mv.memo,
+		printed:                 make(map[string][]byte, len(graph.Components)),
+		defaultRenderComponents: make(map[string]bool, len(graph.Components)),
 		virtualModule: &annotator_dto.VirtualModule{
-			SourceOverlay:      make(map[string][]byte, len(originalGoFiles)+len(graph.Components)),
-			ComponentsByGoPath: make(map[string]*annotator_dto.VirtualComponent, len(graph.Components)),
-			ComponentsByHash:   make(map[string]*annotator_dto.VirtualComponent, len(graph.Components)),
-			Graph:              graph,
-			ActionManifest:     nil,
-			Diagnostics:        nil,
-			GoSourceDigest:     "",
-			GoSourceHashes:     nil,
-			DeclarationMoves:   nil,
+			SourceOverlay:       make(map[string][]byte, len(originalGoFiles)+len(graph.Components)),
+			ComponentsByGoPath:  make(map[string]*annotator_dto.VirtualComponent, len(graph.Components)),
+			ComponentsByHash:    make(map[string]*annotator_dto.VirtualComponent, len(graph.Components)),
+			Graph:               graph,
+			ActionManifest:      nil,
+			ScopeTable:          nil,
+			Diagnostics:         nil,
+			GoSourceDigest:      "",
+			GoSourceHashes:      nil,
+			DeclarationMoves:    nil,
+			ClientRuntimeActive: false,
 		},
 	}
 
@@ -232,6 +239,9 @@ func (vc *virtualisationContext) injectDefaultBoilerplateFuncs(ctx context.Conte
 	l.Internal(ctx, "[VIRTUALISER-STEP 1/4] Injecting default boilerplate functions...")
 
 	for hashedName, parsedComp := range vc.graph.Components {
+		vc.defaultRenderComponents[hashedName] = parsedComp.Script == nil ||
+			parsedComp.Script.AST == nil ||
+			!hasFuncDecl(parsedComp.Script.AST, renderFuncName)
 		vc.graph.Components[hashedName] = withDefaultBoilerplate(parsedComp)
 	}
 	return nil
@@ -286,9 +296,17 @@ func (vc *virtualisationContext) createVirtualComponents(ctx context.Context) {
 	moduleName := vc.resolver.GetModuleName()
 	baseDir := vc.resolver.GetBaseDir()
 
+	components := make([]*annotator_dto.VirtualComponent, 0, len(vc.graph.Components))
 	for hashedName, parsedComp := range vc.graph.Components {
 		virtualComp := vc.buildVirtualComponent(ctx, hashedName, parsedComp, metadata, moduleName, baseDir)
 		vc.virtualModule.ComponentsByHash[hashedName] = virtualComp
+		components = append(components, virtualComp)
+	}
+
+	scopeTable := annotator_dto.BuildScopeTable(components)
+	vc.virtualModule.ScopeTable = scopeTable
+	for _, virtualComp := range components {
+		virtualComp.ShortScopeID = scopeTable.TokenFor(virtualComp.HashedName)
 	}
 }
 
@@ -438,6 +456,7 @@ func (vc *virtualisationContext) buildVirtualComponent(
 		Source:                 parsedComp,
 		RewrittenScriptAST:     nil,
 		HashedName:             hashedName,
+		ShortScopeID:           "",
 		CanonicalGoPackagePath: filepath.ToSlash(filepath.Join(moduleName, targetSubDir, hashedName)),
 		VirtualGoFilePath:      filepath.Join(baseDir, targetSubDir, hashedName, "generated.go"),
 		PartialName:            partialName,
@@ -452,9 +471,18 @@ func (vc *virtualisationContext) buildVirtualComponent(
 		ErrorStatusCodeMin:     meta.errorStatusCodeMin[parsedComp.SourcePath],
 		ErrorStatusCodeMax:     meta.errorStatusCodeMax[parsedComp.SourcePath],
 		IsCatchAllError:        meta.isCatchAllError[parsedComp.SourcePath],
+		HasPrimitiveQueryProps: false,
 		VirtualInstances:       meta.virtualInstances[parsedComp.SourcePath],
 		PikoAliasToHash:        nil,
 		DeclarationSourceMap:   nil,
+		PureRenderSummary:      nil,
+		RenderPurity: annotator_dto.RenderPurityFacts{
+			SafeStringFields: nil,
+			IsDefaultRender:  false,
+			ReturnsEmptyMeta: false,
+			ReturnsNilError:  false,
+			IsSideEffectFree: false,
+		},
 	}
 }
 
@@ -672,6 +700,9 @@ func (vc *virtualisationContext) rewriteAllScriptASTs(ctx context.Context) error
 		virtualComp.RewrittenScriptAST = rewrite.rewritten
 		virtualComp.PikoAliasToHash = rewrite.aliasMap()
 		virtualComp.DeclarationSourceMap = rewrite.sourceMap
+		virtualComp.RenderPurity = rewrite.renderPurity
+		virtualComp.PureRenderSummary = rewrite.pureRenderSummary
+		virtualComp.HasPrimitiveQueryProps = rewrite.hasPrimitiveQueryProps
 		vc.printed[hashedName] = rewrite.printed
 		if _, exists := vc.virtualModule.ComponentsByGoPath[virtualComp.CanonicalGoPackagePath]; exists {
 			return fmt.Errorf("internal error: duplicate canonical Go package path detected (%s): %s", hashedName, virtualComp.CanonicalGoPackagePath)
@@ -703,12 +734,16 @@ func (vc *virtualisationContext) rewriteComponent(ctx context.Context, virtualCo
 		return nil, fmt.Errorf("failed to print virtual Go file for '%s': %w", virtualComp.Source.SourcePath, err)
 	}
 	printed := []byte(buffer.String())
+	renderPurity := analyseRenderPurity(rewrittenAST, vc.defaultRenderComponents[virtualComp.HashedName])
 	rewrite := &virtualisedComponent{
-		rewritten:       rewrittenAST,
-		pikoAliasToHash: rewriter.pikoAliasToHash,
-		printed:         printed,
-		sourceMap:       declarationSourceMap(virtualComp.Source.Script, printed),
-		shadowedAliases: shadowedAliases,
+		rewritten:              rewrittenAST,
+		pikoAliasToHash:        rewriter.pikoAliasToHash,
+		printed:                printed,
+		sourceMap:              declarationSourceMap(virtualComp.Source.Script, printed),
+		shadowedAliases:        shadowedAliases,
+		pureRenderSummary:      extractPureRenderSummary(rewrittenAST, renderPurity),
+		renderPurity:           renderPurity,
+		hasPrimitiveQueryProps: hasPrimitiveQueryProps(rewrittenAST),
 	}
 	vc.memo.store(ctx, key, rewrite)
 	return rewrite, nil

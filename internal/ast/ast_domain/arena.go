@@ -19,15 +19,25 @@
 package ast_domain
 
 import (
+	"context"
+	"fmt"
+	"reflect"
+	"runtime"
 	"sync"
 	"sync/atomic"
+
+	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/stablepool"
 )
 
 const (
-	// initialNodeCount is the initial capacity for template nodes in a render arena.
+	// initialNodeCount is the initial capacity for template nodes in a render arena. A new
+	// arena starts small and grows to the pages it renders; the pool keeps the grown slab
+	// while it fits the arena's share of the retained-memory budget.
 	initialNodeCount = 512
 
-	// initialDirectWriters is the initial capacity for the direct writers slice.
+	// initialDirectWriters is the initial capacity for the direct writers slice. It starts
+	// small and grows with the pages rendered, like initialNodeCount.
 	initialDirectWriters = 512
 
 	// initialByteBufs is the initial capacity for the byte buffer slice.
@@ -39,27 +49,60 @@ const (
 	// defaultByteBufCap is the default capacity in bytes for byte buffers.
 	defaultByteBufCap = 512
 
-	// maxNodeCount is the upper limit for the node slice before it is reset.
-	maxNodeCount = initialNodeCount * 8
+	// maxNodeCount is the upper limit for the node slice before it is shrunk back to its
+	// initial size, which protects against memory bloat from very large or hostile pages.
+	// The limit is set high to avoid shrinking and regrowing the slab on heavy pages.
+	maxNodeCount = initialNodeCount * 64
 
-	// maxDirectWriters is the upper limit for direct writer slice capacity.
-	maxDirectWriters = initialDirectWriters * 8
+	// maxDirectWriters is the upper limit for direct writer slice capacity before it is
+	// shrunk. See maxNodeCount for the reasoning.
+	maxDirectWriters = initialDirectWriters * 64
 
-	// maxByteBufs is the maximum number of byte buffers before the pool is reset.
-	maxByteBufs = initialByteBufs * 8
+	// maxByteBufs is the maximum number of byte buffers before the slice is reset. See
+	// maxNodeCount for the reasoning.
+	maxByteBufs = initialByteBufs * 64
 
-	// maxAnnotations is the limit at which the annotations slice is reallocated.
-	maxAnnotations = initialAnnotations * 8
+	// maxAnnotations is the limit at which the annotations slice is reallocated. See
+	// maxNodeCount for the reasoning.
+	maxAnnotations = initialAnnotations * 64
 
-	// maxBucketMultiplier is the growth threshold for slab reallocation. When a bucket
-	// exceeds this multiple of its initial size, it is reset.
-	maxBucketMultiplier = 8
+	// maxBucketMultiplier is the growth threshold for slab reallocation.
+	//
+	// When a bucket grows past this multiple of its initial size, it is reset. See
+	// maxNodeCount for the reasoning.
+	maxBucketMultiplier = 64
 
 	// maxByteBufCapacity is the maximum capacity in bytes before a buffer is reset.
 	maxByteBufCapacity = 64 * 1024
+
+	// arenasKeptPerProcessor sets how many arenas the pool keeps for each processor.
+	//
+	// Two cover a render plus another active request, such as a partial request.
+	arenasKeptPerProcessor = 2
+
+	// DefaultArenaRetainedBytes is the default memory budget for the arenas the pool keeps
+	// across garbage collections. Arenas beyond it come from the overflow, which the garbage
+	// collector can free.
+	DefaultArenaRetainedBytes int64 = 64 << 20
 )
 
 var (
+	// arenaRetainedBytes is the memory budget for the arenas the pool keeps across garbage
+	// collections. A budget below one arena turns pooling off.
+	arenaRetainedBytes atomic.Int64
+
+	// arenaSlabShare is the bytes of node and writer slabs one kept arena may hold after a
+	// reset: the budget divided by the arenas the pool keeps. A larger slab is shrunk back.
+	arenaSlabShare atomic.Int64
+
+	// arenaPoolMutex serialises building the pool on first use.
+	arenaPoolMutex sync.Mutex
+
+	// arenaPoolBuildFailed records that building the pool failed for the current budget, so
+	// later GetArena calls fall back to unpooled arenas without retrying under the mutex or
+	// logging again. Changing the budget or resetting the pool clears it.
+	arenaPoolBuildFailed atomic.Bool
+
 	// childBucketCaps defines the available bucket capacities for child slices.
 	childBucketCaps = [13]int{2, 4, 6, 8, 10, 12, 16, 24, 32, 48, 64, 96, 128}
 
@@ -75,7 +118,7 @@ var (
 	rootNodesBucketCaps = [14]int{1, 2, 4, 6, 8, 10, 12, 16, 24, 32, 48, 64, 96, 128}
 
 	// initialChildCounts holds the initial bucket counts for high-water mark comparisons
-	// during Reset. These values match those used in newRenderArena.
+	// during Reset. These values match those used in initialiseArena.
 	initialChildCounts = [13]int{128, 96, 64, 48, 32, 32, 16, 16, 8, 8, 4, 4, 4}
 
 	// initialAttrCounts holds the initial bucket counts for attribute slab allocation.
@@ -88,27 +131,31 @@ var (
 	// initialRootNodesCounts holds the initial bucket counts for root node slab allocation.
 	initialRootNodesCounts = [14]int{8, 8, 8, 4, 4, 4, 4, 4, 2, 2, 2, 2, 2, 2}
 
-	// arenaPool holds the active sync.Pool for arena instances. Wrapped in atomic.Pointer so
-	// ResetArenaPool can swap in a fresh pool without racing concurrent Get/Put callers (a
-	// direct struct-copy assignment of sync.Pool tears the (local, localSize) pair under the
-	// race detector and crashes in sync.indexLocal).
-	arenaPool atomic.Pointer[sync.Pool]
+	// arenaPool holds the active stablepool for arena instances. Wrapped in atomic.Pointer
+	// so ResetArenaPool can swap in a fresh pool without racing concurrent Get/Put callers.
+	arenaPool atomic.Pointer[stablepool.Pool[RenderArena]]
+
+	// templateNodeSize is the byte size of one TemplateNode in an arena slab.
+	templateNodeSize = int64(reflect.TypeFor[TemplateNode]().Size())
+
+	// directWriterSize is the byte size of one DirectWriter in an arena slab.
+	directWriterSize = int64(reflect.TypeFor[DirectWriter]().Size())
+
+	// runtimeAnnotationSize is the byte size of one RuntimeAnnotation in an arena slab.
+	runtimeAnnotationSize = int64(reflect.TypeFor[RuntimeAnnotation]().Size())
+
+	// nodePointerSize is the byte size of one *TemplateNode slot in a child or root slab.
+	nodePointerSize = int64(reflect.TypeFor[*TemplateNode]().Size())
+
+	// htmlAttributeSize is the byte size of one HTMLAttribute slot in an attribute slab.
+	htmlAttributeSize = int64(reflect.TypeFor[HTMLAttribute]().Size())
+
+	// writerPointerSize is the byte size of one *DirectWriter slot in a writer slab.
+	writerPointerSize = int64(reflect.TypeFor[*DirectWriter]().Size())
 )
 
 func init() {
-	arenaPool.Store(newArenaPool())
-}
-
-// newArenaPool builds a fresh sync.Pool whose New func returns a default RenderArena.
-// Used by init and ResetArenaPool to populate arenaPool.
-//
-// Returns *sync.Pool which is the freshly constructed pool.
-func newArenaPool() *sync.Pool {
-	return &sync.Pool{
-		New: func() any {
-			return newRenderArena()
-		},
-	}
+	setArenaBudget(DefaultArenaRetainedBytes)
 }
 
 // slabBucket holds pre-allocated backing arrays for slices of a specific capacity.
@@ -127,8 +174,9 @@ type slabBucket[T any] struct {
 // during a single render request. The entire arena is obtained and released as a single
 // unit, rather than managing each allocation separately.
 type RenderArena struct {
-	// ast holds the reusable TemplateAST; typically one per render.
-	ast TemplateAST
+	// Link is the free-list link that stablepool's persistent mode needs to keep the arena
+	// in its pool. It must be the first field.
+	stablepool.Link
 
 	// byteBufs holds byte buffers for DirectWriter operations.
 	byteBufs [][]byte
@@ -158,6 +206,9 @@ type RenderArena struct {
 	// 4, 8, 10, 12, and 16.
 	attributeWriterSlabs [len(attributeWriterBucketCapacities)]slabBucket[[]*DirectWriter]
 
+	// ast holds the reusable TemplateAST; typically one per render.
+	ast TemplateAST
+
 	// byteBufferIndex is the next available index in byteBufs; reset to 0 on arena reset.
 	byteBufferIndex int
 
@@ -172,6 +223,11 @@ type RenderArena struct {
 
 	// astUsed tracks whether the arena's AST has been allocated.
 	astUsed bool
+
+	// heapFallback marks an arena made outside the pool because the pool was full or could
+	// not be built. PutArena leaves these for the garbage collector instead of pooling them,
+	// so a short burst of traffic cannot raise the memory the pool keeps.
+	heapFallback bool
 }
 
 // GetNode returns a zeroed TemplateNode from the arena's slab.
@@ -330,7 +386,7 @@ func (a *RenderArena) GetRootNodesSlice(capacity int) []*TemplateNode {
 }
 
 // Reset clears all indices and resets used objects, preparing the arena for reuse. This
-// is called by PutArena before returning the arena to the pool.
+// is run by the pool when PutArena returns the arena.
 //
 // For DoS protection, slabs that have grown beyond high-water mark limits are shrunk back
 // to initial size. This prevents memory bloat from malicious or pathological requests
@@ -345,6 +401,7 @@ func (a *RenderArena) Reset() {
 	a.resetAnnotations()
 	a.resetAST()
 	a.resetRootNodesSlabs()
+	a.shrinkToShare()
 }
 
 // growNodes doubles the capacity of the node slice.
@@ -608,9 +665,7 @@ func (a *RenderArena) resetByteBufs() {
 
 // resetAnnotations clears all annotations and resets the index to zero.
 func (a *RenderArena) resetAnnotations() {
-	for i := range a.annotationIndex {
-		a.annotations[i] = RuntimeAnnotation{}
-	}
+	clear(a.annotations[:a.annotationIndex])
 	a.annotationIndex = 0
 
 	if len(a.annotations) > maxAnnotations {
@@ -631,54 +686,233 @@ func (a *RenderArena) resetRootNodesSlabs() {
 	}
 }
 
-// GetArena retrieves a RenderArena from the pool.
+// slabBytes returns the total bytes held across all slabs in the arena.
 //
-// Returns *RenderArena which is a reusable arena, either from the pool or newly created.
-func GetArena() *RenderArena {
-	arena, ok := arenaPool.Load().Get().(*RenderArena)
-	if !ok {
-		return newRenderArena()
+// Returns int64 which is the combined slab size in bytes.
+func (a *RenderArena) slabBytes() int64 {
+	total := int64(len(a.nodes))*templateNodeSize +
+		int64(len(a.directWriters))*directWriterSize +
+		int64(len(a.annotations))*runtimeAnnotationSize
+	for index := range a.byteBufs {
+		total += int64(cap(a.byteBufs[index]))
 	}
-	return arena
+	for index := range a.childSlabs {
+		total += int64(len(a.childSlabs[index].backing)*a.childSlabs[index].cap) * nodePointerSize
+	}
+	for index := range a.attributeSlabs {
+		total += int64(len(a.attributeSlabs[index].backing)*a.attributeSlabs[index].cap) * htmlAttributeSize
+	}
+	for index := range a.attributeWriterSlabs {
+		total += int64(len(a.attributeWriterSlabs[index].backing)*a.attributeWriterSlabs[index].cap) * writerPointerSize
+	}
+	for index := range a.rootNodesSlabs {
+		total += int64(len(a.rootNodesSlabs[index].backing)*a.rootNodesSlabs[index].cap) * nodePointerSize
+	}
+	return total
 }
 
-// PutArena returns a RenderArena to the pool after resetting.
+// shrinkToShare drops grown slabs and clears helper scratch when the arena exceeds its
+// share of the retained-memory budget, keeping pooled arenas within budget.
+func (a *RenderArena) shrinkToShare() {
+	if share := arenaSlabShare.Load(); share > 0 && a.slabBytes() > share {
+		initialiseArena(a)
+	}
+}
+
+// GetArena retrieves a RenderArena from the pool.
+//
+// When the pool could not be built it hands out a short-lived arena that the pool does
+// not track. Return every arena with PutArena or PutTree, so its slabs are reused.
+//
+// Returns *RenderArena which is a reusable arena, either from the pool or short-lived.
+func GetArena() *RenderArena {
+	if pool := loadArenaPool(); pool != nil {
+		if arena := pool.Get(); arena != nil {
+			return arena
+		}
+	}
+	return newUnpooledArena()
+}
+
+// PutArena returns a RenderArena to the pool.
+//
+// The pool runs Reset on the arena when it is put back. Short-lived arenas made when the
+// pool could not be built (heapFallback) are left for the garbage collector instead.
 //
 // Takes arena (*RenderArena) which is the arena to return to the pool.
 func PutArena(arena *RenderArena) {
-	if arena == nil {
+	if arena == nil || arena.heapFallback {
 		return
 	}
-	arena.Reset()
-	arenaPool.Load().Put(arena)
-}
-
-// ResetArenaPool atomically swaps in a fresh arena pool for test isolation. Safe to call
-// concurrently with Get/Put.
-func ResetArenaPool() {
-	arenaPool.Store(newArenaPool())
-}
-
-// newRenderArena creates a new arena with default initial sizes.
-//
-// Returns *RenderArena which is a fully initialised arena ready for use.
-func newRenderArena() *RenderArena {
-	a := &RenderArena{
-		nodes:                make([]TemplateNode, initialNodeCount),
-		directWriters:        make([]DirectWriter, initialDirectWriters),
-		byteBufs:             make([][]byte, initialByteBufs),
-		annotations:          make([]RuntimeAnnotation, initialAnnotations),
-		ast:                  TemplateAST{},
-		rootNodesSlabs:       [len(rootNodesBucketCaps)]slabBucket[[]*TemplateNode]{},
-		childSlabs:           [len(childBucketCaps)]slabBucket[[]*TemplateNode]{},
-		attributeSlabs:       [len(attributeBucketCapacities)]slabBucket[[]HTMLAttribute]{},
-		attributeWriterSlabs: [len(attributeWriterBucketCapacities)]slabBucket[[]*DirectWriter]{},
-		byteBufferIndex:      0,
-		directWriterIndex:    0,
-		annotationIndex:      0,
-		nodeIndex:            0,
-		astUsed:              false,
+	pool := arenaPool.Load()
+	if pool == nil {
+		return
 	}
+	pool.Put(arena)
+}
+
+// arenaPoolMax returns the most arenas the pool keeps across garbage collections: a
+// couple per processor, which covers concurrent renders without holding memory for idle
+// bursts, and never more than fresh arenas fit in the retained-memory budget. Each kept
+// arena may then grow to its share of the budget.
+//
+// Returns int which is the growth ceiling, or 0 when the budget holds no arena.
+func arenaPoolMax() int {
+	return min(runtime.GOMAXPROCS(0)*arenasKeptPerProcessor, int(arenaRetainedBytes.Load()/arenaFootprintBytes()))
+}
+
+// SetArenaRetainedBytes sets the memory budget for the arenas the pool keeps across
+// garbage collections and rebuilds the pool. A budget below one arena turns pooling off,
+// so every render gets an arena the garbage collector frees.
+//
+// Takes budget (int64) which is the budget in bytes.
+func SetArenaRetainedBytes(budget int64) {
+	setArenaBudget(budget)
+}
+
+// setArenaBudget updates the retention budget and discards the current pool.
+//
+// Takes budget (int64) which limits retained bytes. Negative budgets count as zero.
+//
+// Concurrency: Budget updates and pool construction share a lock.
+func setArenaBudget(budget int64) {
+	arenaPoolMutex.Lock()
+	defer arenaPoolMutex.Unlock()
+	arenaRetainedBytes.Store(max(budget, 0))
+	if kept := arenaPoolMax(); kept > 0 {
+		arenaSlabShare.Store(arenaRetainedBytes.Load() / int64(kept))
+	} else {
+		arenaSlabShare.Store(0)
+	}
+	arenaPool.Store(nil)
+	arenaPoolBuildFailed.Store(false)
+}
+
+// loadArenaPool builds the arena pool on first use.
+//
+// Returns *stablepool.Pool[RenderArena] which is nil if the budget cannot hold an arena
+// or pool construction fails.
+//
+// Concurrency: Concurrent callers share the pool and serialise its construction.
+func loadArenaPool() *stablepool.Pool[RenderArena] {
+	if pool := arenaPool.Load(); pool != nil {
+		return pool
+	}
+	if arenaPoolBuildFailed.Load() || arenaPoolMax() == 0 {
+		return nil
+	}
+	arenaPoolMutex.Lock()
+	defer arenaPoolMutex.Unlock()
+	if pool := arenaPool.Load(); pool != nil {
+		return pool
+	}
+	if arenaPoolBuildFailed.Load() {
+		return nil
+	}
+	storeFreshArenaPool()
+	return arenaPool.Load()
+}
+
+// arenaFootprintBytes returns the bytes one freshly initialised arena holds in its slabs.
+//
+// Returns int64 which is the footprint, always positive.
+func arenaFootprintBytes() int64 {
+	total := int64(initialNodeCount)*templateNodeSize +
+		int64(initialDirectWriters)*directWriterSize +
+		int64(initialByteBufs)*defaultByteBufCap +
+		int64(initialAnnotations)*runtimeAnnotationSize
+	for index, capacity := range childBucketCaps {
+		total += int64(initialChildCounts[index]*capacity) * nodePointerSize
+	}
+	for index, capacity := range attributeBucketCapacities {
+		total += int64(initialAttrCounts[index]*capacity) * htmlAttributeSize
+	}
+	for index, capacity := range attributeWriterBucketCapacities {
+		total += int64(initialWriterCounts[index]*capacity) * writerPointerSize
+	}
+	for index, capacity := range rootNodesBucketCaps {
+		total += int64(initialRootNodesCounts[index]*capacity) * nodePointerSize
+	}
+	return total
+}
+
+// ResetArenaPool discards the current pool so the next GetArena can build a fresh one.
+//
+// Concurrency: Callers may reset the pool while other goroutines acquire or return
+// arenas.
+func ResetArenaPool() {
+	arenaPoolMutex.Lock()
+	defer arenaPoolMutex.Unlock()
+	arenaPool.Store(nil)
+	arenaPoolBuildFailed.Store(false)
+}
+
+// storeFreshArenaPool replaces the arena pool under arenaPoolMutex.
+//
+// The caller must hold the mutex. If construction fails, the function logs the error
+// once, clears the pool so GetArena can allocate short-lived arenas, and records the
+// failure so later calls do not retry until the budget changes or the pool is reset.
+func storeFreshArenaPool() {
+	if arenaPoolMax() == 0 {
+		arenaPool.Store(nil)
+		return
+	}
+	pool, err := newArenaPool()
+	if err != nil {
+		ctx, l := logger_domain.From(context.Background(), log)
+		l.Error(ctx, "Could not build render arena pool, falling back to unpooled arenas",
+			logger_domain.Error(err))
+		arenaPool.Store(nil)
+		arenaPoolBuildFailed.Store(true)
+		return
+	}
+	arenaPool.Store(pool)
+}
+
+// newArenaPool builds a fresh stablepool of RenderArenas.
+//
+// The pool keeps its arenas across garbage collections, because each one holds large
+// slabs that are costly to rebuild. It keeps at most arenaPoolMax of them; past that, and
+// for arenas returned after a burst, the pool's overflow hands out and takes back arenas
+// the garbage collector can free. An arena a caller never returns therefore costs at most
+// one kept slot and never blocks reuse.
+//
+// Returns *stablepool.Pool[RenderArena] which is the freshly built pool.
+// Returns error when the pool settings are rejected.
+func newArenaPool() (*stablepool.Pool[RenderArena], error) {
+	pool, err := stablepool.New[RenderArena](
+		initialiseArena,
+		(*RenderArena).Reset,
+		1,
+		stablepool.WithGrowth[RenderArena](arenaPoolMax()),
+		stablepool.WithOverflow[RenderArena](),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("creating render arena pool: %w", err)
+	}
+	return pool, nil
+}
+
+// newUnpooledArena creates an arena that is not tracked by the pool. PutArena drops it
+// for the garbage collector.
+//
+// Returns *RenderArena which is a fully initialised, short-lived arena.
+func newUnpooledArena() *RenderArena {
+	arena := new(RenderArena)
+	initialiseArena(arena)
+	arena.heapFallback = true
+	return arena
+}
+
+// initialiseArena allocates the initial slabs on a freshly created arena. The pool calls
+// it once for each arena it creates.
+//
+// Takes a (*RenderArena) which is the zero-valued arena to populate with initial slabs.
+func initialiseArena(a *RenderArena) {
+	a.nodes = make([]TemplateNode, initialNodeCount)
+	a.directWriters = make([]DirectWriter, initialDirectWriters)
+	a.byteBufs = make([][]byte, initialByteBufs)
+	a.annotations = make([]RuntimeAnnotation, initialAnnotations)
 
 	for i := range a.byteBufs {
 		a.byteBufs[i] = make([]byte, 0, defaultByteBufCap)
@@ -699,8 +933,6 @@ func newRenderArena() *RenderArena {
 	for i, bucketCap := range rootNodesBucketCaps {
 		a.rootNodesSlabs[i] = newSlabBucket(initialRootNodesCounts[i], bucketCap, func(c int) []*TemplateNode { return make([]*TemplateNode, 0, c) })
 	}
-
-	return a
 }
 
 // newSlabBucket creates a new slab bucket with pre-allocated slices.

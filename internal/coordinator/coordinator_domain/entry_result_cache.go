@@ -71,8 +71,26 @@ type entryResult struct {
 	// identity it had then, so a missing or added asset invalidates the entry.
 	assetIdentities map[string]string
 
+	// shortScopeID is the deterministic short scope token assigned to this component.
+	shortScopeID string
+
+	// closureFingerprint digests the short scope tokens of this component's import closure.
+	closureFingerprint string
+
 	// diagnostics holds the component's own annotation diagnostics, shared read-only.
 	diagnostics []*ast_domain.Diagnostic
+
+	// pureRenderSummary holds a bounded syntactic pure-value expression summary of the
+	// component's side-effect-free Render Response fields, or nil when unavailable.
+	pureRenderSummary *annotator_dto.PureRenderSummary
+
+	// renderPurity holds strictly syntactic purity facts for the component's Render
+	// function.
+	renderPurity annotator_dto.RenderPurityFacts
+
+	// clientRuntimeActive reports whether the project activated the client runtime when this
+	// entry was annotated.
+	clientRuntimeActive bool
 }
 
 // entryResultCacheItem is one list element of the cache.

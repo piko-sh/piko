@@ -1,0 +1,3 @@
+{
+  "description": "Benchmark fixture: realistic multi-page invoice (60-row table, styled sections, headers). Also golden-tested so the benchmark document cannot silently rot."
+}

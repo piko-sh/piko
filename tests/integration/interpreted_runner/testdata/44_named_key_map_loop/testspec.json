@@ -1,0 +1,7 @@
+{
+  "description": "Tests p-for loops over maps with named key types, which the interpreter must sort through the linked SortedMapKeys helper.",
+  "requestURL": "/main",
+  "expectedStatus": 200,
+  "shouldError": false,
+  "isFragment": false
+}

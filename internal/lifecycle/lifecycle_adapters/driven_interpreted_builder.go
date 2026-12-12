@@ -115,6 +115,10 @@ type InterpretedBuildOrchestrator struct {
 	// artefactByPackagePath maps Go package paths to their generated artefacts.
 	artefactByPackagePath map[string]*generator_domain.EmittedComponent
 
+	// supportPackages maps generated support package paths (such as "dist/svgcatalogue") to
+	// their filename-to-source maps.
+	supportPackages map[string]map[string]string
+
 	// sandboxFactory creates sandboxes for filesystem access within the orchestrator.
 	sandboxFactory safedisk.Factory
 
@@ -187,6 +191,7 @@ func NewInterpretedBuildOrchestrator(
 		interpreterProvider:    dependencies.InterpreterProvider,
 		clock:                  orchestratorClock,
 		artefactByPackagePath:  make(map[string]*generator_domain.EmittedComponent),
+		supportPackages:        make(map[string]map[string]string),
 		sandboxFactory:         dependencies.SandboxFactory,
 		emission:               dependencies.Emission,
 		manifestBuilder: generator_domain.NewManifestBuilder(
@@ -264,8 +269,32 @@ type orchestratorBuildState struct {
 	// artefactByPackagePath maps package paths to generated artefacts.
 	artefactByPackagePath map[string]*generator_domain.EmittedComponent
 
+	// supportPackages maps generated support package paths to filename-to-source maps.
+	supportPackages map[string]map[string]string
+
 	// poolGeneration is the fresh-pool request count the build satisfied.
 	poolGeneration uint64
+}
+
+// supportFileArtefactEmitter is the narrow optional interface implemented by
+// ArtefactEmitters that also emit shared generated support files such as
+// dist/svgcatalogue/svg_catalogue_gen.go.
+type supportFileArtefactEmitter interface {
+	// EmitWithSupportFiles emits components and their shared support files.
+	//
+	// Takes result (*annotator_dto.ProjectAnnotationResult) which supplies the annotated
+	// build.
+	// Takes generation (coordinator_dto.BuildGeneration) which identifies the build
+	// generation.
+	//
+	// Returns []*generator_domain.EmittedComponent which contains the emitted components.
+	// Returns []generator_domain.StagedFile which contains the shared support files.
+	// Returns error which reports an emission failure.
+	EmitWithSupportFiles(
+		ctx context.Context,
+		result *annotator_dto.ProjectAnnotationResult,
+		generation coordinator_dto.BuildGeneration,
+	) ([]*generator_domain.EmittedComponent, []generator_domain.StagedFile, error)
 }
 
 // BuildRunner compiles build artefacts and constructs an interpreted manifest runner.
@@ -293,7 +322,7 @@ func (o *InterpretedBuildOrchestrator) BuildRunner(
 		return o.createEmptyRunner(), nil
 	}
 
-	artefacts, err := o.extractArtefacts(ctx, result, generation)
+	artefacts, supportFiles, err := o.extractArtefacts(ctx, result, generation)
 	if err != nil {
 		return nil, fmt.Errorf("extracting build artefacts: %w", err)
 	}
@@ -319,7 +348,8 @@ func (o *InterpretedBuildOrchestrator) BuildRunner(
 		return nil, fmt.Errorf("preparing interpreter pool: %w", err)
 	}
 
-	progCache, err := o.interpretArtefacts(ctx, pool, sortedArtefacts, manifest)
+	supportPackages := supportFilesToPackages(supportFiles)
+	progCache, err := o.interpretArtefacts(ctx, pool, sortedArtefacts, supportPackages, manifest)
 	if err != nil {
 		return nil, fmt.Errorf("interpreting artefacts: %w", err)
 	}
@@ -329,6 +359,7 @@ func (o *InterpretedBuildOrchestrator) BuildRunner(
 		manifest:               manifest,
 		reverseDependenciesMap: o.buildReverseDependencyMap(sortedArtefacts),
 		artefactByPackagePath:  o.buildArtefactLookupMap(sortedArtefacts),
+		supportPackages:        supportPackages,
 		pool:                   pool,
 		poolGeneration:         poolGeneration,
 	})
@@ -360,7 +391,7 @@ func (o *InterpretedBuildOrchestrator) MarkDirty(
 
 	l.Internal(ctx, "[JIT-MARK-DIRTY] ========== Marking Components Dirty ==========")
 
-	artefacts, err := o.extractMarkDirtyArtefacts(ctx, result, generation)
+	artefacts, supportFiles, err := o.extractMarkDirtyArtefacts(ctx, result, generation)
 	if err != nil {
 		return fmt.Errorf("extracting mark-dirty artefacts: %w", err)
 	}
@@ -372,7 +403,7 @@ func (o *InterpretedBuildOrchestrator) MarkDirty(
 		l.Internal(ctx, "[JIT-MARK-DIRTY] Result covers part of the project; merging into the cached manifest",
 			logger_domain.Int("annotated", len(result.ComponentResults)),
 			logger_domain.Int("components", len(result.VirtualModule.ComponentsByHash)))
-		return o.markArtefactsDirty(ctx, artefacts)
+		return o.markArtefactsDirty(ctx, artefacts, supportFiles)
 	}
 
 	manifest, err := o.buildManifest(ctx, artefacts)
@@ -384,6 +415,7 @@ func (o *InterpretedBuildOrchestrator) MarkDirty(
 	defer o.stateLock.Unlock()
 
 	o.cachedManifest = manifest
+	o.mergeSupportPackages(supportFiles)
 
 	o.updateArtefactLookup(artefacts)
 
@@ -542,7 +574,7 @@ func (o *InterpretedBuildOrchestrator) MarkComponentsDirty(
 
 	l.Internal(ctx, "[JIT-MARK-DIRTY] ========== Marking Components Dirty (targeted) ==========")
 
-	artefacts, err := o.extractMarkDirtyArtefacts(ctx, result, generation)
+	artefacts, supportFiles, err := o.extractMarkDirtyArtefacts(ctx, result, generation)
 	if err != nil {
 		return fmt.Errorf("extracting mark-dirty artefacts: %w", err)
 	}
@@ -550,7 +582,7 @@ func (o *InterpretedBuildOrchestrator) MarkComponentsDirty(
 		return nil
 	}
 
-	return o.markArtefactsDirty(ctx, artefacts)
+	return o.markArtefactsDirty(ctx, artefacts, supportFiles)
 }
 
 // ProactiveRecompile JIT-compiles all components currently in the dirty code cache.
@@ -656,6 +688,8 @@ func (o *InterpretedBuildOrchestrator) RemoveComponent(ctx context.Context, relP
 //
 // Takes artefacts ([]*generator_domain.EmittedComponent) which are the rebuilt
 // components.
+// Takes supportFiles ([]generator_domain.StagedFile) which contains the rebuilt support
+// source files.
 //
 // Returns error when the manifest cannot be built.
 //
@@ -663,6 +697,7 @@ func (o *InterpretedBuildOrchestrator) RemoveComponent(ctx context.Context, relP
 func (o *InterpretedBuildOrchestrator) markArtefactsDirty(
 	ctx context.Context,
 	artefacts []*generator_domain.EmittedComponent,
+	supportFiles []generator_domain.StagedFile,
 ) error {
 	ctx, l := logger_domain.From(ctx, log)
 
@@ -676,6 +711,7 @@ func (o *InterpretedBuildOrchestrator) markArtefactsDirty(
 	}
 
 	o.mergeManifest(manifest)
+	o.mergeSupportPackages(supportFiles)
 
 	o.updateArtefactLookup(artefacts)
 
@@ -732,25 +768,35 @@ func (o *InterpretedBuildOrchestrator) getDefaultLocale() string {
 // emission reuse.
 //
 // Returns []*generator_domain.EmittedComponent which holds the artefacts ready for use.
+// Returns []generator_domain.StagedFile which contains the shared support files.
 // Returns error when emission fails or produces no artefacts.
 func (o *InterpretedBuildOrchestrator) extractArtefacts(
 	ctx context.Context,
 	result *annotator_dto.ProjectAnnotationResult,
 	generation coordinator_dto.BuildGeneration,
-) ([]*generator_domain.EmittedComponent, error) {
+) ([]*generator_domain.EmittedComponent, []generator_domain.StagedFile, error) {
 	ctx, l := logger_domain.From(ctx, log)
 	if o.emission == nil {
-		return nil, errNoEmission
+		return nil, nil, errNoEmission
 	}
-	artefacts, err := o.emission.Emit(ctx, result, generation)
+	var (
+		artefacts    []*generator_domain.EmittedComponent
+		supportFiles []generator_domain.StagedFile
+		err          error
+	)
+	if withSupport, ok := o.emission.(supportFileArtefactEmitter); ok {
+		artefacts, supportFiles, err = withSupport.EmitWithSupportFiles(ctx, result, generation)
+	} else {
+		artefacts, err = o.emission.Emit(ctx, result, generation)
+	}
 	if err != nil {
-		return nil, fmt.Errorf("emitting artefacts to build the runner: %w", err)
+		return nil, nil, fmt.Errorf("emitting artefacts to build the runner: %w", err)
 	}
 	if len(artefacts) == 0 {
-		return nil, errors.New("build result produced no artefacts")
+		return nil, nil, errors.New("build result produced no artefacts")
 	}
 	l.Internal(ctx, "[JIT-BUILD] Emitted artefacts for the build result", logger_domain.Int("artefact_count", len(artefacts)))
-	return artefacts, nil
+	return artefacts, supportFiles, nil
 }
 
 // buildManifest creates a manifest from the given artefacts.
@@ -845,6 +891,8 @@ func (o *InterpretedBuildOrchestrator) interpreterPoolForBuild(ctx context.Conte
 // Takes pool (templater_domain.InterpreterPoolPort) which provides the interpreter.
 // Takes sortedArtefacts ([]*generator_domain.EmittedComponent) which provides the
 // artefacts to compile in dependency order.
+// Takes supportPackages (map[string]map[string]string) which maps supporting package
+// paths to their source files.
 // Takes manifest (*pagecontract_dto.Manifest) which contains the build manifest.
 //
 // Returns map[string]*templater_adapters.PageEntry which maps relative paths to their
@@ -855,6 +903,7 @@ func (o *InterpretedBuildOrchestrator) interpretArtefacts(
 	ctx context.Context,
 	pool templater_domain.InterpreterPoolPort,
 	sortedArtefacts []*generator_domain.EmittedComponent,
+	supportPackages map[string]map[string]string,
 	manifest *pagecontract_dto.Manifest,
 ) (map[string]*templater_adapters.PageEntry, error) {
 	ctx, l := logger_domain.From(ctx, log)
@@ -869,6 +918,7 @@ func (o *InterpretedBuildOrchestrator) interpretArtefacts(
 	if len(packages) == 0 {
 		return make(map[string]*templater_adapters.PageEntry), nil
 	}
+	mergePackageMaps(packages, supportPackages)
 
 	o.discoverUserPackages(ctx, packages, interpreter)
 
@@ -1249,6 +1299,7 @@ func (o *InterpretedBuildOrchestrator) updateOrchestratorState(state orchestrato
 	o.cachedManifest = state.manifest
 	o.reverseDependenciesMap = state.reverseDependenciesMap
 	o.artefactByPackagePath = state.artefactByPackagePath
+	o.supportPackages = state.supportPackages
 	o.dirtyCodeCache = make(map[string][]byte)
 	o.interpreterPool = state.pool
 	o.freshPoolBuilt = max(o.freshPoolBuilt, state.poolGeneration)
@@ -1260,32 +1311,56 @@ func (o *InterpretedBuildOrchestrator) updateOrchestratorState(state orchestrato
 // Takes generation (coordinator_dto.BuildGeneration) which identifies the build for
 // emission reuse.
 //
-// Returns []*generator_domain.EmittedComponent which holds the artefacts, or nil if there
-// are none.
+// Returns []*generator_domain.EmittedComponent which is nil when there are no artefacts.
+// Returns []generator_domain.StagedFile which contains the shared support files.
 // Returns error when emission fails.
 func (o *InterpretedBuildOrchestrator) extractMarkDirtyArtefacts(
 	ctx context.Context,
 	result *annotator_dto.ProjectAnnotationResult,
 	generation coordinator_dto.BuildGeneration,
-) ([]*generator_domain.EmittedComponent, error) {
+) ([]*generator_domain.EmittedComponent, []generator_domain.StagedFile, error) {
 	ctx, l := logger_domain.From(ctx, log)
 	if result.VirtualModule == nil {
 		l.Warn(ctx, "[JIT-MARK-DIRTY] No artefacts to mark dirty")
-		return nil, nil
+		return nil, nil, nil
 	}
 	if o.emission == nil {
-		return nil, errNoEmission
+		return nil, nil, errNoEmission
 	}
-	artefacts, err := o.emission.Emit(ctx, result, generation)
+	var (
+		artefacts    []*generator_domain.EmittedComponent
+		supportFiles []generator_domain.StagedFile
+		err          error
+	)
+	if withSupport, ok := o.emission.(supportFileArtefactEmitter); ok {
+		artefacts, supportFiles, err = withSupport.EmitWithSupportFiles(ctx, result, generation)
+	} else {
+		artefacts, err = o.emission.Emit(ctx, result, generation)
+	}
 	if err != nil {
-		return nil, fmt.Errorf("emitting artefacts to mark dirty: %w", err)
+		return nil, nil, fmt.Errorf("emitting artefacts to mark dirty: %w", err)
 	}
 	if len(artefacts) == 0 {
 		l.Warn(ctx, "[JIT-MARK-DIRTY] No artefacts to mark dirty")
-		return nil, nil
+		return nil, nil, nil
 	}
 	l.Internal(ctx, "[JIT-MARK-DIRTY] Processing artefacts", logger_domain.Int("artefact_count", len(artefacts)))
-	return artefacts, nil
+	return artefacts, supportFiles, nil
+}
+
+// mergeSupportPackages updates o.supportPackages with generated support files from a
+// build. Callers must hold stateLock.
+//
+// Takes supportFiles ([]generator_domain.StagedFile) which contains the generated support
+// files.
+func (o *InterpretedBuildOrchestrator) mergeSupportPackages(supportFiles []generator_domain.StagedFile) {
+	if len(supportFiles) == 0 {
+		return
+	}
+	if o.supportPackages == nil {
+		o.supportPackages = make(map[string]map[string]string)
+	}
+	mergePackageMaps(o.supportPackages, supportFilesToPackages(supportFiles))
 }
 
 // updateArtefactLookup registers the artefacts in the package-path lookup map.
@@ -1499,4 +1574,47 @@ func parseLocalImportPaths(source string, modulePrefix string) []string {
 	}
 
 	return result
+}
+
+// supportFilesToPackages groups generated Go support files by relative package directory.
+//
+// Takes supportFiles ([]generator_domain.StagedFile) which contains the generated support
+// files.
+//
+// Returns map[string]map[string]string which maps package directories to file names and
+// their contents.
+func supportFilesToPackages(supportFiles []generator_domain.StagedFile) map[string]map[string]string {
+	if len(supportFiles) == 0 {
+		return nil
+	}
+	packages := make(map[string]map[string]string)
+	for _, file := range supportFiles {
+		slashed := filepath.ToSlash(file.Path)
+		if !strings.HasSuffix(slashed, ".go") {
+			continue
+		}
+		packageDir := filepath.ToSlash(filepath.Dir(slashed))
+		fileName := filepath.Base(slashed)
+		if packageDir == "." || packageDir == "" || fileName == "" {
+			continue
+		}
+		if packages[packageDir] == nil {
+			packages[packageDir] = make(map[string]string)
+		}
+		packages[packageDir][fileName] = string(file.Content)
+	}
+	return packages
+}
+
+// mergePackageMaps copies package source maps from source into target.
+//
+// Takes target (map[string]map[string]string) which receives the merged package files.
+// Takes source (map[string]map[string]string) which supplies the files to merge.
+func mergePackageMaps(target, source map[string]map[string]string) {
+	for packageDir, files := range source {
+		if target[packageDir] == nil {
+			target[packageDir] = make(map[string]string, len(files))
+		}
+		maps.Copy(target[packageDir], files)
+	}
 }

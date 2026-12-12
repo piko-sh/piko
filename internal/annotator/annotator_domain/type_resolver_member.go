@@ -664,7 +664,7 @@ func (tr *TypeResolver) handleUnknownMember(
 	baseTypeName := goastutil.ASTToTypeString(baseAnn.ResolvedType.TypeExpression, baseAnn.ResolvedType.PackageAlias)
 	message := fmt.Sprintf("Property '%s' does not exist on type '%s'", propName, baseTypeName)
 
-	if propName == "length" && tr.isLenable(ctx, baseAnn.ResolvedType) {
+	if propName == "length" && tr.isLenable(ctx, analysisContext, baseAnn.ResolvedType) {
 		message += ". Did you mean to use the built-in len() function? (e.g., len(variable))"
 		analysisContext.addDiagnosticForExpression(ast_domain.Error, message, n, location.Add(n.RelativeLocation), n.GoAnnotations, annotator_dto.CodeUndefinedMember)
 		return newFallbackAnnotation()

@@ -34,6 +34,9 @@ var (
 	// errNoOptimisedTemplate reports an emission called without the optimisation stage's
 	// result.
 	errNoOptimisedTemplate = errors.New("emission needs the optimisation stage's result")
+
+	// ErrTargetNotLowered reports an unsupported emission target.
+	ErrTargetNotLowered = errors.New("the emitter does not lower this target yet")
 )
 
 // NewEmitterFactory creates a new emitter factory.

@@ -35,7 +35,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -75,6 +75,7 @@ var (
 func init() {
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("<div partial=\"pages_main_594861c5\" p-key=\"r.0\"><h1 partial=\"pages_main_594861c5\" p-key=\"r.0:0\">Event Handler Test</h1><p partial=\"pages_main_594861c5\" p-key=\"r.0:1\"> This button has an action event handler attached. When clicked, it should invoke the &#39;delete_item&#39; action on the server. </p><button partial=\"pages_main_594861c5\" p-key=\"r.0:2\" p-on:click=\"eyJmIjoiZGVsZXRlX2l0ZW0iLCJhIjpbeyJ0IjoicyIsInYiOjEyM31dfQ\"> Delete Item 123 </button></div>")
 }
 func init() {

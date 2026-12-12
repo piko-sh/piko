@@ -336,6 +336,9 @@ func (exp *PartialExpander) processScopedStyleBlock(
 		return fmt.Errorf("fatal error processing entry point scoped CSS: %w", scoped.err)
 	}
 	styleCtx.expCtx.diagnostics = append(styleCtx.expCtx.diagnostics, scoped.diagnostics...)
+	if scoped.styledScopeApplied {
+		styleCtx.expCtx.recordStyledScope(styleCtx.entryPointHashedName, scoped.selectorFilter)
+	}
 	styleCtx.scopedCSSBuilder.WriteString(scoped.css)
 	styleCtx.scopedCSSBuilder.WriteString("\n")
 	*styleCtx.hasScopedStyles = true
@@ -409,6 +412,7 @@ func (*PartialExpander) finaliseExpansion(
 		FlattenedAST:         finalAST,
 		CombinedCSS:          finalCSS,
 		PotentialInvocations: expCtx.getSortedPartialInvocations(),
+		ScopedCSSSummary:     expCtx.scopedCSSSummary(),
 	}
 
 	l.Internal(ctx, "--- [EXPANDER END] Partial Expansion Stage Completed ---",
@@ -435,10 +439,12 @@ func createEmptyExpansionResult(mainComponent *annotator_dto.ParsedComponent) *a
 			RootNodes:         nil,
 			Diagnostics:       nil,
 			SourceSize:        0,
+			DirectBody:        nil,
 			Tidied:            false,
 		},
 		CombinedCSS:          "",
 		PotentialInvocations: nil,
+		ScopedCSSSummary:     annotator_dto.ScopedCSSSummary{StyledScopeIDs: nil, SelectorFilters: nil},
 	}
 }
 
@@ -508,6 +514,7 @@ func finaliseAST(ctx context.Context, rootNodes []*ast_domain.TemplateNode, main
 		RootNodes:         rootNodes,
 		Diagnostics:       mainComponent.Template.Diagnostics,
 		SourceSize:        0,
+		DirectBody:        nil,
 		Tidied:            false,
 	}
 	ast_domain.ValidateAST(finalAST)

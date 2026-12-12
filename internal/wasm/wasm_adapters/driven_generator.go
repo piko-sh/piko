@@ -38,6 +38,7 @@ import (
 	"piko.sh/piko/internal/generator/generator_domain"
 	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/inspector/inspector_dto"
+	"piko.sh/piko/internal/midend/midend_domain"
 	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 	"piko.sh/piko/internal/resolver/resolver_domain"
 	"piko.sh/piko/internal/sourceset/sourceset_domain"
@@ -289,7 +290,8 @@ func (a *GeneratorAdapter) createGeneratorService(
 		Resolver:           newInMemoryResolver(moduleName, baseDir),
 		RegisterEmitter:    NewInMemoryRegisterEmitter(),
 		CodeEmitterFactory: driven_code_emitter_go_literal.NewEmitterFactory(),
-		StaticRenderer:     nil,
+		StaticRenderer:     midend_domain.DisabledStaticRenderer(),
+		SVGCatalogue:       midend_domain.DisabledSVGCatalogue(),
 		CollectionEmitter:  generator_domain.DisabledCollectionEmitter(),
 		SearchIndexEmitter: generator_domain.DisabledSearchIndexEmitter(),
 		PKJSEmitter:        a.pkJSEmitter,

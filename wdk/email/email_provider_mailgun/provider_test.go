@@ -57,12 +57,9 @@ func TestAddRecipients_ReplyTo(t *testing.T) {
 }
 
 const (
-	testDomain = "mg.example.com"
-
-	testAPIKey = "test-api-key"
-
-	testFrom = "noreply@example.com"
-
+	testDomain    = "mg.example.com"
+	testAPIKey    = "test-api-key"
+	testFrom      = "noreply@example.com"
 	failRecipient = "fail@example.org"
 )
 

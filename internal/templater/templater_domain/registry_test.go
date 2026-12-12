@@ -513,3 +513,43 @@ func TestIsolatedRegistry_GetAuthPolicyFunc(t *testing.T) {
 	require.True(t, ok)
 	assert.True(t, present(nil).Required)
 }
+
+func TestIsolatedRegistry_RegisterAndGetDirectRenderFunc(t *testing.T) {
+	t.Parallel()
+
+	registry := templater_domain.NewIsolatedRegistry()
+	packagePath := "test/pages/direct"
+
+	missing, ok := registry.GetDirectRenderFunc(packagePath)
+	assert.False(t, ok)
+	assert.Nil(t, missing)
+
+	registry.RegisterDirectRenderFunc(packagePath, func(
+		_ *templater_dto.RequestData,
+		_ any,
+		ec *ast_domain.DirectEmitContext,
+	) (templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic) {
+		ec.Buf = append(ec.Buf, "<main>ok</main>"...)
+		return templater_dto.InternalMetadata{Title: "Direct"}, nil
+	})
+
+	retrieved, ok := registry.GetDirectRenderFunc(packagePath)
+	require.True(t, ok)
+	require.NotNil(t, retrieved)
+	assert.Contains(t, registry.List(), packagePath)
+
+	ec := ast_domain.NewDirectEmitContext(nil, nil, false)
+	meta, diags := retrieved(nil, nil, &ec)
+	assert.Equal(t, "Direct", meta.Title)
+	assert.Empty(t, diags)
+	assert.Equal(t, "<main>ok</main>", string(ec.Buf))
+
+	registry.Unregister(packagePath)
+	_, ok = registry.GetDirectRenderFunc(packagePath)
+	assert.False(t, ok)
+
+	registry.RegisterDirectRenderFunc(packagePath, retrieved)
+	registry.Clear()
+	_, ok = registry.GetDirectRenderFunc(packagePath)
+	assert.False(t, ok)
+}

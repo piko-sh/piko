@@ -19,7 +19,6 @@
 package driven_code_emitter_go_literal
 
 import (
-	"context"
 	goast "go/ast"
 	"go/token"
 	"testing"
@@ -29,6 +28,9 @@ import (
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/midend/midend_domain"
+	"piko.sh/piko/internal/midend/midend_dto"
 )
 
 func TestEmitChain_SimpleIf(t *testing.T) {
@@ -68,7 +70,7 @@ func TestEmitChain_SimpleIf(t *testing.T) {
 	})
 
 	parentSlice := cachedIdent("nodes")
-	statements, nodesConsumed, diagnostics := ifEmitter.emitChain(context.Background(), node, []*ast_domain.TemplateNode{node}, 0, parentSlice, "", "")
+	statements, nodesConsumed, diagnostics := ifEmitter.emitChain(t.Context(), node, []*ast_domain.TemplateNode{node}, 0, parentSlice, "", "")
 
 	require.NotEmpty(t, statements)
 	assert.Empty(t, diagnostics)
@@ -134,7 +136,7 @@ func TestEmitChain_IfElse(t *testing.T) {
 
 	siblings := []*ast_domain.TemplateNode{ifNode, elseNode}
 	parentSlice := cachedIdent("nodes")
-	statements, nodesConsumed, diagnostics := ifEmitter.emitChain(context.Background(), ifNode, siblings, 0, parentSlice, "", "")
+	statements, nodesConsumed, diagnostics := ifEmitter.emitChain(t.Context(), ifNode, siblings, 0, parentSlice, "", "")
 
 	require.NotEmpty(t, statements)
 	assert.Empty(t, diagnostics)
@@ -221,7 +223,7 @@ func TestEmitChain_IfElseIfElse(t *testing.T) {
 
 	siblings := []*ast_domain.TemplateNode{ifNode, elseIfNode, elseNode}
 	parentSlice := cachedIdent("nodes")
-	statements, nodesConsumed, diagnostics := ifEmitter.emitChain(context.Background(), ifNode, siblings, 0, parentSlice, "", "")
+	statements, nodesConsumed, diagnostics := ifEmitter.emitChain(t.Context(), ifNode, siblings, 0, parentSlice, "", "")
 
 	require.NotEmpty(t, statements)
 	assert.Empty(t, diagnostics)
@@ -327,7 +329,7 @@ func TestEmitChain_MultipleElseIf(t *testing.T) {
 	}
 
 	parentSlice := cachedIdent("nodes")
-	statements, nodesConsumed, diagnostics := ifEmitter.emitChain(context.Background(), nodes[0], nodes, 0, parentSlice, "", "")
+	statements, nodesConsumed, diagnostics := ifEmitter.emitChain(t.Context(), nodes[0], nodes, 0, parentSlice, "", "")
 
 	require.NotEmpty(t, statements)
 	assert.Empty(t, diagnostics)
@@ -390,7 +392,7 @@ func TestEmitChain_WithWhitespace(t *testing.T) {
 
 	siblings := []*ast_domain.TemplateNode{ifNode, whitespaceNode, commentNode, elseNode}
 	parentSlice := cachedIdent("nodes")
-	statements, nodesConsumed, diagnostics := ifEmitter.emitChain(context.Background(), ifNode, siblings, 0, parentSlice, "", "")
+	statements, nodesConsumed, diagnostics := ifEmitter.emitChain(t.Context(), ifNode, siblings, 0, parentSlice, "", "")
 
 	require.NotEmpty(t, statements)
 	assert.Empty(t, diagnostics)
@@ -455,7 +457,7 @@ func TestEmitChain_BrokenChainKey(t *testing.T) {
 
 	siblings := []*ast_domain.TemplateNode{ifNode, elseNode}
 	parentSlice := cachedIdent("nodes")
-	statements, nodesConsumed, diagnostics := ifEmitter.emitChain(context.Background(), ifNode, siblings, 0, parentSlice, "", "")
+	statements, nodesConsumed, diagnostics := ifEmitter.emitChain(t.Context(), ifNode, siblings, 0, parentSlice, "", "")
 
 	require.NotEmpty(t, statements)
 	assert.Empty(t, diagnostics)
@@ -470,6 +472,103 @@ func TestEmitChain_BrokenChainKey(t *testing.T) {
 		}
 	}
 	assert.True(t, foundIf)
+}
+
+func TestEmitChain_ElidedKeysPreservesIfElseIfElse(t *testing.T) {
+	t.Parallel()
+
+	chainKey := &ast_domain.StringLiteral{Value: "email-if-chain"}
+	condA := "condA"
+	condB := "condB"
+
+	ifNode := (&ast_domain.TemplateNode{
+		NodeType: ast_domain.NodeElement,
+		TagName:  "div",
+		Key:      chainKey,
+	}).SetDirective(ast_domain.DirectiveIf, &ast_domain.Directive{
+		Expression: &ast_domain.Identifier{
+			Name: "condA",
+			GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+				BaseCodeGenVarName: &condA,
+				ResolvedType:       &ast_domain.ResolvedTypeInfo{TypeExpression: cachedIdent("bool")},
+			},
+		},
+	})
+
+	elseIfNode := (&ast_domain.TemplateNode{
+		NodeType: ast_domain.NodeElement,
+		TagName:  "div",
+		Key:      &ast_domain.StringLiteral{Value: "email-else-if"},
+	}).SetDirective(ast_domain.DirectiveElseIf, &ast_domain.Directive{
+		ChainKey: chainKey,
+		Expression: &ast_domain.Identifier{
+			Name: "condB",
+			GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+				BaseCodeGenVarName: &condB,
+				ResolvedType:       &ast_domain.ResolvedTypeInfo{TypeExpression: cachedIdent("bool")},
+			},
+		},
+	})
+
+	elseNode := (&ast_domain.TemplateNode{
+		NodeType: ast_domain.NodeElement,
+		TagName:  "div",
+		Key:      &ast_domain.StringLiteral{Value: "email-else"},
+	}).SetDirective(ast_domain.DirectiveElse, &ast_domain.Directive{
+		ChainKey: chainKey,
+	})
+
+	template := &ast_domain.TemplateAST{
+		RootNodes: []*ast_domain.TemplateNode{ifNode, elseIfNode, elseNode},
+	}
+
+	policy := generator_dto.ProductionPolicy(generator_dto.EmissionSettings{
+		ElideHydrationKeys: midend_dto.KindsOf(midend_dto.ComponentEmail),
+	})
+	mainComponent := &annotator_dto.VirtualComponent{
+		HashedName: "email_welcome",
+		IsEmail:    true,
+	}
+	optimised, err := midend_domain.Compile(t.Context(), midend_domain.DefaultCompilerDependencies(nil), midend_dto.CompileRequest{
+		Template:      template,
+		MainComponent: mainComponent,
+		Policy:        policyForSettings(policy.EmissionSettings),
+		Kind:          midend_dto.ComponentEmail,
+	})
+	require.NoError(t, err)
+	require.Len(t, optimised.Tree.Template.RootNodes, 3)
+	require.Nil(t, optimised.Tree.Template.RootNodes[0].Key, "email optimisation elides hydration keys")
+
+	mockEmitter := &emitter{config: EmitterConfig{}, ctx: NewEmitterContext()}
+	stringConv := newStringConverter()
+	binaryEmitter := newBinaryOpEmitter(mockEmitter, nil)
+	expressionEmitter := newExpressionEmitter(mockEmitter, binaryEmitter, stringConv)
+
+	mockAstBuilder := &mockAstBuilder{
+		emitNodeFunc: func(*nodeEmissionContext) ([]goast.Stmt, int, []*ast_domain.Diagnostic) {
+			return []goast.Stmt{&goast.ExprStmt{X: cachedIdent("bodyStmt")}}, 1, nil
+		},
+	}
+
+	ifEmitter := newIfEmitter(mockEmitter, expressionEmitter, mockAstBuilder)
+	siblings := optimised.Tree.Template.RootNodes
+	statements, nodesConsumed, diagnostics := ifEmitter.emitChain(t.Context(), siblings[0], siblings, 0, cachedIdent("nodes"), "", "")
+
+	require.NotEmpty(t, statements)
+	assert.Empty(t, diagnostics)
+	assert.Equal(t, 3, nodesConsumed, "if, else-if, and else must stay linked after hydration key elision")
+
+	var rootIf *goast.IfStmt
+	for _, statement := range statements {
+		if ifStmt, ok := statement.(*goast.IfStmt); ok {
+			rootIf = ifStmt
+			break
+		}
+	}
+	require.NotNil(t, rootIf)
+	elseIfStmt, ok := rootIf.Else.(*goast.IfStmt)
+	require.True(t, ok, "else-if branch must remain chained")
+	require.NotNil(t, elseIfStmt.Else, "else branch must remain chained")
 }
 
 func TestEmitChain_TruthinessWrapping(t *testing.T) {
@@ -534,7 +633,7 @@ func TestEmitChain_TruthinessWrapping(t *testing.T) {
 			})
 
 			parentSlice := cachedIdent("nodes")
-			statements, _, _ := ifEmitter.emitChain(context.Background(), node, []*ast_domain.TemplateNode{node}, 0, parentSlice, "", "")
+			statements, _, _ := ifEmitter.emitChain(t.Context(), node, []*ast_domain.TemplateNode{node}, 0, parentSlice, "", "")
 
 			for _, statement := range statements {
 				if ifStmt, ok := statement.(*goast.IfStmt); ok {
@@ -570,7 +669,7 @@ func TestBuildIfBlock_NilDirective(t *testing.T) {
 	}
 
 	parentSlice := cachedIdent("nodes")
-	ifStmt, prereqs, nodesInChain, diagnostics := ifEmitter.buildIfBlock(context.Background(), node, parentSlice)
+	ifStmt, prereqs, nodesInChain, diagnostics := ifEmitter.buildIfBlock(t.Context(), node, parentSlice)
 
 	assert.Nil(t, ifStmt, "Should return nil for node without p-if")
 	assert.Empty(t, prereqs)

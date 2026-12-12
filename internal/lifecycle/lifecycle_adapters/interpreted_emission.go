@@ -39,14 +39,17 @@ import (
 // Successful emissions store scripts in start order per script ID, so an older emission
 // finishing late cannot overwrite newer code.
 type InterpretedEmission struct {
-	// builder emits each component with a fresh emitter.
-	builder *generator_domain.ComponentArtefactBuilder
-
 	// scripts stores the client scripts of each successful emission.
 	scripts generator_domain.PKScriptStorePort
 
+	// builder emits each component with a fresh emitter.
+	builder *generator_domain.ComponentArtefactBuilder
+
 	// latest holds the newest numbered emission in progress or available for reuse.
 	latest *emissionCall
+
+	// policy fixes the emission settings for the emitter's lifetime.
+	policy generator_dto.EmissionPolicy
 
 	// emissions counts emissions that ran rather than being shared.
 	emissions atomic.Int64
@@ -56,9 +59,6 @@ type InterpretedEmission struct {
 
 	// mu guards latest.
 	mu sync.Mutex
-
-	// policy fixes the emission settings for the emitter's lifetime.
-	policy generator_dto.EmissionPolicy
 }
 
 var (
@@ -100,8 +100,20 @@ type emissionCall struct {
 	// artefacts holds the shared output once done closes.
 	artefacts []*generator_domain.EmittedComponent
 
+	// supportFiles holds generated files shared by the emitted components.
+	supportFiles []generator_domain.StagedFile
+
 	// generation identifies the build.
 	generation coordinator_dto.BuildGeneration
+}
+
+// emissionOutput pairs a build's emitted components with its generated support files.
+type emissionOutput struct {
+	// artefacts holds the emitted components.
+	artefacts []*generator_domain.EmittedComponent
+
+	// supportFiles holds shared generated support files.
+	supportFiles []generator_domain.StagedFile
 }
 
 // Emit builds the component artefacts or shares the latest emission for the same
@@ -122,20 +134,43 @@ func (e *InterpretedEmission) Emit(
 	result *annotator_dto.ProjectAnnotationResult,
 	generation coordinator_dto.BuildGeneration,
 ) ([]*generator_domain.EmittedComponent, error) {
+	artefacts, _, err := e.EmitWithSupportFiles(ctx, result, generation)
+	return artefacts, err
+}
+
+// EmitWithSupportFiles builds the component artefacts and any shared support files (such
+// as dist/svgcatalogue/svg_catalogue_gen.go) or shares the latest emission for the same
+// generation.
+//
+// Takes result (*annotator_dto.ProjectAnnotationResult) which is the build result.
+// Takes generation (coordinator_dto.BuildGeneration) which identifies the build. A zero
+// generation always starts a new emission.
+//
+// Returns []*generator_domain.EmittedComponent which holds the shared artefacts.
+// Returns []generator_domain.StagedFile which holds the shared support files.
+// Returns error when emission fails, reports error diagnostics or waiting is cancelled.
+func (e *InterpretedEmission) EmitWithSupportFiles(
+	ctx context.Context,
+	result *annotator_dto.ProjectAnnotationResult,
+	generation coordinator_dto.BuildGeneration,
+) ([]*generator_domain.EmittedComponent, []generator_domain.StagedFile, error) {
 	call, leader := e.join(generation)
 	if !leader {
 		select {
 		case <-call.done:
-			return call.artefacts, call.err
+			return call.artefacts, call.supportFiles, call.err
 		case <-ctx.Done():
-			return nil, fmt.Errorf("waiting for interpreted emission: %w", context.Cause(ctx))
+			return nil, nil, fmt.Errorf("waiting for interpreted emission: %w", context.Cause(ctx))
 		}
 	}
-	call.artefacts, call.err = goroutine.SafeCall1(ctx, "interpreted-emission", func() ([]*generator_domain.EmittedComponent, error) {
+	output, err := goroutine.SafeCall1(ctx, "interpreted-emission", func() (emissionOutput, error) {
 		return e.emit(ctx, result)
 	})
+	call.artefacts = output.artefacts
+	call.supportFiles = output.supportFiles
+	call.err = err
 	e.finish(call)
-	return call.artefacts, call.err
+	return call.artefacts, call.supportFiles, call.err
 }
 
 // join reuses the latest emission for the requested generation or starts a separate call.
@@ -149,7 +184,7 @@ func (e *InterpretedEmission) Emit(
 // Concurrency: Concurrent calls share only the currently retained generation. Older and
 // unnumbered builds are emitted independently.
 func (e *InterpretedEmission) join(generation coordinator_dto.BuildGeneration) (*emissionCall, bool) {
-	call := &emissionCall{err: nil, done: make(chan struct{}), artefacts: nil, generation: generation}
+	call := &emissionCall{err: nil, done: make(chan struct{}), artefacts: nil, supportFiles: nil, generation: generation}
 	if generation.IsZero() {
 		return call, true
 	}
@@ -169,23 +204,23 @@ func (e *InterpretedEmission) join(generation coordinator_dto.BuildGeneration) (
 //
 // Takes result (*annotator_dto.ProjectAnnotationResult) which is the build result.
 //
-// Returns []*generator_domain.EmittedComponent which holds the artefacts.
+// Returns emissionOutput which holds the components and shared support files.
 // Returns error when building fails, diagnostics contain errors, or storing client
 // scripts fails.
-func (e *InterpretedEmission) emit(ctx context.Context, result *annotator_dto.ProjectAnnotationResult) ([]*generator_domain.EmittedComponent, error) {
+func (e *InterpretedEmission) emit(ctx context.Context, result *annotator_dto.ProjectAnnotationResult) (emissionOutput, error) {
 	generation := e.generations.Add(1)
-	artefacts, diagnostics, err := e.builder.Build(ctx, result, e.policy)
+	artefacts, supportFiles, diagnostics, err := e.builder.BuildWithSupportFiles(ctx, result, e.policy)
 	e.emissions.Add(1)
 	if err != nil {
-		return nil, fmt.Errorf("emitting interpreted artefacts: %w", err)
+		return emissionOutput{}, fmt.Errorf("emitting interpreted artefacts: %w", err)
 	}
 	if err := generator_domain.CheckEmissionDiagnostics(ctx, "", diagnostics); err != nil {
-		return nil, err
+		return emissionOutput{}, err
 	}
 	if err := e.scripts.StoreScripts(ctx, generation, emittedScripts(artefacts)); err != nil {
-		return nil, fmt.Errorf("storing interpreted client scripts: %w", err)
+		return emissionOutput{}, fmt.Errorf("storing interpreted client scripts: %w", err)
 	}
-	return artefacts, nil
+	return emissionOutput{artefacts: artefacts, supportFiles: supportFiles}, nil
 }
 
 // emittedScripts collects the compiled client scripts carried by emitted artefacts.

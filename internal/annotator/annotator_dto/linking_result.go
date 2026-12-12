@@ -35,4 +35,7 @@ type LinkingResult struct {
 
 	// UniqueInvocations contains the partial invocations found during linking.
 	UniqueInvocations []*PartialInvocation
+
+	// ScopedCSSSummary records which component scopes received at least one scoped CSS rule.
+	ScopedCSSSummary ScopedCSSSummary
 }

@@ -27,6 +27,7 @@ import (
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/midend/midend_dto"
 	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 	"piko.sh/piko/internal/render/render_adapters"
 	"piko.sh/piko/internal/render/render_domain"
@@ -53,7 +54,7 @@ func TestRenderAdapter_RenderFromAST_OmitsDocumentWrapper(t *testing.T) {
 	capture := &captureHeadlessRenderer{html: "<p>x</p>"}
 	adapter := NewRenderAdapter(WithHeadlessRenderer(capture))
 
-	response, err := adapter.RenderFromAST(context.Background(), &wasm_dto.RenderFromASTRequest{
+	response, err := adapter.RenderFromAST(t.Context(), &wasm_dto.RenderFromASTRequest{
 		AST:      &ast_domain.TemplateAST{},
 		Metadata: &templater_dto.InternalMetadata{},
 		CSS:      "p { color: red; }",
@@ -73,7 +74,7 @@ func TestRenderAdapter_RenderFromAST_NilASTReturnsBlankHTML(t *testing.T) {
 
 	adapter := NewRenderAdapter()
 
-	response, err := adapter.RenderFromAST(context.Background(), &wasm_dto.RenderFromASTRequest{
+	response, err := adapter.RenderFromAST(t.Context(), &wasm_dto.RenderFromASTRequest{
 		AST: nil, CSS: "x",
 	})
 	require.NoError(t, err)
@@ -86,7 +87,7 @@ func TestRenderAdapter_RenderFromAST_NoRendererConfigured(t *testing.T) {
 	t.Parallel()
 
 	adapter := NewRenderAdapter()
-	response, err := adapter.RenderFromAST(context.Background(), &wasm_dto.RenderFromASTRequest{
+	response, err := adapter.RenderFromAST(t.Context(), &wasm_dto.RenderFromASTRequest{
 		AST: &ast_domain.TemplateAST{},
 	})
 	require.NoError(t, err)
@@ -131,7 +132,6 @@ func TestRenderAdapter_RenderToHTML_RendersTheStageTemplate(t *testing.T) {
 	require.Len(t, rendered.RootNodes, 1)
 	assert.Equal(t, []ast_domain.HTMLAttribute{
 		{Name: "p-ref", Value: "intro"},
-		{Name: "data-pk-partial", Value: "partials_card_1a2b3c4d"},
 		{Name: "title", Value: "say &quot;hi&quot; &amp; &lt;wave&gt;"},
 		{Name: "partial", Value: "partials_card_1a2b3c4d"},
 		{Name: "partial_name", Value: "card"},
@@ -178,7 +178,7 @@ func TestRenderAdapter_Render_PreviewWritesProductionStaticAttributesOnce(t *tes
 	require.NoError(t, err)
 	require.True(t, response.Success, response.Error)
 	assert.Contains(t, response.HTML, `<div partial="pages_home_dab9c3dd" p-key="k" class="a&amp;b">`+
-		`<input partial="pages_home_dab9c3dd" p-key="k:0" p-ref="email" data-pk-partial="pages_home_dab9c3dd" title="x &lt; y" />`+
+		`<input partial="pages_home_dab9c3dd" p-key="k:0" p-ref="email" title="x &lt; y" />`+
 		`<p partial="pages_home_dab9c3dd" p-key="k:1" class="s">T &amp; U</p></div>`)
 }
 
@@ -285,4 +285,27 @@ func TestNewInMemoryAnnotatorService(t *testing.T) {
 	annotator := NewInMemoryAnnotatorService(map[string]string{"pages/home.pk": "<template></template>"}, "playground", nil)
 
 	assert.NotNil(t, annotator)
+}
+
+func TestPreviewComponentKind(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name      string
+		component *annotator_dto.VirtualComponent
+		want      midend_dto.ComponentKind
+	}{
+		{name: "nil defaults to partial", component: nil, want: midend_dto.ComponentPartial},
+		{name: "partial", component: &annotator_dto.VirtualComponent{}, want: midend_dto.ComponentPartial},
+		{name: "page", component: &annotator_dto.VirtualComponent{IsPage: true}, want: midend_dto.ComponentPage},
+		{name: "email takes precedence over page and pdf", component: &annotator_dto.VirtualComponent{IsEmail: true, IsPdf: true, IsPage: true}, want: midend_dto.ComponentEmail},
+		{name: "pdf takes precedence over page", component: &annotator_dto.VirtualComponent{IsPdf: true, IsPage: true}, want: midend_dto.ComponentPDF},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, testCase.want, previewComponentKind(testCase.component))
+		})
+	}
 }

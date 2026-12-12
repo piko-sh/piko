@@ -20,6 +20,7 @@ package layouter_domain
 
 import (
 	"context"
+	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -56,7 +57,7 @@ func breakTestInline(parent *LayoutBox) *LayoutBox {
 func lineTexts(t *testing.T, block *LayoutBox, width float64) [][]string {
 	t.Helper()
 	input := newRootLayoutInput(&mockFontMetrics{}, newLayoutCache(), trackerOrDefault(nil), width, 800)
-	result := layoutInlineContent(context.Background(), block, input)
+	result := layoutInlineContent(t.Context(), block, input)
 	var lines [][]string
 	for _, line := range result.Children {
 		var texts []string
@@ -98,7 +99,7 @@ func TestInlineLayout_LineEndSpaceIsDropped(t *testing.T) {
 	breakTestRun(bold, "bbbbbbb")
 
 	input := newRootLayoutInput(&mockFontMetrics{}, newLayoutCache(), trackerOrDefault(nil), 40, 800)
-	result := layoutInlineContent(context.Background(), block, input)
+	result := layoutInlineContent(t.Context(), block, input)
 
 	require.Len(t, result.Children, 2, "the bold word wraps to a line of its own")
 	assert.Equal(t, "aaa", first.Text)
@@ -112,4 +113,68 @@ func TestInlineLayout_FitToleranceKeepsAnAlmostFittingWordOnTheLine(t *testing.T
 	lines := lineTexts(t, block, 35-0.005)
 
 	assert.Len(t, lines, 1)
+}
+
+type countingMockFontMetrics struct {
+	mockFontMetrics
+	measureCalls int
+}
+
+func (m *countingMockFontMetrics) MeasureText(font FontDescriptor, size float64, text string, direction DirectionType) float64 {
+	m.measureCalls++
+	return m.mockFontMetrics.MeasureText(font, size, text, direction)
+}
+
+func TestInlineLayout_BinarySearchCharacterBreakAndEllipsis(t *testing.T) {
+	t.Parallel()
+
+	t.Run("break-all uses logarithmic measurements on long runs", func(t *testing.T) {
+		t.Parallel()
+
+		metrics := &countingMockFontMetrics{}
+		block := breakTestBlock()
+		block.Style.WordBreak = WordBreakBreakAll
+		breakTestRun(block, strings.Repeat("a", 400))
+
+		input := newRootLayoutInput(metrics, newLayoutCache(), trackerOrDefault(nil), 500, 800)
+		result := layoutInlineContent(t.Context(), block, input)
+
+		require.Len(t, result.Children, 4)
+		assert.Less(t, metrics.measureCalls, 80, "binary search should avoid O(n) measurements per line")
+	})
+
+	t.Run("ellipsis truncation uses logarithmic measurements", func(t *testing.T) {
+		t.Parallel()
+
+		metrics := &countingMockFontMetrics{}
+		block := breakTestBlock()
+		block.Style.WhiteSpace = WhiteSpaceNowrap
+		block.Style.OverflowX = OverflowHidden
+		block.Style.TextOverflow = TextOverflowEllipsis
+		run := breakTestRun(block, strings.Repeat("b", 400))
+
+		input := newRootLayoutInput(metrics, newLayoutCache(), trackerOrDefault(nil), 500, 800)
+		result := layoutInlineContent(t.Context(), block, input)
+
+		require.Len(t, result.Children, 1)
+		assert.True(t, strings.HasSuffix(run.Text, "\u2026"))
+		assert.Less(t, metrics.measureCalls, 25, "binary search ellipsis should measure O(log n) prefixes")
+	})
+
+	t.Run("cancelled context short-circuits cluster wrapping", func(t *testing.T) {
+		t.Parallel()
+
+		ctx, cancel := context.WithCancel(t.Context())
+		cancel()
+
+		metrics := &countingMockFontMetrics{}
+		block := breakTestBlock()
+		block.Style.WordBreak = WordBreakBreakAll
+		breakTestRun(block, strings.Repeat("c", 200))
+
+		input := newRootLayoutInput(metrics, newLayoutCache(), trackerOrDefault(nil), 50, 800)
+		_ = layoutInlineContent(ctx, block, input)
+
+		assert.Zero(t, metrics.measureCalls)
+	})
 }

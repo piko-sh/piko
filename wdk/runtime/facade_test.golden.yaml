@@ -16,7 +16,10 @@ ActionPayload: |- # Kind: Struct
       // Field
       Args []pagecontract_dto.ActionArgument
   }
+AppendClassAttrFromString: func([]uint8, string) []uint8 # Kind: Func
 AppendDiagnostic: func([]*pagecontract_dto.RuntimeDiagnostic, pagecontract_dto.Severity, string, string, string, string, int, int) []*pagecontract_dto.RuntimeDiagnostic # Kind: Func
+AppendMergedClassAttrStrings: func([]uint8, string, string) []uint8 # Kind: Func
+AppendStyleAttrFromString: func([]uint8, string) []uint8 # Kind: Func
 AssetRef: |- # Kind: Struct
   struct {
       // Field
@@ -28,6 +31,44 @@ ClassesFromMapStringBool: func(map[string]bool) string # Kind: Func
 ClassesFromSlice: func([]string) string # Kind: Func
 ClassesFromString: func(string) string # Kind: Func
 Debug: pagecontract_dto.Severity # Kind: Type
+DirectEmitContext: |- # Kind: Struct
+  struct {
+      // Field
+      Buf []uint8
+      // Field
+      Diagnostics []*pagecontract_dto.RuntimeDiagnostic
+      // Field
+      MaxBodyBytes int
+      // Field
+      StripHTMLComments bool
+
+      // (+5 unexported fields)
+
+      // Method
+      Abort(error)
+      // Method
+      BodyExceedsLimit() bool
+      // Method
+      FailPartial(error)
+      // Method
+      Nodes([]*ast_domain.TemplateNode, []ast_domain.HTMLAttribute)
+      // Method
+      Outcome() (error, error)
+      // Method
+      RegisterSVGSymbol(ast_domain.SVGSymbolRef)
+      // Method
+      RegisterSVGSymbols([]ast_domain.SVGSymbolRef)
+      // Method
+      Reset()
+      // Method
+      ResetForRedirect()
+      // Method
+      ResolveLocaleHref(string, string, bool) string
+      // Method
+      SVGHole(*ast_domain.TemplateNode)
+      // Method
+      WriteCSRFAttrs()
+  }
 Directive: |- # Kind: Struct
   struct {
       // Field
@@ -45,13 +86,15 @@ Directive: |- # Kind: Struct
       // Field
       EventModifiers []string
       // Field
+      Type ast_domain.DirectiveType
+      // Field
+      AttributeRange ast_domain.Range
+      // Field
       Location ast_domain.Location
       // Field
       NameLocation ast_domain.Location
       // Field
-      AttributeRange ast_domain.Range
-      // Field
-      Type ast_domain.DirectiveType
+      ChainID uint32
       // Field
       IsStaticEvent bool
 
@@ -61,6 +104,7 @@ Directive: |- # Kind: Struct
 Error: pagecontract_dto.Severity # Kind: Type
 EvaluateLooseEquality: func(interface {}, interface {}) bool # Kind: Func
 EvaluateStrictEquality: func(interface {}, interface {}) bool # Kind: Func
+EvaluateStringTruthiness: func(string) bool # Kind: Func
 EvaluateTruthiness: func(interface {}) bool # Kind: Func
 F: func(interface {}) *i18n_domain.FormatBuilder # Kind: Func
 HTMLAttribute: |- # Kind: Struct
@@ -105,6 +149,7 @@ NodeText: ast_domain.NodeType # Kind: Type
 NodeType: ast_domain.NodeType # Kind: Type
 RegisterASTFunc: func(string, func(*templater_dto.RequestData, interface {}) (*ast_domain.TemplateAST, templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic)) # Kind: Func
 RegisterCachePolicyFunc: func(string, func(*templater_dto.RequestData) templater_dto.CachePolicy) # Kind: Func
+RegisterDirectRenderFunc: func(string, func(*templater_dto.RequestData, interface {}, *ast_domain.DirectEmitContext) (templater_dto.InternalMetadata, []*pagecontract_dto.RuntimeDiagnostic)) # Kind: Func
 RegisterMiddlewareFunc: func(string, func() []func(http.Handler) http.Handler) # Kind: Func
 RegisterSupportedLocalesFunc: func(string, func() []string) # Kind: Func
 RuntimeDiagnostic: |- # Kind: Struct
@@ -132,9 +177,11 @@ TemplateAST: |- # Kind: Struct
       // Field
       SourcePath *string
       // Field
-      ExpiresAtUnixNano *int64
+      DirectBody func(*ast_domain.DirectEmitContext)
       // Field
       Metadata *string
+      // Field
+      ExpiresAtUnixNano *int64
       // Field
       RootNodes []*ast_domain.TemplateNode
       // Field
@@ -144,22 +191,24 @@ TemplateAST: |- # Kind: Struct
       // Field
       Tidied bool
 
-      // (+3 unexported fields)
+      // (+5 unexported fields)
 
       // Method
       Accept(context.Context, ast_domain.Visitor) error
       // Method
       AcceptWithError(ast_domain.VisitorWithError) error
       // Method
-      Clone() *ast_domain.TemplateAST
+      Clone() (*ast_domain.TemplateAST, error)
       // Method
-      DeepClone() *ast_domain.TemplateAST
+      DeepClone() (*ast_domain.TemplateAST, error)
       // Method
       DeepCloneChecked() (*ast_domain.TemplateAST, error)
       // Method
       Find(func(*ast_domain.TemplateNode) bool) *ast_domain.TemplateNode
       // Method
       FindAll(func(*ast_domain.TemplateNode) bool) []*ast_domain.TemplateNode
+      // Method
+      HoldUntilRelease(ast_domain.RenderResource) error
       // Method
       InvalidateQueryContext()
       // Method
@@ -175,15 +224,21 @@ TemplateAST: |- # Kind: Struct
       // Method
       RemoveNodes([]*ast_domain.TemplateNode)
       // Method
+      RequireTree() error
+      // Method
       Reset()
       // Method
       RewriteAnnotations(func(*ast_domain.GoGeneratorAnnotation) *ast_domain.GoGeneratorAnnotation)
       // Method
       SetArena(*ast_domain.RenderArena)
       // Method
+      SetDirectBody(func(*ast_domain.DirectEmitContext), func())
+      // Method
       StreamNodes(context.Context) <-chan *ast_domain.TemplateNode
       // Method
       Walk(func(*ast_domain.TemplateNode) bool)
+      // Method
+      WriteDirectBody(*ast_domain.DirectEmitContext)
   }
 TemplateNode: |- # Kind: Struct
   struct {

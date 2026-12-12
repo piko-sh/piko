@@ -98,7 +98,7 @@ When `:is` resolves to an empty or reserved tag name, Piko skips the element and
 
 | Attribute | Description |
 |---|---|
-| `src` | The path of the image asset. A path that starts with `@/` is relative to your Go module root, so `@/lib/images/hero.jpg` names `lib/images/hero.jpg` in your project. |
+| `src` | The image source. Use `@/lib/images/hero.jpg` to refer to a file relative to your Go module root. See [responsive images](../how-to/assets.md#responsive-images). |
 | `profile` | The name of an image profile declared with `piko.WithAssets`. Its settings act as defaults, and attributes on the element override them. |
 | `widths` | A comma-separated list of widths to generate. |
 | `formats` | A comma-separated list of output formats, such as `webp` or `avif`. The default is `webp`. |

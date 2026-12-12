@@ -120,7 +120,7 @@ func newResolvedContainer(t *testing.T, baseDir string, opts ...Option) *Contain
 func buildTestProject(t *testing.T, baseDir string) {
 	t.Helper()
 
-	require.NoError(t, BuildProject(context.Background(), GenerateModeManifest, newResolvedContainer(t, baseDir)))
+	require.NoError(t, BuildProject(t.Context(), GenerateModeManifest, newResolvedContainer(t, baseDir)))
 }
 
 func TestCheckSQLDiagnostics(t *testing.T) {
@@ -258,7 +258,7 @@ func TestBuildProject_TreatsALayoutInACustomPartialsDirectoryAsAPartial(t *testi
 	require.Len(t, pageFiles, 1)
 	pageCode, err := os.ReadFile(pageFiles[0])
 	require.NoError(t, err)
-	assert.Regexp(t, `"partial_name",\s*Value:\s*"layout"`, string(pageCode),
+	assert.Contains(t, string(pageCode), `partial_name=\"layout\"`,
 		"the layout is named relative to the custom partials directory")
 }
 

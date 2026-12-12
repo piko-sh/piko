@@ -59,6 +59,10 @@ type RenderPageParams struct {
 	// reuses it instead of re-fetching component metadata.
 	ProbeData *render_dto.ProbeData
 
+	// Body is the template's DirectBody rendered ahead by RenderBody, or nil. The renderer
+	// writes it in place of the template's nodes and releases it.
+	Body *render_dto.RenderedBody
+
 	// PageDefinition contains the page metadata including paths used for rendering.
 	PageDefinition templater_dto.PageDefinition
 
@@ -196,6 +200,82 @@ type ManifestRunnerPort interface {
 	GetPageEntry(ctx context.Context, manifestKey string) (PageEntryView, error)
 }
 
+// DirectManifestRunnerPort is an optional extension of ManifestRunnerPort for runners
+// that execute compiled RenderDirect entry points without allocating a TemplateAST.
+type DirectManifestRunnerPort interface {
+	// RunPageDirect runs a page's compiled RenderDirect function straight into emitContext.
+	// When the page has no RenderDirect entry point or must use the AST cache, it returns
+	// handled=false and a nil error so the caller falls back to RunPage.
+	//
+	// Takes pageDefinition (templater_dto.PageDefinition) which specifies the page to run.
+	// Takes request (*http.Request) which provides the HTTP request context.
+	// Takes emitContext (*ast_domain.DirectEmitContext) which receives the rendered body
+	// bytes.
+	//
+	// Returns templater_dto.InternalMetadata which contains rendering metadata.
+	// Returns string which is the component's scoped styling.
+	// Returns bool which reports whether the direct path handled the page.
+	// Returns error when execution fails.
+	RunPageDirect(
+		ctx context.Context,
+		pageDefinition templater_dto.PageDefinition,
+		request *http.Request,
+		emitContext *ast_domain.DirectEmitContext,
+	) (templater_dto.InternalMetadata, string, bool, error)
+
+	// RunPartialDirect runs a partial's compiled RenderDirect function straight into
+	// emitContext. When the partial has no RenderDirect entry point or must use the AST
+	// cache, it returns handled=false and a nil error so the caller falls back to
+	// RunPartial.
+	//
+	// Takes pageDefinition (templater_dto.PageDefinition) which specifies the partial.
+	// Takes request (*http.Request) which provides the HTTP request context.
+	// Takes emitContext (*ast_domain.DirectEmitContext) which receives the rendered body
+	// bytes.
+	//
+	// Returns templater_dto.InternalMetadata which contains rendering metadata.
+	// Returns string which is the component's scoped styling.
+	// Returns bool which reports whether the direct path handled the partial.
+	// Returns error when execution fails.
+	RunPartialDirect(
+		ctx context.Context,
+		pageDefinition templater_dto.PageDefinition,
+		request *http.Request,
+		emitContext *ast_domain.DirectEmitContext,
+	) (templater_dto.InternalMetadata, string, bool, error)
+}
+
+// DirectBodyExecutor is an optional extension of RendererPort that prepares and finishes
+// a pooled DirectEmitContext so a compiled RenderDirect entry point writes straight into
+// the renderer's body buffer with zero TemplateAST or closure allocations.
+type DirectBodyExecutor interface {
+	// BeginDirectBody checks out a pooled render carrier and returns its DirectEmitContext
+	// and RenderedBody handle. A caller that does not pass the body to RenderPage or
+	// RenderPartial must call body.Release().
+	//
+	// Takes params (RenderPageParams) which supplies the page ID, response, request, and
+	// site config.
+	//
+	// Returns *ast_domain.DirectEmitContext which receives the rendered body bytes.
+	// Returns *render_dto.RenderedBody which owns the pooled carrier until RenderPage,
+	// RenderPartial, or Release runs.
+	// Returns error when the context is cancelled.
+	BeginDirectBody(
+		ctx context.Context,
+		params RenderPageParams,
+	) (*ast_domain.DirectEmitContext, *render_dto.RenderedBody, error)
+
+	// FinishDirectBody finalises the body bytes written into the carrier from
+	// BeginDirectBody, handling FailPartial and Abort outcomes. When an abort error is
+	// returned, the carrier has already been released.
+	//
+	// Takes body (*render_dto.RenderedBody) which was returned by BeginDirectBody.
+	// Takes pageID (string) which identifies the page for diagnostics.
+	//
+	// Returns error when the body aborted or the handle is invalid.
+	FinishDirectBody(ctx context.Context, body *render_dto.RenderedBody, pageID string) error
+}
+
 // RendererPort defines the interface for rendering templates to HTML output. It handles
 // pages, partials, and email templates.
 type RendererPort interface {
@@ -228,6 +308,19 @@ type RendererPort interface {
 	//
 	// Returns error when rendering fails.
 	RenderPartial(ctx context.Context, params RenderPageParams) error
+
+	// RenderBody renders a compiled template body before the enclosing page or partial.
+	//
+	// Cookies can still reach the headers, and a failing partial can fail the response
+	// before any HTML is written. Pass the body to RenderPage or RenderPartial in
+	// RenderPageParams.Body.
+	//
+	// Takes params (RenderPageParams) which identifies the page and template.
+	//
+	// Returns *render_dto.RenderedBody which owns the body bytes and render context. Release
+	// the body if no renderer will consume it.
+	// Returns error when the body aborts.
+	RenderBody(ctx context.Context, params RenderPageParams) (*render_dto.RenderedBody, error)
 
 	// RenderEmail creates an email from the given template and data.
 	//

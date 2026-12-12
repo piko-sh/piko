@@ -43,7 +43,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -62,7 +62,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_card_bfc4a3cfData_card_title_state_firstcardtitle_c70ea489, partials_card_bfc4a3cfMeta_card_title_state_firstcardtitle_c70ea489, partials_card_bfc4a3cfErr_card_title_state_firstcardtitle_c70ea489 := partials_card_bfc4a3cf.Render(r, props_card_title_state_firstcardtitle_c70ea489)
 	if partials_card_bfc4a3cfErr_card_title_state_firstcardtitle_c70ea489 != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_card_bfc4a3cfErr_card_title_state_firstcardtitle_c70ea489.Error(), "R002", "", "Partial Render() error for partials_card_bfc4a3cf", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_card_bfc4a3cfErr_card_title_state_firstcardtitle_c70ea489}, diagnostics
 	}
 	_ = partials_card_bfc4a3cfData_card_title_state_firstcardtitle_c70ea489
 	_ = partials_card_bfc4a3cfMeta_card_title_state_firstcardtitle_c70ea489
@@ -71,7 +71,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_card_bfc4a3cfData_card_title_state_secondcardtitle_13d929b8, partials_card_bfc4a3cfMeta_card_title_state_secondcardtitle_13d929b8, partials_card_bfc4a3cfErr_card_title_state_secondcardtitle_13d929b8 := partials_card_bfc4a3cf.Render(r, props_card_title_state_secondcardtitle_13d929b8)
 	if partials_card_bfc4a3cfErr_card_title_state_secondcardtitle_13d929b8 != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_card_bfc4a3cfErr_card_title_state_secondcardtitle_13d929b8.Error(), "R002", "", "Partial Render() error for partials_card_bfc4a3cf", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_card_bfc4a3cfErr_card_title_state_secondcardtitle_13d929b8}, diagnostics
 	}
 	_ = partials_card_bfc4a3cfData_card_title_state_secondcardtitle_13d929b8
 	_ = partials_card_bfc4a3cfMeta_card_title_state_secondcardtitle_13d929b8
@@ -165,16 +165,19 @@ func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("<h1 partial=\"pages_main_594861c5\" p-key=\"r.0:0\">My Cards</h1>")
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_card_bfc4a3cf"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "card"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "card"}}
 	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_card_bfc4a3cf"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1:0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "card-title"}}
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
+	staticNode_2.IsHoisted = true
 	staticNode_2.PrerenderedHTML = []byte("<div partial=\"partials_card_bfc4a3cf\" p-key=\"r.0:1:1\" class=\"card-body\"><p partial=\"partials_card_bfc4a3cf\" p-key=\"r.0:1:1:0\">This card&#39;s title is passed in as a prop.</p></div>")
 	staticAttrs_4 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_card_bfc4a3cf"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "card"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2"}, pikoruntime.HTMLAttribute{Name: "class", Value: "card"}}
 	staticAttrs_5 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_card_bfc4a3cf"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2:0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "card-title"}}
 	staticNode_3 = &pikoruntime.TemplateNode{}
 	staticNode_3.NodeType = pikoruntime.NodeElement
+	staticNode_3.IsHoisted = true
 	staticNode_3.PrerenderedHTML = []byte("<div partial=\"partials_card_bfc4a3cf\" p-key=\"r.0:2:1\" class=\"card-body\"><p partial=\"partials_card_bfc4a3cf\" p-key=\"r.0:2:1:0\">This card&#39;s title is passed in as a prop.</p></div>")
 }
 func init() {

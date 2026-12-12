@@ -19,12 +19,12 @@
 package driven_code_emitter_go_literal
 
 import (
-	"fmt"
 	goast "go/ast"
 	"go/token"
 
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
+	"piko.sh/piko/internal/midend/midend_domain/analysis"
+	"piko.sh/piko/internal/midend/midend_dto"
 )
 
 const (
@@ -48,20 +48,19 @@ const (
 	decomposeContextPKey
 )
 
-// AttributeEmitter is the interface for emitting HTML attributes. It enables mocking and
-// testing of attribute emission logic.
-type AttributeEmitter interface {
+// attributeEmitterPort generates code for HTML attributes.
+type attributeEmitterPort interface {
 	// emitSlots generates the render-time code for attribute slots of a node's plan, in the
 	// order given.
 	//
 	// Takes nodeVar (*goast.Ident) which identifies the variable representing the current
 	// node.
 	// Takes node (*ast_domain.TemplateNode) which is the planned node.
-	// Takes slots ([]optimisation.AttributeSlot) which are the slots to emit.
+	// Takes slots ([]midend_dto.AttributeSlot) which are the slots to emit.
 	//
 	// Returns []goast.Stmt which contains the generated statements.
 	// Returns []*ast_domain.Diagnostic which contains any issues found during emission.
-	emitSlots(nodeVar *goast.Ident, node *ast_domain.TemplateNode, slots []optimisation.AttributeSlot) ([]goast.Stmt, []*ast_domain.Diagnostic)
+	emitSlots(nodeVar *goast.Ident, node *ast_domain.TemplateNode, slots []midend_dto.AttributeSlot) ([]goast.Stmt, []*ast_domain.Diagnostic)
 }
 
 // attributeEmitter generates the Attributes slice for a TemplateNode.
@@ -74,18 +73,18 @@ type attributeEmitter struct {
 }
 
 var (
-	_ AttributeEmitter = (*attributeEmitter)(nil)
+	_ attributeEmitterPort = (*attributeEmitter)(nil)
 )
 
 // emitSlots emits attributes in slot order, using literals for static slots.
 //
 // Takes nodeVar (*goast.Ident) which is the variable that refers to the node.
 // Takes node (*ast_domain.TemplateNode) which is the planned node.
-// Takes slots ([]optimisation.AttributeSlot) which are the slots to emit.
+// Takes slots ([]midend_dto.AttributeSlot) which are the slots to emit.
 //
 // Returns []goast.Stmt which contains the generated attribute statements.
 // Returns []*ast_domain.Diagnostic which contains any issues found during generation.
-func (ae *attributeEmitter) emitSlots(nodeVar *goast.Ident, node *ast_domain.TemplateNode, slots []optimisation.AttributeSlot) ([]goast.Stmt, []*ast_domain.Diagnostic) {
+func (ae *attributeEmitter) emitSlots(nodeVar *goast.Ident, node *ast_domain.TemplateNode, slots []midend_dto.AttributeSlot) ([]goast.Stmt, []*ast_domain.Diagnostic) {
 	statements := make([]goast.Stmt, 0, len(slots))
 	var diagnostics []*ast_domain.Diagnostic
 	attributeSliceExpression := &goast.SelectorExpr{X: nodeVar, Sel: cachedIdent(fieldAttributes)}
@@ -102,7 +101,7 @@ func (ae *attributeEmitter) emitSlots(nodeVar *goast.Ident, node *ast_domain.Tem
 // Takes nodeVar (*goast.Ident) which is the variable that refers to the node.
 // Takes attributeSliceExpression (goast.Expr) which is the node's Attributes slice.
 // Takes node (*ast_domain.TemplateNode) which is the planned node.
-// Takes slot (*optimisation.AttributeSlot) which is the slot to emit.
+// Takes slot (*midend_dto.AttributeSlot) which is the slot to emit.
 //
 // Returns []goast.Stmt which contains the generated statements.
 // Returns []*ast_domain.Diagnostic which contains any issues found.
@@ -110,26 +109,26 @@ func (ae *attributeEmitter) emitSlot(
 	nodeVar *goast.Ident,
 	attributeSliceExpression goast.Expr,
 	node *ast_domain.TemplateNode,
-	slot *optimisation.AttributeSlot,
+	slot *midend_dto.AttributeSlot,
 ) ([]goast.Stmt, []*ast_domain.Diagnostic) {
-	if slot.Kind == optimisation.AttributeSlotStatic {
+	if slot.Kind == midend_dto.AttributeSlotStatic {
 		return []goast.Stmt{appendToSlice(attributeSliceExpression, createHTMLAttributeLiteral(slot.Name, slot.Value))}, nil
 	}
 	switch slot.Source {
-	case optimisation.AttributeSourceKey:
+	case midend_dto.AttributeSourceKey:
 		return ae.emitKeyWriterParts(nodeVar, slot.Key)
-	case optimisation.AttributeSourceBinding:
-		if slot.Kind == optimisation.AttributeSlotRuntime {
+	case midend_dto.AttributeSourceBinding:
+		if slot.Kind == midend_dto.AttributeSlotRuntime {
 			return ae.emitBooleanAttribute(attributeSliceExpression, slot.Binding)
 		}
 		return ae.emitNonBooleanDynamicAttribute(nodeVar, slot.Binding, node.TagName)
-	case optimisation.AttributeSourceClass:
+	case midend_dto.AttributeSourceClass:
 		return ae.emitClassAttribute(nodeVar, node)
-	case optimisation.AttributeSourceStyle:
+	case midend_dto.AttributeSourceStyle:
 		return ae.emitStyleAttribute(nodeVar, node)
-	case optimisation.AttributeSourceEvent:
+	case midend_dto.AttributeSourceEvent:
 		return ae.emitEventSlot(nodeVar, slot)
-	case optimisation.AttributeSourcePartialProps:
+	case midend_dto.AttributeSourcePartialProps:
 		return ae.emitPartialPropsSlot(attributeSliceExpression, slot), nil
 	default:
 		return nil, []*ast_domain.Diagnostic{ast_domain.NewDiagnostic(ast_domain.Error,
@@ -142,11 +141,11 @@ func (ae *attributeEmitter) emitSlot(
 // invocation's resolved props converted to strings.
 //
 // Takes attributeSliceExpression (goast.Expr) which is the node's Attributes slice.
-// Takes slot (*optimisation.AttributeSlot) which is the partial props slot.
+// Takes slot (*midend_dto.AttributeSlot) which is the partial props slot.
 //
 // Returns []goast.Stmt which contains the attribute append statement, or nil when the
 // partial has no query-bound primitive props.
-func (*attributeEmitter) emitPartialPropsSlot(attributeSliceExpression goast.Expr, slot *optimisation.AttributeSlot) []goast.Stmt {
+func (*attributeEmitter) emitPartialPropsSlot(attributeSliceExpression goast.Expr, slot *midend_dto.AttributeSlot) []goast.Stmt {
 	queryProps := extractPrimitiveQueryPropsFromComponent(slot.Partial)
 	if len(queryProps) == 0 {
 		return nil
@@ -168,7 +167,7 @@ func (*attributeEmitter) emitPartialPropsSlot(attributeSliceExpression goast.Exp
 	}
 
 	partialPropsAttr := &goast.CompositeLit{
-		Type: cachedIdent(fmt.Sprintf(HTMLAttributeTypeFmt, runtimePackageName)),
+		Type: cachedIdent(qualifiedHTMLAttributeType),
 		Elts: []goast.Expr{
 			&goast.KeyValueExpr{Key: cachedIdent(FieldNameName), Value: strLit(slot.Name)},
 			&goast.KeyValueExpr{Key: cachedIdent(FieldNameValue), Value: buildQueryCall},
@@ -195,7 +194,7 @@ func (ae *attributeEmitter) emitNonBooleanDynamicAttribute(
 ) ([]goast.Stmt, []*ast_domain.Diagnostic) {
 	ann := dynAttr.GoAnnotations
 	if ann == nil {
-		ann = optimisation.AnnotationFromExpression(dynAttr.Expression)
+		ann = analysis.AnnotationFromExpression(dynAttr.Expression)
 	}
 
 	if shouldResolveModulePath(tagName, dynAttr.Name) {
@@ -223,7 +222,7 @@ func (ae *attributeEmitter) emitBooleanAttribute(
 	valGoExpr, prereqStmts, expressionDiagnostics := ae.expressionEmitter.emit(dynAttr.Expression)
 
 	attributeLiteral := &goast.CompositeLit{
-		Type: cachedIdent(fmt.Sprintf(HTMLAttributeTypeFmt, runtimePackageName)),
+		Type: cachedIdent(qualifiedHTMLAttributeType),
 		Elts: []goast.Expr{
 			&goast.KeyValueExpr{Key: cachedIdent(FieldNameName), Value: strLit(dynAttr.Name)},
 			&goast.KeyValueExpr{Key: cachedIdent(FieldNameValue), Value: strLit("")},
@@ -240,7 +239,9 @@ func (ae *attributeEmitter) emitBooleanAttribute(
 // piko:img, pml-img).
 //
 // The generated code handles module path resolution for @/ alias support and uses
-// DirectWriter via AttributeWriters for zero-allocation rendering with HTML escaping.
+// DirectWriter via AttributeWriters. A template-literal src of two to four parts is
+// joined and resolved straight into an arena buffer, so no intermediate string is
+// allocated. Other sources are converted to a string and resolved with ResolveModulePath.
 //
 // Takes nodeVar (*goast.Ident) which represents the node variable.
 // Takes dynAttr (*ast_domain.DynamicAttribute) which defines the attribute.
@@ -266,6 +267,25 @@ func (ae *attributeEmitter) emitAssetSrcAttribute(
 			Args: []goast.Expr{strLit(dynAttr.Name)},
 		}},
 	)
+
+	if template, ok := dynAttr.Expression.(*ast_domain.TemplateLiteral); ok {
+		if helperName, fixedArity := selectResolveModulePathBytesHelper(countTemplateLiteralParts(template)); fixedArity {
+			parts, partPrereqs, partDiagnostics := ae.expressionEmitter.emitTemplateLiteralParts(template)
+			statements = append(statements, partPrereqs...)
+			diagnostics = append(diagnostics, partDiagnostics...)
+			helperArgs := make([]goast.Expr, 0, len(parts)+1)
+			helperArgs = append(helperArgs, strLit(ae.emitter.config.ModuleName))
+			helperArgs = append(helperArgs, parts...)
+			statements = append(statements,
+				&goast.ExprStmt{X: &goast.CallExpr{
+					Fun:  &goast.SelectorExpr{X: dwIdent, Sel: cachedIdent("AppendPooledBytes")},
+					Args: []goast.Expr{callHelperArena(helperName, helperArgs...)},
+				}},
+				appendToSlice(&goast.SelectorExpr{X: nodeVar, Sel: cachedIdent(fieldAttributeWriters)}, dwIdent),
+			)
+			return statements, diagnostics
+		}
+	}
 
 	valGoExpr, prereqs, expressionDiagnostics := ae.expressionEmitter.emit(dynAttr.Expression)
 	statements = append(statements, prereqs...)
@@ -342,4 +362,19 @@ func newAttributeEmitter(emitter *emitter, expressionEmitter ExpressionEmitter) 
 		emitter:           emitter,
 		expressionEmitter: expressionEmitter,
 	}
+}
+
+// countTemplateLiteralParts counts interpolations and nonempty literal segments.
+//
+// Takes template (*ast_domain.TemplateLiteral) which is the template literal.
+//
+// Returns int which is the number of emitted parts.
+func countTemplateLiteralParts(template *ast_domain.TemplateLiteral) int {
+	count := 0
+	for _, part := range template.Parts {
+		if !part.IsLiteral || part.Literal != "" {
+			count++
+		}
+	}
+	return count
 }

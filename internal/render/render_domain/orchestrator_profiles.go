@@ -37,12 +37,10 @@ type dynamicAssetCacheKey struct {
 	profileHash uint64
 }
 
-// registerDynamicAsset checks the request-level cache for an existing artefact and calls
-// UpsertArtefact on the registry only if not already registered.
+// registerDynamicAsset records metadata once per request for an asset.
 //
-// The registry call is for metadata tracking only to support future on-demand variant
-// generation. Actual variant generation happens on-demand when HTTP requests arrive.
-// Failures are logged as diagnostics but do not halt rendering.
+// HTTP requests for variants generate them on demand. A registration failure adds a
+// diagnostic and rendering continues.
 //
 // Takes assetPath (string) which specifies the path identifying the asset.
 // Takes profile (*assetProfile) which defines the desired asset profiles.
@@ -71,7 +69,7 @@ func (ro *RenderOrchestrator) registerDynamicAsset(
 
 	if cached, ok := ro.dynamicAssetCache.Load(cacheKey); ok {
 		if artefact, valid := cached.(*registry_dto.ArtefactMeta); valid {
-			rctx.registeredDynamicAssets[assetPath] = artefact
+			rctx.storeRegisteredDynamicAsset(assetPath, artefact)
 			return artefact
 		}
 	}
@@ -100,8 +98,20 @@ func (ro *RenderOrchestrator) registerDynamicAsset(
 	}
 
 	ro.dynamicAssetCache.Store(cacheKey, artefact)
-	rctx.registeredDynamicAssets[assetPath] = artefact
+	rctx.storeRegisteredDynamicAsset(assetPath, artefact)
 	return artefact
+}
+
+// storeRegisteredDynamicAsset caches artefact on rctx, lazily allocating the map on first
+// write.
+//
+// Takes assetPath (string) which identifies the asset in the request cache.
+// Takes artefact (*registry_dto.ArtefactMeta) which supplies the registered asset.
+func (rctx *renderContext) storeRegisteredDynamicAsset(assetPath string, artefact *registry_dto.ArtefactMeta) {
+	if rctx.registeredDynamicAssets == nil {
+		rctx.registeredDynamicAssets = make(map[string]*registry_dto.ArtefactMeta, renderContextCacheCapacity)
+	}
+	rctx.registeredDynamicAssets[assetPath] = artefact
 }
 
 // hashAssetProfile computes a FNV-1a hash of an assetProfile's fields using a pooled
@@ -114,7 +124,7 @@ func hashAssetProfile(p *assetProfile) uint64 {
 	if p == nil {
 		return 0
 	}
-	h := getHasher()
+	h := newFNVHasher()
 	_, _ = h.Write(mem.Bytes(p.Sizes))
 	_, _ = h.Write([]byte{0})
 	for _, d := range p.Densities {
@@ -134,11 +144,12 @@ func hashAssetProfile(p *assetProfile) uint64 {
 		_, _ = h.Write([]byte{','})
 	}
 	sum := h.Sum64()
-	putHasher(h)
 	return sum
 }
 
-// buildDesiredProfiles converts an asset profile into a slice of named profiles.
+// buildDesiredProfiles converts an asset profile into a slice of named profiles, each
+// marked as render-registered so a later build keeps it (see
+// registry_dto.MarkRenderRegistered).
 //
 // When the profile is nil, returns nil.
 //
@@ -211,16 +222,15 @@ func buildWidthBasedProfiles(profiles []registry_dto.NamedProfile, profile *asse
 			var dependencies registry_dto.Dependencies
 			dependencies.Add("source")
 
-			profiles = append(profiles, registry_dto.NamedProfile{
-				Name: profileKey,
-				Profile: registry_dto.DesiredProfile{
-					Priority:       registry_dto.PriorityWant,
-					CapabilityName: "image-transform",
-					Params:         params,
-					ResultingTags:  tags,
-					DependsOn:      dependencies,
-				},
-			})
+			desired := registry_dto.DesiredProfile{
+				Priority:       registry_dto.PriorityWant,
+				CapabilityName: "image-transform",
+				Params:         params,
+				ResultingTags:  tags,
+				DependsOn:      dependencies,
+			}
+			registry_dto.MarkRenderRegistered(&desired)
+			profiles = append(profiles, registry_dto.NamedProfile{Name: profileKey, Profile: desired})
 		}
 	}
 	return profiles
@@ -259,16 +269,15 @@ func buildDensityBasedProfiles(profiles []registry_dto.NamedProfile, profile *as
 			var dependencies registry_dto.Dependencies
 			dependencies.Add("source")
 
-			profiles = append(profiles, registry_dto.NamedProfile{
-				Name: profileKey,
-				Profile: registry_dto.DesiredProfile{
-					Priority:       registry_dto.PriorityWant,
-					CapabilityName: "image-transform",
-					Params:         params,
-					ResultingTags:  tags,
-					DependsOn:      dependencies,
-				},
-			})
+			desired := registry_dto.DesiredProfile{
+				Priority:       registry_dto.PriorityWant,
+				CapabilityName: "image-transform",
+				Params:         params,
+				ResultingTags:  tags,
+				DependsOn:      dependencies,
+			}
+			registry_dto.MarkRenderRegistered(&desired)
+			profiles = append(profiles, registry_dto.NamedProfile{Name: profileKey, Profile: desired})
 		}
 	}
 	return profiles

@@ -1116,6 +1116,7 @@ func createAnnotatedIdentifier(name, packageAlias, packagePath string) *ast_doma
 		IsMapAccess:             false,
 		IsTypeInstantiation:     false,
 		IsFullyPrerenderable:    false,
+		CollectionKind:          ast_domain.CollectionUnknown,
 	}
 	return identifier
 }

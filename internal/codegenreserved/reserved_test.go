@@ -39,7 +39,20 @@ func TestIsCodegenReservedDeclName(t *testing.T) {
 		want  bool
 	}{
 		{name: "build function", input: "BuildAST", want: true},
+		{name: "direct render function", input: "RenderDirect", want: true},
 		{name: "custom tags", input: "customTags", want: true},
+		{name: "html body function", input: "pikoDirectBody", want: true},
+		{name: "html body state", input: "pikoBodyState", want: true},
+		{name: "html body state pool", input: "pikoBodyStatePool", want: true},
+		{name: "html body state receiver", input: "_pikoState", want: true},
+		{name: "stream local buf", input: "_pikoBuf", want: true},
+		{name: "stream emit context", input: "_pikoEC", want: true},
+		{name: "svg symbols table", input: "_pikoSvgSymbols", want: true},
+		{name: "svg catalogue qualifier", input: "svgcatalogue", want: true},
+		{name: "counted cold svg miss", input: "_pikoColdSVGMiss1", want: true},
+		{name: "counted cold hole", input: "_pikoColdHole2", want: true},
+		{name: "user variable b allowed", input: "b", want: false},
+		{name: "user variable ec allowed", input: "ec", want: false},
 		{name: "counted fetcher", input: "fetchCollection12", want: true},
 		{name: "counted temp var", input: "tempVar1", want: true},
 		{name: "counted static node", input: "staticNode_9", want: true},
@@ -154,6 +167,27 @@ func TestFindViolations_Imports(t *testing.T) {
 			wantImportPath:   "example.com/x/runtime",
 			wantReservedPath: annotator_dto.CodegenRuntimePackagePath,
 		},
+		{
+			name:             "aliased over slices",
+			source:           "package p\n\nimport slices \"example.com/x/slices\"\n",
+			wantQualifier:    "slices",
+			wantImportPath:   "example.com/x/slices",
+			wantReservedPath: "slices",
+		},
+		{
+			name:             "aliased over strings",
+			source:           "package p\n\nimport strings \"example.com/x/strings\"\n",
+			wantQualifier:    "strings",
+			wantImportPath:   "example.com/x/strings",
+			wantReservedPath: "strings",
+		},
+		{
+			name:             "aliased over svgcatalogue",
+			source:           "package p\n\nimport svgcatalogue \"example.com/x/svgcatalogue\"\n",
+			wantQualifier:    "svgcatalogue",
+			wantImportPath:   "example.com/x/svgcatalogue",
+			wantReservedPath: "dist/svgcatalogue",
+		},
 	}
 
 	for _, testCase := range testCases {
@@ -175,6 +209,9 @@ func TestFindViolations_AllowsImportsThatResolveToTheReservedPackage(t *testing.
 
 	sources := []string{
 		"package p\n\nimport \"fmt\"\n",
+		"package p\n\nimport \"slices\"\n",
+		"package p\n\nimport \"strings\"\n",
+		"package p\n\nimport \"example.com/app/dist/svgcatalogue\"\n",
 		"package p\n\nimport piko \"piko.sh/piko\"\n",
 		"package p\n\nimport helper \"example.com/x/helper\"\n",
 		"package p\n\nimport pk \"piko.sh/piko\"\n",

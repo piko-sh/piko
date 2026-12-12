@@ -87,7 +87,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 														Column: 0,
 													},
 													DeclarationLocation: ast_domain.Location{
-														Line:   301,
+														Line:   300,
 														Column: 23,
 													},
 												},
@@ -115,7 +115,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 													Column: 0,
 												},
 												DeclarationLocation: ast_domain.Location{
-													Line:   301,
+													Line:   300,
 													Column: 23,
 												},
 											},
@@ -221,7 +221,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 														Column: 0,
 													},
 													DeclarationLocation: ast_domain.Location{
-														Line:   301,
+														Line:   300,
 														Column: 23,
 													},
 												},
@@ -249,7 +249,7 @@ var GeneratedAST = func() *ast_domain.TemplateAST {
 													Column: 0,
 												},
 												DeclarationLocation: ast_domain.Location{
-													Line:   301,
+													Line:   300,
 													Column: 23,
 												},
 											},

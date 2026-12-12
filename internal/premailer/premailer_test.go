@@ -19,7 +19,7 @@
 package premailer
 
 import (
-	"context"
+	"reflect"
 	"regexp"
 	"strings"
 	"testing"
@@ -51,7 +51,7 @@ func getHeadStyleContent(t *testing.T, tree *ast_domain.TemplateAST) string {
 		return ""
 	}
 
-	return whitespaceRegex.ReplaceAllString(strings.TrimSpace(styleNode.Text(context.Background())), " ")
+	return whitespaceRegex.ReplaceAllString(strings.TrimSpace(styleNode.Text(t.Context())), " ")
 }
 
 func TestPremailerTransform(t *testing.T) {
@@ -147,7 +147,7 @@ func TestPremailerTransform(t *testing.T) {
 				fullHTML = styleTagHTML + tc.htmlInput
 			}
 
-			tree, err := ast_domain.Parse(context.Background(), fullHTML, "test.html", nil)
+			tree, err := ast_domain.Parse(t.Context(), fullHTML, "test.html", nil)
 			require.NoError(t, err, "Parsing HTML input should not fail")
 
 			var premailer *Premailer
@@ -184,7 +184,7 @@ func TestPremailerTransform(t *testing.T) {
 			if tc.expectNoStyleTagRemoved {
 				ignoredStyle := ast_domain.MustQuery(transformedTree, `style[data-premailer="ignore"]`)
 				require.NotNil(t, ignoredStyle, "The ignored style tag should be preserved")
-				assert.Equal(t, "p { font-style: italic; }", strings.TrimSpace(ignoredStyle.Text(context.Background())))
+				assert.Equal(t, "p { font-style: italic; }", strings.TrimSpace(ignoredStyle.Text(t.Context())))
 			} else {
 
 				styleTags := ast_domain.MustQuery(transformedTree, "style")
@@ -247,7 +247,7 @@ func TestKeepBangImportantOption(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 
 			fullHTML := "<style>" + tc.cssInput + "</style>" + tc.htmlInput
-			tree, err := ast_domain.Parse(context.Background(), fullHTML, "test.html", nil)
+			tree, err := ast_domain.Parse(t.Context(), fullHTML, "test.html", nil)
 			require.NoError(t, err, "Parsing HTML input should not fail")
 
 			var premailer *Premailer
@@ -267,7 +267,7 @@ func TestKeepBangImportantOption(t *testing.T) {
 			styleNodes, _ := ast_domain.QueryAll(transformedTree, "style", "test")
 			if tc.expectStyleBlock {
 				require.NotEmpty(t, styleNodes, "Expected <style> block to exist")
-				styleContent := styleNodes[0].Text(context.Background())
+				styleContent := styleNodes[0].Text(t.Context())
 
 				assert.Contains(t, styleContent, "!important", "Style block should contain !important")
 				assert.Contains(t, styleContent, "p {", "Style block should contain p selector")
@@ -317,7 +317,7 @@ func TestRemoveClassesOption(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 
 			fullHTML := "<style>" + tc.cssInput + "</style>" + tc.htmlInput
-			tree, err := ast_domain.Parse(context.Background(), fullHTML, "test.html", nil)
+			tree, err := ast_domain.Parse(t.Context(), fullHTML, "test.html", nil)
 			require.NoError(t, err, "Parsing HTML input should not fail")
 
 			var premailer *Premailer
@@ -402,7 +402,7 @@ func TestRemoveIDsOption(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 
 			fullHTML := "<style>" + tc.cssInput + "</style>" + tc.htmlInput
-			tree, err := ast_domain.Parse(context.Background(), fullHTML, "test.html", nil)
+			tree, err := ast_domain.Parse(t.Context(), fullHTML, "test.html", nil)
 			require.NoError(t, err, "Parsing HTML input should not fail")
 
 			var premailer *Premailer
@@ -509,7 +509,7 @@ func TestStructuralPseudoClasses(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 
 			fullHTML := "<html><head><style>" + tc.cssInput + "</style></head><body>" + tc.htmlInput + "</body></html>"
-			tree, err := ast_domain.Parse(context.Background(), fullHTML, "test.html", nil)
+			tree, err := ast_domain.Parse(t.Context(), fullHTML, "test.html", nil)
 			require.NoError(t, err, "Parsing HTML input should not fail")
 
 			premailer := New(tree)
@@ -588,7 +588,7 @@ func TestUniversalSelector(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 
 			fullHTML := "<html><head><style>" + tc.cssInput + "</style></head><body>" + tc.htmlInput + "</body></html>"
-			tree, err := ast_domain.Parse(context.Background(), fullHTML, "test.html", nil)
+			tree, err := ast_domain.Parse(t.Context(), fullHTML, "test.html", nil)
 			require.NoError(t, err, "Parsing HTML input should not fail")
 
 			premailer := New(tree)
@@ -661,7 +661,7 @@ func TestMakeLeftoverImportantOption(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 
 			fullHTML := "<html><head><style>" + tc.cssInput + "</style></head><body>" + tc.htmlInput + "</body></html>"
-			tree, err := ast_domain.Parse(context.Background(), fullHTML, "test.html", nil)
+			tree, err := ast_domain.Parse(t.Context(), fullHTML, "test.html", nil)
 			require.NoError(t, err, "Parsing HTML input should not fail")
 
 			var premailer *Premailer
@@ -722,7 +722,7 @@ func TestRemoveComments(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 
 			fullHTML := "<html><head><style>" + tc.cssInput + "</style></head><body>" + tc.htmlInput + "</body></html>"
-			tree, err := ast_domain.Parse(context.Background(), fullHTML, "test.html", nil)
+			tree, err := ast_domain.Parse(t.Context(), fullHTML, "test.html", nil)
 			require.NoError(t, err, "Parsing HTML input should not fail")
 
 			premailer := New(tree)
@@ -791,7 +791,7 @@ func TestRemoveScripts(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 
 			fullHTML := "<html><head><style>" + tc.cssInput + "</style></head><body>" + tc.htmlInput + "</body></html>"
-			tree, err := ast_domain.Parse(context.Background(), fullHTML, "test.html", nil)
+			tree, err := ast_domain.Parse(t.Context(), fullHTML, "test.html", nil)
 			require.NoError(t, err, "Parsing HTML input should not fail")
 
 			premailer := New(tree)
@@ -960,7 +960,7 @@ func TestLinkQueryParams(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 
 			fullHTML := "<html><body>" + tc.htmlInput + "</body></html>"
-			tree, err := ast_domain.Parse(context.Background(), fullHTML, "test.html", nil)
+			tree, err := ast_domain.Parse(t.Context(), fullHTML, "test.html", nil)
 			require.NoError(t, err, "Parsing HTML input should not fail")
 
 			var premailer *Premailer
@@ -996,4 +996,69 @@ func TestLinkQueryParams(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestResolveProperties_SharesMapsForIdenticalNodes(t *testing.T) {
+	tree, err := ast_domain.Parse(t.Context(),
+		`<div class="row" style="margin: 0">1</div><div class="row" style="margin: 0">2</div>`+
+			`<div class="row" style="margin: 1px">3</div>`, "test.html", nil)
+	require.NoError(t, err)
+
+	premailer := New(tree, WithExternalCSS(".row { color: red; }"))
+	resolved, err := premailer.ResolveProperties()
+	require.NoError(t, err)
+
+	byText := make(map[string]map[string]string)
+	for node, properties := range resolved.Elements {
+		require.NotEmpty(t, node.Children)
+		byText[node.Children[0].TextContent] = properties
+	}
+	require.Len(t, byText, 3)
+
+	assert.Equal(t, reflect.ValueOf(byText["1"]).Pointer(), reflect.ValueOf(byText["2"]).Pointer(),
+		"nodes with the same rules and style text share one merged map")
+	assert.NotEqual(t, reflect.ValueOf(byText["1"]).Pointer(), reflect.ValueOf(byText["3"]).Pointer())
+	assert.Equal(t, "#ff0000", byText["3"]["color"])
+	assert.Len(t, premailer.inlineParseCache, 2, "each distinct style text is parsed once")
+	assert.NotZero(t, premailer.inlineParseCache["margin: 0"].id)
+	assert.NotZero(t, premailer.inlineParseCache["margin: 1px"].id)
+	assert.NotEqual(t, premailer.inlineParseCache["margin: 0"].id, premailer.inlineParseCache["margin: 1px"].id)
+}
+
+func TestAppendDiagnosticCopies(t *testing.T) {
+	original := &ast_domain.Diagnostic{Message: "shared"}
+	existing := &ast_domain.Diagnostic{Message: "existing"}
+
+	result := appendDiagnosticCopies([]*ast_domain.Diagnostic{existing}, []*ast_domain.Diagnostic{original, nil})
+
+	require.Len(t, result, 2, "nil diagnostics are skipped")
+	assert.Same(t, existing, result[0])
+	assert.NotSame(t, original, result[1])
+	assert.Equal(t, *original, *result[1])
+
+	assert.Nil(t, appendDiagnosticCopies(nil, nil))
+}
+
+func TestInitialiseCSSBuilder_IncludesExternalCSSOnce(t *testing.T) {
+	t.Parallel()
+
+	externalCSS := ".banner { color: red; } @media (max-width: 600px) { .banner { font-size: 14px; } }"
+	tree, err := ast_domain.Parse(t.Context(), `<html><head><style>.inline { margin: 0; }</style></head><body><div class="banner">Hi</div></body></html>`, "test.html", nil)
+	require.NoError(t, err)
+
+	premailer := New(tree, WithExternalCSS(externalCSS))
+	data := premailer.collectAndValidate()
+
+	assert.Equal(t, 1, strings.Count(data.cssString, ".banner { color: red; }"))
+	assert.Equal(t, 1, strings.Count(data.cssString, "@media (max-width: 600px)"))
+	assert.Equal(t, 1, strings.Count(data.cssString, ".inline { margin: 0; }"))
+
+	treeForTransform, err := ast_domain.Parse(t.Context(), `<html><head></head><body><div class="banner">Hi</div></body></html>`, "test.html", nil)
+	require.NoError(t, err)
+
+	transformed, err := New(treeForTransform, WithExternalCSS(externalCSS)).Transform()
+	require.NoError(t, err)
+
+	rendered := renderTreeToHTML(transformed)
+	assert.Equal(t, 1, strings.Count(rendered, "@media"))
 }

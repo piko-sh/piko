@@ -26,8 +26,8 @@ import (
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/collection/collection_dto"
 	"piko.sh/piko/internal/coordinator/coordinator_dto"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/midend/midend_dto"
 	"piko.sh/piko/internal/resolver/resolver_domain"
 	"piko.sh/piko/internal/seo/seo_dto"
 )
@@ -117,13 +117,13 @@ type CodeEmitterFactoryPort interface {
 // Go source code representation. It is a simple translator that relies on the metadata
 // provided by the annotator's AnnotationResult.
 type CodeEmitterPort interface {
-	// EmitCode generates output code from the given annotation result, lowering the
-	// optimised template rather than the annotated one.
+	// EmitCode generates output code from the given annotation result, lowering the compiled
+	// midend output rather than the raw annotated tree.
 	//
 	// Takes annotationResult (*annotator_dto.AnnotationResult) which contains the parsed
 	// annotations to process.
-	// Takes optimised (*optimisation.Result) which holds the optimised template and the rows
-	// selected for it.
+	// Takes compiled (*midend_dto.CompileResult) which holds the compiled tree unit,
+	// optional stream program and pass reports.
 	// Takes request (generator_dto.GenerateRequest) which specifies generation options.
 	//
 	// Returns []byte which contains the generated code.
@@ -132,7 +132,7 @@ type CodeEmitterPort interface {
 	EmitCode(
 		ctx context.Context,
 		annotationResult *annotator_dto.AnnotationResult,
-		optimised *optimisation.Result,
+		compiled *midend_dto.CompileResult,
 		request generator_dto.GenerateRequest,
 	) ([]byte, []*ast_domain.Diagnostic, error)
 
@@ -481,3 +481,49 @@ type AnnotationProvider interface {
 	// Returns error when the cold-start build fails.
 	LastResultOrBuild(ctx context.Context, request coordinator_dto.PreparedRequest) (*annotator_dto.ProjectAnnotationResult, error)
 }
+
+// SVGCatalogueLoaderPort loads an immutable, bounded build-time SVG catalogue snapshot
+// and deterministic source digests from the project source tree.
+type SVGCatalogueLoaderPort interface {
+	// LoadSnapshot loads the requested static files and dynamic directories.
+	//
+	// Takes staticPaths ([]string) which lists literal SVG sources.
+	// Takes dynamicDirectories ([]string) which lists directory prefixes for dynamic
+	// sources.
+	//
+	// Returns *midend_dto.SVGCatalogueSnapshot which contains the loaded SVG entries.
+	// Returns map[string]string which maps lookup paths to digests or "missing".
+	// Returns error when loading fails or a configured limit truncates the snapshot.
+	LoadSnapshot(
+		ctx context.Context,
+		staticPaths []string,
+		dynamicDirectories []string,
+	) (*midend_dto.SVGCatalogueSnapshot, map[string]string, error)
+
+	// LoadProjectSnapshot also scans project SVGs for sources without a directory prefix.
+	//
+	// Takes staticPaths ([]string) which lists literal SVG sources.
+	// Takes dynamicDirectories ([]string) which lists directory prefixes for dynamic
+	// sources.
+	//
+	// Returns *midend_dto.SVGCatalogueSnapshot which contains the loaded SVG entries.
+	// Returns map[string]string which maps lookup paths to digests or "missing".
+	// Returns error when loading fails or a configured limit truncates the snapshot.
+	LoadProjectSnapshot(
+		ctx context.Context,
+		staticPaths []string,
+		dynamicDirectories []string,
+	) (*midend_dto.SVGCatalogueSnapshot, map[string]string, error)
+}
+
+// SVGCatalogueHelperEmitter generates Go lookup helpers for dynamic SVG directories.
+//
+// Takes packageName (string) which names the generated Go package.
+// Takes catalogue (*midend_dto.SVGCatalogueSnapshot) which provides the SVG directories.
+//
+// Returns []byte which contains the generated Go source.
+// Returns error when the lookup helpers cannot be generated.
+type SVGCatalogueHelperEmitter func(
+	packageName string,
+	catalogue *midend_dto.SVGCatalogueSnapshot,
+) ([]byte, error)

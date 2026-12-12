@@ -42,7 +42,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string = []string{"p-if"}
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -160,10 +160,12 @@ func init() {
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "blog-section"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("<h2 partial=\"pages_main_594861c5\" p-key=\"r.0:0:0\">Latest Blog Posts</h2>")
 	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}}
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
+	staticNode_2.IsHoisted = true
 	staticNode_2.PrerenderedHTML = []byte("<section partial=\"pages_main_594861c5\" p-key=\"r.0:1\" class=\"featured-section\"><h2 partial=\"pages_main_594861c5\" p-key=\"r.0:1:0\">Featured Post</h2><p-if partial=\"pages_main_594861c5\" p-key=\"r.0:1:1\" condition=\"len(r.GetCollection[Post](&quot;blog&quot;)) &gt; 0\"><div partial=\"pages_main_594861c5\" p-key=\"r.0:1:1:0\" class=\"featured\"><span partial=\"pages_main_594861c5\" p-key=\"r.0:1:1:0:0\">First post title from collection</span></div></p-if></section>")
 }
 func init() {

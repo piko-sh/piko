@@ -38,8 +38,8 @@ import (
 )
 
 func emitEveryComponentAtJoin(ctx context.Context, s *generatorService, project *annotator_dto.ProjectAnnotationResult) (*syncmap.Map, error) {
-	stream := newComponentEmissionStream(ctx, s.workBudget, 1, s.componentEmitter(nil))
-	artefactMap, _, err := stream.finish(ctx, s.workBudget, project, s.generateComponentInto(project, nil))
+	stream := newComponentEmissionStream(ctx, s.workBudget, 1, s.componentEmitter(nil, nil))
+	artefactMap, _, err := stream.finish(ctx, s.workBudget, project, s.generateComponentInto(project, nil, nil))
 	return artefactMap, err
 }
 
@@ -109,10 +109,10 @@ func TestEmissionStream_UsesStreamedEmissionOfTheFinalAnnotation(t *testing.T) {
 	counter := &emissionCounter{}
 	s := newTestService(func(s *generatorService) { s.codeEmitterFactory = counter.emitter() })
 	project := streamTestProject("page_a", "page_b")
-	stream := newComponentEmissionStream(t.Context(), nil, 7, s.componentEmitter(nil))
+	stream := newComponentEmissionStream(t.Context(), nil, 7, s.componentEmitter(nil, nil))
 
 	stream.sink().Deliver(streamEvent(project, "page_a", 7))
-	artefactMap, stats, err := stream.finish(t.Context(), nil, project, s.generateComponentInto(project, nil))
+	artefactMap, stats, err := stream.finish(t.Context(), nil, project, s.generateComponentInto(project, nil, nil))
 
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.Streamed)
@@ -138,10 +138,10 @@ func TestEmissionStream_MatchesTheFinalVirtualComponentByHashedName(t *testing.T
 		},
 		ComponentResults: streamed.ComponentResults,
 	}
-	stream := newComponentEmissionStream(t.Context(), nil, 4, s.componentEmitter(nil))
+	stream := newComponentEmissionStream(t.Context(), nil, 4, s.componentEmitter(nil, nil))
 
 	stream.sink().Deliver(streamEvent(streamed, "page_a", 4))
-	_, stats, err := stream.finish(t.Context(), nil, final, s.generateComponentInto(final, nil))
+	_, stats, err := stream.finish(t.Context(), nil, final, s.generateComponentInto(final, nil, nil))
 
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.Streamed, "a copy of the same virtual component does not force a second emission")
@@ -153,7 +153,7 @@ func TestEmissionStream_TheJoinEndsTheStreamWithANamedCause(t *testing.T) {
 
 	s := newTestService()
 	project := streamTestProject("page_a")
-	stream := newComponentEmissionStream(t.Context(), nil, 1, s.componentEmitter(nil))
+	stream := newComponentEmissionStream(t.Context(), nil, 1, s.componentEmitter(nil, nil))
 	var cause error
 	cancel := stream.cancel
 	stream.cancel = func(reason error) {
@@ -161,7 +161,7 @@ func TestEmissionStream_TheJoinEndsTheStreamWithANamedCause(t *testing.T) {
 		cancel(reason)
 	}
 
-	_, _, err := stream.finish(t.Context(), nil, project, s.generateComponentInto(project, nil))
+	_, _, err := stream.finish(t.Context(), nil, project, s.generateComponentInto(project, nil, nil))
 
 	require.NoError(t, err)
 	require.ErrorIs(t, cause, errEmissionJoined)
@@ -174,10 +174,10 @@ func TestEmissionStream_DropsSupersededEmissions(t *testing.T) {
 	s := newTestService(func(s *generatorService) { s.codeEmitterFactory = counter.emitter() })
 	superseded := streamTestProject("page_a")
 	final := streamTestProject("page_a")
-	stream := newComponentEmissionStream(t.Context(), nil, 3, s.componentEmitter(nil))
+	stream := newComponentEmissionStream(t.Context(), nil, 3, s.componentEmitter(nil, nil))
 
 	stream.sink().Deliver(streamEvent(superseded, "page_a", 3))
-	artefactMap, stats, err := stream.finish(t.Context(), nil, final, s.generateComponentInto(final, nil))
+	artefactMap, stats, err := stream.finish(t.Context(), nil, final, s.generateComponentInto(final, nil, nil))
 
 	require.NoError(t, err)
 	assert.Zero(t, stats.Streamed)
@@ -196,10 +196,10 @@ func TestEmissionStream_IgnoresEventsOfAnotherGeneration(t *testing.T) {
 	counter := &emissionCounter{}
 	s := newTestService(func(s *generatorService) { s.codeEmitterFactory = counter.emitter() })
 	project := streamTestProject("page_a")
-	stream := newComponentEmissionStream(t.Context(), nil, 5, s.componentEmitter(nil))
+	stream := newComponentEmissionStream(t.Context(), nil, 5, s.componentEmitter(nil, nil))
 
 	stream.deliver(streamEvent(project, "page_a", 4))
-	_, stats, err := stream.finish(t.Context(), nil, project, s.generateComponentInto(project, nil))
+	_, stats, err := stream.finish(t.Context(), nil, project, s.generateComponentInto(project, nil, nil))
 
 	require.NoError(t, err)
 	assert.Zero(t, stats.Streamed)
@@ -215,14 +215,14 @@ func TestEmissionStream_DeliverDoesNotWaitForTheBudget(t *testing.T) {
 	require.NoError(t, err)
 	s := newTestService()
 	project := streamTestProject("page_a", "page_b", "page_c")
-	stream := newComponentEmissionStream(t.Context(), budget, 1, s.componentEmitter(nil))
+	stream := newComponentEmissionStream(t.Context(), budget, 1, s.componentEmitter(nil, nil))
 
 	for _, hashedName := range []string{"page_a", "page_b", "page_c"} {
 		stream.sink().Deliver(streamEvent(project, hashedName, 1))
 	}
 	release()
 
-	artefactMap, stats, err := stream.finish(t.Context(), budget, project, s.generateComponentInto(project, nil))
+	artefactMap, stats, err := stream.finish(t.Context(), budget, project, s.generateComponentInto(project, nil, nil))
 	require.NoError(t, err)
 	assert.Equal(t, 3, stats.Streamed)
 	for _, hashedName := range []string{"page_a", "page_b", "page_c"} {
@@ -237,7 +237,7 @@ func TestEmissionStream_AbandonStopsAndLaterEventsAreDropped(t *testing.T) {
 	counter := &emissionCounter{}
 	s := newTestService(func(s *generatorService) { s.codeEmitterFactory = counter.emitter() })
 	project := streamTestProject("page_a")
-	stream := newComponentEmissionStream(t.Context(), nil, 1, s.componentEmitter(nil))
+	stream := newComponentEmissionStream(t.Context(), nil, 1, s.componentEmitter(nil, nil))
 
 	stream.abandon()
 	stream.abandon()
@@ -285,7 +285,7 @@ func TestComponentEmissionStream_TimesItsStagesWithItsClock(t *testing.T) {
 	t.Parallel()
 
 	s := newTestService()
-	stream := newComponentEmissionStream(t.Context(), s.workBudget, 1, s.componentEmitter(nil))
+	stream := newComponentEmissionStream(t.Context(), s.workBudget, 1, s.componentEmitter(nil, nil))
 	defer stream.abandon()
 	mockClock := clock.NewMockClock(time.Unix(0, 0))
 	stream.clock = mockClock
@@ -323,9 +323,9 @@ func releasedStreamProject(identity uint64) (*annotator_dto.ProjectAnnotationRes
 
 func loadArtefact(t *testing.T, s *generatorService, project *annotator_dto.ProjectAnnotationResult, event *annotator_dto.AnnotatedComponentEvent) (*EmittedComponent, componentEmissionStats) {
 	t.Helper()
-	stream := newComponentEmissionStream(t.Context(), nil, 9, s.componentEmitter(nil))
+	stream := newComponentEmissionStream(t.Context(), nil, 9, s.componentEmitter(nil, nil))
 	stream.sink().Deliver(event)
-	artefactMap, stats, err := stream.finish(t.Context(), nil, project, s.generateComponentInto(project, nil))
+	artefactMap, stats, err := stream.finish(t.Context(), nil, project, s.generateComponentInto(project, nil, nil))
 	require.NoError(t, err)
 	value, ok := artefactMap.Load("/test/pages/page_a.pk")
 	require.True(t, ok)
@@ -373,9 +373,9 @@ func TestEmissionStream_RefusesToEmitAReleasedTreeAtTheJoin(t *testing.T) {
 	counter := &emissionCounter{}
 	s := newTestService(func(s *generatorService) { s.codeEmitterFactory = counter.emitter() })
 	project, _ := releasedStreamProject(44)
-	stream := newComponentEmissionStream(t.Context(), nil, 9, s.componentEmitter(nil))
+	stream := newComponentEmissionStream(t.Context(), nil, 9, s.componentEmitter(nil, nil))
 
-	artefactMap, stats, err := stream.finish(t.Context(), nil, project, s.generateComponentInto(project, nil))
+	artefactMap, stats, err := stream.finish(t.Context(), nil, project, s.generateComponentInto(project, nil, nil))
 
 	require.NoError(t, err)
 	assert.Equal(t, 1, stats.EmittedAtJoin)

@@ -46,6 +46,7 @@ import {createA11yAnnouncer, type A11yAnnouncer} from '@/services/A11yAnnouncer'
 import {createFormStateManager, type FormStateManager} from '@/services/FormStateManager';
 import {createFetchClient, type FetchClient, type FetchResult} from '@/core/FetchClient';
 import {createRouter, type NavigateOptions, type PageLoadScrollOptions, type Router} from '@/core/Router';
+import {createPartialHistoryRestorer} from '@/core/partialHistory';
 import fragmentMorpher from '@/core/fragmentMorpher';
 import {applyPageCSPToken, parseWithPageCSPToken} from '@/core/cspToken';
 import {handleAction} from '@/core/ActionExecutor';
@@ -67,12 +68,12 @@ export type {NavigateOptions, RemoteRenderOptions, PatchTarget, FetchResult};
  * @param doc - The document or fragment to scan.
  */
 function registerPartialInstancesFromDOM(doc: Document | DocumentFragment): void {
-    const partials = doc.querySelectorAll('[partial][data-partial-name]');
+    const partials = doc.querySelectorAll('[partial][partial_name], [partial][data-partial-name]');
     const pageContext = getGlobalPageContext();
 
     for (const el of partials) {
-        const partialId = el.getAttribute('partial');
-        const partialName = el.getAttribute('data-partial-name');
+        const partialId = el.getAttribute('partial')?.trim().split(/\s+/)[0];
+        const partialName = el.getAttribute('partial_name') ?? el.getAttribute('data-partial-name');
         if (partialId && partialName) {
             pageContext.registerPartialInstance(partialName, partialId);
         }
@@ -96,6 +97,11 @@ export interface PPFrameworkOptions {
  * for SPA navigation.
  */
 const VIEW_TRANSITIONS_META_SELECTOR = 'meta[name="pk-view-transitions"]';
+
+/**
+ * Caps the wait for custom elements during navigation.
+ */
+const CUSTOM_ELEMENT_DEFINITION_WAIT_MS = 300;
 
 /** Global helper registry shared by all framework components. */
 const globalHelperRegistry = createHelperRegistry();
@@ -484,13 +490,15 @@ function syncPageID(parsedDocument: Document): void {
 }
 
 /**
- * Perform the DOM update operations synchronously during page navigation.
+ * Replaces the current page and starts its module scripts.
  *
  * @param deps - The service dependencies for the update.
  * @param parsedDocument - The parsed document from the server.
  * @param oldAppRoot - The existing #app element.
  * @param newAppRoot - The new #app element from the parsed document.
  * @param scrollOptions - The options controlling scroll restoration.
+ * @returns A promise that settles once the module scripts the update started have
+ * loaded, or undefined when it started none.
  */
 function performDOMUpdate(
     deps: DOMUpdateDeps,
@@ -498,7 +506,7 @@ function performDOMUpdate(
     oldAppRoot: Element,
     newAppRoot: Element,
     scrollOptions: PageLoadScrollOptions
-): void {
+): Promise<void> | undefined {
     _runPageCleanup();
 
     _endPageVisit();
@@ -520,7 +528,7 @@ function performDOMUpdate(
 
     deps.bindDOM(oldAppRoot as HTMLElement);
 
-    deps.moduleLoader.loadFromDocument(parsedDocument);
+    const scriptsLoading = deps.moduleLoader.loadFromDocument(parsedDocument);
 
     loadPageScripts(parsedDocument);
 
@@ -547,6 +555,8 @@ function performDOMUpdate(
         // eslint-disable-next-line @typescript-eslint/no-unnecessary-condition -- Node.textContent is string | null per DOM spec
         document.title = (newTitle.textContent ?? '').trim();
     }
+
+    return scriptsLoading;
 }
 
 /**
@@ -590,13 +600,13 @@ async function handlePageLoad(
 
     const domUpdateDeps: DOMUpdateDeps = {bindDOM: deps.bindDOM, moduleLoader: deps.moduleLoader};
 
-    const updateState = {applied: false};
+    const updateState: {applied: boolean; scriptsLoading?: Promise<void>} = {applied: false};
     const applyUpdate = (): void => {
         if (updateState.applied) {
             return;
         }
         updateState.applied = true;
-        performDOMUpdate(domUpdateDeps, parsedDocument, oldAppRoot, newAppRoot, scrollOptions);
+        updateState.scriptsLoading = performDOMUpdate(domUpdateDeps, parsedDocument, oldAppRoot, newAppRoot, scrollOptions);
     };
 
     if (!canAnimateNavigation(deps)) {
@@ -605,7 +615,10 @@ async function handlePageLoad(
     }
 
     try {
-        await runUpdateInTransition(applyUpdate);
+        await runUpdateInTransition(async () => {
+            applyUpdate();
+            await waitForCustomElementDefinitions(oldAppRoot, updateState.scriptsLoading, CUSTOM_ELEMENT_DEFINITION_WAIT_MS);
+        });
     } catch (error) {
         if (updateState.applied) {
             throw error;
@@ -615,11 +628,51 @@ async function handlePageLoad(
 }
 
 /**
- * Runs a page update in a View Transition and waits until the update has run.
+ * Holds the view transition until custom elements below
+ * `root` are defined, the page's module scripts settle, or the timeout expires.
  *
- * @param applyUpdate - The page update.
+ * An undefined element may be blank when the transition captures the new page. If the
+ * page did not start any module scripts, the function returns immediately.
+ *
+ * @param root - The element whose subtree is checked.
+ * @param scriptsLoading - Settles once the page load's module scripts have loaded, or
+ * undefined when it started none.
+ * @param timeoutMs - The longest time to wait.
  */
-async function runUpdateInTransition(applyUpdate: () => void): Promise<void> {
+async function waitForCustomElementDefinitions(
+    root: Element,
+    scriptsLoading: Promise<void> | undefined,
+    timeoutMs: number
+): Promise<void> {
+    if (typeof customElements === 'undefined' || scriptsLoading === undefined) {
+        return;
+    }
+    const pendingTags = new Set<string>();
+    for (const element of root.querySelectorAll(':not(:defined)')) {
+        const tagName = element.localName;
+        if (tagName.includes('-')) {
+            pendingTags.add(tagName);
+        }
+    }
+    if (pendingTags.size === 0) {
+        return;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<void>(resolve => {
+        timer = setTimeout(resolve, timeoutMs);
+    });
+    const definitions = Promise.all([...pendingTags].map(tagName => customElements.whenDefined(tagName)));
+    await Promise.race([definitions.then(() => undefined), scriptsLoading, timeout]);
+    clearTimeout(timer);
+}
+
+/**
+ * Captures the new page after `applyUpdate` settles.
+ *
+ * @param applyUpdate - The page update; the transition captures the new page once it
+ * settles.
+ */
+async function runUpdateInTransition(applyUpdate: () => void | Promise<void>): Promise<void> {
     const transition = document.startViewTransition(applyUpdate);
     handleTransitionAnimation(transition);
     replayClicksLostToTransition(transition);
@@ -694,13 +747,14 @@ function initFrameworkServices(
 
     _registerDOMUpdater(bindDOM);
 
-    services.remoteRenderer = createRemoteRenderer({
+    const remoteRenderer = createRemoteRenderer({
         moduleLoader: services.moduleLoader,
         spriteSheetManager: services.spriteSheetManager,
         linkHeaderParser: services.linkHeaderParser,
         onDOMUpdated: bindDOM,
         hookManager: services.hookManager
     });
+    services.remoteRenderer = remoteRenderer;
 
     const pageLoadDeps: PageLoadDeps = {
         spriteSheetManager: services.spriteSheetManager,
@@ -716,7 +770,8 @@ function initFrameworkServices(
         onPageLoad: (doc, url, scroll) => handlePageLoad(pageLoadDeps, doc, url, scroll),
         hookManager: services.hookManager,
         formStateManager: services.formStateManager,
-        a11yAnnouncer: services.a11yAnnouncer
+        a11yAnnouncer: services.a11yAnnouncer,
+        restorePartialHistory: createPartialHistoryRestorer(renderOptions => remoteRenderer.render(renderOptions))
     });
 
     services.router.setConfig({
@@ -876,7 +931,7 @@ function buildFrameworkInstance(services: FrameworkServices): PPFrameworkInstanc
             if (!services.remoteRenderer) {
                 return queueRemoteRender(services, instance, options);
             }
-            return services.remoteRenderer.render(options);
+            await services.remoteRenderer.render(options);
         },
         dispatchAction: (actionName: string, element: HTMLElement, event?: Event) => {
             dispatchActionImpl(actionName, element, event);
@@ -895,7 +950,7 @@ function buildFrameworkInstance(services: FrameworkServices): PPFrameworkInstanc
         },
         updateProgressBar(percentValue: number) { services.loader?.setProgress(percentValue); },
         displayError(message: string) { services.errorDisplay?.show(message); },
-        loadModuleScripts(doc: Document) { services.moduleLoader.loadFromDocument(doc); },
+        loadModuleScripts(doc: Document) { void services.moduleLoader.loadFromDocument(doc); },
         patchPartial(htmlString: string, cssSelector: string) {
             if (!services.remoteRenderer) {
                 queuePatchPartial(services, instance, htmlString, cssSelector);

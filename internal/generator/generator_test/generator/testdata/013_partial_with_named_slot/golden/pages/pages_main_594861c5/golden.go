@@ -37,7 +37,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -56,7 +56,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_layout_ee037d9aData_my_layout_title_my_awesome_page_f6387234, partials_layout_ee037d9aMeta_my_layout_title_my_awesome_page_f6387234, partials_layout_ee037d9aErr_my_layout_title_my_awesome_page_f6387234 := partials_layout_ee037d9a.Render(r, props_my_layout_title_my_awesome_page_f6387234)
 	if partials_layout_ee037d9aErr_my_layout_title_my_awesome_page_f6387234 != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_layout_ee037d9aErr_my_layout_title_my_awesome_page_f6387234.Error(), "R002", "", "Partial Render() error for partials_layout_ee037d9a", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_layout_ee037d9aErr_my_layout_title_my_awesome_page_f6387234}, diagnostics
 	}
 	_ = partials_layout_ee037d9aData_my_layout_title_my_awesome_page_f6387234
 	_ = partials_layout_ee037d9aMeta_my_layout_title_my_awesome_page_f6387234
@@ -129,12 +129,15 @@ func init() {
 	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_layout_ee037d9a"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0:0"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("<div partial=\"partials_layout_ee037d9a\" p-key=\"r.0:0:1\" class=\"header-actions\"><div partial=\"partials_layout_ee037d9a pages_main_594861c5\" p-key=\"r.0:0:1:0\"><a partial=\"pages_main_594861c5\" p-key=\"r.0:0:1:0:0\" href=\"/new\" class=\"button-primary\">Create New</a><a partial=\"pages_main_594861c5\" p-key=\"r.0:0:1:0:1\" href=\"/export\" class=\"button-secondary\">Export</a></div></div>")
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
+	staticNode_2.IsHoisted = true
 	staticNode_2.PrerenderedHTML = []byte("<main partial=\"partials_layout_ee037d9a\" p-key=\"r.0:1\" class=\"page-content\"><article partial=\"partials_layout_ee037d9a pages_main_594861c5\" p-key=\"r.0:1:0\"><h2 partial=\"pages_main_594861c5\" p-key=\"r.0:1:0:0\">Article Title</h2><p partial=\"pages_main_594861c5\" p-key=\"r.0:1:0:1\">This is the main article content for the page.</p></article></main>")
 	staticNode_3 = &pikoruntime.TemplateNode{}
 	staticNode_3.NodeType = pikoruntime.NodeElement
+	staticNode_3.IsHoisted = true
 	staticNode_3.PrerenderedHTML = []byte("<aside partial=\"partials_layout_ee037d9a\" p-key=\"r.0:2\" class=\"sidebar\"><p partial=\"partials_layout_ee037d9a pages_main_594861c5\" p-key=\"r.0:2:0\">This is some sidebar information.</p></aside>")
 }
 func init() {

@@ -110,7 +110,7 @@ func isDevelopmentModeFromContext(ctx context.Context) bool {
 // Returns *SSEStream which is the configured stream, or nil if the writer does not
 // support flushing.
 func NewSSEStream(w http.ResponseWriter, done <-chan struct{}, lastEventID string) *SSEStream {
-	flusher, ok := w.(http.Flusher)
+	flusher, ok := daemon_dto.ResolveFlusher(w)
 	if !ok {
 		return nil
 	}

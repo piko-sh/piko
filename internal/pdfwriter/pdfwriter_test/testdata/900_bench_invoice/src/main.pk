@@ -1,0 +1,477 @@
+<template>
+    <div style="padding: 24px; font-size: 12px; color: #1c1b19;">
+        <div style="border-bottom: 3px solid #8a2f2b; padding-bottom: 12px;">
+            <h1 style="font-size: 24px; margin: 0;">Brielliant Wholesale - Invoice 2026-0342</h1>
+            <p style="font-size: 11px; color: #6a675f; margin: 4px 0 0 0;">Fromagerie Brielliant Ltd, 12 Cheese Lane, Somerset. VAT GB 123 4567 89. Payment due within 30 days of issue.</p>
+        </div>
+        <div style="margin-top: 14px; padding: 10px; background-color: #f2efe8;">
+            <p style="margin: 0; font-size: 11px;">Bill to: The Cheese Counter Collective, Unit 9, Borough Market, London SE1. Account CCC-2201. Purchase order PO-88231.</p>
+        </div>
+        <h2 style="font-size: 16px; margin: 18px 0 8px 0;">Line items</h2>
+        <table style="width: 100%; font-size: 11px;">
+            <tr>
+                <th style="padding: 6px 8px; text-align: left; background-color: #2a2a28; color: #ffffff;">Ref</th>
+                <th style="padding: 6px 8px; text-align: left; background-color: #2a2a28; color: #ffffff;">Description</th>
+                <th style="padding: 6px 8px; text-align: right; background-color: #2a2a28; color: #ffffff;">Qty</th>
+                <th style="padding: 6px 8px; text-align: right; background-color: #2a2a28; color: #ffffff;">Unit</th>
+                <th style="padding: 6px 8px; text-align: right; background-color: #2a2a28; color: #ffffff;">Total</th>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">001</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 1</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">2</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">13.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">27.00</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">002</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 2</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">3</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">14.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">43.50</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">003</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 3</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">4</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">15.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">62.00</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">004</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 4</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">5</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">16.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">82.50</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">005</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 5</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">6</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">17.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">105.00</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">006</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 6</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">7</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">18.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">129.50</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">007</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 7</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">1</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">19.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">19.50</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">008</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 8</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">2</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">20.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">41.00</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">009</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 9</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">3</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">12.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">37.50</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">010</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 10</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">4</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">13.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">54.00</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">011</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 11</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">5</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">14.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">72.50</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">012</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 12</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">6</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">15.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">93.00</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">013</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 13</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">7</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">16.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">115.50</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">014</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 14</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">1</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">17.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">17.50</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">015</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 15</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">2</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">18.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">37.00</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">016</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 16</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">3</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">19.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">58.50</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">017</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 17</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">4</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">20.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">82.00</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">018</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 18</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">5</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">12.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">62.50</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">019</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 19</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">6</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">13.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">81.00</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">020</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 20</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">7</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">14.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">101.50</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">021</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 21</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">1</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">15.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">15.50</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">022</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 22</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">2</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">16.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">33.00</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">023</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 23</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">3</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">17.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">52.50</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">024</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 24</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">4</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">18.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">74.00</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">025</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 25</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">5</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">19.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">97.50</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">026</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 26</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">6</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">20.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">123.00</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">027</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 27</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">7</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">12.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">87.50</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">028</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 28</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">1</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">13.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">13.50</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">029</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 29</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">2</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">14.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">29.00</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">030</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 30</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">3</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">15.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">46.50</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">031</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 31</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">4</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">16.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">66.00</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">032</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 32</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">5</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">17.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">87.50</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">033</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 33</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">6</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">18.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">111.00</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">034</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 34</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">7</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">19.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">136.50</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">035</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 35</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">1</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">20.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">20.50</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">036</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 36</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">2</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">12.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">25.00</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">037</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 37</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">3</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">13.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">40.50</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">038</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 38</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">4</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">14.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">58.00</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">039</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 39</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">5</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">15.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">77.50</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">040</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 40</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">6</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">16.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">99.00</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">041</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 41</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">7</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">17.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">122.50</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">042</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 42</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">1</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">18.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">18.50</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">043</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 43</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">2</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">19.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">39.00</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">044</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 44</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">3</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">20.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">61.50</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">045</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 45</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">4</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">12.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">50.00</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">046</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 46</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">5</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">13.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">67.50</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">047</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 47</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">6</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">14.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">87.00</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">048</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 48</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">7</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">15.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">108.50</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">049</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 49</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">1</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">16.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">16.50</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">050</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">2</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">17.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">35.00</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">051</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 51</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">3</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">18.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">55.50</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">052</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 52</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">4</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">19.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">78.00</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">053</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 53</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">5</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">20.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">102.50</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">054</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 54</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">6</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">12.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">75.00</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">055</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 55</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">7</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">13.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">94.50</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">056</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 56</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">1</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">14.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">14.50</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">057</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 57</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">2</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">15.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">31.00</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">058</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 58</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">3</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">16.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">49.50</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">059</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 59</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">4</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">17.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">70.00</td>
+            </tr>
+            <tr>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">060</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0;">Aged Comte wheel, batch 60</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">5</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">18.50</td>
+                <td style="padding: 4px 8px; border-bottom: 1px solid #e0e0e0; text-align: right;">92.50</td>
+            </tr>
+        </table>
+        <div style="margin-top: 12px; text-align: right;">
+            <p style="font-size: 13px; margin: 0;"><strong>Subtotal: 3,412.50</strong></p>
+            <p style="font-size: 13px; margin: 2px 0 0 0;"><strong>VAT (20%): 682.50</strong></p>
+            <p style="font-size: 15px; margin: 4px 0 0 0; color: #8a2f2b;"><strong>Total due: 4,095.00</strong></p>
+        </div>
+        <div style="margin-top: 16px; padding: 12px; border: 1px solid #d8d4cc; background-color: #faf9f6;">
+            <h3 style="font-size: 14px; margin: 0 0 6px 0; color: #2a2a28;">Delivery note 1</h3>
+            <p style="font-size: 11px; color: #55524c; margin: 0;">Consignment 1 ships from the Jura caves in refrigerated transport. Wheels are turned twice weekly during affinage and brushed with brine. Keep between 4 and 8 degrees; allow one hour at room temperature before service for full aroma development.</p>
+            <p style="font-size: 11px; color: #55524c; margin: 6px 0 0 0;">Certification: AOC compliance documents attached for lot 1. Inspector reference INS-2026-0001. Humidity log within tolerance for the entire maturation window.</p>
+        </div>
+        <div style="margin-top: 16px; padding: 12px; border: 1px solid #d8d4cc; background-color: #faf9f6;">
+            <h3 style="font-size: 14px; margin: 0 0 6px 0; color: #2a2a28;">Delivery note 2</h3>
+            <p style="font-size: 11px; color: #55524c; margin: 0;">Consignment 2 ships from the Jura caves in refrigerated transport. Wheels are turned twice weekly during affinage and brushed with brine. Keep between 4 and 8 degrees; allow one hour at room temperature before service for full aroma development.</p>
+            <p style="font-size: 11px; color: #55524c; margin: 6px 0 0 0;">Certification: AOC compliance documents attached for lot 2. Inspector reference INS-2026-0002. Humidity log within tolerance for the entire maturation window.</p>
+        </div>
+        <div style="margin-top: 16px; padding: 12px; border: 1px solid #d8d4cc; background-color: #faf9f6;">
+            <h3 style="font-size: 14px; margin: 0 0 6px 0; color: #2a2a28;">Delivery note 3</h3>
+            <p style="font-size: 11px; color: #55524c; margin: 0;">Consignment 3 ships from the Jura caves in refrigerated transport. Wheels are turned twice weekly during affinage and brushed with brine. Keep between 4 and 8 degrees; allow one hour at room temperature before service for full aroma development.</p>
+            <p style="font-size: 11px; color: #55524c; margin: 6px 0 0 0;">Certification: AOC compliance documents attached for lot 3. Inspector reference INS-2026-0003. Humidity log within tolerance for the entire maturation window.</p>
+        </div>
+        <div style="margin-top: 16px; padding: 12px; border: 1px solid #d8d4cc; background-color: #faf9f6;">
+            <h3 style="font-size: 14px; margin: 0 0 6px 0; color: #2a2a28;">Delivery note 4</h3>
+            <p style="font-size: 11px; color: #55524c; margin: 0;">Consignment 4 ships from the Jura caves in refrigerated transport. Wheels are turned twice weekly during affinage and brushed with brine. Keep between 4 and 8 degrees; allow one hour at room temperature before service for full aroma development.</p>
+            <p style="font-size: 11px; color: #55524c; margin: 6px 0 0 0;">Certification: AOC compliance documents attached for lot 4. Inspector reference INS-2026-0004. Humidity log within tolerance for the entire maturation window.</p>
+        </div>
+        <div style="margin-top: 16px; padding: 12px; border: 1px solid #d8d4cc; background-color: #faf9f6;">
+            <h3 style="font-size: 14px; margin: 0 0 6px 0; color: #2a2a28;">Delivery note 5</h3>
+            <p style="font-size: 11px; color: #55524c; margin: 0;">Consignment 5 ships from the Jura caves in refrigerated transport. Wheels are turned twice weekly during affinage and brushed with brine. Keep between 4 and 8 degrees; allow one hour at room temperature before service for full aroma development.</p>
+            <p style="font-size: 11px; color: #55524c; margin: 6px 0 0 0;">Certification: AOC compliance documents attached for lot 5. Inspector reference INS-2026-0005. Humidity log within tolerance for the entire maturation window.</p>
+        </div>
+        <div style="margin-top: 16px; padding: 12px; border: 1px solid #d8d4cc; background-color: #faf9f6;">
+            <h3 style="font-size: 14px; margin: 0 0 6px 0; color: #2a2a28;">Delivery note 6</h3>
+            <p style="font-size: 11px; color: #55524c; margin: 0;">Consignment 6 ships from the Jura caves in refrigerated transport. Wheels are turned twice weekly during affinage and brushed with brine. Keep between 4 and 8 degrees; allow one hour at room temperature before service for full aroma development.</p>
+            <p style="font-size: 11px; color: #55524c; margin: 6px 0 0 0;">Certification: AOC compliance documents attached for lot 6. Inspector reference INS-2026-0006. Humidity log within tolerance for the entire maturation window.</p>
+        </div>
+        <p style="margin-top: 20px; font-size: 10px; color: #8a8578;">Registered in England and Wales. Late payments accrue interest at 4% above base rate. Returns accepted within 7 days for wheels with intact rind only.</p>
+    </div>
+</template>

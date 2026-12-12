@@ -19,13 +19,18 @@
 package layouter_domain
 
 import (
+	"context"
 	"strings"
 )
 
 // wrappedWordState holds mutable state and per-run constants during wrapped text layout.
 type wrappedWordState struct {
-	// segmentText holds the accumulated text for the current line segment.
-	segmentText string
+	// segmentText collects the bytes of the current line segment.
+	//
+	// It reuses the arena's segmentScratch buffer so each segment does not allocate a new
+	// string. The string a segment box keeps is copied out with arenaStringIn when the
+	// segment is emitted.
+	segmentText []byte
 
 	// child holds the original text run box being wrapped.
 	child *LayoutBox
@@ -62,6 +67,25 @@ type wrappedWordState struct {
 	lastWasSoftHyphen bool
 }
 
+// clusterSegmentParams groups the invariant styling parameters passed while emitting
+// wrapped grapheme-cluster segments.
+type clusterSegmentParams struct {
+	// box is the original text run box being split.
+	box *LayoutBox
+
+	// font is the resolved font descriptor.
+	font FontDescriptor
+
+	// verticalAlign carries the parent font metrics and effective vertical alignment.
+	verticalAlign verticalAlignInputs
+
+	// fontSize is the font size in points.
+	fontSize float64
+
+	// textLineHeight is the computed line height for the run.
+	textLineHeight float64
+}
+
 // layoutWrappedTextRun splits a text run across lines at word boundaries when it exceeds
 // the available width. Each line segment gets its own cloned LayoutBox with the segment's
 // text and shaped glyphs, so that writeFragmentsToBoxTree assigns correct positions and
@@ -74,7 +98,7 @@ type wrappedWordState struct {
 // Takes parentMetrics (FontMetrics) which are the parent element's font metrics.
 // Takes effectiveVA (VerticalAlignType) which is the alignment to apply.
 func (c *inlineLayoutContext) layoutWrappedTextRun(
-	child *LayoutBox, font FontDescriptor, fontSize, _ float64, textLineHeight float64,
+	ctx context.Context, child *LayoutBox, font FontDescriptor, fontSize, textLineHeight float64,
 	parentMetrics FontMetrics, effectiveVA VerticalAlignType,
 ) {
 	text := child.Text
@@ -110,11 +134,17 @@ func (c *inlineLayoutContext) layoutWrappedTextRun(
 		effectiveVA:       effectiveVA,
 		segmentStartX:     c.cursorX,
 		segmentEmpty:      true,
-		segmentText:       "",
+		segmentText:       nil,
 		lastWasSoftHyphen: false,
+	}
+	if c.input.Arena != nil {
+		state.segmentText = c.input.Arena.segmentScratch[:0]
 	}
 
 	for _, word := range words {
+		if ctx.Err() != nil {
+			break
+		}
 		isHyphenFragment := strings.HasSuffix(word, softHyphen)
 		displayWord := strings.ReplaceAll(word, softHyphen, "")
 		wordWidth := c.fontMetrics.MeasureText(font, fontSize, displayWord, direction)
@@ -122,10 +152,14 @@ func (c *inlineLayoutContext) layoutWrappedTextRun(
 			wordWidth += child.Style.LetterSpacing * float64(len([]rune(displayWord)))
 		}
 
-		c.tryFitWordOnLine(displayWord, wordWidth, isHyphenFragment, &state)
+		c.tryFitWordOnLine(ctx, displayWord, wordWidth, isHyphenFragment, &state)
 	}
 
 	c.emitFinalWrappedSegment(&state, hasTrailingSpace)
+
+	if c.input.Arena != nil {
+		c.input.Arena.segmentScratch = state.segmentText[:0]
+	}
 }
 
 // emitFinalWrappedSegment emits the trailing segment left over after the word loop
@@ -141,12 +175,12 @@ func (c *inlineLayoutContext) emitFinalWrappedSegment(state *wrappedWordState, h
 	emitText := state.segmentText
 
 	if hasTrailingSpace {
-		emitText += spaceChar
+		emitText = append(emitText, spaceChar...)
 		c.cursorX += state.spaceWidth
 		c.breakOK = true
 	}
 	c.emitTextSegment(
-		state.child, state.font, state.fontSize, emitText,
+		state.child, state.font, state.fontSize, arenaStringIn(c.input.Arena, emitText),
 		state.segmentStartX, state.textLineHeight,
 		verticalAlignInputs{parentMetrics: state.parentMetrics, effective: state.effectiveVA},
 	)
@@ -161,7 +195,7 @@ func (c *inlineLayoutContext) emitFinalWrappedSegment(state *wrappedWordState, h
 // Takes isHyphenFragment (bool) which indicates a soft-hyphen break.
 // Takes state (*wrappedWordState) which holds the mutable wrap state.
 func (c *inlineLayoutContext) tryFitWordOnLine(
-	displayWord string, wordWidth float64, isHyphenFragment bool,
+	ctx context.Context, displayWord string, wordWidth float64, isHyphenFragment bool,
 	state *wrappedWordState,
 ) {
 	needsSpace := !state.segmentEmpty && !isHyphenFragment
@@ -175,17 +209,17 @@ func (c *inlineLayoutContext) tryFitWordOnLine(
 		if !state.segmentEmpty {
 			emitText := state.segmentText
 			if state.lastWasSoftHyphen {
-				emitText += "-"
+				emitText = append(emitText, '-')
 			}
 			c.emitTextSegment(
-				state.child, state.font, state.fontSize, emitText,
+				state.child, state.font, state.fontSize, arenaStringIn(c.input.Arena, emitText),
 				state.segmentStartX, state.textLineHeight,
 				verticalAlignInputs{parentMetrics: state.parentMetrics, effective: state.effectiveVA},
 			)
 		}
 		c.flushLine()
 		state.segmentStartX = 0
-		state.segmentText = ""
+		state.segmentText = state.segmentText[:0]
 		state.segmentEmpty = true
 		state.lastWasSoftHyphen = false
 		needsSpace = false
@@ -193,9 +227,10 @@ func (c *inlineLayoutContext) tryFitWordOnLine(
 
 	if c.overflowsLine(wordWidth) && c.cursorX == 0 &&
 		state.child.Style.OverflowWrap != OverflowWrapNormal {
-		c.layoutCharacterBreakSingleWord(state.child, state.font, state.fontSize, displayWord, state.textLineHeight, state.parentMetrics, state.effectiveVA)
+		verticalAlign := verticalAlignInputs{parentMetrics: state.parentMetrics, effective: state.effectiveVA}
+		c.layoutCharacterBreakSingleWord(ctx, state.child, state.font, state.fontSize, displayWord, state.textLineHeight, verticalAlign)
 		state.segmentStartX = c.cursorX
-		state.segmentText = ""
+		state.segmentText = state.segmentText[:0]
 		state.segmentEmpty = true
 		state.lastWasSoftHyphen = false
 		c.breakOK = false
@@ -204,11 +239,11 @@ func (c *inlineLayoutContext) tryFitWordOnLine(
 
 	if needsSpace {
 		c.cursorX += state.spaceWidth
-		state.segmentText += spaceChar
+		state.segmentText = append(state.segmentText, spaceChar...)
 	}
 	c.cursorX += wordWidth
 	c.breakOK = false
-	state.segmentText += displayWord
+	state.segmentText = append(state.segmentText, displayWord...)
 	state.segmentEmpty = false
 	state.lastWasSoftHyphen = isHyphenFragment
 	if state.textLineHeight > c.currentLineHeight {
@@ -232,14 +267,14 @@ func (c *inlineLayoutContext) handleSoftHyphenBreak(state *wrappedWordState) {
 		if !state.segmentEmpty {
 			c.cursorX += hyphenWidth
 			c.emitTextSegment(
-				state.child, state.font, state.fontSize, state.segmentText+"-",
+				state.child, state.font, state.fontSize, arenaStringIn(c.input.Arena, append(state.segmentText, '-')),
 				state.segmentStartX, state.textLineHeight,
 				verticalAlignInputs{parentMetrics: state.parentMetrics, effective: state.effectiveVA},
 			)
 		}
 		c.flushLine()
 		state.segmentStartX = 0
-		state.segmentText = ""
+		state.segmentText = state.segmentText[:0]
 		state.segmentEmpty = true
 		state.lastWasSoftHyphen = false
 	}
@@ -259,11 +294,11 @@ func (c *inlineLayoutContext) handleSoftHyphenBreak(state *wrappedWordState) {
 // Takes parentMetrics (FontMetrics) which are the parent element's font metrics.
 // Takes effectiveVA (VerticalAlignType) which is the alignment to apply.
 func (c *inlineLayoutContext) layoutCharacterBreakTextRun(
-	child *LayoutBox, font FontDescriptor, fontSize, textLineHeight float64,
+	ctx context.Context, child *LayoutBox, font FontDescriptor, fontSize, textLineHeight float64,
 	parentMetrics FontMetrics, effectiveVA VerticalAlignType,
 ) {
 	clusters := c.fontMetrics.SplitGraphemeClusters(child.Text)
-	c.breakClustersAtBoundaries(child, clusters, font, fontSize, textLineHeight, parentMetrics, effectiveVA)
+	c.breakClustersAtBoundaries(ctx, child, clusters, font, fontSize, textLineHeight, verticalAlignInputs{parentMetrics: parentMetrics, effective: effectiveVA})
 }
 
 // layoutCharacterBreakSingleWord breaks a single word at grapheme cluster boundaries when
@@ -275,64 +310,135 @@ func (c *inlineLayoutContext) layoutCharacterBreakTextRun(
 // Takes fontSize (float64) which is the font size.
 // Takes word (string) which is the word to break.
 // Takes textLineHeight (float64) which is the line height.
-// Takes parentMetrics (FontMetrics) which are the parent element's font metrics.
-// Takes effectiveVA (VerticalAlignType) which is the alignment to apply.
+// Takes verticalAlign (verticalAlignInputs) which holds the parent font metrics and
+// effective vertical alignment.
 func (c *inlineLayoutContext) layoutCharacterBreakSingleWord(
-	original *LayoutBox, font FontDescriptor, fontSize float64,
+	ctx context.Context, original *LayoutBox, font FontDescriptor, fontSize float64,
 	word string, textLineHeight float64,
-	parentMetrics FontMetrics, effectiveVA VerticalAlignType,
+	verticalAlign verticalAlignInputs,
 ) {
 	clusters := c.fontMetrics.SplitGraphemeClusters(word)
-	c.breakClustersAtBoundaries(original, clusters, font, fontSize, textLineHeight, parentMetrics, effectiveVA)
+	c.breakClustersAtBoundaries(ctx, original, clusters, font, fontSize, textLineHeight, verticalAlign)
 }
 
 // breakClustersAtBoundaries splits grapheme clusters across lines when they exceed the
-// available width. Each line segment gets its own cloned LayoutBox via emitTextSegment.
+// available width, using binary search to find each line break in logarithmic shaping
+// calls. Each line segment gets its own cloned LayoutBox via emitTextSegment.
 //
 // Takes box (*LayoutBox) which is the original text run box.
 // Takes clusters ([]string) which holds the grapheme clusters.
 // Takes font (FontDescriptor) which is the resolved font.
 // Takes fontSize (float64) which is the font size in points.
 // Takes textLineHeight (float64) which is the line height.
-// Takes parentMetrics (FontMetrics) which are the parent element's font metrics.
-// Takes effectiveVA (VerticalAlignType) which is the alignment to apply.
+// Takes verticalAlign (verticalAlignInputs) which holds the parent font metrics and
+// effective vertical alignment.
 func (c *inlineLayoutContext) breakClustersAtBoundaries(
-	box *LayoutBox, clusters []string, font FontDescriptor, fontSize, textLineHeight float64,
-	parentMetrics FontMetrics, effectiveVA VerticalAlignType,
+	ctx context.Context, box *LayoutBox, clusters []string, font FontDescriptor, fontSize, textLineHeight float64,
+	verticalAlign verticalAlignInputs,
 ) {
 	segmentStart := 0
 	segmentStartX := c.cursorX
-
 	direction := box.Style.Direction
-	for i := range len(clusters) {
-		candidate := strings.Join(clusters[segmentStart:i+1], "")
+	params := clusterSegmentParams{
+		box:            box,
+		font:           font,
+		verticalAlign:  verticalAlign,
+		fontSize:       fontSize,
+		textLineHeight: textLineHeight,
+	}
+
+	for segmentStart < len(clusters) {
+		if ctx.Err() != nil {
+			return
+		}
+		remaining := strings.Join(clusters[segmentStart:], "")
+		remainingWidth := c.fontMetrics.MeasureText(font, fontSize, remaining, direction)
+		if !c.overflowsLine(segmentStartX+remainingWidth) || segmentStart+1 == len(clusters) {
+			c.emitClusterSegment(params, remaining, segmentStartX, remainingWidth)
+			return
+		}
+
+		bestCount, bestSegment, bestWidth, cancelled := c.findFittingClusterPrefix(
+			ctx, clusters[segmentStart:], segmentStartX, font, fontSize, direction,
+		)
+		if cancelled {
+			return
+		}
+
+		c.emitClusterSegment(params, bestSegment, segmentStartX, bestWidth)
+		c.flushLine()
+		segmentStart += bestCount
+		segmentStartX = 0
+	}
+}
+
+// emitClusterSegment updates cursor and line-height metrics and emits one wrapped
+// grapheme-cluster segment box.
+//
+// Takes params (clusterSegmentParams) which holds the run's styling and box metadata.
+// Takes segment (string) which is the text for this line segment.
+// Takes startX (float64) which is the horizontal offset of the segment start.
+// Takes width (float64) which is the measured width of segment.
+func (c *inlineLayoutContext) emitClusterSegment(params clusterSegmentParams, segment string, startX, width float64) {
+	c.cursorX = startX + width
+	if params.textLineHeight > c.currentLineHeight {
+		c.currentLineHeight = params.textLineHeight
+	}
+	c.currentLineHeight = extendLineHeightForVerticalAlign(
+		c.currentLineHeight, params.textLineHeight, params.verticalAlign.parentMetrics, params.verticalAlign.effective,
+	)
+	c.emitTextSegment(
+		params.box, params.font, params.fontSize, segment, startX, params.textLineHeight, params.verticalAlign,
+	)
+}
+
+// findFittingClusterPrefix binary-searches for the longest non-empty prefix of clusters
+// (strictly shorter than len(clusters)) that fits on the current line from startX.
+//
+// Takes clusters ([]string) which holds at least two remaining grapheme clusters.
+// Takes startX (float64) which is the horizontal offset of the segment start.
+// Takes font (FontDescriptor) which is the resolved font.
+// Takes fontSize (float64) which is the font size in points.
+// Takes direction (DirectionType) which is the text direction.
+//
+// Returns count (int) which is the number of clusters chosen (at least 1).
+// Returns segment (string) which is the joined cluster prefix.
+// Returns width (float64) which is the measured width of segment.
+// Returns cancelled (bool) which is true when measurement was cancelled.
+func (c *inlineLayoutContext) findFittingClusterPrefix(
+	ctx context.Context, clusters []string, startX float64,
+	font FontDescriptor, fontSize float64, direction DirectionType,
+) (count int, segment string, width float64, cancelled bool) {
+	low := 1
+	high := len(clusters) - 1
+	bestCount := 1
+	bestSegment := ""
+	bestWidth := 0.0
+	hasBest := false
+
+	for low <= high {
+		if ctx.Err() != nil {
+			return 0, "", 0, true
+		}
+		mid := low + (high-low)/2
+		candidate := strings.Join(clusters[:mid], "")
 		candidateWidth := c.fontMetrics.MeasureText(font, fontSize, candidate, direction)
-
-		if c.overflowsLine(segmentStartX+candidateWidth) && i > segmentStart {
-			segment := strings.Join(clusters[segmentStart:i], "")
-			segmentWidth := c.fontMetrics.MeasureText(font, fontSize, segment, direction)
-			c.cursorX = segmentStartX + segmentWidth
-			if textLineHeight > c.currentLineHeight {
-				c.currentLineHeight = textLineHeight
-			}
-			c.currentLineHeight = extendLineHeightForVerticalAlign(c.currentLineHeight, textLineHeight, parentMetrics, effectiveVA)
-			c.emitTextSegment(box, font, fontSize, segment, segmentStartX, textLineHeight, verticalAlignInputs{parentMetrics: parentMetrics, effective: effectiveVA})
-			c.flushLine()
-			segmentStart = i
-			segmentStartX = 0
+		if c.overflowsLine(startX + candidateWidth) {
+			high = mid - 1
+			continue
 		}
+		bestCount = mid
+		bestSegment = candidate
+		bestWidth = candidateWidth
+		hasBest = true
+		low = mid + 1
 	}
 
-	if segmentStart < len(clusters) {
-		segment := strings.Join(clusters[segmentStart:], "")
-		segmentWidth := c.fontMetrics.MeasureText(font, fontSize, segment, direction)
-		c.cursorX = segmentStartX + segmentWidth
-		if textLineHeight > c.currentLineHeight {
-			c.currentLineHeight = textLineHeight
-		}
-		c.currentLineHeight = extendLineHeightForVerticalAlign(c.currentLineHeight, textLineHeight, parentMetrics, effectiveVA)
-		c.emitTextSegment(box, font, fontSize, segment, segmentStartX, textLineHeight, verticalAlignInputs{parentMetrics: parentMetrics, effective: effectiveVA})
+	if !hasBest {
+		bestSegment = clusters[0]
+		bestWidth = c.fontMetrics.MeasureText(font, fontSize, bestSegment, direction)
 	}
+	return bestCount, bestSegment, bestWidth, false
 }
 
 // prepareWrappedWords normalises a text run's soft hyphens and splits it into the word

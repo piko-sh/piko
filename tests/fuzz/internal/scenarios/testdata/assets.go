@@ -89,23 +89,22 @@ func TestGeneratedPikoScenario(t *testing.T) {
 				continue
 			}
 			require.NoError(t, err)
-			for _, v := range a.ActualVariants {
-				if v.VariantID != "source" {
-					continue
-				}
-				require.Equal(t, "text/css; charset=utf-8", v.MimeType, "PIKO_CHECK asset-mime: %s", key)
-				r, err := svc.GetVariantData(ctx, &v)
-				require.NoError(t, err)
-				bytes, err := io.ReadAll(io.LimitReader(r, 1024))
-				require.NoError(t, err)
-				require.NoError(t, r.Close())
-				value := string(bytes)
-				got[key] = value
-				if other, ok := blobs[value]; ok {
-					require.Equal(t, other, v.StorageKey, "PIKO_CHECK asset-dedup: %s", key)
-				}
-				blobs[value] = v.StorageKey
+			v := a.ServableVariantByID("source", "")
+			if v == nil {
+				continue
 			}
+			require.Equal(t, "text/css; charset=utf-8", v.MimeType, "PIKO_CHECK asset-mime: %s", key)
+			r, err := svc.GetVariantData(ctx, v)
+			require.NoError(t, err)
+			bytes, err := io.ReadAll(io.LimitReader(r, 1024))
+			require.NoError(t, err)
+			require.NoError(t, r.Close())
+			value := string(bytes)
+			got[key] = value
+			if other, ok := blobs[value]; ok {
+				require.Equal(t, other, v.StorageKey, "PIKO_CHECK asset-dedup: %s", key)
+			}
+			blobs[value] = v.StorageKey
 		}
 		require.Equal(t, want, got, "PIKO_CHECK asset-history: step %d", i)
 	}

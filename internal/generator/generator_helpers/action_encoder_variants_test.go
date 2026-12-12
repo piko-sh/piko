@@ -29,7 +29,7 @@ import (
 	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 )
 
-func TestEncodeStaticActionPayload(t *testing.T) {
+func TestEncodeActionPayloadString(t *testing.T) {
 	t.Parallel()
 
 	t.Run("zero arguments", func(t *testing.T) {
@@ -40,7 +40,7 @@ func TestEncodeStaticActionPayload(t *testing.T) {
 			Args:     []pagecontract_dto.ActionArgument{},
 		}
 
-		result := EncodeStaticActionPayload(payload)
+		result := encodeActionPayloadString(payload)
 		assert.NotEmpty(t, result)
 
 		jsonBytes, err := base64.RawURLEncoding.DecodeString(result)
@@ -63,7 +63,7 @@ func TestEncodeStaticActionPayload(t *testing.T) {
 			},
 		}
 
-		result := EncodeStaticActionPayload(payload)
+		result := encodeActionPayloadString(payload)
 		assert.NotEmpty(t, result)
 
 		jsonBytes, err := base64.RawURLEncoding.DecodeString(result)
@@ -84,7 +84,7 @@ func TestEncodeStaticActionPayload(t *testing.T) {
 			Args:     nil,
 		}
 
-		result := EncodeStaticActionPayload(payload)
+		result := encodeActionPayloadString(payload)
 		assert.NotEmpty(t, result)
 
 		jsonBytes, err := base64.RawURLEncoding.DecodeString(result)
@@ -300,89 +300,6 @@ func TestArenaActionEncoder_EquivalenceWithPool(t *testing.T) {
 	}
 }
 
-func TestEncodeValue_AllNumericTypes(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		name  string
-		value any
-		want  string
-	}{
-		{name: "int8", value: int8(42), want: "42"},
-		{name: "int16", value: int16(1000), want: "1000"},
-		{name: "int32", value: int32(100000), want: "100000"},
-		{name: "int64", value: int64(9223372036854775807), want: "9223372036854775807"},
-		{name: "uint", value: uint(42), want: "42"},
-		{name: "uint8", value: uint8(255), want: "255"},
-		{name: "uint16", value: uint16(65535), want: "65535"},
-		{name: "uint32", value: uint32(4294967295), want: "4294967295"},
-		{name: "uint64", value: uint64(18446744073709551615), want: "18446744073709551615"},
-		{name: "float32", value: float32(3.14), want: "3.14"},
-		{name: "float64", value: float64(2.718281828), want: "2.718281828"},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			var buffer []byte
-			encodeValue(&buffer, tc.value)
-			assert.Equal(t, tc.want, string(buffer))
-		})
-	}
-}
-
-func TestEncodeValue_DefaultFallback(t *testing.T) {
-	t.Parallel()
-
-	t.Run("byte slice", func(t *testing.T) {
-		t.Parallel()
-
-		var buffer []byte
-		encodeValue(&buffer, []byte("hello"))
-
-		assert.Equal(t, `"hello"`, string(buffer))
-	})
-
-	t.Run("struct via Sprintf", func(t *testing.T) {
-		t.Parallel()
-
-		type custom struct{ X int }
-		var buffer []byte
-		encodeValue(&buffer, custom{X: 42})
-
-		assert.Contains(t, string(buffer), "42")
-	})
-}
-
-func TestConvertValueToString(t *testing.T) {
-	t.Parallel()
-
-	t.Run("string passthrough", func(t *testing.T) {
-		t.Parallel()
-
-		assert.Equal(t, "hello", convertValueToString("hello"))
-	})
-
-	t.Run("byte slice", func(t *testing.T) {
-		t.Parallel()
-
-		assert.Equal(t, "world", convertValueToString([]byte("world")))
-	})
-
-	t.Run("other type fallback", func(t *testing.T) {
-		t.Parallel()
-
-		assert.Equal(t, "42", convertValueToString(42))
-	})
-
-	t.Run("bool fallback", func(t *testing.T) {
-		t.Parallel()
-
-		assert.Equal(t, "true", convertValueToString(true))
-	})
-}
-
 func TestEscapeJSONString_AllEscapeSequences(t *testing.T) {
 	t.Parallel()
 
@@ -409,7 +326,7 @@ func TestEscapeJSONString_AllEscapeSequences(t *testing.T) {
 			t.Parallel()
 
 			var buffer []byte
-			escapeJSONString(&buffer, tc.input)
+			ast_domain.EscapeActionJSONString(&buffer, tc.input)
 			assert.Equal(t, tc.want, string(buffer))
 		})
 	}

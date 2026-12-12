@@ -19,7 +19,6 @@
 package driven_code_emitter_go_literal
 
 import (
-	"reflect"
 	"strings"
 
 	goast "go/ast"
@@ -119,20 +118,13 @@ func extractQueryPropsFromStruct(structType *goast.StructType) []queryPropInfo {
 
 // parseFieldForQuery extracts query binding details from a struct field.
 //
-// Takes field (*goast.Field) which is the struct field to check for query tags.
+// Takes field (*goast.Field) which is the field to check for a query tag.
 //
-// Returns *queryPropInfo which holds the query parameter name, type, and options.
-// Returns nil if the field has no query tag.
+// Returns *queryPropInfo which holds the query name, type and options, or nil without a
+// tag.
 func parseFieldForQuery(field *goast.Field) *queryPropInfo {
-	if field.Tag == nil {
-		return nil
-	}
-
-	tagValue := strings.Trim(field.Tag.Value, "`")
-	tag := reflect.StructTag(tagValue)
-
-	queryParam, hasQuery := tag.Lookup("query")
-	if !hasQuery || queryParam == "" {
+	tag, queryParam, isQueryProp := annotator_dto.QueryPropTag(field)
+	if !isQueryProp {
 		return nil
 	}
 

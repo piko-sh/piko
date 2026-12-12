@@ -46,7 +46,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -119,7 +119,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 				partials_badge_63370d86Data_badge_label_item_name_23d808a2, partials_badge_63370d86Meta_badge_label_item_name_23d808a2, partials_badge_63370d86Err_badge_label_item_name_23d808a2 := partials_badge_63370d86.Render(r, props_badge_label_item_name_23d808a2)
 				if partials_badge_63370d86Err_badge_label_item_name_23d808a2 != nil {
 					diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_badge_63370d86Err_badge_label_item_name_23d808a2.Error(), "R002", "", "Partial Render() error for partials_badge_63370d86", 0, 0)
-					return nil, pikoruntime.InternalMetadata{}, diagnostics
+					return nil, pikoruntime.InternalMetadata{RenderError: partials_badge_63370d86Err_badge_label_item_name_23d808a2}, diagnostics
 				}
 				_ = partials_badge_63370d86Data_badge_label_item_name_23d808a2
 				_ = partials_badge_63370d86Meta_badge_label_item_name_23d808a2

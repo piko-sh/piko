@@ -25,6 +25,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko/internal/search/search_dto"
@@ -872,4 +873,10 @@ func TestBM25Scorer_Score_FieldScoresConsistentWithExplanation(t *testing.T) {
 			t.Errorf("Field '%s' present in ScoreWithExplanation() but not in Score()", field)
 		}
 	}
+}
+
+func TestDeduplicateTerms_KeepsQueryOrder(t *testing.T) {
+	t.Parallel()
+
+	assert.Equal(t, []string{"rout", "routing", "rut"}, deduplicateTerms([]string{"rout", "routing", "rout", "rut", "routing"}))
 }

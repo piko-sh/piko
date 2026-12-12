@@ -45,7 +45,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := Props{}
 	if propsData != nil {
@@ -125,13 +125,15 @@ var (
 
 func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}, pikoruntime.HTMLAttribute{Name: "class", Value: "card"}, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_card_bfc4a3cf"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "card"}}
-	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_card_bfc4a3cf"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0"}, pikoruntime.HTMLAttribute{Name: "p-ref", Value: "cardTitle"}, pikoruntime.HTMLAttribute{Name: "data-pk-partial", Value: "partials_card_bfc4a3cf"}}
-	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_card_bfc4a3cf"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"}, pikoruntime.HTMLAttribute{Name: "p-ref", Value: "inputField"}, pikoruntime.HTMLAttribute{Name: "data-pk-partial", Value: "partials_card_bfc4a3cf"}, pikoruntime.HTMLAttribute{Name: "type", Value: "text"}}
+	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_card_bfc4a3cf"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0"}, pikoruntime.HTMLAttribute{Name: "p-ref", Value: "cardTitle"}}
+	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_card_bfc4a3cf"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"}, pikoruntime.HTMLAttribute{Name: "p-ref", Value: "inputField"}, pikoruntime.HTMLAttribute{Name: "type", Value: "text"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
-	staticNode_1.PrerenderedHTML = []byte("<div partial=\"partials_card_bfc4a3cf\" p-key=\"r.0:2\" class=\"counter\"><span partial=\"partials_card_bfc4a3cf\" p-key=\"r.0:2:0\" p-ref=\"counterValue\" data-pk-partial=\"partials_card_bfc4a3cf\">0</span><button partial=\"partials_card_bfc4a3cf\" p-key=\"r.0:2:1\" p-on:click=\"eyJmIjoiaW5jcmVtZW50IiwiYSI6W119\">+</button><button partial=\"partials_card_bfc4a3cf\" p-key=\"r.0:2:2\" p-on:click=\"eyJmIjoiZGVjcmVtZW50IiwiYSI6W119\">-</button></div>")
+	staticNode_1.IsHoisted = true
+	staticNode_1.PrerenderedHTML = []byte("<div partial=\"partials_card_bfc4a3cf\" p-key=\"r.0:2\" class=\"counter\"><span partial=\"partials_card_bfc4a3cf\" p-key=\"r.0:2:0\" p-ref=\"counterValue\">0</span><button partial=\"partials_card_bfc4a3cf\" p-key=\"r.0:2:1\" p-on:click=\"eyJmIjoiaW5jcmVtZW50IiwiYSI6W119\">+</button><button partial=\"partials_card_bfc4a3cf\" p-key=\"r.0:2:2\" p-on:click=\"eyJmIjoiZGVjcmVtZW50IiwiYSI6W119\">-</button></div>")
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
+	staticNode_2.IsHoisted = true
 	staticNode_2.PrerenderedHTML = []byte("<button partial=\"partials_card_bfc4a3cf\" p-key=\"r.0:3\" p-on:click=\"eyJmIjoiZm9jdXNDYXJkSW5wdXQiLCJhIjpbXX0\">Focus This Card&#39;s Input</button>")
 }
 func init() {

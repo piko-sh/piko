@@ -221,9 +221,10 @@ func generatedCodeSurfaceNames(t *testing.T) []string {
 		}
 		switch keyword {
 		case "var", "func", "const", "type":
-			name, _, _ := strings.Cut(rest, " ")
-			name, _, _ = strings.Cut(name, "(")
-			names = append(names, name)
+			if end := strings.IndexAny(rest, " ([="); end >= 0 {
+				rest = rest[:end]
+			}
+			names = append(names, rest)
 		}
 	}
 	require.NoError(t, scanner.Err())

@@ -1,0 +1,5 @@
+{
+  "description": "p-for over named map and named slice types (type Tags map[string]int, type Names []string) is checked through the underlying type, the loop variables take the underlying key and element types, and the named maps iterate in sorted key order through runtime.SortedMapKeys.",
+  "packageName": "testcase_193_for_loop_named_map_type",
+  "isPage": true
+}

@@ -25,17 +25,17 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
-	"piko.sh/piko/internal/config"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/midend/midend_domain"
+	"piko.sh/piko/internal/midend/midend_dto"
 )
 
 func TestComponentRequestParity(t *testing.T) {
 	t.Parallel()
 
 	settings := generator_dto.EmissionSettings{
-		StaticHoisting:      config.CompilerEnableStaticHoisting,
-		Prerendering:        true,
+		StaticHoisting:      midend_dto.AllKinds,
+		Prerendering:        midend_dto.KindsOf(midend_dto.ComponentPage, midend_dto.ComponentPartial),
 		StripHTMLComments:   true,
 		DwarfLineDirectives: true,
 		FormatGeneratedCode: true,
@@ -60,7 +60,7 @@ func TestComponentRequestParity(t *testing.T) {
 	}
 
 	interpretedEmitters := &countingEmitterFactory{}
-	interpreted, err := NewComponentArtefactBuilder(interpretedEmitters, stubStaticRenderer{}, &mockPKJSEmitter{}, nil, compiled.baseDir, compiled.resolver.GetModuleName())
+	interpreted, err := NewComponentArtefactBuilder(interpretedEmitters, newPrerenderingStaticRenderer(), &mockPKJSEmitter{}, nil, compiled.baseDir, compiled.resolver.GetModuleName())
 	require.NoError(t, err)
 	result := &annotator_dto.ProjectAnnotationResult{
 		VirtualModule:    &annotator_dto.VirtualModule{ComponentsByHash: map[string]*annotator_dto.VirtualComponent{}},
@@ -78,9 +78,9 @@ func TestComponentRequestParity(t *testing.T) {
 		requestsWithoutOrigin(t, interpretedEmitters.requests, generator_dto.OriginInterpreted),
 		"the origins' requests differ only in the policy's origin")
 	for _, request := range interpretedEmitters.requests {
-		selected, selectErr := optimisation.Select(request.Policy, optimisation.ComponentKindOf(request))
-		require.NoError(t, selectErr)
-		assert.Equal(t, !request.IsEmail && !request.IsPdf, selected.Has(optimisation.PrerenderStaticSubtrees),
+		policy := MidendPolicyFromEmissionSettings(request.Policy.EmissionSettings)
+		require.NoError(t, midend_domain.ValidatePolicy(policy))
+		assert.Equal(t, !request.IsEmail && !request.IsPdf, policy.Prerendering.Has(generator_dto.ComponentKindOf(request)),
 			"emails and PDFs are never prerendered: %s", request.SourcePath)
 	}
 }

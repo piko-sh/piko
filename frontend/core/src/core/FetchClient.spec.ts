@@ -178,6 +178,50 @@ describe('FetchClient', () => {
             expect(response.text).not.toHaveBeenCalled();
         });
 
+        it.each([
+            ['no-store'],
+            ['private, no-store'],
+            ['private,  No-Store , max-age=0']
+        ])('reads a "%s" response whole and reports it complete, as Chromium reports a streamed no-store read as aborted', async (cacheControl) => {
+            const encoder = new TextEncoder();
+            const body = 'Hello World';
+            const stream = createChunkedStream([encoder.encode(body)]);
+            const response = mockResponse({
+                ok: true,
+                text: body,
+                headers: {'Content-Length': String(body.length), 'Cache-Control': cacheControl},
+                body: stream
+            });
+            vi.mocked(mockHttp.fetch).mockResolvedValue(response);
+
+            const onProgress = vi.fn();
+            const result = await client.get('/page', {onProgress});
+
+            expect(result).toEqual([true, body]);
+            expect(response.text).toHaveBeenCalled();
+            expect(stream.locked).toBe(false);
+            expect(onProgress).toHaveBeenCalledTimes(1);
+            expect(onProgress).toHaveBeenCalledWith(body.length, body.length);
+        });
+
+        it('still streams a cacheable response with a length', async () => {
+            const encoder = new TextEncoder();
+            const stream = createChunkedStream([encoder.encode('Hello')]);
+            const response = mockResponse({
+                ok: true,
+                headers: {'Content-Length': '5', 'Cache-Control': 'private, no-cache, x-no-store-hint'},
+                body: stream
+            });
+            vi.mocked(mockHttp.fetch).mockResolvedValue(response);
+
+            const onProgress = vi.fn();
+            const result = await client.get('/page', {onProgress});
+
+            expect(result).toEqual([true, 'Hello']);
+            expect(response.text).not.toHaveBeenCalled();
+            expect(onProgress).toHaveBeenCalledWith(5, 5);
+        });
+
         it('falls back to response.text() when Content-Length header is missing', async () => {
             const response = mockResponse({ok: true, text: 'fallback text'});
             vi.mocked(mockHttp.fetch).mockResolvedValue(response);
@@ -312,6 +356,16 @@ describe('FetchClient', () => {
 
             const headers = onHeadersReceived.mock.calls[0][0] as Headers;
             expect(headers.get('X-PP-Runtime')).toBe('0123456789abcdef');
+        });
+
+        it('passes the final response URL to onHeadersReceived', async () => {
+            const response = {...mockResponse({ok: true, text: 'hi'}), url: 'http://localhost/landed?_f=1'} as Response;
+            vi.mocked(mockHttp.fetch).mockResolvedValue(response);
+            const onHeadersReceived = vi.fn();
+
+            await client.get('/start?_f=1', {onHeadersReceived});
+
+            expect(onHeadersReceived).toHaveBeenCalledWith(expect.any(Headers), 'http://localhost/landed?_f=1');
         });
 
         it('fires onHeadersReceived before any onProgress', async () => {

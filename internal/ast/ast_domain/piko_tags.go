@@ -18,6 +18,10 @@
 
 package ast_domain
 
+import (
+	"strings"
+)
+
 const (
 	// TagPikoA is the tag name of the piko:a element, a link resolved at render time.
 	TagPikoA = "piko:a"
@@ -38,3 +42,33 @@ const (
 	// captcha provider.
 	TagPikoCaptcha = "piko:captcha"
 )
+
+var (
+	// responsiveImageAttributes holds the attributes that ask for responsive variants of a
+	// piko:img or piko:picture.
+	responsiveImageAttributes = [...]string{"sizes", "densities", "formats", "widths"}
+)
+
+// HasResponsiveImageAttribute reports whether an image element asks for responsive
+// variants, which is when any of sizes, densities, formats or widths has a static value.
+//
+// The compiler and the annotator both use it to decide whether a src the asset pipeline
+// cannot serve deserves a warning, so the two checks always agree.
+//
+// Takes node (*TemplateNode) which is the image element.
+//
+// Returns bool which is true when a responsive attribute is set.
+func HasResponsiveImageAttribute(node *TemplateNode) bool {
+	for i := range node.Attributes {
+		attribute := &node.Attributes[i]
+		if attribute.Value == "" {
+			continue
+		}
+		for _, name := range responsiveImageAttributes {
+			if strings.EqualFold(attribute.Name, name) {
+				return true
+			}
+		}
+	}
+	return false
+}

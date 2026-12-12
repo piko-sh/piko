@@ -138,7 +138,7 @@ func EvaluateTruthiness(value any) bool {
 	case bool:
 		return v
 	case string:
-		return evaluateStringTruthiness(v)
+		return EvaluateStringTruthiness(v)
 	case int, int8, int16, int32, int64:
 		return evaluateSignedIntTruthiness(value)
 	case uint, uint8, uint16, uint32, uint64:
@@ -343,12 +343,13 @@ func EvaluateBinary(left any, operator string, right any) any {
 	return evaluateBinaryFloat64(left, right, operator)
 }
 
-// evaluateStringTruthiness checks if a string value is truthy.
+// EvaluateStringTruthiness checks if a string value is truthy, as EvaluateTruthiness does
+// for a string, without boxing the value into an interface.
 //
 // Takes v (string) which is the value to check.
 //
 // Returns bool which is true unless v is empty, "0", or "false" (case does not matter).
-func evaluateStringTruthiness(v string) bool {
+func EvaluateStringTruthiness(v string) bool {
 	if v == "" || v == "0" || strings.EqualFold(v, "false") {
 		return false
 	}

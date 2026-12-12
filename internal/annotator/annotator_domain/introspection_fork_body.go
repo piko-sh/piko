@@ -118,20 +118,23 @@ func refreshVirtualBodies(
 	virtualModule.SourceOverlay = maps.Clone(virtualModule.SourceOverlay)
 	virtualModule.DeclarationMoves = maps.Clone(virtualModule.DeclarationMoves)
 	vc := &virtualisationContext{
-		graph:           fork.ComponentGraph,
-		originalGoFiles: nil,
-		virtualModule:   virtualModule,
-		resolver:        resolver,
-		pathsConfig:     AnnotatorPathsConfig{},
-		entryPoints:     nil,
-		memo:            memo,
-		printed:         make(map[string][]byte, len(bodyRefreshed)),
+		graph:                   fork.ComponentGraph,
+		originalGoFiles:         nil,
+		virtualModule:           virtualModule,
+		resolver:                resolver,
+		pathsConfig:             AnnotatorPathsConfig{},
+		entryPoints:             nil,
+		memo:                    memo,
+		printed:                 make(map[string][]byte, len(bodyRefreshed)),
+		defaultRenderComponents: make(map[string]bool, len(bodyRefreshed)),
 	}
 	for hashedName := range bodyRefreshed {
 		virtualComp, ok := virtualModule.ComponentsByHash[hashedName]
 		if !ok || virtualComp.Source.Script == nil {
 			continue
 		}
+		vc.defaultRenderComponents[hashedName] = virtualComp.Source.Script.AST == nil ||
+			!hasFuncDecl(virtualComp.Source.Script.AST, renderFuncName)
 		virtualComp.Source = withDefaultBoilerplate(virtualComp.Source)
 		fork.ComponentGraph.Components[hashedName] = virtualComp.Source
 		rewrite, err := vc.rewriteComponent(ctx, virtualComp)
@@ -141,6 +144,9 @@ func refreshVirtualBodies(
 		virtualComp.RewrittenScriptAST = rewrite.rewritten
 		virtualComp.PikoAliasToHash = rewrite.aliasMap()
 		virtualComp.DeclarationSourceMap = rewrite.sourceMap
+		virtualComp.RenderPurity = rewrite.renderPurity
+		virtualComp.PureRenderSummary = rewrite.pureRenderSummary
+		virtualComp.HasPrimitiveQueryProps = rewrite.hasPrimitiveQueryProps
 		if err := recordDeclarationMoves(virtualModule, virtualComp.VirtualGoFilePath, rewrite.printed); err != nil {
 			return fmt.Errorf("re-virtualising '%s': %w", virtualComp.Source.SourcePath, err)
 		}

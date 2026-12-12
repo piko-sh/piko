@@ -183,13 +183,30 @@ func redirectHostFromPublicDomain(publicDomain string) (string, error) {
 //
 // Returns bool which is true when the original request used HTTPS.
 func requestIsHTTPS(r *http.Request, extractor security_domain.ClientIPExtractor) bool {
+	trustForwarding := true
+	if extractor != nil {
+		_, trustForwarding = extractor.ResolveClient(r)
+	}
+	return isHTTPSRequest(r, trustForwarding)
+}
+
+// isHTTPSRequest reports whether the client connected over HTTPS.
+//
+// The HTTPS redirect and canonical URL use the same rule. A request that reaches the
+// server over TLS counts as HTTPS. For trusted proxies, X-Forwarded-Proto, the Forwarded
+// proto= parameter and X-Forwarded-Ssl can also indicate HTTPS.
+//
+// Takes r (*http.Request) which is the incoming request.
+// Takes trustForwarding (bool) which is true when forwarding headers come from a trusted
+// proxy.
+//
+// Returns bool which is true when the original request used HTTPS.
+func isHTTPSRequest(r *http.Request, trustForwarding bool) bool {
 	if r.TLS != nil {
 		return true
 	}
-	if extractor != nil {
-		if _, fromTrustedProxy := extractor.ResolveClient(r); !fromTrustedProxy {
-			return false
-		}
+	if !trustForwarding {
+		return false
 	}
 	if proto := r.Header.Get("X-Forwarded-Proto"); proto != "" {
 		first, _, _ := strings.Cut(proto, ",")

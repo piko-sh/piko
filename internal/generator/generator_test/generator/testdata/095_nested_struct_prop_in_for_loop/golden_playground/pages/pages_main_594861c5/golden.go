@@ -41,7 +41,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -89,7 +89,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 			partials_item_card_e11b3960Data_item_card_item_item_6c0d4409, partials_item_card_e11b3960Meta_item_card_item_item_6c0d4409, partials_item_card_e11b3960Err_item_card_item_item_6c0d4409 := partials_item_card_e11b3960.Render(r, props_item_card_item_item_6c0d4409)
 			if partials_item_card_e11b3960Err_item_card_item_item_6c0d4409 != nil {
 				diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_item_card_e11b3960Err_item_card_item_item_6c0d4409.Error(), "R002", "", "Partial Render() error for partials_item_card_e11b3960", 0, 0)
-				return nil, pikoruntime.InternalMetadata{}, diagnostics
+				return nil, pikoruntime.InternalMetadata{RenderError: partials_item_card_e11b3960Err_item_card_item_item_6c0d4409}, diagnostics
 			}
 			_ = partials_item_card_e11b3960Data_item_card_item_item_6c0d4409
 			_ = partials_item_card_e11b3960Meta_item_card_item_item_6c0d4409
@@ -415,6 +415,7 @@ func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.TagName = "h1"
 	staticNode_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
 	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
@@ -422,6 +423,7 @@ func init() {
 	staticNode_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_1_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_1_child_0.NodeType = pikoruntime.NodeText
+	staticNode_1_child_0.IsHoisted = true
 	staticNode_1_child_0.TextContent = "Items List"
 	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_0)
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "items"}}

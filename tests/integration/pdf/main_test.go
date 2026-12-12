@@ -35,6 +35,7 @@ import (
 
 	"github.com/stretchr/testify/require"
 	"go.uber.org/goleak"
+	"piko.sh/piko/internal/pdfwriter/pdfwriter_domain"
 	"piko.sh/piko/internal/testutil/leakcheck"
 	browserpkg "piko.sh/piko/wdk/browser"
 )
@@ -79,6 +80,8 @@ func TestMain(m *testing.M) {
 	if browser != nil {
 		browser.Close()
 	}
+
+	pdfwriter_domain.ShutdownFontSubsetCache()
 
 	if code == 0 {
 		if err := leakcheck.FindLeaks(
@@ -152,7 +155,7 @@ func runTestInSubprocess(t *testing.T, testName string) {
 	}
 
 	ctx, cancel := context.WithTimeoutCause(
-		context.Background(),
+		t.Context(),
 		subprocessTimeout,
 		fmt.Errorf("test: subprocess exceeded %s timeout", subprocessTimeout),
 	)

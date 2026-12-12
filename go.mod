@@ -39,6 +39,7 @@ require (
 	piko.sh/safeconv v0.1.0
 	piko.sh/safedisk v0.3.0
 	piko.sh/sharded v0.2.0
+	piko.sh/stablepool v0.3.0
 	piko.sh/vectormaths v0.4.0
 )
 

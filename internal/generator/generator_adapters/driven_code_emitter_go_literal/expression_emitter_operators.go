@@ -23,10 +23,11 @@ import (
 	goast "go/ast"
 	"go/token"
 	"slices"
+	"strconv"
 	"strings"
 
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
+	"piko.sh/piko/internal/midend/midend_domain/analysis"
 	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 )
 
@@ -70,7 +71,7 @@ func (ee *expressionEmitter) tryEmitOperatorExpression(expression ast_domain.Exp
 // Returns []goast.Stmt which holds any statements needed for safe access.
 // Returns []*ast_domain.Diagnostic which holds any errors found.
 func (ee *expressionEmitter) emitMemberExpr(n *ast_domain.MemberExpression) (goast.Expr, []goast.Stmt, []*ast_domain.Diagnostic) {
-	ann := optimisation.AnnotationFromExpression(n)
+	ann := analysis.AnnotationFromExpression(n)
 
 	if !n.Optional && ann != nil && ann.NeedsRuntimeSafetyCheck {
 		return ee.emitSafeMemberAccess(n, ann)
@@ -107,20 +108,18 @@ func (ee *expressionEmitter) emitMemberExpr(n *ast_domain.MemberExpression) (goa
 	return ee.emitOptionalChaining(n, baseGoExpr, finalSelector, baseStmts, baseDiags)
 }
 
-// emitMapAccess builds a map index access expression.
+// emitMapAccess emits a property lookup in a map[string]any.
 //
-// This generates: base.(map[string]interface{})["property"].
+// Takes baseExpr (goast.Expr) which is asserted to map[string]any at runtime.
+// Takes propName (string) which names the map key.
 //
-// Takes baseExpr (goast.Expr) which is the expression to type-assert as a map.
-// Takes propName (string) which is the property name to use as the map key.
-//
-// Returns goast.Expr which is the index expression for accessing the map.
+// Returns goast.Expr which indexes the asserted map.
 func (*expressionEmitter) emitMapAccess(baseExpr goast.Expr, propName string) goast.Expr {
 	mapAssert := &goast.TypeAssertExpr{
 		X:    baseExpr,
-		Type: &goast.MapType{Key: cachedIdent("string"), Value: cachedIdent("interface{}")},
+		Type: &goast.MapType{Key: cachedIdent("string"), Value: cachedIdent(goTypeAny)},
 	}
-	return &goast.IndexExpr{X: mapAssert, Index: &goast.BasicLit{Kind: token.STRING, Value: fmt.Sprintf("%q", propName)}}
+	return &goast.IndexExpr{X: mapAssert, Index: &goast.BasicLit{Kind: token.STRING, Value: strconv.Quote(propName)}}
 }
 
 // emitOptionalChaining converts optional chaining (a?.b) into an if statement with a
@@ -164,8 +163,6 @@ func (ee *expressionEmitter) emitOptionalChaining(
 // Returns goast.Expr which is the IIFE expression for safe member access.
 // Returns []goast.Stmt which contains statements from emitting the base expression.
 // Returns []*ast_domain.Diagnostic which contains any diagnostics from base emission.
-//
-// Panics if the property is not an identifier.
 func (ee *expressionEmitter) emitSafeMemberAccess(
 	n *ast_domain.MemberExpression,
 	ann *ast_domain.GoGeneratorAnnotation,
@@ -174,7 +171,18 @@ func (ee *expressionEmitter) emitSafeMemberAccess(
 
 	propIdent, ok := n.Property.(*ast_domain.Identifier)
 	if !ok {
-		panic(fmt.Sprintf("emitSafeMemberAccess called with non-identifier property: %T", n.Property))
+		sourcePath := ""
+		if ee.emitter != nil {
+			sourcePath = ee.emitter.config.SourcePath
+		}
+		baseDiags = append(baseDiags, ast_domain.NewDiagnostic(
+			ast_domain.Error,
+			fmt.Sprintf("internal emitter error: safe member access expected identifier property, got %T", n.Property),
+			n.String(),
+			n.GetRelativeLocation(),
+			sourcePath,
+		))
+		return cachedIdent(goKeywordNil), baseStmts, baseDiags
 	}
 
 	iife := ee.buildSafeMemberAccessIIFE(n, propIdent.Name, baseGoExpr, ann)
@@ -217,18 +225,18 @@ func (ee *expressionEmitter) buildSafeMemberAccessIIFE(
 // for the diagnostic.
 //
 // Returns goast.Expr which is the diagnostic call expression.
-//
-// Panics if the property of the member expression is not an identifier.
 func (ee *expressionEmitter) buildNilAccessDiagnostic(
 	n *ast_domain.MemberExpression,
 	ann *ast_domain.GoGeneratorAnnotation,
 ) goast.Expr {
-	propIdent, ok := n.Property.(*ast_domain.Identifier)
-	if !ok {
-		panic(fmt.Sprintf("buildNilAccessDiagnostic called with non-identifier property: %T", n.Property))
+	propName := ""
+	if propIdent, ok := n.Property.(*ast_domain.Identifier); ok {
+		propName = propIdent.Name
+	} else if n.Property != nil {
+		propName = n.Property.String()
 	}
 
-	message := fmt.Sprintf("Cannot access property '%s' because '%s' is nil", propIdent.Name, n.Base.String())
+	message := fmt.Sprintf("Cannot access property '%s' because '%s' is nil", propName, n.Base.String())
 
 	return ee.buildDiagnosticCall(
 		message,
@@ -289,7 +297,7 @@ func (ee *expressionEmitter) buildDiagnosticCall(
 // Returns []goast.Stmt which contains any statements needed for safe access.
 // Returns []*ast_domain.Diagnostic which contains any diagnostics found.
 func (ee *expressionEmitter) emitIndexExpr(n *ast_domain.IndexExpression) (goast.Expr, []goast.Stmt, []*ast_domain.Diagnostic) {
-	ann := optimisation.AnnotationFromExpression(n)
+	ann := analysis.AnnotationFromExpression(n)
 
 	if !n.Optional && ann != nil && ann.NeedsRuntimeSafetyCheck {
 		return ee.emitSafeIndexAccess(n, ann)
@@ -374,7 +382,7 @@ func (ee *expressionEmitter) buildSafeIndexAccessIIFE(
 	varType := ee.getTypeExprForVarDecl(ann)
 	zeroValue := getZeroValueExpr(varType)
 
-	iifeBodyList := ee.buildIndexAccessChecks(n, baseGoExpr, indexGoExpr, optimisation.AnnotationFromExpression(n.Base), zeroValue, ann)
+	iifeBodyList := ee.buildIndexAccessChecks(n, baseGoExpr, indexGoExpr, analysis.AnnotationFromExpression(n.Base), zeroValue, ann)
 
 	return &goast.CallExpr{
 		Fun: &goast.FuncLit{
@@ -611,7 +619,7 @@ func (ee *expressionEmitter) emitCoercionCallExpr(n *ast_domain.CallExpression, 
 	}
 
 	argExpr, argStmts, argDiags := ee.emit(n.Args[0])
-	argAnn := optimisation.AnnotationFromExpression(n.Args[0])
+	argAnn := analysis.AnnotationFromExpression(n.Args[0])
 
 	coercionEmitter := newCoercionEmitter(ee)
 	result := coercionEmitter.emitCoercionCall(functionName, n, argExpr, argAnn)
@@ -672,7 +680,7 @@ func (ee *expressionEmitter) emitUnaryExpr(n *ast_domain.UnaryExpression) (goast
 	}
 
 	if n.Operator == ast_domain.OpTruthy {
-		return emitTruthinessCheck(rightGoExpr, optimisation.AnnotationFromExpression(n.Right)), rightStmts, rightDiags
+		return emitTruthinessCheck(rightGoExpr, analysis.AnnotationFromExpression(n.Right)), rightStmts, rightDiags
 	}
 
 	op, _ := unaryOpToToken(n.Operator)

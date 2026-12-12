@@ -18,12 +18,15 @@
 
 import { defineConfig } from 'vite';
 import terser from '@rollup/plugin-terser';
+import { READABLE_OUTPUT_OPTIONS } from '../../core/vite-readable-output.ts';
 import { compression } from 'vite-plugin-compression2';
+import etagPlugin from '../../core/vite-plugin-etag.ts';
 import sriPlugin from '../../core/vite-plugin-sri.ts';
 import * as path from 'path';
 
 export default defineConfig({
   plugins: [
+    etagPlugin(),
     sriPlugin(),
     compression({
       include: /\.(js|mjs)$/,
@@ -78,19 +81,17 @@ export default defineConfig({
       fileName: (format) => `ppframework.animation.${format}.js`
     },
 
-    rolldownOptions: {
+    rollupOptions: {
       external: [],
       output: [
         {
           format: 'es',
           entryFileNames: 'ppframework.animation.es.js',
-          comments: { jsdoc: false },
-          plugins: [],
+          plugins: [terser(READABLE_OUTPUT_OPTIONS)],
         },
         {
           format: 'es',
           entryFileNames: 'ppframework.animation.min.es.js',
-          minify: false,
           plugins: [terser({
             compress: {
               defaults: true,
@@ -106,7 +107,6 @@ export default defineConfig({
           entryFileNames: 'ppframework.animation.min.js',
           name: 'PPAnimation',
           strict: true,
-          minify: false,
           plugins: [terser({
             compress: {
               defaults: true,

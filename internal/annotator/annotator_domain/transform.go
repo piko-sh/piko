@@ -150,6 +150,10 @@ func (ac *assetCollectionContext) processAssetNode(ctx context.Context, node *as
 		return true
 	}
 
+	if ac.reportNonPipelineImageSource(node, staticSrc) {
+		return true
+	}
+
 	expandedPath, ok := ac.validateAssetExists(ctx, node, staticSrc)
 	if !ok {
 		return true
@@ -174,6 +178,41 @@ func (ac *assetCollectionContext) processAssetNode(ctx context.Context, node *as
 		ac.processPosterAttribute(ctx, node)
 	}
 
+	return true
+}
+
+// reportNonPipelineImageSource warns when a <piko:img> or <piko:picture> has a static src
+// that is not an asset path, and keeps the src out of asset collection.
+//
+// Only a module path or the @/ alias reaches the asset pipeline. A src such as
+// "/img/x.png", an absolute or protocol-relative URL, a data URI or a path already under
+// the asset serve path is served as written, so responsive variants of it could never be
+// served. The node is left unchanged, so it renders with its src as written and the
+// renderer adds no srcset or "?v=image_..." variant URLs. The warning names the component
+// file and the src, and is only given when the element asks for responsive variants (see
+// ast_domain.HasResponsiveImageAttribute), as the compiler's check does.
+//
+// Takes node (*ast_domain.TemplateNode) which is the asset node.
+// Takes staticSrc (string) which is the node's static src.
+//
+// Returns bool which is true when the src is not an asset path and the node needs no
+// further collection.
+func (ac *assetCollectionContext) reportNonPipelineImageSource(node *ast_domain.TemplateNode, staticSrc string) bool {
+	if node.TagName != ast_domain.TagPikoImg && node.TagName != ast_domain.TagPikoPicture {
+		return false
+	}
+	servePath := cmp.Or(ac.pathsConfig.ArtefactServePath, assetpath.DefaultServePath)
+	if assetpath.NeedsTransform(staticSrc, servePath) {
+		return false
+	}
+	if !ast_domain.HasResponsiveImageAttribute(node) {
+		return true
+	}
+	ac.addDiagnostic(node, fmt.Sprintf(
+		"<%s> src %q in %s is not an asset path, so it is served as written with no responsive variants. "+
+			"Use the @/ alias, such as src=\"@/lib/images/hero.jpg\", to process the image through the asset pipeline.",
+		node.TagName, staticSrc, ac.originPathForNode(node),
+	), annotator_dto.CodeAssetResolutionError)
 	return true
 }
 

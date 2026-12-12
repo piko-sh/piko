@@ -37,15 +37,15 @@ import (
 )
 
 const (
-	loopFixtureSource = "testdata/33_hoisted_loop_and_branch_bodies/src"
+	loopFixtureSource  = "testdata/33_hoisted_loop_and_branch_bodies/src"
 	maximumFuzzedLoops = 4
 	maximumFuzzedItems = 4
 	maximumFuzzedDepth = 3
 )
 
 var (
-	fuzzedLoopTags = []string{"div", "span", "b", "i", "em", "section"}
-	fuzzedLoopTexts = []string{"row", "a &amp; b", "1 &lt; 2", "say \"hi\"", "it's", "{{ state.Label }}"}
+	fuzzedLoopTags       = []string{"div", "span", "b", "i", "em", "section"}
+	fuzzedLoopTexts      = []string{"row", "a &amp; b", "1 &lt; 2", "say \"hi\"", "it's", "{{ state.Label }}"}
 	fuzzedLoopAttributes = []string{`class="row"`, `title="a &amp; b"`, `data-x="1"`, `id="fixed"`, `p-key="'k'"`}
 	fuzzedLoopConditions = []string{"", `p-if="state.Open"`, `p-if="item != ''"`, `p-if="!state.Open"`}
 )
@@ -145,11 +145,16 @@ func renderFuzzedPage(t *testing.T, page string, hoisting bool) []byte {
 
 func stageFuzzedFixture(t *testing.T, page string) testCase {
 	t.Helper()
+	return stageFuzzedProject(t, map[string]string{"pages/main.pk": page})
+}
+
+func stageFuzzedProject(t *testing.T, files map[string]string) testCase {
+	t.Helper()
 	pikoRoot, err := filepath.Abs(filepath.Join(loopFixtureSource, "..", "..", "..", "..", "..", ".."))
 	require.NoError(t, err)
 	root := t.TempDir()
 	source := filepath.Join(root, "src")
-	require.NoError(t, os.MkdirAll(filepath.Join(source, "pages"), 0o755))
+	require.NoError(t, os.MkdirAll(source, 0o755))
 
 	goMod, err := os.ReadFile(filepath.Join(loopFixtureSource, "go.mod"))
 	require.NoError(t, err)
@@ -160,7 +165,11 @@ func stageFuzzedFixture(t *testing.T, page string) testCase {
 		require.NoError(t, readErr)
 		require.NoError(t, os.WriteFile(filepath.Join(source, name), content, 0o600))
 	}
-	require.NoError(t, os.WriteFile(filepath.Join(source, "pages", "main.pk"), []byte(page), 0o600))
+	for name, content := range files {
+		path := filepath.Join(source, filepath.FromSlash(name))
+		require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+	}
 	require.NoError(t, os.WriteFile(filepath.Join(root, "testspec.json"), []byte(`{"requestURL": "/main", "expectedStatus": 200}`), 0o600))
-	return testCase{Name: "fuzzed loops", Path: root}
+	return testCase{Name: "fuzzed project", Path: root}
 }

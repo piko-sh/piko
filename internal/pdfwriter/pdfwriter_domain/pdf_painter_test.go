@@ -20,8 +20,11 @@ package pdfwriter_domain
 
 import (
 	"bytes"
+	"compress/zlib"
 	"context"
 	"errors"
+	"fmt"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -29,6 +32,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"piko.sh/piko/internal/fonts"
 	"piko.sh/piko/internal/layouter/layouter_domain"
 	"piko.sh/piko/internal/layouter/layouter_dto"
 	"piko.sh/piko/wdk/clock"
@@ -237,7 +241,7 @@ func TestPaint_SingleEmptyPage(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	err := painter.Paint(context.Background(), result, &buf)
+	err := painter.Paint(t.Context(), result, &buf)
 	require.NoError(t, err, "Paint failed")
 
 	output := buf.String()
@@ -261,7 +265,7 @@ func TestPaint_SinglePageWithBackground(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	err := painter.Paint(context.Background(), result, &buf)
+	err := painter.Paint(t.Context(), result, &buf)
 	require.NoError(t, err, "Paint failed")
 
 	output := buf.String()
@@ -300,7 +304,7 @@ func TestPaint_MultiplePages(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	err := painter.Paint(context.Background(), result, &buf)
+	err := painter.Paint(t.Context(), result, &buf)
 	require.NoError(t, err, "Paint failed")
 
 	output := buf.String()
@@ -326,7 +330,7 @@ func TestPaint_InvalidRootBox(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	err := painter.Paint(context.Background(), result, &buf)
+	err := painter.Paint(t.Context(), result, &buf)
 	require.Error(t, err, "expected error for non-LayoutBox root")
 	assert.Contains(t, err.Error(), "not *LayoutBox", "expected error about LayoutBox type")
 }
@@ -351,7 +355,7 @@ func TestPaint_WithMetadata(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	err := painter.Paint(context.Background(), result, &buf)
+	err := painter.Paint(t.Context(), result, &buf)
 	require.NoError(t, err, "Paint failed")
 
 	output := buf.String()
@@ -374,7 +378,7 @@ func TestPaint_NoPages_DefaultsToOnePage(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	err := painter.Paint(context.Background(), result, &buf)
+	err := painter.Paint(t.Context(), result, &buf)
 	require.NoError(t, err, "Paint failed")
 
 	output := buf.String()
@@ -510,7 +514,7 @@ func TestPaint_WithWatermark(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	err := painter.Paint(context.Background(), result, &buf)
+	err := painter.Paint(t.Context(), result, &buf)
 	require.NoError(t, err, "Paint failed")
 
 	output := buf.String()
@@ -546,7 +550,7 @@ func TestPaint_WithTaggedPDF(t *testing.T) {
 	}
 
 	var buf bytes.Buffer
-	err := painter.Paint(context.Background(), result, &buf)
+	err := painter.Paint(t.Context(), result, &buf)
 	require.NoError(t, err, "Paint failed")
 
 	output := buf.String()
@@ -972,7 +976,7 @@ func TestPaint_RecoversPanics(t *testing.T) {
 	var output bytes.Buffer
 	var err error
 	assert.NotPanics(t, func() {
-		err = painter.Paint(context.Background(), &layouter_dto.LayoutResult{RootBox: root}, &output)
+		err = painter.Paint(t.Context(), &layouter_dto.LayoutResult{RootBox: root}, &output)
 	})
 
 	require.Error(t, err)
@@ -983,7 +987,7 @@ func TestPaint_RecoversPanics(t *testing.T) {
 func TestPaint_CancelledContextReturnsError(t *testing.T) {
 	t.Parallel()
 
-	ctx, cancel := context.WithCancelCause(context.Background())
+	ctx, cancel := context.WithCancelCause(t.Context())
 	cancel(errors.New("stopped by test"))
 
 	root := newLayoutBox().WithBoxType(layouter_domain.BoxBlock).Build()
@@ -1004,4 +1008,218 @@ func TestConfigurePainter_MaxImagePixels(t *testing.T) {
 
 	ConfigurePainter(painter, PainterConfig{})
 	assert.Equal(t, 42, painter.imageEmbedder.maxPixels, "an unset cap leaves the configured cap in place")
+}
+
+func newContentStreamWith(content string) *ContentStream {
+	stream := &ContentStream{}
+	stream.builder.WriteString(content)
+	return stream
+}
+
+func inflate(t *testing.T, compressed []byte) []byte {
+	t.Helper()
+	reader, err := zlib.NewReader(bytes.NewReader(compressed))
+	require.NoError(t, err)
+	decoded, err := io.ReadAll(reader)
+	require.NoError(t, err)
+	require.NoError(t, reader.Close())
+	return decoded
+}
+
+func TestCompressPageStreams_CompressesEveryPage(t *testing.T) {
+	t.Parallel()
+
+	streams := make([]*ContentStream, 12)
+	for index := range streams {
+		streams[index] = newContentStreamWith(strings.Repeat("q Q\n", index+1))
+	}
+
+	compressed, err := compressPageStreams(t.Context(), streams, zlib.BestCompression)
+
+	require.NoError(t, err)
+	require.Len(t, compressed, len(streams))
+	for index, stream := range streams {
+		require.NotNil(t, compressed[index])
+		assert.Equal(t, stream.String(), string(inflate(t, compressed[index])))
+	}
+}
+
+func TestCompressPageStreams_HandlesEmptyAndNilStreams(t *testing.T) {
+	t.Parallel()
+
+	compressed, err := compressPageStreams(t.Context(), nil, defaultStreamCompressionLevel)
+	require.NoError(t, err)
+	assert.Empty(t, compressed)
+
+	compressed, err = compressPageStreams(t.Context(), []*ContentStream{nil, newContentStreamWith("q Q")}, defaultStreamCompressionLevel)
+	require.NoError(t, err)
+	require.Len(t, compressed, 2)
+	assert.Nil(t, compressed[0])
+	assert.Equal(t, "q Q", string(inflate(t, compressed[1])))
+}
+
+func TestCompressPageStreams_StopsWhenCancelled(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cause := errors.New("request abandoned")
+	cancel(cause)
+
+	compressed, err := compressPageStreams(ctx, []*ContentStream{newContentStreamWith("q Q")}, defaultStreamCompressionLevel)
+
+	require.ErrorIs(t, err, cause)
+	assert.Nil(t, compressed)
+}
+
+func TestWritePageTree_MatchesSequentialOutput(t *testing.T) {
+	t.Parallel()
+
+	streams := []*ContentStream{newContentStreamWith("q 1 0 0 1 0 0 cm Q"), newContentStreamWith("BT ET")}
+
+	parallelWriter := &PdfDocumentWriter{}
+	pagesNumber := parallelWriter.AllocateObject()
+	pageObjs := allocatePageObjects(parallelWriter, len(streams))
+	require.NoError(t, writePageTree(t.Context(), parallelWriter, pagesNumber, pageObjs, streams))
+
+	sequentialWriter := &PdfDocumentWriter{}
+	sequentialPages := sequentialWriter.AllocateObject()
+	sequentialObjs := allocatePageObjects(sequentialWriter, len(streams))
+	sequentialWriter.WriteObject(sequentialPages, "<< /Type /Pages /Kids [2 0 R 4 0 R] /Count 2 >>")
+	for index, stream := range streams {
+		sequentialWriter.WriteStreamObject(sequentialObjs[index].contentNumber, "", []byte(stream.String()))
+	}
+
+	assert.Equal(t, sequentialWriter.Bytes(), parallelWriter.Bytes())
+}
+
+func TestPdfPainter_SetCompressionLevel(t *testing.T) {
+	t.Parallel()
+
+	painter := newTestPainter(nil)
+	ConfigurePainter(painter, PainterConfig{CompressionLevel: zlib.BestCompression})
+	assert.Equal(t, zlib.BestCompression, painter.compressionLevel)
+
+	painter.setCompressionLevel(0)
+	assert.Equal(t, defaultStreamCompressionLevel, painter.compressionLevel)
+}
+
+func TestPaint_HonoursCompressionLevel(t *testing.T) {
+	t.Parallel()
+
+	rootBox := newLayoutBox().
+		WithContentRect(0, 0, 595, 842).
+		WithBoxType(layouter_domain.BoxBlock).
+		Build()
+	result := &layouter_dto.LayoutResult{RootBox: rootBox, Pages: []layouter_dto.PageOutput{{Index: 0}}}
+
+	for _, level := range []int{zlib.BestSpeed, zlib.BestCompression} {
+		painter := newPainterWithDefaults()
+		painter.setCompressionLevel(level)
+		var buffer bytes.Buffer
+		require.NoError(t, painter.Paint(t.Context(), result, &buffer))
+		assert.True(t, strings.HasPrefix(buffer.String(), "%PDF-1.7"))
+		assert.Contains(t, buffer.String(), "/FlateDecode")
+	}
+}
+
+func TestPaint_ReturnsCancellationCause(t *testing.T) {
+	t.Parallel()
+
+	rootBox := newLayoutBox().
+		WithContentRect(0, 0, 595, 842).
+		WithBoxType(layouter_domain.BoxBlock).
+		Build()
+	result := &layouter_dto.LayoutResult{RootBox: rootBox, Pages: []layouter_dto.PageOutput{{Index: 0}}}
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	var buffer bytes.Buffer
+	err := newPainterWithDefaults().Paint(ctx, result, &buffer)
+
+	require.ErrorIs(t, err, context.Canceled)
+	assert.Zero(t, buffer.Len())
+}
+
+func TestHorizontalMetricsFor_CachesParsedFont(t *testing.T) {
+	t.Parallel()
+
+	painter := newTestPainter(nil)
+	key := pdfFontKey{family: "Noto Sans", weight: 400}
+
+	first := painter.horizontalMetricsFor(key, fonts.NotoSansRegularTTF)
+	require.NotNil(t, first)
+	assert.Same(t, first, painter.horizontalMetricsFor(key, nil))
+	assert.Equal(t, FontUnitsPerEm(fonts.NotoSansRegularTTF), painter.fontUnitsPerEm(key, nil))
+	assert.Equal(t, GlyphAdvanceWidth(fonts.NotoSansRegularTTF, 36), painter.glyphAdvanceWidth(key, nil, 36))
+}
+
+func TestHorizontalMetricsFor_CachesParseFailure(t *testing.T) {
+	t.Parallel()
+
+	painter := newTestPainter(nil)
+	key := pdfFontKey{family: "Broken"}
+	broken := []byte("not a font")
+
+	assert.Nil(t, painter.horizontalMetricsFor(key, broken))
+	_, cached := painter.fontHorizontalMetrics[key]
+	assert.True(t, cached)
+	assert.Equal(t, FontUnitsPerEm(broken), painter.fontUnitsPerEm(key, broken))
+	assert.Equal(t, GlyphAdvanceWidth(broken, 1), painter.glyphAdvanceWidth(key, broken, 1))
+}
+
+func TestFontInstanceKeyFor_CachesKey(t *testing.T) {
+	t.Parallel()
+
+	painter := newTestPainter(nil)
+	key := pdfFontKey{family: "Noto Sans", weight: 700, style: 1}
+
+	instanceKey := painter.fontInstanceKeyFor(key)
+
+	assert.Equal(t, fontInstanceKey(key), instanceKey)
+	assert.Equal(t, instanceKey, painter.fontInstanceKeys[key])
+	assert.Equal(t, instanceKey, painter.fontInstanceKeyFor(key))
+}
+
+func TestTextRunScratch_SizesBuffersForEachRun(t *testing.T) {
+	t.Parallel()
+
+	painter := newTestPainter(nil)
+	long := &layouter_domain.LayoutBox{Text: "héllo", Glyphs: make([]layouter_domain.GlyphPosition, 5)}
+	short := &layouter_domain.LayoutBox{Text: "ab", Glyphs: make([]layouter_domain.GlyphPosition, 2)}
+
+	runes, glyphIDs, shaped, defaults := painter.textRunScratch(long)
+	assert.Equal(t, []rune("héllo"), runes)
+	assert.Len(t, glyphIDs, 5)
+	assert.Len(t, shaped, 5)
+	assert.Len(t, defaults, 5)
+
+	runes, glyphIDs, shaped, defaults = painter.textRunScratch(short)
+	assert.Equal(t, []rune("ab"), runes)
+	assert.Len(t, glyphIDs, 2)
+	assert.Len(t, shaped, 2)
+	assert.Len(t, defaults, 2)
+}
+
+func TestWritePageTree_WritesEmptyStreamForNilPage(t *testing.T) {
+	t.Parallel()
+
+	writer := &PdfDocumentWriter{}
+	pagesNumber := writer.AllocateObject()
+	pageObjs := allocatePageObjects(writer, 2)
+
+	require.NoError(t, writePageTree(t.Context(), writer, pagesNumber, pageObjs, []*ContentStream{nil, newContentStreamWith("BT ET")}))
+
+	output := string(writer.Bytes())
+	assert.Contains(t, output, fmt.Sprintf("%d 0 obj\n", pageObjs[0].contentNumber))
+	assert.Contains(t, output, fmt.Sprintf("%d 0 obj\n", pageObjs[1].contentNumber))
+}
+
+func TestFontUnitsPerEm_ReplacesZeroWithDefault(t *testing.T) {
+	t.Parallel()
+
+	painter := newTestPainter(nil)
+	key := pdfFontKey{family: "ZeroEm"}
+	painter.fontHorizontalMetrics = map[pdfFontKey]*FontHorizontalMetrics{key: {}}
+
+	assert.Equal(t, defaultUnitsPerEm, painter.fontUnitsPerEm(key, nil))
 }

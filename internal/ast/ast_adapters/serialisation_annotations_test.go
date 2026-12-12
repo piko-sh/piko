@@ -302,6 +302,7 @@ func TestEncodeDecodeAnnotations_ResolvedTypeInfo(t *testing.T) {
 							CanonicalTypeString:  "[]github.com/example/app/models.User",
 						},
 						IsTypeInstantiation: true,
+						CollectionKind:      ast_domain.CollectionPositional,
 					},
 				},
 			},
@@ -313,6 +314,45 @@ func TestEncodeDecodeAnnotations_ResolvedTypeInfo(t *testing.T) {
 		require.NotNil(t, annotation.ResolvedType)
 		assert.Equal(t, "[]github.com/example/app/models.User", annotation.ResolvedType.CanonicalTypeString)
 		assert.True(t, annotation.IsTypeInstantiation)
+		assert.Equal(t, ast_domain.CollectionPositional, annotation.CollectionKind)
+	})
+
+	t.Run("collection map kind round trip", func(t *testing.T) {
+		original := &ast_domain.TemplateAST{
+			RootNodes: []*ast_domain.TemplateNode{
+				{
+					NodeType: ast_domain.NodeElement,
+					TagName:  "div",
+					GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+						CollectionKind: ast_domain.CollectionMap,
+					},
+				},
+			},
+		}
+
+		decoded := mustRoundTrip(t, original)
+		assert.Equal(t, ast_domain.CollectionMap, decoded.RootNodes[0].GoAnnotations.CollectionKind)
+	})
+
+	t.Run("out-of-range collection kind is rejected on decode", func(t *testing.T) {
+		original := &ast_domain.TemplateAST{
+			RootNodes: []*ast_domain.TemplateNode{
+				{
+					NodeType: ast_domain.NodeElement,
+					TagName:  "div",
+					GoAnnotations: &ast_domain.GoGeneratorAnnotation{
+						CollectionKind: ast_domain.CollectionKind(99),
+					},
+				},
+			},
+		}
+
+		encoded, err := EncodeAST(original)
+		require.NoError(t, err)
+
+		decoded, err := DecodeAST(t.Context(), encoded)
+		require.ErrorIs(t, err, errCorruptAST)
+		assert.Nil(t, decoded)
 	})
 
 	t.Run("absent canonical type string stays empty", func(t *testing.T) {

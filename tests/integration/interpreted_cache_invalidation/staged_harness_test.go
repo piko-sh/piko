@@ -39,8 +39,8 @@ import (
 	"piko.sh/piko/internal/coordinator/coordinator_adapters"
 	"piko.sh/piko/internal/coordinator/coordinator_dto"
 	"piko.sh/piko/internal/generator/generator_domain"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/midend/midend_dto"
 	"piko.sh/piko/wdk/interp/interp_provider_pipit"
 	"piko.sh/piko/wdk/json"
 )
@@ -171,7 +171,7 @@ func runStagedTestCase(t *testing.T, tc testCase) {
 			coordinatorService, coordErr := result.server.Container.GetCoordinatorService()
 			require.NoError(t, coordErr, "Failed to get coordinator service for stage %d", stage.Stage)
 
-			require.NoError(t, coordinatorService.Invalidate(context.Background()),
+			require.NoError(t, coordinatorService.Invalidate(t.Context()),
 				"Failed to invalidate cache for stage %d", stage.Stage)
 
 			result.tier2Spy.ResetStats()
@@ -187,7 +187,7 @@ func runStagedTestCase(t *testing.T, tc testCase) {
 			}
 
 			var err error
-			buildResult, err = coordinatorService.GetOrBuildProject(context.Background(), coordinator_dto.NewFullBuild(entryPoints, "staged-subset-build"))
+			buildResult, err = coordinatorService.GetOrBuildProject(t.Context(), coordinator_dto.NewFullBuild(entryPoints, "staged-subset-build"))
 			require.NoError(t, err, "Failed subset build for stage %d", stage.Stage)
 		} else {
 
@@ -196,7 +196,7 @@ func runStagedTestCase(t *testing.T, tc testCase) {
 				result.introspectionSpy.ResetStats()
 			}
 
-			err := result.server.Generate(context.Background(), piko.RunModeDevInterpreted)
+			err := result.server.Generate(t.Context(), piko.RunModeDevInterpreted)
 			require.NoError(t, err, "Failed to generate project for stage %d", stage.Stage)
 		}
 
@@ -447,7 +447,7 @@ func assertComponentCounts(t *testing.T, stage Stage, result *annotator_dto.Proj
 
 type countingCodeEmitter struct{}
 
-func (countingCodeEmitter) EmitCode(_ context.Context, _ *annotator_dto.AnnotationResult, _ *optimisation.Result, request generator_dto.GenerateRequest) ([]byte, []*ast_domain.Diagnostic, error) {
+func (countingCodeEmitter) EmitCode(_ context.Context, _ *annotator_dto.AnnotationResult, _ *midend_dto.CompileResult, request generator_dto.GenerateRequest) ([]byte, []*ast_domain.Diagnostic, error) {
 	return []byte("package " + request.PackageName), nil, nil
 }
 

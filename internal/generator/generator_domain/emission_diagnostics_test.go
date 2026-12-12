@@ -25,7 +25,6 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
-	"piko.sh/piko/internal/annotator/annotator_domain"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/generator/generator_dto"
@@ -57,7 +56,7 @@ func TestCheckEmissionDiagnostics(t *testing.T) {
 				require.NoError(t, err)
 				return
 			}
-			semanticErr, ok := errors.AsType[*annotator_domain.SemanticError](err)
+			semanticErr, ok := errors.AsType[*annotator_dto.SemanticError](err)
 			require.True(t, ok, "an emission failure carries every diagnostic")
 			assert.Equal(t, tt.diagnostics, semanticErr.Diagnostics)
 		})
@@ -100,7 +99,7 @@ func TestEmitProject_RejectsAnIncompleteComponentLikeEveryOrigin(t *testing.T) {
 	s := newTestService()
 	result := builderTestResult([]string{"a"}, "a", "orphan")
 
-	_, err := s.emitProject(t.Context(), result, nil, newGenerationStage(1, "/test"))
+	_, err := s.emitProject(t.Context(), result, nil, newGenerationStage(1, "/test"), nil)
 
 	require.ErrorIs(t, err, errIncompleteComponent)
 	assert.ErrorContains(t, err, "orphan")
@@ -155,7 +154,7 @@ func TestIncompleteComponentRuleIsOneForEveryOrigin(t *testing.T) {
 			tt.breakResult(interpretedResult)
 
 			production := newTestService(func(s *generatorService) { s.codeEmitterFactory = &countingEmitterFactory{} })
-			_, productionErr := production.emitProject(t.Context(), productionResult, nil, newGenerationStage(1, "/test"))
+			_, productionErr := production.emitProject(t.Context(), productionResult, nil, newGenerationStage(1, "/test"), nil)
 			builder := newTestBuilder(t, &countingEmitterFactory{})
 			_, _, interpretedErr := builder.Build(t.Context(), interpretedResult, generator_dto.InterpretedPolicy(generator_dto.EmissionSettings{}))
 

@@ -19,14 +19,17 @@
 package daemon_adapters
 
 import (
-	"context"
 	"crypto/tls"
+	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/tlscert"
+	"piko.sh/safedisk"
 )
 
 func TestNewServerAdapterFromTLSConfig_Disabled_ReturnsPlainAdapter(t *testing.T) {
@@ -34,7 +37,7 @@ func TestNewServerAdapterFromTLSConfig_Disabled_ReturnsPlainAdapter(t *testing.T
 
 	tlsValues := tlscert.TLSValues{Mode: tlscert.TLSModeOff}
 
-	adapter, cleanup, err := NewServerAdapterFromTLSConfig(context.Background(), tlsValues, serverPurposeMain, nil)
+	adapter, cleanup, err := NewServerAdapterFromTLSConfig(t.Context(), tlsValues, serverPurposeMain, nil)
 	require.NoError(t, err)
 	require.NotNil(t, adapter)
 	require.NotNil(t, cleanup)
@@ -60,7 +63,7 @@ func TestNewServerAdapterFromTLSConfig_CertFile_ReturnsTLSAdapter(t *testing.T) 
 		MinVersion: tls.VersionTLS12,
 	}
 
-	adapter, cleanup, err := NewServerAdapterFromTLSConfig(context.Background(), tlsValues, serverPurposeMain, nil)
+	adapter, cleanup, err := NewServerAdapterFromTLSConfig(t.Context(), tlsValues, serverPurposeMain, nil)
 	require.NoError(t, err)
 	require.NotNil(t, adapter)
 
@@ -90,7 +93,7 @@ func TestNewServerAdapterFromTLSConfig_CertFile_WithClientCA(t *testing.T) {
 		MinVersion:     tls.VersionTLS13,
 	}
 
-	adapter, cleanup, err := NewServerAdapterFromTLSConfig(context.Background(), tlsValues, serverPurposeMain, nil)
+	adapter, cleanup, err := NewServerAdapterFromTLSConfig(t.Context(), tlsValues, serverPurposeMain, nil)
 	require.NoError(t, err)
 	require.NotNil(t, adapter)
 
@@ -111,7 +114,7 @@ func TestNewServerAdapterFromTLSConfig_InvalidCert_ReturnsError(t *testing.T) {
 		KeyFile:  "/nonexistent/key.pem",
 	}
 
-	_, _, err := NewServerAdapterFromTLSConfig(context.Background(), tlsValues, serverPurposeMain, nil)
+	_, _, err := NewServerAdapterFromTLSConfig(t.Context(), tlsValues, serverPurposeMain, nil)
 	assert.Error(t, err)
 }
 
@@ -128,7 +131,7 @@ func TestNewServerAdapterFromTLSConfig_InvalidClientCA_ReturnsError(t *testing.T
 		ClientCAFile: "/nonexistent/ca.pem",
 	}
 
-	_, _, err := NewServerAdapterFromTLSConfig(context.Background(), tlsValues, serverPurposeMain, nil)
+	_, _, err := NewServerAdapterFromTLSConfig(t.Context(), tlsValues, serverPurposeMain, nil)
 	assert.Error(t, err)
 }
 
@@ -144,7 +147,7 @@ func TestNewServerAdapterFromTLSConfig_HealthPurpose(t *testing.T) {
 		KeyFile:  keyPath,
 	}
 
-	adapter, cleanup, err := NewServerAdapterFromTLSConfig(context.Background(), tlsValues, serverPurposeHealth, nil)
+	adapter, cleanup, err := NewServerAdapterFromTLSConfig(t.Context(), tlsValues, serverPurposeHealth, nil)
 	require.NoError(t, err)
 
 	a, ok := adapter.(*driverHTTPServerAdapter)
@@ -152,4 +155,59 @@ func TestNewServerAdapterFromTLSConfig_HealthPurpose(t *testing.T) {
 	assert.Equal(t, serverPurposeHealth, a.purpose)
 
 	assert.NoError(t, cleanup())
+}
+
+func TestNewServerAdapterFromTLSConfig_ClientCA_ConfinedByDefaultSandbox(t *testing.T) {
+	t.Parallel()
+
+	certDir := t.TempDir()
+	outsideDir := t.TempDir()
+	caDir := t.TempDir()
+
+	certPath, keyPath := generateTestCertPair(t, certDir, 365*24*time.Hour)
+	outsideCA := generateTestCA(t, outsideDir)
+	escapingLink := filepath.Join(caDir, "ca.pem")
+	require.NoError(t, os.Symlink(outsideCA, escapingLink))
+
+	tlsValues := tlscert.TLSValues{
+		Mode:           tlscert.TLSModeCertFile,
+		CertFile:       certPath,
+		KeyFile:        keyPath,
+		ClientCAFile:   escapingLink,
+		ClientAuthType: tls.RequireAndVerifyClientCert,
+	}
+
+	_, _, err := NewServerAdapterFromTLSConfig(t.Context(), tlsValues, serverPurposeMain, nil)
+	require.Error(t, err, "default safedisk.NewSandbox must block symlinks escaping the CA directory")
+}
+
+func TestNewServerAdapterFromTLSConfig_ClientCA_UsesCustomSandboxFactory(t *testing.T) {
+	t.Parallel()
+
+	directory := t.TempDir()
+	certPath, keyPath := generateTestCertPair(t, directory, 365*24*time.Hour)
+	caPath := generateTestCA(t, directory)
+
+	sentinel := errors.New("sandbox blocked")
+	var capturedName, capturedDir string
+	var capturedMode safedisk.Mode
+	factory := func(name, baseDir string, mode safedisk.Mode) (safedisk.Sandbox, error) {
+		capturedName = name
+		capturedDir = baseDir
+		capturedMode = mode
+		return nil, sentinel
+	}
+
+	tlsValues := tlscert.TLSValues{
+		Mode:         tlscert.TLSModeCertFile,
+		CertFile:     certPath,
+		KeyFile:      keyPath,
+		ClientCAFile: caPath,
+	}
+
+	_, _, err := NewServerAdapterFromTLSConfig(t.Context(), tlsValues, serverPurposeMain, factory)
+	require.ErrorIs(t, err, sentinel)
+	assert.Equal(t, "tls-client-ca", capturedName)
+	assert.Equal(t, directory, capturedDir)
+	assert.Equal(t, safedisk.ModeReadOnly, capturedMode)
 }

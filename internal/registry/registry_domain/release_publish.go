@@ -641,6 +641,27 @@ func inspectContestedRelease(
 	return PublishOutcomeInProgress, lease, nil
 }
 
+// CheckReleaseConflict reports whether the overlay already holds a published release
+// under releaseID with a different payload digest, which means two different builds share
+// one release id. It only reads the release lease, so it is cheap enough to run before a
+// node starts serving.
+//
+// Takes overlay (MetadataStore) which is the shared writable overlay; an overlay that
+// does not implement ReleasePublisher holds no releases, so it never conflicts.
+// Takes releaseID (string) which identifies the release this build serves.
+// Takes digest (string) which is this build's release payload digest (see SeedDigest).
+//
+// Returns error which wraps ErrReleaseDigestConflict on a conflict, wraps the read error
+// when the lease cannot be read, and is nil otherwise.
+func CheckReleaseConflict(ctx context.Context, overlay MetadataStore, releaseID, digest string) error {
+	publisher, ok := overlay.(ReleasePublisher)
+	if !ok {
+		return nil
+	}
+	_, _, err := inspectContestedRelease(ctx, publisher, releaseID, digest)
+	return err
+}
+
 // incrementLayerRefCounts increments blob reference counts for every variant of a freshly
 // published artefact layer, so the shared overlay's ref-count-gated GC never reclaims a
 // blob a live release still serves. It reuses the same per-variant reference logic as a
@@ -747,6 +768,217 @@ func retireReleaseInTransaction(ctx context.Context, transactionStore MetadataSt
 		}
 	}
 	return nil
+}
+
+// ReplaceRelease atomically replaces a release's layers and lease.
+//
+// New blob references are counted before old references are released, so blobs shared by
+// both builds stay live throughout the replacement.
+//
+// Takes overlay (MetadataStore) which is the shared writable overlay.
+// Takes releaseID (string) which identifies the release to replace.
+// Takes digest (string) which fingerprints the replacement payload.
+// Takes artefacts ([]*registry_dto.ArtefactMeta) which are the replacement seed
+// artefacts.
+// Takes now (time.Time) which stamps the replacement lease.
+// Takes opts (...PublishOption) which configure optional behaviour such as blob
+// replication.
+//
+// Returns PublishOutcome which reports PublishOutcomePublished on success or
+// PublishOutcomeUnsupported on failure or when the overlay lacks release support.
+// Returns error when validation, replication or replacement fails. An unsupported overlay
+// returns nil.
+func ReplaceRelease(
+	ctx context.Context,
+	overlay MetadataStore,
+	releaseID, digest string,
+	artefacts []*registry_dto.ArtefactMeta,
+	now time.Time,
+	opts ...PublishOption,
+) (PublishOutcome, error) {
+	if _, ok := overlay.(ReleasePublisher); !ok {
+		return PublishOutcomeUnsupported, nil
+	}
+	if releaseID == "" {
+		return PublishOutcomeUnsupported, errors.New("cannot replace a release with an empty release id")
+	}
+
+	var config publishConfig
+	for _, option := range opts {
+		if option != nil {
+			option(&config)
+		}
+	}
+
+	layers, err := prepareReleaseLayers(ctx, releaseID, artefacts, config.replicateBlob)
+	if err != nil {
+		return PublishOutcomeUnsupported, err
+	}
+
+	ctx, l := logger_domain.From(ctx, log)
+	err = overlay.RunAtomic(ctx, func(ctx context.Context, transactionStore MetadataStore) error {
+		return replaceReleaseInTransaction(ctx, transactionStore, releaseID, digest, layers, now.Unix())
+	})
+	if err != nil {
+		return PublishOutcomeUnsupported, err
+	}
+
+	l.Internal(ctx, "Replaced release layers and lease atomically in the shared overlay",
+		logger_domain.String(logFieldRelease, releaseID),
+		logger_domain.Int("published_layers", len(layers)))
+	return PublishOutcomePublished, nil
+}
+
+// prepareReleaseLayers clones and stamps every non-nil artefact with releaseID, and
+// replicates its variant bytes ahead of any metadata writes when replicateBlob is set.
+//
+// Takes releaseID (string) which stamps each cloned layer.
+// Takes artefacts ([]*registry_dto.ArtefactMeta) which are the source artefacts.
+// Takes replicateBlob (BlobReplicator) which copies variant bytes ahead of metadata, or
+// nil.
+//
+// Returns []*registry_dto.ArtefactMeta which holds the stamped layers ready to insert.
+// Returns error when blob replication fails.
+func prepareReleaseLayers(
+	ctx context.Context,
+	releaseID string,
+	artefacts []*registry_dto.ArtefactMeta,
+	replicateBlob BlobReplicator,
+) ([]*registry_dto.ArtefactMeta, error) {
+	layers := make([]*registry_dto.ArtefactMeta, 0, len(artefacts))
+	for _, artefact := range artefacts {
+		if artefact == nil {
+			continue
+		}
+		layer := artefact.Clone()
+		layer.ReleaseID = releaseID
+		if err := replicateLayerBlobs(ctx, replicateBlob, layer); err != nil {
+			return nil, err
+		}
+		layers = append(layers, layer)
+	}
+	return layers, nil
+}
+
+// replaceReleaseInTransaction swaps the layers, lease and blob references within the
+// caller's transaction. Shared blobs retain a positive reference count.
+//
+// Takes transactionStore (MetadataStore) which is the transaction-scoped store.
+// Takes releaseID (string) which identifies the release being replaced.
+// Takes digest (string) which fingerprints the replacement payload.
+// Takes layers ([]*registry_dto.ArtefactMeta) which are the pre-stamped replacement
+// layers.
+// Takes nowSeconds (int64) which stamps the replacement lease timestamps.
+//
+// Returns error when any step fails, rolling the transaction back.
+func replaceReleaseInTransaction(
+	ctx context.Context,
+	transactionStore MetadataStore,
+	releaseID, digest string,
+	layers []*registry_dto.ArtefactMeta,
+	nowSeconds int64,
+) error {
+	publisher, ok := transactionStore.(ReleasePublisher)
+	if !ok {
+		return fmt.Errorf("transaction store for replacing release '%s' lost the ReleasePublisher capability", releaseID)
+	}
+
+	reclaimedLayers, err := publisher.ReclaimArtefactLayersForRelease(ctx, releaseID)
+	if err != nil {
+		return fmt.Errorf("reclaiming release '%s' layers for replacement: %w", releaseID, err)
+	}
+	if err := publisher.DeleteReleaseLease(ctx, releaseID); err != nil {
+		return fmt.Errorf("dropping release '%s' lease for replacement: %w", releaseID, err)
+	}
+
+	won, err := publisher.ClaimRelease(ctx, releaseID, digest, nowSeconds, nowSeconds)
+	if err != nil {
+		return fmt.Errorf("claiming replacement lease for release '%s': %w", releaseID, err)
+	}
+	if !won {
+		return fmt.Errorf("failed to claim replacement lease for release '%s'", releaseID)
+	}
+
+	if err := insertReplacementLayers(ctx, transactionStore, publisher, releaseID, layers); err != nil {
+		return err
+	}
+
+	hints, err := collectReclaimedLayerHints(ctx, transactionStore, reclaimedLayers)
+	if err != nil {
+		return err
+	}
+
+	if err := publisher.MarkReleasePublished(ctx, releaseID, nowSeconds, nowSeconds); err != nil {
+		return fmt.Errorf("marking replaced release '%s' published: %w", releaseID, err)
+	}
+
+	if len(hints) > 0 {
+		if err := transactionStore.AtomicUpdate(ctx, []registry_dto.AtomicAction{{
+			Type:       registry_dto.ActionTypeAddGCHints,
+			GCHints:    hints,
+			ArtefactID: "",
+			Artefact:   nil,
+		}}); err != nil {
+			return fmt.Errorf("recording garbage hints for replaced release '%s': %w", releaseID, err)
+		}
+	}
+	return nil
+}
+
+// insertReplacementLayers inserts every replacement layer and increments its blob
+// references within the active transaction.
+//
+// Takes transactionStore (MetadataStore) which owns the blob reference counts.
+// Takes publisher (ReleasePublisher) which inserts the artefact layer rows.
+// Takes releaseID (string) which identifies the release for error context.
+// Takes layers ([]*registry_dto.ArtefactMeta) which are the replacement layers to insert.
+//
+// Returns error when inserting a layer or incrementing its references fails.
+func insertReplacementLayers(
+	ctx context.Context,
+	transactionStore MetadataStore,
+	publisher ReleasePublisher,
+	releaseID string,
+	layers []*registry_dto.ArtefactMeta,
+) error {
+	for _, layer := range layers {
+		inserted, err := publisher.InsertArtefactLayerIfAbsent(ctx, layer)
+		if err != nil {
+			return fmt.Errorf("inserting replacement layer '%s' for release '%s': %w", layer.ID, releaseID, err)
+		}
+		if !inserted {
+			continue
+		}
+		if refErr := incrementLayerRefCounts(ctx, transactionStore, layer); refErr != nil {
+			return fmt.Errorf("referencing blobs for replacement artefact '%s': %w", layer.ID, refErr)
+		}
+	}
+	return nil
+}
+
+// collectReclaimedLayerHints decrements blob references for every reclaimed layer and
+// returns garbage-collection hints for blobs whose reference count reached zero.
+//
+// Takes transactionStore (MetadataStore) which owns the blob reference counts.
+// Takes reclaimedLayers ([]*registry_dto.ArtefactMeta) which are the old layers removed
+// from the store.
+//
+// Returns []registry_dto.GCHint which holds the hints for unreferenced blobs.
+// Returns error when decrementing a layer's blob references fails.
+func collectReclaimedLayerHints(
+	ctx context.Context,
+	transactionStore MetadataStore,
+	reclaimedLayers []*registry_dto.ArtefactMeta,
+) ([]registry_dto.GCHint, error) {
+	hints := make([]registry_dto.GCHint, 0)
+	for _, oldLayer := range reclaimedLayers {
+		layerHints, hintErr := collectVariantGCHints(ctx, transactionStore, oldLayer.ActualVariants)
+		if hintErr != nil {
+			return nil, fmt.Errorf("dereferencing blobs for replaced artefact '%s': %w", oldLayer.ID, hintErr)
+		}
+		hints = append(hints, layerHints...)
+	}
+	return hints, nil
 }
 
 // HeartbeatRelease advances a release's heartbeat, telling a reaper the release is still

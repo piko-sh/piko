@@ -120,6 +120,95 @@ func TestBuildVariantStatusMap_Comprehensive(t *testing.T) {
 		assert.Len(t, m, 1)
 		assert.Equal(t, registry_dto.VariantStatusReady, m["thumb"])
 	})
+
+	t.Run("coexisting release layer does not downgrade ready runtime variant to stale", func(t *testing.T) {
+		t.Parallel()
+		runtimeSource := registry_dto.Variant{
+			VariantID:   "source",
+			Status:      registry_dto.VariantStatusReady,
+			Kind:        registry_dto.KindSource,
+			ContentHash: "new-hash",
+			Producer:    registry_dto.ProducerRuntime,
+		}
+		runtimeBr := registry_dto.Variant{
+			VariantID: "br",
+			Status:    registry_dto.VariantStatusReady,
+			Kind:      registry_dto.KindDerived,
+			Producer:  registry_dto.ProducerRuntime,
+			Transform: registry_dto.VariantTransform{ParentVariantID: "source", ParentContentHash: "new-hash"},
+		}
+		releaseSource := registry_dto.Variant{
+			VariantID:    "source",
+			Status:       registry_dto.VariantStatusReady,
+			Kind:         registry_dto.KindSource,
+			ContentHash:  "old-hash",
+			BuildRelease: "unversioned",
+			Producer:     registry_dto.ProducerBuild,
+		}
+		releaseBr := registry_dto.Variant{
+			VariantID:    "br",
+			Status:       registry_dto.VariantStatusReady,
+			Kind:         registry_dto.KindDerived,
+			BuildRelease: "unversioned",
+			Producer:     registry_dto.ProducerBuild,
+			Transform:    registry_dto.VariantTransform{ParentVariantID: "source", ParentContentHash: "old-hash"},
+		}
+
+		runtimeFirst := buildVariantStatusMap([]registry_dto.Variant{runtimeSource, runtimeBr, releaseSource, releaseBr})
+		assert.Equal(t, registry_dto.VariantStatusReady, runtimeFirst["source"])
+		assert.Equal(t, registry_dto.VariantStatusReady, runtimeFirst["br"],
+			"older release layer variant must not downgrade active ready runtime variant")
+
+		releaseFirst := buildVariantStatusMap([]registry_dto.Variant{releaseSource, releaseBr, runtimeSource, runtimeBr})
+		assert.Equal(t, registry_dto.VariantStatusReady, releaseFirst["source"])
+		assert.Equal(t, registry_dto.VariantStatusReady, releaseFirst["br"],
+			"active runtime variant must resolve against active runtime parent regardless of slice order")
+
+		runtimeMissingBr := buildVariantStatusMap([]registry_dto.Variant{releaseSource, releaseBr, runtimeSource})
+		assert.Equal(t, registry_dto.VariantStatusStale, runtimeMissingBr["br"],
+			"when only older release br exists after runtime source changed, br must still be rebuilt")
+	})
+}
+
+func TestBuildVariantStatusMap_ManyVariants(t *testing.T) {
+	t.Parallel()
+
+	variants := manyDerivedVariants(500)
+
+	statuses := buildVariantStatusMap(variants)
+
+	require.Len(t, statuses, 501)
+	assert.Equal(t, registry_dto.VariantStatusReady, statuses["source"])
+	for index := range 500 {
+		assert.Equal(t, registry_dto.VariantStatusReady, statuses[fmt.Sprintf("derived-%d", index)])
+	}
+}
+
+func BenchmarkBuildVariantStatusMap(b *testing.B) {
+	variants := manyDerivedVariants(500)
+	b.ReportAllocs()
+	for b.Loop() {
+		_ = buildVariantStatusMap(variants)
+	}
+}
+
+func manyDerivedVariants(count int) []registry_dto.Variant {
+	variants := make([]registry_dto.Variant, 0, count+1)
+	variants = append(variants, registry_dto.Variant{
+		VariantID:   "source",
+		Status:      registry_dto.VariantStatusReady,
+		Kind:        registry_dto.KindSource,
+		ContentHash: "source-hash",
+	})
+	for index := range count {
+		variants = append(variants, registry_dto.Variant{
+			VariantID: fmt.Sprintf("derived-%d", index),
+			Status:    registry_dto.VariantStatusReady,
+			Kind:      registry_dto.KindDerived,
+			Transform: registry_dto.VariantTransform{ParentVariantID: "source", ParentContentHash: "source-hash"},
+		})
+	}
+	return variants
 }
 
 func TestIsProfileAlreadyReady_Comprehensive(t *testing.T) {

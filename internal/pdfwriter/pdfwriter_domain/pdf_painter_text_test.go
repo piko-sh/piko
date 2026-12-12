@@ -26,6 +26,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 
+	"piko.sh/piko/internal/fonts"
 	"piko.sh/piko/internal/layouter/layouter_domain"
 )
 
@@ -414,4 +415,51 @@ func TestEmitWavyLine_ShortSpan(t *testing.T) {
 
 	requireStreamContains(t, &stream, "m")
 	requireStreamContains(t, &stream, "S")
+}
+
+func TestPaintTextWithEmbeddedFont_MoreGlyphsThanRunesDoesNotPanic(t *testing.T) {
+	t.Parallel()
+
+	resolved := resolvedFont{
+		key:   pdfFontKey{family: "TestFont", weight: 400, style: 0},
+		data:  fonts.NotoSansRegularTTF,
+		found: true,
+	}
+
+	testCases := []struct {
+		name string
+		text string
+	}{
+		{name: "fewer runes than glyphs", text: "A"},
+		{name: "empty runes", text: ""},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			painter := newPainterWithDefaults()
+			box := newLayoutBox().
+				WithContentRect(10, 10, 100, 20).
+				WithText(testCase.text).
+				WithFontStyle("TestFont", 400, 0, 12).
+				Build()
+			box.Glyphs = []layouter_domain.GlyphPosition{
+				{GlyphID: 36, XAdvance: 8, ClusterIndex: 0, RuneCount: 1},
+				{GlyphID: 37, XAdvance: 8, ClusterIndex: -1, RuneCount: 1},
+				{GlyphID: 38, XAdvance: 8, ClusterIndex: 99, RuneCount: 2},
+			}
+
+			var stream ContentStream
+			assert.NotPanics(t, func() {
+				painter.paintTextWithEmbeddedFont(&stream, box, resolved, resolved.key)
+				painter.paintShadowWithEmbeddedFont(&stream, box, resolved, textShadowRenderParams{
+					colour: testColour(0, 0, 0, 1),
+					pdfX:   10,
+					pdfY:   100,
+				})
+			})
+			assert.NotEmpty(t, stream.String())
+		})
+	}
 }

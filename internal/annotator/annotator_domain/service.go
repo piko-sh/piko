@@ -391,7 +391,7 @@ func (s *AnnotatorService) AnnotateProject(
 			Types:                   nil,
 			EntryKeys:               nil,
 			AnnotatedComponentCount: 0,
-		}, s.logStore, NewSemanticError(phase1Diagnostics)
+		}, s.logStore, annotator_dto.NewSemanticError(phase1Diagnostics)
 	}
 	l.Internal(ctx, "--- [PHASE 1] Finished: Type Introspection Complete ---")
 
@@ -458,6 +458,13 @@ func (s *AnnotatorService) AnnotateProjectWithCachedIntrospection(
 	}
 	l.Internal(ctx, "[FAST PATH] Successfully refreshed mutable content from disk",
 		logger_domain.Bool("forked", snapshot != cached))
+
+	applyEntryReusePlanner(ctx, options, &Phase1IntrospectionResult{
+		ComponentGraph: snapshot.ComponentGraph,
+		VirtualModule:  snapshot.VirtualModule,
+		TypeResolver:   snapshot.TypeResolver,
+		Diagnostics:    nil,
+	})
 
 	snapshot, err = restoreReleasedTemplates(ctx, s.componentSourceFor(s.getEffectiveResolver(options)),
 		snapshot, componentsToAnnotate(ctx, snapshot.VirtualModule, options))
@@ -777,6 +784,7 @@ func (s *AnnotatorService) runPhase1Introspection(
 	allDiagnostics = append(allDiagnostics, virtualModule.Diagnostics...)
 
 	virtualModule.ActionManifest = actionManifest
+	virtualModule.ClientRuntimeActive = computeProjectClientRuntimeActive(virtualModule, s.componentRegistry)
 
 	typeResolver, err := s.initialiseTypeResolver(ctx, virtualModule, options)
 	if err != nil {
@@ -810,7 +818,7 @@ func (*AnnotatorService) checkGraphErrors(
 
 	if !options.faultTolerant {
 		l.Internal(ctx, "Graph has errors, halting compilation (fast-fail mode)")
-		return NewSemanticError(allDiagnostics)
+		return annotator_dto.NewSemanticError(allDiagnostics)
 	}
 
 	l.Internal(ctx, "Graph has errors, but continuing annotation (fault-tolerant mode)",
@@ -854,7 +862,7 @@ func (s *AnnotatorService) buildUnifiedGraph(
 			return componentGraph, graphDiags, nil
 		}
 		l.Error(ctx, "Graph building failed with critical diagnostics. Halting compilation.")
-		return componentGraph, graphDiags, NewSemanticError(graphDiags)
+		return componentGraph, graphDiags, annotator_dto.NewSemanticError(graphDiags)
 	}
 
 	l.Internal(ctx, "--- [STAGE 1/9] Finished: Graph Building ---", logger_domain.Int("diagnostics_found", len(graphDiags)), logger_domain.Int("components_found", len(componentGraph.Components)))
@@ -1140,7 +1148,7 @@ func (s *AnnotatorService) initialiseTypeResolver(
 		diagnostics := convertTypeInspectorErrorToDiagnostics(ctx, err, virtualModule, s.fsReader)
 		if len(diagnostics) > 0 {
 			l.Internal(ctx, "Converted Go compile errors to diagnostics", logger_domain.Int("count", len(diagnostics)))
-			return nil, NewSemanticError(diagnostics)
+			return nil, annotator_dto.NewSemanticError(diagnostics)
 		}
 		return nil, fmt.Errorf("stage 3 (TypeInspector) failed to build from virtual module: %w", err)
 	}
@@ -1282,22 +1290,18 @@ func (s *AnnotatorService) resolveChangedEntryPoints(ctx context.Context, option
 	options.changedComponents = changed
 }
 
-// phase1ErrorDiagnostics recovers the diagnostics that explain a phase-1 failure.
+// phase1ErrorDiagnostics recovers diagnostics from a failed introspection.
 //
-// They may live on the result (the graph and expansion stages append them there) or only
-// inside the error: the type-resolver stage wraps them in a SemanticError without also
-// appending them to the result, leaving phase1Result.Diagnostics empty.
+// Takes phase1Result (*Phase1IntrospectionResult) which may hold diagnostics.
+// Takes phase1Err (error) which may wrap a SemanticError with fallback diagnostics.
 //
-// Takes phase1Result (*Phase1IntrospectionResult) which carries any diagnostics the
-// introspection stage already appended.
-// Takes phase1Err (error) which may wrap a SemanticError holding the diagnostics.
-//
-// Returns the diagnostics that describe the failure, or nil when none are available.
+// Returns []*ast_domain.Diagnostic which comes from phase1Result when it has diagnostics,
+// otherwise from phase1Err, or is nil when neither supplies diagnostics.
 func phase1ErrorDiagnostics(phase1Result *Phase1IntrospectionResult, phase1Err error) []*ast_domain.Diagnostic {
 	if phase1Result != nil && len(phase1Result.Diagnostics) > 0 {
 		return phase1Result.Diagnostics
 	}
-	if semanticErr, ok := errors.AsType[*SemanticError](phase1Err); ok {
+	if semanticErr, ok := errors.AsType[*annotator_dto.SemanticError](phase1Err); ok {
 		return semanticErr.Diagnostics
 	}
 	return nil
@@ -1545,7 +1549,7 @@ func severeAnnotationError(severeErrors []error, diagnostics []*ast_domain.Diagn
 	if !ast_domain.HasErrors(diagnostics) {
 		return severeErr
 	}
-	return errors.Join(severeErr, NewSemanticError(diagnostics))
+	return errors.Join(severeErr, annotator_dto.NewSemanticError(diagnostics))
 }
 
 // getMainComponent finds the main virtual component for an annotation result. This is a

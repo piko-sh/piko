@@ -67,7 +67,7 @@ func (*realFSReader) StatFile(_ context.Context, filePath string) (fs.FileInfo, 
 
 func runLayoutTest(t *testing.T, testDirectory string) {
 	t.Helper()
-	ctx := context.Background()
+	ctx := t.Context()
 
 	specPath := filepath.Join(testDirectory, "testspec.json")
 	specBytes, err := os.ReadFile(specPath)
@@ -162,6 +162,7 @@ func runLayoutTest(t *testing.T, testDirectory string) {
 		PseudoStyles:   pseudoStyleMap,
 		ImageResolver:  imageResolver,
 		Limits:         nil,
+		Arena:          nil,
 		ViewportWidth:  pageConfig.Width,
 		ViewportHeight: pageConfig.Height,
 	})
@@ -172,7 +173,7 @@ func runLayoutTest(t *testing.T, testDirectory string) {
 		t.Fatalf("box tree construction failed: %v", err)
 	}
 
-	_, _ = layouter_domain.LayoutBoxTree(context.Background(), rootBox, fontMetrics, nil)
+	_, _ = layouter_domain.LayoutBoxTree(t.Context(), rootBox, fontMetrics, nil)
 
 	actual := layouter_domain.SerialiseLayoutBoxToGoFileContent(rootBox, "test")
 

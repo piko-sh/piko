@@ -1,0 +1,87 @@
+<!--
+  Copyright 2026 PolitePixels Limited
+
+  Licensed under the Apache License, Version 2.0 (the "License");
+  you may not use this file except in compliance with the License.
+  You may obtain a copy of the License at
+
+      http://www.apache.org/licenses/LICENSE-2.0
+
+  Unless required by applicable law or agreed to in writing, software
+  distributed under the License is distributed on an "AS IS" BASIS,
+  WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+  See the License for the specific language governing permissions and
+  limitations under the License.
+
+  This project stands against fascism, authoritarianism, and all forms of
+  oppression. We built this to empower people, not to enable those who would
+  strip others of their rights and dignity.
+-->
+
+<template>
+  <div>
+    <p id="or-empty" :data-value="state.Empty || 'fallback'">{{ state.Empty || 'text-fallback' }}</p>
+    <p id="or-zero-string" :data-value="state.ZeroString || 'fallback'">{{ state.ZeroString || 'text-fallback' }}</p>
+    <p id="or-false-string" :data-value="state.FalseString || 'fallback'"></p>
+    <p id="or-upper-false" :data-value="state.UpperFalse || 'fallback'"></p>
+    <p id="or-valid" :data-value="state.Valid || 'fallback'">{{ state.Valid || 'text-fallback' }}</p>
+    <p id="or-chain" :data-value="state.Empty || state.ZeroString || 'final'"></p>
+    <p id="or-ternary" :data-value="state.Active ? (state.Empty || 'inner') : 'inactive'"></p>
+    <p id="or-int-zero">{{ state.ZeroInt || 7 }}</p>
+    <p id="or-int">{{ state.BigInt || 7 }}</p>
+    <p id="or-float-zero">{{ state.ZeroFloat || 2.5 }}</p>
+    <p id="or-float">{{ state.Float || 2.5 }}</p>
+    <h1 :title="cfg.AppName">{{ cfg.AppName }}</h1>
+    <p id="const-int" :data-max="cfg.MaxItems">{{ cfg.MaxItems }}</p>
+    <p id="const-float" :data-ratio="cfg.Ratio">{{ cfg.Ratio }}</p>
+    <p id="const-bool" :data-enabled="cfg.Enabled">{{ cfg.Enabled }}</p>
+    <p id="var-string" :data-version="cfg.Version">{{ cfg.Version }}</p>
+    <piko:img id="asset-alias" :src="`@/images/${state.IconName}-${state.IconSize}.png`"></piko:img>
+    <piko:img id="asset-img" :src="`/static/${state.IconName}/${state.IconSize}.png`"></piko:img>
+    <piko:img id="asset-three" :src="`@/icons/${state.IconName}.svg`"></piko:img>
+    <piko:img id="asset-four" :src="`/static/${state.IconName}/${state.IconSize}`"></piko:img>
+    <piko:img id="asset-two" :src="`@/raw/${state.Valid}`"></piko:img>
+    <p id="var-int64" :data-retries="cfg.Retries">{{ cfg.Retries }}</p>
+  </div>
+</template>
+
+<script type="application/x-go">
+package main
+
+import (
+	"piko.sh/piko"
+	cfg "testcase_34_typed_value_lowering/partials/config.pk"
+)
+
+type Response struct {
+	Empty       string
+	ZeroString  string
+	FalseString string
+	UpperFalse  string
+	Valid       string
+	Active      bool
+	ZeroInt     int
+	BigInt      int
+	ZeroFloat   float64
+	Float       float64
+	IconName    string
+	IconSize    int
+}
+
+func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, error) {
+	return Response{
+		Empty:       "",
+		ZeroString:  "0",
+		FalseString: "false",
+		UpperFalse:  "FALSE",
+		Valid:       "hello <world>",
+		Active:      true,
+		ZeroInt:     0,
+		BigInt:      123456,
+		ZeroFloat:   0,
+		Float:       1.75,
+		IconName:    "home",
+		IconSize:    32,
+	}, piko.Metadata{}, nil
+}
+</script>

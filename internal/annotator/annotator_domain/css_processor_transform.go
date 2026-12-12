@@ -39,6 +39,9 @@ type cssScopeTransformer struct {
 	// markers holds patterns to match :global() and :deep() in CSS selectors.
 	markers *scopingMarkers
 
+	// selectorFilter accumulates conservative selector reachability guards for scopeID.
+	selectorFilter *scopeSelectorFilterBuilder
+
 	// scopeID is the unique identifier added to CSS selectors to scope styles.
 	scopeID string
 
@@ -58,6 +61,12 @@ type cssScopeTransformer struct {
 
 	// sourceIndex is the position of the source file used to find symbols.
 	sourceIndex uint32
+
+	// styledScopeApplied records whether at least one selector received a scoped attribute.
+	styledScopeApplied bool
+
+	// recordCurrentRule is true while transforming an RSelector that has declarations.
+	recordCurrentRule bool
 }
 
 // transform applies scope changes to each rule in the given slice. It bails out cleanly
@@ -67,6 +76,7 @@ type cssScopeTransformer struct {
 // Takes rules ([]css_ast.Rule) which is the list of CSS rules to update.
 func (t *cssScopeTransformer) transform(rules []css_ast.Rule) {
 	if t.ruleDepth >= maxCSSRuleDepth {
+		t.selectorFilter.markMatchAll()
 		return
 	}
 	t.ruleDepth++
@@ -95,6 +105,12 @@ func (t *cssScopeTransformer) transformRule(r *css_ast.Rule) {
 		if data.Rules != nil {
 			t.transform(data.Rules)
 		}
+	case *css_ast.RAtImport, *css_ast.RQualified, *css_ast.RAtScope:
+		t.selectorFilter.markMatchAll()
+	case *css_ast.RUnknownAt:
+		if len(data.Block) > 0 {
+			t.selectorFilter.markMatchAll()
+		}
 	}
 }
 
@@ -106,6 +122,10 @@ func (t *cssScopeTransformer) transformSelectorRule(r *css_ast.Rule, data *css_a
 	if t.keyframesDepth > 0 || data == nil || len(data.Selectors) == 0 {
 		return
 	}
+
+	previousRecord := t.recordCurrentRule
+	t.recordCurrentRule = len(data.Rules) > 0
+	defer func() { t.recordCurrentRule = previousRecord }()
 
 	scoped := make([]css_ast.ComplexSelector, 0, len(data.Selectors)*2)
 	for _, selector := range data.Selectors {
@@ -125,12 +145,12 @@ func (t *cssScopeTransformer) transformSelectorRule(r *css_ast.Rule, data *css_a
 //
 // Returns []css_ast.ComplexSelector which contains the updated list of scoped selectors.
 func (t *cssScopeTransformer) transformSingleSelector(scoped []css_ast.ComplexSelector, selector css_ast.ComplexSelector, loc es_logger.Loc) []css_ast.ComplexSelector {
-	globalMarker, hasGlobalMarker := hasMarkerClass(selector, "__piko_global__", t.fileSyms)
+	globalMarker, hasGlobalMarker := hasMarkerClass(selector, cssMarkerGlobal, t.fileSyms)
 	if hasGlobalMarker {
 		return t.handleGlobalMarker(scoped, selector, globalMarker, loc)
 	}
 
-	deepMarker, hasDeepMarker := hasMarkerClass(selector, "__piko_deep__", t.fileSyms)
+	deepMarker, hasDeepMarker := hasMarkerClass(selector, cssMarkerDeep, t.fileSyms)
 	if hasDeepMarker {
 		return t.handleDeepMarker(scoped, selector, deepMarker, loc)
 	}
@@ -176,6 +196,10 @@ func (*cssScopeTransformer) handleGlobalMarker(scoped []css_ast.ComplexSelector,
 func (t *cssScopeTransformer) handleDeepMarker(scoped []css_ast.ComplexSelector, selector css_ast.ComplexSelector, marker *markerLocation, loc es_logger.Loc) []css_ast.ComplexSelector {
 	if marker.compoundIndex == 0 {
 		cleaned := removeMarkerClass(selector, marker)
+		t.styledScopeApplied = true
+		if t.recordCurrentRule {
+			t.selectorFilter.markMatchAll()
+		}
 		return append(scoped, scopeDescendant(cleaned, t.scopeID, loc))
 	}
 
@@ -184,7 +208,11 @@ func (t *cssScopeTransformer) handleDeepMarker(scoped []css_ast.ComplexSelector,
 	for i := range marker.compoundIndex {
 		comp := &result.Selectors[i]
 		if !shouldSkipCompoundScoping(comp) {
+			if t.recordCurrentRule {
+				t.selectorFilter.recordCompound(comp, t.fileSyms)
+			}
 			addScopeToCompound(comp, t.scopeID)
+			t.styledScopeApplied = true
 		}
 	}
 
@@ -202,7 +230,15 @@ func (t *cssScopeTransformer) handleDeepMarker(scoped []css_ast.ComplexSelector,
 //
 // Returns []css_ast.ComplexSelector which contains the updated scoped selectors.
 func (t *cssScopeTransformer) scopeSelectorWithRootCheck(scoped []css_ast.ComplexSelector, selector css_ast.ComplexSelector, _ es_logger.Loc) []css_ast.ComplexSelector {
-	return append(scoped, scopeDirect(selector, t.scopeID))
+	var filter *scopeSelectorFilterBuilder
+	if t.recordCurrentRule {
+		filter = t.selectorFilter
+	}
+	direct, applied := scopeDirectWithFilter(selector, t.scopeID, filter, t.fileSyms)
+	if applied {
+		t.styledScopeApplied = true
+	}
+	return append(scoped, direct)
 }
 
 // transformKnownAtRule processes a known at-rule. It tracks keyframes depth and
@@ -267,13 +303,16 @@ type markerLocation struct {
 // Returns *cssScopeTransformer which is ready to transform CSS selectors.
 func newCSSScopeTransformer(scopeID string, template *ast_domain.TemplateAST, symbols []es_ast.Symbol) *cssScopeTransformer {
 	return &cssScopeTransformer{
-		markers:        nil,
-		scopeID:        scopeID,
-		roots:          extractRootDescriptors(template),
-		fileSyms:       symbols,
-		keyframesDepth: 0,
-		sourceIndex:    0,
-		ruleDepth:      0,
+		markers:            nil,
+		selectorFilter:     newScopeSelectorFilterBuilder(scopeID),
+		scopeID:            scopeID,
+		roots:              extractRootDescriptors(template),
+		fileSyms:           symbols,
+		keyframesDepth:     0,
+		sourceIndex:        0,
+		ruleDepth:          0,
+		styledScopeApplied: false,
+		recordCurrentRule:  false,
 	}
 }
 
@@ -322,10 +361,10 @@ func buildRootDescriptor(n *ast_domain.TemplateNode) rootDescriptor {
 func extractStaticAttributes(n *ast_domain.TemplateNode, d *rootDescriptor) {
 	for i := range n.Attributes {
 		a := &n.Attributes[i]
-		switch strings.ToLower(a.Name) {
-		case "id":
+		switch {
+		case strings.EqualFold(a.Name, "id"):
 			d.id = strings.TrimSpace(a.Value)
-		case "class":
+		case strings.EqualFold(a.Name, "class"):
 			for c := range strings.FieldsSeq(a.Value) {
 				d.classes[strings.ToLower(c)] = struct{}{}
 			}
@@ -371,8 +410,8 @@ func shouldSkipScoping(selector css_ast.ComplexSelector) bool {
 	}
 
 	if first.TypeSelector != nil {
-		tag := strings.ToLower(first.TypeSelector.Name.Text)
-		if tag == "html" || tag == "body" {
+		tag := first.TypeSelector.Name.Text
+		if strings.EqualFold(tag, "html") || strings.EqualFold(tag, "body") {
 			return true
 		}
 	}
@@ -437,4 +476,85 @@ func removeMarkerClass(selector css_ast.ComplexSelector, loc *markerLocation) cs
 	comp.SubclassSelectors = newSubclasses
 
 	return result
+}
+
+// rulesContainScopeID reports whether any surviving CSS rule targets [partial~=scopeID].
+// When rule nesting reaches maxCSSRuleDepth, it fails closed and returns true so scope
+// attributes are not elided from potentially styled elements.
+//
+// Takes rules ([]css_ast.Rule) which are the cleaned CSS rules.
+// Takes scopeID (string) which is the scope identifier to match.
+// Takes depth (int) which tracks recursion depth against maxCSSRuleDepth.
+//
+// Returns bool which is true when at least one rule matches the scope identifier or the
+// nesting limit is reached.
+func rulesContainScopeID(rules []css_ast.Rule, scopeID string, depth int) bool {
+	if scopeID == "" {
+		return false
+	}
+	if depth >= maxCSSRuleDepth {
+		return true
+	}
+	for i := range rules {
+		if ruleContainsScopeID(&rules[i], scopeID, depth) {
+			return true
+		}
+	}
+	return false
+}
+
+// ruleContainsScopeID reports whether a single CSS rule or its nested rules target
+// [partial~=scopeID].
+//
+// Takes rule (*css_ast.Rule) which is the rule to inspect.
+// Takes scopeID (string) which is the scope identifier to match.
+// Takes depth (int) which tracks recursion depth.
+//
+// Returns bool which is true when the rule targets scopeID.
+func ruleContainsScopeID(rule *css_ast.Rule, scopeID string, depth int) bool {
+	switch data := rule.Data.(type) {
+	case *css_ast.RSelector:
+		return len(data.Rules) > 0 && selectorsContainScopeID(data.Selectors, scopeID)
+	case *css_ast.RKnownAt:
+		return rulesContainScopeID(data.Rules, scopeID, depth+1)
+	case *css_ast.RAtLayer:
+		return rulesContainScopeID(data.Rules, scopeID, depth+1)
+	case *css_ast.RAtMedia:
+		return rulesContainScopeID(data.Rules, scopeID, depth+1)
+	}
+	return false
+}
+
+// selectorsContainScopeID reports whether any selector in selectors carries an attribute
+// selector [partial~=scopeID].
+//
+// Takes selectors ([]css_ast.ComplexSelector) which are the rule's selectors.
+// Takes scopeID (string) which is the scope identifier to match.
+//
+// Returns bool which is true when at least one selector matches scopeID.
+func selectorsContainScopeID(selectors []css_ast.ComplexSelector, scopeID string) bool {
+	for _, complexSelector := range selectors {
+		for _, compound := range complexSelector.Selectors {
+			if compoundContainsScopeID(compound, scopeID) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// compoundContainsScopeID reports whether a compound selector carries [partial~=scopeID].
+//
+// Takes compound (css_ast.CompoundSelector) which is the compound selector to inspect.
+// Takes scopeID (string) which is the scope identifier to match.
+//
+// Returns bool which is true when the attribute selector matches scopeID.
+func compoundContainsScopeID(compound css_ast.CompoundSelector, scopeID string) bool {
+	for _, sub := range compound.SubclassSelectors {
+		attr, ok := sub.Data.(*css_ast.SSAttribute)
+		if ok && attr.NamespacedName.Name.Text == attributePartial && attr.MatcherOp == "~=" && attr.MatcherValue == scopeID {
+			return true
+		}
+	}
+	return false
 }

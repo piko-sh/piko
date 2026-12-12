@@ -74,6 +74,10 @@ const (
 	// errStorageBackendNotFound is the error code used when a storage backend ID is not
 	// found in the configured blob stores.
 	errStorageBackendNotFound = "Storage backend not found"
+
+	// stagedBlobHintTimeout bounds how long a failed upsert spends recording the GC hint for
+	// the source blob it stored.
+	stagedBlobHintTimeout = 5 * time.Second
 )
 
 var (
@@ -116,6 +120,10 @@ var (
 
 	// errSourcePathEmpty is returned when an artefact is ingested with an empty source path.
 	errSourcePathEmpty = errors.New("sourcePath cannot be empty")
+
+	// errStagedBlobHintTimeout is the cause given when recording the GC hint for a failed
+	// upsert's source blob takes longer than stagedBlobHintTimeout.
+	errStagedBlobHintTimeout = errors.New("recording the GC hint for a staged source blob timed out")
 )
 
 // writeCounter implements io.Writer to count bytes written during blob upload.
@@ -271,8 +279,9 @@ func artefactIDFromOwedKey(key string) string {
 
 // upsertInput holds the checked input data for UpsertArtefact.
 type upsertInput struct {
-	// sourceData holds the raw artefact content to store; nil means no blob update.
-	sourceData io.Reader
+	// upload describes the source blob stored before the lock was taken; nil means no blob
+	// update.
+	upload *blobUploadResult
 
 	// artefactID is the unique identifier of the artefact to upsert.
 	artefactID string
@@ -287,17 +296,28 @@ type upsertInput struct {
 	desiredProfiles []registry_dto.NamedProfile
 }
 
+// upsertOutcome is the result of the locked part of an upsert.
+type upsertOutcome struct {
+	// artefact is the artefact as it stands after the upsert.
+	artefact *registry_dto.ArtefactMeta
+
+	// eventType is the lifecycle event to publish once the lock is released, or empty when
+	// nothing changed.
+	eventType orchestrator_domain.EventType
+}
+
 // resolveVariantsForUpsert finds the final variants based on whether source data is
 // available.
 //
 // Takes store (MetadataStore) which provides metadata access within the current operation
 // or transaction.
-// Takes input (upsertInput) which contains the source data and metadata.
+// Takes input (upsertInput) which contains the stored source blob and metadata.
 // Takes isNewArtefact (bool) which indicates if this is a new artefact.
 // Takes existingArtefact (*registry_dto.ArtefactMeta) which provides the current artefact
 // state for updates.
 //
 // Returns []registry_dto.Variant which contains the resolved variants.
+// Returns []registry_dto.GCHint which holds blobs a source write left unreferenced.
 // Returns error when blob processing fails.
 func (s *registryService) resolveVariantsForUpsert(
 	ctx context.Context,
@@ -305,30 +325,36 @@ func (s *registryService) resolveVariantsForUpsert(
 	input upsertInput,
 	isNewArtefact bool,
 	existingArtefact *registry_dto.ArtefactMeta,
-) ([]registry_dto.Variant, error) {
+) ([]registry_dto.Variant, []registry_dto.GCHint, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	if input.sourceData != nil {
+	if input.upload != nil {
 		l.Trace(ctx, "Source data provided, processing blob update")
-		return s.processBlobUpdate(ctx, store, input.sourceData, input.sourcePath,
-			input.storageBackendID, isNewArtefact, existingArtefact)
+		return s.processBlobUpdate(ctx, store, input.upload, input.storageBackendID, isNewArtefact, existingArtefact)
 	}
 
 	l.Trace(ctx, "No source data provided, performing metadata-only update")
 	if isNewArtefact {
 		l.Trace(ctx, "Metadata-only update for a new artefact; creating a placeholder record")
-		return []registry_dto.Variant{}, nil
+		return []registry_dto.Variant{}, nil, nil
 	}
 
 	l.Trace(ctx, "Preserving existing variants for metadata-only update",
 		logger_domain.Int("variantCount", len(existingArtefact.ActualVariants)))
-	return existingArtefact.ActualVariants, nil
+	return existingArtefact.ActualVariants, nil, nil
 }
 
 // UpsertArtefact creates or updates an artefact and optionally uploads its source data.
 //
 // Nil sourceData updates metadata only. Desired profiles replace existing profiles unless
-// WithProfileMerge is set. Unchanged metadata-only updates skip writes and event
-// publication.
+// WithProfileMerge is set, except that a replacement keeps the profiles a render
+// registered (see keepRenderRegisteredProfiles). Unchanged metadata-only updates skip
+// writes and event publication. Upserts and variant additions of one artefact are
+// serialised within the process, so a merge never works from a copy another writer is
+// about to replace.
+//
+// The source blob is stored under its content hash before the artefact's lock is taken,
+// and the lifecycle event is published after the lock is released, so neither slow blob
+// I/O nor an event subscriber that writes the same artefact can hold up the lock.
 //
 // Takes artefactID (string) which identifies the artefact to create or update.
 // Takes sourcePath (string) which specifies the path to the source file.
@@ -340,7 +366,8 @@ func (s *registryService) resolveVariantsForUpsert(
 // Takes opts (...UpsertOption) which adjust the upsert, such as WithProfileMerge.
 //
 // Returns *registry_dto.ArtefactMeta which contains the artefact metadata.
-// Returns error when the input is invalid or the operation fails.
+// Returns error when the input is invalid, ctx ends while waiting for the artefact's
+// lock, or the operation fails.
 func (s *registryService) UpsertArtefact(
 	ctx context.Context,
 	artefactID string,
@@ -366,47 +393,94 @@ func (s *registryService) UpsertArtefact(
 		return nil, fmt.Errorf("validating upsert input for %q: %w", artefactID, err)
 	}
 
-	existingArtefact, err := s.getArtefactForUpsert(ctx, artefactID)
-	isNewArtefact := errors.Is(err, ErrArtefactNotFound)
-	if err != nil && !isNewArtefact {
-		l.ReportError(ctx, span, err, "Failed to get existing artefact")
-		registryServiceUpsertArtefactErrorCount.Add(ctx, 1)
-		return nil, fmt.Errorf("failed to get existing artefact '%s': %w", artefactID, err)
-	}
-
-	if !isNewArtefact && resolveUpsertOptions(opts).mergeProfiles {
-		desiredProfiles = mergeDesiredProfiles(existingArtefact.DesiredProfiles, desiredProfiles)
-	}
-
-	if !isNewArtefact && sourceData == nil && profilesMatch(existingArtefact.DesiredProfiles, desiredProfiles) {
-		l.Trace(ctx, "Skipping upsert, artefact unchanged",
-			logger_domain.Int("profileCount", len(desiredProfiles)))
-		registryServiceUpsertArtefactSkippedCount.Add(ctx, 1)
-		return existingArtefact, nil
-	}
-
 	input := upsertInput{
-		desiredProfiles:  desiredProfiles,
-		sourceData:       sourceData,
+		upload:           nil,
 		artefactID:       artefactID,
 		sourcePath:       sourcePath,
 		storageBackendID: storageBackendID,
+		desiredProfiles:  desiredProfiles,
+	}
+	if sourceData != nil {
+		upload, err := s.stageSourceBlob(ctx, sourcePath, sourceData, storageBackendID)
+		if err != nil {
+			l.ReportError(ctx, span, err, "Failed to store source blob")
+			registryServiceUpsertArtefactErrorCount.Add(ctx, 1)
+			return nil, err
+		}
+		input.upload = upload
+	}
+
+	outcome, err := s.upsertUnderLock(ctx, input, opts)
+	if err != nil {
+		l.ReportError(ctx, span, err, "Failed to upsert artefact")
+		registryServiceUpsertArtefactErrorCount.Add(ctx, 1)
+		s.releaseStagedBlob(ctx, input.upload, storageBackendID)
+		return nil, err
+	}
+
+	if outcome.eventType != "" {
+		s.publishEvent(ctx, outcome.eventType, artefactID)
+	}
+	return outcome.artefact, nil
+}
+
+// upsertUnderLock holds the artefact's lock while it reads the current artefact, merges
+// the desired profiles and runs the upsert transaction.
+//
+// Takes input (upsertInput) which holds the artefact identity, the stored source blob and
+// the desired profiles.
+// Takes opts ([]UpsertOption) which adjust how the profiles are merged.
+//
+// Returns upsertOutcome which holds the artefact and the event to publish.
+// Returns error when ctx ends while waiting for the lock, the read fails or the
+// transaction fails.
+func (s *registryService) upsertUnderLock(ctx context.Context, input upsertInput, opts []UpsertOption) (upsertOutcome, error) {
+	ctx, l := logger_domain.From(ctx, log)
+	unlock, err := s.artefactLocks.lock(ctx, input.artefactID)
+	if err != nil {
+		return upsertOutcome{}, err
+	}
+	defer unlock()
+
+	existingArtefact, err := s.getArtefactForUpsert(ctx, input.artefactID)
+	isNewArtefact := errors.Is(err, ErrArtefactNotFound)
+	if err != nil && !isNewArtefact {
+		return upsertOutcome{}, fmt.Errorf("failed to get existing artefact '%s': %w", input.artefactID, err)
+	}
+
+	if !isNewArtefact {
+		if resolveUpsertOptions(opts).mergeProfiles {
+			input.desiredProfiles = mergeDesiredProfiles(existingArtefact.DesiredProfiles, input.desiredProfiles)
+		} else {
+			input.desiredProfiles = keepRenderRegisteredProfiles(existingArtefact.DesiredProfiles, input.desiredProfiles)
+		}
+	}
+
+	if !isNewArtefact && input.upload == nil && profilesMatch(existingArtefact.DesiredProfiles, input.desiredProfiles) {
+		l.Trace(ctx, "Skipping upsert, artefact unchanged",
+			logger_domain.Int("profileCount", len(input.desiredProfiles)))
+		registryServiceUpsertArtefactSkippedCount.Add(ctx, 1)
+		return upsertOutcome{artefact: existingArtefact, eventType: ""}, nil
 	}
 
 	finalArtefact, err := s.runUpsertTransaction(ctx, input, isNewArtefact, existingArtefact)
 	if err != nil {
-		registryServiceUpsertArtefactErrorCount.Add(ctx, 1)
-		return nil, err
+		return upsertOutcome{}, err
 	}
 
-	return finalArtefact, nil
+	eventType := EventArtefactUpdated
+	if isNewArtefact {
+		eventType = EventArtefactCreated
+	}
+	return upsertOutcome{artefact: finalArtefact, eventType: eventType}, nil
 }
 
 // runUpsertTransaction resolves an upsert's variants, builds the artefact metadata and
-// persists it, all within one metadata store transaction.
+// persists it, all within one metadata store transaction, then caches the result once the
+// transaction has committed.
 //
-// Takes input (upsertInput) which holds the artefact identity, source data and desired
-// profiles.
+// Takes input (upsertInput) which holds the artefact identity, the stored source blob and
+// the desired profiles.
 // Takes isNewArtefact (bool) which indicates if this is a new artefact.
 // Takes existingArtefact (*registry_dto.ArtefactMeta) which provides the current artefact
 // state for updates.
@@ -421,7 +495,7 @@ func (s *registryService) runUpsertTransaction(
 ) (*registry_dto.ArtefactMeta, error) {
 	var finalArtefact *registry_dto.ArtefactMeta
 	err := s.metaStore.RunAtomic(ctx, func(ctx context.Context, transactionStore MetadataStore) error {
-		finalVariants, resolveErr := s.resolveVariantsForUpsert(ctx, transactionStore, input, isNewArtefact, existingArtefact)
+		finalVariants, gcHints, resolveErr := s.resolveVariantsForUpsert(ctx, transactionStore, input, isNewArtefact, existingArtefact)
 		if resolveErr != nil {
 			return fmt.Errorf("resolving variants for upsert of %q: %w", input.artefactID, resolveErr)
 		}
@@ -429,10 +503,14 @@ func (s *registryService) runUpsertTransaction(
 		finalArtefact = buildArtefactMeta(input.artefactID, input.sourcePath, finalVariants, input.desiredProfiles,
 			isNewArtefact, existingArtefact)
 
-		return s.persistAndFinaliseUpsert(ctx, transactionStore, finalArtefact, isNewArtefact)
+		return s.persistUpsert(ctx, transactionStore, finalArtefact, gcHints)
 	})
 	if err != nil {
 		return nil, err
+	}
+
+	if s.cache != nil {
+		s.cache.Set(ctx, finalArtefact)
 	}
 	return finalArtefact, nil
 }
@@ -456,21 +534,93 @@ func (s *registryService) getArtefactForUpsert(ctx context.Context, artefactID s
 	return artefact, err
 }
 
-// persistAndFinaliseUpsert saves the artefact to the store, updates cache, and publishes
-// events.
+// stageSourceBlob stores the source data under its content-addressed key.
+//
+// It runs before the artefact's lock is taken. The final key is the content hash, so two
+// writers of the same content store the same blob, and a blob nothing references yet is
+// safe to leave in place until the transaction adds its reference.
+//
+// Takes sourcePath (string) which gives the file extension and MIME type.
+// Takes sourceData (io.Reader) which supplies the blob content.
+// Takes storageBackendID (string) which identifies the blob store to write to.
+//
+// Returns *blobUploadResult which describes the stored blob.
+// Returns error when the blob store is unknown or the blob cannot be stored.
+func (s *registryService) stageSourceBlob(
+	ctx context.Context,
+	sourcePath string,
+	sourceData io.Reader,
+	storageBackendID string,
+) (*blobUploadResult, error) {
+	ctx, l := logger_domain.From(ctx, log)
+	mimeType := detectMimeType(sourcePath)
+	l.Trace(ctx, "Detected MIME type for asset",
+		logger_domain.String("sourcePath", sourcePath), logger_domain.String("mimeType", mimeType))
+
+	blobStore, err := s.GetBlobStore(storageBackendID)
+	if err != nil {
+		return nil, fmt.Errorf("getting blob store %q: %w", storageBackendID, err)
+	}
+
+	upload, err := uploadTempBlob(ctx, blobStore, sourceData, sourcePath, mimeType)
+	if err != nil {
+		return nil, fmt.Errorf("uploading temp blob for %q: %w", sourcePath, err)
+	}
+
+	if !upload.reused {
+		if err := finaliseBlobStorage(ctx, blobStore, upload.tempKey, upload.finalKey); err != nil {
+			return nil, fmt.Errorf("finalising blob storage for %q: %w", sourcePath, err)
+		}
+	}
+	return upload, nil
+}
+
+// releaseStagedBlob records a GC hint for a source blob stored by an upsert that then
+// failed, so the blob does not wait for the orphan sweep.
+//
+// The collector checks the reference count again before it deletes, so a blob another
+// artefact references is kept. The hint is written even when ctx has ended, within
+// stagedBlobHintTimeout. A failure is only logged, since the orphan sweep still reclaims
+// the blob.
+//
+// Takes upload (*blobUploadResult) which describes the stored blob, or nil when the
+// upsert stored none.
+// Takes storageBackendID (string) which identifies the blob store holding it.
+func (s *registryService) releaseStagedBlob(ctx context.Context, upload *blobUploadResult, storageBackendID string) {
+	if upload == nil || upload.reused {
+		return
+	}
+	ctx, l := logger_domain.From(ctx, log)
+	hintCtx, cancel := context.WithTimeoutCause(context.WithoutCancel(ctx), stagedBlobHintTimeout, errStagedBlobHintTimeout)
+	defer cancel()
+
+	err := s.metaStore.AtomicUpdate(hintCtx, []registry_dto.AtomicAction{{
+		Type:       registry_dto.ActionTypeAddGCHints,
+		ArtefactID: "",
+		Artefact:   nil,
+		GCHints:    []registry_dto.GCHint{{BackendID: storageBackendID, StorageKey: upload.finalKey}},
+	}})
+	if err != nil {
+		l.Warn(ctx, "Failed to record a GC hint for the source blob of a failed upsert; the orphan sweep will reclaim it",
+			logger_domain.Error(err), logger_domain.String(logKeyStorageKey, upload.finalKey))
+	}
+}
+
+// persistUpsert saves the artefact and the GC hints for the blobs it no longer references
+// in one atomic update.
 //
 // Takes store (MetadataStore) which provides metadata access within the current operation
 // or transaction.
 // Takes artefact (*registry_dto.ArtefactMeta) which is the artefact to save.
-// Takes isNewArtefact (bool) which indicates if this is a new artefact or an update to an
-// existing one.
+// Takes gcHints ([]registry_dto.GCHint) which holds blobs the upsert left unreferenced,
+// recorded in the same atomic update.
 //
 // Returns error when the atomic update of metadata fails.
-func (s *registryService) persistAndFinaliseUpsert(
+func (*registryService) persistUpsert(
 	ctx context.Context,
 	store MetadataStore,
 	artefact *registry_dto.ArtefactMeta,
-	isNewArtefact bool,
+	gcHints []registry_dto.GCHint,
 ) error {
 	actions := []registry_dto.AtomicAction{{
 		Type:       registry_dto.ActionTypeUpsertArtefact,
@@ -478,20 +628,18 @@ func (s *registryService) persistAndFinaliseUpsert(
 		Artefact:   artefact,
 		GCHints:    nil,
 	}}
+	if len(gcHints) > 0 {
+		actions = append(actions, registry_dto.AtomicAction{
+			Type:       registry_dto.ActionTypeAddGCHints,
+			ArtefactID: "",
+			Artefact:   nil,
+			GCHints:    gcHints,
+		})
+	}
 
 	if err := store.AtomicUpdate(ctx, actions); err != nil {
 		return fmt.Errorf("atomic update of metadata failed: %w", err)
 	}
-
-	if s.cache != nil {
-		s.cache.Set(ctx, artefact)
-	}
-
-	eventType := EventArtefactUpdated
-	if isNewArtefact {
-		eventType = EventArtefactCreated
-	}
-	s.publishEvent(ctx, eventType, artefact.ID)
 	return nil
 }
 
@@ -549,8 +697,6 @@ func (*registryService) incrementBlobRefCount(
 
 	newRefCount, err := store.IncrementBlobRefCount(ctx, blobRef)
 	if err != nil {
-		l.Error(ctx, "Failed to increment blob ref count",
-			logger_domain.Error(err), logger_domain.String(logKeyStorageKey, upload.finalKey))
 		return fmt.Errorf("failed to increment blob ref count for %s: %w", upload.finalKey, err)
 	}
 	l.Trace(ctx, "Incremented blob ref count",
@@ -560,113 +706,56 @@ func (*registryService) incrementBlobRefCount(
 	return nil
 }
 
-// decrementOldBlobRefCount lowers the reference count for a replaced blob.
+// processBlobUpdate adds a stored source blob to an artefact's variants.
+//
+// It stamps a new source variant and applies planSourceWrite: the source in the writer's
+// layer is replaced and that layer's dependants are marked stale, and a build write into
+// a store generation owns also removes every other layer. The blob references of removed
+// variants are released and any blob left unreferenced is returned as a GC hint. A write
+// that would change nothing (see isSourceWriteNoOp) is skipped.
 //
 // Takes store (MetadataStore) which provides metadata access within the current operation
 // or transaction.
-// Takes oldStorageKey (string) which identifies the blob being replaced.
-// Takes newStorageKey (string) which identifies the replacement blob.
-//
-// Returns error when the reference count cannot be decremented.
-func (*registryService) decrementOldBlobRefCount(
-	ctx context.Context,
-	store MetadataStore,
-	oldStorageKey, newStorageKey string,
-) error {
-	ctx, l := logger_domain.From(ctx, log)
-	if oldStorageKey == "" || oldStorageKey == newStorageKey {
-		return nil
-	}
-	newRefCount, shouldDelete, err := store.DecrementBlobRefCount(ctx, oldStorageKey)
-	if errors.Is(err, ErrBlobReferenceNotFound) {
-		l.Trace(ctx, "Old blob reference not found, skipping decrement",
-			logger_domain.String(logKeyOldStorageKey, oldStorageKey))
-		return nil
-	}
-	if err != nil {
-		return fmt.Errorf("decrementing old blob ref count for %q: %w", oldStorageKey, err)
-	}
-	l.Trace(ctx, "Decremented old blob ref count",
-		logger_domain.String(logKeyOldStorageKey, oldStorageKey),
-		logger_domain.Int(logKeyNewRefCount, newRefCount),
-		logger_domain.Bool(logKeyShouldDelete, shouldDelete))
-	registryServiceBlobRefCountDecrementCount.Add(ctx, 1)
-	return nil
-}
-
-// processBlobUpdate handles blob storage when source data is provided. It creates a new
-// source variant and removes any variants that depend on the old source.
-//
-// Takes store (MetadataStore) which provides metadata access within the current operation
-// or transaction.
-// Takes sourceData (io.Reader) which provides the blob content to store.
-// Takes sourcePath (string) which specifies the original file path for MIME type
-// detection.
-// Takes storageBackendID (string) which identifies which blob storage to use.
+// Takes upload (*blobUploadResult) which describes the blob stageSourceBlob stored.
+// Takes storageBackendID (string) which identifies which blob storage holds the blob.
 // Takes isNewArtefact (bool) which indicates whether this is a new artefact.
 // Takes existingArtefact (*registry_dto.ArtefactMeta) which provides the current artefact
 // metadata for updates.
 //
 // Returns []registry_dto.Variant which contains the updated variant list.
-// Returns error when blob storage fails or reference count update fails.
+// Returns []registry_dto.GCHint which holds blobs the removed variants left unreferenced.
+// Returns error when the reference count update fails.
 func (s *registryService) processBlobUpdate(
 	ctx context.Context,
 	store MetadataStore,
-	sourceData io.Reader,
-	sourcePath string,
+	upload *blobUploadResult,
 	storageBackendID string,
 	isNewArtefact bool,
 	existingArtefact *registry_dto.ArtefactMeta,
-) ([]registry_dto.Variant, error) {
+) ([]registry_dto.Variant, []registry_dto.GCHint, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	mimeType := detectMimeType(sourcePath)
-	l.Trace(ctx, "Detected MIME type for asset",
-		logger_domain.String("sourcePath", sourcePath), logger_domain.String("mimeType", mimeType))
-
-	blobStore, err := s.GetBlobStore(storageBackendID)
-	if err != nil {
-		l.Error(ctx, "Failed to get blob store", logger_domain.Error(err))
-		return nil, fmt.Errorf("getting blob store %q: %w", storageBackendID, err)
-	}
-
-	upload, err := uploadTempBlob(ctx, blobStore, sourceData, sourcePath, mimeType)
-	if err != nil {
-		l.Error(ctx, "Failed to upload temp blob", logger_domain.Error(err))
-		return nil, fmt.Errorf("uploading temp blob for %q: %w", sourcePath, err)
-	}
-
-	oldStorageKey := getOldSourceStorageKey(existingArtefact, isNewArtefact)
-	if oldStorageKey == upload.finalKey {
+	newSourceVariant := buildSourceVariant(upload, storageBackendID, s.defaultVariantOrigin)
+	s.stampBuildProvenance(&newSourceVariant)
+	supersedesOtherLayers := s.supersedesOtherLayers(&newSourceVariant)
+	if !isNewArtefact && isSourceWriteNoOp(existingArtefact, &newSourceVariant, supersedesOtherLayers) {
 		l.Trace(ctx, "Source content unchanged (hash is identical), skipping blob update.",
 			logger_domain.String(logKeyStorageKey, upload.finalKey))
-		if !upload.reused {
-			_ = blobStore.Delete(ctx, upload.tempKey)
-		}
-		return existingArtefact.ActualVariants, nil
-	}
-
-	if !upload.reused {
-		if err := finaliseBlobStorage(ctx, blobStore, upload.tempKey, upload.finalKey); err != nil {
-			l.Error(ctx, "Failed to finalise blob storage", logger_domain.Error(err))
-			_ = blobStore.Delete(ctx, upload.tempKey)
-			return nil, fmt.Errorf("finalising blob storage for %q: %w", sourcePath, err)
-		}
+		return existingArtefact.ActualVariants, nil, nil
 	}
 
 	if err := s.incrementBlobRefCount(ctx, store, upload, storageBackendID); err != nil {
-		l.Error(ctx, "Failed to increment blob ref count", logger_domain.Error(err))
-		return nil, fmt.Errorf("failed to register blob in ref count table: %w", err)
-	}
-	if err := s.decrementOldBlobRefCount(ctx, store, oldStorageKey, upload.finalKey); err != nil {
-		return nil, fmt.Errorf("decrementing old blob ref count: %w", err)
+		return nil, nil, fmt.Errorf("failed to register blob in ref count table: %w", err)
 	}
 
-	newSourceVariant := buildSourceVariant(upload, storageBackendID, s.defaultVariantOrigin)
-	s.stampBuildProvenance(&newSourceVariant)
 	if isNewArtefact {
-		return []registry_dto.Variant{newSourceVariant}, nil
+		return []registry_dto.Variant{newSourceVariant}, nil, nil
 	}
-	return applyVariantInvalidation(ctx, existingArtefact, &newSourceVariant), nil
+	plan := planSourceWrite(ctx, existingArtefact, &newSourceVariant, supersedesOtherLayers)
+	gcHints, err := collectVariantGCHints(ctx, store, plan.superseded)
+	if err != nil {
+		return nil, nil, fmt.Errorf("releasing superseded variants of %q: %w", existingArtefact.ID, err)
+	}
+	return plan.variants, gcHints, nil
 }
 
 // variantReplacementInfo holds details about a variant being replaced.
@@ -975,11 +1064,15 @@ func (s *registryService) persistVariantUpdate(
 // AddVariant adds or replaces a variant for an artefact. If a variant with the same ID
 // already exists, it replaces it and creates a GC hint for the old blob.
 //
+// The lifecycle event is published after the artefact's lock is released, so a subscriber
+// that writes the same artefact does not wait on this call.
+//
 // Takes artefactID (string) which identifies the artefact to modify.
 // Takes newVariant (*registry_dto.Variant) which specifies the variant to add.
 //
 // Returns *registry_dto.ArtefactMeta which contains the updated artefact.
-// Returns error when the artefact cannot be found or the update fails.
+// Returns error when ctx ends while waiting for the artefact's lock, the artefact cannot
+// be found or the update fails.
 func (s *registryService) AddVariant(
 	ctx context.Context,
 	artefactID string,
@@ -998,17 +1091,7 @@ func (s *registryService) AddVariant(
 
 	s.stampBuildProvenance(newVariant)
 
-	var artefact *registry_dto.ArtefactMeta
-	var variantCount int
-	err := s.metaStore.RunAtomic(ctx, func(ctx context.Context, transactionStore MetadataStore) error {
-		updated, count, applyErr := s.applyVariantAddition(ctx, transactionStore, artefactID, newVariant)
-		if applyErr != nil {
-			return applyErr
-		}
-		artefact = updated
-		variantCount = count
-		return nil
-	})
+	artefact, variantCount, err := s.addVariantUnderLock(ctx, artefactID, newVariant)
 	if err != nil {
 		l.ReportError(ctx, span, err, "Failed to add variant")
 		registryServiceAddVariantErrorCount.Add(ctx, 1)
@@ -1018,6 +1101,43 @@ func (s *registryService) AddVariant(
 	l.Trace(ctx, "Variant added successfully", logger_domain.Int("totalVariants", variantCount))
 	s.publishEvent(ctx, EventArtefactUpdated, artefact.ID)
 	return artefact, nil
+}
+
+// addVariantUnderLock holds the artefact's lock while it runs the variant addition
+// transaction.
+//
+// Takes artefactID (string) which identifies the artefact to modify.
+// Takes newVariant (*registry_dto.Variant) which is the variant to add or replace.
+//
+// Returns *registry_dto.ArtefactMeta which is the updated artefact.
+// Returns int which is the final variant count.
+// Returns error when ctx ends while waiting for the lock or the transaction fails.
+func (s *registryService) addVariantUnderLock(
+	ctx context.Context,
+	artefactID string,
+	newVariant *registry_dto.Variant,
+) (*registry_dto.ArtefactMeta, int, error) {
+	unlock, err := s.artefactLocks.lock(ctx, artefactID)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer unlock()
+
+	var artefact *registry_dto.ArtefactMeta
+	var variantCount int
+	err = s.metaStore.RunAtomic(ctx, func(ctx context.Context, transactionStore MetadataStore) error {
+		updated, count, applyErr := s.applyVariantAddition(ctx, transactionStore, artefactID, newVariant)
+		if applyErr != nil {
+			return applyErr
+		}
+		artefact = updated
+		variantCount = count
+		return nil
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	return artefact, variantCount, nil
 }
 
 // applyVariantAddition performs the AddVariant read-modify-write inside an already open
@@ -1354,7 +1474,8 @@ func (s *registryService) stampBuildProvenance(variant *registry_dto.Variant) {
 // variantInputFingerprint derives a variant's input fingerprint from the artefact's
 // source content hash and the matching transform profile.
 //
-// The source variant fingerprints to its own content.
+// The source variant fingerprints to its own content. Any other variant fingerprints
+// against the active source (registry_dto.ActiveVariantByID), the one it is built from.
 //
 // Takes artefact (*registry_dto.ArtefactMeta) which supplies the source content hash and
 // transform profiles.
@@ -1371,11 +1492,8 @@ func variantInputFingerprint(artefact *registry_dto.ArtefactMeta, variant *regis
 		return ""
 	}
 	var sourceContentHash string
-	for i := range artefact.ActualVariants {
-		if artefact.ActualVariants[i].VariantID == sourceVariantID {
-			sourceContentHash = artefact.ActualVariants[i].ContentHash
-			break
-		}
+	if source := registry_dto.ActiveVariantByID(artefact.ActualVariants, sourceVariantID); source != nil {
+		sourceContentHash = source.ContentHash
 	}
 	return registry_dto.ComputeVariantFingerprint(sourceContentHash, &profile)
 }
@@ -1418,153 +1536,4 @@ func buildSourceVariant(upload *blobUploadResult, storageBackendID string, origi
 		Transform:        registry_dto.VariantTransform{},
 		Producer:         0,
 	}
-}
-
-// applyVariantInvalidation checks existing variants and marks stale ones.
-//
-// Takes existingArtefact (*registry_dto.ArtefactMeta) which holds the variants to check.
-// Takes newSourceVariant (*registry_dto.Variant) which is the new source variant that
-// starts the check.
-//
-// Returns []registry_dto.Variant which contains the new source variant followed by all
-// existing variants, with stale ones marked.
-func applyVariantInvalidation(
-	ctx context.Context,
-	existingArtefact *registry_dto.ArtefactMeta,
-	newSourceVariant *registry_dto.Variant,
-) []registry_dto.Variant {
-	ctx, l := logger_domain.From(ctx, log)
-	finalVariants := []registry_dto.Variant{*newSourceVariant}
-	dependencyMap := BuildDependencyMap(existingArtefact.DesiredProfiles)
-	invalidatedIDs := getInvalidatedVariants(dependencyMap, map[string]struct{}{"source": {}})
-
-	var invalidatedCount int64
-	for i := range existingArtefact.ActualVariants {
-		oldVariant := &existingArtefact.ActualVariants[i]
-		if oldVariant.VariantID == "source" {
-			continue
-		}
-		if _, isInvalidated := invalidatedIDs[oldVariant.VariantID]; isInvalidated {
-			l.Trace(ctx, "Marking variant as STALE", logger_domain.String(logKeyVariantID, oldVariant.VariantID))
-			oldVariant.Status = registry_dto.VariantStatusStale
-			invalidatedCount++
-		}
-		finalVariants = append(finalVariants, *oldVariant)
-	}
-
-	if invalidatedCount > 0 {
-		registryServiceVariantInvalidationCount.Add(ctx, invalidatedCount)
-		l.Trace(ctx, "Cascading invalidation complete", logger_domain.Int64("invalidatedCount", invalidatedCount))
-	}
-	return finalVariants
-}
-
-// getOldSourceStorageKey returns the storage key of the existing source variant if one
-// exists.
-//
-// Takes existingArtefact (*registry_dto.ArtefactMeta) which holds the artefact metadata
-// to search for a source variant.
-// Takes isNewArtefact (bool) which indicates whether this is a new artefact.
-//
-// Returns string which is the storage key of the source variant, or an empty string if
-// not found or if this is a new artefact.
-func getOldSourceStorageKey(existingArtefact *registry_dto.ArtefactMeta, isNewArtefact bool) string {
-	if isNewArtefact || existingArtefact == nil {
-		return ""
-	}
-	oldSourceVariant := findVariantByID(existingArtefact.ActualVariants, "source")
-	if oldSourceVariant == nil {
-		return ""
-	}
-	return oldSourceVariant.StorageKey
-}
-
-// prepareVariantList builds a new variant list and finds any existing variant that will
-// be replaced.
-//
-// Takes existingVariants ([]registry_dto.Variant) which contains the current list of
-// variants.
-// Takes newVariant (*registry_dto.Variant) which is the variant to add or replace.
-//
-// Returns []registry_dto.Variant which is the updated list with the new variant added.
-// Returns variantReplacementInfo which holds details of any replaced variant.
-func prepareVariantList(
-	ctx context.Context,
-	existingVariants []registry_dto.Variant,
-	newVariant *registry_dto.Variant,
-) ([]registry_dto.Variant, variantReplacementInfo) {
-	ctx, l := logger_domain.From(ctx, log)
-	var info variantReplacementInfo
-	finalVariants := make([]registry_dto.Variant, 0, len(existingVariants)+1)
-
-	for i := range existingVariants {
-		v := &existingVariants[i]
-		if v.VariantID == newVariant.VariantID {
-			l.Trace(ctx, "Found existing variant with same ID, will replace it",
-				logger_domain.String("existingStorageKey", v.StorageKey),
-				logger_domain.String("newStorageKey", newVariant.StorageKey))
-			info.found = true
-			info.oldStorageKey = v.StorageKey
-			info.oldChunks = v.Chunks
-			info.backendID = v.StorageBackendID
-		} else {
-			finalVariants = append(finalVariants, *v)
-		}
-	}
-
-	newVariant.Status = registry_dto.VariantStatusReady
-	finalVariants = append(finalVariants, *newVariant)
-	return finalVariants, info
-}
-
-// getInvalidatedVariants finds all variants that depend on invalid variants using a
-// breadth-first search.
-//
-// Takes dependencyMap (map[string]string) which maps variant names to the identifiers
-// they depend on.
-// Takes initiallyInvalidated (map[string]struct{}) which contains variants that are
-// already known to be invalid.
-//
-// Returns map[string]struct{} which contains all invalid variants, including both the
-// initial set and any that depend on them.
-func getInvalidatedVariants(dependencyMap map[string]string, initiallyInvalidated map[string]struct{}) map[string]struct{} {
-	invalidatedSet := make(map[string]struct{})
-	queue := make([]string, 0, len(initiallyInvalidated))
-
-	for id := range initiallyInvalidated {
-		if _, exists := invalidatedSet[id]; !exists {
-			invalidatedSet[id] = struct{}{}
-			queue = append(queue, id)
-		}
-	}
-
-	for i := 0; i < len(queue); i++ {
-		invalidatedDep := queue[i]
-
-		for profileName, depID := range dependencyMap {
-			if depID == invalidatedDep {
-				if _, alreadyInvalidated := invalidatedSet[profileName]; !alreadyInvalidated {
-					invalidatedSet[profileName] = struct{}{}
-					queue = append(queue, profileName)
-				}
-			}
-		}
-	}
-
-	return invalidatedSet
-}
-
-// findVariantByID finds a variant by its ID in the given slice.
-//
-// Takes variants ([]registry_dto.Variant) which is the slice to search.
-// Takes id (string) which is the ID to match.
-//
-// Returns *registry_dto.Variant which is the matching variant, or nil if not found.
-func findVariantByID(variants []registry_dto.Variant, id string) *registry_dto.Variant {
-	for i := range variants {
-		if variants[i].VariantID == id {
-			return &variants[i]
-		}
-	}
-	return nil
 }

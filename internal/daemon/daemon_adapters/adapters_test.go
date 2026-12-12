@@ -469,68 +469,6 @@ func TestNewHTTPRouterBuilder_ReturnsNotNil(t *testing.T) {
 	require.NotNil(t, builder, "Builder should not be nil")
 }
 
-func TestFindVariantByID_ReturnsVariant_WhenFound(t *testing.T) {
-	t.Parallel()
-
-	variants := []registry_dto.Variant{
-		{VariantID: "source"},
-		{VariantID: "minified"},
-		{VariantID: "source_br"},
-	}
-
-	result := findVariantByID(variants, "minified")
-
-	require.NotNil(t, result, "Should find variant")
-	assert.Equal(t, "minified", result.VariantID)
-}
-
-func TestFindVariantByID_ReturnsNil_WhenNotFound(t *testing.T) {
-	t.Parallel()
-
-	variants := []registry_dto.Variant{
-		{VariantID: "source"},
-		{VariantID: "minified"},
-	}
-
-	result := findVariantByID(variants, "nonexistent")
-
-	assert.Nil(t, result, "Should return nil when not found")
-}
-
-func TestFindVariantByID_ReturnsNil_ForEmptySlice(t *testing.T) {
-	t.Parallel()
-
-	result := findVariantByID([]registry_dto.Variant{}, "any")
-
-	assert.Nil(t, result, "Should return nil for empty slice")
-}
-
-func TestFindVariantByStorageKey_ReturnsVariant_WhenFound(t *testing.T) {
-	t.Parallel()
-
-	variants := []registry_dto.Variant{
-		{VariantID: "v1", StorageKey: "artefacts/1/source.js"},
-		{VariantID: "v2", StorageKey: "artefacts/1/minified.js"},
-	}
-
-	result := findVariantByStorageKey(variants, "artefacts/1/minified.js")
-
-	require.NotNil(t, result, "Should find variant")
-	assert.Equal(t, "v2", result.VariantID)
-}
-
-func TestFindVariantByStorageKey_ReturnsNil_WhenNotFound(t *testing.T) {
-	t.Parallel()
-
-	variants := []registry_dto.Variant{
-		{VariantID: "v1", StorageKey: "artefacts/1/source.js"},
-	}
-
-	result := findVariantByStorageKey(variants, "nonexistent")
-
-	assert.Nil(t, result, "Should return nil when not found")
-}
-
 func TestParseFragmentParam_ReturnsTrue_WhenSetToTrue(t *testing.T) {
 	t.Parallel()
 
@@ -722,7 +660,7 @@ func TestFindBestCompressedVariant_ReturnsBrotli_WhenAccepted(t *testing.T) {
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	request.Header.Set("Accept-Encoding", "br, gzip, deflate")
 
-	result := findBestCompressedVariant(request, artefact, "source")
+	result := findBestCompressedVariant(request, artefact, artefact.ServableVariantByID("source", ""))
 
 	require.NotNil(t, result, "Should find brotli variant")
 	assert.Equal(t, "source_br", result.VariantID)
@@ -741,7 +679,7 @@ func TestFindBestCompressedVariant_ReturnsGzip_WhenOnlyGzipAccepted(t *testing.T
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	request.Header.Set("Accept-Encoding", "gzip, deflate")
 
-	result := findBestCompressedVariant(request, artefact, "source")
+	result := findBestCompressedVariant(request, artefact, artefact.ServableVariantByID("source", ""))
 
 	require.NotNil(t, result, "Should find gzip variant")
 	assert.Equal(t, "source_gzip", result.VariantID)
@@ -758,7 +696,7 @@ func TestFindBestCompressedVariant_ReturnsBase_WhenNoEncodingAccepted(t *testing
 	}
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 
-	result := findBestCompressedVariant(request, artefact, "source")
+	result := findBestCompressedVariant(request, artefact, artefact.ServableVariantByID("source", ""))
 
 	require.NotNil(t, result, "Should find source variant")
 	assert.Equal(t, "source", result.VariantID)
@@ -775,7 +713,7 @@ func TestFindBestCompressedVariant_ReturnsNil_WhenNoVariantsMatch(t *testing.T) 
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
 	request.Header.Set("Accept-Encoding", "br")
 
-	result := findBestCompressedVariant(request, artefact, "source")
+	result := findBestCompressedVariant(request, artefact, artefact.ServableVariantByID("source", ""))
 
 	assert.Nil(t, result, "Should return nil when no variants match")
 }
@@ -840,42 +778,6 @@ func TestCollectMissingVariantProfiles_ReturnsEmpty_ForEmptyProfiles(t *testing.
 	result := collectMissingVariantProfiles(artefact, "any")
 
 	assert.Empty(t, result)
-}
-
-func TestVariantExistsInArtefact_ReturnsTrue_WhenExists(t *testing.T) {
-	t.Parallel()
-
-	artefact := &registry_dto.ArtefactMeta{
-		ActualVariants: []registry_dto.Variant{
-			{VariantID: "source"},
-			{VariantID: "thumbnail"},
-		},
-	}
-
-	assert.True(t, variantExistsInArtefact(artefact, "source"))
-	assert.True(t, variantExistsInArtefact(artefact, "thumbnail"))
-}
-
-func TestVariantExistsInArtefact_ReturnsFalse_WhenNotExists(t *testing.T) {
-	t.Parallel()
-
-	artefact := &registry_dto.ArtefactMeta{
-		ActualVariants: []registry_dto.Variant{
-			{VariantID: "source"},
-		},
-	}
-
-	assert.False(t, variantExistsInArtefact(artefact, "nonexistent"))
-}
-
-func TestVariantExistsInArtefact_ReturnsFalse_ForEmptyVariants(t *testing.T) {
-	t.Parallel()
-
-	artefact := &registry_dto.ArtefactMeta{
-		ActualVariants: []registry_dto.Variant{},
-	}
-
-	assert.False(t, variantExistsInArtefact(artefact, "any"))
 }
 
 func TestGetMatchedPattern_ReturnsContextPattern_WhenSet(t *testing.T) {
@@ -2100,7 +2002,7 @@ func TestFindBestCompressedVariant_ReturnsBrotli_WhenBothAvailable(t *testing.T)
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/test", nil)
 	request.Header.Set("Accept-Encoding", "br, gzip")
 
-	result := findBestCompressedVariant(request, artefact, "")
+	result := findBestCompressedVariant(request, artefact, artefact.ServableVariantByID("source", ""))
 
 	require.NotNil(t, result)
 	assert.Equal(t, "brotli", result.VariantID)

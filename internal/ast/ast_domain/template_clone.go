@@ -72,6 +72,24 @@ func (n *TemplateNode) Clone() *TemplateNode {
 	return clone
 }
 
+// CloneIfHoisted returns a node that is safe to mutate, copying it when it is a hoisted
+// node shared between renders.
+//
+// Takes node (*TemplateNode) which may be nil or a shared hoisted node.
+//
+// Returns *TemplateNode which is node itself when it is nil or not hoisted. A hoisted copy
+// has its own child slice but shares the child nodes.
+func CloneIfHoisted(node *TemplateNode) *TemplateNode {
+	if node == nil || !node.IsHoisted {
+		return node
+	}
+	clone := node.Clone()
+	clone.IsHoisted = false
+	clone.Children = slices.Clone(node.Children)
+	clone.PrerenderedHTML = slices.Clone(node.PrerenderedHTML)
+	return clone
+}
+
 // DeepClone creates a full, deep copy of the TemplateNode and its entire subtree of
 // children.
 //
@@ -214,10 +232,19 @@ func (pv *PropValue) SetGoAnnotation(ann *GoGeneratorAnnotation) {
 
 // Clone creates a shallow copy of the TemplateAST.
 //
-// Returns *TemplateAST which is a shallow copy of the receiver.
-func (ast *TemplateAST) Clone() *TemplateAST {
+// A template with a compiled DirectBody holds its body as code rather than nodes, so it
+// cannot be copied.
+//
+// Returns *TemplateAST which is a shallow copy of the receiver, or nil for a nil
+// receiver.
+// Returns error which wraps ErrDirectBodyNotSerialisable when the template has a compiled
+// DirectBody.
+func (ast *TemplateAST) Clone() (*TemplateAST, error) {
 	if ast == nil {
-		return nil
+		return nil, nil
+	}
+	if ast.DirectBody != nil {
+		return nil, fmt.Errorf("cloning template: %w", ErrDirectBodyNotSerialisable)
 	}
 
 	rootNodesCopy := make([]*TemplateNode, len(ast.RootNodes))
@@ -234,19 +261,30 @@ func (ast *TemplateAST) Clone() *TemplateAST {
 		RootNodes:         rootNodesCopy,
 		Diagnostics:       diagnosticsCopy,
 		SourceSize:        ast.SourceSize,
+		DirectBody:        nil,
+		releaseDirectBody: nil,
+		heldResource:      nil,
 		Tidied:            ast.Tidied,
 		isPooled:          false,
 		arena:             nil,
-	}
+	}, nil
 }
 
 // DeepClone creates a full, deep copy of the TemplateAST and its entire node tree.
 //
-// Returns *TemplateAST which is an independent copy with cloned nodes and diagnostics.
-// The queryContext field is not cloned as it is runtime state.
-func (ast *TemplateAST) DeepClone() *TemplateAST {
+// The queryContext field is not cloned as it is runtime state. Nodes deeper than
+// MaxCloneDepth are shared rather than copied; DeepCloneChecked rejects such trees.
+//
+// Returns *TemplateAST which is an independent copy with cloned nodes and diagnostics, or
+// nil for a nil receiver.
+// Returns error which wraps ErrDirectBodyNotSerialisable when the template has a compiled
+// DirectBody.
+func (ast *TemplateAST) DeepClone() (*TemplateAST, error) {
 	if ast == nil {
-		return nil
+		return nil, nil
+	}
+	if ast.DirectBody != nil {
+		return nil, fmt.Errorf("deep cloning template: %w", ErrDirectBodyNotSerialisable)
 	}
 
 	diagnosticsCopy := make([]*Diagnostic, len(ast.Diagnostics))
@@ -260,10 +298,13 @@ func (ast *TemplateAST) DeepClone() *TemplateAST {
 		RootNodes:         DeepCloneSlice(ast.RootNodes),
 		Diagnostics:       diagnosticsCopy,
 		SourceSize:        ast.SourceSize,
+		DirectBody:        nil,
+		releaseDirectBody: nil,
+		heldResource:      nil,
 		Tidied:            ast.Tidied,
 		isPooled:          false,
 		arena:             nil,
-	}
+	}, nil
 }
 
 // Clone creates a deep copy of the PartialInvocationInfo.
@@ -308,17 +349,21 @@ func (p *PartialInvocationInfo) Clone() *PartialInvocationInfo {
 //
 // Returns *TemplateAST which is an independent copy, or nil for a nil tree.
 // Returns error when the tree is deeper than MaxCloneDepth, wrapping
-// ErrCloneDepthExceeded.
+// ErrCloneDepthExceeded, or when the template has a compiled DirectBody, wrapping
+// ErrDirectBodyNotSerialisable.
 func (ast *TemplateAST) DeepCloneChecked() (*TemplateAST, error) {
 	if ast == nil {
 		return nil, nil
+	}
+	if err := ast.RequireTree(); err != nil {
+		return nil, err
 	}
 	for _, root := range ast.RootNodes {
 		if err := checkCloneDepth(root, 0); err != nil {
 			return nil, err
 		}
 	}
-	return ast.DeepClone(), nil
+	return ast.DeepClone()
 }
 
 // checkCloneDepth reports whether a subtree fits within MaxCloneDepth.

@@ -149,7 +149,11 @@ func (cl *ComponentLinker) Link(
 
 	if flattenedAST == nil || len(flattenedAST.RootNodes) == 0 {
 		l.Internal(ctx, "[LINKER] AST is empty, skipping linking.")
-		return createEmptyLinkingResult(flattenedAST, expansionResult.CombinedCSS, virtualModule, diagnostics)
+		emptyResult, emptyDiags, emptyErr := createEmptyLinkingResult(flattenedAST, expansionResult.CombinedCSS, virtualModule, diagnostics)
+		if emptyResult != nil {
+			emptyResult.ScopedCSSSummary = expansionResult.ScopedCSSSummary
+		}
+		return emptyResult, emptyDiags, emptyErr
 	}
 
 	rootCtx, _, err := cl.setupRootContextForLinking(ctx, virtualModule, entryPointPath, &diagnostics)
@@ -188,6 +192,7 @@ func (cl *ComponentLinker) Link(
 		LinkedAST:         flattenedAST,
 		UniqueInvocations: sortedInvocations,
 		CombinedCSS:       expansionResult.CombinedCSS,
+		ScopedCSSSummary:  expansionResult.ScopedCSSSummary,
 		VirtualModule:     virtualModule,
 	}
 
@@ -264,6 +269,7 @@ func createEmptyLinkingResult(
 	return &annotator_dto.LinkingResult{
 		LinkedAST:         flattenedAST,
 		CombinedCSS:       combinedCSS,
+		ScopedCSSSummary:  annotator_dto.ScopedCSSSummary{StyledScopeIDs: nil, SelectorFilters: nil},
 		UniqueInvocations: []*annotator_dto.PartialInvocation{},
 		VirtualModule:     virtualModule,
 	}, diagnostics, nil

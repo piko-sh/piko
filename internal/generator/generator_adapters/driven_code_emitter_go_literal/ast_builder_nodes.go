@@ -24,7 +24,7 @@ import (
 	goast "go/ast"
 
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
+	"piko.sh/piko/internal/midend/midend_domain/analysis"
 )
 
 // nodeEmissionParams groups parameters for creating a nodeEmissionContext. Field ordering
@@ -100,11 +100,37 @@ func (b *astBuilder) emitNode(ctx context.Context, emitCtx *nodeEmissionContext)
 // Returns int which is the number of nodes that were processed.
 // Returns []*ast_domain.Diagnostic which contains any errors found.
 func (b *astBuilder) emitNodeWithContext(ctx context.Context, emitCtx *nodeEmissionContext) ([]goast.Stmt, int, []*ast_domain.Diagnostic) {
-	if emitCtx.node.TagName == "piko:content" {
+	if emitCtx.node.TagName == analysis.ContentTagName {
 		return b.emitContentTag(ctx, emitCtx.node, emitCtx.parentSliceExpr)
 	}
 
 	return b.dispatchNodeEmission(ctx, emitCtx)
+}
+
+// emitStreamIslandNode emits a node inside a StreamIR OpTreeHole without re-emitting
+// structural p-for, p-if, p-else-if, or p-else wrappers that StreamIR already lowered.
+//
+// Takes emitCtx (*nodeEmissionContext) which provides the node and emission context.
+//
+// Returns []goast.Stmt which contains the generated Go AST statements.
+// Returns int which is the number of nodes processed.
+// Returns []*ast_domain.Diagnostic which contains any errors found.
+func (b *astBuilder) emitStreamIslandNode(ctx context.Context, emitCtx *nodeEmissionContext) ([]goast.Stmt, int, []*ast_domain.Diagnostic) {
+	if emitCtx.node.TagName == analysis.ContentTagName {
+		return b.emitContentTag(ctx, emitCtx.node, emitCtx.parentSliceExpr)
+	}
+	if forDir := emitCtx.node.GetDirective(ast_domain.DirectiveFor); forDir != nil {
+		if _, ok := forDir.Expression.(*ast_domain.ForInExpression); !ok {
+			return b.dispatchNodeEmission(ctx, emitCtx)
+		}
+	}
+	if emitCtx.node.IsHoisted {
+		return b.emitStaticNode(ctx, emitCtx.node, emitCtx.parentSliceExpr, emitCtx.partialScopeID)
+	}
+	if emitCtx.node.NodeType == ast_domain.NodeFragment {
+		return b.emitFragment(ctx, emitCtx, emitCtx.node)
+	}
+	return b.emitDynamicNode(ctx, emitCtx.node, emitCtx.parentSliceExpr, emitCtx.partialScopeID)
 }
 
 // dispatchNodeEmission sends a template node to the right emitter based on its type and
@@ -195,7 +221,7 @@ func (b *astBuilder) emitFragment(
 	emitCtx *nodeEmissionContext,
 	nodeForEmission *ast_domain.TemplateNode,
 ) ([]goast.Stmt, int, []*ast_domain.Diagnostic) {
-	if optimisation.FragmentNeedsOwnNode(nodeForEmission) {
+	if analysis.FragmentNeedsOwnNode(nodeForEmission) {
 		return b.emitDynamicNode(ctx, nodeForEmission, emitCtx.parentSliceExpr, emitCtx.partialScopeID)
 	}
 
@@ -219,8 +245,8 @@ func (b *astBuilder) emitFragmentChildren(
 ) ([]goast.Stmt, int, []*ast_domain.Diagnostic) {
 	var allStmts []goast.Stmt
 	var allDiags []*ast_domain.Diagnostic
-	planner := b.emitter.planner()
-	childScopeID := planner.ChildContextScopeID(nodeForEmission, planner.EffectiveScopeID(nodeForEmission, emitCtx.partialScopeID))
+	effectiveScope := analysis.EffectivePartialScopeID(nodeForEmission, emitCtx.partialScopeID, emitCtx.mainComponentScope)
+	childScopeID := b.emitter.childContextScopeID(nodeForEmission, effectiveScope)
 
 	i := 0
 	for i < len(nodeForEmission.Children) {

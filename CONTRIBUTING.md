@@ -184,9 +184,25 @@ go test -tags integration -v ./tests/integration/storage/...
 
 Frontend and plugin tests: `make test-frontend`, `make test-vscode`, `make test-idea`.
 
-If in doubt, run `make check` for vet, lint, and short Go tests.
+Run `make check` for vet, lint, the fast generated-file checks and short Go tests.
+
+### Generated files and golden tests
+
+Run `make verify-generated` for generated-file checks and the golden suites. To run selected golden suites, use `make test-goldens SUITES="generator pikotest"`.
+
+Run `make budget-generation` to check generator allocations and SVG reads. After an intended change, run `make budget-generation-record` on the machine that checks the budget.
+
+Install the optional hook to run `make verify-generated-fast` before each push.
+
+```sh
+ln -sf "$(git rev-parse --show-toplevel)/hack/hooks/pre-push.sh" "$(git rev-parse --git-path hooks)/pre-push"
+```
+
+Use `PIKO_PRE_PUSH_FULL=1 git push` to run the full check or `git push --no-verify` to skip the hook for one push.
 
 ### Running fuzz checks
+
+Run `make fuzz-seeds` to check the native Go fuzz seed corpora.
 
 Campaigns need Go 1.27, Linux cgroup v2 with access to a suitable cgroup or user
 systemd scope, and `taskset` from util-linux. The launcher builds with `GOPROXY=off`,

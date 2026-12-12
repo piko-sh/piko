@@ -20,9 +20,9 @@ package driven_code_emitter_go_literal
 
 import (
 	"context"
-	"fmt"
 	goast "go/ast"
 	"go/token"
+	"strconv"
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
@@ -41,9 +41,9 @@ const (
 	catchAllParamName = "*"
 )
 
-// AstBuilder defines the interface for building Go AST function declarations. It enables
-// mocking and testing of AST building logic.
-type AstBuilder interface {
+// astBuilderPort defines the interface for building Go AST function declarations. It
+// enables mocking and testing of AST building logic.
+type astBuilderPort interface {
 	// buildASTFunction builds an AST function declaration from the annotation.
 	//
 	// Takes request (GenerateRequest) which contains the generation parameters.
@@ -96,9 +96,7 @@ type AstBuilder interface {
 	) ([]goast.Stmt, []*ast_domain.Diagnostic)
 }
 
-// astBuilder implements the AstBuilder interface and coordinates the building of Go AST
-// code from template nodes. It passes node processing to specialised sub-emitters for
-// each type of construct.
+// astBuilder builds Go syntax trees from template nodes.
 type astBuilder struct {
 	// emitter holds the node emission context and annotation results.
 	emitter *emitter
@@ -117,10 +115,15 @@ type astBuilder struct {
 
 	// expressionEmitter converts template expressions into Go AST nodes.
 	expressionEmitter ExpressionEmitter
+
+	// partialFailure builds the handler for a failing partial Render call while the html
+	// target's compiled body is emitted. It is nil otherwise, and the handler is the tree
+	// target's early return from BuildAST.
+	partialFailure partialFailureFunc
 }
 
 var (
-	_ AstBuilder = (*astBuilder)(nil)
+	_ astBuilderPort = (*astBuilder)(nil)
 )
 
 // buildASTFunction builds the complete BuildAST function declaration. It uses the Extract
@@ -185,7 +188,18 @@ func (b *astBuilder) buildASTFunctionBody(
 	contextCheckStmt := buildContextCancellationCheck()
 	statements = append(statements, contextCheckStmt)
 
-	rootStmts, rootDiags := b.buildRootNodesEmission(ctx, b.emitter.template)
+	var rootStmts []goast.Stmt
+	var rootDiags []*ast_domain.Diagnostic
+	if b.emitter.stream != nil {
+		var streamErr error
+		rootStmts, rootDiags, streamErr = b.buildStreamDirectBody(ctx, request, result, b.emitter.stream, statements)
+		if streamErr != nil {
+			b.emitter.ctx.streamEmitErr = streamErr
+			return statements, append(allDiags, rootDiags...)
+		}
+	} else {
+		rootStmts, rootDiags = b.buildRootNodesEmission(ctx, b.emitter.template)
+	}
 	statements = append(statements, rootStmts...)
 	allDiags = append(allDiags, rootDiags...)
 
@@ -332,19 +346,15 @@ func (b *astBuilder) emitAllRootNodes(
 	return statements, allDiags
 }
 
-// newAstBuilder creates and wires an astBuilder with all its parts.
+// newAstBuilder creates the code builder for an emitter.
 //
-// Uses a two-pass setup to break circular dependencies: first it creates all parts, then
-// it wires them together by passing interfaces.
+// Takes emitter (*emitter) which supplies the shared code emission state.
 //
-// Takes emitter (*emitter) which provides the code output capabilities.
-//
-// Returns *astBuilder which is the fully wired builder ready for use.
+// Returns *astBuilder which is ready to generate Go code.
 func newAstBuilder(emitter *emitter) *astBuilder {
 	b := &astBuilder{}
 	b.emitter = emitter
 
-	emitter.attributePlanner = newEmissionAttributePlanner(emitter)
 	staticEmitter := newStaticEmitter(emitter)
 	stringConv := newStringConverter()
 
@@ -387,7 +397,7 @@ func createBuildASTFunctionSignature() *goast.FuncDecl {
 			Params: &goast.FieldList{
 				List: []*goast.Field{
 					{Names: []*goast.Ident{cachedIdent(RequestVarName)}, Type: &goast.StarExpr{X: &goast.SelectorExpr{X: cachedIdent(facadePackageName), Sel: cachedIdent("RequestData")}}},
-					{Names: []*goast.Ident{cachedIdent("propsData")}, Type: cachedIdent(EmptyInterfaceTypeName)},
+					{Names: []*goast.Ident{cachedIdent("propsData")}, Type: cachedIdent(goTypeAny)},
 				},
 			},
 			Results: &goast.FieldList{
@@ -432,6 +442,27 @@ func initialiseDiagnosticsVar() goast.Stmt {
 // attachment statements.
 func initialiseRootASTVar(rootASTVar *goast.Ident, template *ast_domain.TemplateAST) []goast.Stmt {
 	arenaVar := cachedIdent(arenaVarName)
+	return append(initialiseArenaAndRootAST(rootASTVar),
+		&goast.AssignStmt{
+			Lhs: []goast.Expr{&goast.SelectorExpr{X: rootASTVar, Sel: cachedIdent("RootNodes")}},
+			Tok: token.ASSIGN,
+			Rhs: []goast.Expr{&goast.CallExpr{
+				Fun:  &goast.SelectorExpr{X: arenaVar, Sel: cachedIdent("GetRootNodesSlice")},
+				Args: []goast.Expr{intLit(len(template.RootNodes))},
+			}},
+		},
+	)
+}
+
+// initialiseArenaAndRootAST emits statements that take an arena and allocate the root
+// template from it, so releasing the template releases the arena.
+//
+// Takes rootASTVar (*goast.Ident) which is the identifier for the root AST variable.
+//
+// Returns []goast.Stmt which contains the arena creation, AST initialisation and arena
+// attachment statements.
+func initialiseArenaAndRootAST(rootASTVar *goast.Ident) []goast.Stmt {
+	arenaVar := cachedIdent(arenaVarName)
 	return []goast.Stmt{
 		defineAndAssign(arenaVarName, &goast.CallExpr{
 			Fun: &goast.SelectorExpr{X: cachedIdent(runtimePackageName), Sel: cachedIdent("GetArena")},
@@ -444,14 +475,6 @@ func initialiseRootASTVar(rootASTVar *goast.Ident, template *ast_domain.Template
 				Fun:  &goast.SelectorExpr{X: rootASTVar, Sel: cachedIdent("SetArena")},
 				Args: []goast.Expr{arenaVar},
 			},
-		},
-		&goast.AssignStmt{
-			Lhs: []goast.Expr{&goast.SelectorExpr{X: rootASTVar, Sel: cachedIdent("RootNodes")}},
-			Tok: token.ASSIGN,
-			Rhs: []goast.Expr{&goast.CallExpr{
-				Fun:  &goast.SelectorExpr{X: arenaVar, Sel: cachedIdent("GetRootNodesSlice")},
-				Args: []goast.Expr{intLit(len(template.RootNodes))},
-			}},
 		},
 	}
 }
@@ -482,7 +505,7 @@ func generateCollectionDataPopulation(collectionName, paramName string) []goast.
 	collectionNotFoundCall := &goast.CallExpr{
 		Fun: &goast.SelectorExpr{X: cachedIdent(runtimePackageName), Sel: cachedIdent("CollectionNotFound")},
 		Args: []goast.Expr{
-			&goast.BasicLit{Kind: token.STRING, Value: fmt.Sprintf("%q", collectionName)},
+			&goast.BasicLit{Kind: token.STRING, Value: strconv.Quote(collectionName)},
 			slugLookup,
 			cachedIdent("__err"),
 		},
@@ -544,7 +567,7 @@ func buildCollectionItemFetchAssign(collectionName, paramName string) *goast.Ass
 				Fun: &goast.SelectorExpr{X: cachedIdent(runtimePackageName), Sel: cachedIdent("GetStaticCollectionItem")},
 				Args: []goast.Expr{
 					rContextCall,
-					&goast.BasicLit{Kind: token.STRING, Value: fmt.Sprintf("%q", collectionName)},
+					&goast.BasicLit{Kind: token.STRING, Value: strconv.Quote(collectionName)},
 					slugExpr,
 				},
 			},
@@ -580,7 +603,7 @@ func pathParamExpr(paramName string) goast.Expr {
 func pathParamCall(name string) goast.Expr {
 	return &goast.CallExpr{
 		Fun:  &goast.SelectorExpr{X: cachedIdent(RequestVarName), Sel: cachedIdent("PathParam")},
-		Args: []goast.Expr{&goast.BasicLit{Kind: token.STRING, Value: fmt.Sprintf("%q", name)}},
+		Args: []goast.Expr{&goast.BasicLit{Kind: token.STRING, Value: strconv.Quote(name)}},
 	}
 }
 
@@ -592,7 +615,7 @@ func pathParamCall(name string) goast.Expr {
 // Returns *goast.AssignStmt which is the complete assignment statement.
 func buildCollectionDataAssignment() *goast.AssignStmt {
 	mapLiteral := &goast.CompositeLit{
-		Type: &goast.MapType{Key: cachedIdent("string"), Value: cachedIdent(EmptyInterfaceTypeName)},
+		Type: &goast.MapType{Key: cachedIdent("string"), Value: cachedIdent(goTypeAny)},
 		Elts: []goast.Expr{
 			&goast.KeyValueExpr{Key: &goast.BasicLit{Kind: token.STRING, Value: `"page"`}, Value: cachedIdent("__metadata")},
 			&goast.KeyValueExpr{Key: &goast.BasicLit{Kind: token.STRING, Value: `"contentAST"`}, Value: cachedIdent("__contentAST")},
@@ -642,7 +665,7 @@ func buildDataVarDecl() *goast.DeclStmt {
 	return &goast.DeclStmt{
 		Decl: &goast.GenDecl{
 			Tok:   token.VAR,
-			Specs: []goast.Spec{&goast.ValueSpec{Names: []*goast.Ident{cachedIdent("data")}, Type: cachedIdent(EmptyInterfaceTypeName)}},
+			Specs: []goast.Spec{&goast.ValueSpec{Names: []*goast.Ident{cachedIdent("data")}, Type: cachedIdent(goTypeAny)}},
 		},
 	}
 }
@@ -664,7 +687,7 @@ func buildCollectionDataCallExpr() *goast.CallExpr {
 // logic.
 func buildDataExtractionIfStmt() *goast.IfStmt {
 	collDataExpr := buildCollectionDataCallExpr()
-	mapType := &goast.MapType{Key: cachedIdent("string"), Value: cachedIdent(EmptyInterfaceTypeName)}
+	mapType := &goast.MapType{Key: cachedIdent("string"), Value: cachedIdent(goTypeAny)}
 
 	return &goast.IfStmt{
 		Init: &goast.AssignStmt{

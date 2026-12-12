@@ -19,7 +19,6 @@
 package driven_code_emitter_go_literal
 
 import (
-	"context"
 	goast "go/ast"
 	"strings"
 	"testing"
@@ -28,8 +27,9 @@ import (
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/midend/midend_domain"
+	"piko.sh/piko/internal/midend/midend_dto"
 )
 
 func TestIsElseClauseNode(t *testing.T) {
@@ -104,13 +104,14 @@ func statementsAppendHoistedNode(statements []goast.Stmt) bool {
 
 func optimisedRoots(t *testing.T, hoisting bool, roots ...*ast_domain.TemplateNode) []*ast_domain.TemplateNode {
 	t.Helper()
-	result, err := optimisation.Run(context.Background(), nil, optimisation.Input{
+	result, err := midend_domain.Compile(t.Context(), midend_domain.DefaultCompilerDependencies(nil), midend_dto.CompileRequest{
 		Template:      &ast_domain.TemplateAST{RootNodes: roots},
 		MainComponent: &annotator_dto.VirtualComponent{IsPage: true},
-		Passes:        passesFor(t, generator_dto.EmissionSettings{StaticHoisting: hoisting}),
+		Policy:        policyForSettings(generator_dto.EmissionSettings{StaticHoisting: allKindsWhen(hoisting)}),
+		Kind:          midend_dto.ComponentPage,
 	})
 	require.NoError(t, err)
-	return result.Template.RootNodes
+	return result.Tree.Template.RootNodes
 }
 
 func hoistingEmitter(t *testing.T, hoisting bool) *emitter {
@@ -207,4 +208,11 @@ func TestHoistedBody_AChainOfWrappersLowersAsOneChain(t *testing.T) {
 	for _, body := range [][]goast.Stmt{ifStatement.Body.List, elseIf.Body.List, elseBlock.List} {
 		assert.True(t, statementsAppendHoistedNode(body))
 	}
+}
+
+func allKindsWhen(on bool) midend_dto.ComponentKinds {
+	if on {
+		return midend_dto.AllKinds
+	}
+	return midend_dto.NoKinds
 }

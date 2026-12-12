@@ -390,7 +390,7 @@ func handlePhase2Completion(
 			return finalResult, logStore, nil
 		}
 		l.Error(ctx, "Compilation failed with errors during per-component annotation.")
-		return finalResult, logStore, NewSemanticError(finalResult.AllDiagnostics)
+		return finalResult, logStore, annotator_dto.NewSemanticError(finalResult.AllDiagnostics)
 	}
 
 	l.Internal(ctx, "All project components annotated successfully.")

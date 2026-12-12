@@ -27,6 +27,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/sfcparser"
 )
 
@@ -879,7 +880,7 @@ func TestValidateForDirective(t *testing.T) {
 			Location:      ast_domain.Location{Line: 1, Column: 1},
 		}
 
-		validateForDirective(d, ctx)
+		validateForDirective(t.Context(), d, ctx, nil)
 
 		require.Len(t, diagnostics, 1)
 		assert.Contains(t, diagnostics[0].Message, "p-for expression is not a valid 'in' loop")
@@ -909,7 +910,7 @@ func TestValidateForDirective(t *testing.T) {
 			Location:      ast_domain.Location{Line: 1, Column: 1},
 		}
 
-		validateForDirective(d, ctx)
+		validateForDirective(t.Context(), d, ctx, nil)
 
 		require.Len(t, diagnostics, 1)
 		assert.Contains(t, diagnostics[0].Message, "Cannot loop over type 'bool'")
@@ -939,7 +940,7 @@ func TestValidateForDirective(t *testing.T) {
 			Location:      ast_domain.Location{Line: 1, Column: 1},
 		}
 
-		validateForDirective(d, ctx)
+		validateForDirective(t.Context(), d, ctx, nil)
 
 		assert.Empty(t, diagnostics)
 	})
@@ -960,7 +961,7 @@ func TestValidateForDirective(t *testing.T) {
 			Location:      ast_domain.Location{Line: 1, Column: 1},
 		}
 
-		validateForDirective(d, ctx)
+		validateForDirective(t.Context(), d, ctx, nil)
 
 		assert.Empty(t, diagnostics)
 	})
@@ -984,7 +985,7 @@ func TestValidateForDirective(t *testing.T) {
 			Location:      ast_domain.Location{Line: 1, Column: 1},
 		}
 
-		validateForDirective(d, ctx)
+		validateForDirective(t.Context(), d, ctx, nil)
 
 		assert.Empty(t, diagnostics)
 	})
@@ -1155,7 +1156,7 @@ func TestValidateForDirective_RejectsEventPlaceholder(t *testing.T) {
 		Location:      ast_domain.Location{Line: 1, Column: 1},
 	}
 
-	validateForDirective(d, ctx)
+	validateForDirective(t.Context(), d, ctx, nil)
 
 	require.Len(t, diagnostics, 1)
 	assert.Equal(t, ast_domain.Error, diagnostics[0].Severity)
@@ -1175,7 +1176,7 @@ func TestValidateForDirective_RejectsFormPlaceholder(t *testing.T) {
 		Location:      ast_domain.Location{Line: 1, Column: 1},
 	}
 
-	validateForDirective(d, ctx)
+	validateForDirective(t.Context(), d, ctx, nil)
 
 	require.Len(t, diagnostics, 1)
 	assert.Equal(t, ast_domain.Error, diagnostics[0].Severity)
@@ -1209,7 +1210,7 @@ func TestValidateForDirective_IterableMapType(t *testing.T) {
 		Location:      ast_domain.Location{Line: 1, Column: 1},
 	}
 
-	validateForDirective(d, ctx)
+	validateForDirective(t.Context(), d, ctx, nil)
 
 	assert.Empty(t, diagnostics)
 }
@@ -1237,7 +1238,7 @@ func TestValidateForDirective_IterableStringType(t *testing.T) {
 		Location:      ast_domain.Location{Line: 1, Column: 1},
 	}
 
-	validateForDirective(d, ctx)
+	validateForDirective(t.Context(), d, ctx, nil)
 
 	assert.Empty(t, diagnostics)
 }
@@ -1265,7 +1266,7 @@ func TestValidateForDirective_NonIterableStructType(t *testing.T) {
 		Location:      ast_domain.Location{Line: 1, Column: 1},
 	}
 
-	validateForDirective(d, ctx)
+	validateForDirective(t.Context(), d, ctx, nil)
 
 	require.Len(t, diagnostics, 1)
 	assert.Contains(t, diagnostics[0].Message, "Cannot loop over type 'int'")
@@ -1412,4 +1413,71 @@ func TestSemanticAnalyser_Enter_NodeWithGoAnnotationsKey(t *testing.T) {
 	childAnalyser, ok := visitor.(*SemanticAnalyser)
 	require.True(t, ok)
 	assert.Same(t, keyExpr, childAnalyser.parentEffectiveKey)
+}
+
+func TestValidateForDirective_NamedCollectionTypes(t *testing.T) {
+	t.Parallel()
+
+	namedTypes := map[string]*inspector_dto.Type{
+		"Tags":  testNamedType("Tags", "map[string]int"),
+		"Names": testNamedType("Names", "[]string"),
+		"User":  testNamedType("User", "struct{...}"),
+	}
+
+	testCases := []struct {
+		name          string
+		typeName      string
+		expectedError string
+	}{
+		{name: "named map is iterable", typeName: "Tags"},
+		{name: "named slice is iterable", typeName: "Names"},
+		{name: "named struct is not iterable", typeName: "User", expectedError: "Cannot loop over type 'User'"},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			h := newNamedTypeHarness(t, namedTypes)
+
+			collectionExpr := &ast_domain.Identifier{Name: "collection"}
+			collectionExpr.SetGoAnnotation(&ast_domain.GoGeneratorAnnotation{ResolvedType: namedTypeInfo(testCase.typeName)})
+			d := &ast_domain.Directive{
+				Type: ast_domain.DirectiveFor,
+				Expression: &ast_domain.ForInExpression{
+					ItemVariable: &ast_domain.Identifier{Name: "item"},
+					Collection:   collectionExpr,
+				},
+				RawExpression: "item in collection",
+				Location:      ast_domain.Location{Line: 1, Column: 1},
+			}
+
+			validateForDirective(t.Context(), d, h.Context, h.Resolver)
+
+			if testCase.expectedError == "" {
+				assert.Empty(t, *h.Diagnostics)
+				return
+			}
+			require.Len(t, *h.Diagnostics, 1)
+			assert.Contains(t, (*h.Diagnostics)[0].Message, testCase.expectedError)
+		})
+	}
+
+	t.Run("without a resolver a named map is checked as written", func(t *testing.T) {
+		t.Parallel()
+		h := newNamedTypeHarness(t, namedTypes)
+
+		collectionExpr := &ast_domain.Identifier{Name: "tags"}
+		collectionExpr.SetGoAnnotation(&ast_domain.GoGeneratorAnnotation{ResolvedType: namedTypeInfo("Tags")})
+		d := &ast_domain.Directive{
+			Type:          ast_domain.DirectiveFor,
+			Expression:    &ast_domain.ForInExpression{ItemVariable: &ast_domain.Identifier{Name: "tag"}, Collection: collectionExpr},
+			RawExpression: "tag in tags",
+			Location:      ast_domain.Location{Line: 1, Column: 1},
+		}
+
+		validateForDirective(t.Context(), d, h.Context, nil)
+
+		require.Len(t, *h.Diagnostics, 1)
+		assert.Contains(t, (*h.Diagnostics)[0].Message, "Cannot loop over type 'Tags'")
+	})
 }

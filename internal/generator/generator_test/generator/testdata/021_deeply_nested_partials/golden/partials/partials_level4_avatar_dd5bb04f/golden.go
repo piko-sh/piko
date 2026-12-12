@@ -42,7 +42,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := Props{}
 	if propsData != nil {
@@ -61,7 +61,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_level5_subtext_a77f881bData_subtext_f6f58075, partials_level5_subtext_a77f881bMeta_subtext_f6f58075, partials_level5_subtext_a77f881bErr_subtext_f6f58075 := partials_level5_subtext_a77f881b.Render(r, props_subtext_f6f58075)
 	if partials_level5_subtext_a77f881bErr_subtext_f6f58075 != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_level5_subtext_a77f881bErr_subtext_f6f58075.Error(), "R002", "", "Partial Render() error for partials_level5_subtext_a77f881b", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_level5_subtext_a77f881bErr_subtext_f6f58075}, diagnostics
 	}
 	_ = partials_level5_subtext_a77f881bData_subtext_f6f58075
 	_ = partials_level5_subtext_a77f881bMeta_subtext_f6f58075

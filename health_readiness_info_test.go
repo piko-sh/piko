@@ -26,8 +26,10 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"piko.sh/piko/internal/bootstrap"
 	"piko.sh/piko/internal/monitoring/monitoring_domain"
 	"piko.sh/piko/internal/provider/provider_domain"
+	"piko.sh/piko/internal/shutdown"
 	"piko.sh/piko/wdk/telemetry/readiness"
 )
 
@@ -322,4 +324,100 @@ func TestWhitelistedInfoEntriesDropsSensitiveConfiguration(t *testing.T) {
 	require.Len(t, entries, 1, "only the benign entry should survive")
 	assert.Equal(t, "Backend", entries[0].Key)
 	assert.Equal(t, "smtp", entries[0].Value)
+}
+
+type staticHealthProbeService struct {
+	status monitoring_domain.HealthProbeStatus
+}
+
+func (s *staticHealthProbeService) CheckLiveness(context.Context) monitoring_domain.HealthProbeStatus {
+	return s.status
+}
+
+func (s *staticHealthProbeService) CheckReadiness(context.Context) monitoring_domain.HealthProbeStatus {
+	return s.status
+}
+
+type readinessMonitoringService struct {
+	monitoring_domain.MonitoringService
+	healthProbe monitoring_domain.HealthProbeService
+	inspector   monitoring_domain.ProviderInfoInspector
+}
+
+func (s *readinessMonitoringService) HealthProbe() monitoring_domain.HealthProbeService {
+	return s.healthProbe
+}
+
+func (s *readinessMonitoringService) ProviderInfoInspector() monitoring_domain.ProviderInfoInspector {
+	return s.inspector
+}
+
+func TestHealthProbe_ReportsMissingMonitoringAsUnhealthy(t *testing.T) {
+	t.Cleanup(shutdown.Reset)
+
+	testCases := []struct {
+		name      string
+		container *Container
+	}{
+		{name: "before the container is built", container: nil},
+		{name: "without a monitoring service", container: bootstrap.NewContainer()},
+		{name: "with a monitoring service but no health probe", container: bootstrap.NewContainer(func(c *Container) {
+			c.SetMonitoringService(&readinessMonitoringService{})
+		})},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			server := New()
+			server.Container = testCase.container
+
+			snapshot := server.HealthProbe().CheckReadiness(t.Context())
+
+			assert.Equal(t, readiness.StateUnhealthy, snapshot.State)
+			assert.Equal(t, "monitoring health probe not configured", snapshot.Message)
+			assert.Empty(t, snapshot.Dependencies)
+		})
+	}
+}
+
+func TestHealthProbe_SamplesTheMonitoringReadinessTree(t *testing.T) {
+	t.Cleanup(shutdown.Reset)
+
+	dropEverything := func(string) bool { return true }
+
+	testCases := []struct {
+		name     string
+		opts     []Option
+		wantInfo bool
+	}{
+		{name: "the default key filter keeps safe keys", opts: nil, wantInfo: true},
+		{name: "a custom key filter is honoured", opts: []Option{WithReadinessInfoKeyFilter(dropEverything)}, wantInfo: false},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			monitoringService := &readinessMonitoringService{
+				healthProbe: &staticHealthProbeService{status: dbReadinessStatus()},
+				inspector:   databaseInspector(),
+			}
+			opts := append([]Option{func(c *Container) { c.SetMonitoringService(monitoringService) }}, testCase.opts...)
+			server := New()
+			server.Container = bootstrap.NewContainer(opts...)
+
+			snapshot := server.HealthProbe().CheckReadiness(t.Context())
+
+			assert.Equal(t, "readiness", snapshot.Name)
+			assert.Equal(t, readiness.State("HEALTHY"), snapshot.State)
+			database, ok := depByName(snapshot, "DatabaseService")
+			require.True(t, ok)
+			_, hasDriver := findInfo(database, "Overview", "Driver")
+			assert.Equal(t, testCase.wantInfo, hasDriver)
+		})
+	}
+}
+
+func TestWithCustomHealthProbe_IgnoresANilProbe(t *testing.T) {
+	t.Cleanup(shutdown.Reset)
+
+	assert.NotPanics(t, func() { bootstrap.NewContainer(WithCustomHealthProbe(nil)) })
 }

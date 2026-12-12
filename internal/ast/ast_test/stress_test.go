@@ -249,7 +249,7 @@ func TestParse_ResourceLimits(t *testing.T) {
 				ast, _ := ast_domain.ParseAndTransform(context.Background(), input, "test.piko")
 				require.NotNil(t, ast, "Should return a result")
 
-				_ = ast.DeepClone()
+				_, _ = ast.DeepClone()
 				ast.Walk(func(node *ast_domain.TemplateNode) bool {
 					return true
 				})
@@ -559,11 +559,13 @@ func TestClone_Fidelity(t *testing.T) {
 			ast, _ := ast_domain.ParseAndTransform(context.Background(), tc.input, "test.piko")
 			require.NotNil(t, ast)
 
-			shallowClone := ast.Clone()
+			shallowClone, cloneErr := ast.Clone()
+			require.NoError(t, cloneErr)
 			require.NotNil(t, shallowClone)
 			assert.Equal(t, len(ast.RootNodes), len(shallowClone.RootNodes))
 
-			deepClone := ast.DeepClone()
+			deepClone, cloneErr := ast.DeepClone()
+			require.NoError(t, cloneErr)
 			require.NotNil(t, deepClone)
 			assert.Equal(t, len(ast.RootNodes), len(deepClone.RootNodes))
 
@@ -720,7 +722,8 @@ func TestWalk_DepthLimits(t *testing.T) {
 			}
 			assert.Greater(t, count, 0, "Iterator should visit nodes")
 
-			clone := ast.DeepClone()
+			clone, cloneErr := ast.DeepClone()
+			require.NoError(t, cloneErr)
 			assert.NotNil(t, clone, "DeepClone should succeed")
 		})
 	}

@@ -30,11 +30,8 @@ export interface FetchClientOptions {
     /** Callback for progress updates during download. */
     onProgress?: (loaded: number, total: number) => void;
 
-    /**
-     * Callback fired the moment response headers are received and `response.ok`
-     * passes. Receives the response headers.
-     */
-    onHeadersReceived?: (headers: Headers) => void;
+    /** Receives the headers and final URL of a successful response. */
+    onHeadersReceived?: (headers: Headers, responseUrl: string) => void;
 }
 
 /**
@@ -55,10 +52,25 @@ export interface FetchClient {
 }
 
 /**
- * Reads a response body with progress reporting via chunked streaming.
+ * Finds the `no-store` directive in `Cache-Control`.
  *
- * Falls back to standard `response.text()` when the Content-Length header
- * is missing or the body stream is unavailable.
+ * @param response - The fetch Response to inspect.
+ * @returns True when a no-store directive is present.
+ */
+function forbidsStore(response: Response): boolean {
+    const cacheControl = response.headers.get('Cache-Control');
+    if (!cacheControl) {
+        return false;
+    }
+    return cacheControl.split(',').some((directive) => directive.trim().toLowerCase() === 'no-store');
+}
+
+/**
+ * Streams a response body and reports bytes received.
+ *
+ * The body is read whole when its length or stream is unavailable. Responses with
+ * `Cache-Control: no-store` are also read whole because Chromium can report a completed
+ * streamed read as `net::ERR_ABORTED`.
  *
  * @param response - The fetch Response to read.
  * @param onProgress - Callback invoked with bytes loaded and total bytes.
@@ -76,6 +88,12 @@ async function readWithProgress(
     const totalSize = parseInt(lenHeader, 10);
     if (isNaN(totalSize) || totalSize <= 0) {
         return response.text();
+    }
+
+    if (forbidsStore(response)) {
+        const text = await response.text();
+        onProgress(totalSize, totalSize);
+        return text;
     }
 
     const reader = response.body?.getReader();
@@ -149,7 +167,7 @@ export function createFetchClient(deps: FetchClientDependencies = {}): FetchClie
                     return [false, null];
                 }
 
-                options.onHeadersReceived?.(response.headers);
+                options.onHeadersReceived?.(response.headers, response.url);
 
                 let text: string;
                 if (options.onProgress) {

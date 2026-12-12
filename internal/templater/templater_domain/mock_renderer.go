@@ -46,6 +46,9 @@ type MockRendererPort struct {
 	// RenderPartialFunc is the function called by RenderPartial.
 	RenderPartialFunc func(ctx context.Context, params RenderPageParams) error
 
+	// RenderBodyFunc is the function called by RenderBody.
+	RenderBodyFunc func(ctx context.Context, params RenderPageParams) (*render_dto.RenderedBody, error)
+
 	// RenderEmailFunc is the function called by RenderEmail.
 	RenderEmailFunc func(ctx context.Context, params RenderEmailParams) ([]*email_dto.EmailAssetRequest, error)
 
@@ -60,6 +63,9 @@ type MockRendererPort struct {
 
 	// RenderPartialCallCount tracks how many times RenderPartial was called.
 	RenderPartialCallCount atomic.Int64
+
+	// RenderBodyCallCount tracks how many times RenderBody was called.
+	RenderBodyCallCount atomic.Int64
 
 	// RenderEmailCallCount tracks how many times RenderEmail was called.
 	RenderEmailCallCount atomic.Int64
@@ -116,6 +122,20 @@ func (m *MockRendererPort) RenderPartial(ctx context.Context, params RenderPageP
 		return m.RenderPartialFunc(ctx, params)
 	}
 	return nil
+}
+
+// RenderBody delegates to the mock's configured body renderer.
+//
+// Takes params (RenderPageParams) which supplies the page rendering parameters.
+//
+// Returns *render_dto.RenderedBody which is empty without a configured renderer.
+// Returns error when the configured renderer fails.
+func (m *MockRendererPort) RenderBody(ctx context.Context, params RenderPageParams) (*render_dto.RenderedBody, error) {
+	m.RenderBodyCallCount.Add(1)
+	if m.RenderBodyFunc != nil {
+		return m.RenderBodyFunc(ctx, params)
+	}
+	return &render_dto.RenderedBody{Session: nil, Failed: nil, Diagnostics: nil}, nil
 }
 
 // RenderEmail delegates email rendering to RenderEmailFunc when set.

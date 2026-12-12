@@ -35,7 +35,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -75,6 +75,7 @@ var (
 func init() {
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("<div p-key=\"r.0\" class=\"modal-wrapper\" partial=\"partials_modal_wrapper_d5dc2916\" partial_name=\"modal-wrapper\"><div partial=\"partials_modal_wrapper_d5dc2916\" p-key=\"r.0:0\" class=\"modal-backdrop\"></div><div partial=\"partials_modal_wrapper_d5dc2916\" p-key=\"r.0:1\" class=\"modal-content\"><h2 partial=\"partials_modal_wrapper_d5dc2916\" p-key=\"r.0:1:0\">Modal Title</h2><p partial=\"partials_modal_wrapper_d5dc2916\" p-key=\"r.0:1:1\">Modal content goes here.</p><button partial=\"partials_modal_wrapper_d5dc2916\" p-key=\"r.0:1:2\" p-on:click=\"eyJmIjoiY2xvc2VNb2RhbCIsImEiOltdfQ\">Close</button></div></div>")
 }
 func init() {

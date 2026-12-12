@@ -24,8 +24,8 @@ import (
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/midend/midend_dto"
 )
 
 type mockExpressionEmitter struct {
@@ -67,16 +67,16 @@ func (m *mockExpressionEmitter) emitTemplateLiteralParts(template *ast_domain.Te
 }
 
 var (
-	_ ExpressionEmitter = (*mockExpressionEmitter)(nil)
-	_ AttributeEmitter  = (*mockAttributeEmitter)(nil)
-	_ AstBuilder        = (*mockAstBuilder)(nil)
+	_ ExpressionEmitter    = (*mockExpressionEmitter)(nil)
+	_ attributeEmitterPort = (*mockAttributeEmitter)(nil)
+	_ astBuilderPort       = (*mockAstBuilder)(nil)
 )
 
 type mockAttributeEmitter struct {
-	emitSlotsFunc func(*goast.Ident, *ast_domain.TemplateNode, []optimisation.AttributeSlot) ([]goast.Stmt, []*ast_domain.Diagnostic)
+	emitSlotsFunc func(*goast.Ident, *ast_domain.TemplateNode, []midend_dto.AttributeSlot) ([]goast.Stmt, []*ast_domain.Diagnostic)
 }
 
-func (m *mockAttributeEmitter) emitSlots(nodeVar *goast.Ident, node *ast_domain.TemplateNode, slots []optimisation.AttributeSlot) ([]goast.Stmt, []*ast_domain.Diagnostic) {
+func (m *mockAttributeEmitter) emitSlots(nodeVar *goast.Ident, node *ast_domain.TemplateNode, slots []midend_dto.AttributeSlot) ([]goast.Stmt, []*ast_domain.Diagnostic) {
 	if m.emitSlotsFunc != nil {
 		return m.emitSlotsFunc(nodeVar, node, slots)
 	}

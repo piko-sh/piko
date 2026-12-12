@@ -333,10 +333,28 @@ type pageOutputSession struct {
 // Returns bool which is false when the session always regenerates or the component has no
 // key.
 func (s *pageOutputSession) keyOf(entryKey string, vc *annotator_dto.VirtualComponent) (PageOutputKey, bool) {
+	return s.keyOfWithSVGs(entryKey, vc, nil)
+}
+
+// keyOfWithSVGs derives a component's page output key including any per-component SVG
+// digests when the session reuses outputs.
+//
+// Takes entryKey (string) which is the component's per-entry annotation key.
+// Takes vc (*annotator_dto.VirtualComponent) which is the component.
+// Takes svgDigests (map[string]string) which holds referenced SVG source digests, or nil.
+//
+// Returns PageOutputKey which is the key.
+// Returns bool which is false when the session always regenerates or the component has no
+// key.
+func (s *pageOutputSession) keyOfWithSVGs(
+	entryKey string,
+	vc *annotator_dto.VirtualComponent,
+	svgDigests map[string]string,
+) (PageOutputKey, bool) {
 	if s == nil || !s.reuse.Reuses() {
 		return "", false
 	}
-	return s.scope.keyOf(entryKey, vc)
+	return s.scope.keyOfWithSVGs(entryKey, vc, svgDigests)
 }
 
 // reusable checks whether a component's output path, size, modification time and content

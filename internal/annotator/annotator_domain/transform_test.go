@@ -1987,7 +1987,7 @@ func TestCollectStaticAssetDependencies(t *testing.T) {
 		resolver := &transformTestResolver{
 			baseDir: "/project",
 			assetPaths: map[string]string{
-				"/images/hero.jpg": "/project/lib/images/hero.jpg",
+				"example.com/site/images/hero.jpg": "/project/lib/images/hero.jpg",
 			},
 		}
 		fsReader := &transformTestFSReader{
@@ -2005,7 +2005,7 @@ func TestCollectStaticAssetDependencies(t *testing.T) {
 					NodeType: ast_domain.NodeElement,
 					TagName:  "piko:img",
 					Attributes: []ast_domain.HTMLAttribute{
-						{Name: "src", Value: "/images/hero.jpg"},
+						{Name: "src", Value: "example.com/site/images/hero.jpg"},
 						{Name: "alt", Value: "Hero"},
 					},
 				},
@@ -2023,7 +2023,7 @@ func TestCollectStaticAssetDependencies(t *testing.T) {
 
 		assert.Empty(t, diagnostics)
 		require.Len(t, assetDependencies, 1)
-		assert.Equal(t, "/images/hero.jpg", assetDependencies[0].SourcePath)
+		assert.Equal(t, "example.com/site/images/hero.jpg", assetDependencies[0].SourcePath)
 		assert.Equal(t, "img", assetDependencies[0].AssetType)
 		assert.Equal(t, "Hero", assetDependencies[0].TransformationParams["alt"])
 	})
@@ -2094,7 +2094,7 @@ func TestCollectStaticAssetDependencies(t *testing.T) {
 
 		resolver := &transformTestResolver{
 			baseDir:    "/project",
-			assetPaths: map[string]string{"/images/hero.jpg": "/project/lib/images/hero.jpg"},
+			assetPaths: map[string]string{"example.com/site/images/hero.jpg": "/project/lib/images/hero.jpg"},
 		}
 		fsReader := &transformTestFSReader{
 			files: map[string][]byte{"/project/lib/images/hero.jpg": []byte("fake-image-data")},
@@ -2104,7 +2104,7 @@ func TestCollectStaticAssetDependencies(t *testing.T) {
 			NodeType: ast_domain.NodeElement,
 			TagName:  "piko:img",
 			Attributes: []ast_domain.HTMLAttribute{
-				{Name: "src", Value: "/images/hero.jpg"},
+				{Name: "src", Value: "example.com/site/images/hero.jpg"},
 				{Name: "sitemap"},
 			},
 		}
@@ -2157,6 +2157,117 @@ func TestCollectStaticAssetDependencies(t *testing.T) {
 		_, hasMarker := videoNode.GetAttribute(attributeSitemap)
 		assert.False(t, hasMarker, "the marker is stripped even though it was ignored")
 	})
+}
+
+func TestCollectStaticAssetDependencies_NonPipelineImageSource(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name    string
+		tagName string
+		src     string
+	}{
+		{name: "root-relative piko:img", tagName: "piko:img", src: "/img/x.png"},
+		{name: "root-relative piko:picture", tagName: "piko:picture", src: "/img/x.png"},
+		{name: "absolute URL", tagName: "piko:img", src: "https://cdn.example.com/x.png"},
+		{name: "protocol-relative URL", tagName: "piko:img", src: "//cdn.example.com/x.png"},
+		{name: "data URI", tagName: "piko:img", src: "data:image/png;base64,AAAA"},
+		{name: "already under the serve path", tagName: "piko:img", src: "/_piko/assets/example.com/site/x.png"},
+	}
+
+	for _, tc := range testCases {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			imgNode := &ast_domain.TemplateNode{
+				NodeType: ast_domain.NodeElement,
+				TagName:  tc.tagName,
+				Attributes: []ast_domain.HTMLAttribute{
+					{Name: "src", Value: tc.src},
+					{Name: "widths", Value: "320, 640"},
+					{Name: "densities", Value: "x1,x2"},
+				},
+			}
+			templateAST := &ast_domain.TemplateAST{
+				SourcePath: new("pages/paper_stocks.pk"),
+				RootNodes:  []*ast_domain.TemplateNode{imgNode},
+			}
+
+			assetDependencies, diagnostics := collectStaticAssetDependencies(
+				context.Background(),
+				templateAST,
+				&transformTestResolver{baseDir: "/project"},
+				AnnotatorPathsConfig{AssetsSourceDir: "lib"},
+				&config.AssetsConfig{},
+				&transformTestFSReader{},
+			)
+
+			assert.Empty(t, assetDependencies)
+			require.Len(t, diagnostics, 1)
+			assert.Equal(t, annotator_dto.CodeAssetResolutionError, diagnostics[0].Code)
+			assert.Equal(t, ast_domain.Warning, diagnostics[0].Severity)
+			assert.Equal(t, "pages/paper_stocks.pk", diagnostics[0].SourcePath)
+			assert.Contains(t, diagnostics[0].Message, tc.src)
+			assert.Contains(t, diagnostics[0].Message, "pages/paper_stocks.pk")
+			assert.Contains(t, diagnostics[0].Message, "@/")
+			src, _ := imgNode.GetAttribute("src")
+			assert.Equal(t, tc.src, src, "the src passes through unchanged")
+			if imgNode.GoAnnotations != nil {
+				assert.Empty(t, imgNode.GoAnnotations.Srcset, "no variant URLs for a src the pipeline cannot serve")
+			}
+		})
+	}
+}
+
+func TestCollectStaticAssetDependencies_PlainNonPipelineImageSource(t *testing.T) {
+	t.Parallel()
+
+	imgNode := &ast_domain.TemplateNode{
+		NodeType:   ast_domain.NodeElement,
+		TagName:    "piko:img",
+		Attributes: []ast_domain.HTMLAttribute{{Name: "src", Value: "/img/x.png"}},
+	}
+	templateAST := &ast_domain.TemplateAST{
+		SourcePath: new("pages/index.pk"),
+		RootNodes:  []*ast_domain.TemplateNode{imgNode},
+	}
+
+	assetDependencies, diagnostics := collectStaticAssetDependencies(
+		context.Background(),
+		templateAST,
+		&transformTestResolver{baseDir: "/project"},
+		AnnotatorPathsConfig{AssetsSourceDir: "lib"},
+		&config.AssetsConfig{},
+		&transformTestFSReader{},
+	)
+
+	assert.Empty(t, assetDependencies, "a src the pipeline cannot serve is not collected")
+	assert.Empty(t, diagnostics, "an image that asks for no responsive variants loses nothing, so it gets no warning")
+}
+
+func TestCollectStaticAssetDependencies_NonPipelineSrcOnOtherAssetTags(t *testing.T) {
+	t.Parallel()
+
+	svgNode := &ast_domain.TemplateNode{
+		NodeType:   ast_domain.NodeElement,
+		TagName:    "piko:svg",
+		Attributes: []ast_domain.HTMLAttribute{{Name: "src", Value: "/icons/x.svg"}},
+	}
+	templateAST := &ast_domain.TemplateAST{
+		SourcePath: new("pages/index.pk"),
+		RootNodes:  []*ast_domain.TemplateNode{svgNode},
+	}
+
+	_, diagnostics := collectStaticAssetDependencies(
+		context.Background(),
+		templateAST,
+		&transformTestResolver{baseDir: "/project", assetPaths: map[string]string{"/icons/x.svg": "/project/icons/x.svg"}},
+		AnnotatorPathsConfig{},
+		&config.AssetsConfig{},
+		&transformTestFSReader{files: map[string][]byte{"/project/icons/x.svg": []byte("<svg/>")}},
+	)
+
+	assert.Empty(t, diagnostics, "only responsive image tags get the non-asset-path warning")
 }
 
 func TestProcessAssetNode(t *testing.T) {

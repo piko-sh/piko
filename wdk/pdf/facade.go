@@ -76,6 +76,10 @@ type EmbeddedDataLimits = pdfwriter_domain.EmbeddedDataLimits
 // built-in defaults.
 type LayoutLimits = layouter_dto.LayoutLimits
 
+// FontTableCacheLimits bounds the process-wide cache of parsed TrueType table
+// directories. Non-positive fields keep the defaults.
+type FontTableCacheLimits = pdfwriter_domain.FontTableCacheLimits
+
 // ViewerPreferences configures how PDF viewers display the document.
 type ViewerPreferences = pdfwriter_domain.ViewerPreferences
 

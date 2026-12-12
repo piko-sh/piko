@@ -20,7 +20,6 @@ package daemon_domain
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"net/http"
 	"testing"
@@ -75,6 +74,27 @@ func TestNewSSEStream(t *testing.T) {
 		stream := NewSSEStream(w, done, "")
 
 		assert.Nil(t, stream, "expected nil SSEStream for non-flusher writer")
+	})
+
+	t.Run("UnwrappedFlusherThroughMiddleware", func(t *testing.T) {
+		t.Parallel()
+
+		base := &mockFlushWriter{}
+		wrapped := &daemon_dto.PikoRequestCtx{ResponseWriter: base}
+		done := make(chan struct{})
+		stream := NewSSEStream(wrapped, done, "")
+		require.NotNil(t, stream, "expected non-nil SSEStream when unwrapped writer supports flushing")
+		require.NoError(t, stream.Send("ping", map[string]bool{"ok": true}))
+		assert.Equal(t, 1, base.flushCount)
+	})
+
+	t.Run("UnwrappedNonFlusherThroughMiddleware", func(t *testing.T) {
+		t.Parallel()
+
+		wrapped := &daemon_dto.PikoRequestCtx{ResponseWriter: &mockNonFlushWriter{}}
+		done := make(chan struct{})
+		stream := NewSSEStream(wrapped, done, "")
+		assert.Nil(t, stream, "expected nil SSEStream when unwrapped writer does not support flushing")
 	})
 }
 
@@ -268,7 +288,7 @@ func TestSetDevelopmentModeFromContext_HonoursPikoRequestCtx(t *testing.T) {
 		stream := NewSSEStream(w, done, "")
 
 		pctx := &daemon_dto.PikoRequestCtx{DevelopmentMode: true}
-		ctx := daemon_dto.WithPikoRequestCtx(context.Background(), pctx)
+		ctx := daemon_dto.WithPikoRequestCtx(t.Context(), pctx)
 		stream.SetDevelopmentModeFromContext(ctx)
 
 		require.NoError(t, stream.SendError(errors.New("verbose internal detail")))
@@ -281,7 +301,7 @@ func TestSetDevelopmentModeFromContext_HonoursPikoRequestCtx(t *testing.T) {
 		w := &mockFlushWriter{}
 		done := make(chan struct{})
 		stream := NewSSEStream(w, done, "")
-		stream.SetDevelopmentModeFromContext(context.Background())
+		stream.SetDevelopmentModeFromContext(t.Context())
 
 		require.NoError(t, stream.SendError(errors.New("verbose internal detail")))
 		assert.NotContains(t, w.writer.String(), "verbose internal detail",

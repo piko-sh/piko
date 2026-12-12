@@ -19,20 +19,23 @@
 package registry_domain
 
 import (
+	"context"
+
 	"piko.sh/piko/internal/registry/registry_dto"
 )
 
 var (
-	ValidateUpsertInput    = validateUpsertInput
-	DetectMimeType         = detectMimeType
-	GetInvalidatedVariants = getInvalidatedVariants
-	FindVariantByID        = findVariantByID
-	DeduplicateAndSort     = deduplicateAndSort
-	OrderArtefactsByIDs    = orderArtefactsByIDs
-	GetOldSourceStorageKey = getOldSourceStorageKey
-	BuildArtefactMeta      = buildArtefactMeta
-	AggregateState         = aggregateState
-	MergeDesiredProfiles   = mergeDesiredProfiles
+	ValidateUpsertInput     = validateUpsertInput
+	DetectMimeType          = detectMimeType
+	GetInvalidatedVariants  = getInvalidatedVariants
+	DeduplicateAndSort      = deduplicateAndSort
+	OrderArtefactsByIDs     = orderArtefactsByIDs
+	GetOldSourceStorageKey  = getOldSourceStorageKey
+	BuildArtefactMeta       = buildArtefactMeta
+	AggregateState          = aggregateState
+	MergeDesiredProfiles    = mergeDesiredProfiles
+	IsSourceWriteNoOp       = isSourceWriteNoOp
+	VariantInputFingerprint = variantInputFingerprint
 )
 
 func CreateSourceVariant(
@@ -47,4 +50,23 @@ func CreateSourceVariant(
 		mimeType: mimeType,
 	}
 	return buildSourceVariant(result, storageBackendID, registry_dto.VariantOriginBuild)
+}
+
+func PlanSourceWrite(
+	ctx context.Context,
+	existingArtefact *registry_dto.ArtefactMeta,
+	newSourceVariant *registry_dto.Variant,
+	supersedesOtherLayers bool,
+) (variants []registry_dto.Variant, superseded []registry_dto.Variant) {
+	plan := planSourceWrite(ctx, existingArtefact, newSourceVariant, supersedesOtherLayers)
+	return plan.variants, plan.superseded
+}
+
+func PrepareVariantList(
+	ctx context.Context,
+	existingVariants []registry_dto.Variant,
+	newVariant *registry_dto.Variant,
+) (finalVariants []registry_dto.Variant, replacedStorageKey string, found bool) {
+	finalVariants, info := prepareVariantList(ctx, existingVariants, newVariant)
+	return finalVariants, info.oldStorageKey, info.found
 }

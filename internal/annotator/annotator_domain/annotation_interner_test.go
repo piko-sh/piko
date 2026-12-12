@@ -129,6 +129,7 @@ func TestAnnotationInterner_KeepsDistinctContentApart(t *testing.T) {
 		"map access":             func(a *ast_domain.GoGeneratorAnnotation) { a.IsMapAccess = true },
 		"type instantiation":     func(a *ast_domain.GoGeneratorAnnotation) { a.IsTypeInstantiation = true },
 		"prerenderable":          func(a *ast_domain.GoGeneratorAnnotation) { a.IsFullyPrerenderable = true },
+		"collection kind":        func(a *ast_domain.GoGeneratorAnnotation) { a.CollectionKind = ast_domain.CollectionPositional },
 	}
 	for name, change := range variants {
 		t.Run(name, func(t *testing.T) {
@@ -359,7 +360,7 @@ func TestAnnotationInterner_KeysEveryAnnotationField(t *testing.T) {
 		"ParentTypeName", "BaseCodeGenVarName", "GeneratedSourcePath", "ResolvedType", "Symbol", "PropDataSource",
 		"OriginalSourcePath", "OriginalPackageAlias", "FieldTag", "SourceInvocationKey", "Stringability", "IsStatic",
 		"NeedsCSRF", "NeedsRuntimeSafetyCheck", "IsStructurallyStatic", "IsPointerToStringable", "IsCollectionCall",
-		"IsHybridCollection", "IsMapAccess", "IsTypeInstantiation", "IsFullyPrerenderable",
+		"IsHybridCollection", "IsMapAccess", "IsTypeInstantiation", "IsFullyPrerenderable", "CollectionKind",
 	}
 	neverShared := []string{
 		"EffectiveKeyExpression", "DynamicCollectionInfo", "StaticCollectionLiteral", "DynamicAttributeOrigins",

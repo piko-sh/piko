@@ -44,7 +44,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -63,7 +63,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_parent_f5d0595cData_parent_from_grandparent_state_data_valueforparent_e958c52a, partials_parent_f5d0595cMeta_parent_from_grandparent_state_data_valueforparent_e958c52a, partials_parent_f5d0595cErr_parent_from_grandparent_state_data_valueforparent_e958c52a := partials_parent_f5d0595c.Render(r, props_parent_from_grandparent_state_data_valueforparent_e958c52a)
 	if partials_parent_f5d0595cErr_parent_from_grandparent_state_data_valueforparent_e958c52a != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_parent_f5d0595cErr_parent_from_grandparent_state_data_valueforparent_e958c52a.Error(), "R002", "", "Partial Render() error for partials_parent_f5d0595c", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_parent_f5d0595cErr_parent_from_grandparent_state_data_valueforparent_e958c52a}, diagnostics
 	}
 	_ = partials_parent_f5d0595cData_parent_from_grandparent_state_data_valueforparent_e958c52a
 	_ = partials_parent_f5d0595cMeta_parent_from_grandparent_state_data_valueforparent_e958c52a
@@ -72,7 +72,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_child_d247007eData_child_parent_from_grandparent_state_data_valueforparent_e958c52a_from_grandparent_state_props_fromgrandparent_from_parent_state_state_data_valueforchild_35e9e235, partials_child_d247007eMeta_child_parent_from_grandparent_state_data_valueforparent_e958c52a_from_grandparent_state_props_fromgrandparent_from_parent_state_state_data_valueforchild_35e9e235, partials_child_d247007eErr_child_parent_from_grandparent_state_data_valueforparent_e958c52a_from_grandparent_state_props_fromgrandparent_from_parent_state_state_data_valueforchild_35e9e235 := partials_child_d247007e.Render(r, props_child_parent_from_grandparent_state_data_valueforparent_e958c52a_from_grandparent_state_props_fromgrandparent_from_parent_state_state_data_valueforchild_35e9e235)
 	if partials_child_d247007eErr_child_parent_from_grandparent_state_data_valueforparent_e958c52a_from_grandparent_state_props_fromgrandparent_from_parent_state_state_data_valueforchild_35e9e235 != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_child_d247007eErr_child_parent_from_grandparent_state_data_valueforparent_e958c52a_from_grandparent_state_props_fromgrandparent_from_parent_state_state_data_valueforchild_35e9e235.Error(), "R002", "", "Partial Render() error for partials_child_d247007e", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_child_d247007eErr_child_parent_from_grandparent_state_data_valueforparent_e958c52a_from_grandparent_state_props_fromgrandparent_from_parent_state_state_data_valueforchild_35e9e235}, diagnostics
 	}
 	_ = partials_child_d247007eData_child_parent_from_grandparent_state_data_valueforparent_e958c52a_from_grandparent_state_props_fromgrandparent_from_parent_state_state_data_valueforchild_35e9e235
 	_ = partials_child_d247007eMeta_child_parent_from_grandparent_state_data_valueforparent_e958c52a_from_grandparent_state_props_fromgrandparent_from_parent_state_state_data_valueforchild_35e9e235
@@ -179,11 +179,13 @@ func init() {
 	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_child_d247007e"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0:0"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeText
+	staticNode_1.IsHoisted = true
 	staticNode_1.TextContent = "Received from parent state: "
 	staticAttrs_4 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_child_d247007e"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0:0:1"}}
 	staticAttrs_5 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_child_d247007e"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0:1"}}
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeText
+	staticNode_2.IsHoisted = true
 	staticNode_2.TextContent = "Forwarded from grandparent state: "
 	staticAttrs_6 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_child_d247007e"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0:1:1"}}
 }

@@ -27,8 +27,8 @@ import (
 func TestEmissionStats_Add(t *testing.T) {
 	t.Parallel()
 
-	first := EmissionStats{ComponentsEmitted: 1, StaticNodesHoisted: 2, PrerenderedNodes: 3, StaticAttributeSlices: 4, PooledAttributeSlices: 5, PrivateWalkerCalls: 6}
-	second := EmissionStats{ComponentsEmitted: 10, StaticNodesHoisted: 20, PrerenderedNodes: 30, StaticAttributeSlices: 40, PooledAttributeSlices: 50, PrivateWalkerCalls: 60}
+	first := EmissionStats{ComponentsEmitted: 1, StaticNodesHoisted: 2, PrerenderedNodes: 3, StaticAttributeSlices: 4, PooledAttributeSlices: 5, PrivateWalkerCalls: 6, HTMLIslands: 7, HTMLIslandNodes: 8, HTMLLoweredNodes: 9, HTMLCachePolicyFallbacks: 1}
+	second := EmissionStats{ComponentsEmitted: 10, StaticNodesHoisted: 20, PrerenderedNodes: 30, StaticAttributeSlices: 40, PooledAttributeSlices: 50, PrivateWalkerCalls: 60, HTMLIslands: 70, HTMLIslandNodes: 80, HTMLLoweredNodes: 90, HTMLCachePolicyFallbacks: 2}
 
-	assert.Equal(t, EmissionStats{ComponentsEmitted: 11, StaticNodesHoisted: 22, PrerenderedNodes: 33, StaticAttributeSlices: 44, PooledAttributeSlices: 55, PrivateWalkerCalls: 66}, first.Add(second))
+	assert.Equal(t, EmissionStats{ComponentsEmitted: 11, StaticNodesHoisted: 22, PrerenderedNodes: 33, StaticAttributeSlices: 44, PooledAttributeSlices: 55, PrivateWalkerCalls: 66, HTMLIslands: 77, HTMLIslandNodes: 88, HTMLLoweredNodes: 99, HTMLCachePolicyFallbacks: 3}, first.Add(second))
 }

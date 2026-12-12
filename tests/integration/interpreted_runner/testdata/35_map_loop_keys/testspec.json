@@ -1,0 +1,7 @@
+{
+  "description": "Tests map loops that read only the item, and maps with numeric keys, which must render in key order on every request.",
+  "requestURL": "/main",
+  "expectedStatus": 200,
+  "shouldError": false,
+  "isFragment": false
+}

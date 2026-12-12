@@ -20,7 +20,6 @@ package templater_adapters
 
 import (
 	"bytes"
-	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -618,7 +617,7 @@ func TestSimpleRenderer_RenderPage(t *testing.T) {
 		Metadata: &templater_dto.InternalMetadata{},
 	}
 
-	err := renderer.RenderPage(context.Background(), params)
+	err := renderer.RenderPage(t.Context(), params)
 	require.NoError(t, err)
 	output := buffer.String()
 	assert.Contains(t, output, "Page: /about")
@@ -640,7 +639,7 @@ func TestSimpleRenderer_RenderPartial(t *testing.T) {
 		Metadata:    &templater_dto.InternalMetadata{},
 	}
 
-	err := renderer.RenderPartial(context.Background(), params)
+	err := renderer.RenderPartial(t.Context(), params)
 	require.NoError(t, err)
 	output := buffer.String()
 	assert.Contains(t, output, "Partial: /_piko/partial/card")
@@ -698,7 +697,7 @@ func TestSimpleRenderer_CollectMetadata(t *testing.T) {
 
 	renderer := newSimpleRenderer()
 	request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/", nil)
-	headers, _, err := renderer.CollectMetadata(context.Background(), request, nil, nil)
+	headers, _, err := renderer.CollectMetadata(t.Context(), request, nil, nil)
 	require.NoError(t, err)
 	assert.Empty(t, headers)
 }
@@ -710,7 +709,7 @@ func TestSimpleRenderer_RenderASTToPlainText(t *testing.T) {
 
 	t.Run("nil AST", func(t *testing.T) {
 		t.Parallel()
-		text, err := renderer.RenderASTToPlainText(context.Background(), nil)
+		text, err := renderer.RenderASTToPlainText(t.Context(), nil)
 		require.NoError(t, err)
 		assert.Equal(t, "", text)
 	})
@@ -723,7 +722,7 @@ func TestSimpleRenderer_RenderASTToPlainText(t *testing.T) {
 				{NodeType: ast_domain.NodeText, TextContent: "World"},
 			},
 		}
-		text, err := renderer.RenderASTToPlainText(context.Background(), ast)
+		text, err := renderer.RenderASTToPlainText(t.Context(), ast)
 		require.NoError(t, err)
 		assert.Equal(t, "Hello World", text)
 	})
@@ -741,7 +740,7 @@ func TestSimpleRenderer_RenderASTToPlainText(t *testing.T) {
 				},
 			},
 		}
-		text, err := renderer.RenderASTToPlainText(context.Background(), ast)
+		text, err := renderer.RenderASTToPlainText(t.Context(), ast)
 		require.NoError(t, err)
 		assert.Equal(t, "inside div", text)
 	})
@@ -758,7 +757,7 @@ func TestSimpleRenderer_RenderASTToPlainText(t *testing.T) {
 				},
 			},
 		}
-		text, err := renderer.RenderASTToPlainText(context.Background(), ast)
+		text, err := renderer.RenderASTToPlainText(t.Context(), ast)
 		require.NoError(t, err)
 		assert.Equal(t, "fragment text", text)
 	})
@@ -766,7 +765,7 @@ func TestSimpleRenderer_RenderASTToPlainText(t *testing.T) {
 	t.Run("empty AST", func(t *testing.T) {
 		t.Parallel()
 		ast := &ast_domain.TemplateAST{}
-		text, err := renderer.RenderASTToPlainText(context.Background(), ast)
+		text, err := renderer.RenderASTToPlainText(t.Context(), ast)
 		require.NoError(t, err)
 		assert.Equal(t, "", text)
 	})
@@ -903,8 +902,8 @@ func TestGenerateCacheKey(t *testing.T) {
 		entry := &PageEntry{}
 		entry.OriginalSourcePath = "pages/about.pk"
 
-		key1 := generateCacheKey(request, entry)
-		key2 := generateCacheKey(request, entry)
+		key1 := generateCacheKey(request, entry, "en", "")
+		key2 := generateCacheKey(request, entry, "en", "")
 		assert.Equal(t, key1, key2)
 		assert.Len(t, key1, 16)
 	})
@@ -918,8 +917,8 @@ func TestGenerateCacheKey(t *testing.T) {
 		entry := &PageEntry{}
 		entry.OriginalSourcePath = "pages/about.pk"
 
-		key1 := generateCacheKey(req1, entry)
-		key2 := generateCacheKey(req2, entry)
+		key1 := generateCacheKey(req1, entry, "en", "")
+		key2 := generateCacheKey(req2, entry, "en", "")
 		assert.NotEqual(t, key1, key2)
 	})
 
@@ -927,14 +926,15 @@ func TestGenerateCacheKey(t *testing.T) {
 		t.Parallel()
 
 		reqFull := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/about", nil)
-		reqFragment := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/about?_f=true", nil)
 
 		entry := &PageEntry{}
 		entry.OriginalSourcePath = "pages/about.pk"
 
-		keyFull := generateCacheKey(reqFull, entry)
-		keyFragment := generateCacheKey(reqFragment, entry)
-		assert.NotEqual(t, keyFull, keyFragment)
+		keyFull := generateCacheKey(reqFull, entry, "en", "")
+		for _, query := range []string{"_f=1", "_f=true", "_f=TRUE", "_f=t", "%5Ff=1"} {
+			reqFragment := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/about?"+query, nil)
+			assert.NotEqual(t, keyFull, generateCacheKey(reqFragment, entry, "en", ""), "query %q", query)
+		}
 	})
 
 	t.Run("different for different query params", func(t *testing.T) {
@@ -946,9 +946,23 @@ func TestGenerateCacheKey(t *testing.T) {
 		entry := &PageEntry{}
 		entry.OriginalSourcePath = "pages/about.pk"
 
-		key1 := generateCacheKey(req1, entry)
-		key2 := generateCacheKey(req2, entry)
+		key1 := generateCacheKey(req1, entry, "en", "")
+		key2 := generateCacheKey(req2, entry, "en", "")
 		assert.NotEqual(t, key1, key2)
+	})
+
+	t.Run("different for different locales and policy keys", func(t *testing.T) {
+		t.Parallel()
+
+		request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/about", nil)
+		entry := &PageEntry{}
+		entry.OriginalSourcePath = "pages/about.pk"
+
+		keyEN := generateCacheKey(request, entry, "en-GB", "v1")
+		keyFR := generateCacheKey(request, entry, "fr-FR", "v1")
+		keyV2 := generateCacheKey(request, entry, "en-GB", "v2")
+		assert.NotEqual(t, keyEN, keyFR)
+		assert.NotEqual(t, keyEN, keyV2)
 	})
 }
 
@@ -1025,7 +1039,7 @@ func TestInterpretedManifestRunner_TriggerJITCompilation_NilOrchestrator(t *test
 
 	runner := &InterpretedManifestRunner{}
 
-	runner.triggerJITCompilation(context.Background(), "pages/test.pk")
+	runner.triggerJITCompilation(t.Context(), "pages/test.pk")
 }
 
 func TestPartialJSArtefactIDsToSlice_AlreadyCovered(t *testing.T) {
@@ -1050,7 +1064,7 @@ func TestSimpleRenderer_RenderDebug_NilAST(t *testing.T) {
 		Metadata:    &templater_dto.InternalMetadata{},
 	}
 
-	err := renderer.RenderPage(context.Background(), params)
+	err := renderer.RenderPage(t.Context(), params)
 	require.NoError(t, err)
 	assert.Contains(t, buffer.String(), "AST RootNodes: 0")
 }
@@ -1074,7 +1088,7 @@ func TestSimpleRenderer_RenderPage_WithMetadata(t *testing.T) {
 		Metadata:    metadata,
 	}
 
-	err := renderer.RenderPage(context.Background(), params)
+	err := renderer.RenderPage(t.Context(), params)
 	require.NoError(t, err)
 	output := buffer.String()
 	assert.Contains(t, output, "Page: /metadata-test")
@@ -1096,7 +1110,7 @@ func TestSimpleRenderer_RenderPage_WriterError(t *testing.T) {
 		Metadata: &templater_dto.InternalMetadata{},
 	}
 
-	err := renderer.RenderPage(context.Background(), params)
+	err := renderer.RenderPage(t.Context(), params)
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "writing page render output")
 }

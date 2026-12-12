@@ -21,6 +21,6 @@
 // Budget tests are named TestAllocBudget_* and live in *_alloc_test.go files, so CI can
 // run them on their own with -run AllocBudget. Use [Assert] to fail a test whose hot path
 // allocates more than its budget, and [Measure] to report the cost without asserting.
-// Checks are skipped under the race detector and on 32-bit platforms, where allocation
-// counts differ.
+// Checks are skipped under the race detector, in safe builds and on 32-bit platforms,
+// where allocation counts differ.
 package allocbudget

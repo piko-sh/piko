@@ -149,6 +149,10 @@ static inline bool set_contains(TSCharacterRange *ranges, uint32_t len, int32_t 
   return (lookahead >= range->start && lookahead <= range->end);
 }
 
+/*
+ *  Lexer Macros
+ */
+
 #ifdef _MSC_VER
 #define UNUSED __pragma(warning(suppress : 4101))
 #else
@@ -198,6 +202,10 @@ static inline bool set_contains(TSCharacterRange *ranges, uint32_t len, int32_t 
   lexer->mark_end(lexer);
 
 #define END_STATE() return result;
+
+/*
+ *  Parse Table Macros
+ */
 
 #define SMALL_STATE(id) ((id) - LARGE_STATE_COUNT)
 
@@ -255,4 +263,4 @@ static inline bool set_contains(TSCharacterRange *ranges, uint32_t len, int32_t 
 }
 #endif
 
-#endif
+#endif  // TREE_SITTER_PARSER_H_

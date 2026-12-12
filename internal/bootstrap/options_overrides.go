@@ -19,6 +19,7 @@
 package bootstrap
 
 import (
+	"slices"
 	"strconv"
 	"time"
 
@@ -764,6 +765,36 @@ func WithE2ESourceDir(dir string) Option {
 func WithAssetsSourceDir(dir string) Option {
 	return func(c *Container) {
 		c.ensureOverrides().Paths.AssetsSourceDir = new(dir)
+	}
+}
+
+// WithSVGProjectRoots sets the directories, relative to the base directory, that the
+// build scans for the SVGs a fully dynamic piko:svg :src may name.
+//
+// An SVG inside these directories is inlined at build time; one outside them falls back
+// to a runtime lookup, which in a production build only finds SVGs under the asset and
+// component source directories. With no roots set, the asset source directory is scanned.
+// Each call replaces the roots set before it.
+//
+// Takes roots (...string) which lists the directories to scan.
+//
+// Returns Option which the bootstrap consumes when applied.
+func WithSVGProjectRoots(roots ...string) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Paths.SVGProjectRoots = slices.Clone(roots)
+	}
+}
+
+// WithMaxPageBodyBytes sets the size limit for a rendered page body.
+//
+// A body that exceeds the limit fails the request. The default is 256 MiB.
+//
+// Takes limit (int) which is the cap in bytes.
+//
+// Returns Option which the bootstrap consumes when applied.
+func WithMaxPageBodyBytes(limit int) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Network.MaxPageBodyBytes = new(limit)
 	}
 }
 

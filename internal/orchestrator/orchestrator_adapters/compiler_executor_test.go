@@ -217,7 +217,7 @@ func TestFindVariantByID(t *testing.T) {
 	t.Run("found", func(t *testing.T) {
 		t.Parallel()
 
-		v := findVariantByID(variants, "v2")
+		v := registry_dto.ActiveVariantByID(variants, "v2")
 		require.NotNil(t, v)
 		assert.Equal(t, "v2", v.VariantID)
 	})
@@ -225,14 +225,14 @@ func TestFindVariantByID(t *testing.T) {
 	t.Run("not found", func(t *testing.T) {
 		t.Parallel()
 
-		v := findVariantByID(variants, "v99")
+		v := registry_dto.ActiveVariantByID(variants, "v99")
 		assert.Nil(t, v)
 	})
 
 	t.Run("empty slice", func(t *testing.T) {
 		t.Parallel()
 
-		v := findVariantByID(nil, "v1")
+		v := registry_dto.ActiveVariantByID(nil, "v1")
 		assert.Nil(t, v)
 	})
 }

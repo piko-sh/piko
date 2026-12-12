@@ -58,4 +58,12 @@ type PdfConfig struct {
 
 	// MaxImagePixels is the maximum pixel area (width times height) of one embedded image.
 	MaxImagePixels *int `json:"maxImagePixels" yaml:"maxImagePixels" default:"100000000" env:"PIKO_PDF_MAX_IMAGE_PIXELS" flag:"pdfMaxImagePixels" usage:"Maximum pixel area of one image embedded in a PDF."`
+
+	// FontTableCacheMaxEntries is the maximum number of fonts whose parsed table directories
+	// are cached across renders.
+	FontTableCacheMaxEntries *int `json:"fontTableCacheMaxEntries" yaml:"fontTableCacheMaxEntries" default:"64" env:"PIKO_PDF_FONT_TABLE_CACHE_MAX_ENTRIES" flag:"pdfFontTableCacheMaxEntries" usage:"Maximum fonts whose parsed PDF font tables are cached."`
+
+	// FontTableCacheMaxBytes is the maximum estimated memory, in bytes, held by the parsed
+	// font table cache.
+	FontTableCacheMaxBytes *int `json:"fontTableCacheMaxBytes" yaml:"fontTableCacheMaxBytes" default:"524288" env:"PIKO_PDF_FONT_TABLE_CACHE_MAX_BYTES" flag:"pdfFontTableCacheMaxBytes" usage:"Maximum bytes held by the parsed PDF font table cache."`
 }

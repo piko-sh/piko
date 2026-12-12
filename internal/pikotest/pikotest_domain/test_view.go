@@ -20,7 +20,6 @@ package pikotest_domain
 
 import (
 	"bytes"
-	"context"
 	"io"
 	"net/http"
 	"os"
@@ -45,6 +44,12 @@ const (
 
 	// snapshotFilePermissions is the file mode for snapshot golden files.
 	snapshotFilePermissions = 0o600
+
+	// queryASTSourcePath is the source path reported in diagnostics from AST queries.
+	queryASTSourcePath = "test_view.go"
+
+	// appContainerID is the id of the element the page shell wraps the body in.
+	appContainerID = "app"
 )
 
 // TestView wraps the result of a component render and provides methods to check state,
@@ -62,6 +67,10 @@ type TestView struct {
 	// ast holds the parsed template structure for queries and rendering.
 	ast *ast_domain.TemplateAST
 
+	// directBodyTree caches the queryable tree parsed from the rendered HTML of a page
+	// compiled to a direct body, which has no RootNodes of its own; nil until first used.
+	directBodyTree *ast_domain.TemplateAST
+
 	// request holds the HTTP request for CSRF token handling during rendering.
 	request *http.Request
 
@@ -76,6 +85,11 @@ type TestView struct {
 
 	// rendered indicates whether the HTML output has been generated.
 	rendered bool
+
+	// hasDirectBody records whether the rendered component was compiled to a direct body. It
+	// is captured when the view is made, because rendering the HTML returns the template to
+	// its pool and clears its DirectBody.
+	hasDirectBody bool
 }
 
 // State returns the raw state object from the component's Render function. Use a type
@@ -111,20 +125,23 @@ func (v *TestView) AST() *ast_domain.TemplateAST {
 }
 
 // QueryAST searches the template AST for nodes matching the CSS selector. This is a
-// direct way to assert against DOM structure without rendering HTML.
+// direct way to assert against DOM structure without rendering HTML, except for a
+// component compiled to a direct body, whose rendered body HTML is parsed once and
+// queried instead.
 //
 // Takes selector (string) which specifies the CSS selector to match nodes.
 //
 // Returns *ASTQueryResult which contains the matched nodes ready for assertions.
 func (v *TestView) QueryAST(selector string) *ASTQueryResult {
-	nodes, diagnostics := ast_domain.QueryAll(v.ast, selector, "test_view.go")
+	nodes, diagnostics := ast_domain.QueryAll(v.queryTree(), selector, queryASTSourcePath)
 
 	if len(diagnostics) > 0 {
 		v.tb.Helper()
-		for _, diagnostic := range diagnostics {
-			v.tb.Errorf("CSS selector error: %s", diagnostic.Message)
+		messages := make([]string, len(diagnostics))
+		for i, diagnostic := range diagnostics {
+			messages[i] = diagnostic.Message
 		}
-		v.tb.FailNow()
+		require.Empty(v.tb, messages, "CSS selector errors: %s", strings.Join(messages, "; "))
 	}
 
 	return &ASTQueryResult{
@@ -181,9 +198,7 @@ func (v *TestView) AssertStatusCode(expected int) {
 // layer will use the default 200 OK response.
 func (v *TestView) AssertDefaultStatusCode() {
 	v.tb.Helper()
-	if v.metadata.Status != 0 {
-		v.tb.Errorf("Expected default status code (0/200), but got: %d", v.metadata.Status)
-	}
+	assert.Zero(v.tb, v.metadata.Status, "Expected default status code (0/200), but got: %d", v.metadata.Status)
 }
 
 // AssertDescription checks that the meta description matches the expected value.
@@ -207,7 +222,7 @@ func (v *TestView) AssertHasMetaTag(name, content string) {
 		}
 	}
 
-	v.tb.Errorf("Expected meta tag %s=%q not found", name, content)
+	assert.Failf(v.tb, "meta tag not found", "Expected meta tag %s=%q not found", name, content)
 }
 
 // AssertHasOGTag checks that an Open Graph tag with the given property and content
@@ -224,7 +239,7 @@ func (v *TestView) AssertHasOGTag(property, content string) {
 		}
 	}
 
-	v.tb.Errorf("Expected OG tag %s=%q not found", property, content)
+	assert.Failf(v.tb, "OG tag not found", "Expected OG tag %s=%q not found", property, content)
 }
 
 // AssertClientRedirect checks that the component requested a client-side redirect to the
@@ -277,9 +292,7 @@ func (v *TestView) AssertJSScriptURLs(expected []string) {
 // AssertHasJSScript checks that the page has at least one JavaScript script URL.
 func (v *TestView) AssertHasJSScript() {
 	v.tb.Helper()
-	if len(v.metadata.JSScriptMetas) == 0 {
-		v.tb.Error("Expected page to have at least one JS script URL, but it was empty")
-	}
+	assert.NotEmpty(v.tb, v.metadata.JSScriptMetas, "Expected page to have at least one JS script URL, but it was empty")
 }
 
 // AssertNoJSScript checks that the page does not have any client-side JavaScript scripts.
@@ -290,7 +303,7 @@ func (v *TestView) AssertNoJSScript() {
 		for i, meta := range v.metadata.JSScriptMetas {
 			urls[i] = meta.URL
 		}
-		v.tb.Errorf("Expected page to have no JS scripts, but found: %v", urls)
+		assert.Empty(v.tb, urls, "Expected page to have no JS scripts, but found: %v", urls)
 	}
 }
 
@@ -300,8 +313,7 @@ func (v *TestView) AssertNoJSScript() {
 // Takes substring (string) which is the text to look for in a script URL.
 func (v *TestView) AssertJSScriptURLContains(substring string) {
 	v.tb.Helper()
-	if len(v.metadata.JSScriptMetas) == 0 {
-		v.tb.Error("JS script URLs are empty, cannot check for substring")
+	if !assert.NotEmpty(v.tb, v.metadata.JSScriptMetas, "JS script URLs are empty, cannot check for substring") {
 		return
 	}
 	for _, meta := range v.metadata.JSScriptMetas {
@@ -313,7 +325,7 @@ func (v *TestView) AssertJSScriptURLContains(substring string) {
 	for i, meta := range v.metadata.JSScriptMetas {
 		urls[i] = meta.URL
 	}
-	v.tb.Errorf("Expected at least one JS script URL to contain %q, but got %v", substring, urls)
+	assert.Failf(v.tb, "JS script URL mismatch", "Expected at least one JS script URL to contain %q, but got %v", substring, urls)
 }
 
 // MatchSnapshot compares the rendered HTML against a golden file.
@@ -347,9 +359,7 @@ func (v *TestView) MatchSnapshot(name string) {
 	}
 
 	expected, err := os.ReadFile(snapshotFile)
-	if err != nil {
-		v.tb.Fatalf("Snapshot file not found: %s\nRun with PIKO_UPDATE_SNAPSHOTS=1 to create it", snapshotFile)
-	}
+	require.NoError(v.tb, err, "Snapshot file not found: %s\nRun with PIKO_UPDATE_SNAPSHOTS=1 to create it", snapshotFile)
 
 	assert.Equal(v.tb, string(expected), string(html),
 		"Snapshot mismatch for %s\nRun with PIKO_UPDATE_SNAPSHOTS=1 to update", name)
@@ -372,14 +382,12 @@ func (v *TestView) WriteTo(w io.Writer) (int64, error) {
 func (v *TestView) renderHTML() {
 	v.tb.Helper()
 
-	if v.renderer == nil {
-		v.tb.Fatal("Cannot render HTML: RenderService not available")
-	}
+	require.NotNil(v.tb, v.renderer, "Cannot render HTML: RenderService not available")
 
 	var buffer bytes.Buffer
 	websiteConfig := &config.WebsiteConfig{}
 
-	err := v.renderer.RenderAST(context.Background(), &buffer, nil, v.request, render_domain.RenderASTOptions{
+	err := v.renderer.RenderAST(v.tb.Context(), &buffer, nil, v.request, render_domain.RenderASTOptions{
 		PageID:     v.pageID,
 		Template:   v.ast,
 		Metadata:   &v.metadata,
@@ -387,14 +395,73 @@ func (v *TestView) renderHTML() {
 		Styling:    "",
 		SiteConfig: websiteConfig,
 		ProbeData:  nil,
+		Body:       nil,
 	})
-
-	if err != nil {
-		v.tb.Fatalf("Failed to render HTML: %v", err)
-	}
+	require.NoError(v.tb, err, "Failed to render HTML")
 
 	v.html = buffer.Bytes()
 	v.rendered = true
+}
+
+// queryTree returns the tree QueryAST searches.
+//
+// A page or partial compiled to a direct body writes its markup straight to the output
+// and carries no RootNodes, so its tree is rebuilt by rendering the view's HTML, parsing
+// it as plain HTML, and keeping only the children of the app container. The document
+// shell (head, title, meta and script tags) therefore stays out of query results, as it
+// does for a tree-built page. The parsed tree is cached for later queries.
+//
+// Returns *ast_domain.TemplateAST which is the tree to query.
+func (v *TestView) queryTree() *ast_domain.TemplateAST {
+	if v.directBodyTree != nil {
+		return v.directBodyTree
+	}
+	if !v.hasDirectBody {
+		return v.ast
+	}
+	v.tb.Helper()
+
+	document, err := ast_domain.ParseWithOptions(v.tb.Context(), string(v.HTML()), queryASTSourcePath, nil, &ast_domain.ParseOptions{
+		RawMode:                true,
+		DecodeStaticAttributes: true,
+		PreserveRawText:        false,
+	})
+	require.NoError(v.tb, err, "Failed to parse the rendered direct body for querying")
+
+	appContainer := findAppContainer(document)
+	require.NotNil(v.tb, appContainer, "Failed to find the app container in the rendered page")
+
+	document.RootNodes = appContainer.Children
+	v.directBodyTree = document
+	return v.directBodyTree
+}
+
+// findAppContainer finds the element the page shell wraps the body in. It walks the tree
+// rather than querying it, because a query caches an index of the tree that would go
+// stale once the caller replaces the tree's root nodes.
+//
+// Takes document (*ast_domain.TemplateAST) which is the parsed page.
+//
+// Returns *ast_domain.TemplateNode which is the app container, or nil when the page has
+// none.
+func findAppContainer(document *ast_domain.TemplateAST) *ast_domain.TemplateNode {
+	var container *ast_domain.TemplateNode
+	document.Walk(func(node *ast_domain.TemplateNode) bool {
+		if container != nil {
+			return false
+		}
+		if node.NodeType != ast_domain.NodeElement {
+			return true
+		}
+		for index := range node.Attributes {
+			if node.Attributes[index].Name == "id" && node.Attributes[index].Value == appContainerID {
+				container = node
+				return false
+			}
+		}
+		return true
+	})
+	return container
 }
 
 // newTestView creates a new TestView from a component render result.
@@ -418,14 +485,16 @@ func newTestView(
 	pageID string,
 ) *TestView {
 	return &TestView{
-		tb:       tb,
-		state:    state,
-		renderer: renderer,
-		ast:      ast,
-		request:  request,
-		metadata: *metadata,
-		pageID:   pageID,
-		html:     nil,
-		rendered: false,
+		tb:             tb,
+		state:          state,
+		renderer:       renderer,
+		ast:            ast,
+		request:        request,
+		directBodyTree: nil,
+		hasDirectBody:  ast != nil && ast.DirectBody != nil,
+		metadata:       *metadata,
+		pageID:         pageID,
+		html:           nil,
+		rendered:       false,
 	}
 }

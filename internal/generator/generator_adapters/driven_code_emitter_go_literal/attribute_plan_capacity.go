@@ -20,16 +20,16 @@ package driven_code_emitter_go_literal
 
 import (
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
+	"piko.sh/piko/internal/midend/midend_dto"
 )
 
 // attributeCapacity counts one slot per static or runtime attribute. Conditional runtime
 // slots can leave spare capacity.
 //
-// Takes plan (*optimisation.AttributePlan) which is the node's attribute plan.
+// Takes plan (*midend_dto.AttributePlan) which is the node's attribute plan.
 //
 // Returns int which is the Attributes capacity.
-func attributeCapacity(plan *optimisation.AttributePlan) int {
+func attributeCapacity(plan *midend_dto.AttributePlan) int {
 	return plan.StaticCount + plan.RuntimeCount
 }
 
@@ -39,10 +39,10 @@ func attributeCapacity(plan *optimisation.AttributePlan) int {
 // Runtime attributes require a private slice. Writers use a separate slice and do not
 // affect sharing.
 //
-// Takes plan (*optimisation.AttributePlan) which is the node's attribute plan.
+// Takes plan (*midend_dto.AttributePlan) which is the node's attribute plan.
 // Takes nodeType (ast_domain.NodeType) which is the type of the planned node.
 //
 // Returns bool which is true when the static slots may be hoisted into a shared slice.
-func canShareStaticSlice(plan *optimisation.AttributePlan, nodeType ast_domain.NodeType) bool {
+func canShareStaticSlice(plan *midend_dto.AttributePlan, nodeType ast_domain.NodeType) bool {
 	return nodeType == ast_domain.NodeElement && plan.StaticCount > 0 && plan.RuntimeCount == 0
 }

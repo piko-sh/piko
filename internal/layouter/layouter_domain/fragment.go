@@ -144,9 +144,10 @@ func (f *Fragment) BlockOffset(writingMode WritingModeType) float64 {
 // Takes contentWidth (float64) which is the content box width in points.
 // Takes contentHeight (float64) which is the content box height in points.
 //
-// Returns *Fragment which is the new fragment.
+// Returns *Fragment which is the new fragment, allocated from box's arena when it has
+// one.
 func newFragment(box *LayoutBox, offsetX, offsetY, contentWidth, contentHeight float64) *Fragment {
-	return &Fragment{
+	return newFragmentIn(box.arenaOrNil(), Fragment{
 		Box:           box,
 		Children:      nil,
 		OffsetX:       offsetX,
@@ -157,7 +158,7 @@ func newFragment(box *LayoutBox, offsetX, offsetY, contentWidth, contentHeight f
 		Border:        BoxEdges{},
 		Margin:        BoxEdges{},
 		replacements:  nil,
-	}
+	})
 }
 
 // newOffsetFragmentCopy creates a shallow copy of fragment placed at a new
@@ -167,9 +168,10 @@ func newFragment(box *LayoutBox, offsetX, offsetY, contentWidth, contentHeight f
 // Takes offsetX (float64) which is the new horizontal offset.
 // Takes offsetY (float64) which is the new vertical offset.
 //
-// Returns *Fragment which is the repositioned copy.
+// Returns *Fragment which is the repositioned copy, allocated from its box's arena when
+// it has one.
 func newOffsetFragmentCopy(fragment *Fragment, offsetX, offsetY float64) *Fragment {
-	return &Fragment{
+	return newFragmentIn(fragment.Box.arenaOrNil(), Fragment{
 		Box:           fragment.Box,
 		Children:      fragment.Children,
 		OffsetX:       offsetX,
@@ -180,7 +182,7 @@ func newOffsetFragmentCopy(fragment *Fragment, offsetX, offsetY float64) *Fragme
 		Border:        fragment.Border,
 		Margin:        fragment.Margin,
 		replacements:  fragment.replacements,
-	}
+	})
 }
 
 // writeFragmentsToBoxTree recursively writes Fragment results back to the corresponding

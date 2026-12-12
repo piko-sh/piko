@@ -24,7 +24,7 @@ import (
 
 	"piko.sh/goastutil"
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
+	"piko.sh/piko/internal/midend/midend_domain/analysis"
 	"piko.sh/piko/internal/typefacts"
 )
 
@@ -88,8 +88,8 @@ func (be *binaryOpEmitter) applyTypeCoercion(
 	rightGoExpr goast.Expr,
 	allStmts []goast.Stmt,
 ) coercionResult {
-	leftAnn := optimisation.AnnotationFromExpression(n.Left)
-	rightAnn := optimisation.AnnotationFromExpression(n.Right)
+	leftAnn := analysis.AnnotationFromExpression(n.Left)
+	rightAnn := analysis.AnnotationFromExpression(n.Right)
 
 	var finalLeftType *ast_domain.ResolvedTypeInfo
 	if leftAnn != nil {
@@ -150,6 +150,9 @@ func emitLogicalOperator(n *ast_domain.BinaryExpression, left, right goast.Expr,
 		}
 		return &goast.BinaryExpr{X: left, Op: token.LOR, Y: right}
 	}
+	if typed := emitTypedValueOr(n, left, right, rightStmts); typed != nil {
+		return typed
+	}
 	value := goast.NewIdent("value")
 	chooseLeft := &goast.IfStmt{
 		Init: &goast.AssignStmt{Lhs: []goast.Expr{value}, Tok: token.DEFINE, Rhs: []goast.Expr{&goast.CallExpr{Fun: goast.NewIdent("any"), Args: []goast.Expr{left}}}},
@@ -158,6 +161,69 @@ func emitLogicalOperator(n *ast_domain.BinaryExpression, left, right goast.Expr,
 	}
 	body := append([]goast.Stmt{chooseLeft}, rightStmts...)
 	return wrapWithTypeAssertion(logicalBranch("any", body, right), n.GoAnnotations)
+}
+
+// emitTypedValueOr emits a value-selecting OR without boxing its operands when the left
+// operand, the right operand and the result share one predeclared string or numeric type.
+//
+// Strings use EvaluateStringTruthiness. Numbers compare against zero. The right operand
+// runs only when the left operand is falsy.
+//
+// Takes n (*ast_domain.BinaryExpression) which is the logical OR expression.
+// Takes left (goast.Expr) which is the emitted left operand.
+// Takes right (goast.Expr) which is the emitted right operand.
+// Takes rightStmts ([]goast.Stmt) which must run only when the right operand is selected.
+//
+// Returns goast.Expr which is the typed expression, or nil when the types do not allow
+// it.
+func emitTypedValueOr(n *ast_domain.BinaryExpression, left, right goast.Expr, rightStmts []goast.Stmt) goast.Expr {
+	typeName, ok := sharedPredeclaredTypeName(n.GoAnnotations,
+		analysis.AnnotationFromExpression(n.Left), analysis.AnnotationFromExpression(n.Right))
+	if !ok {
+		return nil
+	}
+	value := goast.NewIdent("value")
+	var isTruthy goast.Expr
+	switch typefacts.BasicKind(typeName) {
+	case typefacts.KindString:
+		isTruthy = callHelper(helperEvaluateStringTruthiness, value)
+	case typefacts.KindSignedInteger, typefacts.KindUnsignedInteger, typefacts.KindFloat:
+		isTruthy = &goast.BinaryExpr{X: value, Op: token.NEQ, Y: intLit(0)}
+	default:
+		return nil
+	}
+	chooseLeft := &goast.IfStmt{
+		Init: &goast.AssignStmt{Lhs: []goast.Expr{value}, Tok: token.DEFINE, Rhs: []goast.Expr{left}},
+		Cond: isTruthy,
+		Body: &goast.BlockStmt{List: []goast.Stmt{&goast.ReturnStmt{Results: []goast.Expr{value}}}},
+	}
+	body := append([]goast.Stmt{chooseLeft}, rightStmts...)
+	return logicalBranch(typeName, body, right)
+}
+
+// sharedPredeclaredTypeName returns the predeclared type name that every annotation
+// resolves to.
+//
+// Takes annotations (...*ast_domain.GoGeneratorAnnotation) which are the annotations to
+// compare.
+//
+// Returns string which is the shared type name.
+// Returns bool which is false when an annotation is missing, is not a plain identifier,
+// or names a different type. The caller accepts only predeclared basic names, which an
+// annotation may still tag with the package that declared the value.
+func sharedPredeclaredTypeName(annotations ...*ast_domain.GoGeneratorAnnotation) (string, bool) {
+	shared := ""
+	for _, annotation := range annotations {
+		if annotation == nil || annotation.ResolvedType == nil {
+			return "", false
+		}
+		identifier, isIdent := annotation.ResolvedType.TypeExpression.(*goast.Ident)
+		if !isIdent || (shared != "" && identifier.Name != shared) {
+			return "", false
+		}
+		shared = identifier.Name
+	}
+	return shared, shared != ""
 }
 
 // isProvenBoolOr reports whether the annotator proved both operands and the result of a
@@ -169,8 +235,8 @@ func emitLogicalOperator(n *ast_domain.BinaryExpression, left, right goast.Expr,
 // itself are all annotated as bool.
 func isProvenBoolOr(n *ast_domain.BinaryExpression) bool {
 	return isAnnotatedBool(n.GoAnnotations) &&
-		isAnnotatedBool(optimisation.AnnotationFromExpression(n.Left)) &&
-		isAnnotatedBool(optimisation.AnnotationFromExpression(n.Right))
+		isAnnotatedBool(analysis.AnnotationFromExpression(n.Left)) &&
+		isAnnotatedBool(analysis.AnnotationFromExpression(n.Right))
 }
 
 // isAnnotatedBool reports whether an annotation resolves to the predeclared bool type.
@@ -179,7 +245,7 @@ func isProvenBoolOr(n *ast_domain.BinaryExpression) bool {
 //
 // Returns bool which is true when the resolved type is bool.
 func isAnnotatedBool(ann *ast_domain.GoGeneratorAnnotation) bool {
-	return ann != nil && ann.ResolvedType != nil && optimisation.IsBoolType(ann.ResolvedType.TypeExpression)
+	return ann != nil && ann.ResolvedType != nil && isBoolType(ann.ResolvedType.TypeExpression)
 }
 
 // logicalBranch wraps statements and their result in an immediately called function.
@@ -381,7 +447,7 @@ func (be *binaryOpEmitter) coerceToNumber(expression goast.Expr, ann *ast_domain
 	if ann == nil {
 		return expression, nil, nil
 	}
-	if ann.ResolvedType == nil || !optimisation.IsBoolType(ann.ResolvedType.TypeExpression) {
+	if ann.ResolvedType == nil || !isBoolType(ann.ResolvedType.TypeExpression) {
 		return expression, nil, ann.ResolvedType
 	}
 	tempVar := cachedIdent(be.emitter.nextTempName())
@@ -461,7 +527,7 @@ func resolveArithmeticResultAnnotation(n *ast_domain.BinaryExpression) *ast_doma
 		}
 	}
 
-	if leftAnn := optimisation.AnnotationFromExpression(n.Left); leftAnn != nil && leftAnn.ResolvedType != nil && leftAnn.ResolvedType.TypeExpression != nil {
+	if leftAnn := analysis.AnnotationFromExpression(n.Left); leftAnn != nil && leftAnn.ResolvedType != nil && leftAnn.ResolvedType.TypeExpression != nil {
 		if !isAnyType(leftAnn.ResolvedType.TypeExpression) {
 			return leftAnn
 		}
@@ -711,7 +777,7 @@ func hasTypeInformation(leftAnn, rightAnn *ast_domain.GoGeneratorAnnotation) boo
 //
 // Returns bool which is true if either operand has a boolean type.
 func hasBoolOperand(leftTypeInfo, rightTypeInfo *ast_domain.ResolvedTypeInfo) bool {
-	return optimisation.IsBoolType(leftTypeInfo.TypeExpression) || optimisation.IsBoolType(rightTypeInfo.TypeExpression)
+	return isBoolType(leftTypeInfo.TypeExpression) || isBoolType(rightTypeInfo.TypeExpression)
 }
 
 // isOrderedComparisonOperator reports whether operator is an ordered comparison operator
@@ -749,7 +815,7 @@ func isEqualityOperator(operator ast_domain.BinaryOp) bool {
 func typesAreComparable(leftTypeInfo, rightTypeInfo *ast_domain.ResolvedTypeInfo) bool {
 	return (isNumeric(leftTypeInfo) && isNumeric(rightTypeInfo)) ||
 		(isExpressionStringType(leftTypeInfo) && isExpressionStringType(rightTypeInfo)) ||
-		(optimisation.IsBoolType(leftTypeInfo.TypeExpression) && optimisation.IsBoolType(rightTypeInfo.TypeExpression)) ||
+		(isBoolType(leftTypeInfo.TypeExpression) && isBoolType(rightTypeInfo.TypeExpression)) ||
 		isSameComparableDefinedType(leftTypeInfo, rightTypeInfo)
 }
 

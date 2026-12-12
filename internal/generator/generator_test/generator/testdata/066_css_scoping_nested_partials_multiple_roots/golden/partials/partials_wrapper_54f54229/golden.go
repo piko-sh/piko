@@ -37,7 +37,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -56,7 +56,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_nested_card_3af0c4b0Data_nested_card_fc786bd1, partials_nested_card_3af0c4b0Meta_nested_card_fc786bd1, partials_nested_card_3af0c4b0Err_nested_card_fc786bd1 := partials_nested_card_3af0c4b0.Render(r, props_nested_card_fc786bd1)
 	if partials_nested_card_3af0c4b0Err_nested_card_fc786bd1 != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_nested_card_3af0c4b0Err_nested_card_fc786bd1.Error(), "R002", "", "Partial Render() error for partials_nested_card_3af0c4b0", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_nested_card_3af0c4b0Err_nested_card_fc786bd1}, diagnostics
 	}
 	_ = partials_nested_card_3af0c4b0Data_nested_card_fc786bd1
 	_ = partials_nested_card_3af0c4b0Meta_nested_card_fc786bd1
@@ -103,19 +103,24 @@ var (
 func init() {
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("<div p-key=\"r.0\" class=\"wrapper-header\" partial=\"partials_wrapper_54f54229\" partial_name=\"wrapper\"><h2 partial=\"partials_wrapper_54f54229\" p-key=\"r.0:0\">Wrapper Header</h2><p partial=\"partials_wrapper_54f54229\" p-key=\"r.0:1\" class=\"wrapper-description\">This text should be styled by wrapper&#39;s CSS</p></div>")
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "nested-card"}, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_wrapper_54f54229 partials_nested_card_3af0c4b0"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "wrapper nested_card"}}
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
+	staticNode_2.IsHoisted = true
 	staticNode_2.PrerenderedHTML = []byte("<h3 partial=\"partials_nested_card_3af0c4b0\" p-key=\"r.1:0\" class=\"nested-title\">Nested Card Title</h3>")
 	staticNode_3 = &pikoruntime.TemplateNode{}
 	staticNode_3.NodeType = pikoruntime.NodeElement
+	staticNode_3.IsHoisted = true
 	staticNode_3.PrerenderedHTML = []byte("<p partial=\"partials_nested_card_3af0c4b0\" p-key=\"r.1:1\" class=\"nested-content\">This text should be RED due to nested_card&#39;s scoped CSS</p>")
 	staticNode_4 = &pikoruntime.TemplateNode{}
 	staticNode_4.NodeType = pikoruntime.NodeElement
+	staticNode_4.IsHoisted = true
 	staticNode_4.PrerenderedHTML = []byte("<div partial=\"partials_nested_card_3af0c4b0\" p-key=\"r.1:2\" class=\"nested-highlight\">This should have yellow background</div>")
 	staticNode_5 = &pikoruntime.TemplateNode{}
 	staticNode_5.NodeType = pikoruntime.NodeElement
+	staticNode_5.IsHoisted = true
 	staticNode_5.PrerenderedHTML = []byte("<div p-key=\"r.2\" class=\"wrapper-footer\" partial=\"partials_wrapper_54f54229\" partial_name=\"wrapper\"><p partial=\"partials_wrapper_54f54229\" p-key=\"r.2:0\">Wrapper Footer</p></div>")
 }
 func init() {

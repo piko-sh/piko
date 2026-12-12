@@ -463,10 +463,8 @@ func newFakeServerProvider(t *testing.T, server *fakeSMTPServer) *SMTPProvider {
 
 type fakeSMTPConfig struct {
 	rejectRecipient string
-
-	noStartTLS bool
-
-	noAuth bool
+	noStartTLS      bool
+	noAuth          bool
 }
 
 type receivedMessage struct {

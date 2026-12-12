@@ -24,6 +24,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/midend/midend_dto"
 )
 
 func TestEmitCode_ReportsEmissionStatsPerCall(t *testing.T) {
@@ -35,7 +36,7 @@ func TestEmitCode_ReportsEmissionStatsPerCall(t *testing.T) {
 		CanonicalGoPackagePath: "test.com/pkg",
 		BaseDir:                "/test",
 		IsPage:                 true,
-		Policy:                 generator_dto.EmissionPolicy{EmissionSettings: generator_dto.EmissionSettings{StaticHoisting: true}},
+		Policy:                 generator_dto.EmissionPolicy{EmissionSettings: generator_dto.EmissionSettings{StaticHoisting: midend_dto.AllKinds}},
 	}
 
 	_, _, err := emitThroughStage(t.Context(), t, codeEmitter, createAnnotationResultWithAST("test_hash"), request)

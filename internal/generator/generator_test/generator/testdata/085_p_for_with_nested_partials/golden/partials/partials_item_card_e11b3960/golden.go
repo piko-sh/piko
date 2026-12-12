@@ -49,7 +49,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := Props{}
 	if propsData != nil {
@@ -68,7 +68,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_item_actions_7438833bData_item_actions_item_id_state_itemid_item_name_state_itemname_9175c418, partials_item_actions_7438833bMeta_item_actions_item_id_state_itemid_item_name_state_itemname_9175c418, partials_item_actions_7438833bErr_item_actions_item_id_state_itemid_item_name_state_itemname_9175c418 := partials_item_actions_7438833b.Render(r, props_item_actions_item_id_state_itemid_item_name_state_itemname_9175c418)
 	if partials_item_actions_7438833bErr_item_actions_item_id_state_itemid_item_name_state_itemname_9175c418 != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_item_actions_7438833bErr_item_actions_item_id_state_itemid_item_name_state_itemname_9175c418.Error(), "R002", "", "Partial Render() error for partials_item_actions_7438833b", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_item_actions_7438833bErr_item_actions_item_id_state_itemid_item_name_state_itemname_9175c418}, diagnostics
 	}
 	_ = partials_item_actions_7438833bData_item_actions_item_id_state_itemid_item_name_state_itemname_9175c418
 	_ = partials_item_actions_7438833bMeta_item_actions_item_id_state_itemid_item_name_state_itemname_9175c418

@@ -61,6 +61,10 @@ type ClientScriptTarget struct {
 	// partial scripts only.
 	PartialName string
 
+	// ScopeToken is the short token identifying the component scope. When non-empty, the
+	// script transformer exports it as __PARTIAL_ID__.
+	ScopeToken string
+
 	// Kind says what the script belongs to.
 	Kind ClientScriptKind
 }
@@ -96,11 +100,21 @@ func (t ClientScriptTarget) Validate() error {
 	}
 }
 
+// WithScopeToken returns a copy of the target with its scope token set.
+//
+// Takes token (string) which is the component's scope token.
+//
+// Returns ClientScriptTarget which carries the given scope token.
+func (t ClientScriptTarget) WithScopeToken(token string) ClientScriptTarget {
+	t.ScopeToken = token
+	return t
+}
+
 // PageScriptTarget returns the target of a page's script.
 //
 // Returns ClientScriptTarget which targets a page.
 func PageScriptTarget() ClientScriptTarget {
-	return ClientScriptTarget{Kind: ClientScriptPage, PartialName: ""}
+	return ClientScriptTarget{Kind: ClientScriptPage, PartialName: "", ScopeToken: ""}
 }
 
 // PartialScriptTarget returns the target of a partial's script.
@@ -110,7 +124,7 @@ func PageScriptTarget() ClientScriptTarget {
 //
 // Returns ClientScriptTarget which targets the named partial.
 func PartialScriptTarget(partialName string) ClientScriptTarget {
-	return ClientScriptTarget{Kind: ClientScriptPartial, PartialName: partialName}
+	return ClientScriptTarget{Kind: ClientScriptPartial, PartialName: partialName, ScopeToken: ""}
 }
 
 // ModuleScriptTarget returns the target of a plain module, such as the generated actions
@@ -118,5 +132,5 @@ func PartialScriptTarget(partialName string) ClientScriptTarget {
 //
 // Returns ClientScriptTarget which targets a module.
 func ModuleScriptTarget() ClientScriptTarget {
-	return ClientScriptTarget{Kind: ClientScriptModule, PartialName: ""}
+	return ClientScriptTarget{Kind: ClientScriptModule, PartialName: "", ScopeToken: ""}
 }

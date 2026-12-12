@@ -31,21 +31,23 @@ import (
 
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/generator/generator_domain"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/midend/midend_adapters"
+	"piko.sh/piko/internal/midend/midend_domain"
+	"piko.sh/piko/internal/midend/midend_dto"
 	"piko.sh/piko/internal/render/render_domain"
 )
 
 var (
-	dumpPasses = flag.Bool("dump-passes", false, "write each component's template dump after normalisation and after each optimisation row, with the stage report, to the test's artifact directory (kept with -artifacts)")
+	dumpPasses = flag.Bool("dump-passes", false, "write each component's template dump after normalisation and after each optimisation row, with the stage report, to the test's artefact directory (kept with -artefacts)")
 	rowMarkers = []struct {
-		row    optimisation.PassName
+		row    midend_dto.PassID
 		marker string
 	}{
-		{row: optimisation.HoistStaticSubtrees, marker: "[HOISTED]"},
-		{row: optimisation.PrerenderStaticSubtrees, marker: "[PRERENDERED "},
-		{row: optimisation.FoldClassObjects, marker: "classParts("},
-		{row: optimisation.FoldStyleObjects, marker: "styleDeclarations("},
+		{row: midend_dto.PassFoldClassObjects, marker: "classParts("},
+		{row: midend_dto.PassFoldStyleObjects, marker: "styleDeclarations("},
+		{row: midend_dto.PassHoistStaticSubtrees, marker: "[HOISTED]"},
+		{row: midend_dto.PassPrerenderStaticSubtrees, marker: "[PRERENDERED "},
 	}
 )
 
@@ -56,43 +58,49 @@ func assertStageProperties(t *testing.T, policy generator_dto.EmissionPolicy, ar
 			continue
 		}
 		component := artefact.Component
-		selected, err := optimisation.Select(policy, optimisation.ComponentKindOf(generator_dto.GenerateRequest{
+		kind := generator_dto.ComponentKindOf(generator_dto.GenerateRequest{
 			IsPage: component.IsPage, IsEmail: component.IsEmail, IsPdf: component.IsPdf,
-		}))
-		require.NoError(t, err)
-		input := optimisation.Input{
-			Template:          artefact.Result.AnnotatedAST,
-			MainComponent:     component,
-			ClientScripts:     artefact.Result.ClientScriptFacts,
-			ComponentHash:     component.HashedName,
-			StripHTMLComments: policy.StripHTMLComments,
+		})
+		midendPolicy := generator_domain.MidendPolicyFromEmissionSettings(policy.EmissionSettings)
+		require.NoError(t, midend_domain.ValidatePolicy(midendPolicy))
+
+		req := midend_dto.CompileRequest{
+			Template:      artefact.Result.AnnotatedAST,
+			MainComponent: component,
+			ClientScripts: artefact.Result.ClientScriptFacts,
+			Policy:        midendPolicy,
+			Kind:          kind,
 		}
 		if artefact.Result.VirtualModule != nil {
-			input.Components = artefact.Result.VirtualModule.ComponentsByHash
+			req.Components = artefact.Result.VirtualModule.ComponentsByHash
 		}
-		frozen := dumpTemplate(t, input.Template)
+		frozen := dumpTemplate(t, req.Template)
 
-		full := runStageWith(t, input, selected)
-		assert.Equal(t, dumpTemplate(t, full.Template), dumpTemplate(t, runStageWith(t, input, selected).Template), "%s: two runs differ", component.HashedName)
+		full := runStageWithPolicy(t, req, midendPolicy)
+		assert.Equal(t, dumpTemplate(t, full.Tree.Template), dumpTemplate(t, runStageWithPolicy(t, req, midendPolicy).Tree.Template), "%s: two runs differ", component.HashedName)
 
-		previous := runStageWith(t, input, optimisation.NoPasses)
+		basePolicy := midendPolicy
+		basePolicy.StaticHoisting = midend_dto.NoKinds
+		basePolicy.Prerendering = midend_dto.NoKinds
+		basePolicy.FoldClassObjects = midend_dto.NoKinds
+		basePolicy.FoldStyleObjects = midend_dto.NoKinds
+
+		previous := runStageWithPolicy(t, req, basePolicy)
 		stages := []stageDump{{name: "normalise", result: previous}}
-		prefix := optimisation.NoPasses
+		prefix := basePolicy
 		for _, row := range rowMarkers {
-			if !selected.Has(row.row) {
+			if !passEnabledForKind(midendPolicy, row.row, kind) {
 				continue
 			}
-			prefix |= 1 << row.row
-			current := runStageWith(t, input, prefix)
+			prefix = enablePassForKind(prefix, row.row, kind)
+			current := runStageWithPolicy(t, req, prefix)
 			assertRowShowsAndKeepsEarlierRows(t, component.HashedName, row.row, previous, current)
-			added := prefix.DifferencesFrom(previous.Passes)
-			require.Len(t, added, 1)
-			stages = append(stages, stageDump{name: added[0], result: current})
+			stages = append(stages, stageDump{name: string(row.row), result: current})
 			previous = current
 		}
-		assert.Equal(t, dumpTemplate(t, full.Template), dumpTemplate(t, previous.Template), "%s: the rows applied one by one differ from one run", component.HashedName)
+		assert.Equal(t, dumpTemplate(t, full.Tree.Template), dumpTemplate(t, previous.Tree.Template), "%s: the rows applied one by one differ from one run", component.HashedName)
 
-		assert.Equal(t, frozen, dumpTemplate(t, input.Template), "%s: the stage wrote the shared annotated template", component.HashedName)
+		assert.Equal(t, frozen, dumpTemplate(t, req.Template), "%s: the stage wrote the shared annotated template", component.HashedName)
 		for _, row := range rowMarkers {
 			assert.NotContains(t, frozen, row.marker, "%s: an annotated template carries a stage form", component.HashedName)
 		}
@@ -103,31 +111,74 @@ func assertStageProperties(t *testing.T, policy generator_dto.EmissionPolicy, ar
 }
 
 type stageDump struct {
-	result *optimisation.Result
+	result *midend_dto.CompileResult
 	name   string
 }
 
-func assertRowShowsAndKeepsEarlierRows(t *testing.T, componentName string, row optimisation.PassName, before, after *optimisation.Result) {
-	t.Helper()
-	beforeDump, afterDump := dumpTemplate(t, before.Template), dumpTemplate(t, after.Template)
-	if after.Report.Rewrites[row] > 0 {
-		assert.NotEqual(t, beforeDump, afterDump, "%s: row %d reports %d rewrites but the tree did not change", componentName, row, after.Report.Rewrites[row])
-	} else {
-		assert.Equal(t, beforeDump, afterDump, "%s: row %d reports no rewrite but the tree changed", componentName, row)
+func passEnabledForKind(policy midend_dto.Policy, id midend_dto.PassID, kind midend_dto.ComponentKind) bool {
+	if policy.IsPassDisabled(id) {
+		return false
 	}
-	for _, earlier := range rowMarkers {
-		if earlier.row >= row {
-			break
-		}
-		assert.Equal(t, strings.Count(beforeDump, earlier.marker), strings.Count(afterDump, earlier.marker), "%s: row %d changed the result of row %d", componentName, row, earlier.row)
-		assert.Equal(t, before.Report.Rewrites[earlier.row], after.Report.Rewrites[earlier.row])
+	switch id {
+	case midend_dto.PassFoldClassObjects:
+		return policy.FoldClassObjects.Has(kind)
+	case midend_dto.PassFoldStyleObjects:
+		return policy.FoldStyleObjects.Has(kind)
+	case midend_dto.PassHoistStaticSubtrees:
+		return policy.StaticHoisting.Has(kind)
+	case midend_dto.PassPrerenderStaticSubtrees:
+		return policy.Prerendering.Has(kind)
+	default:
+		return false
 	}
 }
 
-func runStageWith(t *testing.T, input optimisation.Input, passes optimisation.Set) *optimisation.Result {
+func enablePassForKind(policy midend_dto.Policy, id midend_dto.PassID, kind midend_dto.ComponentKind) midend_dto.Policy {
+	kinds := midend_dto.KindsOf(kind)
+	switch id {
+	case midend_dto.PassFoldClassObjects:
+		policy.FoldClassObjects |= kinds
+	case midend_dto.PassFoldStyleObjects:
+		policy.FoldStyleObjects |= kinds
+	case midend_dto.PassHoistStaticSubtrees:
+		policy.StaticHoisting |= kinds
+	case midend_dto.PassPrerenderStaticSubtrees:
+		policy.Prerendering |= kinds
+	}
+	return policy
+}
+
+func passRewrites(result *midend_dto.CompileResult, id midend_dto.PassID) int {
+	for _, report := range result.PassReports {
+		if report.Pass == id {
+			return report.Rewrites
+		}
+	}
+	return 0
+}
+
+func assertRowShowsAndKeepsEarlierRows(t *testing.T, componentName string, row midend_dto.PassID, before, after *midend_dto.CompileResult) {
 	t.Helper()
-	input.Passes = passes
-	result, err := optimisation.Run(t.Context(), render_domain.NewRenderOrchestrator(nil, nil, nil, nil), input)
+	beforeDump, afterDump := dumpTemplate(t, before.Tree.Template), dumpTemplate(t, after.Tree.Template)
+	if rewrites := passRewrites(after, row); rewrites > 0 {
+		assert.NotEqual(t, beforeDump, afterDump, "%s: row %s reports %d rewrites but the tree did not change", componentName, row, rewrites)
+	} else {
+		assert.Equal(t, beforeDump, afterDump, "%s: row %s reports no rewrite but the tree changed", componentName, row)
+	}
+	for _, earlier := range rowMarkers {
+		if earlier.row == row {
+			break
+		}
+		assert.Equal(t, strings.Count(beforeDump, earlier.marker), strings.Count(afterDump, earlier.marker), "%s: row %s changed the result of row %s", componentName, row, earlier.row)
+		assert.Equal(t, passRewrites(before, earlier.row), passRewrites(after, earlier.row))
+	}
+}
+
+func runStageWithPolicy(t *testing.T, req midend_dto.CompileRequest, policy midend_dto.Policy) *midend_dto.CompileResult {
+	t.Helper()
+	req.Policy = policy
+	renderer := midend_adapters.NewStaticRendererAdapter(render_domain.NewRenderOrchestrator(nil, nil, nil, nil))
+	result, err := midend_domain.Compile(t.Context(), midend_domain.DefaultCompilerDependencies(renderer), req)
 	require.NoError(t, err)
 	return result
 }
@@ -142,7 +193,7 @@ func writeStageDumps(t *testing.T, componentName string, stages []stageDump) {
 	directory := filepath.Join(t.ArtifactDir(), componentName)
 	require.NoError(t, os.MkdirAll(directory, 0o750))
 	for index, stage := range stages {
-		content := fmt.Sprintf("%s\nrewrites %v refused %v\n", dumpTemplate(t, stage.result.Template), stage.result.Report.Rewrites, stage.result.Report.Refused)
+		content := fmt.Sprintf("%s\nreports %+v\n", dumpTemplate(t, stage.result.Tree.Template), stage.result.PassReports)
 		path := filepath.Join(directory, fmt.Sprintf("%02d-%s.dump", index, stage.name))
 		require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
 	}

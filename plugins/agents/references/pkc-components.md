@@ -75,9 +75,9 @@ const state = {
 
 ### State variable naming: use snake_case
 
-State variables use snake_case (not camelCase) because:
+Use snake_case for state variables (not camelCase) because:
 
-1. **Two-way attribute sync**: State auto-syncs to HTML attributes. camelCase is converted to kebab-case (`isActive` → `is-active`). Snake_case (`is_active`) is valid as both identifier and attribute name.
+1. **Attribute sync**: State keys match their HTML attribute names. HTML lowercases attribute names in markup, so a key such as `is_active` works unchanged in JavaScript, HTML and CSS selectors.
 2. **CSS styling via attributes**:
 
 ```css
@@ -412,7 +412,7 @@ function handle_click(event) {
 
 - **Using `{{ }}` inside attributes** - `{{ }}` is ONLY for text content between tags. For dynamic attributes use `:` prefix: `:href="state.url"`. Never write `href="{{ state.url }}"` or `href={{ state.url }}`
 - Putting `name` or `enable` on `<script>` instead of `<template>` (they live on `<template>`; `<script>` only takes `lang`)
-- Using camelCase for state variables (attributes become kebab-case - use snake_case)
+- Using camelCase for state keys that sync with HTML attributes
 - Trying to nest PKC components inside each other's templates (use slots instead)
 - Using `<piko:slot>` instead of `<slot>` (PKC uses Web Component slots, not server slots)
 - Using Vue/React patterns (`v-if`, `useState`, `@click`) instead of Piko directives

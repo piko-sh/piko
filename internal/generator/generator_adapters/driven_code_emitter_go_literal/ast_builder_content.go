@@ -33,8 +33,8 @@ import (
 	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 )
 
-// buildInitialRenderCall creates the AST statements for the initial render call block:
-// `pageData, pageMeta, renderErr := Render(r, props)`.
+// buildInitialRenderCall builds the initial render call and its prop fallbacks. Only
+// collection pages declare the __metadata variable used by those fallbacks.
 //
 // Takes request (generator_dto.GenerateRequest) which specifies the component to render.
 // Takes result (*annotator_dto.AnnotationResult) which provides the annotated virtual
@@ -53,7 +53,10 @@ func (*astBuilder) buildInitialRenderCall(
 
 	propsTypeExpr, propsVarInit := extractPropsTypeFromComponent(mainComponent)
 
-	collectionPropStmts := buildCollectionPropsFallbacks(mainComponent, request.CollectionName, propsTypeExpr)
+	var collectionPropStmts []goast.Stmt
+	if len(request.VirtualInstances) > 0 {
+		collectionPropStmts = buildCollectionPropsFallbacks(mainComponent, request.CollectionName, propsTypeExpr)
+	}
 	queryFallbackStmts := buildQueryParamFallbacks(mainComponent)
 	statements := make([]goast.Stmt, 0, propsSetupStmtCount+len(collectionPropStmts)+len(queryFallbackStmts)+renderCallStmtCount)
 	statements = append(statements,
@@ -420,6 +423,34 @@ func buildCustomTagsStaticVar(tags []string) (*goast.GenDecl, string) {
 // Returns []goast.Stmt which contains the variable definition and return statement, ready
 // for code generation.
 func buildReturnStatement(result *annotator_dto.AnnotationResult, customTagsVarName string) []goast.Stmt {
+	internalMetaLit := buildInternalMetadataLiteral(result, customTagsVarName)
+
+	var statements []goast.Stmt
+	if result.SitemapNoindex {
+		statements = append(statements, buildNoindexDefaultStatement())
+	}
+
+	return append(statements,
+		defineAndAssign("internalMetaResult", internalMetaLit),
+		&goast.ReturnStmt{
+			Results: []goast.Expr{
+				cachedIdent("rootAST"),
+				cachedIdent("internalMetaResult"),
+				cachedIdent(DiagnosticsVarName),
+			},
+		},
+	)
+}
+
+// buildInternalMetadataLiteral constructs the pikoruntime.InternalMetadata composite
+// literal shared by BuildAST and RenderDirect.
+//
+// Takes result (*annotator_dto.AnnotationResult) which provides asset references and
+// captcha flags.
+// Takes customTagsVarName (string) which names the package-level customTags slice.
+//
+// Returns *goast.CompositeLit which builds the InternalMetadata value.
+func buildInternalMetadataLiteral(result *annotator_dto.AnnotationResult, customTagsVarName string) *goast.CompositeLit {
 	var assetRefsValue goast.Expr
 	if len(result.AssetRefs) == 0 {
 		assetRefsValue = cachedIdent(GoKeywordNil)
@@ -450,26 +481,10 @@ func buildReturnStatement(result *annotator_dto.AnnotationResult, customTagsVarN
 		metadataFields = append(metadataFields,
 			&goast.KeyValueExpr{Key: cachedIdent("UsesCaptcha"), Value: cachedIdent("true")})
 	}
-	internalMetaLit := &goast.CompositeLit{
+	return &goast.CompositeLit{
 		Type: &goast.SelectorExpr{X: cachedIdent(runtimePackageName), Sel: cachedIdent(identInternalMetadata)},
 		Elts: metadataFields,
 	}
-
-	var statements []goast.Stmt
-	if result.SitemapNoindex {
-		statements = append(statements, buildNoindexDefaultStatement())
-	}
-
-	return append(statements,
-		defineAndAssign("internalMetaResult", internalMetaLit),
-		&goast.ReturnStmt{
-			Results: []goast.Expr{
-				cachedIdent("rootAST"),
-				cachedIdent("internalMetaResult"),
-				cachedIdent(DiagnosticsVarName),
-			},
-		},
-	)
 }
 
 // buildNoindexDefaultStatement emits the guard that defaults a p-noindex page's robots
@@ -531,7 +546,7 @@ func buildUnusedVarAcknowledgements(isCollectionPage bool) []goast.Stmt {
 }
 
 // buildContextCancellationCheck emits an early return with render metadata when the
-// request context has been canceled.
+// request context has been cancelled.
 //
 // Returns goast.Stmt which checks for cancellation before rendering.
 func buildContextCancellationCheck() goast.Stmt {

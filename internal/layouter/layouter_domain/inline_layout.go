@@ -292,7 +292,7 @@ func (c *inlineLayoutContext) layoutNonTextChild(ctx context.Context, child *Lay
 
 	for _, grandchild := range child.Children {
 		if grandchild.Type == BoxTextRun {
-			c.layoutTextChild(grandchild, &child.Style, effectiveVA)
+			c.layoutTextChild(ctx, grandchild, &child.Style, effectiveVA)
 		} else {
 			c.layoutNonTextChild(ctx, grandchild, &child.Style, effectiveVA)
 		}
@@ -397,7 +397,7 @@ func (c *inlineLayoutContext) layoutUnwrappedTextRun(child *LayoutBox, totalWidt
 // vertical-align sub/super/text-top/text-bottom.
 // Takes effectiveVA (VerticalAlignType) which is the alignment to apply.
 func (c *inlineLayoutContext) layoutEllipsisTextRun(
-	child *LayoutBox, font FontDescriptor, fontSize, _, textLineHeight float64,
+	ctx context.Context, child *LayoutBox, font FontDescriptor, fontSize, textLineHeight float64,
 	parentMetrics FontMetrics, effectiveVA VerticalAlignType,
 ) {
 	direction := child.Style.Direction
@@ -406,15 +406,26 @@ func (c *inlineLayoutContext) layoutEllipsisTextRun(
 	targetWidth := c.effectiveAvailableWidth() - c.cursorX - ellipsisWidth
 
 	clusters := c.fontMetrics.SplitGraphemeClusters(child.Text)
-	truncated := ""
-	for _, cluster := range clusters {
-		candidate := truncated + cluster
-		candidateWidth := c.fontMetrics.MeasureText(font, fontSize, candidate, direction)
-		if candidateWidth > targetWidth {
-			break
+	bestCount := 0
+	if targetWidth >= 0 && len(clusters) > 0 {
+		low := 1
+		high := len(clusters)
+		for low <= high {
+			if ctx.Err() != nil {
+				break
+			}
+			mid := low + (high-low)/2
+			candidate := strings.Join(clusters[:mid], "")
+			candidateWidth := c.fontMetrics.MeasureText(font, fontSize, candidate, direction)
+			if candidateWidth <= targetWidth {
+				bestCount = mid
+				low = mid + 1
+			} else {
+				high = mid - 1
+			}
 		}
-		truncated = candidate
 	}
+	truncated := strings.Join(clusters[:bestCount], "")
 
 	child.Text = truncated + ellipsis
 	glyphs, displayWidth := c.fontMetrics.ShapeAndMeasureText(font, fontSize, child.Text, direction)
@@ -524,7 +535,10 @@ func (c *inlineLayoutContext) preprocessTextChild(child *LayoutBox) bool {
 // used to resolve parent font metrics for vertical-align sub/super/text-top/text-bottom.
 // Takes inheritedVA (VerticalAlignType) which is the vertical-align value propagated from
 // an enclosing inline wrapper.
-func (c *inlineLayoutContext) layoutTextChild(child *LayoutBox, parentStyle *ComputedStyle, inheritedVA VerticalAlignType) {
+func (c *inlineLayoutContext) layoutTextChild(ctx context.Context, child *LayoutBox, parentStyle *ComputedStyle, inheritedVA VerticalAlignType) {
+	if ctx.Err() != nil {
+		return
+	}
 	if strings.Contains(child.Text, tabChar) && len(child.Style.TabStops) > 0 {
 		c.layoutTextWithTabStops(child, parentStyle, inheritedVA)
 		return
@@ -550,8 +564,7 @@ func (c *inlineLayoutContext) layoutTextChild(child *LayoutBox, parentStyle *Com
 	halfLeading := (textLineHeight - fontLineHeight) / 2
 	child.BaselineOffset = halfLeading + metrics.Ascent
 
-	runs := splitIntoBidiRuns(child.Text, child.Style.Direction, child.Style.UnicodeBidi)
-	direction := resolveRunDirection(runs, child.Style.Direction)
+	direction := resolveTextRunDirection(child.Text, child.Style.Direction, child.Style.UnicodeBidi)
 
 	glyphs, totalWidth := c.fontMetrics.ShapeAndMeasureText(font, fontSize, child.Text, direction)
 	child.Glyphs = glyphs
@@ -563,16 +576,16 @@ func (c *inlineLayoutContext) layoutTextChild(child *LayoutBox, parentStyle *Com
 	effectiveVA := resolveEffectiveVerticalAlign(child.Style.VerticalAlign, inheritedVA)
 
 	if c.isEllipsisMode && c.overflowsLine(c.cursorX+totalWidth) {
-		c.layoutEllipsisTextRun(child, font, fontSize, totalWidth, textLineHeight, parentMetrics, effectiveVA)
+		c.layoutEllipsisTextRun(ctx, child, font, fontSize, textLineHeight, parentMetrics, effectiveVA)
 		return
 	}
 
 	if !c.wrapsText || !c.overflowsLine(c.cursorX+totalWidth) {
 		c.layoutUnwrappedTextRun(child, totalWidth, textLineHeight, parentMetrics, effectiveVA)
 	} else if child.Style.WordBreak == WordBreakBreakAll {
-		c.layoutCharacterBreakTextRun(child, font, fontSize, textLineHeight, parentMetrics, effectiveVA)
+		c.layoutCharacterBreakTextRun(ctx, child, font, fontSize, textLineHeight, parentMetrics, effectiveVA)
 	} else {
-		c.layoutWrappedTextRun(child, font, fontSize, totalWidth, textLineHeight, parentMetrics, effectiveVA)
+		c.layoutWrappedTextRun(ctx, child, font, fontSize, textLineHeight, parentMetrics, effectiveVA)
 	}
 }
 
@@ -724,7 +737,6 @@ func (c *inlineLayoutContext) layoutTextWithTabStops(child *LayoutBox, parentSty
 	child.BaselineOffset = halfLeading + metrics.Ascent
 
 	direction := child.Style.Direction
-	segments := strings.Split(child.Text, tabChar)
 	stops := child.Style.TabStops
 	stopIndex := 0
 
@@ -738,9 +750,10 @@ func (c *inlineLayoutContext) layoutTextWithTabStops(child *LayoutBox, parentSty
 		EffectiveVA:    resolveEffectiveVerticalAlign(child.Style.VerticalAlign, inheritedVA),
 	}
 
-	for i, segment := range segments {
+	segmentIndex := 0
+	for segment := range strings.SplitSeq(child.Text, tabChar) {
 		shaped := c.shapeTabText(segment, params)
-		if i > 0 && stopIndex < len(stops) {
+		if segmentIndex > 0 && stopIndex < len(stops) {
 			stop := stops[stopIndex]
 			stopIndex++
 
@@ -753,6 +766,7 @@ func (c *inlineLayoutContext) layoutTextWithTabStops(child *LayoutBox, parentSty
 		if segment != "" {
 			c.emitTabSegment(segment, shaped, params)
 		}
+		segmentIndex++
 	}
 
 	if textLineHeight > c.currentLineHeight {
@@ -916,7 +930,7 @@ func layoutInlineContent(ctx context.Context, container *LayoutBox, input layout
 			inlineLayoutCtx.layoutNonTextChild(ctx, child, &container.Style, VerticalAlignBaseline)
 			continue
 		}
-		inlineLayoutCtx.layoutTextChild(child, &container.Style, VerticalAlignBaseline)
+		inlineLayoutCtx.layoutTextChild(ctx, child, &container.Style, VerticalAlignBaseline)
 	}
 
 	inlineLayoutCtx.flushLine()
@@ -927,7 +941,7 @@ func layoutInlineContent(ctx context.Context, container *LayoutBox, input layout
 		mirrorInlineLines(inlineLayoutCtx.lines, inlineLayoutCtx.availableWidth, contentOffsetX)
 	}
 
-	lineFragments, totalHeight := buildLineFragments(inlineLayoutCtx.lines)
+	lineFragments, totalHeight := buildLineFragments(inlineLayoutCtx.lines, input.Arena)
 
 	result := newFormattingContextResult(
 		lineFragments,
@@ -964,14 +978,15 @@ func applyChildReplacements(box *LayoutBox, replacements map[*LayoutBox][]*Layou
 // total content height.
 //
 // Takes lines ([]lineBox) which holds the completed line boxes.
+// Takes arena (*LayoutArena) which owns the new fragment slices when provided.
 //
 // Returns []*Fragment which holds the constructed fragment trees.
 // Returns float64 which is the total content height.
-func buildLineFragments(lines []lineBox) ([]*Fragment, float64) {
-	lineFragments := make([]*Fragment, 0, len(lines))
+func buildLineFragments(lines []lineBox, arena *LayoutArena) ([]*Fragment, float64) {
+	lineFragments := newFragmentSliceIn(arena, len(lines))
 	totalHeight := 0.0
 	for _, line := range lines {
-		lineChildren := make([]*Fragment, 0, len(line.items))
+		lineChildren := newFragmentSliceIn(arena, len(line.items))
 		for _, item := range line.items {
 			item.fragment.OffsetY -= line.y
 			lineChildren = append(lineChildren, item.fragment)

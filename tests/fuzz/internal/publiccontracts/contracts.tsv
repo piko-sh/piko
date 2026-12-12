@@ -16,6 +16,7 @@ fbs	wdk/fbs	tests/fuzz/internal/publiccontracts/testdata/fbs.go	TestPublicSchema
 formatter	wdk/formatter	tests/fuzz/internal/publiccontracts/testdata/formatter.go	TestPublicFormatContract	format a compact template twice and preserve its meaningful text	in-process formatter	overlay
 goroutine	wdk/goroutine	wdk/goroutine/safecall_test.go	TestSafeCall_RecoversPanic	run a panicking callback through the recovery facade	in-process callback	package-test
 highlight	wdk/highlight/highlight_chroma	wdk/highlight/highlight_chroma/highlighter_test.go	TestHighlighter_Highlight	highlight a code fragment and inspect the expected HTML	local Chroma assets	package-test
+http	wdk/http	wdk/http/facade_test.go	TestDefault_BuildsStdlibServerAdapter	build the default net/http server adapter and verify shutdown before serving is a no-op	in-process stdlib provider	package-test
 interp	wdk/interp/interp_piko_symbols	wdk/interp/interp_piko_symbols/provider_test.go	TestProviderFunctionsAreCallable	load exported functions and call reflected symbols	generated Piko symbol table	package-test
 json	wdk/json	tests/fuzz/internal/publiccontracts/testdata/json.go	TestPublicJSONContract	round-trip Unicode and reject malformed JSON	in-process JSON backend	overlay
 lifecycle	wdk/lifecycle	tests/fuzz/internal/publiccontracts/testdata/lifecycle.go	TestPublicShutdownContract	register a named cleanup through the public facade and execute it once	private process shutdown manager	overlay

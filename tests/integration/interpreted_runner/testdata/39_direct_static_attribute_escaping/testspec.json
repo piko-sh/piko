@@ -1,0 +1,7 @@
+{
+  "description": "Static attributes holding \", &, <, > and ' (for example config='{\"a\":1}') on static elements, on elements with dynamic attributes, and inside p-for, plus dynamic values with the same characters.",
+  "requestURL": "/main",
+  "expectedStatus": 200,
+  "shouldError": false,
+  "isFragment": false
+}

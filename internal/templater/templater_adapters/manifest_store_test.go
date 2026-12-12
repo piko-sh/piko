@@ -520,7 +520,7 @@ func TestFindErrorPage(t *testing.T) {
 	})
 }
 
-func TestNewManifestStore_NamesThePartialOfEachPageScript(t *testing.T) {
+func TestLoadManifestStore_NamesThePartialOfEachPageScript(t *testing.T) {
 	t.Parallel()
 
 	const (
@@ -567,7 +567,7 @@ func TestNewManifestStore_NamesThePartialOfEachPageScript(t *testing.T) {
 				PartialScripts: tt.partialScripts,
 			}
 
-			store, err := NewManifestStore(t.Context(), staticManifestProvider{manifest: manifest})
+			store, err := LoadManifestStore(t.Context(), staticManifestProvider{manifest: manifest})
 			require.NoError(t, err)
 
 			entry, found := store.GetPageEntry("pages/home.pk")

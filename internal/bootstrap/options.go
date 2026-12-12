@@ -34,6 +34,7 @@ import (
 	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/config/config_domain"
 	"piko.sh/piko/internal/crypto/crypto_domain"
+	"piko.sh/piko/internal/daemon/daemon_domain"
 	"piko.sh/piko/internal/daemon/daemon_dto"
 	"piko.sh/piko/internal/daemon/daemon_frontend"
 	"piko.sh/piko/internal/email/email_domain"
@@ -43,6 +44,8 @@ import (
 	"piko.sh/piko/internal/inspector/inspector_domain"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/markdown/markdown_domain"
+	"piko.sh/piko/internal/midend/midend_domain"
+	"piko.sh/piko/internal/midend/midend_dto"
 	"piko.sh/piko/internal/monitoring/monitoring_adapters"
 	"piko.sh/piko/internal/monitoring/monitoring_domain"
 	"piko.sh/piko/internal/orchestrator/orchestrator_domain"
@@ -111,12 +114,14 @@ func WithPort(port int) Option {
 // If the bus implements a shutdown interface (Close, Shutdown, or Stop), it will be
 // registered for graceful shutdown.
 //
-// Takes bus (EventBus) which specifies the event bus to use.
+// Takes bus (orchestrator_domain.EventBus) which specifies the event bus to use.
 //
 // Returns Option which configures the container to use the given event bus.
 func WithEventBus(bus orchestrator_domain.EventBus) Option {
 	return func(c *Container) {
-		c.eventBusOverride = bus
+		if !c.applyServiceOverride(serviceNameEventBus, bus, func() { c.eventBusOverride = bus }) {
+			return
+		}
 		registerCloseableForShutdown(c.GetAppContext(), "EventBus", bus)
 	}
 }
@@ -126,12 +131,14 @@ func WithEventBus(bus orchestrator_domain.EventBus) Option {
 // If the service has a shutdown method (Close, Shutdown, or Stop), it will be registered
 // for graceful shutdown.
 //
-// Takes service (RegistryService) which is the registry service to use.
+// Takes service (registry_domain.RegistryService) which is the registry service to use.
 //
 // Returns Option which sets up the container to use the provided service.
 func WithRegistryService(service registry_domain.RegistryService) Option {
 	return func(c *Container) {
-		c.registryServiceOverride = service
+		if !c.applyServiceOverride(serviceNameRegistry, service, func() { c.registryServiceOverride = service }) {
+			return
+		}
 		registerCloseableForShutdown(c.GetAppContext(), "RegistryService", service)
 	}
 }
@@ -146,7 +153,9 @@ func WithRegistryService(service registry_domain.RegistryService) Option {
 // Returns Option which sets up the container with the custom service.
 func WithCapabilityService(service capabilities.Service) Option {
 	return func(c *Container) {
-		c.capabilityServiceOverride = service
+		if !c.applyServiceOverride(serviceNameCapability, service, func() { c.capabilityServiceOverride = service }) {
+			return
+		}
 		registerCloseableForShutdown(c.GetAppContext(), "CapabilityService", service)
 	}
 }
@@ -156,12 +165,15 @@ func WithCapabilityService(service capabilities.Service) Option {
 // If the service has a shutdown method (Close, Shutdown, or Stop), it will be added to
 // the list of services that are closed when the application stops.
 //
-// Takes service (OrchestratorService) which is the custom service to use.
+// Takes service (orchestrator_domain.OrchestratorService) which is the custom service to
+// use.
 //
 // Returns Option which sets the container to use the given service.
 func WithOrchestratorService(service orchestrator_domain.OrchestratorService) Option {
 	return func(c *Container) {
-		c.orchestratorServiceOverride = service
+		if !c.applyServiceOverride(serviceNameOrchestrator, service, func() { c.orchestratorServiceOverride = service }) {
+			return
+		}
 		registerCloseableForShutdown(c.GetAppContext(), "OrchestratorService", service)
 	}
 }
@@ -176,7 +188,9 @@ func WithOrchestratorService(service orchestrator_domain.OrchestratorService) Op
 // Returns Option which sets up the container to use the provided service.
 func WithI18nService(service i18n_domain.Service) Option {
 	return func(c *Container) {
-		c.i18nServiceOverride = service
+		if !c.applyServiceOverride(serviceNameI18n, service, func() { c.i18nServiceOverride = service }) {
+			return
+		}
 		registerCloseableForShutdown(c.GetAppContext(), "I18nService", service)
 	}
 }
@@ -191,7 +205,9 @@ func WithI18nService(service i18n_domain.Service) Option {
 // Returns Option which configures the container with the given service.
 func WithEmailService(service email_domain.Service) Option {
 	return func(c *Container) {
-		c.emailServiceOverride = service
+		if !c.applyServiceOverride(serviceNameEmail, service, func() { c.emailServiceOverride = service }) {
+			return
+		}
 		registerCloseableForShutdown(c.GetAppContext(), "EmailService", service)
 	}
 }
@@ -1417,6 +1433,21 @@ func WithResolver(resolver resolver_domain.ResolverPort) Option {
 	}
 }
 
+// WithHTTPServerProvider sets the HTTP server engine used for the main server in every
+// run mode, including development.
+//
+// The default is the Go standard library net/http server. The health probe server and the
+// HTTPS redirect server always use net/http.
+//
+// Takes provider (daemon_domain.HTTPServerProvider) which builds the main server adapter.
+//
+// Returns Option which configures the container's HTTP server provider.
+func WithHTTPServerProvider(provider daemon_domain.HTTPServerProvider) Option {
+	return func(c *Container) {
+		c.SetHTTPServerProvider(provider)
+	}
+}
+
 // WithSandboxFactory sets a custom sandbox factory for the container. This allows
 // injection of mock sandboxes for testing filesystem operations.
 //
@@ -1440,9 +1471,7 @@ func WithSandboxFactory(factory SandboxFactory) Option {
 //
 // Returns Option which configures the container's prerendering behaviour.
 func WithExperimentalPrerendering(enabled bool) Option {
-	return func(c *Container) {
-		c.experimentalPrerendering = enabled
-	}
+	return withOptimisation(midend_dto.PassPrerenderStaticSubtrees, enabled)
 }
 
 // WithStaticHoisting controls whether the generator hoists static subtrees into package
@@ -1452,9 +1481,7 @@ func WithExperimentalPrerendering(enabled bool) Option {
 //
 // Returns Option which configures the container's static hoisting.
 func WithStaticHoisting(enabled bool) Option {
-	return func(c *Container) {
-		c.staticHoistingDisabled = !enabled
-	}
+	return withOptimisation(midend_dto.PassHoistStaticSubtrees, enabled)
 }
 
 // WithClassObjectFolding controls whether the generator folds boolean p-class objects at
@@ -1464,9 +1491,7 @@ func WithStaticHoisting(enabled bool) Option {
 //
 // Returns Option which configures the container's class folding.
 func WithClassObjectFolding(enabled bool) Option {
-	return func(c *Container) {
-		c.classObjectFoldingDisabled = !enabled
-	}
+	return withOptimisation(midend_dto.PassFoldClassObjects, enabled)
 }
 
 // WithStyleObjectFolding controls whether the generator folds string-valued p-style
@@ -1476,8 +1501,82 @@ func WithClassObjectFolding(enabled bool) Option {
 //
 // Returns Option which configures the container's style folding.
 func WithStyleObjectFolding(enabled bool) Option {
+	return withOptimisation(midend_dto.PassFoldStyleObjects, enabled)
+}
+
+// WithRenderArenaRetainedBytes limits the memory retained by idle render arenas.
+//
+// The default is ast_domain.DefaultArenaRetainedBytes. A budget below one arena disables
+// pooling. Requests beyond the pool capacity use short-lived arenas.
+//
+// Takes budget (int64) which is the budget in bytes.
+//
+// Returns Option which configures the container's render arena pool.
+func WithRenderArenaRetainedBytes(budget int64) Option {
 	return func(c *Container) {
-		c.styleObjectFoldingDisabled = !enabled
+		c.renderArenaRetainedBytes = new(budget)
+	}
+}
+
+// WithOptimisationKinds selects the component kinds for an optimisation pass.
+//
+// An empty list disables the pass. Startup fails if the pass is unknown, disallows
+// per-kind configuration, or lacks support or a required pass for a selected kind.
+//
+// Takes pass (midend_dto.PassID) which names the pass.
+// Takes kinds (...midend_dto.ComponentKind) which are the kinds it runs for.
+//
+// Returns Option which configures the container's optimisation passes.
+func WithOptimisationKinds(pass midend_dto.PassID, kinds ...midend_dto.ComponentKind) Option {
+	return func(c *Container) {
+		c.setOptimisationKinds(pass, midend_dto.KindsOf(kinds...))
+	}
+}
+
+// WithDisabledPasses disables one or more optional compiler passes by PassID.
+//
+// Takes passes (...midend_dto.PassID) which name the passes to skip.
+//
+// Returns Option which configures the container's disabled pass list.
+func WithDisabledPasses(passes ...midend_dto.PassID) Option {
+	return func(c *Container) {
+		for _, pass := range passes {
+			if pass == "" {
+				continue
+			}
+			c.disabledPasses = append(c.disabledPasses, pass)
+		}
+	}
+}
+
+// WithEmissionTarget selects the emission target for the given component kinds.
+//
+// Pages and partials default to TargetHTML. Emails and PDFs default to TargetTree. An
+// unsupported kind prevents the build from starting.
+//
+// Takes target (midend_dto.Target) which is the back end.
+// Takes kinds (...midend_dto.ComponentKind) which are the kinds lowered with it.
+//
+// Returns Option which configures the container's emission targets.
+func WithEmissionTarget(target midend_dto.Target, kinds ...midend_dto.ComponentKind) Option {
+	return func(c *Container) {
+		c.emissionTargets = c.emissionTargets.With(target, midend_dto.KindsOf(kinds...))
+	}
+}
+
+// withOptimisation turns an optimisation pass on for every kind it supports, or off.
+//
+// Takes pass (midend_dto.PassID) which names the pass.
+// Takes enabled (bool) which turns the pass on when true.
+//
+// Returns Option which configures the container's optimisation passes.
+func withOptimisation(pass midend_dto.PassID, enabled bool) Option {
+	return func(c *Container) {
+		kinds := midend_dto.NoKinds
+		if enabled {
+			kinds = midend_domain.SupportedPassKinds(pass)
+		}
+		c.setOptimisationKinds(pass, kinds)
 	}
 }
 

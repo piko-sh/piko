@@ -159,6 +159,13 @@ func (m *mediaQueryCollector) GenerateCSS(breakpoint string) string {
 	return builder.String()
 }
 
+// New returns a fresh, empty MediaQueryCollector for per-render isolation.
+//
+// Returns pml_domain.MediaQueryCollector which starts with no registered classes.
+func (*mediaQueryCollector) New() pml_domain.MediaQueryCollector {
+	return NewMediaQueryCollector()
+}
+
 // NewMediaQueryCollector creates a new, empty MediaQueryCollector. This should be called
 // once at the start of a transformation pass.
 //

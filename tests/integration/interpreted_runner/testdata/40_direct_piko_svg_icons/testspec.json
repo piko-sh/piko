@@ -1,0 +1,7 @@
+{
+  "description": "Static piko:svg icons at top level, beside dynamic text, inside p-for and inside p-if; the same icon is used twice.",
+  "requestURL": "/main",
+  "expectedStatus": 200,
+  "shouldError": false,
+  "isFragment": false
+}

@@ -98,7 +98,30 @@ func TestMetadataEdge_EmptyArray(t *testing.T) {
 		"empty transformer array metadata should result in raw passthrough")
 }
 
-func TestMetadataEdge_SwappedOrderStillWorks(t *testing.T) {
+func TestMetadataEdge_SwappedConfigurationReadsRecordedOrder(t *testing.T) {
+	ctx := t.Context()
+	provider := newS3Provider(ctx, t, globalEnv)
+	crypto := newCryptoSetup(t)
+	gzipT := newGzipTransformer(t, gzip.DefaultCompression)
+
+	original := generateRepeatableText(10 * 1024)
+	key := uniqueKey(t, "meta-edge-ordering-config")
+
+	uploadWrapper := newTransformerWrapper(t, provider,
+		[]storage_domain.StreamTransformerPort{gzipT, crypto.transformer},
+		[]string{"gzip", "crypto-service"})
+	putObject(ctx, t, uploadWrapper, key, original)
+
+	readWrapper := newTransformerWrapper(t, provider,
+		[]storage_domain.StreamTransformerPort{gzipT, crypto.transformer},
+		[]string{"crypto-service", "gzip"})
+
+	retrieved := getObject(ctx, t, readWrapper, key)
+	assert.Equal(t, original, retrieved,
+		"a swapped configured order must not change how an object is read; the recorded metadata decides")
+}
+
+func TestMetadataEdge_MislabelledOrderFails(t *testing.T) {
 	ctx := t.Context()
 	provider := newS3Provider(ctx, t, globalEnv)
 	crypto := newCryptoSetup(t)
@@ -122,9 +145,11 @@ func TestMetadataEdge_SwappedOrderStillWorks(t *testing.T) {
 	require.NoError(t, registry.Register(crypto.transformer))
 	wrapper := storage_domain.NewTransformerWrapper(provider, registry, nil, "s3-test")
 
-	retrieved := getObject(ctx, t, wrapper, swappedKey)
-	assert.Equal(t, original, retrieved,
-		"swapped metadata ordering should still work because chain sorts by priority")
+	err := getObjectExpectError(ctx, t, wrapper, swappedKey)
+	require.Error(t, err,
+		"recorded metadata is authoritative, so an order that disagrees with the stored bytes must fail rather than be re-sorted by priority")
+	assert.Contains(t, err.Error(), "gzip",
+		"the reverse must start from the last recorded transformer, gzip")
 }
 
 func TestMetadataEdge_PlainDataWithConfiguredWrapper(t *testing.T) {

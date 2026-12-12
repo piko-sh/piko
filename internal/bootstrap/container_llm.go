@@ -100,7 +100,9 @@ func (c *Container) SetLLMCacheProvider(name string) {
 //
 // Takes service (llm_domain.Service) which is the custom service to use.
 func (c *Container) SetLLMService(service llm_domain.Service) {
-	c.llmServiceOverride = service
+	if !c.applyServiceOverride(serviceNameLLM, service, func() { c.llmServiceOverride = service }) {
+		return
+	}
 	registerCloseableForShutdown(c.GetAppContext(), "LLMService", service)
 }
 
@@ -110,6 +112,7 @@ func (c *Container) SetLLMService(service llm_domain.Service) {
 // Returns error when the LLM service could not be created.
 func (c *Container) GetLLMService() (llm_domain.Service, error) {
 	c.llmOnce.Do(func() {
+		c.markServiceResolved(serviceNameLLM)
 		ctx, l := logger_domain.From(c.GetAppContext(), log)
 		if c.llmServiceOverride != nil {
 			l.Internal(ctx, "Using provided LLMService override.")

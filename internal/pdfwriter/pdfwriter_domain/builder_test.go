@@ -59,7 +59,7 @@ func TestRenderBuilder_Do_MissingTemplate(t *testing.T) {
 	service := &pdfWriterService{}
 	builder := service.NewRender()
 
-	_, err := builder.Do(context.Background())
+	_, err := builder.Do(t.Context())
 	require.Error(t, err, "expected error when template path is not set")
 }
 
@@ -432,7 +432,7 @@ func TestApplyTransforms_NilRegistryPassthrough(t *testing.T) {
 	builder := service.NewRender()
 
 	input := []byte("fake PDF content")
-	output, err := builder.applyTransforms(context.Background(), input)
+	output, err := builder.applyTransforms(t.Context(), input)
 
 	require.NoError(t, err)
 	assert.Equal(t, string(input), string(output), "nil registry should pass through unchanged")
@@ -447,7 +447,7 @@ func TestApplyTransforms_EmptyChainPassthrough(t *testing.T) {
 	builder.transformConfig = &pdfwriter_dto.TransformConfig{}
 
 	input := []byte("fake PDF content")
-	output, err := builder.applyTransforms(context.Background(), input)
+	output, err := builder.applyTransforms(t.Context(), input)
 
 	require.NoError(t, err)
 	assert.Equal(t, string(input), string(output), "empty chain should pass through unchanged")
@@ -595,7 +595,7 @@ func TestBuilderDo_NilAST(t *testing.T) {
 	builder := service.NewRender()
 	builder.Template("test.pk")
 
-	_, err := builder.Do(context.Background())
+	_, err := builder.Do(t.Context())
 	require.Error(t, err, "expected error for nil AST")
 	assert.Contains(t, err.Error(), "nil AST", "expected 'nil AST' in error")
 }
@@ -690,7 +690,7 @@ func TestBuilderDo_RecoversPanics(t *testing.T) {
 
 	var err error
 	assert.NotPanics(t, func() {
-		_, err = builder.Do(context.Background())
+		_, err = builder.Do(t.Context())
 	})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "panic during PDF render")
@@ -707,8 +707,19 @@ func TestBuilderDo_PropagatesLayoutLimitErrors(t *testing.T) {
 
 	_, err := service.NewRender().Template("doc.pk").
 		WithLayoutLimits(layouter_dto.LayoutLimits{MaxGridCells: 10}).
-		Do(context.Background())
+		Do(t.Context())
 
 	assert.ErrorIs(t, err, layouter_dto.ErrLayoutLimitExceeded)
 	assert.Equal(t, 10, layouter.config.Limits.MaxGridCells)
+}
+
+func TestRenderBuilder_CompressionLevel(t *testing.T) {
+	t.Parallel()
+
+	service := &pdfWriterService{}
+	builder := service.NewRender()
+
+	assert.Zero(t, builder.compressionLevel)
+	assert.Same(t, builder, builder.CompressionLevel(9))
+	assert.Equal(t, 9, builder.compressionLevel)
 }

@@ -44,7 +44,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -85,7 +85,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 			partials_category_list_3eee8006Data_category_list_category_name_cat_name_9264de01, partials_category_list_3eee8006Meta_category_list_category_name_cat_name_9264de01, partials_category_list_3eee8006Err_category_list_category_name_cat_name_9264de01 := partials_category_list_3eee8006.Render(r, props_category_list_category_name_cat_name_9264de01)
 			if partials_category_list_3eee8006Err_category_list_category_name_cat_name_9264de01 != nil {
 				diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_category_list_3eee8006Err_category_list_category_name_cat_name_9264de01.Error(), "R002", "", "Partial Render() error for partials_category_list_3eee8006", 0, 0)
-				return nil, pikoruntime.InternalMetadata{}, diagnostics
+				return nil, pikoruntime.InternalMetadata{RenderError: partials_category_list_3eee8006Err_category_list_category_name_cat_name_9264de01}, diagnostics
 			}
 			_ = partials_category_list_3eee8006Data_category_list_category_name_cat_name_9264de01
 			_ = partials_category_list_3eee8006Meta_category_list_category_name_cat_name_9264de01
@@ -152,7 +152,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 					partials_item_row_8e7dec6aData_item_row_category_list_category_name_cat_name_9264de01_detail_item_extra_detail_label_item_label_99d11cd1, partials_item_row_8e7dec6aMeta_item_row_category_list_category_name_cat_name_9264de01_detail_item_extra_detail_label_item_label_99d11cd1, partials_item_row_8e7dec6aErr_item_row_category_list_category_name_cat_name_9264de01_detail_item_extra_detail_label_item_label_99d11cd1 := partials_item_row_8e7dec6a.Render(r, props_item_row_category_list_category_name_cat_name_9264de01_detail_item_extra_detail_label_item_label_99d11cd1)
 					if partials_item_row_8e7dec6aErr_item_row_category_list_category_name_cat_name_9264de01_detail_item_extra_detail_label_item_label_99d11cd1 != nil {
 						diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_item_row_8e7dec6aErr_item_row_category_list_category_name_cat_name_9264de01_detail_item_extra_detail_label_item_label_99d11cd1.Error(), "R002", "", "Partial Render() error for partials_item_row_8e7dec6a", 0, 0)
-						return nil, pikoruntime.InternalMetadata{}, diagnostics
+						return nil, pikoruntime.InternalMetadata{RenderError: partials_item_row_8e7dec6aErr_item_row_category_list_category_name_cat_name_9264de01_detail_item_extra_detail_label_item_label_99d11cd1}, diagnostics
 					}
 					_ = partials_item_row_8e7dec6aData_item_row_category_list_category_name_cat_name_9264de01_detail_item_extra_detail_label_item_label_99d11cd1
 					_ = partials_item_row_8e7dec6aMeta_item_row_category_list_category_name_cat_name_9264de01_detail_item_extra_detail_label_item_label_99d11cd1
@@ -255,6 +255,7 @@ func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("<h1 partial=\"pages_main_594861c5\" p-key=\"r.0:0\">Categories</h1>")
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}}
 	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_category_list_3eee8006"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "category_list"}, pikoruntime.HTMLAttribute{Name: "class", Value: "category-list"}}

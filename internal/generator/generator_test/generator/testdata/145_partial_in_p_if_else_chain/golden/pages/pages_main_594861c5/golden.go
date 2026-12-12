@@ -45,7 +45,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -84,7 +84,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 		partials_badge_63370d86Data_badge_label_state_activelabel_281eeb59, partials_badge_63370d86Meta_badge_label_state_activelabel_281eeb59, partials_badge_63370d86Err_badge_label_state_activelabel_281eeb59 := partials_badge_63370d86.Render(r, props_badge_label_state_activelabel_281eeb59)
 		if partials_badge_63370d86Err_badge_label_state_activelabel_281eeb59 != nil {
 			diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_badge_63370d86Err_badge_label_state_activelabel_281eeb59.Error(), "R002", "", "Partial Render() error for partials_badge_63370d86", 0, 0)
-			return nil, pikoruntime.InternalMetadata{}, diagnostics
+			return nil, pikoruntime.InternalMetadata{RenderError: partials_badge_63370d86Err_badge_label_state_activelabel_281eeb59}, diagnostics
 		}
 		_ = partials_badge_63370d86Data_badge_label_state_activelabel_281eeb59
 		_ = partials_badge_63370d86Meta_badge_label_state_activelabel_281eeb59
@@ -109,7 +109,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 		partials_badge_63370d86Data_badge_label_state_pendinglabel_451b73f7, partials_badge_63370d86Meta_badge_label_state_pendinglabel_451b73f7, partials_badge_63370d86Err_badge_label_state_pendinglabel_451b73f7 := partials_badge_63370d86.Render(r, props_badge_label_state_pendinglabel_451b73f7)
 		if partials_badge_63370d86Err_badge_label_state_pendinglabel_451b73f7 != nil {
 			diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_badge_63370d86Err_badge_label_state_pendinglabel_451b73f7.Error(), "R002", "", "Partial Render() error for partials_badge_63370d86", 0, 0)
-			return nil, pikoruntime.InternalMetadata{}, diagnostics
+			return nil, pikoruntime.InternalMetadata{RenderError: partials_badge_63370d86Err_badge_label_state_pendinglabel_451b73f7}, diagnostics
 		}
 		_ = partials_badge_63370d86Data_badge_label_state_pendinglabel_451b73f7
 		_ = partials_badge_63370d86Meta_badge_label_state_pendinglabel_451b73f7
@@ -134,7 +134,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 		partials_badge_63370d86Data_badge_label_state_defaultlabel_cd81e082, partials_badge_63370d86Meta_badge_label_state_defaultlabel_cd81e082, partials_badge_63370d86Err_badge_label_state_defaultlabel_cd81e082 := partials_badge_63370d86.Render(r, props_badge_label_state_defaultlabel_cd81e082)
 		if partials_badge_63370d86Err_badge_label_state_defaultlabel_cd81e082 != nil {
 			diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_badge_63370d86Err_badge_label_state_defaultlabel_cd81e082.Error(), "R002", "", "Partial Render() error for partials_badge_63370d86", 0, 0)
-			return nil, pikoruntime.InternalMetadata{}, diagnostics
+			return nil, pikoruntime.InternalMetadata{RenderError: partials_badge_63370d86Err_badge_label_state_defaultlabel_cd81e082}, diagnostics
 		}
 		_ = partials_badge_63370d86Data_badge_label_state_defaultlabel_cd81e082
 		_ = partials_badge_63370d86Meta_badge_label_state_defaultlabel_cd81e082
@@ -175,6 +175,7 @@ func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("<h1 partial=\"pages_main_594861c5\" p-key=\"r.0:0\">Status</h1>")
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_badge_63370d86"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "badge"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "badge"}}
 	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_badge_63370d86"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "badge"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2"}, pikoruntime.HTMLAttribute{Name: "class", Value: "badge"}}

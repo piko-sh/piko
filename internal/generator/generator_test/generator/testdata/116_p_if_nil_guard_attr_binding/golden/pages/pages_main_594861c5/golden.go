@@ -41,7 +41,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -60,7 +60,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_floor_plan_modal_cecbd938Data_floor_plan_modal_662d983e, partials_floor_plan_modal_cecbd938Meta_floor_plan_modal_662d983e, partials_floor_plan_modal_cecbd938Err_floor_plan_modal_662d983e := partials_floor_plan_modal_cecbd938.Render(r, props_floor_plan_modal_662d983e)
 	if partials_floor_plan_modal_cecbd938Err_floor_plan_modal_662d983e != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_floor_plan_modal_cecbd938Err_floor_plan_modal_662d983e.Error(), "R002", "", "Partial Render() error for partials_floor_plan_modal_cecbd938", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_floor_plan_modal_cecbd938Err_floor_plan_modal_662d983e}, diagnostics
 	}
 	_ = partials_floor_plan_modal_cecbd938Data_floor_plan_modal_662d983e
 	_ = partials_floor_plan_modal_cecbd938Meta_floor_plan_modal_662d983e
@@ -69,7 +69,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_floor_plan_modal_cecbd938Data_floor_plan_modal_floorplan_state_testimage_151d2dcf, partials_floor_plan_modal_cecbd938Meta_floor_plan_modal_floorplan_state_testimage_151d2dcf, partials_floor_plan_modal_cecbd938Err_floor_plan_modal_floorplan_state_testimage_151d2dcf := partials_floor_plan_modal_cecbd938.Render(r, props_floor_plan_modal_floorplan_state_testimage_151d2dcf)
 	if partials_floor_plan_modal_cecbd938Err_floor_plan_modal_floorplan_state_testimage_151d2dcf != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_floor_plan_modal_cecbd938Err_floor_plan_modal_floorplan_state_testimage_151d2dcf.Error(), "R002", "", "Partial Render() error for partials_floor_plan_modal_cecbd938", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_floor_plan_modal_cecbd938Err_floor_plan_modal_floorplan_state_testimage_151d2dcf}, diagnostics
 	}
 	_ = partials_floor_plan_modal_cecbd938Data_floor_plan_modal_floorplan_state_testimage_151d2dcf
 	_ = partials_floor_plan_modal_cecbd938Meta_floor_plan_modal_floorplan_state_testimage_151d2dcf
@@ -171,17 +171,21 @@ func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("<h1 partial=\"pages_main_594861c5\" p-key=\"r.0:0\">p-if Nil Guard Attribute Binding Test</h1>")
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
+	staticNode_2.IsHoisted = true
 	staticNode_2.PrerenderedHTML = []byte("<p partial=\"pages_main_594861c5\" p-key=\"r.0:1\"> This test verifies that when a p-if directive guards against nil, the generated code should not emit redundant nil-check warnings for attribute bindings that access fields on the guarded pointer. </p>")
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_floor_plan_modal_cecbd938"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "floor_plan_modal"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2"}, pikoruntime.HTMLAttribute{Name: "class", Value: "modal-wrapper"}, pikoruntime.HTMLAttribute{Name: "id", Value: "floorPlanModal"}}
 	staticNode_3 = &pikoruntime.TemplateNode{}
 	staticNode_3.NodeType = pikoruntime.NodeElement
+	staticNode_3.IsHoisted = true
 	staticNode_3.PrerenderedHTML = []byte("<div partial=\"partials_floor_plan_modal_cecbd938\" p-key=\"r.0:2:0\" class=\"overlay\"></div>")
 	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_floor_plan_modal_cecbd938"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:2:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "floor-plan-img"}}
 	staticNode_4 = &pikoruntime.TemplateNode{}
 	staticNode_4.NodeType = pikoruntime.NodeElement
+	staticNode_4.IsHoisted = true
 	staticNode_4.TagName = "img"
 	staticNode_4.Attributes = make([]pikoruntime.HTMLAttribute, 0, 4)
 	staticNode_4.Attributes = append(staticNode_4.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_floor_plan_modal_cecbd938"})
@@ -191,10 +195,12 @@ func init() {
 	staticAttrs_4 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_floor_plan_modal_cecbd938"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "floor_plan_modal"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:3"}, pikoruntime.HTMLAttribute{Name: "class", Value: "modal-wrapper"}, pikoruntime.HTMLAttribute{Name: "id", Value: "floorPlanModal"}}
 	staticNode_5 = &pikoruntime.TemplateNode{}
 	staticNode_5.NodeType = pikoruntime.NodeElement
+	staticNode_5.IsHoisted = true
 	staticNode_5.PrerenderedHTML = []byte("<div partial=\"partials_floor_plan_modal_cecbd938\" p-key=\"r.0:3:0\" class=\"overlay\"></div>")
 	staticAttrs_5 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_floor_plan_modal_cecbd938"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:3:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "floor-plan-img"}}
 	staticNode_6 = &pikoruntime.TemplateNode{}
 	staticNode_6.NodeType = pikoruntime.NodeElement
+	staticNode_6.IsHoisted = true
 	staticNode_6.TagName = "img"
 	staticNode_6.Attributes = make([]pikoruntime.HTMLAttribute, 0, 4)
 	staticNode_6.Attributes = append(staticNode_6.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_floor_plan_modal_cecbd938"})

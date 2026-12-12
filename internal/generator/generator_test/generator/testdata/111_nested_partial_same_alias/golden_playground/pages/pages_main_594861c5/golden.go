@@ -44,7 +44,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -63,7 +63,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_badge_63370d86Data_badge_level_7_b73711aa, partials_badge_63370d86Meta_badge_level_7_b73711aa, partials_badge_63370d86Err_badge_level_7_b73711aa := partials_badge_63370d86.Render(r, props_badge_level_7_b73711aa)
 	if partials_badge_63370d86Err_badge_level_7_b73711aa != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_badge_63370d86Err_badge_level_7_b73711aa.Error(), "R002", "", "Partial Render() error for partials_badge_63370d86", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_badge_63370d86Err_badge_level_7_b73711aa}, diagnostics
 	}
 	_ = partials_badge_63370d86Data_badge_level_7_b73711aa
 	_ = partials_badge_63370d86Meta_badge_level_7_b73711aa
@@ -72,7 +72,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_card_bfc4a3cfData_card_price_100_05e4dc0a, partials_card_bfc4a3cfMeta_card_price_100_05e4dc0a, partials_card_bfc4a3cfErr_card_price_100_05e4dc0a := partials_card_bfc4a3cf.Render(r, props_card_price_100_05e4dc0a)
 	if partials_card_bfc4a3cfErr_card_price_100_05e4dc0a != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_card_bfc4a3cfErr_card_price_100_05e4dc0a.Error(), "R002", "", "Partial Render() error for partials_card_bfc4a3cf", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_card_bfc4a3cfErr_card_price_100_05e4dc0a}, diagnostics
 	}
 	_ = partials_card_bfc4a3cfData_card_price_100_05e4dc0a
 	_ = partials_card_bfc4a3cfMeta_card_price_100_05e4dc0a
@@ -159,6 +159,7 @@ func init() {
 	staticAttrs_4 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_badge_63370d86"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "badge"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:1"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.TagName = "span"
 	staticNode_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
 	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_badge_63370d86"})
@@ -166,6 +167,7 @@ func init() {
 	staticNode_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_1_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_1_child_0.NodeType = pikoruntime.NodeText
+	staticNode_1_child_0.IsHoisted = true
 	staticNode_1_child_0.TextContent = "Badge"
 	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_0)
 }

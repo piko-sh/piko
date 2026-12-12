@@ -20,12 +20,18 @@ package piko
 
 import (
 	"context"
+	"fmt"
+	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/analytics/analytics_dto"
+	"piko.sh/piko/internal/bootstrap"
 	"piko.sh/piko/internal/daemon/daemon_dto"
+	"piko.sh/piko/internal/shutdown"
 	"piko.sh/piko/wdk/maths"
 )
 
@@ -177,4 +183,105 @@ func TestEnrichEventFromRequestCtx_NilAuth(t *testing.T) {
 
 	assert.Empty(t, event.UserID)
 	assert.Equal(t, "10.0.0.1", event.ClientIP)
+}
+
+type recordingAnalyticsCollector struct {
+	mu     sync.Mutex
+	events []analytics_dto.Event
+}
+
+func (*recordingAnalyticsCollector) Start(context.Context) {}
+
+func (c *recordingAnalyticsCollector) Collect(_ context.Context, event *analytics_dto.Event) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.events = append(c.events, analytics_dto.Event{EventName: event.EventName, ClientIP: event.ClientIP, Locale: event.Locale})
+	return nil
+}
+
+func (*recordingAnalyticsCollector) Flush(context.Context) error { return nil }
+
+func (*recordingAnalyticsCollector) Close(context.Context) error { return nil }
+
+func (*recordingAnalyticsCollector) Name() string { return "recording" }
+
+func (c *recordingAnalyticsCollector) collected() []analytics_dto.Event {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return append([]analytics_dto.Event(nil), c.events...)
+}
+
+func TestTrackAnalyticsEvent_IsANoOpWithoutAService(t *testing.T) {
+	assert.Nil(t, bootstrap.GetGlobalAnalyticsService())
+
+	assert.NotPanics(t, func() {
+		TrackAnalyticsEvent(t.Context(), nil)
+		TrackAnalyticsEvent(t.Context(), &AnalyticsEvent{EventName: "ignored"})
+	})
+}
+
+func TestTrackAnalyticsEvent_SendsEnrichedEventsToCollectors(t *testing.T) {
+	shutdown.Reset()
+	t.Cleanup(shutdown.Reset)
+
+	collector := &recordingAnalyticsCollector{}
+	container := bootstrap.NewContainer(WithBackendAnalytics(collector))
+	require.NotNil(t, container.GetAnalyticsService())
+
+	pctx := daemon_dto.AcquirePikoRequestCtx()
+	t.Cleanup(func() { daemon_dto.ReleasePikoRequestCtx(pctx) })
+	pctx.ClientIP = "198.51.100.7"
+	pctx.Locale = "cy"
+	ctx := daemon_dto.WithPikoRequestCtx(t.Context(), pctx)
+
+	TrackAnalyticsEvent(ctx, &AnalyticsEvent{EventName: "signup"})
+	shutdown.Cleanup(t.Context(), 5*time.Second)
+
+	assert.Equal(t, []analytics_dto.Event{{EventName: "signup", ClientIP: "198.51.100.7", Locale: "cy"}}, collector.collected())
+	assert.Nil(t, bootstrap.GetGlobalAnalyticsService())
+}
+
+func TestAnalyticsNames_AreClampedToTheNameLimit(t *testing.T) {
+	longName := strings.Repeat("n", 1000)
+
+	testCases := []struct {
+		name  string
+		set   func(ctx context.Context, name string)
+		value func(pctx *daemon_dto.PikoRequestCtx) string
+	}{
+		{name: "SetAnalyticsEventName", set: SetAnalyticsEventName, value: func(p *daemon_dto.PikoRequestCtx) string { return p.AnalyticsEventName }},
+		{name: "SetAnalyticsActionName", set: SetAnalyticsActionName, value: func(p *daemon_dto.PikoRequestCtx) string { return p.AnalyticsActionName }},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			pctx := daemon_dto.AcquirePikoRequestCtx()
+			defer daemon_dto.ReleasePikoRequestCtx(pctx)
+			ctx := daemon_dto.WithPikoRequestCtx(t.Context(), pctx)
+
+			testCase.set(ctx, "checkout")
+			assert.Equal(t, "checkout", testCase.value(pctx))
+
+			testCase.set(ctx, longName)
+			clamped := testCase.value(pctx)
+			assert.NotEmpty(t, clamped)
+			assert.Less(t, len(clamped), len(longName))
+			assert.True(t, strings.HasPrefix(longName, clamped))
+
+			assert.NotPanics(t, func() { testCase.set(t.Context(), "outside a request") })
+		})
+	}
+}
+
+func TestAddAnalyticsProperty_DropsPropertiesBeyondTheLimit(t *testing.T) {
+	pctx := daemon_dto.AcquirePikoRequestCtx()
+	defer daemon_dto.ReleasePikoRequestCtx(pctx)
+	ctx := daemon_dto.WithPikoRequestCtx(context.Background(), pctx)
+
+	for index := range maxAnalyticsProperties + 1 {
+		AddAnalyticsProperty(ctx, fmt.Sprintf("key-%d", index), "value")
+	}
+
+	assert.Len(t, pctx.AnalyticsProperties, maxAnalyticsProperties)
+	assert.NotContains(t, pctx.AnalyticsProperties, fmt.Sprintf("key-%d", maxAnalyticsProperties))
 }

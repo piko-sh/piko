@@ -26,8 +26,9 @@ import (
 	"piko.sh/piko/internal/collection/collection_dto"
 	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/coordinator/coordinator_dto"
-	"piko.sh/piko/internal/generator/generator_domain/optimisation"
 	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/midend/midend_domain"
+	"piko.sh/piko/internal/midend/midend_dto"
 	"piko.sh/piko/internal/render/render_dto"
 	"piko.sh/piko/internal/resolver/resolver_domain"
 	"piko.sh/piko/internal/seo/seo_dto"
@@ -57,11 +58,11 @@ func (m *mockCodeEmitterFactory) NewEmitter() CodeEmitterPort {
 }
 
 type mockCodeEmitter struct {
-	Stats        generator_dto.EmissionStats
 	EmitCodeFunc func(ctx context.Context, annotationResult *annotator_dto.AnnotationResult, request generator_dto.GenerateRequest) ([]byte, []*ast_domain.Diagnostic, error)
+	Stats        generator_dto.EmissionStats
 }
 
-func (m *mockCodeEmitter) EmitCode(ctx context.Context, annotationResult *annotator_dto.AnnotationResult, _ *optimisation.Result, request generator_dto.GenerateRequest) ([]byte, []*ast_domain.Diagnostic, error) {
+func (m *mockCodeEmitter) EmitCode(ctx context.Context, annotationResult *annotator_dto.AnnotationResult, _ *midend_dto.CompileResult, request generator_dto.GenerateRequest) ([]byte, []*ast_domain.Diagnostic, error) {
 	if m.EmitCodeFunc != nil {
 		return m.EmitCodeFunc(ctx, annotationResult, request)
 	}
@@ -180,10 +181,13 @@ func (f fakeGeneratedFiles) ListFiles(string) ([]string, error) {
 	return f.files, f.err
 }
 
-type stubStaticRenderer struct{}
-
-func (stubStaticRenderer) RenderStaticNode(context.Context, *ast_domain.TemplateNode, render_dto.StaticRenderOptions) ([]byte, error) {
-	return []byte("<prerendered>"), nil
+func newPrerenderingStaticRenderer() *midend_domain.MockStaticRenderer {
+	return &midend_domain.MockStaticRenderer{
+		RenderStaticNodeFunc: func(context.Context, *ast_domain.TemplateNode, render_dto.StaticRenderOptions) ([]byte, error) {
+			return []byte("<prerendered>"), nil
+		},
+		IsEnabledFunc: func() bool { return true },
+	}
 }
 
 func newTestService(opts ...func(*generatorService)) *generatorService {
@@ -197,7 +201,7 @@ func newTestService(opts ...func(*generatorService)) *generatorService {
 		coordinator:        &mockCoordinator{},
 		resolver:           resolver,
 		codeEmitterFactory: &mockCodeEmitterFactory{},
-		staticRenderer:     stubStaticRenderer{},
+		staticRenderer:     newPrerenderingStaticRenderer(),
 		registerEmitter:    &mockRegisterEmitter{},
 		manifestBuilder:    NewManifestBuilder(GeneratorPathsConfig{PagesSourceDir: "pages"}, "", "/test", config.WebsiteConfig{}),
 		baseSandbox:        safedisk.NewMockSandbox("/test", safedisk.ModeReadWrite),

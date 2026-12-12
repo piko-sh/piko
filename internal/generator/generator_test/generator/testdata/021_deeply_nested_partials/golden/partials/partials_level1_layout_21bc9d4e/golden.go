@@ -45,7 +45,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := Props{}
 	if propsData != nil {
@@ -64,7 +64,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_level2_header_beeda5ccData_page_header_username_props_username_6998313b, partials_level2_header_beeda5ccMeta_page_header_username_props_username_6998313b, partials_level2_header_beeda5ccErr_page_header_username_props_username_6998313b := partials_level2_header_beeda5cc.Render(r, props_page_header_username_props_username_6998313b)
 	if partials_level2_header_beeda5ccErr_page_header_username_props_username_6998313b != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_level2_header_beeda5ccErr_page_header_username_props_username_6998313b.Error(), "R002", "", "Partial Render() error for partials_level2_header_beeda5cc", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_level2_header_beeda5ccErr_page_header_username_props_username_6998313b}, diagnostics
 	}
 	_ = partials_level2_header_beeda5ccData_page_header_username_props_username_6998313b
 	_ = partials_level2_header_beeda5ccMeta_page_header_username_props_username_6998313b
@@ -73,7 +73,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_level5_subtext_a77f881bData_subtext_user_avatar_user_profile_page_header_username_props_username_6998313b_username_props_username_bf71ff4f_username_props_username_3c584e1a_f4abd6c9, partials_level5_subtext_a77f881bMeta_subtext_user_avatar_user_profile_page_header_username_props_username_6998313b_username_props_username_bf71ff4f_username_props_username_3c584e1a_f4abd6c9, partials_level5_subtext_a77f881bErr_subtext_user_avatar_user_profile_page_header_username_props_username_6998313b_username_props_username_bf71ff4f_username_props_username_3c584e1a_f4abd6c9 := partials_level5_subtext_a77f881b.Render(r, props_subtext_user_avatar_user_profile_page_header_username_props_username_6998313b_username_props_username_bf71ff4f_username_props_username_3c584e1a_f4abd6c9)
 	if partials_level5_subtext_a77f881bErr_subtext_user_avatar_user_profile_page_header_username_props_username_6998313b_username_props_username_bf71ff4f_username_props_username_3c584e1a_f4abd6c9 != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_level5_subtext_a77f881bErr_subtext_user_avatar_user_profile_page_header_username_props_username_6998313b_username_props_username_bf71ff4f_username_props_username_3c584e1a_f4abd6c9.Error(), "R002", "", "Partial Render() error for partials_level5_subtext_a77f881b", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_level5_subtext_a77f881bErr_subtext_user_avatar_user_profile_page_header_username_props_username_6998313b_username_props_username_bf71ff4f_username_props_username_3c584e1a_f4abd6c9}, diagnostics
 	}
 	_ = partials_level5_subtext_a77f881bData_subtext_user_avatar_user_profile_page_header_username_props_username_6998313b_username_props_username_bf71ff4f_username_props_username_3c584e1a_f4abd6c9
 	_ = partials_level5_subtext_a77f881bMeta_subtext_user_avatar_user_profile_page_header_username_props_username_6998313b_username_props_username_bf71ff4f_username_props_username_3c584e1a_f4abd6c9
@@ -82,7 +82,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_level3_profile_9f247195Data_user_profile_page_header_username_props_username_6998313b_username_props_username_bf71ff4f, partials_level3_profile_9f247195Meta_user_profile_page_header_username_props_username_6998313b_username_props_username_bf71ff4f, partials_level3_profile_9f247195Err_user_profile_page_header_username_props_username_6998313b_username_props_username_bf71ff4f := partials_level3_profile_9f247195.Render(r, props_user_profile_page_header_username_props_username_6998313b_username_props_username_bf71ff4f)
 	if partials_level3_profile_9f247195Err_user_profile_page_header_username_props_username_6998313b_username_props_username_bf71ff4f != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_level3_profile_9f247195Err_user_profile_page_header_username_props_username_6998313b_username_props_username_bf71ff4f.Error(), "R002", "", "Partial Render() error for partials_level3_profile_9f247195", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_level3_profile_9f247195Err_user_profile_page_header_username_props_username_6998313b_username_props_username_bf71ff4f}, diagnostics
 	}
 	_ = partials_level3_profile_9f247195Data_user_profile_page_header_username_props_username_6998313b_username_props_username_bf71ff4f
 	_ = partials_level3_profile_9f247195Meta_user_profile_page_header_username_props_username_6998313b_username_props_username_bf71ff4f
@@ -91,7 +91,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_level4_avatar_dd5bb04fData_user_avatar_user_profile_page_header_username_props_username_6998313b_username_props_username_bf71ff4f_username_props_username_3c584e1a, partials_level4_avatar_dd5bb04fMeta_user_avatar_user_profile_page_header_username_props_username_6998313b_username_props_username_bf71ff4f_username_props_username_3c584e1a, partials_level4_avatar_dd5bb04fErr_user_avatar_user_profile_page_header_username_props_username_6998313b_username_props_username_bf71ff4f_username_props_username_3c584e1a := partials_level4_avatar_dd5bb04f.Render(r, props_user_avatar_user_profile_page_header_username_props_username_6998313b_username_props_username_bf71ff4f_username_props_username_3c584e1a)
 	if partials_level4_avatar_dd5bb04fErr_user_avatar_user_profile_page_header_username_props_username_6998313b_username_props_username_bf71ff4f_username_props_username_3c584e1a != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_level4_avatar_dd5bb04fErr_user_avatar_user_profile_page_header_username_props_username_6998313b_username_props_username_bf71ff4f_username_props_username_3c584e1a.Error(), "R002", "", "Partial Render() error for partials_level4_avatar_dd5bb04f", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_level4_avatar_dd5bb04fErr_user_avatar_user_profile_page_header_username_props_username_6998313b_username_props_username_bf71ff4f_username_props_username_3c584e1a}, diagnostics
 	}
 	_ = partials_level4_avatar_dd5bb04fData_user_avatar_user_profile_page_header_username_props_username_6998313b_username_props_username_bf71ff4f_username_props_username_3c584e1a
 	_ = partials_level4_avatar_dd5bb04fMeta_user_avatar_user_profile_page_header_username_props_username_6998313b_username_props_username_bf71ff4f_username_props_username_3c584e1a
@@ -238,6 +238,7 @@ func init() {
 	staticAttrs_5 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_level3_profile_9f247195"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0:1:0"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeText
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("Welcome, ")
 	staticAttrs_6 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_level3_profile_9f247195"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0:1:0:1"}}
 	staticAttrs_7 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_level4_avatar_dd5bb04f"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "level4_avatar"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0:1:1"}, pikoruntime.HTMLAttribute{Name: "class", Value: "avatar"}}
@@ -245,9 +246,11 @@ func init() {
 	staticAttrs_9 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_level5_subtext_a77f881b"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "level5_subtext"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:0:1:1:1"}}
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
+	staticNode_2.IsHoisted = true
 	staticNode_2.PrerenderedHTML = []byte("<main partial=\"partials_level1_layout_21bc9d4e\" p-key=\"r.0:1\"><piko:slot partial=\"partials_level1_layout_21bc9d4e\" p-key=\"r.0:1:0\"></piko:slot></main>")
 	staticNode_3 = &pikoruntime.TemplateNode{}
 	staticNode_3.NodeType = pikoruntime.NodeElement
+	staticNode_3.IsHoisted = true
 	staticNode_3.PrerenderedHTML = []byte("<footer partial=\"partials_level1_layout_21bc9d4e\" p-key=\"r.0:2\"><p partial=\"partials_level1_layout_21bc9d4e\" p-key=\"r.0:2:0\">Site Footer</p></footer>")
 }
 func init() {

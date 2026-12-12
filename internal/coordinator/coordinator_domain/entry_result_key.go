@@ -22,8 +22,29 @@ import (
 	"maps"
 	"slices"
 
+	"piko.sh/piko/internal/annotator/annotator_domain"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 )
+
+// entrySeamFacts holds the per-entry annotator seam facts captured alongside an entry
+// result.
+type entrySeamFacts struct {
+	// pureRenderSummary holds a bounded syntactic pure-value expression summary of the
+	// component's side-effect-free Render Response fields, or nil when unavailable.
+	pureRenderSummary *annotator_dto.PureRenderSummary
+
+	// shortScopeID is the component's deterministic short scope token.
+	shortScopeID string
+
+	// closureFingerprint digests the short scope tokens of the component's import closure.
+	closureFingerprint string
+
+	// renderPurity holds syntactic purity facts for the component's Render function.
+	renderPurity annotator_dto.RenderPurityFacts
+
+	// clientRuntimeActive reports whether the project activates the client runtime.
+	clientRuntimeActive bool
+}
 
 // entryResultKeys returns the entry-result key of every component whose closure sources
 // are all known.
@@ -75,9 +96,13 @@ func entryResultKey(
 	hashedName, surfaceKey, fingerprint string,
 	contentHashes map[string]string,
 ) (string, bool) {
+	closure := entryClosure(virtualModule, hashedName)
+	closureFingerprint := virtualModule.ScopeTable.ClosureFingerprint(closure)
+	seamKey := annotator_domain.AnnotationSeamKey(surfaceKey, closureFingerprint, virtualModule.ClientRuntimeActive)
+
 	hasher := newDurableKeyHasher()
-	writeKeyFields(hasher, surfaceKey, fingerprint, hashedName)
-	for _, member := range entryClosure(virtualModule, hashedName) {
+	writeKeyFields(hasher, seamKey, fingerprint, hashedName)
+	for _, member := range closure {
 		contentHash, known := contentHashes[member]
 		if !known {
 			return "", false
@@ -85,6 +110,50 @@ func entryResultKey(
 		writeKeyFields(hasher, member, contentHash)
 	}
 	return hasher.hexSum(), true
+}
+
+// entrySeamFactsOf extracts the annotator seam facts for one component from
+// virtualModule.
+//
+// Takes virtualModule (*annotator_dto.VirtualModule) which may be nil.
+// Takes hashedName (string) which identifies the entry component.
+//
+// Returns entrySeamFacts carrying the component's scope, purity, and runtime facts.
+func entrySeamFactsOf(virtualModule *annotator_dto.VirtualModule, hashedName string) entrySeamFacts {
+	if virtualModule == nil {
+		return entrySeamFacts{
+			pureRenderSummary:  nil,
+			shortScopeID:       "",
+			closureFingerprint: "",
+			renderPurity: annotator_dto.RenderPurityFacts{
+				SafeStringFields: nil,
+				IsDefaultRender:  false,
+				ReturnsEmptyMeta: false,
+				ReturnsNilError:  false,
+				IsSideEffectFree: false,
+			},
+			clientRuntimeActive: false,
+		}
+	}
+	var shortScopeID string
+	var renderPurity annotator_dto.RenderPurityFacts
+	var pureRenderSummary *annotator_dto.PureRenderSummary
+	if component := virtualModule.ComponentsByHash[hashedName]; component != nil {
+		shortScopeID = component.ShortScopeID
+		renderPurity = component.RenderPurity
+		pureRenderSummary = component.PureRenderSummary
+	}
+	var closureFingerprint string
+	if virtualModule.ScopeTable != nil {
+		closureFingerprint = virtualModule.ScopeTable.ClosureFingerprint(entryClosure(virtualModule, hashedName))
+	}
+	return entrySeamFacts{
+		pureRenderSummary:   pureRenderSummary,
+		shortScopeID:        shortScopeID,
+		closureFingerprint:  closureFingerprint,
+		renderPurity:        renderPurity,
+		clientRuntimeActive: virtualModule.ClientRuntimeActive,
+	}
 }
 
 // entryClosure returns a component and every component it imports, directly or

@@ -29,6 +29,7 @@ import (
 	"piko.sh/piko/internal/cache/cache_domain"
 	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/pdfwriter/pdfwriter_domain"
 	"piko.sh/piko/internal/persistence"
 	"piko.sh/piko/internal/registry/registry_adapters"
 	"piko.sh/piko/internal/registry/registry_dal"
@@ -80,6 +81,7 @@ const (
 // Returns error when the service could not be created.
 func (c *Container) GetRegistryService() (registry_domain.RegistryService, error) {
 	c.registryOnce.Do(func() {
+		c.markServiceResolved(serviceNameRegistry)
 		ctx, l := logger_domain.From(c.GetAppContext(), log)
 		if c.registryServiceOverride != nil {
 			l.Internal(ctx, "Using provided RegistryService override.")
@@ -237,10 +239,9 @@ func (c *Container) startReleasePublish(overlay registry_domain.MetadataStore, s
 	}()
 }
 
-// publishReleaseLayer publishes this binary's base seed into a shared overlay as an
-// immutable release layer, then starts the lease heartbeat, so a canary or rolling deploy
-// can coexist with other releases on one shared database and every node can serve the
-// other releases' assets by storage key.
+// publishReleaseLayer publishes the embedded release and starts its lease heartbeat when
+// this node owns the release. An explicitly configured development instance can replace a
+// conflicting release if the application supplied no release ID.
 //
 // Takes overlay (registry_domain.MetadataStore) which is the writable overlay to publish
 // into.
@@ -266,6 +267,11 @@ func (c *Container) publishReleaseLayer(ctx context.Context, overlay registry_do
 		publishOptions = append(publishOptions, registry_domain.WithBlobReplicator(replicator))
 	}
 	outcome, err := registry_domain.PublishRelease(ctx, overlay, release, digest, seed, time.Now(), publishOptions...)
+	if errors.Is(err, registry_domain.ErrReleaseDigestConflict) && c.shouldReplaceConflictingDevRelease() {
+		l.Notice(ctx, "Replacing stale local development release in registry store",
+			logger_domain.String(logKeyRelease, release))
+		outcome, err = registry_domain.ReplaceRelease(ctx, overlay, release, digest, seed, time.Now(), publishOptions...)
+	}
 	if errors.Is(err, registry_domain.ErrReleaseDigestConflict) {
 		l.Error(ctx, "Release digest conflict: two different builds share one release id, so this "+
 			"node's assets cannot be published for cross-release serving; set WithReleaseID per "+
@@ -286,6 +292,75 @@ func (c *Container) publishReleaseLayer(ctx context.Context, overlay registry_do
 	if shouldStartReleaseHeartbeat(outcome) {
 		c.startRegistryReleaseHeartbeat(overlay, release)
 	}
+}
+
+// verifyReleaseHasNoConflict refuses to serve an embedded release whose explicit id
+// another build already published with a different payload, unless this is a development
+// run that replaces such a release itself.
+//
+// The background publish would otherwise only log the conflict while the shared store
+// went on holding the other build's layers under this node's release id, so a
+// misconfigured deploy is stopped before it serves. A release id set with WithReleaseID
+// is a promise that the build is unique, so a conflict on it stops the node. A derived id
+// such as "unversioned" makes no such promise, so a conflict on it is logged as a warning
+// and the node serves its own base. A lease that cannot be read is logged and allowed,
+// because publishing is an optimisation that a node does not need in order to serve its
+// own base.
+//
+// Returns error which wraps registry_domain.ErrReleaseDigestConflict when an explicit
+// release id conflicts, and is nil otherwise.
+func (c *Container) verifyReleaseHasNoConflict(ctx context.Context) error {
+	if c.registryReleaseOverlay == nil || c.registryReleaseSeed == nil || c.shouldReplaceConflictingDevRelease() {
+		return nil
+	}
+	release, _ := buildReleaseIdentity(c.releaseIDOverride)
+	digest := registry_domain.SeedDigest(c.registryReleaseSeed)
+	err := registry_domain.CheckReleaseConflict(ctx, c.registryReleaseOverlay, release, digest)
+	if err == nil {
+		return nil
+	}
+	ctx, l := logger_domain.From(ctx, log)
+	if !errors.Is(err, registry_domain.ErrReleaseDigestConflict) {
+		l.Warn(ctx, "Could not check the shared registry store for a conflicting release; serving this node's own base",
+			logger_domain.String(logKeyRelease, release), logger_domain.Error(err))
+		return nil
+	}
+	if c.releaseIDOverride == "" {
+		l.Warn(ctx, "Another build already published a different payload under this derived release id; "+
+			"serving this node's own base. Set a distinct WithReleaseID per build to share layers safely",
+			logger_domain.String(logKeyRelease, release), logger_domain.Error(err))
+		return nil
+	}
+	return fmt.Errorf("refusing to serve release %q, because another build already published a different "+
+		"payload under it; set a distinct WithReleaseID per build, or retire the conflicting release: %w", release, err)
+}
+
+// setRunMode records the run mode the daemon is assembled for.
+//
+// Takes runMode (string) which is "dev", "dev-i" or "prod".
+func (c *Container) setRunMode(runMode string) {
+	c.runMode = runMode
+}
+
+// isDevelopmentRunMode reports whether the daemon was assembled for a development run
+// mode ("dev" or "dev-i").
+//
+// Returns bool which is false for production and before a run mode is selected.
+func (c *Container) isDevelopmentRunMode() bool {
+	return c.runMode == runModeDev || c.runMode == runModeDevInterpreted
+}
+
+// shouldReplaceConflictingDevRelease checks whether a conflicting release may be
+// replaced.
+//
+// It is gated on the explicit development run mode rather than on the SEO production
+// flag, so any mode that is not known to be development, including one with no run mode
+// selected, never replaces a release.
+//
+// Returns bool which is true only in an explicit development run mode without a release
+// ID override.
+func (c *Container) shouldReplaceConflictingDevRelease() bool {
+	return c.releaseIDOverride == "" && c.isDevelopmentRunMode()
 }
 
 // shouldStartReleaseHeartbeat reports whether a publish outcome means this node owns (or
@@ -881,6 +956,7 @@ func (c *Container) registerBlobOverlayShutdown(provider storage_domain.StorageP
 // Returns render_domain.RegistryPort which provides access to render components.
 func (c *Container) GetRenderRegistry() render_domain.RegistryPort {
 	c.renderRegOnce.Do(func() {
+		c.markServiceResolved(serviceNameRenderRegistry)
 		ctx, l := logger_domain.From(c.GetAppContext(), log)
 		if c.renderRegistryOverride != nil {
 			l.Internal(ctx, "Using provided RenderRegistry override.")
@@ -896,9 +972,11 @@ func (c *Container) GetRenderRegistry() render_domain.RegistryPort {
 // which requires database connectivity. Use it for LSP and other lightweight tools that
 // don't need full render capabilities.
 //
-// Takes registry (RegistryPort) which provides the custom render registry.
+// Takes registry (render_domain.RegistryPort) which provides the custom render registry.
 func (c *Container) SetRenderRegistryOverride(registry render_domain.RegistryPort) {
-	c.renderRegistryOverride = registry
+	if !c.applyServiceOverride(serviceNameRenderRegistry, registry, func() { c.renderRegistryOverride = registry }) {
+		return
+	}
 }
 
 // createDefaultRenderRegistry sets up the default render registry using a
@@ -921,6 +999,11 @@ func (c *Container) createDefaultRenderRegistry() {
 
 	shutdown.Register(c.GetAppContext(), "SpriteSheetCache", func(_ context.Context) error {
 		render_domain.ShutdownSpriteSheetCache()
+		return nil
+	})
+
+	shutdown.Register(c.GetAppContext(), "FontSubsetCache", func(_ context.Context) error {
+		pdfwriter_domain.ShutdownFontSubsetCache()
 		return nil
 	})
 }

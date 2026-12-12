@@ -1453,7 +1453,7 @@ func TestTemplateASTClone(t *testing.T) {
 		t.Parallel()
 
 		var ast *TemplateAST
-		assert.Nil(t, ast.Clone())
+		assert.Nil(t, mustTemplateClone(t, ast))
 	})
 
 	t.Run("shallow clone preserves structure", func(t *testing.T) {
@@ -1472,7 +1472,8 @@ func TestTemplateASTClone(t *testing.T) {
 			SourceSize: 100,
 		}
 
-		clone := original.Clone()
+		clone, cloneErr := original.Clone()
+		require.NoError(t, cloneErr)
 
 		require.NotNil(t, clone)
 		assert.Len(t, clone.RootNodes, 2)
@@ -1493,7 +1494,7 @@ func TestTemplateASTDeepClone(t *testing.T) {
 		t.Parallel()
 
 		var ast *TemplateAST
-		assert.Nil(t, ast.DeepClone())
+		assert.Nil(t, mustTemplateDeepClone(t, ast))
 	})
 
 	t.Run("deep clone creates independent copy", func(t *testing.T) {
@@ -1516,7 +1517,8 @@ func TestTemplateASTDeepClone(t *testing.T) {
 			Tidied:     true,
 		}
 
-		clone := original.DeepClone()
+		clone, cloneErr := original.DeepClone()
+		require.NoError(t, cloneErr)
 
 		require.NotNil(t, clone)
 		assert.Len(t, clone.RootNodes, 1)
@@ -1581,4 +1583,18 @@ func TestPropValueClone(t *testing.T) {
 		assert.Nil(t, clone.Expression)
 		assert.Equal(t, "EmptyField", clone.GoFieldName)
 	})
+}
+
+func mustTemplateClone(t testing.TB, template *TemplateAST) *TemplateAST {
+	t.Helper()
+	copied, err := template.Clone()
+	require.NoError(t, err)
+	return copied
+}
+
+func mustTemplateDeepClone(t testing.TB, template *TemplateAST) *TemplateAST {
+	t.Helper()
+	copied, err := template.DeepClone()
+	require.NoError(t, err)
+	return copied
 }

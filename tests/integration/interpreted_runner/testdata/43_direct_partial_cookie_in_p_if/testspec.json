@@ -1,0 +1,14 @@
+{
+  "description": "A partial that sets a cookie in its Render, used inside a true p-if, a false p-if and a p-for inside p-if. Both variants must send the same Set-Cookie headers.",
+  "requestURL": "/main",
+  "expectedStatus": 200,
+  "shouldError": false,
+  "isFragment": false,
+  "expectedRenderCounts": {
+    "page": 1,
+    "pref:consent": 1,
+    "pref:theme": 1,
+    "pref:lang": 1
+  },
+  "expectedCookies": ["pref_consent", "pref_theme", "pref_lang"]
+}

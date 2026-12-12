@@ -41,7 +41,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -60,7 +60,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_accordion_panel_192a8185Data_accordion_panel_ff238cba, partials_accordion_panel_192a8185Meta_accordion_panel_ff238cba, partials_accordion_panel_192a8185Err_accordion_panel_ff238cba := partials_accordion_panel_192a8185.Render(r, props_accordion_panel_ff238cba)
 	if partials_accordion_panel_192a8185Err_accordion_panel_ff238cba != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_accordion_panel_192a8185Err_accordion_panel_ff238cba.Error(), "R002", "", "Partial Render() error for partials_accordion_panel_192a8185", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_accordion_panel_192a8185Err_accordion_panel_ff238cba}, diagnostics
 	}
 	_ = partials_accordion_panel_192a8185Data_accordion_panel_ff238cba
 	_ = partials_accordion_panel_192a8185Meta_accordion_panel_ff238cba
@@ -69,7 +69,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_counter_widget_19b82542Data_counter_widget_7967c426, partials_counter_widget_19b82542Meta_counter_widget_7967c426, partials_counter_widget_19b82542Err_counter_widget_7967c426 := partials_counter_widget_19b82542.Render(r, props_counter_widget_7967c426)
 	if partials_counter_widget_19b82542Err_counter_widget_7967c426 != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_counter_widget_19b82542Err_counter_widget_7967c426.Error(), "R002", "", "Partial Render() error for partials_counter_widget_19b82542", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_counter_widget_19b82542Err_counter_widget_7967c426}, diagnostics
 	}
 	_ = partials_counter_widget_19b82542Data_counter_widget_7967c426
 	_ = partials_counter_widget_19b82542Meta_counter_widget_7967c426
@@ -78,7 +78,7 @@ func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.Template
 	partials_toggle_button_16eaf585Data_toggle_button_7d533b6b, partials_toggle_button_16eaf585Meta_toggle_button_7d533b6b, partials_toggle_button_16eaf585Err_toggle_button_7d533b6b := partials_toggle_button_16eaf585.Render(r, props_toggle_button_7d533b6b)
 	if partials_toggle_button_16eaf585Err_toggle_button_7d533b6b != nil {
 		diagnostics = pikoruntime.AppendDiagnostic(diagnostics, pikoruntime.Error, partials_toggle_button_16eaf585Err_toggle_button_7d533b6b.Error(), "R002", "", "Partial Render() error for partials_toggle_button_16eaf585", 0, 0)
-		return nil, pikoruntime.InternalMetadata{}, diagnostics
+		return nil, pikoruntime.InternalMetadata{RenderError: partials_toggle_button_16eaf585Err_toggle_button_7d533b6b}, diagnostics
 	}
 	_ = partials_toggle_button_16eaf585Data_toggle_button_7d533b6b
 	_ = partials_toggle_button_16eaf585Meta_toggle_button_7d533b6b
@@ -175,6 +175,7 @@ func init() {
 	staticAttrs_1 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0"}}
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.TagName = "h1"
 	staticNode_1.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
 	staticNode_1.Attributes = append(staticNode_1.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
@@ -182,10 +183,12 @@ func init() {
 	staticNode_1.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_1_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_1_child_0.NodeType = pikoruntime.NodeText
+	staticNode_1_child_0.IsHoisted = true
 	staticNode_1_child_0.TextContent = "Partial JS Aggregation Test"
 	staticNode_1.Children = append(staticNode_1.Children, staticNode_1_child_0)
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
+	staticNode_2.IsHoisted = true
 	staticNode_2.TagName = "p"
 	staticNode_2.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
 	staticNode_2.Attributes = append(staticNode_2.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
@@ -193,10 +196,12 @@ func init() {
 	staticNode_2.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_2_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_2_child_0.NodeType = pikoruntime.NodeText
+	staticNode_2_child_0.IsHoisted = true
 	staticNode_2_child_0.TextContent = "This page embeds multiple partials, each with their own client-side JavaScript."
 	staticNode_2.Children = append(staticNode_2.Children, staticNode_2_child_0)
 	staticNode_3 = &pikoruntime.TemplateNode{}
 	staticNode_3.NodeType = pikoruntime.NodeElement
+	staticNode_3.IsHoisted = true
 	staticNode_3.TagName = "p"
 	staticNode_3.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
 	staticNode_3.Attributes = append(staticNode_3.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "pages_main_594861c5"})
@@ -204,11 +209,13 @@ func init() {
 	staticNode_3.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_3_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_3_child_0.NodeType = pikoruntime.NodeText
+	staticNode_3_child_0.IsHoisted = true
 	staticNode_3_child_0.TextContent = "The goal is to verify all partial JS artefact IDs are collected in the manifest."
 	staticNode_3.Children = append(staticNode_3.Children, staticNode_3_child_0)
 	staticAttrs_2 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_counter_widget_19b82542"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "counter-widget"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:3"}, pikoruntime.HTMLAttribute{Name: "class", Value: "counter-widget"}}
 	staticNode_4 = &pikoruntime.TemplateNode{}
 	staticNode_4.NodeType = pikoruntime.NodeElement
+	staticNode_4.IsHoisted = true
 	staticNode_4.TagName = "span"
 	staticNode_4.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
 	staticNode_4.Attributes = append(staticNode_4.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_counter_widget_19b82542"})
@@ -217,10 +224,12 @@ func init() {
 	staticNode_4.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_4_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_4_child_0.NodeType = pikoruntime.NodeText
+	staticNode_4_child_0.IsHoisted = true
 	staticNode_4_child_0.TextContent = "0"
 	staticNode_4.Children = append(staticNode_4.Children, staticNode_4_child_0)
 	staticNode_5 = &pikoruntime.TemplateNode{}
 	staticNode_5.NodeType = pikoruntime.NodeElement
+	staticNode_5.IsHoisted = true
 	staticNode_5.TagName = "button"
 	staticNode_5.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
 	staticNode_5.Attributes = append(staticNode_5.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_counter_widget_19b82542"})
@@ -229,10 +238,12 @@ func init() {
 	staticNode_5.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_5_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_5_child_0.NodeType = pikoruntime.NodeText
+	staticNode_5_child_0.IsHoisted = true
 	staticNode_5_child_0.TextContent = "+"
 	staticNode_5.Children = append(staticNode_5.Children, staticNode_5_child_0)
 	staticNode_6 = &pikoruntime.TemplateNode{}
 	staticNode_6.NodeType = pikoruntime.NodeElement
+	staticNode_6.IsHoisted = true
 	staticNode_6.TagName = "button"
 	staticNode_6.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
 	staticNode_6.Attributes = append(staticNode_6.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_counter_widget_19b82542"})
@@ -241,11 +252,13 @@ func init() {
 	staticNode_6.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_6_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_6_child_0.NodeType = pikoruntime.NodeText
+	staticNode_6_child_0.IsHoisted = true
 	staticNode_6_child_0.TextContent = "-"
 	staticNode_6.Children = append(staticNode_6.Children, staticNode_6_child_0)
 	staticAttrs_3 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_toggle_button_16eaf585"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "toggle-button"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:4"}, pikoruntime.HTMLAttribute{Name: "class", Value: "toggle-container"}}
 	staticNode_7 = &pikoruntime.TemplateNode{}
 	staticNode_7.NodeType = pikoruntime.NodeElement
+	staticNode_7.IsHoisted = true
 	staticNode_7.TagName = "button"
 	staticNode_7.Attributes = make([]pikoruntime.HTMLAttribute, 0, 4)
 	staticNode_7.Attributes = append(staticNode_7.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_toggle_button_16eaf585"})
@@ -255,10 +268,12 @@ func init() {
 	staticNode_7.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_7_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_7_child_0.NodeType = pikoruntime.NodeText
+	staticNode_7_child_0.IsHoisted = true
 	staticNode_7_child_0.TextContent = "Toggle"
 	staticNode_7.Children = append(staticNode_7.Children, staticNode_7_child_0)
 	staticNode_8 = &pikoruntime.TemplateNode{}
 	staticNode_8.NodeType = pikoruntime.NodeElement
+	staticNode_8.IsHoisted = true
 	staticNode_8.TagName = "div"
 	staticNode_8.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
 	staticNode_8.Attributes = append(staticNode_8.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_toggle_button_16eaf585"})
@@ -267,6 +282,7 @@ func init() {
 	staticNode_8.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_8_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_8_child_0.NodeType = pikoruntime.NodeElement
+	staticNode_8_child_0.IsHoisted = true
 	staticNode_8_child_0.TagName = "p"
 	staticNode_8_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
 	staticNode_8_child_0.Attributes = append(staticNode_8_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_toggle_button_16eaf585"})
@@ -274,12 +290,14 @@ func init() {
 	staticNode_8_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_8_child_0_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_8_child_0_child_0.NodeType = pikoruntime.NodeText
+	staticNode_8_child_0_child_0.IsHoisted = true
 	staticNode_8_child_0_child_0.TextContent = "This content can be toggled."
 	staticNode_8_child_0.Children = append(staticNode_8_child_0.Children, staticNode_8_child_0_child_0)
 	staticNode_8.Children = append(staticNode_8.Children, staticNode_8_child_0)
 	staticAttrs_4 = []pikoruntime.HTMLAttribute{pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_accordion_panel_192a8185"}, pikoruntime.HTMLAttribute{Name: "partial_name", Value: "accordion-panel"}, pikoruntime.HTMLAttribute{Name: "p-key", Value: "r.0:5"}, pikoruntime.HTMLAttribute{Name: "class", Value: "accordion"}}
 	staticNode_9 = &pikoruntime.TemplateNode{}
 	staticNode_9.NodeType = pikoruntime.NodeElement
+	staticNode_9.IsHoisted = true
 	staticNode_9.TagName = "button"
 	staticNode_9.Attributes = make([]pikoruntime.HTMLAttribute, 0, 4)
 	staticNode_9.Attributes = append(staticNode_9.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_accordion_panel_192a8185"})
@@ -289,10 +307,12 @@ func init() {
 	staticNode_9.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_9_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_9_child_0.NodeType = pikoruntime.NodeText
+	staticNode_9_child_0.IsHoisted = true
 	staticNode_9_child_0.TextContent = " Click to expand "
 	staticNode_9.Children = append(staticNode_9.Children, staticNode_9_child_0)
 	staticNode_10 = &pikoruntime.TemplateNode{}
 	staticNode_10.NodeType = pikoruntime.NodeElement
+	staticNode_10.IsHoisted = true
 	staticNode_10.TagName = "div"
 	staticNode_10.Attributes = make([]pikoruntime.HTMLAttribute, 0, 3)
 	staticNode_10.Attributes = append(staticNode_10.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_accordion_panel_192a8185"})
@@ -301,6 +321,7 @@ func init() {
 	staticNode_10.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_10_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_10_child_0.NodeType = pikoruntime.NodeElement
+	staticNode_10_child_0.IsHoisted = true
 	staticNode_10_child_0.TagName = "p"
 	staticNode_10_child_0.Attributes = make([]pikoruntime.HTMLAttribute, 0, 2)
 	staticNode_10_child_0.Attributes = append(staticNode_10_child_0.Attributes, pikoruntime.HTMLAttribute{Name: "partial", Value: "partials_accordion_panel_192a8185"})
@@ -308,6 +329,7 @@ func init() {
 	staticNode_10_child_0.Children = make([]*pikoruntime.TemplateNode, 0, 1)
 	staticNode_10_child_0_child_0 = &pikoruntime.TemplateNode{}
 	staticNode_10_child_0_child_0.NodeType = pikoruntime.NodeText
+	staticNode_10_child_0_child_0.IsHoisted = true
 	staticNode_10_child_0_child_0.TextContent = "This is the accordion content that shows when expanded."
 	staticNode_10_child_0.Children = append(staticNode_10_child_0.Children, staticNode_10_child_0_child_0)
 	staticNode_10.Children = append(staticNode_10.Children, staticNode_10_child_0)

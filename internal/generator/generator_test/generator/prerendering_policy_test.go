@@ -28,6 +28,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/generator/generator_dto"
+	"piko.sh/piko/internal/midend/midend_dto"
 )
 
 const (
@@ -65,8 +66,8 @@ func TestPrerendering_StaticCaptchaStaysARenderTimeNode(t *testing.T) {
 	}
 	resetGoldenCaches()
 
-	for _, prerendering := range []bool{true, false} {
-		t.Run(fmt.Sprintf("prerendering %t", prerendering), func(t *testing.T) {
+	for _, prerendering := range []midend_dto.ComponentKinds{midend_dto.KindsOf(midend_dto.ComponentPage, midend_dto.ComponentPartial), midend_dto.NoKinds} {
+		t.Run(fmt.Sprintf("prerendering %s", prerendering), func(t *testing.T) {
 			settings := productionGoldenSettings()
 			settings.Prerendering = prerendering
 			_, content := emitGoldenCase(t, captchaCase, generator_dto.ProductionPolicy(settings), false)

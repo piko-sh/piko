@@ -35,7 +35,7 @@ func CachePolicy() piko.CachePolicy {
 
 var customTags []string
 
-func BuildAST(r *piko.RequestData, propsData interface{}) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
+func BuildAST(r *piko.RequestData, propsData any) (*pikoruntime.TemplateAST, pikoruntime.InternalMetadata, []*pikoruntime.RuntimeDiagnostic) {
 	var diagnostics []*pikoruntime.RuntimeDiagnostic
 	props := piko.NoProps{}
 	if propsData != nil {
@@ -81,15 +81,19 @@ var (
 func init() {
 	staticNode_1 = &pikoruntime.TemplateNode{}
 	staticNode_1.NodeType = pikoruntime.NodeElement
+	staticNode_1.IsHoisted = true
 	staticNode_1.PrerenderedHTML = []byte("<title p-key=\"r.0\" partial=\"partials_layout_ee037d9a\" partial_name=\"layout\">My Application</title>")
 	staticNode_2 = &pikoruntime.TemplateNode{}
 	staticNode_2.NodeType = pikoruntime.NodeElement
+	staticNode_2.IsHoisted = true
 	staticNode_2.PrerenderedHTML = []byte("<header p-key=\"r.1\" partial=\"partials_layout_ee037d9a\" partial_name=\"layout\"><h1 partial=\"partials_layout_ee037d9a\" p-key=\"r.1:0\">Site-Wide Header</h1></header>")
 	staticNode_3 = &pikoruntime.TemplateNode{}
 	staticNode_3.NodeType = pikoruntime.NodeElement
+	staticNode_3.IsHoisted = true
 	staticNode_3.PrerenderedHTML = []byte("<main p-key=\"r.2\" partial=\"partials_layout_ee037d9a\" partial_name=\"layout\"><piko:slot partial=\"partials_layout_ee037d9a\" p-key=\"r.2:0\"></piko:slot></main>")
 	staticNode_4 = &pikoruntime.TemplateNode{}
 	staticNode_4.NodeType = pikoruntime.NodeElement
+	staticNode_4.IsHoisted = true
 	staticNode_4.PrerenderedHTML = []byte("<footer p-key=\"r.3\" partial=\"partials_layout_ee037d9a\" partial_name=\"layout\"><p partial=\"partials_layout_ee037d9a\" p-key=\"r.3:0\">© 2025 My Company</p></footer>")
 }
 func init() {

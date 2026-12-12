@@ -99,6 +99,20 @@ func pdfServiceLimitOptions(pdf config.PdfConfig) []pdfwriter_domain.PdfServiceO
 	return []pdfwriter_domain.PdfServiceOption{
 		pdfwriter_domain.WithLayoutLimits(pdfLayoutLimits(pdf)),
 		pdfwriter_domain.WithMaxImagePixels(deref(pdf.MaxImagePixels, 0)),
+		pdfwriter_domain.WithFontTableCacheLimits(pdfFontTableCacheLimits(pdf)),
+	}
+}
+
+// pdfFontTableCacheLimits converts the resolved PDF configuration into the parsed font
+// table cache limits. Unset fields become zero, which keeps the built-in defaults.
+//
+// Takes pdf (config.PdfConfig) which holds the resolved PDF limits.
+//
+// Returns pdfwriter_domain.FontTableCacheLimits which holds the configured cache limits.
+func pdfFontTableCacheLimits(pdf config.PdfConfig) pdfwriter_domain.FontTableCacheLimits {
+	return pdfwriter_domain.FontTableCacheLimits{
+		MaxEntries: deref(pdf.FontTableCacheMaxEntries, 0),
+		MaxBytes:   int64(deref(pdf.FontTableCacheMaxBytes, 0)),
 	}
 }
 
