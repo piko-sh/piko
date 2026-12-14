@@ -176,12 +176,15 @@ func TestSanitiseDTO(t *testing.T) {
 			},
 		}
 
-		sanitiseDTO(td, "/home/user/project", "", "")
+		sanitised := sanitiseDTO(td, "/home/user/project", "", "")
 
-		_, ok := td.FileToPackage["src/main.go"]
+		_, ok := sanitised.FileToPackage["src/main.go"]
 		assert.True(t, ok, "FileToPackage paths should be sanitised")
+		_, ok = td.FileToPackage["/home/user/project/src/main.go"]
+		assert.True(t, ok, "the original type data is left unchanged")
+		assert.Equal(t, "/home/user/project/src/user.go", td.Packages["my/pkg"].NamedTypes["User"].Fields[0].DefinitionFilePath)
 
-		pkg := td.Packages["my/pkg"]
+		pkg := sanitised.Packages["my/pkg"]
 		_, ok = pkg.FileImports["src/main.go"]
 		assert.True(t, ok, "FileImports paths should be sanitised")
 

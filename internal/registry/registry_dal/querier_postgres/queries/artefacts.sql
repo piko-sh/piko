@@ -1,11 +1,11 @@
 -- piko.query(name: GetArtefact, command: many)
-SELECT release_id, source_path, created_at, updated_at, data_fbs
+SELECT release_id, source_path, created_at, updated_at, data_pwk
 FROM registry_artefact
 WHERE id = $1
 ORDER BY release_id;
 
 -- piko.query(name: GetArtefactForUpdate, command: many)
-SELECT release_id, source_path, created_at, updated_at, data_fbs
+SELECT release_id, source_path, created_at, updated_at, data_pwk
 FROM registry_artefact
 WHERE id = $1
 ORDER BY release_id
@@ -16,21 +16,21 @@ SELECT DISTINCT id FROM registry_artefact;
 
 -- piko.query(name: GetMultipleArtefacts, command: many)
 -- $1 as piko.param(ids, kind: slice)
-SELECT id, release_id, source_path, created_at, updated_at, data_fbs
+SELECT id, release_id, source_path, created_at, updated_at, data_pwk
 FROM registry_artefact
 WHERE id IN ($1)
 ORDER BY id, release_id;
 
 -- piko.query(name: UpsertArtefact, command: exec)
-INSERT INTO registry_artefact (id, release_id, source_path, created_at, updated_at, data_fbs)
+INSERT INTO registry_artefact (id, release_id, source_path, created_at, updated_at, data_pwk)
 VALUES ($1, $2, $3, $4, $5, $6)
 ON CONFLICT(id, release_id) DO UPDATE SET
   source_path = EXCLUDED.source_path,
   updated_at = EXCLUDED.updated_at,
-  data_fbs = EXCLUDED.data_fbs;
+  data_pwk = EXCLUDED.data_pwk;
 
 -- piko.query(name: InsertArtefactLayerIfAbsent, command: one, optional: true)
-INSERT INTO registry_artefact (id, release_id, source_path, created_at, updated_at, data_fbs)
+INSERT INTO registry_artefact (id, release_id, source_path, created_at, updated_at, data_pwk)
 VALUES ($1, $2, $3, $4, $5, $6)
 ON CONFLICT(id, release_id) DO NOTHING
 RETURNING id;
@@ -47,4 +47,4 @@ DELETE FROM registry_artefact WHERE release_id = $1;
 -- piko.query(name: ReclaimArtefactLayersForRelease, command: many)
 DELETE FROM registry_artefact
 WHERE release_id = $1
-RETURNING id, release_id, data_fbs;
+RETURNING id, release_id, data_pwk;

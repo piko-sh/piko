@@ -87,8 +87,8 @@ const PIKO_TYPES_GLOB = '**/dist/ts/piko{-ide,-actions}.d.ts';
 /** Debounce for reacting to type definition changes. */
 const TYPES_CHANGE_DEBOUNCE_MS = 500;
 
-/** Files whose changes the server needs to hear about. */
-const SERVER_WATCH_GLOB = '**/{*.pk,*.pkc,*.go,go.mod,go.work}';
+/** Glob for files the language server watches for changes. */
+const SERVER_WATCH_GLOB = '**/{*.pk,*.pkc,*.pwk,*.go,go.mod,go.work}';
 
 /** How long the restart confirmation stays in the status bar. */
 const RESTART_STATUS_MESSAGE_MS = 3000;
@@ -696,12 +696,9 @@ function createServerOptions(context: vscode.ExtensionContext): ServerOptions {
 }
 
 /**
- * Creates client options for the LSP client.
+ * Configures the language client for Piko and Periwinkle files.
  *
- * Uses the client library's default error handler, which restarts a crashed
- * server a bounded number of times.
- *
- * @returns The client options.
+ * @returns Client options that also support untitled Piko documents.
  */
 function createClientOptions(): LanguageClientOptions {
     const config = vscode.workspace.getConfiguration('piko');
@@ -712,7 +709,8 @@ function createClientOptions(): LanguageClientOptions {
     return {
         documentSelector: [
             {scheme: 'file', language: 'piko'},
-            {scheme: 'untitled', language: 'piko'}
+            {scheme: 'untitled', language: 'piko'},
+            {scheme: 'file', language: 'periwinkle'}
         ],
         synchronize: {fileEvents: watcher},
         middleware: createPikoLspMiddleware(outputChannel),

@@ -138,8 +138,8 @@ func TestMemoryCache_ConcurrentAccess(t *testing.T) {
 }
 
 type testTypeUniverse struct {
-	payload [1 << 10]byte
 	key     string
+	payload [1 << 10]byte
 }
 
 type testTypeFacts struct {

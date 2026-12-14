@@ -19,6 +19,7 @@ Look up API signatures, file formats and configuration defaults below. For step-
 - [Template syntax](template-syntax.md)
 - [Directives](directives.md)
 - [Built-in elements](built-in-elements.md)
+- [Schemas](schemas.md)
 
 ## Runtime
 

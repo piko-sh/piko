@@ -28,6 +28,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko/cmd/pikopls/internal/lsp/lsp_adapters"
+	"piko.sh/piko/cmd/pikopls/internal/lsp/lsp_domain"
 )
 
 func TestParseOptions(t *testing.T) {
@@ -55,7 +56,8 @@ func TestParseOptions(t *testing.T) {
 				"--file-logging", "--log-file", "/tmp/pikopls.log", "--max-connections", "2", "--gopls-bridge", "--gopls-path", "/bin/gopls",
 				"--gopls-disable", "--gopls-max-children", "3", "--gopls-max-overlays", "4", "--idle-release", "1m",
 				"--max-type-sessions", "2", "--memory-limit", "1GiB", "--max-message-bytes", "1024", "--edit-max-wait", "250ms",
-				"--max-pending-messages", "16"},
+				"--max-pending-messages", "16", "--schema-check-timeout", "5s", "--max-schema-checks", "3",
+				"--max-schema-documents", "8", "--max-schema-document-bytes", "2048", "--max-schema-total-bytes", "4096"},
 			check: func(t *testing.T, parsed options) {
 				assert.True(t, parsed.tcp)
 				assert.Equal(t, 5000, parsed.port)
@@ -77,6 +79,13 @@ func TestParseOptions(t *testing.T) {
 				assert.Equal(t, int64(1024), parsed.maxMessageBytes)
 				assert.Equal(t, 250*time.Millisecond, parsed.editMaxWait)
 				assert.Equal(t, 16, parsed.maxPendingMessages)
+				assert.Equal(t, lsp_domain.SchemaDocumentLimits{
+					MaxTotalBytes:       4096,
+					CheckTimeout:        5 * time.Second,
+					MaxConcurrentChecks: 3,
+					MaxOpenDocuments:    8,
+					MaxDocumentBytes:    2048,
+				}, parsed.schemaLimits)
 			},
 		},
 		{name: "help is reported as help", args: []string{"-h"}, wantErr: flag.ErrHelp},
@@ -91,6 +100,11 @@ func TestParseOptions(t *testing.T) {
 		{name: "an empty message limit is refused", args: []string{"--max-message-bytes", "0"}, wantErr: errInvalidFlag},
 		{name: "a message limit beyond a gibibyte is refused", args: []string{"--max-message-bytes", "2147483648"}, wantErr: errInvalidFlag},
 		{name: "a negative child count is refused", args: []string{"--gopls-max-children", "-1"}, wantErr: errInvalidFlag},
+		{name: "a zero schema check timeout is refused", args: []string{"--schema-check-timeout", "0s"}, wantErr: errInvalidFlag},
+		{name: "no schema checks are refused", args: []string{"--max-schema-checks", "0"}, wantErr: errInvalidFlag},
+		{name: "no schema documents are refused", args: []string{"--max-schema-documents", "0"}, wantErr: errInvalidFlag},
+		{name: "an empty schema document limit is refused", args: []string{"--max-schema-document-bytes", "0"}, wantErr: errInvalidFlag},
+		{name: "an empty schema memory limit is refused", args: []string{"--max-schema-total-bytes", "0"}, wantErr: errInvalidFlag},
 	}
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {

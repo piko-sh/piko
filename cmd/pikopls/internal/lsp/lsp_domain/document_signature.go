@@ -133,7 +133,7 @@ func (d *document) lookupFunctionSignature(
 	if identifier, isIdent := callExpr.Callee.(*ast_domain.Identifier); isIdent {
 		pkgAlias := calleeAnn.ResolvedType.PackageAlias
 		return d.TypeInspector.FindFuncSignature(
-			pkgAlias,
+			ctx, pkgAlias,
 			identifier.Name,
 			analysisCtx.CurrentGoFullPackagePath,
 			analysisCtx.CurrentGoSourcePath,

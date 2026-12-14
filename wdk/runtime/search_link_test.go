@@ -27,6 +27,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko/internal/collection/collection_domain"
+	"piko.sh/piko/internal/collection/collection_dto"
 )
 
 type sampleDoc struct {
@@ -39,12 +40,12 @@ func TestHydrateSearchResultsReflectPopulatesFields(t *testing.T) {
 
 	domainResults := []collection_domain.SearchResult{
 		{
-			Item:        map[string]any{"Title": "first", "Score": 10},
+			Item:        collection_dto.MetadataMap{"Title": "first", "Score": 10},
 			Score:       0.9,
 			FieldScores: map[string]float64{"Title": 0.9},
 		},
 		{
-			Item:        map[string]any{"Title": "second", "Score": 7},
+			Item:        collection_dto.MetadataMap{"Title": "second", "Score": 7},
 			Score:       0.5,
 			FieldScores: map[string]float64{"Title": 0.5},
 		},
@@ -66,7 +67,7 @@ func TestHydrateSearchResultsReflectCapsResults(t *testing.T) {
 	domainResults := make([]collection_domain.SearchResult, excess)
 	for index := range domainResults {
 		domainResults[index] = collection_domain.SearchResult{
-			Item:  map[string]any{"Title": "x"},
+			Item:  collection_dto.MetadataMap{"Title": "x"},
 			Score: 0.1,
 		}
 	}

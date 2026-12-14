@@ -13,7 +13,6 @@ require (
 	github.com/go-chi/cors v1.2.2
 	github.com/go-text/typesetting v0.3.4
 	github.com/google/btree v1.1.3
-	github.com/google/flatbuffers v25.12.19+incompatible
 	github.com/google/uuid v1.6.0
 	github.com/klauspost/compress v1.20.4
 	github.com/maypok86/otter/v2 v2.3.0
@@ -36,11 +35,13 @@ require (
 	gopkg.in/yaml.v3 v3.0.1
 	piko.sh/goastutil v0.2.0
 	piko.sh/json v0.1.1
-	piko.sh/safeconv v0.1.0
-	piko.sh/safedisk v0.3.0
+	piko.sh/periwinkle v0.4.1
+	piko.sh/periwinkle/zstd v0.4.1
+	piko.sh/safeconv v0.2.0
+	piko.sh/safedisk v0.4.0
 	piko.sh/sharded v0.2.0
 	piko.sh/stablepool v0.3.0
-	piko.sh/vectormaths v0.4.0
+	piko.sh/vectormaths v0.6.0
 )
 
 require (

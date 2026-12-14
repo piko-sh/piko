@@ -21,11 +21,17 @@ package search_domain
 import (
 	"context"
 	"errors"
-	"fmt"
 	"slices"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"piko.sh/piko/internal/search/search_dto"
+)
+
+var (
+	errIndexRead = errors.New("index read error")
 )
 
 func TestScoreTermInDocument_ErrorCases(t *testing.T) {
@@ -42,6 +48,7 @@ func TestScoreTermInDocument_ErrorCases(t *testing.T) {
 
 	testCases := []struct {
 		reader            IndexReaderPort
+		wantErr           error
 		name              string
 		term              string
 		expectedFieldName string
@@ -64,13 +71,14 @@ func TestScoreTermInDocument_ErrorCases(t *testing.T) {
 		{
 			name: "error getting term postings",
 			reader: &mockIndexReader{
-				err: errors.New("index read error"),
+				err: errIndexRead,
 			},
+			wantErr:           errIndexRead,
 			term:              "test",
 			documentID:        0,
 			expectedScore:     0.0,
 			expectedFieldName: "",
-			description:       "Should return 0 on error",
+			description:       "Should report the lookup error",
 		},
 		{
 			name: "term exists but not in document",
@@ -113,109 +121,19 @@ func TestScoreTermInDocument_ErrorCases(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
 
-			result := scorer.scoreTermInDocument(tc.term, tc.documentID, 1.0, tc.reader, buildFieldWeightMap(config))
-
-			if result.score != tc.expectedScore {
-				t.Errorf("Expected score %f, got %f", tc.expectedScore, result.score)
+			result, err := scorer.scoreTermInDocument(tc.term, tc.documentID, 1.0, tc.reader, buildFieldWeightMap(config))
+			if tc.wantErr != nil {
+				require.ErrorIs(t, err, tc.wantErr)
+				return
 			}
+			require.NoError(t, err)
 
-			if result.fieldName != tc.expectedFieldName {
-				t.Errorf("Expected fieldName %q, got %q", tc.expectedFieldName, result.fieldName)
+			assert.InDelta(t, tc.expectedScore, result.FinalScore, 1e-12)
+			if tc.expectedFieldName == "" {
+				assert.False(t, result.Found)
+				return
 			}
-		})
-	}
-}
-
-func TestFindTermFrequency(t *testing.T) {
-	t.Parallel()
-
-	testCases := []struct {
-		name          string
-		description   string
-		postings      []PostingInfo
-		expectedTF    float64
-		documentID    uint32
-		expectedFID   uint8
-		expectedFound bool
-	}{
-		{
-			name: "term found in document",
-			postings: []PostingInfo{
-				{DocumentID: 0, TermFrequency: 5, FieldID: 0},
-				{DocumentID: 1, TermFrequency: 3, FieldID: 1},
-			},
-			documentID:    0,
-			expectedTF:    5.0,
-			expectedFID:   0,
-			expectedFound: true,
-			description:   "Should find term in first posting",
-		},
-		{
-			name: "term found in middle",
-			postings: []PostingInfo{
-				{DocumentID: 0, TermFrequency: 2, FieldID: 0},
-				{DocumentID: 1, TermFrequency: 7, FieldID: 1},
-				{DocumentID: 2, TermFrequency: 4, FieldID: 0},
-			},
-			documentID:    1,
-			expectedTF:    7.0,
-			expectedFID:   1,
-			expectedFound: true,
-			description:   "Should find term in middle posting",
-		},
-		{
-			name: "term not found",
-			postings: []PostingInfo{
-				{DocumentID: 0, TermFrequency: 2, FieldID: 0},
-				{DocumentID: 1, TermFrequency: 3, FieldID: 1},
-			},
-			documentID:    99,
-			expectedTF:    0.0,
-			expectedFID:   0,
-			expectedFound: false,
-			description:   "Should return not found for missing documentID",
-		},
-		{
-			name:          "empty postings",
-			postings:      []PostingInfo{},
-			documentID:    0,
-			expectedTF:    0.0,
-			expectedFID:   0,
-			expectedFound: false,
-			description:   "Should return not found for empty postings",
-		},
-		{
-			name: "term at end of list",
-			postings: []PostingInfo{
-				{DocumentID: 0, TermFrequency: 2, FieldID: 0},
-				{DocumentID: 1, TermFrequency: 3, FieldID: 1},
-				{DocumentID: 2, TermFrequency: 9, FieldID: 2},
-			},
-			documentID:    2,
-			expectedTF:    9.0,
-			expectedFID:   2,
-			expectedFound: true,
-			description:   "Should find term at end of postings",
-		},
-	}
-
-	for _, tc := range testCases {
-		t.Run(tc.name, func(t *testing.T) {
-			t.Parallel()
-
-			tf, fid, found := findTermFrequency(tc.postings, tc.documentID)
-
-			if found != tc.expectedFound {
-				t.Errorf("Expected found=%v, got found=%v", tc.expectedFound, found)
-			}
-
-			if tf != tc.expectedTF {
-				t.Errorf("Expected TF=%f, got TF=%f", tc.expectedTF, tf)
-			}
-
-			if fid != tc.expectedFID {
-				t.Errorf("Expected FieldID=%d, got FieldID=%d", tc.expectedFID, fid)
-			}
+			assert.Equal(t, tc.expectedFieldName, result.FieldName)
 		})
 	}
 }
@@ -302,13 +220,8 @@ func TestFindBestFuzzyMatch_AllBranches(t *testing.T) {
 
 			term, score := findBestFuzzyMatch(tc.queryTerm, tc.vocabulary, tc.maxDistance)
 
-			if term != tc.expectTerm {
-				t.Errorf("Expected term %q, got %q", tc.expectTerm, term)
-			}
-
-			if score < tc.expectMinScore {
-				t.Errorf("Expected score >= %f, got %f", tc.expectMinScore, score)
-			}
+			assert.Equal(t, tc.expectTerm, term)
+			assert.GreaterOrEqual(t, score, tc.expectMinScore)
 
 			t.Logf("Query %q → %q (score: %.3f)", tc.queryTerm, term, score)
 		})
@@ -407,9 +320,7 @@ func TestGetFieldWeight_AllFields(t *testing.T) {
 
 			weight := scorer.getFieldWeight(tc.fieldID, buildFieldWeightMap(tc.config))
 
-			if weight != tc.expectedWeight {
-				t.Errorf("Expected weight %f, got %f", tc.expectedWeight, weight)
-			}
+			assert.InDelta(t, tc.expectedWeight, weight, 1e-12)
 		})
 	}
 }
@@ -437,10 +348,7 @@ func TestGetFieldName_AllFields(t *testing.T) {
 
 			name := scorer.getFieldName(tc.fieldID)
 
-			if name != tc.expectedName {
-				t.Errorf("Expected field name %q for ID %d, got %q",
-					tc.expectedName, tc.fieldID, name)
-			}
+			assert.Equal(t, tc.expectedName, name, "field ID %d", tc.fieldID)
 		})
 	}
 }
@@ -492,15 +400,10 @@ func TestDeduplicateTerms(t *testing.T) {
 
 			uniqueTerms := deduplicateTerms(tc.queryTerms)
 
-			if len(uniqueTerms) != tc.expectedUnique {
-				t.Errorf("Expected %d unique terms, got %d",
-					tc.expectedUnique, len(uniqueTerms))
-			}
+			assert.Len(t, uniqueTerms, tc.expectedUnique)
 
 			for _, term := range tc.queryTerms {
-				if !slices.Contains(uniqueTerms, term) {
-					t.Errorf("Expected term %q to be in result", term)
-				}
+				assert.True(t, slices.Contains(uniqueTerms, term))
 			}
 		})
 	}
@@ -551,12 +454,10 @@ func TestCalculateLengthNorm_ErrorHandling(t *testing.T) {
 
 			_, err := scorer.calculateLengthNorm(tc.documentID, tc.reader)
 
-			if tc.expectError && err == nil {
-				t.Error("Expected error, got nil")
-			}
-
-			if !tc.expectError && err != nil {
-				t.Errorf("Unexpected error: %v", err)
+			if tc.expectError {
+				assert.Error(t, err)
+			} else {
+				assert.NoError(t, err)
 			}
 		})
 	}
@@ -590,18 +491,13 @@ func TestScoreTerms_ContextCancellation(t *testing.T) {
 		},
 	}
 
+	cause := errors.New("test: simulating cancelled context")
 	ctx, cancel := context.WithCancelCause(context.Background())
-	cancel(fmt.Errorf("test: simulating cancelled context"))
+	cancel(cause)
 
 	uniqueTerms := []string{"test"}
 
 	_, err := scorer.scoreTerms(ctx, uniqueTerms, 0, 1.0, reader, config)
 
-	if err == nil {
-		t.Error("Expected context cancellation error, got nil")
-	}
-
-	if !errors.Is(err, context.Canceled) {
-		t.Errorf("Expected context.Canceled error, got %v", err)
-	}
+	require.ErrorIs(t, err, cause)
 }

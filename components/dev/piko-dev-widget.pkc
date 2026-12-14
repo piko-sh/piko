@@ -108,6 +108,14 @@
                     </div>
                 </div>
                 <p class="hint" p-show="!state.buildAvailable">No build data available.</p>
+                <div p-show="state.schemaDiagnosticsText != ''">
+                    <h4>Schemas</h4>
+                    <table class="stats-table">
+                        <tr><td>Errors</td><td p-text="state.schemaErrorCount"></td></tr>
+                        <tr><td>Warnings</td><td p-text="state.schemaWarningCount"></td></tr>
+                    </table>
+                    <div class="preformatted" p-text="state.schemaDiagnosticsText"></div>
+                </div>
             </div>
 
             <div class="tab-panel" p-show="state.activeTab == 'health'">
@@ -269,6 +277,9 @@ limitations under the License.</pre>
         lastBuildFormatted: '-' as string,
         buildErrorCount: '-' as string,
         recentTasksText: '' as string,
+        schemaErrorCount: '0' as string,
+        schemaWarningCount: '0' as string,
+        schemaDiagnosticsText: '' as string,
 
         healthAvailable: false as boolean,
         healthLivenessState: '-' as string,
@@ -332,6 +343,8 @@ limitations under the License.</pre>
     const expandedProviders = new Set();
     let previewData = null;
     const expandedPreviewGroups = new Set(['email', 'pdf', 'page', 'partial']);
+    const schemaDiagnostics = new Map();
+    const maxSchemaScopes = 256;
 
     pkc.onConnected(() => {
         connectSSE();
@@ -374,6 +387,7 @@ limitations under the License.</pre>
             reconnectAttempts = 0;
             if (disconnectDebounce) { clearTimeout(disconnectDebounce); disconnectDebounce = null; }
             state.connectionStatus = 'connected';
+            clearSchemaDiagnostics();
         });
 
         eventSource.addEventListener('system-stats', (e) => {
@@ -390,6 +404,16 @@ limitations under the License.</pre>
         });
 
         eventSource.addEventListener('rebuild-complete', () => {});
+
+        eventSource.addEventListener('schema-diagnostics', (e) => {
+            let d;
+            try {
+                d = JSON.parse(e.data);
+            } catch {
+                return;
+            }
+            applySchemaDiagnostics(d);
+        });
 
         eventSource.addEventListener('build-update', (e) => {
             const d = JSON.parse(e.data);
@@ -475,6 +499,41 @@ limitations under the License.</pre>
         state.buildTaskCount = String(total);
         state.buildErrorCount = String(errors);
         state.buildStatus = statusText;
+    }
+
+    function clearSchemaDiagnostics() {
+        schemaDiagnostics.clear();
+        state.schemaErrorCount = '0';
+        state.schemaWarningCount = '0';
+        state.schemaDiagnosticsText = '';
+    }
+
+    function applySchemaDiagnostics(d) {
+        if (!d || !d.scope) return;
+        if (!Array.isArray(d.diagnostics) || d.diagnostics.length === 0) {
+            schemaDiagnostics.delete(d.scope);
+        } else if (schemaDiagnostics.has(d.scope) || schemaDiagnostics.size < maxSchemaScopes) {
+            schemaDiagnostics.set(d.scope, d);
+        }
+        let errors = 0;
+        let warnings = 0;
+        const lines = [];
+        const scopes = Array.from(schemaDiagnostics.keys()).sort();
+        for (const scope of scopes) {
+            const entry = schemaDiagnostics.get(scope);
+            errors += entry.errorCount || 0;
+            warnings += entry.warningCount || 0;
+            for (const diagnostic of entry.diagnostics) {
+                const position = diagnostic.line > 0
+                    ? (diagnostic.column > 0 ? ':' + diagnostic.line + ':' + diagnostic.column : ':' + diagnostic.line)
+                    : '';
+                lines.push((diagnostic.file || scope) + position + ' ' + diagnostic.severity + ' [' + diagnostic.code + '] ' + diagnostic.message);
+            }
+            if (entry.truncated) lines.push(scope + ': more findings are shown in the terminal');
+        }
+        state.schemaErrorCount = String(errors);
+        state.schemaWarningCount = String(warnings);
+        state.schemaDiagnosticsText = lines.join('\n');
     }
 
     function applyRecentTasks(tasks) {

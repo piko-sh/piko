@@ -167,7 +167,8 @@ func newConflictCheckContainer(t *testing.T, runMode string, overlay *releaseOve
 func TestVerifyReleaseHasNoConflict(t *testing.T) {
 	t.Parallel()
 
-	seedDigest := registry_domain.SeedDigest([]*registry_dto.ArtefactMeta{{ID: "pages/index.pk"}})
+	seedDigest, err := registry_domain.SeedDigest([]*registry_dto.ArtefactMeta{{ID: "pages/index.pk"}})
+	require.NoError(t, err)
 	publishedElsewhere := registry_domain.ReleaseLease{
 		ReleaseID: "rel-conflict", PublishDigest: "another-build", State: registry_domain.ReleaseStatePublished,
 	}

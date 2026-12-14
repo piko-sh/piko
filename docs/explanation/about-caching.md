@@ -55,7 +55,7 @@ Transformers change the stored bytes of a value on write and reverse the change 
 
 Transformers can be chained. The builder assembles an ordered list of registered transformer names from the `Compression()`, `Encryption()` and `Transformer()` calls, and writes run forwards through the list while reads run backwards. A natural chain puts compression first and encryption second. Compressing first keeps the ciphertext small, whereas encrypting first is pointless because encrypted output does not compress.
 
-Chaining keeps each transformer small, because `cache_transformer_zstd` only compresses with zstd and `cache_transformer_crypto` only encrypts with AES-GCM. A custom transformer for domain-specific serialisation (for example, FlatBuffers) joins the same chain without either built-in transformer knowing about it.
+Each transformer has one job. For example, `cache_transformer_zstd` compresses data and `cache_transformer_crypto` encrypts it with AES-GCM. You can add a custom serialiser to the chain without changing either transformer.
 
 ## Why tag-based invalidation exists alongside key-based
 

@@ -12,9 +12,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// This project stands against fascism, authoritarianism, and all forms of
-// oppression. We built this to empower people, not to enable those who would
-// strip others of their rights and dignity.
+// This project stands against fascism, authoritarianism, and all
+// forms of oppression. We built this to empower people, not to
+// enable those who would strip others of their rights and dignity.
 
 package collection_domain
 
@@ -24,20 +24,24 @@ import (
 	"piko.sh/piko/internal/collection/collection_dto"
 )
 
-// MockEncoder is a test double for CollectionEncoderPort that returns zero values from
-// nil function fields and tracks call counts atomically.
+// MockEncoder counts encoding and opening calls atomically and runs optional callbacks.
 type MockEncoder struct {
 	// EncodeCollectionFunc is the function called by EncodeCollection.
 	EncodeCollectionFunc func(items []collection_dto.ContentItem) ([]byte, error)
 
-	// DecodeCollectionItemFunc is the function called by DecodeCollectionItem.
-	DecodeCollectionItemFunc func(blob []byte, route string) (metadataJSON, contentAST, excerptAST []byte, err error)
+	// OpenCollectionFunc supplies the result of opening a blob.
+	//
+	// Takes blob ([]byte) which holds the encoded collection.
+	//
+	// Returns collection_dto.EncodedCollection which reads the items.
+	// Returns error when opening the blob fails.
+	OpenCollectionFunc func(blob []byte) (collection_dto.EncodedCollection, error)
 
 	// EncodeCollectionCallCount tracks how many times EncodeCollection was called.
 	EncodeCollectionCallCount atomic.Int64
 
-	// DecodeCollectionItemCallCount tracks how many times DecodeCollectionItem was called.
-	DecodeCollectionItemCallCount atomic.Int64
+	// OpenCollectionCallCount tracks how many times OpenCollection was called.
+	OpenCollectionCallCount atomic.Int64
 }
 
 var (
@@ -46,10 +50,10 @@ var (
 
 // EncodeCollection delegates to EncodeCollectionFunc if set.
 //
-// Takes items ([]collection_dto.ContentItem) which is the list of content items to
-// encode.
+// Takes items ([]collection_dto.ContentItem) which holds the items to encode.
 //
-// Returns (nil, nil) if EncodeCollectionFunc is nil.
+// Returns []byte which is the encoded blob, or nil when no function is set.
+// Returns error which is the function's error, or nil when no function is set.
 func (m *MockEncoder) EncodeCollection(items []collection_dto.ContentItem) ([]byte, error) {
 	m.EncodeCollectionCallCount.Add(1)
 	if m.EncodeCollectionFunc != nil {
@@ -58,16 +62,17 @@ func (m *MockEncoder) EncodeCollection(items []collection_dto.ContentItem) ([]by
 	return nil, nil
 }
 
-// DecodeCollectionItem delegates to DecodeCollectionItemFunc if set.
+// OpenCollection delegates to OpenCollectionFunc if set.
 //
-// Takes blob ([]byte) which is the encoded blob to decode.
-// Takes route (string) which identifies the route of the collection item.
+// Takes blob ([]byte) which is the encoded collection.
 //
-// Returns (nil, nil, nil, nil) if DecodeCollectionItemFunc is nil.
-func (m *MockEncoder) DecodeCollectionItem(blob []byte, route string) (metadataJSON, contentAST, excerptAST []byte, err error) {
-	m.DecodeCollectionItemCallCount.Add(1)
-	if m.DecodeCollectionItemFunc != nil {
-		return m.DecodeCollectionItemFunc(blob, route)
+// Returns collection_dto.EncodedCollection which reads the items, or an empty collection
+// when no function is set.
+// Returns error which is the function's error, or nil when no function is set.
+func (m *MockEncoder) OpenCollection(blob []byte) (collection_dto.EncodedCollection, error) {
+	m.OpenCollectionCallCount.Add(1)
+	if m.OpenCollectionFunc != nil {
+		return m.OpenCollectionFunc(blob)
 	}
-	return nil, nil, nil, nil
+	return collection_dto.EncodedItems(nil), nil
 }

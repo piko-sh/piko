@@ -1639,7 +1639,7 @@ func TestGetFunctionSignatureFromInspector_NilGuards(t *testing.T) {
 			},
 		}
 
-		result := document.getFunctionSignatureFromInspector("handler", ann)
+		result := document.getFunctionSignatureFromInspector(t.Context(), "handler", ann)
 		if result != "" {
 			t.Errorf("expected empty for nil TypeInspector, got %q", result)
 		}
@@ -1653,7 +1653,7 @@ func TestGetFunctionSignatureFromInspector_NilGuards(t *testing.T) {
 
 		ann := &ast_domain.GoGeneratorAnnotation{}
 
-		result := document.getFunctionSignatureFromInspector("handler", ann)
+		result := document.getFunctionSignatureFromInspector(t.Context(), "handler", ann)
 		if result != "" {
 			t.Errorf("expected empty for nil ResolvedType, got %q", result)
 		}

@@ -35,7 +35,7 @@ import (
 // generateCacheKey hashes the type universe, the overlay and the user Go source digest.
 // Edits with identical printed overlay text leave the overlay's contribution unchanged.
 //
-// Takes request (inspector_dto.TypeBuildRequest) which carries the universe key,
+// Takes request (*inspector_dto.TypeBuildRequest) which carries the universe key,
 // configuration and overlay.
 // Takes fingerprinter (*UniverseFingerprinter) which computes the universe key when the
 // request carries none.
@@ -44,7 +44,7 @@ import (
 // Returns error when hashing any part fails.
 func generateCacheKey(
 	ctx context.Context,
-	request inspector_dto.TypeBuildRequest,
+	request *inspector_dto.TypeBuildRequest,
 	fingerprinter *UniverseFingerprinter,
 ) (string, error) {
 	hasher := xxhash.New()

@@ -25,6 +25,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -65,7 +66,7 @@ func overlayOf(t *testing.T, root string) map[string][]byte {
 
 func prepareLayered(t *testing.T, builder *TypeBuilder, root string, overlay map[string][]byte) *PreparedTypes {
 	t.Helper()
-	prepared, err := builder.PrepareForBuild(t.Context(), inspector_dto.TypeBuildRequest{
+	prepared, err := builder.PrepareForBuild(t.Context(), &inspector_dto.TypeBuildRequest{
 		Overlay:  overlay,
 		Universe: inspector_dto.UniverseKey{},
 		Config:   inspector_dto.Config{BaseDir: root, ModuleName: layeredModuleName},
@@ -99,8 +100,8 @@ func TestExternalEncodingsAreDeterministicAcrossLoads(t *testing.T) {
 
 	require.Len(t, first.Layers(), 2)
 	require.Len(t, second.Layers(), 2)
-	assert.Equal(t, first.Layers()[0].Packages(), second.Layers()[0].Packages())
-	assert.Equal(t, first.TypeData(), second.TypeData())
+	assert.Equal(t, mustMaterialise(t, first.Layers()[0].Packages()).Packages, mustMaterialise(t, second.Layers()[0].Packages()).Packages)
+	assert.Equal(t, first.mustTypeData(t), second.mustTypeData(t))
 }
 
 func TestScriptEditEncodesOnlyTheEditedModulePackage(t *testing.T) {
@@ -113,7 +114,7 @@ func TestScriptEditEncodesOnlyTheEditedModulePackage(t *testing.T) {
 
 	cold := prepareLayered(t, builder, root, overlay)
 	require.Len(t, cold.Layers(), 2)
-	modulePackages := len(cold.Layers()[1].Packages())
+	modulePackages := cold.Layers()[1].Packages().Len()
 	require.Equal(t, 3, modulePackages)
 
 	otherPath := filepath.Join(root, "other", "other.go")
@@ -122,14 +123,14 @@ func TestScriptEditEncodesOnlyTheEditedModulePackage(t *testing.T) {
 
 	assert.Equal(t, 1, warm.Stats().PackagesEncoded)
 	assert.Same(t, cold.Layers()[0], warm.Layers()[0])
-	assert.Equal(t, prepareWhole(t, root, edited).TypeData(), warm.TypeData())
+	assert.Equal(t, prepareWhole(t, root, edited).mustTypeData(t), warm.mustTypeData(t))
 
 	leafPath := filepath.Join(root, "leaf", "leaf.go")
 	leafEdit := withEditedFile(edited, leafPath, "package leaf\n\ntype Leaf struct {\n\tName string\n\tAge  int\n}\n")
 	dependents := prepareLayered(t, builder, root, leafEdit)
 	assert.Equal(t, 2, dependents.Stats().PackagesEncoded)
 	assert.LessOrEqual(t, dependents.Stats().PackagesEncoded, modulePackages)
-	assert.Equal(t, prepareWhole(t, root, leafEdit).TypeData(), dependents.TypeData())
+	assert.Equal(t, prepareWhole(t, root, leafEdit).mustTypeData(t), dependents.mustTypeData(t))
 }
 
 func TestEachImportSetSeesExactlyItsOwnClosure(t *testing.T) {
@@ -146,12 +147,12 @@ func TestEachImportSetSeesExactlyItsOwnClosure(t *testing.T) {
 	first := prepareLayered(t, builder, root, withCSV)
 	second := prepareLayered(t, builder, root, withoutCSV)
 
-	assert.Contains(t, first.TypeData().Packages, "encoding/csv")
-	assert.NotContains(t, second.TypeData().Packages, "encoding/csv")
-	assert.Equal(t, prepareWhole(t, root, withCSV).TypeData(), first.TypeData())
-	assert.Equal(t, prepareWhole(t, root, withoutCSV).TypeData(), second.TypeData())
+	assert.Contains(t, first.mustTypeData(t).Packages, "encoding/csv")
+	assert.NotContains(t, second.mustTypeData(t).Packages, "encoding/csv")
+	assert.Equal(t, prepareWhole(t, root, withCSV).mustTypeData(t), first.mustTypeData(t))
+	assert.Equal(t, prepareWhole(t, root, withoutCSV).mustTypeData(t), second.mustTypeData(t))
 	assert.NotSame(t, first.Layers()[0], second.Layers()[0])
-	assert.Same(t, first.TypeData().Packages["strings"], second.TypeData().Packages["strings"])
+	assert.Same(t, first.mustTypeData(t).Packages["strings"], second.mustTypeData(t).Packages["strings"])
 	assert.Equal(t, 1, second.Stats().PackagesEncoded)
 	assert.Equal(t, 1, builder.LayerStats().Stores)
 }
@@ -176,7 +177,7 @@ func TestLocalReplaceTargetEditKeepsTheBaseView(t *testing.T) {
 
 	before := prepareLayered(t, builder, root, overlay)
 	require.Len(t, before.Layers(), 2)
-	require.Contains(t, before.Layers()[1].Packages(), "example.com/lib")
+	require.Contains(t, slices.Collect(before.Layers()[1].Packages().Paths()), "example.com/lib")
 
 	require.NoError(t, os.WriteFile(filepath.Join(root, "lib", "lib.go"), []byte("package lib\n\ntype Lib struct {\n\tN int\n\tM string\n}\n"), 0o644))
 	after := prepareLayered(t, builder, root, overlay)
@@ -184,7 +185,7 @@ func TestLocalReplaceTargetEditKeepsTheBaseView(t *testing.T) {
 	assert.NotEqual(t, before.Key(), after.Key())
 	assert.Same(t, before.Layers()[0], after.Layers()[0])
 	assert.Equal(t, 2, after.Stats().PackagesEncoded)
-	assert.Equal(t, prepareWhole(t, root, overlay).TypeData(), after.TypeData())
+	assert.Equal(t, prepareWhole(t, root, overlay).mustTypeData(t), after.mustTypeData(t))
 }
 
 func TestOneStorePerUniverseKey(t *testing.T) {
@@ -201,7 +202,7 @@ func TestOneStorePerUniverseKey(t *testing.T) {
 		prepared := prepareLayered(t, builder, root, withEditedFile(overlay, otherPath,
 			fmt.Sprintf("package other\n\ntype Other struct {\n\tField%d int\n}\n", edit)))
 		if previous != nil {
-			assert.Same(t, previous.TypeData().Packages["fmt"], prepared.TypeData().Packages["fmt"])
+			assert.Same(t, previous.mustTypeData(t).Packages["fmt"], prepared.mustTypeData(t).Packages["fmt"])
 		}
 		previous = prepared
 	}
@@ -223,14 +224,14 @@ func TestViewIndexPartialsAreBuiltOncePerView(t *testing.T) {
 		edited := withEditedFile(overlay, otherPath, fmt.Sprintf("package other\n\nimport \"strings\"\n\ntype Other struct {\n\tBuilder strings.Builder\n}\n\nfunc (Other) Edit%d() {}\n", edit))
 		prepared := prepareLayered(t, builder, root, edited)
 		querier := prepared.Querier()
-		querier.GetImplementationIndex()
-		querier.GetTypeHierarchyIndex()
-		querier.GetAllSymbols()
+		querier.mustImplementationIndex(t)
+		querier.mustTypeHierarchyIndex(t)
+		querier.mustAllSymbols(t)
 		if edit == 9 {
 			whole := prepareWhole(t, root, edited).Querier()
-			assert.Equal(t, whole.GetImplementationIndex().interfaceToImplementors, querier.GetImplementationIndex().interfaceToImplementors)
-			assert.Equal(t, whole.GetTypeHierarchyIndex().embeddedToTypes, querier.GetTypeHierarchyIndex().embeddedToTypes)
-			assert.ElementsMatch(t, whole.GetAllSymbols(), querier.GetAllSymbols())
+			assert.Equal(t, whole.mustImplementationIndex(t).interfaceToImplementors, querier.mustImplementationIndex(t).interfaceToImplementors)
+			assert.Equal(t, whole.mustTypeHierarchyIndex(t).embeddedToTypes, querier.mustTypeHierarchyIndex(t).embeddedToTypes)
+			assert.ElementsMatch(t, whole.mustAllSymbols(t), querier.mustAllSymbols(t))
 		}
 	}
 	stats := builder.LayerStats()
@@ -246,12 +247,13 @@ func TestModuleSymbolsCoverOnlyTheModuleLayer(t *testing.T) {
 	builder := NewTypeBuilder(inspector_dto.Config{BaseDir: root, ModuleName: layeredModuleName})
 	prepared := prepareLayered(t, builder, root, overlayOf(t, root))
 
-	symbols := prepared.Querier().GetModuleSymbols()
+	symbols := prepared.Querier().mustModuleSymbols(t)
 	require.NotEmpty(t, symbols)
 	for _, symbol := range symbols {
-		assert.Contains(t, prepared.Layers()[1].Packages(), symbol.PackagePath)
+		_, inModule := prepared.Layers()[1].Packages().Handle(symbol.PackagePath)
+		assert.True(t, inModule, symbol.PackagePath)
 	}
-	assert.Greater(t, len(prepared.Querier().GetAllSymbols()), len(symbols))
+	assert.Greater(t, len(prepared.Querier().mustAllSymbols(t)), len(symbols))
 }
 
 type layerFixtureSpec struct {
@@ -310,7 +312,7 @@ func readGoSources(t *testing.T, dir string) map[string][]byte {
 
 func prepareFixture(t *testing.T, builder *TypeBuilder, fixture layerFixture) *PreparedTypes {
 	t.Helper()
-	prepared, err := builder.PrepareForBuild(t.Context(), inspector_dto.TypeBuildRequest{
+	prepared, err := builder.PrepareForBuild(t.Context(), &inspector_dto.TypeBuildRequest{
 		Overlay:  fixture.overlay,
 		Universe: inspector_dto.UniverseKey{},
 		Config:   fixture.config,
@@ -330,20 +332,20 @@ func TestLayeredTypeDataEqualsWholeClosureOnEveryFixture(t *testing.T) {
 			layered := prepareFixture(t, NewTypeBuilder(fixture.config), fixture)
 
 			require.Nil(t, whole.Layers())
-			require.Equal(t, whole.TypeData(), layered.TypeData())
+			require.Equal(t, whole.mustTypeData(t), layered.mustTypeData(t))
 			if fixture.config.ModuleName != "" {
 				require.Len(t, layered.Layers(), 2)
 				layeredCount++
 			}
 
 			wholeQuerier, layeredQuerier := whole.Querier(), layered.Querier()
-			require.Equal(t, wholeQuerier.GetImplementationIndex().interfaceToImplementors,
-				layeredQuerier.GetImplementationIndex().interfaceToImplementors)
-			require.Equal(t, wholeQuerier.GetTypeHierarchyIndex().typeToEmbedded,
-				layeredQuerier.GetTypeHierarchyIndex().typeToEmbedded)
-			require.Equal(t, wholeQuerier.GetTypeHierarchyIndex().embeddedToTypes,
-				layeredQuerier.GetTypeHierarchyIndex().embeddedToTypes)
-			require.ElementsMatch(t, wholeQuerier.GetAllSymbols(), layeredQuerier.GetAllSymbols())
+			require.Equal(t, wholeQuerier.mustImplementationIndex(t).interfaceToImplementors,
+				layeredQuerier.mustImplementationIndex(t).interfaceToImplementors)
+			require.Equal(t, wholeQuerier.mustTypeHierarchyIndex(t).typeToEmbedded,
+				layeredQuerier.mustTypeHierarchyIndex(t).typeToEmbedded)
+			require.Equal(t, wholeQuerier.mustTypeHierarchyIndex(t).embeddedToTypes,
+				layeredQuerier.mustTypeHierarchyIndex(t).embeddedToTypes)
+			require.ElementsMatch(t, wholeQuerier.mustAllSymbols(t), layeredQuerier.mustAllSymbols(t))
 		})
 	}
 	require.Positive(t, layeredCount)

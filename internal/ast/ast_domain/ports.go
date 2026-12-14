@@ -30,8 +30,8 @@ type CachedASTEntry struct {
 	// AST is the parsed template abstract syntax tree.
 	AST *TemplateAST
 
-	// Metadata holds extra data about the cached entry as a JSON string.
-	Metadata string
+	// Metadata holds opaque bytes the caller stores with the template, or nil.
+	Metadata []byte
 }
 
 var (

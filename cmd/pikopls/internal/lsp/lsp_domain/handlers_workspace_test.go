@@ -24,6 +24,7 @@ import (
 
 	protocol "github.com/politepixels/golang-language-server"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
@@ -1129,7 +1130,8 @@ func TestSearchGoSymbols_NilTypeFacts_ReturnsNil(t *testing.T) {
 		workspace: ws,
 	}
 
-	result := server.searchGoSymbols("test")
+	result, err := server.searchGoSymbols(t.Context(), "test")
+	require.NoError(t, err)
 	if result != nil {
 		t.Errorf("expected nil without a type facts port, got %v", result)
 	}

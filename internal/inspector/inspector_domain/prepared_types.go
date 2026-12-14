@@ -19,20 +19,26 @@
 package inspector_domain
 
 import (
+	"context"
+
 	"piko.sh/piko/internal/inspector/inspector_dto"
 )
 
 // PreparedTypes holds the immutable type data and querier for one build. Layered builds
 // share their external packages and keep their module packages in a separate layer.
 type PreparedTypes struct {
-	// typeData is the encoded type data, merged over the layers for a layered build.
-	typeData *inspector_dto.TypeData
+	// packages serves the build's packages, stacked over the layers for a layered build.
+	packages PackageSet
+
+	// typeData holds the build's complete type data, given at creation or materialised
+	// from packages on first use.
+	typeData lazyValue[*inspector_dto.TypeData]
+
+	// querier answers type queries over packages.
+	querier *TypeQuerier
 
 	// layers holds the build's layers, or empty for a build of its whole closure.
 	layers preparedLayers
-
-	// querier answers type queries over typeData.
-	querier *TypeQuerier
 
 	// key is the cache key the build was stored under.
 	key string
@@ -57,14 +63,17 @@ type PreparedTypes struct {
 // newPreparedTypes bundles a build's outputs.
 //
 // Takes key (string) which is the build's cache key.
-// Takes typeData (*inspector_dto.TypeData) which is the encoded type data.
+// Takes packages (PackageSet) which serves the build's packages.
+// Takes typeData (*inspector_dto.TypeData) which is the encoded type data packages was
+// built from, or nil to materialise it from packages on first use.
 // Takes querier (*TypeQuerier) which queries it.
 // Takes stats (inspector_dto.BuildStats) which counts the work the build did.
 //
 // Returns *PreparedTypes which must not be modified after it is shared.
-func newPreparedTypes(key string, typeData *inspector_dto.TypeData, querier *TypeQuerier, stats inspector_dto.BuildStats) *PreparedTypes {
-	return &PreparedTypes{
-		typeData:                   typeData,
+func newPreparedTypes(key string, packages PackageSet, typeData *inspector_dto.TypeData, querier *TypeQuerier, stats inspector_dto.BuildStats) *PreparedTypes {
+	prepared := &PreparedTypes{
+		packages:                   packages,
+		typeData:                   lazyValue[*inspector_dto.TypeData]{},
 		layers:                     preparedLayers{view: nil, module: nil, moduleKeys: nil, storeKey: ""},
 		querier:                    querier,
 		key:                        key,
@@ -73,6 +82,10 @@ func newPreparedTypes(key string, typeData *inspector_dto.TypeData, querier *Typ
 		replaceDirectoriesRecorded: false,
 		sourcesDiverged:            false,
 	}
+	if typeData != nil {
+		prepared.typeData.preset(typeData)
+	}
+	return prepared
 }
 
 // preparedLayers names a layered build's layers.
@@ -95,14 +108,14 @@ type preparedLayers struct {
 // newLayeredPreparedTypes bundles a layered build's outputs.
 //
 // Takes key (string) which is the build's cache key.
-// Takes merged (*inspector_dto.TypeData) which is the shallow merge of the layers.
+// Takes stacked (PackageSet) which composes the layers.
 // Takes querier (*TypeQuerier) which queries it.
 // Takes stats (inspector_dto.BuildStats) which counts the work the build did.
 // Takes layers (preparedLayers) which names the layers.
 //
 // Returns *PreparedTypes which must not be modified after it is shared.
-func newLayeredPreparedTypes(key string, merged *inspector_dto.TypeData, querier *TypeQuerier, stats inspector_dto.BuildStats, layers preparedLayers) *PreparedTypes {
-	prepared := newPreparedTypes(key, merged, querier, stats)
+func newLayeredPreparedTypes(key string, stacked PackageSet, querier *TypeQuerier, stats inspector_dto.BuildStats, layers preparedLayers) *PreparedTypes {
+	prepared := newPreparedTypes(key, stacked, nil, querier, stats)
 	prepared.layers = layers
 	return prepared
 }
@@ -141,9 +154,21 @@ func (p *PreparedTypes) Querier() *TypeQuerier {
 	return p.querier
 }
 
-// TypeData returns the build's encoded type data, which callers must treat as read-only.
+// Packages returns the build's package set, which callers must treat as read-only.
 //
-// Returns *inspector_dto.TypeData which is the type data.
-func (p *PreparedTypes) TypeData() *inspector_dto.TypeData {
-	return p.typeData
+// Returns PackageSet which serves the build's packages.
+func (p *PreparedTypes) Packages() PackageSet {
+	return p.packages
+}
+
+// TypeData returns the build's type data and dependencies.
+//
+// A layered build materialises its packages on demand. Failed attempts can be retried.
+//
+// Returns *inspector_dto.TypeData which is shared across calls and must not be modified.
+// Returns error when materialisation or the wait for a shared result fails.
+func (p *PreparedTypes) TypeData(ctx context.Context) (*inspector_dto.TypeData, error) {
+	return p.typeData.get(ctx, func(ctx context.Context) (*inspector_dto.TypeData, error) {
+		return MaterialiseTypeData(ctx, p.packages)
+	})
 }

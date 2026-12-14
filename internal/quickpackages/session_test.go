@@ -297,10 +297,10 @@ func TestSessionFallbacks(t *testing.T) {
 		t.Skip("loads packages with the go command")
 	}
 	testCases := []struct {
-		name    string
-		options SessionOptions
 		prepare func(t *testing.T, root string, session *Session, overlay map[string][]byte) ReloadRequest
+		name    string
 		reason  string
+		options SessionOptions
 	}{
 		{
 			name: "session key change",
@@ -416,8 +416,8 @@ func TestSessionsReloadConcurrently(t *testing.T) {
 	}
 	type module struct {
 		session *Session
-		root    string
 		overlay map[string][]byte
+		root    string
 	}
 	modules := make([]module, 2)
 	for index := range modules {

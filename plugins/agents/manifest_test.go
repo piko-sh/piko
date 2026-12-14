@@ -35,6 +35,7 @@ const (
 	lspConfigPath           = ".lsp.json"
 	marketplaceManifestPath = "../../.claude-plugin/marketplace.json"
 	pikoLanguageID          = "piko"
+	periwinkleLanguageID    = "periwinkle"
 )
 
 var (
@@ -101,7 +102,11 @@ func TestLSPConfigSchema(t *testing.T) {
 	server, ok := servers[pikoLanguageID]
 	require.True(t, ok, "%s must define the %q server", lspConfigPath, pikoLanguageID)
 	assert.Equal(t, "pikopls", server.Command)
-	assert.Equal(t, map[string]string{".pk": pikoLanguageID, ".pkc": pikoLanguageID}, server.ExtensionToLanguage)
+	assert.Equal(t, map[string]string{
+		".pk":  pikoLanguageID,
+		".pkc": pikoLanguageID,
+		".pwk": periwinkleLanguageID,
+	}, server.ExtensionToLanguage)
 	assert.Equal(t, true, server.InitialisationOptions["goBridge"])
 
 	for extension := range server.ExtensionToLanguage {

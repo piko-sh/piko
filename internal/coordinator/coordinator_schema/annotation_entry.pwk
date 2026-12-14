@@ -1,0 +1,322 @@
+// Copyright 2026 PolitePixels Limited
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// This project stands against fascism, authoritarianism, and all forms of
+// oppression. We built this to empower people, not to enable those who would
+// strip others of their rights and dignity.
+
+package annotation_entry_pwk
+
+schema annotation_entry
+
+import "internal/pwkschema/_shared/asset_ref.pwk"
+import "internal/pwkschema/_shared/location.pwk"
+
+// Encoders check every frame against the limits registered for its root.
+emit {
+	partial                  false
+	decode                   none
+	accessors                pinned, bytes
+	verify_on_encode_default true
+}
+
+// StringList is a list of strings held as a map value.
+type StringList record {
+	// Values holds the strings in order.
+	Values []string
+}
+
+// SourceLocation is a line and column in a component source file.
+type SourceLocation struct {
+	// Line is the one-based line number, or zero for an unknown position.
+	Line int64
+
+	// Column is the 1-based column number.
+	Column int64
+}
+
+// ClientScriptFacts records which sources carry a client script.
+type ClientScriptFacts record {
+	// SourcePathHasClientScript maps each source path to whether it has a client script.
+	SourcePathHasClientScript map[string]bool
+
+	// HasClientScript is true when any source has a client script.
+	HasClientScript bool
+}
+
+// ModalSelectorUse is one modal selector found in a template.
+type ModalSelectorUse record {
+	// SourcePath is the file that uses the selector.
+	SourcePath string
+
+	// Value is the selector.
+	Value string
+
+	// Location is where the selector appears.
+	Location Location
+}
+
+// PageModalFacts records the modals a page uses.
+type PageModalFacts record {
+	// Modals lists the modal names.
+	Modals []string
+
+	// Selectors lists each modal selector use.
+	Selectors []ModalSelectorUse
+
+	// HasDynamicModal is true when a modal is chosen at run time.
+	HasDynamicModal bool
+}
+
+// StaticAssetDependency is one static asset a page depends on.
+type StaticAssetDependency record {
+	// SourcePath is the asset's source path.
+	SourcePath string
+
+	// AssetType is the kind of asset.
+	AssetType string
+
+	// TransformationParameters holds the transformation parameters.
+	TransformationParameters map[string]string
+
+	// OriginComponentPath is the component that refers to the asset.
+	OriginComponentPath string
+
+	// Location is where the reference appears.
+	Location Location
+
+	// IncludeInSitemap is true when the asset belongs in the sitemap.
+	IncludeInSitemap bool
+}
+
+// AssetCheck records one static asset file whose existence was checked.
+type AssetCheck record {
+	// Path is the resolved file path.
+	Path string
+
+	// State is what the check found.
+	State uint8
+}
+
+// StyleBlock is one style block of an entry point.
+type StyleBlock record {
+	// Attributes holds the block's attributes.
+	Attributes map[string]string
+
+	// Content is the block's CSS.
+	Content string
+
+	// Location is where the block starts.
+	Location SourceLocation
+
+	// ContentLocation is where the block's content starts.
+	ContentLocation SourceLocation
+}
+
+// Invocation holds the parts of a partial invocation that only the annotator records.
+type Invocation record {
+	// PartialHashedName is the hashed name of the invoked partial.
+	PartialHashedName string
+
+	// InvokerHashedName is the hashed name of the invoking component.
+	InvokerHashedName string
+
+	// DependsOn lists the invocations this one depends on.
+	DependsOn []string
+}
+
+// ScopeSelectorFilter records the selectors that scoped CSS rules use for one scope.
+type ScopeSelectorFilter record {
+	// ScopeID is the scope.
+	ScopeID string
+
+	// Tags lists the tag names.
+	Tags []string
+
+	// Classes lists the class names.
+	Classes []string
+
+	// IDs lists the element IDs.
+	IDs []string
+
+	// AttributeNames lists the attribute names.
+	AttributeNames []string
+
+	// MatchAll is true when a rule matches every element.
+	MatchAll bool
+}
+
+// PureValueExpression is one node of a pure value expression tree.
+@tree
+type PureValueExpression record {
+	// Left is the left operand, or the operand of a unary operator.
+	Left ?PureValueExpression
+
+	// Right is the right operand.
+	Right ?PureValueExpression
+
+	// Condition is the condition of a conditional.
+	Condition ?PureValueExpression
+
+	// Then is the value when the condition holds.
+	Then ?PureValueExpression
+
+	// Else is the value when the condition does not hold.
+	Else ?PureValueExpression
+
+	// StringValue is the value of a string literal.
+	StringValue string
+
+	// Operator is the operator of a unary or binary expression.
+	Operator string
+
+	// PropertyField is the property field the expression reads.
+	PropertyField string
+
+	// IntValue is the value of an integer literal.
+	IntValue int64
+
+	// Kind is the expression kind.
+	Kind uint8
+
+	// BoolValue is the value of a boolean literal.
+	BoolValue bool
+}
+
+// PureRenderField is one Render Response field with a pure value expression.
+type PureRenderField record {
+	// Name is the field name.
+	Name string
+
+	// Expression is the field's value.
+	Expression PureValueExpression
+}
+
+// PureRenderSummary summarises the pure Render Response fields.
+type PureRenderSummary record {
+	// Fields lists the fields in name order.
+	Fields []PureRenderField
+}
+
+// RenderPurityFacts records syntactic purity facts about a Render function.
+type RenderPurityFacts record {
+	// SafeStringFields lists the fields known to hold safe strings.
+	SafeStringFields []string
+
+	// IsDefaultRender is true when Render is the default.
+	IsDefaultRender bool
+
+	// ReturnsEmptyMeta is true when Render returns empty metadata.
+	ReturnsEmptyMeta bool
+
+	// ReturnsNilError is true when Render always returns a nil error.
+	ReturnsNilError bool
+
+	// IsSideEffectFree is true when Render has no side effects.
+	IsSideEffectFree bool
+}
+
+// AnnotationEntry is one persisted annotation result.
+@root
+type AnnotationEntry record {
+	// BuildIdentity identifies the piko build that wrote the entry.
+	BuildIdentity string
+
+	// Key is the entry-result key the entry is stored under.
+	Key string
+
+	// ClientScriptFacts is the result's client script facts.
+	ClientScriptFacts ClientScriptFacts
+
+	// ModalFacts is the result's modal facts, absent when there are none.
+	ModalFacts ?PageModalFacts
+
+	// SrcsetVariants maps each image to its srcset variants.
+	SrcsetVariants map[string]StringList
+
+	// StyleDigests maps imported stylesheets to the content hashes the entry was built
+	// from.
+	StyleDigests map[string]string
+
+	// AssetIdentities maps checked static asset files to their identities.
+	AssetIdentities map[string]string
+
+	// StyleBlock is the result's style block.
+	StyleBlock string
+
+	// ClientScript is the result's client script.
+	ClientScript string
+
+	// ShortScopeID is the entry component's short scope token.
+	ShortScopeID string
+
+	// ClosureFingerprint digests the short scope tokens of the import closure.
+	ClosureFingerprint string
+
+	// CustomTags lists the custom tags.
+	CustomTags []string
+
+	// AssetReferences lists the referenced assets.
+	AssetReferences []AssetReference
+
+	// AssetDependencies lists the static asset dependencies.
+	AssetDependencies []StaticAssetDependency
+
+	// SitemapImageURLs lists the sitemap image URLs.
+	SitemapImageURLs []string
+
+	// ImportedStylePaths lists the imported stylesheet paths.
+	ImportedStylePaths []string
+
+	// CheckedAssets lists the static asset files that were checked.
+	CheckedAssets []AssetCheck
+
+	// EntryPointStyleBlocks lists the entry point's style blocks.
+	EntryPointStyleBlocks []StyleBlock
+
+	// Invocations holds the annotator-only parts of each unique invocation, in order.
+	Invocations []Invocation
+
+	// StyledScopeIDs lists the scopes that received scoped CSS rules.
+	StyledScopeIDs []string
+
+	// SelectorFilters lists the selectors of the scoped CSS rules per scope.
+	SelectorFilters []ScopeSelectorFilter
+
+	// PureRenderSummary is the pure Render Response summary, absent when unavailable.
+	PureRenderSummary ?PureRenderSummary
+
+	// RenderPurity holds the Render purity facts.
+	RenderPurity RenderPurityFacts
+
+	// Diagnostics is a template_ast DiagnosticList frame.
+	Diagnostics []byte
+
+	// Template is the annotated-template frame with its invocations.
+	Template []byte
+
+	// HasInvocations is true when the result recorded its unique invocations, even if
+	// there were none.
+	HasInvocations bool
+
+	// UsesCaptcha is true when the page uses a captcha.
+	UsesCaptcha bool
+
+	// SitemapNoindex is true when the page is excluded from the sitemap.
+	SitemapNoindex bool
+
+	// ClientRuntimeActive is true when the project activated the client runtime when
+	// the entry was annotated.
+	ClientRuntimeActive bool
+}

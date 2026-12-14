@@ -35,6 +35,9 @@ const (
 
 	// defaultLoadWorkers limits concurrent package loads in a single pass.
 	defaultLoadWorkers = 64
+
+	// defaultMaxExportEntryBytes bounds the export data of one cached package.
+	defaultMaxExportEntryBytes = 256 << 20
 )
 
 // SlotAcquirer takes one type-check slot, blocking until one is free.
@@ -46,8 +49,7 @@ type SlotAcquirer func(ctx context.Context) (release func(), err error)
 // LoadLimit sets a time, output size or worker limit for a load.
 type LoadLimit func(*loadLimits)
 
-// loadLimits bounds listing time, listing size and concurrent workers. Non-positive
-// limits use their defaults.
+// loadLimits bounds listing time, input sizes, cache size and concurrent workers.
 type loadLimits struct {
 	// goListTimeout bounds one go list run.
 	goListTimeout time.Duration
@@ -60,6 +62,9 @@ type loadLimits struct {
 
 	// maxExportCacheBytes bounds the export data cache on disk.
 	maxExportCacheBytes int64
+
+	// maxExportEntryBytes bounds the export data of one cached package.
+	maxExportEntryBytes int64
 
 	// maxListingDirectories bounds the directories a persisted listing records.
 	maxListingDirectories int
@@ -99,6 +104,10 @@ type LoadOptions struct {
 	// toolchain and every matched or local package directory's Go files and their headers
 	// are unchanged.
 	DisableListingCache bool
+
+	// DisableExportCacheCompression writes plain export data and listings while still
+	// accepting both plain and Zstandard-compressed entries on read.
+	DisableExportCacheCompression bool
 }
 
 // WithLimits returns a copy of the options with the given limits applied.
@@ -129,6 +138,9 @@ func (o LoadOptions) resolvedLimits() loadLimits {
 	}
 	if resolved.maxExportCacheBytes <= 0 {
 		resolved.maxExportCacheBytes = defaultMaxExportCacheBytes
+	}
+	if resolved.maxExportEntryBytes <= 0 {
+		resolved.maxExportEntryBytes = defaultMaxExportEntryBytes
 	}
 	if resolved.maxListingDirectories <= 0 {
 		resolved.maxListingDirectories = defaultMaxListingDirectories
@@ -195,6 +207,20 @@ func WithLoadWorkers(workers int) LoadLimit {
 func WithMaxExportCacheBytes(maxBytes int64) LoadLimit {
 	return func(limits *loadLimits) {
 		limits.maxExportCacheBytes = maxBytes
+	}
+}
+
+// WithMaxExportEntryBytes limits the export data written for one cached package.
+//
+// Reads allow extra space for framing and compression. The registered frame limits apply
+// after decompression.
+//
+// Takes maxBytes (int64) which sets the byte limit, or selects 256 MiB when non-positive.
+//
+// Returns LoadLimit which skips writes that exceed the limit.
+func WithMaxExportEntryBytes(maxBytes int64) LoadLimit {
+	return func(limits *loadLimits) {
+		limits.maxExportEntryBytes = maxBytes
 	}
 }
 

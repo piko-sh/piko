@@ -21,8 +21,10 @@ package search_domain
 import (
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+
 	"piko.sh/piko/internal/linguistics/linguistics_domain"
-	"piko.sh/piko/internal/search/search_schema/search_schema_gen"
+	"piko.sh/piko/internal/search/search_dto"
 )
 
 func TestCreateAnalyserConfigFromSearchConfig(t *testing.T) {
@@ -33,13 +35,13 @@ func TestCreateAnalyserConfigFromSearchConfig(t *testing.T) {
 		minTokenLength   int
 		maxTokenLength   int
 		wantMode         linguistics_domain.AnalysisMode
-		mode             search_schema_gen.SearchMode
+		mode             search_dto.SearchMode
 		stopWordsEnabled bool
 		wantStopWords    bool
 	}{
 		{
 			name:             "fast mode with english and stop words",
-			mode:             search_schema_gen.SearchModeFast,
+			mode:             search_dto.SearchModeFast,
 			language:         "english",
 			minTokenLength:   2,
 			maxTokenLength:   50,
@@ -50,7 +52,7 @@ func TestCreateAnalyserConfigFromSearchConfig(t *testing.T) {
 		},
 		{
 			name:             "smart mode with spanish and stop words",
-			mode:             search_schema_gen.SearchModeSmart,
+			mode:             search_dto.SearchModeSmart,
 			language:         "spanish",
 			minTokenLength:   3,
 			maxTokenLength:   40,
@@ -61,7 +63,7 @@ func TestCreateAnalyserConfigFromSearchConfig(t *testing.T) {
 		},
 		{
 			name:             "fast mode with stop words disabled",
-			mode:             search_schema_gen.SearchModeFast,
+			mode:             search_dto.SearchModeFast,
 			language:         "english",
 			minTokenLength:   2,
 			maxTokenLength:   50,
@@ -72,7 +74,7 @@ func TestCreateAnalyserConfigFromSearchConfig(t *testing.T) {
 		},
 		{
 			name:             "invalid mode defaults to fast",
-			mode:             search_schema_gen.SearchMode(99),
+			mode:             search_dto.SearchMode(99),
 			language:         "english",
 			minTokenLength:   2,
 			maxTokenLength:   50,
@@ -83,7 +85,7 @@ func TestCreateAnalyserConfigFromSearchConfig(t *testing.T) {
 		},
 		{
 			name:             "unknown language passes through (uses NoOpStemmer)",
-			mode:             search_schema_gen.SearchModeFast,
+			mode:             search_dto.SearchModeFast,
 			language:         "klingon",
 			minTokenLength:   2,
 			maxTokenLength:   50,
@@ -104,30 +106,12 @@ func TestCreateAnalyserConfigFromSearchConfig(t *testing.T) {
 				tc.stopWordsEnabled,
 			)
 
-			if config.Mode != tc.wantMode {
-				t.Errorf("Mode: got %v, want %v", config.Mode, tc.wantMode)
-			}
-
-			if config.Language != tc.wantLanguage {
-				t.Errorf("Language: got %s, want %s", config.Language, tc.wantLanguage)
-			}
-
-			if config.MinTokenLength != tc.minTokenLength {
-				t.Errorf("MinTokenLength: got %d, want %d", config.MinTokenLength, tc.minTokenLength)
-			}
-
-			if config.MaxTokenLength != tc.maxTokenLength {
-				t.Errorf("MaxTokenLength: got %d, want %d", config.MaxTokenLength, tc.maxTokenLength)
-			}
-
-			if config.PreserveCase != false {
-				t.Errorf("PreserveCase: got %v, want false", config.PreserveCase)
-			}
-
-			hasStopWords := len(config.StopWords) > 0
-			if hasStopWords != tc.wantStopWords {
-				t.Errorf("StopWords enabled: got %v, want %v", hasStopWords, tc.wantStopWords)
-			}
+			assert.Equal(t, tc.wantMode, config.Mode, "Mode")
+			assert.Equal(t, tc.wantLanguage, config.Language, "Language")
+			assert.Equal(t, tc.minTokenLength, config.MinTokenLength, "MinTokenLength")
+			assert.Equal(t, tc.maxTokenLength, config.MaxTokenLength, "MaxTokenLength")
+			assert.False(t, config.PreserveCase, "PreserveCase")
+			assert.Equal(t, tc.wantStopWords, len(config.StopWords) > 0, "stop words enabled")
 		})
 	}
 }
@@ -137,19 +121,19 @@ func TestCreateAnalyserConfigFromIndex(t *testing.T) {
 		name         string
 		language     string
 		wantLanguage string
-		mode         search_schema_gen.SearchMode
+		mode         search_dto.SearchMode
 		wantMode     linguistics_domain.AnalysisMode
 	}{
 		{
 			name:         "fast mode with english",
-			mode:         search_schema_gen.SearchModeFast,
+			mode:         search_dto.SearchModeFast,
 			language:     "english",
 			wantMode:     linguistics_domain.AnalysisModeFast,
 			wantLanguage: "english",
 		},
 		{
 			name:         "smart mode with french",
-			mode:         search_schema_gen.SearchModeSmart,
+			mode:         search_dto.SearchModeSmart,
 			language:     "french",
 			wantMode:     linguistics_domain.AnalysisModeSmart,
 			wantLanguage: "french",
@@ -160,25 +144,11 @@ func TestCreateAnalyserConfigFromIndex(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			config := createAnalyserConfigFromIndex(tc.mode, tc.language)
 
-			if config.Mode != tc.wantMode {
-				t.Errorf("Mode: got %v, want %v", config.Mode, tc.wantMode)
-			}
-
-			if config.Language != tc.wantLanguage {
-				t.Errorf("Language: got %s, want %s", config.Language, tc.wantLanguage)
-			}
-
-			if config.MinTokenLength != 2 {
-				t.Errorf("MinTokenLength: got %d, want 2", config.MinTokenLength)
-			}
-
-			if config.MaxTokenLength != 50 {
-				t.Errorf("MaxTokenLength: got %d, want 50", config.MaxTokenLength)
-			}
-
-			if len(config.StopWords) == 0 {
-				t.Error("Expected stop words to be enabled")
-			}
+			assert.Equal(t, tc.wantMode, config.Mode, "Mode")
+			assert.Equal(t, tc.wantLanguage, config.Language, "Language")
+			assert.Equal(t, DefaultMinTokenLength, config.MinTokenLength, "MinTokenLength")
+			assert.Equal(t, DefaultMaxTokenLength, config.MaxTokenLength, "MaxTokenLength")
+			assert.NotEmpty(t, config.StopWords, "stop words enabled")
 		})
 	}
 }
@@ -190,12 +160,12 @@ func TestCreateAnalyserConfigFromIndexParams(t *testing.T) {
 		minTokenLength   int
 		maxTokenLength   int
 		wantMode         linguistics_domain.AnalysisMode
-		mode             search_schema_gen.SearchMode
+		mode             search_dto.SearchMode
 		stopWordsEnabled bool
 	}{
 		{
 			name:             "fast mode with custom params",
-			mode:             search_schema_gen.SearchModeFast,
+			mode:             search_dto.SearchModeFast,
 			language:         "english",
 			minTokenLength:   1,
 			maxTokenLength:   100,
@@ -204,7 +174,7 @@ func TestCreateAnalyserConfigFromIndexParams(t *testing.T) {
 		},
 		{
 			name:             "smart mode with custom params",
-			mode:             search_schema_gen.SearchModeSmart,
+			mode:             search_dto.SearchModeSmart,
 			language:         "russian",
 			minTokenLength:   3,
 			maxTokenLength:   60,
@@ -223,22 +193,10 @@ func TestCreateAnalyserConfigFromIndexParams(t *testing.T) {
 				tc.stopWordsEnabled,
 			)
 
-			if config.Mode != tc.wantMode {
-				t.Errorf("Mode: got %v, want %v", config.Mode, tc.wantMode)
-			}
-
-			if config.MinTokenLength != tc.minTokenLength {
-				t.Errorf("MinTokenLength: got %d, want %d", config.MinTokenLength, tc.minTokenLength)
-			}
-
-			if config.MaxTokenLength != tc.maxTokenLength {
-				t.Errorf("MaxTokenLength: got %d, want %d", config.MaxTokenLength, tc.maxTokenLength)
-			}
-
-			hasStopWords := len(config.StopWords) > 0
-			if hasStopWords != tc.stopWordsEnabled {
-				t.Errorf("StopWords enabled: got %v, want %v", hasStopWords, tc.stopWordsEnabled)
-			}
+			assert.Equal(t, tc.wantMode, config.Mode, "Mode")
+			assert.Equal(t, tc.minTokenLength, config.MinTokenLength, "MinTokenLength")
+			assert.Equal(t, tc.maxTokenLength, config.MaxTokenLength, "MaxTokenLength")
+			assert.Equal(t, tc.stopWordsEnabled, len(config.StopWords) > 0, "stop words enabled")
 		})
 	}
 }

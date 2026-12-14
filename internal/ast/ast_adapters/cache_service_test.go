@@ -20,6 +20,7 @@ package ast_adapters
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"sync"
@@ -212,9 +213,10 @@ func TestASTCacheService_Lifecycle(t *testing.T) {
 		require.NoError(t, err)
 		assert.Equal(t, "ast1", retrievedAST.AST.RootNodes[0].Attributes[0].Value)
 
-		time.Sleep(customTTL + 50*time.Millisecond)
-		_, err = service.Get(ctx, "key1")
-		assert.ErrorIs(t, err, ast_domain.ErrCacheMiss)
+		require.Eventually(t, func() bool {
+			_, getErr := service.Get(ctx, "key1")
+			return errors.Is(getErr, ast_domain.ErrCacheMiss)
+		}, 5*time.Second, 10*time.Millisecond, "the entry expires after its TTL")
 	})
 
 	t.Run("Get should fall back to L2 and populate L1", func(t *testing.T) {
@@ -340,15 +342,15 @@ func TestASTCacheService_WithRealL2Cache(t *testing.T) {
 	require.NoError(t, err)
 	assert.Equal(t, "real-l2", retrieved.AST.RootNodes[0].Attributes[0].Value)
 
-	time.Sleep(150 * time.Millisecond)
-
-	_, err = service.Get(ctx, "real-key")
-	assert.ErrorIs(t, err, ast_domain.ErrCacheMiss)
+	require.Eventually(t, func() bool {
+		_, getErr := service.Get(ctx, "real-key")
+		return errors.Is(getErr, ast_domain.ErrCacheMiss)
+	}, 5*time.Second, 10*time.Millisecond, "the entry expires after its TTL")
 
 	multiCache, ok := service.cache.(*multiLevelCache)
 	require.True(t, ok, "cache should be *multiLevelCache")
-	l2Cache, ok := multiCache.l2Cache.(*fbsFileCache)
-	require.True(t, ok, "l2Cache should be *fbsFileCache")
+	l2Cache, ok := multiCache.l2Cache.(*templateFileCache)
+	require.True(t, ok, "l2Cache should be *templateFileCache")
 	filePath := l2Cache.getFilePath("real-key")
 
 	assert.Eventually(t, func() bool {
@@ -372,12 +374,12 @@ func TestASTCacheService_ComplexASTDiskRoundTrip(t *testing.T) {
 	t.Cleanup(func() { service.Shutdown(context.Background()) })
 
 	sourcePath := "/app/pages/dashboard.pk"
-	metadataJSON := `{"title":"Dashboard","customTags":["card","chart"]}`
+	metadataJSON := []byte(`{"title":"Dashboard","customTags":["card","chart"]}`)
 
 	original := &ast_domain.CachedASTEntry{
 		AST: &ast_domain.TemplateAST{
 			SourcePath: &sourcePath,
-			Metadata:   &metadataJSON,
+			Metadata:   metadataJSON,
 			Tidied:     true,
 			SourceSize: 12345,
 			RootNodes: []*ast_domain.TemplateNode{

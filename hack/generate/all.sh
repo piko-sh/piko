@@ -19,9 +19,6 @@
 
 # hack/generate/all.sh - Run all code generators
 #
-# Runs all code generation tools: dal, flatc, protoc, quicktemplate,
-# and interp symbols.
-#
 # Usage:
 #   ./hack/generate/all.sh
 
@@ -41,8 +38,8 @@ generate_all() {
     "${GENERATE_DIR}/dal.sh"
 
     piko::log::blank
-    piko::log::info "Running flatc..."
-    "${GENERATE_DIR}/flatc.sh"
+    piko::log::info "Running periwinkle..."
+    "${GENERATE_DIR}/periwinkle.sh"
 
     piko::log::blank
     piko::log::info "Running protoc..."

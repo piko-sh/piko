@@ -54,11 +54,19 @@ func newSQLiteConformanceStore(t *testing.T) registry_domain.MetadataStore {
 	dbPath := filepath.Join(t.TempDir(), "conformance.db")
 	require.NoError(t, testutil.RunRegistryMigrations(dbPath), "running registry migrations")
 
+	store, database := openSQLiteStore(t, dbPath)
+	t.Cleanup(func() { _ = database.Close() })
+
+	return store
+}
+
+func openSQLiteStore(t *testing.T, dbPath string) (registry_domain.MetadataStore, *sql.DB) {
+	t.Helper()
+
 	dsn := fmt.Sprintf("file:%s?_journal_mode=WAL&_busy_timeout=10000&_foreign_keys=true", dbPath)
 	database, err := sql.Open("sqlite3", dsn)
 	require.NoError(t, err, "opening SQLite database")
 	database.SetMaxOpenConns(1)
-	t.Cleanup(func() { _ = database.Close() })
 
-	return registry_querier_sqlite.New(database)
+	return registry_querier_sqlite.New(database), database
 }

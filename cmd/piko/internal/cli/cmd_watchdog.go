@@ -740,6 +740,10 @@ Examples:
 		return helpOrError(err)
 	}
 
+	if *limit == 0 && cc.Opts != nil {
+		*limit = cc.Opts.Limit
+	}
+
 	sinceMs := int64(0)
 	if *since > 0 {
 		sinceMs = time.Now().Add(-*since).UnixMilli()

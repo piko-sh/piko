@@ -31,9 +31,9 @@ type ClaimTaskRow struct {
 	WorkflowID         string       `json:"workflow_id"`
 	Executor           string       `json:"executor"`
 	Priority           int32        `json:"priority"`
-	Payload            string       `json:"payload"`
-	Config             string       `json:"config"`
-	Result             Null[string] `json:"result"`
+	Payload            []byte       `json:"payload"`
+	Config             []byte       `json:"config"`
+	Result             []byte       `json:"result"`
 	Status             string       `json:"status"`
 	ExecuteAt          int64        `json:"execute_at"`
 	Attempt            int32        `json:"attempt"`
@@ -48,8 +48,8 @@ type ClaimTaskRow struct {
 	OwnerInstance      string       `json:"owner_instance"`
 	LastPublishedAt    int64        `json:"last_published_at"`
 	RerunID            Null[string] `json:"rerun_id"`
-	RerunPayload       Null[string] `json:"rerun_payload"`
-	RerunConfig        Null[string] `json:"rerun_config"`
+	RerunPayload       []byte       `json:"rerun_payload"`
+	RerunConfig        []byte       `json:"rerun_config"`
 }
 
 func (queries *Queries) ClaimTask(ctx context.Context, params ClaimTaskParams) (ClaimTaskRow, bool, error) {
@@ -79,8 +79,8 @@ WHERE deduplication_key = $4 AND status IN ('SCHEDULED', 'PENDING', 'PROCESSING'
 
 type RequestRerunParams struct {
 	RerunID          Null[string]
-	RerunPayload     Null[string]
-	RerunConfig      Null[string]
+	RerunPayload     []byte
+	RerunConfig      []byte
 	DeduplicationKey Null[string]
 }
 
@@ -107,7 +107,7 @@ type SettleTaskParams struct {
 	Status             string
 	ExecuteAt          int64
 	LastError          Null[string]
-	Result             Null[string]
+	Result             []byte
 	IsFatal            bool
 	ScheduledExecuteAt int64
 	UpdatedAt          int64
@@ -119,9 +119,9 @@ type SettleTaskRow struct {
 	WorkflowID         string       `json:"workflow_id"`
 	Executor           string       `json:"executor"`
 	Priority           int32        `json:"priority"`
-	Payload            string       `json:"payload"`
-	Config             string       `json:"config"`
-	Result             Null[string] `json:"result"`
+	Payload            []byte       `json:"payload"`
+	Config             []byte       `json:"config"`
+	Result             []byte       `json:"result"`
 	Status             string       `json:"status"`
 	ExecuteAt          int64        `json:"execute_at"`
 	Attempt            int32        `json:"attempt"`
@@ -136,8 +136,8 @@ type SettleTaskRow struct {
 	OwnerInstance      string       `json:"owner_instance"`
 	LastPublishedAt    int64        `json:"last_published_at"`
 	RerunID            Null[string] `json:"rerun_id"`
-	RerunPayload       Null[string] `json:"rerun_payload"`
-	RerunConfig        Null[string] `json:"rerun_config"`
+	RerunPayload       []byte       `json:"rerun_payload"`
+	RerunConfig        []byte       `json:"rerun_config"`
 }
 
 func (queries *Queries) SettleTask(ctx context.Context, params SettleTaskParams) (SettleTaskRow, bool, error) {
@@ -167,7 +167,7 @@ type TransitionTaskParams struct {
 	Status             string
 	ExecuteAt          int64
 	LastError          Null[string]
-	Result             Null[string]
+	Result             []byte
 	IsFatal            bool
 	ScheduledExecuteAt int64
 	UpdatedAt          int64
@@ -181,9 +181,9 @@ type TransitionTaskRow struct {
 	WorkflowID         string       `json:"workflow_id"`
 	Executor           string       `json:"executor"`
 	Priority           int32        `json:"priority"`
-	Payload            string       `json:"payload"`
-	Config             string       `json:"config"`
-	Result             Null[string] `json:"result"`
+	Payload            []byte       `json:"payload"`
+	Config             []byte       `json:"config"`
+	Result             []byte       `json:"result"`
 	Status             string       `json:"status"`
 	ExecuteAt          int64        `json:"execute_at"`
 	Attempt            int32        `json:"attempt"`
@@ -198,8 +198,8 @@ type TransitionTaskRow struct {
 	OwnerInstance      string       `json:"owner_instance"`
 	LastPublishedAt    int64        `json:"last_published_at"`
 	RerunID            Null[string] `json:"rerun_id"`
-	RerunPayload       Null[string] `json:"rerun_payload"`
-	RerunConfig        Null[string] `json:"rerun_config"`
+	RerunPayload       []byte       `json:"rerun_payload"`
+	RerunConfig        []byte       `json:"rerun_config"`
 }
 
 func (queries *Queries) TransitionTask(ctx context.Context, params TransitionTaskParams) (TransitionTaskRow, bool, error) {

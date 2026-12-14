@@ -19,6 +19,7 @@
 package bootstrap
 
 import (
+	"errors"
 	"testing"
 	"testing/fstest"
 	"time"
@@ -26,6 +27,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
+	"piko.sh/piko/internal/coordinator/coordinator_adapters"
 	"piko.sh/piko/internal/coordinator/coordinator_domain"
 	"piko.sh/piko/internal/lifecycle/lifecycle_domain"
 	"piko.sh/piko/internal/registry/registry_domain"
@@ -101,6 +103,13 @@ func TestContainer_WireLifecycleRole_DevRolesGetTheCoordinator(t *testing.T) {
 
 		assert.Same(t, coordinator, dependencies.CoordinatorService)
 		assert.Nil(t, dependencies.AssetPipeline, "read-only registry blobs get no asset pipeline")
+		if role == roleCompiledDev {
+			assert.NotNil(t, dependencies.SchemaRegenerator, "compiled dev reloads schemas on save")
+			assert.NotNil(t, dependencies.DiagnosticOutput)
+		} else {
+			assert.Nil(t, dependencies.SchemaRegenerator, "interpreted dev does not wire schema reload")
+			assert.Nil(t, dependencies.DiagnosticOutput)
+		}
 	}
 }
 
@@ -122,4 +131,28 @@ func TestContainer_WireLifecycleRole_DevWithWritableBlobsGetsTheAssetPipeline(t 
 	require.NoError(t, c.wireLifecycleRole(roleCompiledDev, dependencies))
 
 	assert.NotNil(t, dependencies.AssetPipeline, "dev registers template-derived asset profiles as production generate does")
+	assert.NotNil(t, dependencies.SchemaRegenerator, "dev reloads schemas on save")
+	assert.NotNil(t, dependencies.DiagnosticOutput)
+}
+
+func TestContainer_WireSchemaReload_FailsWithoutSchemaGeneration(t *testing.T) {
+	c := NewContainer()
+	expectedErr := errors.New("no resolver")
+	c.schemaGenerationOnce.Do(func() { c.schemaGenerationErr = expectedErr })
+	dependencies := &lifecycle_domain.LifecycleServiceDependencies{}
+
+	err := c.wireSchemaReload(dependencies)
+
+	require.ErrorIs(t, err, expectedErr)
+	assert.Nil(t, dependencies.SchemaRegenerator)
+	assert.Nil(t, dependencies.DiagnosticOutput)
+}
+
+func TestContainer_DiagnosticOutput_PrefersTheOverride(t *testing.T) {
+	c := NewContainer()
+	assert.IsType(t, &coordinator_adapters.CLIDiagnosticOutput{}, c.diagnosticOutput())
+
+	override := &coordinator_adapters.SilentDiagnosticOutput{}
+	c.coordinatorDiagnosticOutputOverride = override
+	assert.Same(t, override, c.diagnosticOutput())
 }

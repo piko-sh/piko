@@ -29,7 +29,6 @@ import (
 
 	"piko.sh/json"
 	"piko.sh/piko/cmd/wasm/internal/wasmrecover"
-	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/render/render_adapters"
 	"piko.sh/piko/internal/render/render_domain"
 	"piko.sh/piko/internal/wasm/wasm_adapters"
@@ -64,15 +63,13 @@ func main() {
 	console := wasm_adapters.NewJSConsole()
 	stdlibLoader := wasm_adapters.NewStdlibLoader(
 		wasm_adapters.WithLoadFunc(func() ([]byte, error) {
-			return wasm_data.StdlibFBS, nil
+			return wasm_data.StdlibBundle, nil
 		}),
-		wasm_adapters.WithDecoder(func(_ []byte) (*inspector_dto.TypeData, error) {
-			return wasm_data.GetStdlibTypeData()
-		}),
+		wasm_adapters.WithDecoder(wasm_data.OpenStdlibPackages),
 	)
 
 	generator := wasm_adapters.NewGeneratorAdapter(
-		wasm_adapters.WithStdlibDataGetter(func() (*inspector_dto.TypeData, error) {
+		wasm_adapters.WithStdlibDataGetter(func() (wasm_domain.StdlibTypes, error) {
 			return orchestrator.GetStdlibData()
 		}),
 		wasm_adapters.WithModuleName("playground"),
@@ -81,7 +78,7 @@ func main() {
 	renderOrchestrator := render_domain.NewRenderOrchestrator(nil, nil, nil, nil)
 	headlessRenderer := render_adapters.NewHeadlessRendererAdapter(renderOrchestrator)
 	renderer := wasm_adapters.NewRenderAdapter(
-		wasm_adapters.WithRendererStdlibDataGetter(func() (*inspector_dto.TypeData, error) {
+		wasm_adapters.WithRendererStdlibDataGetter(func() (wasm_domain.StdlibTypes, error) {
 			return orchestrator.GetStdlibData()
 		}),
 		wasm_adapters.WithRendererModuleName("playground"),

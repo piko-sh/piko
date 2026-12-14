@@ -37,7 +37,6 @@ import (
 	"piko.sh/piko/internal/generator/generator_adapters/driven_code_emitter_go_literal"
 	"piko.sh/piko/internal/generator/generator_domain"
 	"piko.sh/piko/internal/generator/generator_dto"
-	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/midend/midend_domain"
 	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 	"piko.sh/piko/internal/resolver/resolver_domain"
@@ -114,7 +113,10 @@ type generatorLimits struct {
 // GeneratorAdapter generates Piko artefacts from in-memory source files.
 type GeneratorAdapter struct {
 	// stdlibDataGetter retrieves the pre-bundled standard library type information.
-	stdlibDataGetter func() (*inspector_dto.TypeData, error)
+	//
+	// Returns wasm_domain.StdlibTypes which provides the bundled types.
+	// Returns error which reports a load failure.
+	stdlibDataGetter func() (wasm_domain.StdlibTypes, error)
 
 	// pkJSEmitter captures compiled client-side JavaScript across Generate calls.
 	pkJSEmitter *InMemoryPKJSEmitter
@@ -174,14 +176,14 @@ type GeneratorAdapterOption func(*GeneratorAdapter)
 
 // Generate produces code artefacts from in-memory sources.
 //
-// Takes request (*wasm_dto.GenerateFromSourcesRequest) which contains the source files
-// and configuration for code generation.
+// Takes request (*wasm_dto.GenerateFromSourcesRequest) which supplies the sources and
+// generation settings.
 //
-// Returns *wasm_dto.GenerateFromSourcesResponse which contains the generated artefacts
-// and manifest on success, or error details on failure.
-// Returns error when an unexpected error occurs during generation.
+// Returns *wasm_dto.GenerateFromSourcesResponse which contains the artefacts and manifest
+// or reports a failure.
+// Returns error which is always nil.
 //
-// Concurrency: Calls on one adapter run serially to keep their client assets separate.
+// Concurrency: Calls on one adapter serialise generation to keep client assets separate.
 func (a *GeneratorAdapter) Generate(
 	ctx context.Context,
 	request *wasm_dto.GenerateFromSourcesRequest,
@@ -206,7 +208,7 @@ func (a *GeneratorAdapter) Generate(
 		moduleName = a.moduleName
 	}
 
-	annotator := NewInMemoryAnnotatorService(request.Sources, moduleName, stdlibData)
+	annotator := NewInMemoryAnnotatorService(request.Sources, moduleName, stdlibData.Packages())
 
 	entryPoints := a.discoverEntryPoints(request.Sources, moduleName)
 	if len(entryPoints) == 0 {
@@ -245,18 +247,21 @@ func (a *GeneratorAdapter) Generate(
 	return response, nil
 }
 
-// validateAndGetStdlib validates the adapter and returns stdlib data.
+// validateAndGetStdlib loads the standard library types for generation.
 //
-// Returns *inspector_dto.TypeData which contains the standard library type information.
-// Returns *wasm_dto.GenerateFromSourcesResponse which contains an error response when
-// validation fails or stdlib data cannot be retrieved, or nil on success.
-func (a *GeneratorAdapter) validateAndGetStdlib() (*inspector_dto.TypeData, *wasm_dto.GenerateFromSourcesResponse) {
+// Returns wasm_domain.StdlibTypes which supplies the bundled types on success.
+// Returns *wasm_dto.GenerateFromSourcesResponse which reports a missing getter, a load
+// error or missing types and is nil on success.
+func (a *GeneratorAdapter) validateAndGetStdlib() (wasm_domain.StdlibTypes, *wasm_dto.GenerateFromSourcesResponse) {
 	if a.stdlibDataGetter == nil {
 		return nil, a.errorResponse("generator adapter not configured: stdlib data getter is nil")
 	}
 	stdlibData, err := a.stdlibDataGetter()
 	if err != nil {
 		return nil, a.errorResponse(fmt.Sprintf("failed to get stdlib data: %v", err))
+	}
+	if stdlibData == nil {
+		return nil, a.errorResponse("failed to get stdlib data: no standard library types loaded")
 	}
 	return stdlibData, nil
 }
@@ -822,14 +827,12 @@ func convertGeneratedArtefact(artefact *generator_domain.EmittedComponent, sourc
 	}
 }
 
-// WithStdlibDataGetter sets a function to fetch the pre-bundled standard library type
-// data.
+// WithStdlibDataGetter selects the source of standard library types for generation.
 //
-// Takes getter (func() (*inspector_dto.TypeData, error)) which fetches the stdlib types
-// when called.
+// Takes getter (func() (wasm_domain.StdlibTypes, error)) which loads the types.
 //
-// Returns GeneratorAdapterOption which configures the adapter.
-func WithStdlibDataGetter(getter func() (*inspector_dto.TypeData, error)) GeneratorAdapterOption {
+// Returns GeneratorAdapterOption which installs the getter.
+func WithStdlibDataGetter(getter func() (wasm_domain.StdlibTypes, error)) GeneratorAdapterOption {
 	return func(a *GeneratorAdapter) {
 		a.stdlibDataGetter = getter
 	}

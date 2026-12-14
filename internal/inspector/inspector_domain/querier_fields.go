@@ -60,7 +60,7 @@ type fieldSegmentFinder interface {
 	//
 	// Returns nextPackage (string) which is the package path for the next segment.
 	// Returns nextFile (string) which is the file path for the next segment.
-	updateContextForNextSegment(info *inspector_dto.FieldInfo) (nextPackage, nextFile string)
+	updateContextForNextSegment(ctx context.Context, info *inspector_dto.FieldInfo) (nextPackage, nextFile string)
 }
 
 var (
@@ -109,36 +109,37 @@ func (ti *TypeQuerier) FindFieldInfo(
 	return ti.findFieldInfoSingleSegment(ctx, baseType, fieldName, importerPackagePath, importerFilePath)
 }
 
-// updateContextForNextSegment finds the package and file for the next lookup. It tries
-// three methods in order: the field's canonical path first, then dynamic type resolution,
-// and finally the defining struct's context.
+// updateContextForNextSegment finds the package and file for the next lookup.
 //
-// Takes info (*inspector_dto.FieldInfo) which provides the field metadata.
+// The field's canonical path takes precedence over dynamic type resolution. If neither
+// supplies a context, the defining struct provides it.
+//
+// Takes info (*inspector_dto.FieldInfo) which supplies the field metadata.
 //
 // Returns nextPackage (string) which is the package path for the next lookup.
 // Returns nextFile (string) which is the file path for the next lookup.
-func (ti *TypeQuerier) updateContextForNextSegment(info *inspector_dto.FieldInfo) (nextPackage, nextFile string) {
-	if pkg, file, ok := ti.findContextFromCanonicalPath(info); ok {
+func (ti *TypeQuerier) updateContextForNextSegment(ctx context.Context, info *inspector_dto.FieldInfo) (nextPackage, nextFile string) {
+	if pkg, file, ok := ti.findContextFromCanonicalPath(ctx, info); ok {
 		return pkg, file
 	}
 
-	if pkg, file, ok := ti.findContextByResolvingType(info); ok {
+	if pkg, file, ok := ti.findContextByResolvingType(ctx, info); ok {
 		return pkg, file
 	}
 
 	return info.DefiningPackagePath, info.DefiningFilePath
 }
 
-// findContextFromCanonicalPath finds the next context when the FieldInfo has a known
-// package path for its type.
+// findContextFromCanonicalPath finds the package and file for a field's named type.
 //
-// Takes info (*inspector_dto.FieldInfo) which holds the field details such as the package
-// path and type data.
+// Takes info (*inspector_dto.FieldInfo) which supplies the type and its canonical package
+// path.
 //
-// Returns pkg (string) which is the package path for the type.
-// Returns file (string) which is the file path where the type is defined.
-// Returns ok (bool) which shows whether a valid context was found.
-func (ti *TypeQuerier) findContextFromCanonicalPath(info *inspector_dto.FieldInfo) (pkg, file string, ok bool) {
+// Returns pkg (string) which is the canonical package path.
+// Returns file (string) which is the type's defining file or, when unknown, the field's
+// defining file.
+// Returns ok (bool) which is false when the canonical package path is empty.
+func (ti *TypeQuerier) findContextFromCanonicalPath(ctx context.Context, info *inspector_dto.FieldInfo) (pkg, file string, ok bool) {
 	if info.CanonicalPackagePath == "" {
 		return "", "", false
 	}
@@ -151,7 +152,7 @@ func (ti *TypeQuerier) findContextFromCanonicalPath(info *inspector_dto.FieldInf
 		return pkg, file, true
 	}
 
-	pkgData, pkgFound := ti.typeData.Packages[pkg]
+	pkgData, pkgFound := ti.packages.Lookup(ctx, pkg)
 	if !pkgFound || pkgData == nil {
 		return pkg, file, true
 	}
@@ -173,8 +174,8 @@ func (ti *TypeQuerier) findContextFromCanonicalPath(info *inspector_dto.FieldInf
 // Returns pkg (string) which is the package path where the type is defined.
 // Returns file (string) which is the file path where the type is defined.
 // Returns ok (bool) which indicates whether resolution succeeded.
-func (ti *TypeQuerier) findContextByResolvingType(info *inspector_dto.FieldInfo) (pkg, file string, ok bool) {
-	namedType, _ := ti.ResolveExprToNamedType(info.Type, info.DefiningPackagePath, info.DefiningFilePath)
+func (ti *TypeQuerier) findContextByResolvingType(ctx context.Context, info *inspector_dto.FieldInfo) (pkg, file string, ok bool) {
+	namedType, _ := ti.ResolveExprToNamedType(ctx, info.Type, info.DefiningPackagePath, info.DefiningFilePath)
 	if namedType == nil || namedType.DefinedInFilePath == "" {
 		return "", "", false
 	}
@@ -265,7 +266,7 @@ func (ti *TypeQuerier) findFieldInfoSingleSegment(
 	}
 
 	resolvedBaseType, resolvedPackagePath, resolvedFilePath = ti.switchToDefiningPackageContext(
-		resolvedBaseType, resolvedPackagePath, resolvedFilePath,
+		ctx, resolvedBaseType, resolvedPackagePath, resolvedFilePath,
 	)
 
 	return ti.searchField(ctx, fieldSearchRequest{
@@ -337,10 +338,11 @@ func (ti *TypeQuerier) searchField(ctx context.Context, request fieldSearchReque
 // Returns string which is the resolved package path.
 // Returns string which is the resolved file path.
 func (ti *TypeQuerier) switchToDefiningPackageContext(
+	ctx context.Context,
 	baseType goast.Expr,
 	packagePath, filePath string,
 ) (resolvedType goast.Expr, resolvedPackagePath string, resolvedFilePath string) {
-	namedType, _ := ti.ResolveExprToNamedType(baseType, packagePath, filePath)
+	namedType, _ := ti.ResolveExprToNamedType(ctx, baseType, packagePath, filePath)
 	if namedType != nil {
 		if namedType.PackagePath != "" {
 			packagePath = namedType.PackagePath
@@ -356,20 +358,45 @@ func (ti *TypeQuerier) switchToDefiningPackageContext(
 		return baseType, packagePath, filePath
 	}
 
-	for _, pkg := range ti.typeData.Packages {
-		if pkg.Name != pkgAlias {
+	definingPackagePath, definingFilePath, found := ti.findPackageByAliasDefiningType(ctx, pkgAlias, typeName)
+	if !found {
+		return baseType, packagePath, filePath
+	}
+	if definingFilePath != "" {
+		filePath = definingFilePath
+	}
+	return baseType, definingPackagePath, filePath
+}
+
+// findPackageByAliasDefiningType finds a package named pkgAlias that declares typeName.
+//
+// Packages that fail to materialise are skipped.
+//
+// Takes pkgAlias (string) which is the package name to match.
+// Takes typeName (string) which is the type the package must declare.
+//
+// Returns packagePath (string) which is the import path of the package found.
+// Returns filePath (string) which is the file declaring the type, or empty when unknown.
+// Returns found (bool) which is false when no package matches.
+func (ti *TypeQuerier) findPackageByAliasDefiningType(ctx context.Context, pkgAlias, typeName string) (packagePath, filePath string, found bool) {
+	if ti.packages == nil {
+		return "", "", false
+	}
+	for _, handle := range ti.packages.Handles() {
+		if handle.Name() != pkgAlias || !handle.HasNamedType(typeName) {
 			continue
 		}
-		if t, found := pkg.NamedTypes[typeName]; found {
-			packagePath = pkg.Path
-			if t.DefinedInFilePath != "" {
-				filePath = t.DefinedInFilePath
-			}
-			return baseType, packagePath, filePath
+		pkg, ok := handle.Package(ctx)
+		if !ok {
+			continue
 		}
+		namedType, declared := pkg.NamedTypes[typeName]
+		if !declared {
+			continue
+		}
+		return pkg.Path, namedType.DefinedInFilePath, true
 	}
-
-	return baseType, packagePath, filePath
+	return "", "", false
 }
 
 // findDirectField performs a direct lookup for a field on a single named type DTO.
@@ -472,7 +499,7 @@ func (ti *TypeQuerier) createFieldInfo(
 	)
 
 	resolvedAST, finalPath, finalAlias := ti.handleUnqualifiedIdentifier(
-		fieldTypeAST, resolution.DefiningPackage, resolution.DefiningFilePath, canonicalPath, pkgAlias,
+		ctx, fieldTypeAST, resolution.DefiningPackage, resolution.DefiningFilePath, canonicalPath, pkgAlias,
 	)
 
 	return &inspector_dto.FieldInfo{
@@ -537,24 +564,20 @@ func (ti *TypeQuerier) resolveFieldPackageIdentifiers(
 	return canonicalPath, pkgAlias
 }
 
-// resolveQualifiedFieldTypeWithFallback resolves a qualified field type with fallback to
-// the initial importer context. This is needed for generic type arguments that were
-// substituted from the caller's context and may reference packages not imported by the
-// field-defining type (e.g., piko.SearchResult[models.Doc] where runtime.SearchResult
-// doesn't import the caller's "models" package).
+// resolveQualifiedFieldTypeWithFallback resolves a field's package alias in the defining
+// file, then in the importing file.
 //
-// Takes pkgAliasFromAST (string) which is the package alias as it appears in the source
-// code.
-// Takes fieldDefiningPackage (*inspector_dto.Package) which is the package that defines
-// the field being resolved.
-// Takes fieldDefiningFilePath (string) which is the file path where the field is defined.
-// Takes initialPackagePath (string) which is the package path of the original caller
-// context for fallback resolution.
-// Takes initialFilePath (string) which is the file path of the original caller context
-// for fallback resolution.
+// A substituted generic argument can refer to a package imported only by the caller.
 //
-// Returns canonicalPath (string) which is the fully qualified package path.
-// Returns pkgAlias (string) which is the resolved package alias.
+// Takes pkgAliasFromAST (string) which is the alias in the source expression.
+// Takes fieldDefiningPackage (*inspector_dto.Package) which declares the field.
+// Takes fieldDefiningFilePath (string) which locates the field's defining file.
+// Takes initialPackagePath (string) which identifies the original importer.
+// Takes initialFilePath (string) which supplies the importer's file scope.
+//
+// Returns canonicalPath (string) which is the resolved import path or the original alias
+// when neither scope resolves it.
+// Returns pkgAlias (string) which is the original alias.
 func (ti *TypeQuerier) resolveQualifiedFieldTypeWithFallback(
 	ctx context.Context,
 	pkgAliasFromAST string,
@@ -574,7 +597,7 @@ func (ti *TypeQuerier) resolveQualifiedFieldTypeWithFallback(
 	)
 
 	if canonicalPath == pkgAliasFromAST && initialPackagePath != "" && initialFilePath != "" {
-		initialPackage, ok := ti.typeData.Packages[initialPackagePath]
+		initialPackage, ok := ti.packages.Lookup(ctx, initialPackagePath)
 		if ok && initialPackage != nil {
 			altPath, altAlias := resolveQualifiedFieldType(pkgAliasFromAST, initialPackage, initialFilePath)
 			l.Trace(ctx, "[resolveQualifiedFieldTypeWithFallback] Fallback resolution",
@@ -610,6 +633,7 @@ func (ti *TypeQuerier) resolveQualifiedFieldTypeWithFallback(
 // Returns finalPath (string) which is the updated canonical path.
 // Returns finalAlias (string) which is the updated package alias.
 func (ti *TypeQuerier) handleUnqualifiedIdentifier(
+	ctx context.Context,
 	resolvedAST goast.Expr,
 	fieldDefiningPackage *inspector_dto.Package,
 	fieldDefiningFilePath, canonicalPath, pkgAlias string,
@@ -619,7 +643,7 @@ func (ti *TypeQuerier) handleUnqualifiedIdentifier(
 		return resolvedAST, canonicalPath, pkgAlias
 	}
 
-	if dotType, dotPackageName := ti.findNamedTypeInDotPackage(identifier.Name, fieldDefiningPackage.Path, fieldDefiningFilePath); dotType != nil {
+	if dotType, dotPackageName := ti.findNamedTypeInDotPackage(ctx, identifier.Name, fieldDefiningPackage.Path, fieldDefiningFilePath); dotType != nil {
 		newAST := &goast.SelectorExpr{X: goast.NewIdent(dotPackageName), Sel: identifier}
 		newPath := ""
 		if fileImports, ok := fieldDefiningPackage.FileImports[fieldDefiningFilePath]; ok {
@@ -710,7 +734,7 @@ func prepareForNextSegment(ctx context.Context, finder fieldSegmentFinder, info 
 	infoForContext := *info
 	infoForContext.Type = resolvedType
 
-	nextPackage, nextFile := finder.updateContextForNextSegment(&infoForContext)
+	nextPackage, nextFile := finder.updateContextForNextSegment(ctx, &infoForContext)
 
 	return deepFieldSearchState{
 		base: nextBaseAST,

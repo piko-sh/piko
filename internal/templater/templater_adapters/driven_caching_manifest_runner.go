@@ -28,7 +28,6 @@ import (
 
 	"github.com/cespare/xxhash/v2"
 
-	"piko.sh/json"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/daemon/daemon_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
@@ -324,8 +323,8 @@ func (c *CachingManifestRunner) runWithCache(
 			logger_domain.String(logFieldPath, pageDef.OriginalPath),
 			logger_domain.String(logFieldCacheKey, cacheKey))
 
-		var metadata templater_dto.InternalMetadata
-		if err := json.UnmarshalString(cachedEntry.Metadata, &metadata); err != nil {
+		metadata, err := decodePageMetadata(cachedEntry.Metadata)
+		if err != nil {
 			l.Error(ctx, "Corrupt metadata in cache; invalidating entry and regenerating",
 				logger_domain.Error(err),
 				logger_domain.String(logFieldCacheKey, cacheKey))
@@ -423,7 +422,7 @@ func (c *CachingManifestRunner) handleCacheMiss(
 		return nil, templater_dto.InternalMetadata{}, "", fmt.Errorf("caching page %q: %w", pageDef.OriginalPath, err)
 	}
 
-	metadataBytes, err := json.Marshal(metadata)
+	metadataBytes, err := encodePageMetadata(&metadata)
 	if err != nil {
 		l.Error(ctx, "Failed to encode metadata for caching; serving uncached response",
 			logger_domain.Error(err),
@@ -480,7 +479,7 @@ func (c *CachingManifestRunner) backgroundCacheWrite(
 
 	entryToCache := &ast_domain.CachedASTEntry{
 		AST:      clonedAST,
-		Metadata: string(metadataBytes),
+		Metadata: metadataBytes,
 	}
 
 	if err := c.cache.SetWithTTL(ctx, cacheKey, entryToCache, ttl); err != nil {
@@ -502,7 +501,10 @@ func (c *CachingManifestRunner) backgroundCacheWrite(
 //
 // Returns templater_domain.ManifestRunnerPort which wraps the next runner with caching
 // behaviour.
-func NewCachingManifestRunner(next templater_domain.ManifestRunnerPort, cache ast_domain.ASTCacheService) templater_domain.ManifestRunnerPort {
+func NewCachingManifestRunner(
+	next templater_domain.ManifestRunnerPort,
+	cache ast_domain.ASTCacheService,
+) templater_domain.ManifestRunnerPort {
 	return &CachingManifestRunner{
 		next:  next,
 		cache: cache,

@@ -143,16 +143,21 @@ var (
 
 	// pRefPrefix is the pre-computed byte representation of the p-ref attribute opening.
 	pRefPrefix = []byte(` p-ref="`)
+
 	// commentOpen is the pre-computed byte representation of "<!--".
 	commentOpen = []byte("<!--")
+
 	// commentClose is the pre-computed byte representation of "-->".
 	commentClose = []byte("-->")
+
 	// csrfEphemeralAttrName is the pre-computed byte representation of the CSRF ephemeral
 	// token attribute name.
 	csrfEphemeralAttrName = []byte("data-csrf-ephemeral-token")
+
 	// csrfActionAttrName is the pre-computed byte representation of the CSRF action token
 	// attribute name.
 	csrfActionAttrName = []byte("data-csrf-action-token")
+
 	// errCSRFDependenciesMissing reports that CSRF token generation was attempted without a
 	// CSRF service, HTTP request, or HTTP response writer.
 	errCSRFDependenciesMissing = errors.New("CSRF service, HTTP request, or HTTP response is nil")

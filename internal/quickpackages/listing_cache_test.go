@@ -198,8 +198,8 @@ func TestLoadDoesNotPersistAListingItCannotVouchFor(t *testing.T) {
 	}
 	testCases := []struct {
 		prepare func(t *testing.T, root string)
-		name    string
 		files   map[string]string
+		name    string
 	}{
 		{name: "inputs changed while listing", files: diamondFiles(), prepare: func(*testing.T, string) {}},
 		{name: "listing error", files: map[string]string{

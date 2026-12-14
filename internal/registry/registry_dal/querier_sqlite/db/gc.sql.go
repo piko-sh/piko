@@ -2,7 +2,11 @@
 
 package db
 
-import "context"
+import (
+	"context"
+	"database/sql"
+	"errors"
+)
 
 const addGCHint = `INSERT INTO gc_hint (backend_id, storage_key, created_at)
 VALUES (?1, ?2, ?3);`
@@ -33,6 +37,24 @@ func (queries *Queries) DeleteGCHints(ctx context.Context, params DeleteGCHintsP
 	args = pikoAppendIDs(args, params.IDs)
 	_, err := queries.writer.ExecContext(ctx, query, args...)
 	return err
+}
+
+const getLatestGCHold = `SELECT held_since FROM gc_hold ORDER BY held_since DESC LIMIT 1;`
+
+type GetLatestGCHoldRow struct {
+	HeldSince int64 `json:"held_since"`
+}
+
+func (queries *Queries) GetLatestGCHold(ctx context.Context) (GetLatestGCHoldRow, bool, error) {
+	var row GetLatestGCHoldRow
+	err := queries.reader.QueryRowContext(ctx, getLatestGCHold).Scan(&row.HeldSince)
+	if errors.Is(err, sql.ErrNoRows) {
+		return GetLatestGCHoldRow{}, false, nil
+	}
+	if err != nil {
+		return GetLatestGCHoldRow{}, false, err
+	}
+	return row, true, nil
 }
 
 const popGCHints = `SELECT id, backend_id, storage_key

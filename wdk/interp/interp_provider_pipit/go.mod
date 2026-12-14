@@ -6,9 +6,9 @@ require (
 	github.com/stretchr/testify v1.12.1
 	piko.sh/piko v0.0.0
 	piko.sh/piko/wdk/interp/interp_piko_symbols v0.0.0
-	piko.sh/safedisk v0.3.0
-	pipit.sh/pipit v0.0.0-alpha.10
-	pipit.sh/pipit/sdk/stdlib v0.0.0-alpha.10
+	piko.sh/safedisk v0.4.0
+	pipit.sh/pipit v0.0.0-alpha.11
+	pipit.sh/pipit/sdk/stdlib v0.0.0-alpha.11
 )
 
 require (
@@ -51,12 +51,14 @@ require (
 	golang.org/x/text v0.44.0 // indirect
 	golang.org/x/tools v0.53.1-0.20261126161324-9b1bd87ef490 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
-	piko.sh/asmgen v0.5.0 // indirect
+	piko.sh/asmgen v0.7.0 // indirect
 	piko.sh/goastutil v0.2.0 // indirect
 	piko.sh/json v0.1.1 // indirect
-	piko.sh/safeconv v0.1.0 // indirect
+	piko.sh/periwinkle v0.4.1 // indirect
+	piko.sh/periwinkle/zstd v0.4.1 // indirect
+	piko.sh/safeconv v0.2.0 // indirect
 	piko.sh/sharded v0.2.0 // indirect
 	piko.sh/stablepool v0.3.0 // indirect
-	piko.sh/vectormaths v0.4.0 // indirect
-	pipit.sh/pipit/sdk/link v0.0.0-alpha.10 // indirect
+	piko.sh/vectormaths v0.6.0 // indirect
+	pipit.sh/pipit/sdk/link v0.0.0-alpha.11 // indirect
 )

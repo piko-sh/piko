@@ -138,7 +138,7 @@ func (d *document) getSignatureHelpFast(ctx context.Context, callCtx *signatureC
 	if callCtx.IsMethodCall {
 		funcSig = d.resolveMethodSignatureFast(ctx, callCtx, analysisCtx, position)
 	} else {
-		funcSig = d.resolveFunctionSignatureFast(callCtx, analysisCtx)
+		funcSig = d.resolveFunctionSignatureFast(ctx, callCtx, analysisCtx)
 	}
 
 	if funcSig == nil {
@@ -157,13 +157,14 @@ func (d *document) getSignatureHelpFast(ctx context.Context, callCtx *signatureC
 // Returns *inspector_dto.FunctionSignature which is the resolved signature, or nil if not
 // found.
 func (d *document) resolveFunctionSignatureFast(
+	ctx context.Context,
 	callCtx *signatureCallContext,
 	analysisCtx *annotator_dto.EditorScope,
 ) *inspector_dto.FunctionSignature {
 	if analysisCtx.Symbols != nil {
 		if symbol, found := analysisCtx.Symbols.Find(callCtx.FunctionName); found && symbol.TypeInfo != nil {
 			return d.TypeInspector.FindFuncSignature(
-				symbol.TypeInfo.PackageAlias,
+				ctx, symbol.TypeInfo.PackageAlias,
 				callCtx.FunctionName,
 				analysisCtx.CurrentGoFullPackagePath,
 				analysisCtx.CurrentGoSourcePath,
@@ -172,7 +173,7 @@ func (d *document) resolveFunctionSignatureFast(
 	}
 
 	funcSig := d.TypeInspector.FindFuncSignature(
-		"",
+		ctx, "",
 		callCtx.FunctionName,
 		analysisCtx.CurrentGoFullPackagePath,
 		analysisCtx.CurrentGoSourcePath,

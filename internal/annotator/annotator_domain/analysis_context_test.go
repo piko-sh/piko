@@ -1565,7 +1565,7 @@ func TestDefineComponentSymbols(t *testing.T) {
 			Source: &annotator_dto.ParsedComponent{},
 		}
 
-		defineComponentSymbols(ctx, nil, vc, "pageData", "props", "")
+		defineComponentSymbols(t.Context(), ctx, nil, vc, "pageData", "props", "")
 
 		_, foundState := ctx.Symbols.Find("state")
 		_, foundProps := ctx.Symbols.Find("props")
@@ -1590,7 +1590,7 @@ func TestDefineComponentSymbols(t *testing.T) {
 		}
 
 		tr := &TypeResolver{}
-		defineComponentSymbols(ctx, tr, vc, "pageData", "props", "")
+		defineComponentSymbols(t.Context(), ctx, tr, vc, "pageData", "props", "")
 
 		sym, found := ctx.Symbols.Find("state")
 		require.True(t, found)
@@ -1618,7 +1618,7 @@ func TestDefineComponentSymbols(t *testing.T) {
 		}
 
 		tr := &TypeResolver{}
-		defineComponentSymbols(ctx, tr, vc, "pageData", "props", "")
+		defineComponentSymbols(t.Context(), ctx, tr, vc, "pageData", "props", "")
 
 		sym, found := ctx.Symbols.Find("props")
 		require.True(t, found)
@@ -1645,7 +1645,7 @@ func TestDefineComponentSymbols(t *testing.T) {
 		}
 
 		tr := &TypeResolver{}
-		defineComponentSymbols(ctx, tr, vc, "cardData_inv1", "props_inv1", "inv1")
+		defineComponentSymbols(t.Context(), ctx, tr, vc, "cardData_inv1", "props_inv1", "inv1")
 
 		sym, found := ctx.Symbols.Find("state")
 		require.True(t, found)

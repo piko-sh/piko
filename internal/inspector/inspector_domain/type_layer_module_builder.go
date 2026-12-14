@@ -21,7 +21,6 @@ package inspector_domain
 import (
 	"context"
 	"fmt"
-	"time"
 
 	"golang.org/x/tools/go/packages"
 	"piko.sh/piko/internal/inspector/inspector_dto"
@@ -78,11 +77,11 @@ func (m *TypeBuilder) buildModuleLayer(
 	if err != nil {
 		return nil, nil, layerBuildCounts{}, fmt.Errorf("encoding module packages: %w", err)
 	}
-	validateStart := time.Now()
+	validateStart := m.clock.Now()
 	if err := validateEncodedPackages(encoded); err != nil {
 		return nil, nil, layerBuildCounts{}, err
 	}
-	validateDuration := time.Since(validateStart)
+	validateDuration := m.clock.Now().Sub(validateStart)
 
 	m.recordModuleEncodings(keys, targets, encoded, layerPackages)
 	m.store.save(ctx, newModuleSegment(plan.storeKey, plan.moduleRoot, encoded, keys))
@@ -91,7 +90,7 @@ func (m *TypeBuilder) buildModuleLayer(
 	for path := range layerPackages {
 		layerKeys[path] = keys[path]
 	}
-	return newTypeLayer(layerModule, layerID, layerPackages, m.layerCounters), layerKeys, layerBuildCounts{encoded: len(targets), reused: reused, validateDuration: validateDuration}, nil
+	return newTypeLayerFromHandles(layerModule, layerID, layerPackages, m.layerCounters), layerKeys, layerBuildCounts{encoded: len(targets), reused: reused, validateDuration: validateDuration}, nil
 }
 
 // lookupModuleEncodings collects the memoised encodings of a build's module-layer
@@ -100,7 +99,7 @@ func (m *TypeBuilder) buildModuleLayer(
 // Takes plan (*layerPlan) which holds the build's module-layer packages.
 // Takes keys (map[string]string) which maps each package to its memo key.
 //
-// Returns map[string]*inspector_dto.Package which holds the memoised encodings.
+// Returns map[string]*PackageHandle which holds handles over the memoised encodings.
 // Returns []*packages.Package which lists, in plan order, the packages to encode.
 // Returns int which counts the packages the memo served.
 //
@@ -108,11 +107,11 @@ func (m *TypeBuilder) buildModuleLayer(
 func (m *TypeBuilder) lookupModuleEncodings(
 	plan *layerPlan,
 	keys map[string]string,
-) (map[string]*inspector_dto.Package, []*packages.Package, int) {
+) (map[string]*PackageHandle, []*packages.Package, int) {
 	m.layerMu.Lock()
 	defer m.layerMu.Unlock()
 	m.store.shard(plan.storeKey)
-	layerPackages := make(map[string]*inspector_dto.Package, len(plan.modulePaths))
+	layerPackages := make(map[string]*PackageHandle, len(plan.modulePaths))
 	targets := make([]*packages.Package, 0)
 	reused := 0
 	for _, path := range plan.modulePaths {
@@ -128,33 +127,27 @@ func (m *TypeBuilder) lookupModuleEncodings(
 	return layerPackages, targets, reused
 }
 
-// recordModuleEncodings memoises newly encoded module-layer packages and adds them to the
-// layer, preferring an encoding another build memoised meanwhile. The caller persists
-// them once layerMu is released.
+// recordModuleEncodings adds newly encoded packages to the layer, preferring any
+// encodings already cached by another build.
 //
 // Takes keys (map[string]string) which maps each package to its memo key.
 // Takes targets ([]*packages.Package) which lists the encoded packages.
 // Takes encoded (map[string]*inspector_dto.Package) which holds their encodings.
-// Takes layerPackages (map[string]*inspector_dto.Package) which receives them.
+// Takes layerPackages (map[string]*PackageHandle) which receives handles over them.
 //
 // Concurrency: Holds layerMu.
 func (m *TypeBuilder) recordModuleEncodings(
 	keys map[string]string,
 	targets []*packages.Package,
 	encoded map[string]*inspector_dto.Package,
-	layerPackages map[string]*inspector_dto.Package,
+	layerPackages map[string]*PackageHandle,
 ) {
 	m.layerMu.Lock()
 	defer m.layerMu.Unlock()
 	for _, target := range targets {
-		pkg := encoded[target.PkgPath]
-		if memoised, ok := m.moduleMemo.get(keys[target.PkgPath]); ok {
-			pkg = memoised
-		} else {
-			m.moduleMemo.put(keys[target.PkgPath], pkg)
-		}
-		if pkg != nil {
-			layerPackages[target.PkgPath] = pkg
+		handle := m.moduleMemo.getOrPut(keys[target.PkgPath], encoded[target.PkgPath])
+		if handle != nil {
+			layerPackages[target.PkgPath] = handle
 		}
 	}
 }

@@ -26,10 +26,10 @@ import (
 	"io"
 	"slices"
 
-	"piko.sh/json"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/provider/provider_domain"
 	"piko.sh/piko/internal/storage/storage_dto"
+	"piko.sh/piko/internal/storage/storage_schema"
 )
 
 const (
@@ -364,15 +364,16 @@ func (tw *TransformerWrapper) GetProviderMetadata() map[string]any {
 	return nil
 }
 
-// Put intercepts the Put operation, applying the configured transformations to the data
-// stream before passing it to the underlying storage provider. It automatically stores
-// the transformer chain in object metadata for automatic reversal on Get.
+// Put transforms the data stream and records the chain in metadata for Get to reverse.
+//
+// Recording the chain updates a non-nil params.Metadata map in place before upload.
+// The update remains visible even if the provider rejects the upload.
 //
 // Takes params (*storage_dto.PutParams) which specifies the object key, reader, and
 // optional transform configuration.
 //
-// Returns error when creating the transformer chain fails, transformation fails, or the
-// underlying provider returns an error.
+// Returns error when building, applying or encoding the chain fails, or the provider
+// rejects the upload.
 func (tw *TransformerWrapper) Put(ctx context.Context, params *storage_dto.PutParams) error {
 	ctx, l := logger_domain.From(ctx, log)
 	config := tw.resolveConfig(params.TransformConfig)
@@ -406,15 +407,15 @@ func (tw *TransformerWrapper) Put(ctx context.Context, params *storage_dto.PutPa
 		modifiedParams.Metadata = make(map[string]string)
 	}
 
-	metadataJSON, err := json.Marshal(chain.names())
+	chainText, err := storage_schema.EncodeTransformerChain(chain.names())
 	if err != nil {
 		return fmt.Errorf("failed to encode transformer metadata: %w", err)
 	}
-	modifiedParams.Metadata[metadataKeyTransformers] = string(metadataJSON)
+	modifiedParams.Metadata[metadataKeyTransformers] = chainText
 
 	l.Trace(ctx, "Storing transformer metadata",
 		logger_domain.String(logFieldKey, params.Key),
-		logger_domain.String("metadata", string(metadataJSON)))
+		logger_domain.Strings(LogFieldTransformers, chain.names()))
 
 	return tw.provider.Put(ctx, &modifiedParams)
 }
@@ -748,8 +749,8 @@ func (tw *TransformerWrapper) readChain(ctx context.Context, params storage_dto.
 //
 // Takes params (storage_dto.GetParams) which specifies the object to query.
 //
-// Returns *storage_dto.TransformConfig which contains the transformer chain, or nil if no
-// metadata is found or if parsing fails.
+// Returns *storage_dto.TransformConfig which contains the recorded chain, or nil if
+// the metadata lookup fails or the chain is missing, empty or invalid.
 func (tw *TransformerWrapper) retrieveTransformerConfig(
 	ctx context.Context, params storage_dto.GetParams,
 ) *storage_dto.TransformConfig {
@@ -759,28 +760,20 @@ func (tw *TransformerWrapper) retrieveTransformerConfig(
 		return nil
 	}
 
-	metadataJSON, ok := objInfo.Metadata[metadataKeyTransformers]
-	if !ok || metadataJSON == "" {
+	chainText, ok := objInfo.Metadata[metadataKeyTransformers]
+	if !ok || chainText == "" {
 		return nil
 	}
 
-	var transformerNames []string
-	if err := json.UnmarshalString(metadataJSON, &transformerNames); err != nil {
-		l.Warn(ctx, "Failed to parse transformer metadata, falling back to TransformConfig",
+	transformerNames, err := storage_schema.DecodeTransformerChain(chainText, maxRecordedTransformers)
+	if err != nil {
+		l.Warn(ctx, "Failed to read transformer metadata, falling back to TransformConfig",
 			logger_domain.String(logFieldKey, params.Key),
 			logger_domain.Error(err))
 		return nil
 	}
 
 	if len(transformerNames) == 0 {
-		return nil
-	}
-
-	if len(transformerNames) > maxRecordedTransformers {
-		l.Warn(ctx, "Transformer metadata lists too many transformers, falling back to TransformConfig",
-			logger_domain.String(logFieldKey, params.Key),
-			logger_domain.Int("transformer_count", len(transformerNames)),
-			logger_domain.Int("max_transformers", maxRecordedTransformers))
 		return nil
 	}
 

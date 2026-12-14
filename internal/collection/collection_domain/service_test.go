@@ -26,6 +26,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko/internal/collection/collection_dto"
@@ -37,9 +38,7 @@ import (
 func mustCastToCollectionService(t *testing.T, service CollectionService) *collectionService {
 	t.Helper()
 	cs, ok := service.(*collectionService)
-	if !ok {
-		t.Fatal("expected *collectionService")
-	}
+	require.True(t, ok, "expected *collectionService")
 	return cs
 }
 
@@ -162,9 +161,7 @@ func TestNewCollectionService_withHybridRegistry(t *testing.T) {
 	require.NotNil(t, service, "NewCollectionService() returned nil")
 
 	s := mustCastToCollectionService(t, service)
-	if s.hybridRegistry != hybridRegistry {
-		t.Error("withHybridRegistry did not inject the mock registry")
-	}
+	assert.Same(t, hybridRegistry, s.hybridRegistry, "withHybridRegistry did not inject the mock registry")
 }
 
 func TestNewCollectionService_withEncoder(t *testing.T) {
@@ -175,9 +172,7 @@ func TestNewCollectionService_withEncoder(t *testing.T) {
 	require.NotNil(t, service, "NewCollectionService() returned nil")
 
 	s := mustCastToCollectionService(t, service)
-	if s.encoder != encoder {
-		t.Error("withEncoder did not inject the mock encoder")
-	}
+	assert.Same(t, encoder, s.encoder, "withEncoder did not inject the mock encoder")
 }
 
 func TestNewCollectionService_withServiceClock(t *testing.T) {
@@ -191,9 +186,7 @@ func TestNewCollectionService_withServiceClock(t *testing.T) {
 
 	s := mustCastToCollectionService(t, service)
 
-	if s.clock.Now() != baseTime {
-		t.Errorf("Expected time %v, got %v", baseTime, s.clock.Now())
-	}
+	assert.Equal(t, baseTime, s.clock.Now())
 }
 
 func TestNewCollectionService_WithDefaultSandbox(t *testing.T) {
@@ -203,9 +196,7 @@ func TestNewCollectionService_WithDefaultSandbox(t *testing.T) {
 
 	service := NewCollectionService(context.Background(), registry, WithDefaultSandbox(sandbox))
 	s := mustCastToCollectionService(t, service)
-	if s.defaultSandbox != sandbox {
-		t.Error("WithDefaultSandbox did not inject the mock sandbox")
-	}
+	assert.Same(t, sandbox, s.defaultSandbox, "WithDefaultSandbox did not inject the mock sandbox")
 }
 
 func TestNewCollectionService_WithResolver(t *testing.T) {
@@ -214,9 +205,7 @@ func TestNewCollectionService_WithResolver(t *testing.T) {
 
 	service := NewCollectionService(context.Background(), registry, WithResolver(resolver))
 	s := mustCastToCollectionService(t, service)
-	if s.resolver != resolver {
-		t.Error("WithResolver did not inject the mock resolver")
-	}
+	assert.Same(t, resolver, s.resolver, "WithResolver did not inject the mock resolver")
 }
 
 func TestDefaultContentSource(t *testing.T) {
@@ -228,12 +217,8 @@ func TestDefaultContentSource(t *testing.T) {
 	s := mustCastToCollectionService(t, service)
 
 	source := s.defaultContentSource()
-	if source.IsExternal {
-		t.Error("expected IsExternal=false")
-	}
-	if source.Sandbox != sandbox {
-		t.Error("expected defaultSandbox to be returned")
-	}
+	assert.False(t, source.IsExternal, "expected IsExternal=false")
+	assert.Same(t, sandbox, source.Sandbox, "expected defaultSandbox to be returned")
 }
 
 func TestServiceClose_NoSandboxes(t *testing.T) {
@@ -241,9 +226,7 @@ func TestServiceClose_NoSandboxes(t *testing.T) {
 	service := NewCollectionService(context.Background(), registry)
 
 	err := service.Close()
-	if err != nil {
-		t.Fatalf("expected no error, got %v", err)
-	}
+	require.NoError(t, err)
 }
 
 func TestServiceClose_ClosesAllSandboxes(t *testing.T) {
@@ -258,20 +241,12 @@ func TestServiceClose_ClosesAllSandboxes(t *testing.T) {
 	s.trackExternalSandbox(sb2)
 
 	err := service.Close()
-	if err != nil {
-		t.Fatalf("expected no error, got %v", err)
-	}
+	require.NoError(t, err)
 
-	if sb1.CallCounts["Close"] != 1 {
-		t.Errorf("expected sb1.Close called once, got %d", sb1.CallCounts["Close"])
-	}
-	if sb2.CallCounts["Close"] != 1 {
-		t.Errorf("expected sb2.Close called once, got %d", sb2.CallCounts["Close"])
-	}
+	assert.Equal(t, 1, sb1.CallCounts["Close"], "expected sb1.Close called once")
+	assert.Equal(t, 1, sb2.CallCounts["Close"], "expected sb2.Close called once")
 
-	if len(s.externalSandboxes) != 0 {
-		t.Errorf("expected externalSandboxes to be empty after Close, got %d", len(s.externalSandboxes))
-	}
+	assert.Empty(t, s.externalSandboxes, "expected externalSandboxes to be empty after Close")
 }
 
 func TestServiceClose_ReturnsFirstError(t *testing.T) {
@@ -287,16 +262,10 @@ func TestServiceClose_ReturnsFirstError(t *testing.T) {
 	s.trackExternalSandbox(sb2)
 
 	err := service.Close()
-	if err == nil {
-		t.Fatal("expected error from Close")
-	}
-	if err.Error() != "close failed" {
-		t.Errorf("expected 'close failed', got %q", err.Error())
-	}
+	require.Error(t, err, "expected error from Close")
+	assert.EqualError(t, err, "close failed")
 
-	if sb2.CallCounts["Close"] != 1 {
-		t.Errorf("expected sb2.Close called even after sb1 error, got %d", sb2.CallCounts["Close"])
-	}
+	assert.Equal(t, 1, sb2.CallCounts["Close"], "expected sb2.Close called even after sb1 error")
 }
 
 func TestTrackExternalSandbox_Concurrent(t *testing.T) {
@@ -315,9 +284,7 @@ func TestTrackExternalSandbox_Concurrent(t *testing.T) {
 	}
 	wg.Wait()
 
-	if len(s.externalSandboxes) != goroutines {
-		t.Errorf("expected %d sandboxes, got %d", goroutines, len(s.externalSandboxes))
-	}
+	assert.Len(t, s.externalSandboxes, goroutines)
 }
 
 func TestProcessCollectionDirective_ProviderNotFound(t *testing.T) {
@@ -331,12 +298,7 @@ func TestProcessCollectionDirective_ProviderNotFound(t *testing.T) {
 	}
 
 	_, err := service.ProcessCollectionDirective(context.Background(), directive)
-	if err == nil {
-		t.Fatal("expected error for nonexistent provider")
-	}
-	if !errors.Is(err, collection_dto.ErrProviderNotFound) {
-		t.Errorf("expected error to wrap collection_dto.ErrProviderNotFound, got: %v", err)
-	}
+	require.ErrorIs(t, err, collection_dto.ErrProviderNotFound)
 }
 
 func TestProcessCollectionDirective_StaticProvider(t *testing.T) {
@@ -373,24 +335,14 @@ func TestProcessCollectionDirective_StaticProvider(t *testing.T) {
 	}
 
 	entryPoints, err := service.ProcessCollectionDirective(context.Background(), directive)
-	if err != nil {
-		t.Fatalf("ProcessCollectionDirective() failed: %v", err)
-	}
+	require.NoError(t, err, "ProcessCollectionDirective() failed")
 
-	if len(entryPoints) != 2 {
-		t.Fatalf("Expected 2 entry points, got %d", len(entryPoints))
-	}
+	require.Len(t, entryPoints, 2)
 
 	for _, ep := range entryPoints {
-		if !ep.IsVirtual {
-			t.Error("Expected IsVirtual to be true")
-		}
-		if ep.IsDynamic {
-			t.Error("Expected IsDynamic to be false for static provider")
-		}
-		if ep.Path != "/pages/blog/{slug}.pk" {
-			t.Errorf("Expected path '/pages/blog/{slug}.pk', got %q", ep.Path)
-		}
+		assert.True(t, ep.IsVirtual, "Expected IsVirtual to be true")
+		assert.False(t, ep.IsDynamic, "Expected IsDynamic to be false for static provider")
+		assert.Equal(t, "/pages/blog/{slug}.pk", ep.Path)
 	}
 }
 
@@ -413,21 +365,13 @@ func TestProcessCollectionDirective_DynamicProvider(t *testing.T) {
 	}
 
 	entryPoints, err := service.ProcessCollectionDirective(context.Background(), directive)
-	if err != nil {
-		t.Fatalf("ProcessCollectionDirective() failed: %v", err)
-	}
+	require.NoError(t, err, "ProcessCollectionDirective() failed")
 
-	if len(entryPoints) != 1 {
-		t.Fatalf("Expected 1 entry point for dynamic provider, got %d", len(entryPoints))
-	}
+	require.Len(t, entryPoints, 1, "Expected 1 entry point for dynamic provider")
 
 	ep := entryPoints[0]
-	if !ep.IsDynamic {
-		t.Error("Expected IsDynamic to be true for dynamic provider")
-	}
-	if ep.RoutePatternOverride != "/products/{id}" {
-		t.Errorf("Expected route '/products/{id}', got %q", ep.RoutePatternOverride)
-	}
+	assert.True(t, ep.IsDynamic, "Expected IsDynamic to be true for dynamic provider")
+	assert.Equal(t, "/products/{id}", ep.RoutePatternOverride)
 }
 
 func TestProcessCollectionDirective_HybridProvider(t *testing.T) {
@@ -469,22 +413,14 @@ func TestProcessCollectionDirective_HybridProvider(t *testing.T) {
 	}
 
 	entryPoints, err := service.ProcessCollectionDirective(context.Background(), directive)
-	if err != nil {
-		t.Fatalf("ProcessCollectionDirective() failed: %v", err)
-	}
+	require.NoError(t, err, "ProcessCollectionDirective() failed")
 
-	if len(entryPoints) != 1 {
-		t.Fatalf("Expected 1 entry point, got %d", len(entryPoints))
-	}
+	require.Len(t, entryPoints, 1)
 
 	ep := entryPoints[0]
-	if !ep.IsHybrid {
-		t.Error("Expected IsHybrid to be true for hybrid provider")
-	}
+	assert.True(t, ep.IsHybrid, "Expected IsHybrid to be true for hybrid provider")
 
-	if !hybridRegistry.Has("hybrid-test", "content") {
-		t.Error("Expected hybrid snapshot to be registered")
-	}
+	assert.True(t, hybridRegistry.Has("hybrid-test", "content"), "Expected hybrid snapshot to be registered")
 }
 
 func TestProcessCollectionDirective_StaticFetchError(t *testing.T) {
@@ -509,9 +445,7 @@ func TestProcessCollectionDirective_StaticFetchError(t *testing.T) {
 	}
 
 	_, err := service.ProcessCollectionDirective(context.Background(), directive)
-	if err == nil {
-		t.Error("Expected error from fetch failure")
-	}
+	assert.Error(t, err, "Expected error from fetch failure")
 }
 
 func TestProcessCollectionDirective_UnknownProviderType(t *testing.T) {
@@ -532,9 +466,7 @@ func TestProcessCollectionDirective_UnknownProviderType(t *testing.T) {
 	}
 
 	_, err := service.ProcessCollectionDirective(context.Background(), directive)
-	if err == nil {
-		t.Error("Expected error for unknown provider type")
-	}
+	assert.Error(t, err, "Expected error for unknown provider type")
 }
 
 func TestValidateConfiguration_NotImplemented(t *testing.T) {
@@ -542,9 +474,7 @@ func TestValidateConfiguration_NotImplemented(t *testing.T) {
 	service := NewCollectionService(context.Background(), registry)
 
 	err := service.ValidateConfiguration(context.Background(), nil)
-	if err != nil {
-		t.Errorf("ValidateConfiguration() returned unexpected error: %v", err)
-	}
+	assert.NoError(t, err, "ValidateConfiguration() returned unexpected error")
 }
 
 func TestGetCacheKey(t *testing.T) {
@@ -552,11 +482,7 @@ func TestGetCacheKey(t *testing.T) {
 	service := mustCastToCollectionService(t, NewCollectionService(context.Background(), registry))
 
 	key := service.getCacheKey("provider", "collection")
-	expected := "provider:collection"
-
-	if key != expected {
-		t.Errorf("Expected key %q, got %q", expected, key)
-	}
+	assert.Equal(t, "provider:collection", key)
 }
 
 func TestCacheOperations(t *testing.T) {
@@ -564,9 +490,7 @@ func TestCacheOperations(t *testing.T) {
 	service := mustCastToCollectionService(t, NewCollectionService(context.Background(), registry))
 
 	_, found := service.getCachedContent("provider", "collection")
-	if found {
-		t.Error("Expected no cached content initially")
-	}
+	assert.False(t, found, "Expected no cached content initially")
 
 	items := []collection_dto.ContentItem{
 		{ID: "item-1"},
@@ -574,13 +498,9 @@ func TestCacheOperations(t *testing.T) {
 	service.setCachedContent("provider", "collection", items)
 
 	cached, found := service.getCachedContent("provider", "collection")
-	if !found {
-		t.Error("Expected to find cached content")
-	}
+	assert.True(t, found, "Expected to find cached content")
 
-	if len(cached) != 1 {
-		t.Errorf("Expected 1 cached item, got %d", len(cached))
-	}
+	assert.Len(t, cached, 1)
 }
 
 func TestParseGetCollectionOptions_Nil(t *testing.T) {
@@ -588,13 +508,9 @@ func TestParseGetCollectionOptions_Nil(t *testing.T) {
 	service := mustCastToCollectionService(t, NewCollectionService(context.Background(), registry))
 
 	options, err := service.parseGetCollectionOptions(nil)
-	if err != nil {
-		t.Fatalf("parseGetCollectionOptions(nil) failed: %v", err)
-	}
+	require.NoError(t, err, "parseGetCollectionOptions(nil) failed")
 
-	if options.ProviderName != "" {
-		t.Errorf("Expected empty ProviderName, got %q", options.ProviderName)
-	}
+	assert.Empty(t, options.ProviderName)
 }
 
 func TestParseGetCollectionOptions_ValidOptions(t *testing.T) {
@@ -607,13 +523,9 @@ func TestParseGetCollectionOptions_ValidOptions(t *testing.T) {
 	}
 
 	options, err := service.parseGetCollectionOptions(input)
-	if err != nil {
-		t.Fatalf("parseGetCollectionOptions() failed: %v", err)
-	}
+	require.NoError(t, err, "parseGetCollectionOptions() failed")
 
-	if options.ProviderName != "test-provider" {
-		t.Errorf("Expected ProviderName 'test-provider', got %q", options.ProviderName)
-	}
+	assert.Equal(t, "test-provider", options.ProviderName)
 }
 
 func TestParseGetCollectionOptions_InvalidType(t *testing.T) {
@@ -621,9 +533,7 @@ func TestParseGetCollectionOptions_InvalidType(t *testing.T) {
 	service := mustCastToCollectionService(t, NewCollectionService(context.Background(), registry))
 
 	_, err := service.parseGetCollectionOptions("not a FetchOptions")
-	if err == nil {
-		t.Error("Expected error for invalid type")
-	}
+	assert.Error(t, err, "Expected error for invalid type")
 }
 
 func TestResolveProviderName_WithExplicitName(t *testing.T) {
@@ -633,9 +543,7 @@ func TestResolveProviderName_WithExplicitName(t *testing.T) {
 	options := &collection_dto.FetchOptions{ProviderName: "explicit"}
 	name := service.resolveProviderName(context.Background(), options)
 
-	if name != "explicit" {
-		t.Errorf("Expected 'explicit', got %q", name)
-	}
+	assert.Equal(t, "explicit", name)
 }
 
 func TestResolveProviderName_Default(t *testing.T) {
@@ -645,9 +553,7 @@ func TestResolveProviderName_Default(t *testing.T) {
 	options := &collection_dto.FetchOptions{}
 	name := service.resolveProviderName(context.Background(), options)
 
-	if name != "markdown" {
-		t.Errorf("Expected default 'markdown', got %q", name)
-	}
+	assert.Equal(t, "markdown", name, "Expected default provider name")
 }
 
 func TestLookupProvider_NotFound(t *testing.T) {
@@ -655,12 +561,7 @@ func TestLookupProvider_NotFound(t *testing.T) {
 	service := mustCastToCollectionService(t, NewCollectionService(context.Background(), registry))
 
 	_, err := service.lookupProvider("nonexistent")
-	if err == nil {
-		t.Fatal("expected error for nonexistent provider")
-	}
-	if !errors.Is(err, collection_dto.ErrProviderNotFound) {
-		t.Errorf("expected error to wrap collection_dto.ErrProviderNotFound, got: %v", err)
-	}
+	require.ErrorIs(t, err, collection_dto.ErrProviderNotFound)
 }
 
 func TestLookupProvider_Found(t *testing.T) {
@@ -674,13 +575,9 @@ func TestLookupProvider_Found(t *testing.T) {
 	service := mustCastToCollectionService(t, NewCollectionService(context.Background(), registry))
 
 	found, err := service.lookupProvider("found")
-	if err != nil {
-		t.Fatalf("lookupProvider() failed: %v", err)
-	}
+	require.NoError(t, err, "lookupProvider() failed")
 
-	if found.Name() != "found" {
-		t.Errorf("Expected provider 'found', got %q", found.Name())
-	}
+	assert.Equal(t, "found", found.Name())
 }
 
 func TestConvertItemMetadata(t *testing.T) {
@@ -703,31 +600,15 @@ func TestConvertItemMetadata(t *testing.T) {
 
 	metadata := convertItemMetadata(item)
 
-	if metadata["ID"] != "item-123" {
-		t.Errorf("Expected ID 'item-123', got %v", metadata["ID"])
-	}
-	if metadata["Slug"] != "test-slug" {
-		t.Errorf("Expected Slug 'test-slug', got %v", metadata["Slug"])
-	}
-	if metadata["Locale"] != "en-GB" {
-		t.Errorf("Expected Locale 'en-GB', got %v", metadata["Locale"])
-	}
-	if metadata["TranslationKey"] != "key-123" {
-		t.Errorf("Expected TranslationKey 'key-123', got %v", metadata["TranslationKey"])
-	}
-	if metadata["URL"] != "/test/url" {
-		t.Errorf("Expected URL '/test/url', got %v", metadata["URL"])
-	}
-	if metadata["ReadingTime"] != 5 {
-		t.Errorf("Expected ReadingTime 5, got %v", metadata["ReadingTime"])
-	}
+	assert.Equal(t, "item-123", metadata["ID"])
+	assert.Equal(t, "test-slug", metadata["Slug"])
+	assert.Equal(t, "en-GB", metadata["Locale"])
+	assert.Equal(t, "key-123", metadata["TranslationKey"])
+	assert.Equal(t, "/test/url", metadata["URL"])
+	assert.Equal(t, 5, metadata["ReadingTime"])
 
-	if metadata["title"] != "Test Title" {
-		t.Errorf("Expected title 'Test Title', got %v", metadata["title"])
-	}
-	if metadata["custom"] != 123 {
-		t.Errorf("Expected custom 123, got %v", metadata["custom"])
-	}
+	assert.Equal(t, "Test Title", metadata["title"])
+	assert.Equal(t, 123, metadata["custom"])
 }
 
 func TestBuildHybridConfigFromDirective_Default(t *testing.T) {
@@ -736,9 +617,7 @@ func TestBuildHybridConfigFromDirective_Default(t *testing.T) {
 	config := buildHybridConfigFromDirective(directive)
 
 	defaultConfig := collection_dto.DefaultHybridConfig()
-	if config.RevalidationTTL != defaultConfig.RevalidationTTL {
-		t.Errorf("Expected default TTL %v, got %v", defaultConfig.RevalidationTTL, config.RevalidationTTL)
-	}
+	assert.Equal(t, defaultConfig.RevalidationTTL, config.RevalidationTTL, "Expected default TTL")
 }
 
 func TestBuildHybridConfigFromDirective_WithTTL(t *testing.T) {
@@ -750,10 +629,7 @@ func TestBuildHybridConfigFromDirective_WithTTL(t *testing.T) {
 
 	config := buildHybridConfigFromDirective(directive)
 
-	expected := 60 * time.Second
-	if config.RevalidationTTL != expected {
-		t.Errorf("Expected TTL %v, got %v", expected, config.RevalidationTTL)
-	}
+	assert.Equal(t, 60*time.Second, config.RevalidationTTL)
 }
 
 func TestBuildHybridConfigFromDirective_NoCache(t *testing.T) {
@@ -765,9 +641,7 @@ func TestBuildHybridConfigFromDirective_NoCache(t *testing.T) {
 
 	config := buildHybridConfigFromDirective(directive)
 
-	if config.RevalidationTTL != 0 {
-		t.Errorf("Expected TTL 0 for no-cache, got %v", config.RevalidationTTL)
-	}
+	assert.Equal(t, time.Duration(0), config.RevalidationTTL, "Expected TTL 0 for no-cache")
 }
 
 func TestProcessGetCollectionCall(t *testing.T) {
@@ -793,16 +667,10 @@ func TestProcessGetCollectionCall(t *testing.T) {
 		annotation, err := service.ProcessGetCollectionCall(
 			context.Background(), "blog", "BlogPost", makeTargetType(), nil,
 		)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		require.NoError(t, err)
 		require.NotNil(t, annotation, "expected non-nil annotation")
-		if !annotation.IsStatic {
-			t.Error("expected IsStatic=true for static provider")
-		}
-		if !annotation.IsCollectionCall {
-			t.Error("expected IsCollectionCall=true")
-		}
+		assert.True(t, annotation.IsStatic, "expected IsStatic=true for static provider")
+		assert.True(t, annotation.IsCollectionCall, "expected IsCollectionCall=true")
 	})
 
 	t.Run("DynamicProvider", func(t *testing.T) {
@@ -823,13 +691,9 @@ func TestProcessGetCollectionCall(t *testing.T) {
 		annotation, err := service.ProcessGetCollectionCall(
 			context.Background(), "blog", "BlogPost", makeTargetType(), nil,
 		)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		require.NoError(t, err)
 		require.NotNil(t, annotation, "expected non-nil annotation")
-		if annotation.IsStatic {
-			t.Error("expected IsStatic=false for dynamic provider")
-		}
+		assert.False(t, annotation.IsStatic, "expected IsStatic=false for dynamic provider")
 	})
 
 	t.Run("HybridProvider", func(t *testing.T) {
@@ -861,13 +725,9 @@ func TestProcessGetCollectionCall(t *testing.T) {
 		annotation, err := service.ProcessGetCollectionCall(
 			context.Background(), "blog", "BlogPost", makeTargetType(), nil,
 		)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		require.NoError(t, err)
 		require.NotNil(t, annotation, "expected non-nil annotation")
-		if !annotation.IsHybridCollection {
-			t.Error("expected IsHybridCollection=true for hybrid provider")
-		}
+		assert.True(t, annotation.IsHybridCollection, "expected IsHybridCollection=true for hybrid provider")
 	})
 
 	t.Run("NilOptions", func(t *testing.T) {
@@ -886,9 +746,7 @@ func TestProcessGetCollectionCall(t *testing.T) {
 		annotation, err := service.ProcessGetCollectionCall(
 			context.Background(), "blog", "BlogPost", makeTargetType(), nil,
 		)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		require.NoError(t, err)
 		require.NotNil(t, annotation, "expected non-nil annotation")
 	})
 
@@ -905,9 +763,7 @@ func TestProcessGetCollectionCall(t *testing.T) {
 		_, err := service.ProcessGetCollectionCall(
 			context.Background(), "blog", "BlogPost", makeTargetType(), "not-fetch-options",
 		)
-		if err == nil {
-			t.Error("expected error for invalid options type")
-		}
+		assert.Error(t, err, "expected error for invalid options type")
 	})
 
 	t.Run("ProviderNotFound", func(t *testing.T) {
@@ -917,9 +773,7 @@ func TestProcessGetCollectionCall(t *testing.T) {
 		_, err := service.ProcessGetCollectionCall(
 			context.Background(), "blog", "BlogPost", makeTargetType(), nil,
 		)
-		if err == nil {
-			t.Error("expected error for missing provider")
-		}
+		assert.Error(t, err, "expected error for missing provider")
 	})
 
 	t.Run("TargetTypeValidationFails", func(t *testing.T) {
@@ -938,9 +792,7 @@ func TestProcessGetCollectionCall(t *testing.T) {
 		_, err := service.ProcessGetCollectionCall(
 			context.Background(), "blog", "BlogPost", makeTargetType(), nil,
 		)
-		if err == nil {
-			t.Error("expected error for invalid target type")
-		}
+		assert.Error(t, err, "expected error for invalid target type")
 	})
 
 	t.Run("UnknownProviderType", func(t *testing.T) {
@@ -956,9 +808,7 @@ func TestProcessGetCollectionCall(t *testing.T) {
 		_, err := service.ProcessGetCollectionCall(
 			context.Background(), "blog", "BlogPost", makeTargetType(), nil,
 		)
-		if err == nil {
-			t.Error("expected error for unknown provider type")
-		}
+		assert.Error(t, err, "expected error for unknown provider type")
 	})
 }
 
@@ -967,9 +817,8 @@ func TestValidateConfiguration(t *testing.T) {
 		registry := newTestProviderRegistry()
 		service := NewCollectionService(context.Background(), registry)
 
-		if err := service.ValidateConfiguration(context.Background(), nil); err != nil {
-			t.Errorf("expected nil error for nil config, got %v", err)
-		}
+		err := service.ValidateConfiguration(context.Background(), nil)
+		assert.NoError(t, err, "expected nil error for nil config")
 	})
 
 	t.Run("DefaultProviderNotRegistered", func(t *testing.T) {
@@ -980,9 +829,7 @@ func TestValidateConfiguration(t *testing.T) {
 			DefaultProvider: "nonexistent",
 		}
 		err := service.ValidateConfiguration(context.Background(), config)
-		if err == nil {
-			t.Error("expected error for unregistered default provider")
-		}
+		assert.Error(t, err, "expected error for unregistered default provider")
 	})
 
 	t.Run("ProviderNotRegistered", func(t *testing.T) {
@@ -995,9 +842,7 @@ func TestValidateConfiguration(t *testing.T) {
 			},
 		}
 		err := service.ValidateConfiguration(context.Background(), config)
-		if err == nil {
-			t.Error("expected error for unregistered provider")
-		}
+		assert.Error(t, err, "expected error for unregistered provider")
 	})
 
 	t.Run("DisabledProviderSkipped", func(t *testing.T) {
@@ -1010,9 +855,7 @@ func TestValidateConfiguration(t *testing.T) {
 			},
 		}
 		err := service.ValidateConfiguration(context.Background(), config)
-		if err != nil {
-			t.Errorf("expected no error for disabled provider, got %v", err)
-		}
+		assert.NoError(t, err, "expected no error for disabled provider")
 	})
 
 	t.Run("CollectionProviderNotRegistered", func(t *testing.T) {
@@ -1025,9 +868,7 @@ func TestValidateConfiguration(t *testing.T) {
 			},
 		}
 		err := service.ValidateConfiguration(context.Background(), config)
-		if err == nil {
-			t.Error("expected error for collection with unregistered provider")
-		}
+		assert.Error(t, err, "expected error for collection with unregistered provider")
 	})
 
 	t.Run("CollectionUsesDefaultProvider", func(t *testing.T) {
@@ -1046,9 +887,7 @@ func TestValidateConfiguration(t *testing.T) {
 			},
 		}
 		err := service.ValidateConfiguration(context.Background(), config)
-		if err != nil {
-			t.Errorf("expected no error when collection uses default, got %v", err)
-		}
+		assert.NoError(t, err, "expected no error when collection uses default")
 	})
 
 	t.Run("CollectionNoProviderNoDefault", func(t *testing.T) {
@@ -1061,9 +900,7 @@ func TestValidateConfiguration(t *testing.T) {
 			},
 		}
 		err := service.ValidateConfiguration(context.Background(), config)
-		if err == nil {
-			t.Error("expected error when collection has no provider and no default")
-		}
+		assert.Error(t, err, "expected error when collection has no provider and no default")
 	})
 
 	t.Run("DisabledCollectionSkipped", func(t *testing.T) {
@@ -1076,9 +913,7 @@ func TestValidateConfiguration(t *testing.T) {
 			},
 		}
 		err := service.ValidateConfiguration(context.Background(), config)
-		if err != nil {
-			t.Errorf("expected no error for disabled collection, got %v", err)
-		}
+		assert.NoError(t, err, "expected no error for disabled collection")
 	})
 
 	t.Run("MultipleErrors", func(t *testing.T) {
@@ -1095,9 +930,7 @@ func TestValidateConfiguration(t *testing.T) {
 			},
 		}
 		err := service.ValidateConfiguration(context.Background(), config)
-		if err == nil {
-			t.Error("expected error for multiple validation failures")
-		}
+		assert.Error(t, err, "expected error for multiple validation failures")
 	})
 
 	t.Run("AllValid", func(t *testing.T) {
@@ -1119,9 +952,7 @@ func TestValidateConfiguration(t *testing.T) {
 			},
 		}
 		err := service.ValidateConfiguration(context.Background(), config)
-		if err != nil {
-			t.Errorf("expected no error for valid config, got %v", err)
-		}
+		assert.NoError(t, err, "expected no error for valid config")
 	})
 }
 
@@ -1147,12 +978,8 @@ func TestDispatchProviderAnnotation(t *testing.T) {
 
 		opts := &collection_dto.FetchOptions{}
 		annotation, err := service.dispatchProviderAnnotation(context.Background(), provider, "blog", makeTargetType(), opts)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if !annotation.IsStatic {
-			t.Error("expected IsStatic=true")
-		}
+		require.NoError(t, err)
+		assert.True(t, annotation.IsStatic, "expected IsStatic=true")
 	})
 
 	t.Run("Dynamic", func(t *testing.T) {
@@ -1172,12 +999,8 @@ func TestDispatchProviderAnnotation(t *testing.T) {
 
 		opts := &collection_dto.FetchOptions{}
 		annotation, err := service.dispatchProviderAnnotation(context.Background(), provider, "blog", makeTargetType(), opts)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if annotation.IsStatic {
-			t.Error("expected IsStatic=false for dynamic")
-		}
+		require.NoError(t, err)
+		assert.False(t, annotation.IsStatic, "expected IsStatic=false for dynamic")
 	})
 
 	t.Run("Hybrid", func(t *testing.T) {
@@ -1208,12 +1031,8 @@ func TestDispatchProviderAnnotation(t *testing.T) {
 
 		opts := &collection_dto.FetchOptions{}
 		annotation, err := service.dispatchProviderAnnotation(context.Background(), provider, "blog", makeTargetType(), opts)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if !annotation.IsHybridCollection {
-			t.Error("expected IsHybridCollection=true")
-		}
+		require.NoError(t, err)
+		assert.True(t, annotation.IsHybridCollection, "expected IsHybridCollection=true")
 	})
 
 	t.Run("UnknownType", func(t *testing.T) {
@@ -1228,8 +1047,6 @@ func TestDispatchProviderAnnotation(t *testing.T) {
 
 		opts := &collection_dto.FetchOptions{}
 		_, err := service.dispatchProviderAnnotation(context.Background(), provider, "blog", makeTargetType(), opts)
-		if err == nil {
-			t.Error("expected error for unknown provider type")
-		}
+		assert.Error(t, err, "expected error for unknown provider type")
 	})
 }

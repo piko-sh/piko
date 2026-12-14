@@ -19,6 +19,7 @@
 package inspector_domain
 
 import (
+	"context"
 	goast "go/ast"
 	"strings"
 
@@ -125,17 +126,19 @@ func newUnderlyingASTCacheValue(resolvedExprString, resolvedFilePath string, inI
 //
 // Returns underlyingASTCacheKey which holds no importer file path unless the file's own
 // alias declarations take part.
-func (ti *TypeQuerier) underlyingASTCacheKeyOf(expression goast.Expr, expressionString, filePath string) underlyingASTCacheKey {
+func (ti *TypeQuerier) underlyingASTCacheKeyOf(ctx context.Context, expression goast.Expr, expressionString, filePath string) underlyingASTCacheKey {
 	packagePath := ti.lookupPackagePathForFile(filePath)
 	collector := underlyingNameCollector{
 		querier:        ti,
 		packagePath:    packagePath,
 		filePath:       filePath,
-		ownPackageName: ti.packageNameOf(packagePath),
+		ownPackageName: ti.packageNameOf(ctx, packagePath),
 		qualifierPaths: strings.Builder{},
 		usesOwnScope:   false,
 	}
-	goast.Inspect(expression, collector.visit)
+	goast.Inspect(expression, func(node goast.Node) bool {
+		return collector.visit(ctx, node)
+	})
 
 	key := underlyingASTCacheKey{
 		typeExprString: expressionString,
@@ -143,7 +146,7 @@ func (ti *TypeQuerier) underlyingASTCacheKeyOf(expression goast.Expr, expression
 		scope:          underlyingASTScope{},
 	}
 	if collector.usesOwnScope {
-		key.scope = ti.underlyingASTScopeOf(packagePath, filePath)
+		key.scope = ti.underlyingASTScopeOf(ctx, packagePath, filePath)
 	}
 	return key
 }
@@ -155,8 +158,8 @@ func (ti *TypeQuerier) underlyingASTCacheKeyOf(expression goast.Expr, expression
 //
 // Returns underlyingASTScope which mirrors the lookups ResolveExprToNamedType and
 // resolveLocalAlias make for an unqualified name.
-func (ti *TypeQuerier) underlyingASTScopeOf(packagePath, filePath string) underlyingASTScope {
-	unqualifiedPackagePath, found := ti.resolvePackagePath(packagePath, packagePath, filePath)
+func (ti *TypeQuerier) underlyingASTScopeOf(ctx context.Context, packagePath, filePath string) underlyingASTScope {
+	unqualifiedPackagePath, found := ti.resolvePackagePath(ctx, packagePath, packagePath, filePath)
 	if !found {
 		unqualifiedPackagePath = packagePath
 	}
@@ -166,8 +169,8 @@ func (ti *TypeQuerier) underlyingASTScopeOf(packagePath, filePath string) underl
 		dotImportPath:          "",
 		aliasDeclaringFile:     "",
 	}
-	if ti.typeData != nil {
-		if unqualifiedPackage, ok := ti.typeData.Packages[unqualifiedPackagePath]; ok && unqualifiedPackage != nil {
+	if ti.packages != nil {
+		if unqualifiedPackage, ok := ti.packages.Lookup(ctx, unqualifiedPackagePath); ok && unqualifiedPackage != nil {
 			scope.dotImportPath = unqualifiedPackage.FileImports[filePath]["."]
 		}
 	}
@@ -182,11 +185,11 @@ func (ti *TypeQuerier) underlyingASTScopeOf(packagePath, filePath string) underl
 // Takes packagePath (string) which is the package's import path.
 //
 // Returns string which is the package name, or empty when the package is unknown.
-func (ti *TypeQuerier) packageNameOf(packagePath string) string {
-	if ti.typeData == nil {
+func (ti *TypeQuerier) packageNameOf(ctx context.Context, packagePath string) string {
+	if ti.packages == nil {
 		return ""
 	}
-	if pkg, ok := ti.typeData.Packages[packagePath]; ok && pkg != nil {
+	if pkg, ok := ti.packages.Lookup(ctx, packagePath); ok && pkg != nil {
 		return pkg.Name
 	}
 	return ""
@@ -245,14 +248,14 @@ type underlyingNameCollector struct {
 // Takes node (goast.Node) which is the node being visited.
 //
 // Returns bool which is false for names, whose children need no visit.
-func (collector *underlyingNameCollector) visit(node goast.Node) bool {
+func (collector *underlyingNameCollector) visit(ctx context.Context, node goast.Node) bool {
 	switch typed := node.(type) {
 	case *goast.SelectorExpr:
 		qualifier, isIdent := typed.X.(*goast.Ident)
 		if !isIdent {
 			return true
 		}
-		collector.recordQualifier(qualifier.Name)
+		collector.recordQualifier(ctx, qualifier.Name)
 		return false
 	case *goast.Ident:
 		if !typefacts.IsPredeclared(typed.Name) {
@@ -266,11 +269,11 @@ func (collector *underlyingNameCollector) visit(node goast.Node) bool {
 // recordQualifier appends the import path a qualifier resolves to.
 //
 // Takes qualifier (string) which is the qualifier as written.
-func (collector *underlyingNameCollector) recordQualifier(qualifier string) {
+func (collector *underlyingNameCollector) recordQualifier(ctx context.Context, qualifier string) {
 	if qualifier == collector.ownPackageName {
 		collector.usesOwnScope = true
 	}
-	packagePath, found := collector.querier.resolvePackagePath(qualifier, collector.packagePath, collector.filePath)
+	packagePath, found := collector.querier.resolvePackagePath(ctx, qualifier, collector.packagePath, collector.filePath)
 	if !found {
 		packagePath = unresolvedQualifierPath
 	}

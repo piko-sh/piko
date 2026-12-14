@@ -18,10 +18,6 @@
 
 package orchestrator_domain
 
-import (
-	"piko.sh/json"
-)
-
 // EventType identifies the kind of event for routing and handling.
 type EventType string
 
@@ -29,25 +25,8 @@ type EventType string
 // payload with data.
 type Event struct {
 	// Payload holds the event data as key-value pairs such as workflowId, status, and error.
-	Payload map[string]any `json:"payload"`
+	Payload map[string]any
 
 	// Type identifies the event kind for routing and handling.
-	Type EventType `json:"type"`
-}
-
-// Marshal serialises the event to JSON bytes.
-//
-// Returns []byte which contains the JSON-encoded event.
-// Returns error when JSON serialisation fails.
-func (e *Event) Marshal() ([]byte, error) {
-	return json.Marshal(e)
-}
-
-// Unmarshal deserialises JSON bytes into the event.
-//
-// Takes data ([]byte) which contains the JSON to deserialise.
-//
-// Returns error when the JSON is malformed or does not match the event structure.
-func (e *Event) Unmarshal(data []byte) error {
-	return json.Unmarshal(data, e)
+	Type EventType
 }

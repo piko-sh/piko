@@ -1,23 +1,3 @@
-<!--
-Copyright 2026 PolitePixels Limited
-
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
-
-This project stands against fascism, authoritarianism, and all forms of
-oppression. We built this to empower people, not to enable those who would
-strip others of their rights and dignity.
--->
-
 # CLI Reference
 
 Use this guide when running Piko CLI commands for project creation, formatting, code generation, or development.
@@ -50,6 +30,9 @@ piko fmt -r .
 
 # Format all .pk files in a directory
 piko fmt -r ./pages ./partials
+
+# Format Periwinkle schemas.
+piko fmt -r ./schemas
 ```
 
 ### Check mode (CI)
@@ -84,10 +67,28 @@ Void elements are formatted with self-closing syntax: `<img />`, `<br />`, `<hr 
 ## Code generation
 
 ```bash
-# Generate all assets (pages, partials, actions, components)
+# Generate all assets (pages, partials, actions, components).
+# Required after adding new pages, partials, or actions.
 go run ./cmd/generator/main.go all
 
-# Required after adding new pages, partials, or actions
+# Generate only the Periwinkle schema packages.
+piko generate schemas
+
+# Accept a breaking change only when no stored frames need the old format.
+piko generate schemas --accept-breaking
+piko build --accept-breaking
+```
+
+## Diagnostics and inspection
+
+```bash
+# Explain a template or schema diagnostic.
+piko explain T141
+piko explain S005
+
+# Inspect a frame using its schema file or revision directory.
+piko inspect --schema schemas/order.pwk order.bin
+piko inspect --schema schemas/events --root Signup event.bin
 ```
 
 ## Development server
@@ -215,7 +216,9 @@ environment of the editor or Claude Code session that starts it, so export
 - Forgetting to run `go run ./cmd/generator/main.go all` after adding pages/partials
 - Using `piko fmt` without `-r` flag (subdirectories are skipped)
 - Forgetting to run `go mod tidy` after changing dependencies
+- Passing `--accept-breaking` to make a schema error go away when stored data still uses the old schema (add a lineage revision instead)
 
 ## Related
 
 - `references/project-structure.md` - directory layout and config files
+- `references/schemas.md` - Periwinkle schemas, generation and `piko inspect --schema`

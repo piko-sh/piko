@@ -32,10 +32,53 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	qt "github.com/valyala/quicktemplate"
+	"piko.sh/piko/internal/ast/ast_adapters"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/collection/collection_adapters"
+	"piko.sh/piko/internal/collection/collection_domain"
+	"piko.sh/piko/internal/collection/collection_dto"
 	"piko.sh/piko/internal/daemon/daemon_frontend"
+	"piko.sh/piko/internal/markdown/markdown_domain"
+	"piko.sh/piko/internal/markdown/markdown_testparser"
 	"piko.sh/piko/internal/pml/pml_domain"
 	"piko.sh/piko/internal/templater/templater_dto"
+)
+
+const (
+	immutabilityCollectionName = "render-immutability"
+	immutabilityMarkdownSource = `---
+title: "Cached AST immutability"
+description: "A post rendered several times from one cached AST"
+tags: [piko, go]
+---
+
+# Hello World
+
+This is a paragraph with **bold**, *emphasis*, ` + "`inline code`" + ` and a
+[link to Piko](https://piko.sh "Piko").
+
+<!--more-->
+
+## Section with an image
+
+![An image](/assets/picture.png)
+
+- first item
+- second item with [a relative link](/docs/intro)
+
+1. ordered
+2. list
+
+` + "```go\nfunc main() {}\n```" + `
+
+| Column A | Column B |
+| -------- | -------- |
+| one      | two      |
+
+<div class="raw">raw <span>HTML</span></div>
+
+> A quotation.
+`
 )
 
 func TestRenderAST(t *testing.T) {
@@ -1390,4 +1433,124 @@ func renderThroughRenderAST(ctx context.Context, ro *RenderOrchestrator, options
 	request := httptest.NewRequestWithContext(ctx, http.MethodGet, "/test", nil)
 	err := ro.RenderAST(ctx, &output, httptest.NewRecorder(), request, options)
 	return output.String(), err
+}
+
+func TestRenderAST_DoesNotMutateCachedCollectionAST(t *testing.T) {
+	collection_domain.ResetStaticCollectionRegistry()
+	t.Cleanup(collection_domain.ResetStaticCollectionRegistry)
+
+	blob := encodeImmutabilityCollection(t)
+	collection_domain.RegisterStaticCollectionBlob(t.Context(), immutabilityCollectionName, blob)
+
+	_, contentAST, excerptAST, err := collection_domain.GetStaticCollectionItem(t.Context(), immutabilityCollectionName, "post")
+	require.NoError(t, err)
+	require.NotNil(t, contentAST)
+	require.NotNil(t, excerptAST)
+
+	referenceContent, referenceExcerpt := decodeImmutabilityReference(t, blob)
+	require.Equal(t, canonicalAST(t, referenceContent), canonicalAST(t, contentAST), "cached content AST must match a fresh decode before rendering")
+	require.Equal(t, canonicalAST(t, referenceExcerpt), canonicalAST(t, excerptAST), "cached excerpt AST must match a fresh decode before rendering")
+
+	orchestrator := NewTestOrchestratorBuilder().Build()
+	firstOutput := make(map[bool]string, 2)
+	for round := range 3 {
+		for _, isFragment := range []bool{true, false} {
+			_, cachedContent, cachedExcerpt, err := collection_domain.GetStaticCollectionItem(t.Context(), immutabilityCollectionName, "post")
+			require.NoError(t, err)
+			require.Same(t, contentAST, cachedContent, "the registry must share one cached content AST")
+			require.Same(t, excerptAST, cachedExcerpt, "the registry must share one cached excerpt AST")
+
+			var buffer bytes.Buffer
+			response := httptest.NewRecorder()
+			request := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/blog/post", nil)
+			err = orchestrator.RenderAST(t.Context(), &buffer, response, request, RenderASTOptions{
+				Template:   buildCollectionPageTree(cachedContent, cachedExcerpt),
+				Metadata:   &templater_dto.InternalMetadata{Title: "Cached AST immutability"},
+				PageID:     fmt.Sprintf("immutability-%t", isFragment),
+				IsFragment: isFragment,
+			})
+			require.NoError(t, err)
+			output := buffer.String()
+			assert.Contains(t, output, "Hello World")
+			assert.Contains(t, output, "Column B")
+			if round == 0 {
+				firstOutput[isFragment] = output
+				continue
+			}
+			assert.Equal(t, firstOutput[isFragment], output, "render %d (fragment=%t) must match the first render", round, isFragment)
+		}
+	}
+
+	assert.Equal(t, canonicalAST(t, referenceContent), canonicalAST(t, contentAST), "rendering must not change the cached content AST")
+	assert.Equal(t, canonicalAST(t, referenceExcerpt), canonicalAST(t, excerptAST), "rendering must not change the cached excerpt AST")
+	assert.Equal(t, len(referenceContent.RootNodes), len(contentAST.RootNodes), "rendering must not change the cached root node list")
+}
+
+func canonicalAST(t *testing.T, tree *ast_domain.TemplateAST) []byte {
+	t.Helper()
+	encoded, err := ast_adapters.EncodeAST(tree)
+	require.NoError(t, err)
+	return encoded
+}
+
+func encodeImmutabilityCollection(t *testing.T) []byte {
+	t.Helper()
+	service := markdown_domain.NewMarkdownService(markdown_testparser.NewParser(), nil)
+	processed, err := service.Process(t.Context(), []byte(immutabilityMarkdownSource), "content/blog/post.md")
+	require.NoError(t, err)
+	require.NotNil(t, processed.PageAST)
+	require.NotNil(t, processed.ExcerptAST, "the markdown source must define an excerpt")
+
+	blob, err := collection_adapters.NewPeriwinkleEncoder().EncodeCollection([]collection_dto.ContentItem{{
+		ID:         "post",
+		Slug:       "post",
+		URL:        "/blog/post",
+		Metadata:   map[string]any{"Title": processed.Metadata.Title, "Slug": "post"},
+		ContentAST: processed.PageAST,
+		ExcerptAST: processed.ExcerptAST,
+	}})
+	require.NoError(t, err)
+	return blob
+}
+
+func decodeImmutabilityReference(t *testing.T, blob []byte) (contentAST, excerptAST *ast_domain.TemplateAST) {
+	t.Helper()
+	collection, err := collection_adapters.NewPeriwinkleEncoder().OpenCollection(blob)
+	require.NoError(t, err)
+	require.Equal(t, 1, collection.Len())
+	item := collection.Item(0)
+
+	contentAST, err = ast_adapters.DecodeASTForRender(t.Context(), item.ContentAST)
+	require.NoError(t, err)
+	excerptAST, err = ast_adapters.DecodeASTForRender(t.Context(), item.ExcerptAST)
+	require.NoError(t, err)
+	return contentAST, excerptAST
+}
+
+func buildCollectionPageTree(contentAST, excerptAST *ast_domain.TemplateAST) *ast_domain.TemplateAST {
+	arena := ast_domain.GetArena()
+	rootAST := arena.GetTemplateAST()
+	rootAST.SetArena(arena)
+	rootAST.RootNodes = arena.GetRootNodesSlice(1)
+
+	article := arena.GetNode()
+	article.NodeType = ast_domain.NodeElement
+	article.TagName = "article"
+	_, article.Children = arena.GetChildSlice(2)
+
+	summary := arena.GetNode()
+	summary.NodeType = ast_domain.NodeElement
+	summary.TagName = "aside"
+	_, summary.Children = arena.GetChildSlice(len(excerptAST.RootNodes))
+	summary.Children = append(summary.Children, excerptAST.RootNodes...)
+
+	main := arena.GetNode()
+	main.NodeType = ast_domain.NodeElement
+	main.TagName = "main"
+	_, main.Children = arena.GetChildSlice(len(contentAST.RootNodes))
+	main.Children = append(main.Children, contentAST.RootNodes...)
+
+	article.Children = append(article.Children, summary, main)
+	rootAST.RootNodes = append(rootAST.RootNodes, article)
+	return rootAST
 }

@@ -38,7 +38,7 @@ type typeResolverTestHarness struct {
 func newTypeResolverTestHarness() *typeResolverTestHarness {
 	diagnostics := make([]*ast_domain.Diagnostic, 0)
 	inspector := &inspector_domain.MockTypeQuerier{
-		GetImportsForFileFunc: func(_, _ string) map[string]string {
+		GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string {
 			return map[string]string{}
 		},
 		ResolveToUnderlyingASTFunc: func(_ context.Context, expression goast.Expr, _ string) goast.Expr {

@@ -31,7 +31,6 @@ import (
 	"piko.sh/piko/internal/search/search_adapters"
 	"piko.sh/piko/internal/search/search_domain"
 	"piko.sh/piko/internal/search/search_dto"
-	fb "piko.sh/piko/internal/search/search_schema/search_schema_gen"
 	"piko.sh/piko/internal/wal/wal_domain"
 	"piko.sh/piko/tests/fuzz/internal/casefile"
 	"piko.sh/piko/wdk/cache"
@@ -130,7 +129,7 @@ type searchProbe struct {
 	query *search_domain.QueryProcessor
 
 	// reader holds the loaded index.
-	reader *search_adapters.FlatBufferIndexReader
+	reader *search_adapters.PeriwinkleIndexReader
 
 	// scorer ranks matching documents.
 	scorer *search_domain.BM25Scorer
@@ -533,12 +532,12 @@ func contentItem(route, body string) collection_dto.ContentItem {
 // Returns error which reports a failed build, a failed load or a wrong corpus size.
 func loadSearchProbe(ctx context.Context, items []collection_dto.ContentItem, step int) (*searchProbe, error) {
 	buildConfig := search_domain.DefaultIndexBuildConfig()
-	buildConfig.AnalysisMode = fb.SearchModeFast
-	data, err := search_domain.NewIndexBuilder().BuildIndex(ctx, "inventory", items, fb.SearchModeFast, buildConfig)
+	buildConfig.AnalysisMode = search_dto.SearchModeFast
+	data, err := search_domain.NewIndexBuilder(search_adapters.NewPeriwinkleIndexEncoder()).BuildIndex(ctx, "inventory", items, search_dto.SearchModeFast, buildConfig)
 	if err != nil {
 		return nil, fmt.Errorf("building search index at step %d: %w", step, err)
 	}
-	reader := search_adapters.NewFlatBufferIndexReader()
+	reader := search_adapters.NewPeriwinkleIndexReader()
 	if err = reader.LoadIndex(data); err != nil {
 		return nil, fmt.Errorf("loading search index at step %d: %w", step, err)
 	}

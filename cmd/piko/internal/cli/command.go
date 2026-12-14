@@ -23,7 +23,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"os"
 	"slices"
 	"strings"
 
@@ -202,25 +201,50 @@ var (
 	}
 )
 
-// RunCommand dispatches a CLI subcommand using os.Stdout and os.Stderr.
-//
-// Takes subcommand (string) which identifies the command to run.
-// Takes arguments ([]string) which contains the remaining arguments after the subcommand.
-//
-// Returns int which is the exit code: 0 for success, 1 for errors.
-func RunCommand(subcommand string, arguments []string) int {
-	return RunCommandWithIO(subcommand, arguments, os.Stdout, os.Stderr)
+// commandDependencies supplies the side effects of running a monitoring command.
+type commandDependencies struct {
+	// newFactory creates the sandbox factory for local file access.
+	newFactory func(directory string) (safedisk.Factory, error)
+
+	// connect opens the monitoring connection for commands that need one.
+	connect func(factory safedisk.Factory, opts *GlobalOptions) (monitoringConnection, error)
 }
 
-// RunCommandWithIO dispatches a CLI subcommand with explicit IO writers.
+// RunCommandWithIO runs a monitoring subcommand.
 //
-// Takes subcommand (string) which identifies the command to run.
-// Takes arguments ([]string) which contains the remaining arguments after the subcommand.
-// Takes stdout (io.Writer) which receives standard output.
-// Takes stderr (io.Writer) which receives error output.
+// Takes subcommand (string) which names the command, such as get or watchdog.
+// Takes arguments ([]string) which are the arguments after the subcommand.
+// Takes stdout (io.Writer) which receives the command output.
+// Takes stderr (io.Writer) which receives errors.
 //
-// Returns int which is the exit code: 0 for success, 1 for errors.
-func RunCommandWithIO(subcommand string, arguments []string, stdout, stderr io.Writer) int {
+// Returns int which is 0 on success or 1 on failure.
+func RunCommandWithIO(ctx context.Context, subcommand string, arguments []string, stdout, stderr io.Writer) int {
+	return runCommandWith(ctx, commandDependencies{
+		newFactory: safedisk.NewCLIFactory,
+		connect: func(factory safedisk.Factory, opts *GlobalOptions) (monitoringConnection, error) {
+			return connect(factory, opts)
+		},
+	}, subcommand, arguments, stdout, stderr)
+}
+
+// runCommandWith runs a monitoring subcommand with the given dependencies.
+//
+// The --timeout flag limits only commands that are not long running.
+//
+// Takes dependencies (commandDependencies) which supplies file access and the connection.
+// Takes subcommand (string) which names the command.
+// Takes arguments ([]string) which are the arguments after the subcommand.
+// Takes stdout (io.Writer) which receives the command output.
+// Takes stderr (io.Writer) which receives errors.
+//
+// Returns int which is 0 on success or 1 on failure.
+func runCommandWith(
+	ctx context.Context,
+	dependencies commandDependencies,
+	subcommand string,
+	arguments []string,
+	stdout, stderr io.Writer,
+) int {
 	command, ok := commands[subcommand]
 	if !ok {
 		_, _ = fmt.Fprintf(stderr, "Unknown command: %s\n", subcommand)
@@ -230,23 +254,22 @@ func RunCommandWithIO(subcommand string, arguments []string, stdout, stderr io.W
 
 	opts, remaining := parseGlobalFlags(arguments)
 
-	var ctx context.Context
 	var cleanup func()
 	if command.longRunning {
 		var cancel context.CancelCauseFunc
-		ctx, cancel = context.WithCancelCause(context.Background())
+		ctx, cancel = context.WithCancelCause(ctx)
 		cleanup = func() { cancel(errors.New("long-running command finished")) }
 	} else {
 		var cancel context.CancelFunc
-		ctx, cancel = context.WithTimeoutCause(context.Background(), opts.Timeout,
+		ctx, cancel = context.WithTimeoutCause(ctx, opts.Timeout,
 			fmt.Errorf("command exceeded %s timeout", opts.Timeout))
 		cleanup = func() { cancel() }
 	}
 	defer cleanup()
 
-	_, l := logger.From(ctx, log)
+	ctx, l := logger.From(ctx, log)
 
-	factory, err := safedisk.NewCLIFactory(".")
+	factory, err := dependencies.newFactory(".")
 	if err != nil {
 		_, _ = fmt.Fprintf(stderr, "Error: creating sandbox factory: %v\n", err)
 		return 1
@@ -261,7 +284,7 @@ func RunCommandWithIO(subcommand string, arguments []string, stdout, stderr io.W
 	}
 
 	if command.needsConnection {
-		conn, err := connect(factory, opts)
+		conn, err := dependencies.connect(factory, opts)
 		if err != nil {
 			_, _ = fmt.Fprintf(stderr, "Error: %v\n", err)
 			return 1

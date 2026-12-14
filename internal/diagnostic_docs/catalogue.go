@@ -121,6 +121,9 @@ const (
 	// FamilyRendering is the R0xx codes, reported by generated code while a page renders.
 	FamilyRendering Family = "Rendering"
 
+	// FamilySchemas groups the S0xx diagnostics for schema generation.
+	FamilySchemas Family = "Schemas"
+
 	// maxSuggestionDistance bounds how different a suggestion may be from the input.
 	maxSuggestionDistance = 3
 
@@ -131,13 +134,13 @@ const (
 
 var (
 	// Families lists the families in display order.
-	Families = []Family{FamilyTemplateExpressions, FamilyTemplateAnalysis, FamilyRendering}
+	Families = []Family{FamilyTemplateExpressions, FamilyTemplateAnalysis, FamilyRendering, FamilySchemas}
 
 	// codePattern matches anything shaped like a diagnostic code, in any case.
 	codePattern = regexp.MustCompile(`^[a-z][0-9]{3}$`)
 
-	// catalogue holds every entry in code order; built once from the per-family lists.
-	catalogue = slices.Concat(templateExpressionCodes, templateAnalysisCodes, renderingCodes)
+	// catalogue stores diagnostic entries in code order.
+	catalogue = slices.Concat(templateExpressionCodes, templateAnalysisCodes, renderingCodes, schemaCodes)
 )
 
 // URL returns the address of the entry's documentation page.

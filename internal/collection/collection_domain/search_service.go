@@ -20,9 +20,12 @@ package collection_domain
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"reflect"
+	"sync"
 
-	"piko.sh/json"
+	"piko.sh/piko/internal/collection/collection_dto"
 	"piko.sh/piko/internal/search/search_adapters"
 	"piko.sh/piko/internal/search/search_domain"
 	"piko.sh/piko/internal/search/search_dto"
@@ -35,6 +38,9 @@ const (
 
 	// defaultFuzzyMaxResults limits fuzzy matching to the top 3 results.
 	defaultFuzzyMaxResults = 3
+
+	// pageDataKeyURL is the lower-case URL key some page data uses.
+	pageDataKeyURL = "url"
 )
 
 var (
@@ -47,8 +53,8 @@ var (
 
 // SearchResult represents a single search result with its score and field-level scores.
 type SearchResult struct {
-	// Item is the matched document as a raw map for flexible type conversion.
-	Item map[string]any
+	// Item reads the matched document's stored metadata.
+	Item collection_dto.ItemMetadata
 
 	// FieldScores maps field names to their match scores.
 	FieldScores map[string]float64
@@ -95,6 +101,30 @@ type searchService struct {
 
 	// scorerFactory creates Scorer instances for ranking search results.
 	scorerFactory scorerFactory
+
+	// scorer is built once by scorerFactory and shared across requests.
+	scorer search_domain.ScorerPort
+
+	// processors caches one reader and query processor per collection and mode.
+	processors sync.Map
+}
+
+// processorCacheKey identifies a cached query processor slot by collection and mode.
+type processorCacheKey struct {
+	// collection holds the registered name.
+	collection string
+
+	// mode is the search mode for the index.
+	mode search_dto.SearchMode
+}
+
+// cachedProcessor pairs an index reader with the query processor built for it.
+type cachedProcessor struct {
+	// reader identifies the index used to build the processor.
+	reader search_domain.IndexReaderPort
+
+	// processor handles queries while reader remains current.
+	processor search_domain.QueryProcessorPort
 }
 
 // queryProcessorFactory creates query processors for search indexes.
@@ -103,18 +133,21 @@ type queryProcessorFactory func(reader search_domain.IndexReaderPort) search_dom
 // scorerFactory creates scorers for search operations.
 type scorerFactory func() search_domain.ScorerPort
 
-// searchServiceOption is a functional option for configuring a searchService.
-type searchServiceOption func(*searchService)
+// SearchServiceOption configures a search service created by NewSearchService.
+type SearchServiceOption func(*searchService)
 
-// Search implements SearchServicePort.
+// Search finds matching documents and loads their collection metadata.
+//
+// A missing slug skips that result. When currentPageData is present, only items
+// with the same URL remain in the requested page.
 //
 // Takes collectionName (string) which identifies the collection to search.
-// Takes currentPageData (map[string]any) which provides context for hydrating results.
+// Takes currentPageData (map[string]any) which supplies the URL filter, or nil.
 // Takes config (SearchConfig) which specifies the search query and options.
 // Takes searchMode (string) which determines which search index to use.
 //
-// Returns []SearchResult which contains the matching documents with scores.
-// Returns error when the search index cannot be loaded or the query fails.
+// Returns []SearchResult which holds scored matches, or nil for an empty query.
+// Returns error when reading the index, running the query or loading metadata fails.
 func (s *searchService) Search(
 	ctx context.Context,
 	collectionName string,
@@ -136,22 +169,51 @@ func (s *searchService) Search(
 		return nil, fmt.Errorf("invalid index reader type for collection %q", collectionName)
 	}
 
-	queryProcessor := s.queryFactory(reader)
-	scorer := s.scorerFactory()
-
+	queryProcessor := s.processorFor(collectionName, reader.GetMode(), reader)
 	searchConfig := buildSearchDTO(config)
 
-	queryResults, err := queryProcessor.Search(ctx, config.Query, reader, scorer, searchConfig)
+	queryResults, err := queryProcessor.Search(ctx, config.Query, reader, s.scorer, searchConfig)
 	if err != nil {
 		return nil, fmt.Errorf("executing search query: %w", err)
 	}
 
-	allItems, err := s.itemsLoader.GetAllItems(collectionName)
-	if err != nil {
-		return nil, fmt.Errorf("fetching collection items for hydration: %w", err)
+	return s.hydrateSearchResults(ctx, collectionName, queryResults, reader, currentPageData)
+}
+
+// processorFor reuses a query processor for the same collection, mode and reader.
+//
+// A different comparable reader replaces the cached entry. Readers that cannot be
+// compared get a new processor on each call.
+//
+// Takes collectionName (string) which identifies the collection.
+// Takes mode (search_dto.SearchMode) which identifies the search mode.
+// Takes reader (search_domain.IndexReaderPort) which is the index to query.
+//
+// Returns search_domain.QueryProcessorPort which is configured for reader.
+func (s *searchService) processorFor(
+	collectionName string,
+	mode search_dto.SearchMode,
+	reader search_domain.IndexReaderPort,
+) search_domain.QueryProcessorPort {
+	if !reflect.TypeOf(reader).Comparable() {
+		return s.queryFactory(reader)
 	}
 
-	return hydrateSearchResults(queryResults, allItems, currentPageData), nil
+	key := processorCacheKey{collection: collectionName, mode: mode}
+	if cached, found := s.processors.Load(key); found {
+		if processor, matches := processorForReader(cached, reader); matches {
+			return processor
+		}
+	}
+
+	entry := cachedProcessor{reader: reader, processor: s.queryFactory(reader)}
+	if stored, loaded := s.processors.LoadOrStore(key, entry); loaded {
+		if processor, matches := processorForReader(stored, reader); matches {
+			return processor
+		}
+		s.processors.Store(key, entry)
+	}
+	return entry.processor
 }
 
 // defaultSearchIndexLoader implements SearchIndexLoaderPort using search adapters.
@@ -169,71 +231,53 @@ func (*defaultSearchIndexLoader) GetIndex(collectionName, searchMode string) (an
 	return search_adapters.GetSearchIndex(collectionName, searchMode)
 }
 
-// defaultCollectionItemsLoader implements CollectionItemsLoaderPort using global
-// functions.
+// defaultCollectionItemsLoader implements CollectionItemsLoaderPort using the static
+// collection registry.
 type defaultCollectionItemsLoader struct{}
 
-// GetAllItems retrieves all items from the named collection. Implements
-// CollectionItemsLoaderPort.
+// GetItemMetadata looks up a static item's stored metadata by slug.
 //
-// Takes collectionName (string) which identifies the collection to retrieve.
+// Takes collectionName (string) which identifies the collection.
+// Takes slug (string) which is the item's lookup key.
 //
-// Returns []map[string]any which contains the items from the collection.
-// Returns error when the collection cannot be found or read.
-func (*defaultCollectionItemsLoader) GetAllItems(collectionName string) ([]map[string]any, error) {
-	return GetStaticCollectionItems(collectionName)
+// Returns collection_dto.ItemMetadata which reads the item's stored metadata.
+// Returns error when the collection or item cannot be found or read.
+func (*defaultCollectionItemsLoader) GetItemMetadata(ctx context.Context, collectionName, slug string) (collection_dto.ItemMetadata, error) {
+	return LookupStaticCollectionItem(ctx, collectionName, slug)
 }
 
-// NewSearchService creates a new search service with the given options.
+// NewSearchService creates a search service with defaults for omitted dependencies.
 //
-// Default implementations are used for any dependencies not explicitly provided.
+// Requests share a read-only scorer and cached query processors.
 //
-// Takes opts (...searchServiceOption) which configures the service behaviour.
+// Takes opts (...SearchServiceOption) which configures the service behaviour.
 //
 // Returns SearchServicePort which is the configured search service.
-func NewSearchService(opts ...searchServiceOption) SearchServicePort {
+func NewSearchService(opts ...SearchServiceOption) SearchServicePort {
 	s := &searchService{
 		indexLoader:   &defaultSearchIndexLoader{},
 		itemsLoader:   &defaultCollectionItemsLoader{},
 		queryFactory:  defaultQueryProcessorFactory,
 		scorerFactory: defaultScorerFactory,
+		scorer:        nil,
+		processors:    sync.Map{},
 	}
 
 	for _, opt := range opts {
 		opt(s)
 	}
 
+	s.scorer = s.scorerFactory()
+
 	return s
-}
-
-// ConvertSearchResultToType converts a raw map from a search result into a typed struct.
-//
-// This helper is used by the runtime facade to convert domain-layer search results into
-// typed results for the caller.
-//
-// Takes item (map[string]any) which is the raw map from a search result.
-// Takes target (any) which is a pointer to the struct to fill.
-//
-// Returns error when JSON marshalling or unmarshalling fails.
-func ConvertSearchResultToType(item map[string]any, target any) error {
-	bytes, err := json.Marshal(item)
-	if err != nil {
-		return fmt.Errorf("marshalling search result: %w", err)
-	}
-
-	if err := json.Unmarshal(bytes, target); err != nil {
-		return fmt.Errorf("unmarshalling to target type: %w", err)
-	}
-
-	return nil
 }
 
 // withIndexLoader sets a custom index loader for the search service.
 //
 // Takes loader (SearchIndexLoaderPort) which provides the index loading behaviour.
 //
-// Returns searchServiceOption which sets up the search service to use the given loader.
-func withIndexLoader(loader SearchIndexLoaderPort) searchServiceOption {
+// Returns SearchServiceOption which sets up the search service to use the given loader.
+func withIndexLoader(loader SearchIndexLoaderPort) SearchServiceOption {
 	return func(s *searchService) {
 		s.indexLoader = loader
 	}
@@ -243,8 +287,8 @@ func withIndexLoader(loader SearchIndexLoaderPort) searchServiceOption {
 //
 // Takes loader (CollectionItemsLoaderPort) which provides the items loading behaviour.
 //
-// Returns searchServiceOption which configures the service with the given loader.
-func withItemsLoader(loader CollectionItemsLoaderPort) searchServiceOption {
+// Returns SearchServiceOption which configures the service with the given loader.
+func withItemsLoader(loader CollectionItemsLoaderPort) SearchServiceOption {
 	return func(s *searchService) {
 		s.itemsLoader = loader
 	}
@@ -255,9 +299,9 @@ func withItemsLoader(loader CollectionItemsLoaderPort) searchServiceOption {
 // Takes factory (queryProcessorFactory) which creates query processors for search
 // operations.
 //
-// Returns searchServiceOption which configures the search service to use the given
+// Returns SearchServiceOption which configures the search service to use the given
 // factory.
-func withQueryProcessorFactory(factory queryProcessorFactory) searchServiceOption {
+func withQueryProcessorFactory(factory queryProcessorFactory) SearchServiceOption {
 	return func(s *searchService) {
 		s.queryFactory = factory
 	}
@@ -267,8 +311,8 @@ func withQueryProcessorFactory(factory queryProcessorFactory) searchServiceOptio
 //
 // Takes factory (scorerFactory) which provides the scoring logic.
 //
-// Returns searchServiceOption which configures the search service.
-func withScorerFactory(factory scorerFactory) searchServiceOption {
+// Returns SearchServiceOption which configures the search service.
+func withScorerFactory(factory scorerFactory) SearchServiceOption {
 	return func(s *searchService) {
 		s.scorerFactory = factory
 	}
@@ -294,6 +338,22 @@ func buildSearchDTO(config SearchConfig) search_dto.SearchConfig {
 	}
 }
 
+// WithSearchQueryLimits bounds the queries the search service accepts.
+//
+// Non-positive limits use the defaults.
+//
+// Takes maxQueryBytes (int) which limits the raw query length in bytes.
+// Takes maxQueryTerms (int) which limits the number of terms after analysis.
+//
+// Returns SearchServiceOption which configures the query processors.
+func WithSearchQueryLimits(maxQueryBytes, maxQueryTerms int) SearchServiceOption {
+	return withQueryProcessorFactory(func(reader search_domain.IndexReaderPort) search_domain.QueryProcessorPort {
+		return search_domain.NewQueryProcessorForIndex(reader,
+			search_domain.WithMaxQueryBytes(maxQueryBytes),
+			search_domain.WithMaxQueryTerms(maxQueryTerms))
+	})
+}
+
 // defaultQueryProcessorFactory creates a QueryProcessor for the given index reader.
 //
 // Takes reader (search_domain.IndexReaderPort) which provides access to the search index.
@@ -310,15 +370,6 @@ func defaultScorerFactory() search_domain.ScorerPort {
 	return search_domain.NewBM25Scorer(0, 0)
 }
 
-// newDefaultSearchIndexLoader creates a SearchIndexLoaderPort using the default search
-// adapters.
-//
-// Returns SearchIndexLoaderPort which provides the standard search index loading
-// behaviour.
-func newDefaultSearchIndexLoader() SearchIndexLoaderPort {
-	return &defaultSearchIndexLoader{}
-}
-
 // newDefaultCollectionItemsLoader creates a CollectionItemsLoaderPort that uses the
 // default global functions for loading.
 //
@@ -328,63 +379,102 @@ func newDefaultCollectionItemsLoader() CollectionItemsLoaderPort {
 	return &defaultCollectionItemsLoader{}
 }
 
-// hydrateSearchResults converts query results to SearchResult values by looking up the
-// matching document data.
+// hydrateSearchResults adds item metadata to ranked documents by slug.
 //
-// Takes queryResults ([]search_domain.QueryResult) which contains the raw search results
-// to hydrate.
-// Takes allItems ([]map[string]any) which provides the document data indexed by
-// DocumentID.
+// Matches whose slugs are missing from the collection are skipped.
+//
+// Takes collectionName (string) which identifies the collection.
+// Takes queryResults ([]search_domain.QueryResult) which holds the ranked documents.
+// Takes reader (search_domain.IndexReaderPort) which supplies each document's slug.
 // Takes targetPageData (map[string]any) which filters results to a single page when not
 // nil.
 //
-// Returns []SearchResult which contains the hydrated results with document data attached.
-func hydrateSearchResults(
+// Returns []SearchResult which holds matching items in their original rank order.
+// Returns error when a document or its item cannot be read.
+func (s *searchService) hydrateSearchResults(
+	ctx context.Context,
+	collectionName string,
 	queryResults []search_domain.QueryResult,
-	allItems []map[string]any,
+	reader search_domain.IndexReaderPort,
 	targetPageData map[string]any,
-) []SearchResult {
+) ([]SearchResult, error) {
 	results := make([]SearchResult, 0, len(queryResults))
 
 	for _, queryResult := range queryResults {
-		if int(queryResult.DocumentID) >= len(allItems) {
+		document, err := reader.GetDocMetadata(queryResult.DocumentID)
+		if err != nil {
+			return nil, fmt.Errorf("reading search document %d: %w", queryResult.DocumentID, err)
+		}
+
+		item, err := s.itemsLoader.GetItemMetadata(ctx, collectionName, document.Slug)
+		if errors.Is(err, errSlugNotFound) {
+			continue
+		}
+		if err != nil {
+			return nil, fmt.Errorf("fetching collection item %q for hydration: %w", document.Slug, err)
+		}
+		if item == nil {
+			item = collection_dto.MetadataMap(nil)
+		}
+
+		if targetPageData != nil && !matchesTargetPage(item, targetPageData) {
 			continue
 		}
 
-		itemMap := allItems[queryResult.DocumentID]
-
-		if targetPageData != nil {
-			if !matchesTargetPage(itemMap, targetPageData) {
-				continue
-			}
-		}
-
 		results = append(results, SearchResult{
-			Item:        itemMap,
+			Item:        item,
 			FieldScores: queryResult.FieldScores,
 			Score:       queryResult.Score,
 		})
 	}
 
-	return results
+	return results, nil
 }
 
 // matchesTargetPage checks if an item matches the target page by comparing their URLs.
 //
-// Takes itemMap (map[string]any) which contains the item data with its URL.
+// Takes item (collection_dto.ItemMetadata) which reads the item data with its URL.
 // Takes targetPageData (map[string]any) which contains the target page data with its URL.
 //
-// Returns bool which is true when both maps have valid URL strings that match.
-func matchesTargetPage(itemMap, targetPageData map[string]any) bool {
-	targetURL, ok := targetPageData["url"].(string)
+// Returns bool which reports whether both URL strings are present and equal.
+func matchesTargetPage(item collection_dto.ItemMetadata, targetPageData map[string]any) bool {
+	targetURL, ok := pageURL(collection_dto.MetadataMap(targetPageData))
 	if !ok {
 		return false
 	}
 
-	itemURL, ok := itemMap["url"].(string)
+	itemURL, ok := pageURL(item)
 	if !ok {
 		return false
 	}
 
 	return targetURL == itemURL
+}
+
+// pageURL looks for a string under "URL" before trying "url".
+//
+// Takes data (collection_dto.ItemMetadata) which reads the item or page data.
+//
+// Returns string which is the URL.
+// Returns bool which is false when no URL string is present.
+func pageURL(data collection_dto.ItemMetadata) (string, bool) {
+	if url, ok := data.LookupString(collection_dto.MetaKeyURL); ok {
+		return url, true
+	}
+	return data.LookupString(pageDataKeyURL)
+}
+
+// processorForReader returns the cached processor when it was built for reader.
+//
+// Takes cached (any) which is a value from the processor cache.
+// Takes reader (search_domain.IndexReaderPort) which is the index being queried.
+//
+// Returns search_domain.QueryProcessorPort which is the cached processor.
+// Returns bool which is false when the cached processor belongs to another reader.
+func processorForReader(cached any, reader search_domain.IndexReaderPort) (search_domain.QueryProcessorPort, bool) {
+	entry, ok := cached.(cachedProcessor)
+	if !ok || entry.reader != reader {
+		return nil, false
+	}
+	return entry.processor, true
 }

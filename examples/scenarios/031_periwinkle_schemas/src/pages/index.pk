@@ -1,0 +1,110 @@
+<template>
+  <div id="app">
+    <h1>Periwinkle schemas</h1>
+
+    <section id="rendered">
+      <h2>Read back while rendering</h2>
+      <p>Customer: <span id="render-customer" p-text="state.Customer"></span></p>
+      <p>Lines: <span id="render-lines" p-text="state.LineCount"></span></p>
+      <p>State: <span id="render-state" p-text="state.Status"></span></p>
+    </section>
+
+    <form id="order-form" p-on:submit.prevent="handleSubmit($event, $form)">
+      <div>
+        <label for="customer">Customer:</label>
+        <input type="text" id="customer" name="customer" required />
+      </div>
+      <div>
+        <label for="sku">Product code:</label>
+        <input type="text" id="sku" name="sku" required />
+      </div>
+      <div>
+        <label for="quantity">Quantity:</label>
+        <input type="number" id="quantity" name="quantity" min="1" required />
+      </div>
+      <button type="submit" class="button">Round trip</button>
+    </form>
+
+    <div class="result-container" p-ref="result_container" style="display: none;">
+      <h2>Read back by the action</h2>
+      <p>Customer: <span p-ref="result_customer"></span></p>
+      <p>Line: <span p-ref="result_line"></span></p>
+      <p>State: <span p-ref="result_state"></span></p>
+    </div>
+  </div>
+</template>
+
+<script type="application/x-go">
+package main
+
+import (
+    "piko.sh/periwinkle/wire"
+    "piko.sh/piko"
+    "piko.sh/piko/wdk/schema"
+
+    "testmodule/schemas/order"
+)
+
+type Response struct {
+    Customer  string
+    Status    string
+    LineCount int
+}
+
+func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, error) {
+    value := order.Order{
+        ID:       7,
+        Customer: "Ada Lovelace",
+        State:    order.StatusPending,
+        Lines: []order.Line{
+            {SKU: "TEA-1", Quantity: 2},
+            {SKU: "MUG-7", Quantity: 1},
+        },
+    }
+    frame, err := order.EncodeOrder(nil, &value, wire.WithChecksum(true))
+    if err != nil {
+        return Response{}, piko.Metadata{}, err
+    }
+    view, err := order.OpenOrder(frame, schema.PersistedLimits())
+    if err != nil {
+        return Response{}, piko.Metadata{}, err
+    }
+    return Response{
+        Customer:  view.Customer(),
+        Status:    view.State().String(),
+        LineCount: view.LinesLen(),
+    }, piko.Metadata{
+        Title: "Periwinkle schemas | Piko example",
+    }, nil
+}
+</script>
+
+<script lang="ts">
+export async function handleSubmit(event: SubmitEvent, form: FormDataHandle): Promise<void> {
+    try {
+        const data = await action.orders.RoundTrip(form).call();
+
+        pk.refs.result_customer!.textContent = data.customer;
+        pk.refs.result_line!.textContent = data.line;
+        pk.refs.result_state!.textContent = data.state;
+        pk.refs.result_container!.style!.display = 'block';
+    } catch (e: any) {
+        console.error('Order round trip failed:', e);
+    }
+}
+</script>
+
+<style>
+  @import "testmodule/styles/theme.css";
+
+  #app {
+    max-width: 600px;
+    margin: 2rem auto;
+    padding: 2rem;
+    font-family: var(--g-font-family, sans-serif);
+  }
+
+  form div {
+    margin-bottom: 0.75rem;
+  }
+</style>

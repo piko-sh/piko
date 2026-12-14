@@ -23,21 +23,23 @@ import (
 	"fmt"
 	"testing"
 
+	"github.com/stretchr/testify/require"
+
 	"piko.sh/piko/internal/collection/collection_dto"
 	"piko.sh/piko/internal/search/search_adapters"
 	"piko.sh/piko/internal/search/search_domain"
-	"piko.sh/piko/internal/search/search_schema/search_schema_gen"
+	"piko.sh/piko/internal/search/search_dto"
 )
 
 func buildTestIndex(
 	t *testing.T,
 	docs []collection_dto.ContentItem,
-	mode search_schema_gen.SearchMode,
+	mode search_dto.SearchMode,
 	config search_domain.IndexBuildConfig,
 ) search_domain.IndexReaderPort {
 	t.Helper()
 
-	builder := search_domain.NewIndexBuilder()
+	builder := search_domain.NewIndexBuilder(search_adapters.NewPeriwinkleIndexEncoder())
 
 	indexData, err := builder.BuildIndex(
 		context.Background(),
@@ -46,14 +48,10 @@ func buildTestIndex(
 		mode,
 		config,
 	)
-	if err != nil {
-		t.Fatalf("Failed to build index: %v", err)
-	}
+	require.NoError(t, err)
 
-	reader := search_adapters.NewFlatBufferIndexReader()
-	if err := reader.LoadIndex(indexData); err != nil {
-		t.Fatalf("Failed to load index: %v", err)
-	}
+	reader := search_adapters.NewPeriwinkleIndexReader()
+	require.NoError(t, reader.LoadIndex(indexData), "loading index")
 
 	return reader
 }

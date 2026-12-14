@@ -152,7 +152,9 @@ Piko ships these collector packages:
 | `analytics_collector_ga4` | `NewCollector(measurementID, apiSecret, opts...)` | Google Analytics 4. |
 | `analytics_collector_plausible` | `NewCollector(domain, opts...)` | Plausible. |
 | `analytics_collector_webhook` | `NewCollector(url, opts...)` | Sends batches of events to a webhook as a JSON `POST`. |
-| `analytics_collector_grpcfb` | `New(client, opts...)` | Streams events to a telemetry gRPC endpoint through a shared `telemetry_grpcfb` client, hashing the client IP and user agent by default. |
+| `analytics_collector_grpcpwk` | `New(client, opts...)` | Streams events to a telemetry gRPC endpoint through a shared `telemetry_grpcpwk` client, hashing the client IP and user agent by default. |
+
+The `telemetry_grpcpwk` client sends Periwinkle frames to `piko.telemetry.v2.Telemetry` with the gRPC subtype `x-piko-telemetry-pwk`, so the sink must serve that API. A sink that does not rejects the stream with `Unimplemented`, and the client counts the undelivered events as dropped.
 
 ## See also
 

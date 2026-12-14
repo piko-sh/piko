@@ -20,7 +20,6 @@ package generator_domain
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -28,21 +27,15 @@ import (
 	"path"
 	"slices"
 
+	"piko.sh/periwinkle/wire"
+	"piko.sh/piko/internal/generator/generator_schema/generation_state_pwk"
 	"piko.sh/piko/internal/logger/logger_domain"
-	"piko.sh/safeconv"
 )
 
 const (
 	// commitJournalPath is the journal of a commit whose files are being replaced. While it
 	// exists, the previous generation can be restored from the commit's backups.
 	commitJournalPath = distDir + "/.piko-commit.journal"
-
-	// commitJournalMagic starts every commit journal.
-	commitJournalMagic = "PKGENJNL"
-
-	// commitJournalVersion versions the journal layout. A journal of another version is
-	// discarded.
-	commitJournalVersion uint32 = 1
 
 	// DefaultMaxJournalEntries bounds the files one commit may replace by default.
 	DefaultMaxJournalEntries = 1 << 16
@@ -53,10 +46,6 @@ const (
 
 	// maxJournalTokenLength bounds a journalled transaction token.
 	maxJournalTokenLength = 64
-
-	// minimumJournalEntryBytes is the encoded size of a length prefix, a one-byte path and
-	// an existence flag.
-	minimumJournalEntryBytes = 3
 )
 
 const (
@@ -132,57 +121,77 @@ type journalFileState struct {
 	target bool
 }
 
-// encodeCommitJournal serialises a journal.
+// encodeCommitJournal serialises a journal as a checksummed Periwinkle frame.
+//
+// The frame is verified against the limits registered for recovery and against the
+// committer's own bounds, so a journal that could not be read back is never written.
 //
 // Takes journal (commitJournal) which is the journal to persist.
+// Takes maxEntries (int) which bounds the entries recovery accepts.
+// Takes maxBytes (int64) which bounds the journal size recovery accepts.
 //
-// Returns []byte which is the sealed journal.
-func encodeCommitJournal(journal commitJournal) []byte {
-	record := binaryRecordHeader(commitJournalMagic, commitJournalVersion)
-	record = binary.AppendUvarint(record, journal.generation)
-	record = appendBinaryString(record, journal.token)
-	record = binary.AppendUvarint(record, safeconv.IntToUint64(len(journal.entries)))
-	for _, entry := range journal.entries {
-		record = appendBinaryString(record, entry.target)
-		record = appendBinaryFlag(record, entry.hadPrevious)
+// Returns []byte which is the encoded journal.
+// Returns error when the journal cannot be encoded, wrapping errCommitJournalTooLarge
+// when it exceeds the recovery limits.
+func encodeCommitJournal(journal commitJournal, maxEntries int, maxBytes int64) ([]byte, error) {
+	if len(journal.entries) > maxEntries {
+		return nil, fmt.Errorf("%d entries, limit %d: %w", len(journal.entries), maxEntries, errCommitJournalTooLarge)
 	}
-	return sealBinaryRecord(record)
+	entries := make([]generation_state_pwk.CommitJournalEntry, len(journal.entries))
+	for index, entry := range journal.entries {
+		entries[index] = generation_state_pwk.CommitJournalEntry{Target: entry.target, HadPrevious: entry.hadPrevious}
+	}
+	commitJournalDefault.Ensure()
+	frame, err := generation_state_pwk.EncodeCommitJournal(nil, &generation_state_pwk.CommitJournal{
+		Generation: journal.generation,
+		Token:      journal.token,
+		Entries:    entries,
+	}, wire.WithChecksum(true))
+	if errors.Is(err, wire.ErrLimitExceeded) {
+		return nil, fmt.Errorf("%w: %w", errCommitJournalTooLarge, err)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("encoding the commit journal: %w", err)
+	}
+	if int64(len(frame)) > maxBytes {
+		return nil, fmt.Errorf("%d bytes, limit %d: %w", len(frame), maxBytes, errCommitJournalTooLarge)
+	}
+	return frame, nil
 }
 
 // decodeCommitJournal validates the persisted commit journal.
 //
-// It checks the header, checksum, nonzero generation, alphanumeric token and entry limit.
-// It rejects noncanonical or duplicate target paths and trailing data.
+// It verifies the frame and its checksum and checks for a nonzero generation, an
+// alphanumeric token and canonical, distinct target paths.
 //
 // Takes data ([]byte) which is the persisted journal.
 // Takes maxEntries (int) which bounds the entries accepted.
+// Takes maxBytes (int64) which bounds the journal size accepted.
 //
 // Returns commitJournal which is the journal.
 // Returns error when any check fails, wrapping errCommitJournalInvalid.
-func decodeCommitJournal(data []byte, maxEntries int) (commitJournal, error) {
-	reader, err := openBinaryRecord(data, commitJournalMagic, commitJournalVersion, errCommitJournalInvalid)
-	if err != nil {
-		return commitJournal{}, err
+func decodeCommitJournal(data []byte, maxEntries int, maxBytes int64) (commitJournal, error) {
+	if int64(len(data)) > maxBytes {
+		return commitJournal{}, fmt.Errorf("%d bytes, limit %d: %w", len(data), maxBytes, errCommitJournalInvalid)
 	}
-	generation, err := reader.unsigned()
+	commitJournalDefault.Ensure()
+	view, err := generation_state_pwk.OpenCommitJournal(data, nil)
 	if err != nil {
-		return commitJournal{}, err
+		return commitJournal{}, fmt.Errorf("%w: %w", errCommitJournalInvalid, err)
 	}
+	generation := view.Generation()
 	if generation == 0 {
 		return commitJournal{}, fmt.Errorf("generation zero: %w", errCommitJournalInvalid)
 	}
-	token, err := reader.text(maxJournalTokenLength)
-	if err != nil {
-		return commitJournal{}, err
-	}
-	if !validTransactionToken(token) {
+	token := view.Token()
+	if len(token) > maxJournalTokenLength || !validTransactionToken(token) {
 		return commitJournal{}, fmt.Errorf("token %q: %w", token, errCommitJournalInvalid)
 	}
-	entries, err := readJournalEntries(reader, maxEntries)
-	if err != nil {
-		return commitJournal{}, err
+	if count := view.EntriesLen(); count > maxEntries {
+		return commitJournal{}, fmt.Errorf("%d entries, limit %d: %w", count, maxEntries, errCommitJournalInvalid)
 	}
-	if err := reader.finish(); err != nil {
+	entries, err := readJournalEntries(view)
+	if err != nil {
 		return commitJournal{}, err
 	}
 	return commitJournal{token: token, entries: entries, generation: generation}, nil
@@ -190,23 +199,17 @@ func decodeCommitJournal(data []byte, maxEntries int) (commitJournal, error) {
 
 // readJournalEntries reads a journal's entries.
 //
-// Takes reader (*binaryRecordReader) which is positioned at the entry count.
-// Takes maxEntries (int) which bounds the entries accepted.
+// Takes view (generation_state_pwk.CommitJournalView) which is the verified journal.
 //
 // Returns []commitJournalEntry which holds the entries in commit order.
-// Returns error when an entry is malformed or repeated, wrapping errCommitJournalInvalid.
-func readJournalEntries(reader *binaryRecordReader, maxEntries int) ([]commitJournalEntry, error) {
-	count, err := reader.count(maxEntries, minimumJournalEntryBytes)
-	if err != nil {
-		return nil, err
-	}
+// Returns error when an entry is invalid or repeated, wrapping errCommitJournalInvalid.
+func readJournalEntries(view generation_state_pwk.CommitJournalView) ([]commitJournalEntry, error) {
+	count := view.EntriesLen()
 	entries := make([]commitJournalEntry, 0, count)
 	seen := make(map[string]struct{}, count)
-	for range count {
-		target, err := reader.text(maxPageOutputPathLength)
-		if err != nil {
-			return nil, err
-		}
+	for index := range count {
+		entry := view.EntriesAt(index)
+		target := entry.Target()
 		if err := validateStagedPath(target); err != nil {
 			return nil, fmt.Errorf("%w: %w", errCommitJournalInvalid, err)
 		}
@@ -214,11 +217,7 @@ func readJournalEntries(reader *binaryRecordReader, maxEntries int) ([]commitJou
 			return nil, fmt.Errorf("target %s repeated: %w", target, errCommitJournalInvalid)
 		}
 		seen[target] = struct{}{}
-		hadPrevious, err := reader.flag()
-		if err != nil {
-			return nil, err
-		}
-		entries = append(entries, commitJournalEntry{target: target, hadPrevious: hadPrevious})
+		entries = append(entries, commitJournalEntry{target: target, hadPrevious: entry.HadPrevious()})
 	}
 	return entries, nil
 }
@@ -264,7 +263,7 @@ func (c *GenerationCommitter) recoverInterruptedCommit(ctx context.Context) erro
 	if err != nil {
 		return fmt.Errorf("reading the commit journal: %w", err)
 	}
-	journal, err := decodeCommitJournal(data, c.maxJournalEntries)
+	journal, err := decodeCommitJournal(data, c.maxJournalEntries, c.maxJournalBytes)
 	if err != nil {
 		l.Warn(ctx, "Discarding a commit journal that cannot be read; it was torn before any file was replaced",
 			logger_domain.Error(err))
@@ -388,9 +387,9 @@ func (c *GenerationCommitter) writeJournal(ctx context.Context, transaction *fil
 	if len(transaction.steps) > c.maxJournalEntries {
 		return fmt.Errorf("%d files, limit %d: %w", len(transaction.steps), c.maxJournalEntries, errTooManyCommitFiles)
 	}
-	journal := encodeCommitJournal(transaction.journal())
-	if int64(len(journal)) > c.maxJournalBytes {
-		return fmt.Errorf("%d bytes, limit %d: %w", len(journal), c.maxJournalBytes, errCommitJournalTooLarge)
+	journal, err := encodeCommitJournal(transaction.journal(), c.maxJournalEntries, c.maxJournalBytes)
+	if err != nil {
+		return err
 	}
 	if err := c.files.WriteFile(ctx, commitJournalPath, journal); err != nil {
 		return fmt.Errorf("writing the commit journal: %w", err)

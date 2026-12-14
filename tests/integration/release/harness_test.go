@@ -167,7 +167,8 @@ func mustPublish(
 	artefacts ...*registry_dto.ArtefactMeta,
 ) string {
 	t.Helper()
-	digest := registry_domain.SeedDigest(artefacts)
+	digest, err := registry_domain.SeedDigest(artefacts)
+	require.NoError(t, err, "computing seed digest for release %q", releaseID)
 	outcome, err := registry_domain.PublishRelease(t.Context(), store, releaseID, digest, artefacts, at)
 	require.NoError(t, err, "publishing release %q", releaseID)
 	require.Equal(t, registry_domain.PublishOutcomePublished, outcome,

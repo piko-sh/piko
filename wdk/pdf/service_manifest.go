@@ -154,12 +154,13 @@ func NewServiceFromManifest(manifestPath string, opts ...ServiceOption) (*Manife
 	}, nil
 }
 
-// Load reads the compiled manifest through a read-only sandbox rooted at the manifest's
-// directory and makes its PDF templates available for rendering. Calling Load again
-// replaces the loaded manifest, for example after a rebuild.
+// Load replaces the PDF templates with those from the compiled manifest.
 //
-// Returns error when the manifest directory cannot be opened or the manifest cannot be
-// read or parsed.
+// A successful load takes effect even if closing the read-only sandbox fails. Any close
+// failure is joined with the load error.
+//
+// Returns err (error) when opening the directory, loading the manifest or closing the
+// sandbox fails.
 func (s *ManifestService) Load(ctx context.Context) (err error) {
 	sandbox, err := safedisk.NewSandbox(filepath.Dir(s.manifestPath), safedisk.ModeReadOnly)
 	if err != nil {
@@ -171,8 +172,8 @@ func (s *ManifestService) Load(ctx context.Context) (err error) {
 		}
 	}()
 
-	provider := pagecontract_adapters.NewFlatBufferManifestProvider(
-		s.manifestPath, pagecontract_adapters.WithFlatBufferManifestSandbox(sandbox),
+	provider := pagecontract_adapters.NewPeriwinkleManifestProvider(
+		s.manifestPath, pagecontract_adapters.WithPeriwinkleManifestSandbox(sandbox),
 	)
 	if err := s.runner.load(ctx, provider); err != nil {
 		return fmt.Errorf("pdf: loading manifest from %q: %w", s.manifestPath, err)

@@ -56,3 +56,31 @@ func TestWithAnnotationCacheLimitsSetsTheStoreBounds(t *testing.T) {
 		assert.Equal(t, testCase.stored, store.Store(t.Context(), "0a", entry) == nil, name)
 	}
 }
+
+func TestAnnotationCacheLimits_FrameAndCompressionOptions(t *testing.T) {
+	t.Parallel()
+
+	limits := AnnotationCacheLimits{MaxStringBytes: 1 << 20, MaxDepth: 512, DisableCompression: true}
+
+	assert.Equal(t, coordinator_adapters.FrameLimits{MaxStringBytes: 1 << 20, MaxDepth: 512}, limits.frameLimits())
+	assert.Len(t, limits.storeOptions(), 1, "frame limits are registered at startup, so only compression remains")
+	assert.Zero(t, AnnotationCacheLimits{}.frameLimits())
+}
+
+func TestEffectiveAnnotationCacheLimits_ReadsTheConfigUnlessSetInCode(t *testing.T) {
+	t.Parallel()
+
+	fromConfig := NewContainer()
+	fromConfig.serverConfig.Build.AnnotationCacheMaxStringBytes = new(4096)
+	fromConfig.serverConfig.Build.AnnotationCacheMaxDepth = new(64)
+	fromConfig.serverConfig.Build.AnnotationCacheCompression = new(false)
+	assert.Equal(t, AnnotationCacheLimits{MaxStringBytes: 4096, MaxDepth: 64, DisableCompression: true}, fromConfig.effectiveAnnotationCacheLimits())
+
+	fromCode := NewContainer(WithAnnotationCacheLimits(AnnotationCacheLimits{MaxStringBytes: 1, MaxDepth: 2}))
+	fromCode.serverConfig.Build.AnnotationCacheMaxStringBytes = new(4096)
+	fromCode.serverConfig.Build.AnnotationCacheMaxDepth = new(-5)
+	assert.Equal(t, AnnotationCacheLimits{MaxStringBytes: 1, MaxDepth: 2}, fromCode.effectiveAnnotationCacheLimits())
+
+	defaults := NewContainer().effectiveAnnotationCacheLimits()
+	assert.False(t, defaults.DisableCompression, "entries are compressed by default")
+}

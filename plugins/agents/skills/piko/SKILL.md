@@ -5,26 +5,6 @@ description: "Build websites with Piko - a Go-based server-side rendering framew
 
 <!-- Generated from plugins/agents/SKILL.md by `go test ./plugins/agents/ -update`. Do not edit by hand. -->
 
-<!--
-Copyright 2026 PolitePixels Limited
-
-Licensed under the Apache License, Version 2.0 (the "License");
-you may not use this file except in compliance with the License.
-You may obtain a copy of the License at
-
-    http://www.apache.org/licenses/LICENSE-2.0
-
-Unless required by applicable law or agreed to in writing, software
-distributed under the License is distributed on an "AS IS" BASIS,
-WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
-See the License for the specific language governing permissions and
-limitations under the License.
-
-This project stands against fascism, authoritarianism, and all forms of
-oppression. We built this to empower people, not to enable those who would
-strip others of their rights and dignity.
--->
-
 # Piko: Website Development Workflow
 
 Run this workflow top to bottom.
@@ -79,6 +59,7 @@ Supplemental references (only when needed):
 WDK and infrastructure references (load for backend/service tasks):
 - `../../references/wdk-data.md` - persistence (SQLite/Postgres/D1), storage (S3/GCS/R2), cache (Otter/Redis)
 - `../../references/querier.md` - migration .sql files, query .sql files, generated Queries struct, migration/seed services
+- `../../references/schemas.md` - Periwinkle schemas, generated packages, compatibility and frame inspection
 - `../../references/wdk-email-events.md` - email (SMTP/SES/SendGrid), events (NATS/GoChannel)
 - `../../references/wdk-security.md` - encryption (AES-GCM/AWS KMS/GCP KMS), security headers, rate limiting
 - `../../references/wdk-media.md` - image processing (vips/imaging), video transcoding (FFmpeg)

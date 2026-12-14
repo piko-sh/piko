@@ -22,12 +22,16 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
+	"strconv"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/daemon/daemon_frontend"
+	"piko.sh/piko/internal/i18n/i18n_adapters"
 	"piko.sh/piko/internal/render/render_domain"
 	"piko.sh/piko/internal/security/security_domain"
 	"piko.sh/piko/internal/templater/templater_dto"
@@ -220,4 +224,21 @@ func TestResolveVideoServiceConfig(t *testing.T) {
 
 		assert.Equal(t, int64(7), c.resolveVideoServiceConfig().MaxFileSizeBytes)
 	})
+}
+
+func TestContainer_I18nServiceOptions(t *testing.T) {
+	t.Parallel()
+
+	c := NewContainer()
+	c.serverConfig.Build.I18nManifestMaxBytes = new(int64(1 << 20))
+
+	assert.Len(t, c.i18nServiceOptions(), 2)
+}
+
+func TestI18nConfigDefaultsMatchTheService(t *testing.T) {
+	t.Parallel()
+
+	field, found := reflect.TypeFor[config.BuildModeConfig]().FieldByName("I18nManifestMaxBytes")
+	require.True(t, found)
+	assert.Equal(t, strconv.FormatInt(i18n_adapters.ManifestMaxBytes, 10), field.Tag.Get("default"))
 }

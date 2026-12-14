@@ -26,21 +26,10 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
-	"piko.sh/json"
-	cache_adapters_otter "piko.sh/piko/internal/cache/cache_adapters/provider_otter"
 	"piko.sh/piko/internal/orchestrator/orchestrator_dal/otter"
 	d "piko.sh/piko/internal/orchestrator/orchestrator_domain"
 	"piko.sh/piko/internal/wal/wal_domain"
 )
-
-type legacyTaskCodec struct{}
-
-func (legacyTaskCodec) EncodeValue(v *d.Task) ([]byte, error) { return json.Marshal(v) }
-
-func (legacyTaskCodec) DecodeValue(data []byte) (*d.Task, error) {
-	var v d.Task
-	return &v, json.Unmarshal(data, &v)
-}
 
 func fullTask(id string) *d.Task {
 	at := time.Date(2026, 3, 4, 5, 6, 7, 0, time.UTC)
@@ -85,20 +74,10 @@ func TestTaskCodec_RoundTripsEveryField(t *testing.T) {
 	} {
 		encoded, err := codec.EncodeValue(task)
 		require.NoError(t, err)
-		require.Equal(t, taskCodecVersion2, encoded[0])
 		decoded, err := codec.DecodeValue(encoded)
 		require.NoError(t, err)
 		assertSameTask(t, task, decoded)
 	}
-}
-
-func TestTaskCodec_DecodesLegacyJSON(t *testing.T) {
-	task := fullTask("legacy")
-	encoded, err := json.Marshal(task)
-	require.NoError(t, err)
-	decoded, err := TaskCodec{}.DecodeValue(encoded)
-	require.NoError(t, err)
-	assertSameTask(t, task, decoded)
 }
 
 func TestTaskCodec_RejectsTruncatedEncoding(t *testing.T) {
@@ -110,30 +89,9 @@ func TestTaskCodec_RejectsTruncatedEncoding(t *testing.T) {
 	}
 }
 
-func TestTaskCodec_EncodingIsSmallerThanJSON(t *testing.T) {
-	task := fullTask("size")
-	binaryForm, err := TaskCodec{}.EncodeValue(task)
-	require.NoError(t, err)
-	jsonForm, err := json.Marshal(task)
-	require.NoError(t, err)
-	assert.Less(t, len(binaryForm), len(jsonForm))
-}
-
-func TestOrchestratorWALReplaysLegacyAndBinaryTasks(t *testing.T) {
+func TestOrchestratorWALReplaysTasks(t *testing.T) {
 	walDir := filepath.Join(t.TempDir(), "wal")
 	ctx := context.Background()
-
-	legacyOptions := newOtterCacheOptions[string, *d.Task](0, cache_adapters_otter.PersistenceConfig[string, *d.Task]{
-		Enabled:    true,
-		WALConfig:  buildWALConfig(walDir, "orchestrator", wal_domain.SyncModeEveryWrite, 1000),
-		KeyCodec:   StringKeyCodec{},
-		ValueCodec: legacyTaskCodec{},
-	})
-	legacyCache, err := cache_adapters_otter.OtterProviderFactory(legacyOptions)
-	require.NoError(t, err)
-	legacy := fullTask("written-as-json")
-	require.NoError(t, legacyCache.Set(ctx, legacy.ID, legacy))
-	require.NoError(t, legacyCache.Close(ctx))
 
 	cfg := Config{RegistryCapacity: 10, OrchestratorCapacity: 100, Persistence: &PersistenceProviderConfig{
 		Enabled: true, WALDir: walDir, SyncMode: wal_domain.SyncModeEveryWrite, SnapshotThreshold: 1000,
@@ -151,18 +109,15 @@ func TestOrchestratorWALReplaysLegacyAndBinaryTasks(t *testing.T) {
 	}
 
 	p, store := open()
-	rows, err := store.GetTasksByID(ctx, []string{legacy.ID})
-	require.NoError(t, err)
-	require.Len(t, rows, 1, "a task written as JSON replays")
-	assertSameTask(t, legacy, rows[0])
-	binary := fullTask("written-as-binary")
-	binary.DeduplicationKey = "dedup:binary"
-	require.NoError(t, store.CreateTask(ctx, binary))
+	written := fullTask("written")
+	require.NoError(t, store.CreateTask(ctx, written))
 	require.NoError(t, p.Close(ctx))
 
 	p, store = open()
 	defer func() { require.NoError(t, p.Close(ctx)) }()
-	rows, err = store.GetTasksByID(ctx, []string{legacy.ID, binary.ID})
+	rows, err := store.GetTasksByID(ctx, []string{written.ID})
 	require.NoError(t, err)
-	require.Len(t, rows, 2, "both encodings replay from one log")
+	require.Len(t, rows, 1, "a written task replays from the log")
+	assert.Equal(t, written.Payload, rows[0].Payload)
+	assert.Equal(t, written.Rerun, rows[0].Rerun)
 }

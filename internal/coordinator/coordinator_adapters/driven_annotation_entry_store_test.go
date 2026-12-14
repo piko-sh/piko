@@ -19,7 +19,6 @@
 package coordinator_adapters
 
 import (
-	"encoding/binary"
 	"errors"
 	"fmt"
 	goparser "go/parser"
@@ -34,7 +33,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/cespare/xxhash/v2"
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
@@ -62,6 +60,7 @@ func newTestEntryStore(t *testing.T, directory string, options ...DiskAnnotation
 	t.Cleanup(func() { _ = sandbox.Close() })
 	store, err := NewDiskAnnotationEntryStore(sandbox, testBuildIdentity, options...)
 	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, store.Close()) })
 	return store
 }
 
@@ -250,22 +249,9 @@ func TestDiskAnnotationEntryStore_InvalidEntriesAreRejected(t *testing.T) {
 		{name: "truncated", corrupt: func(data []byte) []byte { return data[:len(data)/2] }},
 		{name: "empty", corrupt: func([]byte) []byte { return nil }},
 		{name: "flipped byte", corrupt: func(data []byte) []byte { data[len(data)/2] ^= 0x40; return data }},
-		{name: "foreign magic", corrupt: func(data []byte) []byte { data[0] = 'X'; return resealed(data) }},
-		{name: "version 4 entry rejected by version 6 codec", corrupt: func(data []byte) []byte {
-			binary.LittleEndian.PutUint32(data[len(annotationEntryMagic):], 4)
-			return resealed(data)
-		}},
-		{name: "version 5 entry rejected by version 6 codec", corrupt: func(data []byte) []byte {
-			binary.LittleEndian.PutUint32(data[len(annotationEntryMagic):], 5)
-			return resealed(data)
-		}},
-		{name: "foreign format version", corrupt: func(data []byte) []byte {
-			binary.LittleEndian.PutUint32(data[len(annotationEntryMagic):], annotationEntryFormatVersion+1)
-			return resealed(data)
-		}},
-		{name: "trailing bytes", corrupt: func(data []byte) []byte {
-			return resealed(append(slices.Clone(data[:len(data)-annotationEntryChecksumSize]), 0, 0, 0, 0, 0, 0, 0, 0, 1))
-		}},
+		{name: "foreign magic", corrupt: func(data []byte) []byte { data[0] = 'X'; return data }},
+		{name: "legacy entry format", corrupt: func([]byte) []byte { return legacyAnnotationEntry() }},
+		{name: "trailing bytes", corrupt: func(data []byte) []byte { return append(data, 0, 0, 0, 0, 0, 0, 0, 1) }},
 	} {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
@@ -285,11 +271,6 @@ func TestDiskAnnotationEntryStore_InvalidEntriesAreRejected(t *testing.T) {
 	}
 }
 
-func resealed(data []byte) []byte {
-	body := data[:len(data)-annotationEntryChecksumSize]
-	return binary.LittleEndian.AppendUint64(slices.Clone(body), xxhash.Sum64(body))
-}
-
 func TestDiskAnnotationEntryStore_AnotherBuildIdentityIsRejected(t *testing.T) {
 	t.Parallel()
 	directory := t.TempDir()
@@ -299,6 +280,7 @@ func TestDiskAnnotationEntryStore_AnotherBuildIdentityIsRejected(t *testing.T) {
 	t.Cleanup(func() { _ = sandbox.Close() })
 	other, err := NewDiskAnnotationEntryStore(sandbox, "another build")
 	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, other.Close()) })
 
 	_, err = other.Load(t.Context(), testEntryKey)
 
@@ -457,14 +439,26 @@ func TestAnnotationResultFieldsArePersistedOrListed(t *testing.T) {
 
 func TestAnnotationEntryCodec_EveryByteCorruptedIsAnErrorNotAPanic(t *testing.T) {
 	t.Parallel()
-	encoded, err := encodeAnnotationEntry(testBuildIdentity, testEntryKey, testAnnotationEntry(t))
+	plain := newTestEntryCodec(t, false)
+	encoded, err := plain.encode(testBuildIdentity, testEntryKey, testAnnotationEntry(t))
 	require.NoError(t, err)
 	for position := range encoded {
 		corrupted := slices.Clone(encoded)
 		corrupted[position] ^= 0x01
 		assert.NotPanics(t, func() {
-			_, err := decodeAnnotationEntry(t.Context(), corrupted, testBuildIdentity, testEntryKey)
+			_, err := plain.decode(t.Context(), corrupted, testBuildIdentity, testEntryKey)
 			assert.Error(t, err, "byte %d", position)
+		})
+	}
+
+	compressed := newTestEntryCodec(t, true)
+	stored, err := compressed.encode(testBuildIdentity, testEntryKey, testAnnotationEntry(t))
+	require.NoError(t, err)
+	for position := range stored {
+		corrupted := slices.Clone(stored)
+		corrupted[position] ^= 0x01
+		assert.NotPanics(t, func() {
+			_, _ = compressed.decode(t.Context(), corrupted, testBuildIdentity, testEntryKey)
 		})
 	}
 }
@@ -620,6 +614,7 @@ func newChmodHookEntryStore(t *testing.T, directory string, options ...DiskAnnot
 	sandbox := &chmodHookSandbox{Sandbox: inner, onChmod: nil}
 	store, err := NewDiskAnnotationEntryStore(sandbox, testBuildIdentity, options...)
 	require.NoError(t, err)
+	t.Cleanup(func() { assert.NoError(t, store.Close()) })
 	return store, sandbox
 }
 
@@ -694,32 +689,4 @@ func TestDiskAnnotationEntryStore_FailedStoreDuringARemovalLeavesNoUnindexedEntr
 	requireIndexMatchesEntryFiles(t, store, directory)
 	_, err := store.Load(t.Context(), "aa")
 	require.NoError(t, err)
-}
-
-func TestAnnotationEntryCodec_RejectsVersion4Entries(t *testing.T) {
-	t.Parallel()
-
-	encoded, err := encodeAnnotationEntry(testBuildIdentity, testEntryKey, testAnnotationEntry(t))
-	require.NoError(t, err)
-
-	v4Data := slices.Clone(encoded)
-	binary.LittleEndian.PutUint32(v4Data[len(annotationEntryMagic):], 4)
-	v4Data = resealed(v4Data)
-
-	_, err = decodeAnnotationEntry(t.Context(), v4Data, testBuildIdentity, testEntryKey)
-	require.ErrorIs(t, err, errAnnotationEntryInvalid)
-
-	_, err = decodeAnnotationEntryFacts(t.Context(), v4Data, testBuildIdentity, testEntryKey)
-	require.ErrorIs(t, err, errAnnotationEntryInvalid)
-
-	directory := t.TempDir()
-	store := newTestEntryStore(t, directory)
-	path := filepath.Join(directory, testEntryKey+annotationEntryExtension)
-	require.NoError(t, os.WriteFile(path, v4Data, 0o600))
-
-	_, err = store.Load(t.Context(), testEntryKey)
-	require.ErrorIs(t, err, errAnnotationEntryInvalid)
-
-	_, err = store.LoadFacts(t.Context(), testEntryKey)
-	require.ErrorIs(t, err, errAnnotationEntryInvalid)
 }

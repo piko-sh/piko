@@ -16,37 +16,8 @@
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
 
-// Command stdlib-generator generates pre-bundled standard library type data for embedding
-// in WASM builds.
+// Command stdlib-generator writes standard library type data for WASM builds.
 //
-// This tool inspects Go standard library packages using the full inspector (via
-// go/packages) and serialises the resulting type information into a FlatBuffers binary.
-// The output is embedded in the WASM binary so that the lite builder can access complete
-// stdlib type data without requiring the full Go toolchain at runtime.
-//
-// # Usage
-//
-//	go run ./cmd/stdlib-generator -output internal/wasm/wasm_data/stdlib.bin
-//
-// # Flags
-//
-//   - -output: Path for the generated FlatBuffers binary (default:
-//     internal/wasm/wasm_data/stdlib.bin)
-//   - -packages: Comma-separated list of additional packages (currently accepted but not
-//     merged into the build)
-//
-// # Output format
-//
-// The generated file is in FlatBuffers binary format, chosen for zero-copy access and
-// fast startup times. The default set of packages is defined in
-// [wasm_data.DefaultStdlibPackages].
-//
-// # Integration
-//
-// This command depends on:
-//
-//   - [inspector_domain]: Generates stdlib type data from Go packages
-//   - [inspector_adapters]: Encodes type data to FlatBuffers format
-//   - [wasm_data]: Defines the default stdlib package list
-//   - [safedisk]: Provides sandboxed file writing
+// The default output is internal/wasm/wasm_data/stdlib.bin. Use -output to select another
+// file and -packages to add comma-separated import paths to the default set.
 package main

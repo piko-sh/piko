@@ -19,6 +19,7 @@
 package lsp_domain
 
 import (
+	"context"
 	goast "go/ast"
 	"testing"
 
@@ -443,8 +444,8 @@ func TestGetSupertypes_GuardClauses(t *testing.T) {
 		{
 			name: "nil TypeHierarchyIndex returns empty slice",
 			typeInspector: &inspector_domain.MockTypeQuerier{
-				GetTypeHierarchyIndexFunc: func() *inspector_domain.TypeHierarchyIndex {
-					return nil
+				GetTypeHierarchyIndexFunc: func(_ context.Context) (*inspector_domain.TypeHierarchyIndex, error) {
+					return nil, nil
 				},
 			},
 			item: TypeHierarchyItem{
@@ -506,8 +507,8 @@ func TestGetSubtypes_GuardClauses(t *testing.T) {
 		{
 			name: "nil TypeHierarchyIndex returns empty slice",
 			typeInspector: &inspector_domain.MockTypeQuerier{
-				GetTypeHierarchyIndexFunc: func() *inspector_domain.TypeHierarchyIndex {
-					return nil
+				GetTypeHierarchyIndexFunc: func(_ context.Context) (*inspector_domain.TypeHierarchyIndex, error) {
+					return nil, nil
 				},
 			},
 			item: TypeHierarchyItem{
@@ -671,7 +672,7 @@ func TestLookupTypeDefinition(t *testing.T) {
 				WithTypeInspector(tc.typeInspector).
 				Build()
 
-			file, line, column := document.lookupTypeDefinition(tc.packagePath, tc.typeName)
+			file, line, column := document.lookupTypeDefinition(t.Context(), tc.packagePath, tc.typeName)
 			if file != tc.wantFile {
 				t.Errorf("file = %q, want %q", file, tc.wantFile)
 			}
@@ -718,8 +719,8 @@ func TestGetSupertypes_WithHierarchyData(t *testing.T) {
 
 	document := newTestDocumentBuilder().
 		WithTypeInspector(&mockTypeInspector{
-			GetTypeHierarchyIndexFunc: func() *inspector_domain.TypeHierarchyIndex {
-				return index
+			GetTypeHierarchyIndexFunc: func(_ context.Context) (*inspector_domain.TypeHierarchyIndex, error) {
+				return index, nil
 			},
 		}).
 		Build()
@@ -780,8 +781,8 @@ func TestGetSubtypes_WithHierarchyData(t *testing.T) {
 
 	document := newTestDocumentBuilder().
 		WithTypeInspector(&mockTypeInspector{
-			GetTypeHierarchyIndexFunc: func() *inspector_domain.TypeHierarchyIndex {
-				return index
+			GetTypeHierarchyIndexFunc: func(_ context.Context) (*inspector_domain.TypeHierarchyIndex, error) {
+				return index, nil
 			},
 		}).
 		Build()
@@ -829,8 +830,8 @@ func TestGetSupertypes_NoSupertypesFoundReturnsEmpty(t *testing.T) {
 
 	document := newTestDocumentBuilder().
 		WithTypeInspector(&mockTypeInspector{
-			GetTypeHierarchyIndexFunc: func() *inspector_domain.TypeHierarchyIndex {
-				return index
+			GetTypeHierarchyIndexFunc: func(_ context.Context) (*inspector_domain.TypeHierarchyIndex, error) {
+				return index, nil
 			},
 		}).
 		Build()
@@ -871,8 +872,8 @@ func TestGetSubtypes_NoSubtypesFoundReturnsEmpty(t *testing.T) {
 
 	document := newTestDocumentBuilder().
 		WithTypeInspector(&mockTypeInspector{
-			GetTypeHierarchyIndexFunc: func() *inspector_domain.TypeHierarchyIndex {
-				return index
+			GetTypeHierarchyIndexFunc: func(_ context.Context) (*inspector_domain.TypeHierarchyIndex, error) {
+				return index, nil
 			},
 		}).
 		Build()
@@ -1023,8 +1024,8 @@ func TestGetTypeHierarchyIndexAndData_PositivePath(t *testing.T) {
 
 	document := newTestDocumentBuilder().
 		WithTypeInspector(&mockTypeInspector{
-			GetTypeHierarchyIndexFunc: func() *inspector_domain.TypeHierarchyIndex {
-				return index
+			GetTypeHierarchyIndexFunc: func(_ context.Context) (*inspector_domain.TypeHierarchyIndex, error) {
+				return index, nil
 			},
 		}).
 		Build()
@@ -1116,7 +1117,7 @@ func TestBuildTypeHierarchyItem(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			document := tc.setupDoc()
-			item := document.buildTypeHierarchyItem(tc.typeName, tc.packagePath, tc.position)
+			item := document.buildTypeHierarchyItem(t.Context(), tc.typeName, tc.packagePath, tc.position)
 
 			if item.Name != tc.wantName {
 				t.Errorf("Name = %q, want %q", item.Name, tc.wantName)

@@ -188,9 +188,9 @@ func (s *fieldSearcher) search(ctx context.Context, currentType ast.Expr, canoni
 // found.
 func (s *fieldSearcher) resolveTypeAndPackage(ctx context.Context, currentType ast.Expr, canonical, currentPackagePath, currentFilePath string) (*inspector_dto.Type, *inspector_dto.Package) {
 	ctx, l := logger_domain.From(ctx, log)
-	namedType, _, _, resolvedCanonically := s.querier.canonicalNamedType(currentType, canonical)
+	namedType, _, _, resolvedCanonically := s.querier.canonicalNamedType(ctx, currentType, canonical)
 	if !resolvedCanonically {
-		namedType, _ = s.querier.ResolveExprToNamedType(currentType, currentPackagePath, currentFilePath)
+		namedType, _ = s.querier.ResolveExprToNamedType(ctx, currentType, currentPackagePath, currentFilePath)
 	}
 	if namedType == nil {
 		l.Trace(ctx, "[FIELD-SEARCH] ResolveExprToNamedType returned nil",
@@ -208,7 +208,7 @@ func (s *fieldSearcher) resolveTypeAndPackage(ctx context.Context, currentType a
 		return nil, nil
 	}
 
-	fieldDefiningPackage, ok := s.querier.typeData.Packages[fieldDefiningPackagePath]
+	fieldDefiningPackage, ok := s.querier.packages.Lookup(ctx, fieldDefiningPackagePath)
 	if !ok {
 		l.Trace(ctx, "[FIELD-SEARCH] Package not found in typeData",
 			logger_domain.String("pkg_path", fieldDefiningPackagePath),

@@ -28,6 +28,7 @@ import (
 	cache_adapters_otter "piko.sh/piko/internal/cache/cache_adapters/provider_otter"
 	"piko.sh/piko/internal/cache/cache_domain"
 	"piko.sh/piko/internal/cache/cache_dto"
+	"piko.sh/piko/internal/limitutil"
 	"piko.sh/piko/internal/logger/logger_domain"
 	orchestrator_otter "piko.sh/piko/internal/orchestrator/orchestrator_dal/otter"
 	"piko.sh/piko/internal/orchestrator/orchestrator_domain"
@@ -94,6 +95,11 @@ type PersistenceProviderConfig struct {
 	// SyncMode controls how writes are saved to disk. Defaults to SyncModeBatched for good
 	// speed with data safety.
 	SyncMode wal_domain.SyncMode
+
+	// TaskData limits the nesting depth and value count of each payload and result.
+	//
+	// The zero value uses the defaults. ConfigureFrameLimits sets the record size limit.
+	TaskData orchestrator_domain.TaskDataCodec
 }
 
 // Provider implements the persistence port using an in-memory otter cache.
@@ -148,11 +154,11 @@ func NewProvider(config Config) *Provider {
 	return &provider
 }
 
-// Connect initialises the in-memory storage.
+// Connect opens the registry and task caches unless the provider is already connected.
 //
 // Returns error when the cache cannot be created.
 //
-// Safe for concurrent use. Uses a mutex to protect connection state.
+// Concurrency: The provider serialises connection attempts.
 func (p *Provider) Connect(ctx context.Context) error {
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -161,8 +167,8 @@ func (p *Provider) Connect(ctx context.Context) error {
 		return nil
 	}
 
-	registryCapacity := valueOrDefault(p.config.RegistryCapacity, defaultRegistryCapacity)
-	orchestratorCapacity := valueOrDefault(p.config.OrchestratorCapacity, defaultOrchestratorCapacity)
+	registryCapacity := limitutil.PositiveOr(p.config.RegistryCapacity, defaultRegistryCapacity)
+	orchestratorCapacity := limitutil.PositiveOr(p.config.OrchestratorCapacity, defaultOrchestratorCapacity)
 
 	var registryOpts []registry_otter.Option
 	orchestratorOpts := []orchestrator_otter.Option{orchestrator_otter.WithClock(p.config.Clock)}
@@ -361,15 +367,16 @@ func (p *Provider) IsSecondary() bool {
 	return p.secondary
 }
 
-// WriteRegistrySnapshot writes the registry's current state as a snapshot under dir, laid
-// out as the persistence directory lays it out. A secondary, which may not write the
-// persistence directory, uses it to hand a build's registry to the embedded runtime.
+// WriteRegistrySnapshot saves the current registry under dir in the persistence format.
 //
-// Takes dir (string) which stands in for the persistence directory.
+// A secondary can export a build's registry for the embedded runtime without writing
+// to the active persistence directory.
+//
+// Takes dir (string) which names the destination directory.
 //
 // Returns error when persistence is not active or the snapshot cannot be written.
 //
-// Safe for concurrent use.
+// Concurrency: The provider holds a read lock until the snapshot is written.
 func (p *Provider) WriteRegistrySnapshot(ctx context.Context, dir string) error {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
@@ -383,9 +390,9 @@ func (p *Provider) WriteRegistrySnapshot(ctx context.Context, dir string) error 
 		return errors.New("registry cache cannot export a snapshot")
 	}
 	config := p.config.Persistence
-	walConfig := buildWALConfig(dir, "registry", config.SyncMode, valueOrDefault(config.SnapshotThreshold, defaultSnapshotThreshold))
+	walConfig := buildWALConfig(dir, "registry", config.SyncMode, limitutil.PositiveOr(config.SnapshotThreshold, defaultSnapshotThreshold))
 	snapshot, err := driven_disk.NewDiskSnapshot(ctx, walConfig,
-		driven_disk.NewBinaryCodec[string, *registry_dto.ArtefactMeta](StringKeyCodec{}, ArtefactMetaCodec{}))
+		driven_disk.NewBinaryCodec[string, *registry_dto.ArtefactMeta](StringKeyCodec{}, config.artefactCodec()))
 	if err != nil {
 		return fmt.Errorf("creating registry snapshot under %s: %w", dir, err)
 	}
@@ -509,7 +516,7 @@ func (p *Provider) createPersistentCaches(ctx context.Context, registryCapacity 
 		syncMode = wal_domain.SyncModeBatched
 	}
 
-	snapshotThreshold := valueOrDefault(config.SnapshotThreshold, defaultSnapshotThreshold)
+	snapshotThreshold := limitutil.PositiveOr(config.SnapshotThreshold, defaultSnapshotThreshold)
 
 	registryOpts := newOtterCacheOptions[string, *registry_dto.ArtefactMeta](
 		int(registryCapacity),
@@ -517,7 +524,7 @@ func (p *Provider) createPersistentCaches(ctx context.Context, registryCapacity 
 			Enabled:    true,
 			WALConfig:  buildWALConfig(walDir, "registry", syncMode, snapshotThreshold),
 			KeyCodec:   StringKeyCodec{},
-			ValueCodec: ArtefactMetaCodec{},
+			ValueCodec: config.artefactCodec(),
 			ReadOnly:   p.secondary,
 
 			QuarantineCorrupt: false,
@@ -542,7 +549,7 @@ func (p *Provider) createPersistentCaches(ctx context.Context, registryCapacity 
 			Enabled:    true,
 			WALConfig:  buildWALConfig(walDir, "orchestrator", syncMode, snapshotThreshold),
 			KeyCodec:   StringKeyCodec{},
-			ValueCodec: TaskCodec{},
+			ValueCodec: config.taskCodec(),
 			ReadOnly:   p.secondary,
 
 			QuarantineCorrupt: true,
@@ -586,19 +593,6 @@ type otterOrchestratorDALFactory struct {
 // Returns error which is always nil.
 func (f *otterOrchestratorDALFactory) NewOrchestratorDAL() (any, error) {
 	return f.dal, nil
-}
-
-// valueOrDefault returns v if positive, otherwise fallback.
-//
-// Takes v (T) which is the value to check.
-// Takes fallback (T) which is the default value to use when v is not positive.
-//
-// Returns T which is v if greater than zero, otherwise fallback.
-func valueOrDefault[T int | int64](v, fallback T) T {
-	if v <= 0 {
-		return fallback
-	}
-	return v
 }
 
 // rebuildIndexes calls RebuildIndexes on the given DAL if it implements the method.
@@ -648,4 +642,18 @@ func newOtterCacheOptions[K comparable, V any](maximumEntries int, providerSpeci
 	options.MaximumEntries = maximumEntries
 	options.ProviderSpecific = providerSpecific
 	return options
+}
+
+// artefactCodec returns the codec for stored artefacts.
+//
+// Returns ArtefactMetaCodec which encodes and decodes artefacts.
+func (*PersistenceProviderConfig) artefactCodec() ArtefactMetaCodec {
+	return ArtefactMetaCodec{}
+}
+
+// taskCodec returns the codec for stored tasks with the configured limits.
+//
+// Returns TaskCodec which encodes and decodes tasks.
+func (c *PersistenceProviderConfig) taskCodec() TaskCodec {
+	return TaskCodec{Data: c.TaskData}
 }

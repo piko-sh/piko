@@ -35,8 +35,7 @@ import (
 
 const (
 	unsavedModelsSource = "package models\n\ntype Site struct {\n\tTitle string\n}\n"
-
-	unsavedPageSource = `<template>
+	unsavedPageSource   = `<template>
 	<h1>{{ state.Site.Title }}</h1>
 	<p>{{ state.Site.Tagline }}</p>
 </template>

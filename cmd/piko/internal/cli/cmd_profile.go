@@ -293,15 +293,6 @@ func (pipeline pipelineConfig) buildLoadConfig(phase string, errorCh chan<- load
 	return lc
 }
 
-// RunProfile runs the profile subcommand, writing to os.Stdout and os.Stderr.
-//
-// Takes arguments ([]string) which contains the command-line arguments.
-//
-// Returns int which is the exit code: 0 on success, 1 on error.
-func RunProfile(arguments []string) int {
-	return RunProfileWithIO(arguments, os.Stdout, os.Stderr)
-}
-
 // RunProfileWithIO runs the profile subcommand with explicit output writers.
 //
 // Takes arguments ([]string) which contains the command-line arguments.

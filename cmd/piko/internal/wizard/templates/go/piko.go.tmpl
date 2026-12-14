@@ -24,12 +24,21 @@ const (
 	RunModeProd           = piko.RunModeProd
 )
 
-// Generate modes re-exported for the generator binary.
 const (
-	GenerateModeAll      = piko.GenerateModeAll
+	// GenerateModeAll generates schema packages, SQL code, the manifest and assets.
+	GenerateModeAll = piko.GenerateModeAll
+
+	// GenerateModeManifest generates the manifest and compiled templates.
 	GenerateModeManifest = piko.GenerateModeManifest
-	GenerateModeAssets   = piko.GenerateModeAssets
-	GenerateModeSQL      = piko.GenerateModeSQL
+
+	// GenerateModeAssets builds the project's assets.
+	GenerateModeAssets = piko.GenerateModeAssets
+
+	// GenerateModeSQL generates Go code for registered databases.
+	GenerateModeSQL = piko.GenerateModeSQL
+
+	// GenerateModeSchemas generates Go packages from Periwinkle schemas.
+	GenerateModeSchemas = piko.GenerateModeSchemas
 )
 
 // Server is the framework's runtime SSR server, re-exported so callers do

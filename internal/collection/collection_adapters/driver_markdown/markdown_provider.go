@@ -458,18 +458,7 @@ func (m *MarkdownProvider) ValidateETag(
 	return currentETag, changed, nil
 }
 
-// GenerateRevalidator returns nil to indicate no generated code is needed.
-//
-// For the markdown provider, revalidation is handled directly by the hybrid registry at
-// runtime, not through generated code. The hybrid registry calls:
-//  1. ValidateETag() to check for file changes
-//  2. FetchStaticContent() to re-scan and re-parse markdown files if changed
-//  3. Serialises new content to FlatBuffer and updates the cache
-//
-// This approach is preferred over code generation because:
-//   - Runtime calls to provider methods are more maintainable
-//   - No duplicate logic between generated and provider code
-//   - Easier to test and debug
+// GenerateRevalidator leaves Markdown revalidation to the hybrid registry at runtime.
 //
 // Returns *collection_dto.RuntimeFetcherCode which is always nil.
 // Returns error which is always nil.
@@ -1156,15 +1145,14 @@ func extractDates(fm map[string]any) contentDates {
 	return dates
 }
 
-// extractSlugOverride extracts a custom slug from frontmatter if present. The raw value
-// is run through sanitiseRelativePath so user-supplied values cannot inject ".."
-// segments, control characters or backslashes into the FlatBuffer key or the public URL.
+// extractSlugOverride sanitises a custom front matter slug for use in a URL.
 //
-// Takes fm (map[string]any) which contains the frontmatter data to search.
+// Takes fm (map[string]any) which holds the front matter.
 // Takes collectionName (string) which specifies the collection path segment.
-// Takes defaultURL (string) which provides the fallback URL when no slug is found.
+// Takes defaultURL (string) which supplies the fallback URL.
 //
-// Returns slugOverride which contains the extracted slug and the computed URL.
+// Returns slugOverride which holds the slug and its URL, or an empty slug and defaultURL
+// when the front matter has no usable slug.
 func extractSlugOverride(fm map[string]any, collectionName, defaultURL string) slugOverride {
 	override := slugOverride{slug: "", url: defaultURL}
 	if fm == nil {

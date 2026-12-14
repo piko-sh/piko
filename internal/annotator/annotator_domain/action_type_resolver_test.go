@@ -25,6 +25,7 @@ import (
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/annotator/annotator_dto"
+	"piko.sh/piko/internal/inspector/inspector_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/typefacts/tstype"
 )
@@ -575,12 +576,13 @@ func TestIsOptionalField(t *testing.T) {
 }
 
 func TestExtractTypeInfoFromString(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	t.Run("extracts primitive type info", func(t *testing.T) {
 		t.Parallel()
 
-		result := extractTypeInfoFromString("string", "", nil)
+		result := extractTypeInfoFromString(ctx, "string", "", packageLookupOf(nil))
 
 		assert.Equal(t, "string", result.Name)
 		assert.Equal(t, "string", result.TSType)
@@ -591,7 +593,7 @@ func TestExtractTypeInfoFromString(t *testing.T) {
 	t.Run("extracts pointer type info", func(t *testing.T) {
 		t.Parallel()
 
-		result := extractTypeInfoFromString("*string", "", nil)
+		result := extractTypeInfoFromString(ctx, "*string", "", packageLookupOf(nil))
 
 		assert.Equal(t, "string", result.Name)
 		assert.Equal(t, "string", result.TSType)
@@ -601,7 +603,7 @@ func TestExtractTypeInfoFromString(t *testing.T) {
 	t.Run("extracts qualified type without package lookup", func(t *testing.T) {
 		t.Parallel()
 
-		result := extractTypeInfoFromString("pkg.User", "", nil)
+		result := extractTypeInfoFromString(ctx, "pkg.User", "", packageLookupOf(nil))
 
 		assert.Equal(t, "pkg.User", result.Name)
 		assert.Equal(t, "User", result.TSType)
@@ -611,7 +613,7 @@ func TestExtractTypeInfoFromString(t *testing.T) {
 	t.Run("extracts int type", func(t *testing.T) {
 		t.Parallel()
 
-		result := extractTypeInfoFromString("int", "", nil)
+		result := extractTypeInfoFromString(ctx, "int", "", packageLookupOf(nil))
 
 		assert.Equal(t, "int", result.Name)
 		assert.Equal(t, "number", result.TSType)
@@ -621,7 +623,7 @@ func TestExtractTypeInfoFromString(t *testing.T) {
 	t.Run("extracts bool type", func(t *testing.T) {
 		t.Parallel()
 
-		result := extractTypeInfoFromString("bool", "", nil)
+		result := extractTypeInfoFromString(ctx, "bool", "", packageLookupOf(nil))
 
 		assert.Equal(t, "bool", result.Name)
 		assert.Equal(t, "boolean", result.TSType)
@@ -631,7 +633,7 @@ func TestExtractTypeInfoFromString(t *testing.T) {
 	t.Run("extracts slice type", func(t *testing.T) {
 		t.Parallel()
 
-		result := extractTypeInfoFromString("[]string", "", nil)
+		result := extractTypeInfoFromString(ctx, "[]string", "", packageLookupOf(nil))
 
 		assert.Equal(t, "[]string", result.Name)
 		assert.Equal(t, "string[]", result.TSType)
@@ -641,7 +643,7 @@ func TestExtractTypeInfoFromString(t *testing.T) {
 	t.Run("extracts map type", func(t *testing.T) {
 		t.Parallel()
 
-		result := extractTypeInfoFromString("map[string]int", "", nil)
+		result := extractTypeInfoFromString(ctx, "map[string]int", "", packageLookupOf(nil))
 
 		assert.Equal(t, "map[string]int", result.Name)
 		assert.Equal(t, "Record<string, number>", result.TSType)
@@ -663,7 +665,7 @@ func TestExtractTypeInfoFromString(t *testing.T) {
 			},
 		}
 
-		result := extractTypeInfoFromString("models.User", "", packages)
+		result := extractTypeInfoFromString(ctx, "models.User", "", packageLookupOf(packages))
 
 		assert.Equal(t, "User", result.Name)
 		assert.Equal(t, "github.com/example/myapp/models", result.PackagePath)
@@ -684,7 +686,7 @@ func TestExtractTypeInfoFromString(t *testing.T) {
 			},
 		}
 
-		result := extractTypeInfoFromString("*models.User", "", packages)
+		result := extractTypeInfoFromString(ctx, "*models.User", "", packageLookupOf(packages))
 
 		assert.Equal(t, "User", result.Name)
 		assert.True(t, result.IsPointer)
@@ -694,7 +696,7 @@ func TestExtractTypeInfoFromString(t *testing.T) {
 	t.Run("handles empty packages map", func(t *testing.T) {
 		t.Parallel()
 
-		result := extractTypeInfoFromString("pkg.Custom", "", map[string]*inspector_dto.Package{})
+		result := extractTypeInfoFromString(ctx, "pkg.Custom", "", packageLookupOf(map[string]*inspector_dto.Package{}))
 
 		assert.Equal(t, "pkg.Custom", result.Name)
 		assert.Equal(t, "Custom", result.TSType)
@@ -764,6 +766,7 @@ func TestDetectActionCapabilities(t *testing.T) {
 }
 
 func TestExtractInputOutputTypesMapsAnAliasedTimeImportToString(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	action := &annotator_dto.ActionDefinition{}
@@ -778,7 +781,7 @@ func TestExtractInputOutputTypesMapsAnAliasedTimeImportToString(t *testing.T) {
 		},
 	}
 
-	extractInputOutputTypes(action, callMethod, nil)
+	extractInputOutputTypes(ctx, action, callMethod, packageLookupOf(nil))
 
 	require.Len(t, action.CallParams, 3)
 	assert.Equal(t, "string", action.CallParams[0].TSType)
@@ -791,6 +794,7 @@ func TestExtractInputOutputTypesMapsAnAliasedTimeImportToString(t *testing.T) {
 }
 
 func TestExtractTypeInfoFromStringResolvesGenericInstantiations(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	packages := map[string]*inspector_dto.Package{
@@ -852,7 +856,7 @@ func TestExtractTypeInfoFromStringResolvesGenericInstantiations(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			result := extractTypeInfoFromString(testCase.typeString, testCase.canonical, packages)
+			result := extractTypeInfoFromString(ctx, testCase.typeString, testCase.canonical, packageLookupOf(packages))
 
 			assert.Equal(t, testCase.typeString, result.Name, "Go code is generated from the written type")
 			assert.Empty(t, result.PackagePath)
@@ -877,6 +881,7 @@ func TestExtractTypeInfoFromStringResolvesGenericInstantiations(t *testing.T) {
 }
 
 func TestExtractTypeInfoFromStringResolvesArgumentTypes(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	packages := map[string]*inspector_dto.Package{
@@ -892,7 +897,7 @@ func TestExtractTypeInfoFromStringResolvesArgumentTypes(t *testing.T) {
 		},
 	}
 
-	result := extractTypeInfoFromString("dto.Box[dto.Box[dto.User]]", "", packages)
+	result := extractTypeInfoFromString(ctx, "dto.Box[dto.Box[dto.User]]", "", packageLookupOf(packages))
 
 	require.Len(t, result.TypeArguments, 1)
 	inner := result.TypeArguments[0]
@@ -905,6 +910,7 @@ func TestExtractTypeInfoFromStringResolvesArgumentTypes(t *testing.T) {
 }
 
 func TestExtractTypeInfoFromStringBoundsGenericNesting(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	packages := map[string]*inspector_dto.Package{
@@ -915,11 +921,15 @@ func TestExtractTypeInfoFromStringBoundsGenericNesting(t *testing.T) {
 	}
 	typeString := strings.Repeat("dto.Box[", maxActionTypeArgumentDepth+4) + "int" + strings.Repeat("]", maxActionTypeArgumentDepth+4)
 
-	result := extractTypeInfoFromString(typeString, "", packages)
+	result := extractTypeInfoFromString(ctx, typeString, "", packageLookupOf(packages))
 
 	depth := 0
 	for current := result; len(current.TypeArguments) == 1; current = &current.TypeArguments[0] {
 		depth++
 	}
 	assert.Equal(t, maxActionTypeArgumentDepth, depth)
+}
+
+func packageLookupOf(packages map[string]*inspector_dto.Package) PackageLookup {
+	return inspector_domain.NewTypeQuerier(nil, &inspector_dto.TypeData{Packages: packages, FileToPackage: nil}, inspector_dto.Config{})
 }

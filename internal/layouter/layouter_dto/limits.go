@@ -21,6 +21,8 @@ package layouter_dto
 import (
 	"errors"
 	"fmt"
+
+	"piko.sh/piko/internal/limitutil"
 )
 
 const (
@@ -154,16 +156,16 @@ func (l LayoutLimits) Resolved() LayoutLimits {
 // Returns LayoutLimits which holds the merged limits.
 func (l LayoutLimits) WithFallback(fallback LayoutLimits) LayoutLimits {
 	return LayoutLimits{
-		MaxRawHTMLBytes: firstPositive(l.MaxRawHTMLBytes, fallback.MaxRawHTMLBytes),
-		MaxNestingDepth: firstPositive(l.MaxNestingDepth, fallback.MaxNestingDepth),
-		MaxBoxNodes:     firstPositive(l.MaxBoxNodes, fallback.MaxBoxNodes),
-		MaxColspan:      firstPositive(l.MaxColspan, fallback.MaxColspan),
-		MaxRowspan:      firstPositive(l.MaxRowspan, fallback.MaxRowspan),
-		MaxTableColumns: firstPositive(l.MaxTableColumns, fallback.MaxTableColumns),
-		MaxGridTracks:   firstPositive(l.MaxGridTracks, fallback.MaxGridTracks),
-		MaxGridCells:    firstPositive(l.MaxGridCells, fallback.MaxGridCells),
-		MaxRepeatCount:  firstPositive(l.MaxRepeatCount, fallback.MaxRepeatCount),
-		MaxPages:        firstPositive(l.MaxPages, fallback.MaxPages),
+		MaxRawHTMLBytes: limitutil.PositiveOr(l.MaxRawHTMLBytes, fallback.MaxRawHTMLBytes),
+		MaxNestingDepth: limitutil.PositiveOr(l.MaxNestingDepth, fallback.MaxNestingDepth),
+		MaxBoxNodes:     limitutil.PositiveOr(l.MaxBoxNodes, fallback.MaxBoxNodes),
+		MaxColspan:      limitutil.PositiveOr(l.MaxColspan, fallback.MaxColspan),
+		MaxRowspan:      limitutil.PositiveOr(l.MaxRowspan, fallback.MaxRowspan),
+		MaxTableColumns: limitutil.PositiveOr(l.MaxTableColumns, fallback.MaxTableColumns),
+		MaxGridTracks:   limitutil.PositiveOr(l.MaxGridTracks, fallback.MaxGridTracks),
+		MaxGridCells:    limitutil.PositiveOr(l.MaxGridCells, fallback.MaxGridCells),
+		MaxRepeatCount:  limitutil.PositiveOr(l.MaxRepeatCount, fallback.MaxRepeatCount),
+		MaxPages:        limitutil.PositiveOr(l.MaxPages, fallback.MaxPages),
 	}
 }
 
@@ -183,17 +185,4 @@ func defaultLayoutLimits() LayoutLimits {
 		MaxRepeatCount:  defaultMaxRepeatCount,
 		MaxPages:        defaultMaxPages,
 	}
-}
-
-// firstPositive returns value when it is positive, otherwise fallback.
-//
-// Takes value (int) which is the preferred value.
-// Takes fallback (int) which is used when value is not positive.
-//
-// Returns int which is the selected value.
-func firstPositive(value, fallback int) int {
-	if value > 0 {
-		return value
-	}
-	return fallback
 }

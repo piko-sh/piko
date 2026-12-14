@@ -22,6 +22,7 @@ import (
 	"testing"
 
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/inspector/inspector_domain"
@@ -65,7 +66,9 @@ func TestTypeFactsInspector_RejectsHandlesWithoutPreparedTypes(t *testing.T) {
 
 			assert.False(t, ok)
 			assert.Nil(t, querier)
-			assert.Empty(t, inspector.WorkspaceSymbols(testCase.facts))
+			symbols, err := inspector.WorkspaceSymbols(t.Context(), testCase.facts)
+			require.NoError(t, err)
+			assert.Empty(t, symbols)
 		})
 	}
 }

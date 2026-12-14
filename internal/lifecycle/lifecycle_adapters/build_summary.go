@@ -105,8 +105,7 @@ var (
 	locationPattern = regexp.MustCompile(`\(line (\d+), col (\d+)\)\s*$`)
 )
 
-// GeneratorResult holds the counts produced by the code generation phase. It is used by
-// FormatGeneratorSummary to render a coloured summary.
+// GeneratorResult records how many artefacts the generator produced and how long it took.
 type GeneratorResult struct {
 	// Pages is the number of page components generated.
 	Pages int
@@ -122,6 +121,9 @@ type GeneratorResult struct {
 
 	// SQLQueries is the number of SQL queries that had Go code generated.
 	SQLQueries int
+
+	// Schemas counts the schema packages generated.
+	Schemas int
 
 	// Artefacts is the total number of generated Go source files.
 	Artefacts int
@@ -207,13 +209,11 @@ func FormatBuildSummary(result *lifecycle_domain.BuildResult) string {
 	return builder.String()
 }
 
-// FormatGeneratorSummary renders a coloured summary of the code generation phase, showing
-// how many pages, partials, and emails were produced. The result is intended for writing
-// to stderr, matching the style of FormatBuildSummary.
+// FormatGeneratorSummary formats the generation time and counts by artefact type.
 //
 // Takes result (*GeneratorResult) which holds the generation outcome.
 //
-// Returns string which contains the formatted summary with ANSI colour codes.
+// Returns string which contains the summary with ANSI colour codes.
 func FormatGeneratorSummary(result *GeneratorResult) string {
 	var builder strings.Builder
 
@@ -227,32 +227,7 @@ func FormatGeneratorSummary(result *GeneratorResult) string {
 		result.Duration.Round(summaryDurationRounding).String())
 
 	builder.WriteString("\n")
-
-	_, _ = fmt.Fprintf(&builder, summaryLineFormat,
-		summarySuccessColour.Sprint(checkMark),
-		result.Pages,
-		pluralise("page", result.Pages))
-
-	_, _ = fmt.Fprintf(&builder, summaryLineFormat,
-		summarySuccessColour.Sprint(checkMark),
-		result.Partials,
-		pluralise("partial", result.Partials))
-
-	_, _ = fmt.Fprintf(&builder, summaryLineFormat,
-		summarySuccessColour.Sprint(checkMark),
-		result.Emails,
-		pluralise("email", result.Emails))
-
-	_, _ = fmt.Fprintf(&builder, summaryLineFormat,
-		summarySuccessColour.Sprint(checkMark),
-		result.PDFs,
-		pluralise("pdf", result.PDFs))
-
-	_, _ = fmt.Fprintf(&builder, "   %s %d sql %s\n",
-		summarySuccessColour.Sprint(checkMark),
-		result.SQLQueries,
-		pluralise("query", result.SQLQueries))
-
+	writeGeneratorSummaryLines(&builder, result)
 	builder.WriteString("\n")
 	return builder.String()
 }
@@ -299,11 +274,10 @@ func FormatCombinedSummary(gen *GeneratorResult, build *lifecycle_domain.BuildRe
 	return builder.String()
 }
 
-// writeGeneratorSummaryLines writes the per-type generator counts (pages, partials,
-// emails, PDFs, SQL queries) to the builder.
+// writeGeneratorSummaryLines writes the number of artefacts generated for each type.
 //
-// Takes builder (*strings.Builder) which receives the formatted output.
-// Takes gen (*GeneratorResult) which holds the generation counts to render.
+// Takes builder (*strings.Builder) which receives the formatted lines.
+// Takes gen (*GeneratorResult) which holds the counts.
 func writeGeneratorSummaryLines(builder *strings.Builder, gen *GeneratorResult) {
 	_, _ = fmt.Fprintf(builder, summaryLineFormat,
 		summarySuccessColour.Sprint(checkMark),
@@ -329,6 +303,11 @@ func writeGeneratorSummaryLines(builder *strings.Builder, gen *GeneratorResult) 
 		summarySuccessColour.Sprint(checkMark),
 		gen.SQLQueries,
 		pluralise("query", gen.SQLQueries))
+
+	_, _ = fmt.Fprintf(builder, "   %s %d schema %s\n",
+		summarySuccessColour.Sprint(checkMark),
+		gen.Schemas,
+		pluralise("package", gen.Schemas))
 }
 
 // writeBuildResultLines writes the asset build outcome lines (completed, failed, seed

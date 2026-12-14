@@ -1,0 +1,77 @@
+# `/schemas`: Your Periwinkle schemas
+
+Define a binary message in a `.pwk` file. Piko generates a Go package that pages and
+actions can use to write and read messages. Use `piko dev` when you import a generated
+package. Interpreted mode (`piko dev-i`) does not support these imports.
+
+## Create a schema
+
+Save the following as `schemas/order.pwk`.
+
+```pwk
+package order
+
+schema order
+
+@root
+type Order record {
+    ID    uint64
+    Title string
+}
+```
+
+Run these commands from the project root.
+
+```bash
+piko fmt -w -r schemas
+piko generate schemas
+```
+
+Piko writes the Go package to `schemas/order/`. The example below encodes an order
+as a binary frame and reads its title. If Go reports that `piko.sh/periwinkle` is
+missing from `go.mod`, run `go mod tidy`.
+
+```go
+import (
+    "piko.sh/periwinkle/wire"
+    "piko.sh/piko/wdk/schema"
+
+    "{{ .ModuleName }}/schemas/order"
+)
+
+func orderTitle() (string, error) {
+    item := order.Order{ID: 42, Title: "Tea"}
+    frame, err := order.EncodeOrder(nil, &item, wire.WithChecksum(true))
+    if err != nil {
+        return "", err
+    }
+    view, err := order.OpenOrder(frame, schema.PersistedLimits())
+    if err != nil {
+        return "", err
+    }
+    return view.Title(), nil
+}
+```
+
+`schema.PersistedLimits()` requires a checksum, so the encoder uses
+`wire.WithChecksum(true)`. Keep the frame unchanged while you use the view.
+To inspect a frame saved as `order.bin`, run
+`piko inspect --schema schemas/order.pwk order.bin`.
+
+## Keep stored data readable
+
+Commit the schema, generated Go files, `.periwinkle-snapshot.pwk` and
+`.piko-schema-options`. Piko checks changes against the snapshot. The language server
+uses the options file to regenerate the package on save.
+
+By default, a breaking change stops `piko generate` with `S005`. To keep reading
+existing orders, move the original schema to `schemas/order/v1_initial.pwk` and save
+the new revision as `schemas/order/v2_title.pwk`. Run `piko generate schemas` again
+and supply an upcaster to convert older orders when you read them.
+
+Use `piko generate schemas --accept-breaking` only when you no longer need the old
+format. The command replaces the snapshot.
+
+See the [schema guide](https://piko.sh/docs/how-to/schemas) for compatible changes
+and the [schemas reference](https://piko.sh/docs/reference/schemas) for package
+layouts and verification limits.

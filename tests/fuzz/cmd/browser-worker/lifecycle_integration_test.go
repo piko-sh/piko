@@ -148,7 +148,6 @@ window.piko = {
 window.addEventListener('popstate', () => show(location.pathname));
 show(location.pathname);
 </script>`
-
 	reuseListingsPage = `<div id="app"></div><script>
 class ListingPager extends HTMLElement {
   connectedCallback() {

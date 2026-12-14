@@ -26,6 +26,7 @@ import (
 	"fmt"
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
+	"piko.sh/piko/internal/lifecycle/lifecycle_adapters"
 	"piko.sh/piko/internal/lifecycle/lifecycle_domain"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/registry/registry_domain"
@@ -47,6 +48,10 @@ type lifecycleServiceConfig struct {
 	// DevEventNotifier broadcasts build-complete events to connected browsers via SSE. Nil
 	// in production mode.
 	DevEventNotifier lifecycle_domain.RebuildNotifier
+
+	// SchemaDiagnosticNotifier reports schema diagnostics to browsers and is nil in
+	// production.
+	SchemaDiagnosticNotifier lifecycle_domain.SchemaDiagnosticNotifier
 
 	// Publisher applies builds to the interpreted runner and router when configured.
 	Publisher *lifecycle_domain.GenerationPublisher
@@ -134,28 +139,32 @@ func (c *Container) newLifecycleServiceDependencies(
 	}
 
 	return &lifecycle_domain.LifecycleServiceDependencies{
-		PathsConfig:             serviceConfig.PathsConfig,
-		RegistryService:         registryService,
-		CoordinatorService:      nil,
-		Resolver:                resolver,
-		RenderRegistryPort:      renderRegistry,
-		Renderer:                renderer,
-		Clock:                   lifecycleClock,
-		WebsiteConfig:           c.websiteConfig,
-		WatcherAdapter:          serviceConfig.WatcherAdapter,
-		ProductionMode:          c.isProductionMode(),
-		RegistryBlobsReadOnly:   c.registryBlobsReadOnly(),
-		InterpretedOrchestrator: serviceConfig.InterpretedOrchestrator,
-		DevEventNotifier:        serviceConfig.DevEventNotifier,
-		Publisher:               serviceConfig.Publisher,
-		StyleDependencies:       nil,
-		ArtefactReconciler:      c.startupArtefactReconciler(),
-		ComponentRegistry:       c.GetComponentRegistry(),
-		ExternalComponents:      c.externalComponents,
-		AssetPipeline:           nil,
-		InitialEntryPoints:      serviceConfig.InitialEntryPoints,
-		FileSystem:              nil,
-		CaptchaService:          nil,
+		PathsConfig:              serviceConfig.PathsConfig,
+		RegistryService:          registryService,
+		CoordinatorService:       nil,
+		Resolver:                 resolver,
+		RenderRegistryPort:       renderRegistry,
+		Renderer:                 renderer,
+		Clock:                    lifecycleClock,
+		WebsiteConfig:            c.websiteConfig,
+		WatcherAdapter:           serviceConfig.WatcherAdapter,
+		ProductionMode:           c.isProductionMode(),
+		RegistryBlobsReadOnly:    c.registryBlobsReadOnly(),
+		InterpretedOrchestrator:  serviceConfig.InterpretedOrchestrator,
+		DevEventNotifier:         serviceConfig.DevEventNotifier,
+		SchemaDiagnosticNotifier: serviceConfig.SchemaDiagnosticNotifier,
+		SchemaRegenerator:        nil,
+		SchemaReloadLimits:       c.schemaReloadLimits(),
+		DiagnosticOutput:         nil,
+		Publisher:                serviceConfig.Publisher,
+		StyleDependencies:        nil,
+		ArtefactReconciler:       c.startupArtefactReconciler(),
+		ComponentRegistry:        c.GetComponentRegistry(),
+		ExternalComponents:       c.externalComponents,
+		AssetPipeline:            nil,
+		InitialEntryPoints:       serviceConfig.InitialEntryPoints,
+		FileSystem:               nil,
+		CaptchaService:           nil,
 	}
 }
 
@@ -182,6 +191,11 @@ func (c *Container) wireLifecycleRole(role lifecycleRole, dependencies *lifecycl
 	}
 	dependencies.CoordinatorService = coordinatorService
 	dependencies.StyleDependencies = coordinatorService
+	if role == roleCompiledDev {
+		if err := c.wireSchemaReload(dependencies); err != nil {
+			return err
+		}
+	}
 
 	if c.registryBlobsReadOnly() {
 		return nil
@@ -191,5 +205,21 @@ func (c *Container) wireLifecycleRole(role lifecycleRole, dependencies *lifecycl
 		return fmt.Errorf("failed to create asset pipeline for lifecycle: %w", err)
 	}
 	dependencies.AssetPipeline = pipeline
+	return nil
+}
+
+// wireSchemaReload enables schema regeneration on save for compiled dev mode.
+//
+// Takes dependencies (*lifecycle_domain.LifecycleServiceDependencies) which receives the
+// schema regenerator and the diagnostic output.
+//
+// Returns error when the schema generation service cannot be created.
+func (c *Container) wireSchemaReload(dependencies *lifecycle_domain.LifecycleServiceDependencies) error {
+	service, err := c.GetSchemaGenerationService()
+	if err != nil {
+		return fmt.Errorf("failed to get schema generation service for lifecycle: %w", err)
+	}
+	dependencies.SchemaRegenerator = lifecycle_adapters.NewSchemaRegenerator(service, dependencies.PathsConfig.BaseDir)
+	dependencies.DiagnosticOutput = c.diagnosticOutput()
 	return nil
 }

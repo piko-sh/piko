@@ -39,6 +39,18 @@ type txDoneConnector struct {
 	rollbackCalls atomic.Int32
 }
 
+var (
+	emptyPayloadFrame = mustFrame(orchestrator_domain.TaskDataCodec{}.EncodeData(map[string]any{}))
+	emptyConfigFrame  = mustFrame(orchestrator_domain.TaskDataCodec{}.EncodeConfig(orchestrator_domain.TaskConfig{}))
+)
+
+func mustFrame(frame []byte, err error) []byte {
+	if err != nil {
+		panic(err)
+	}
+	return frame
+}
+
 func (c *txDoneConnector) Connect(_ context.Context) (driver.Conn, error) {
 	return &txDoneConn{connector: c}, nil
 }
@@ -409,14 +421,16 @@ func TestBuildCreateTaskParams(t *testing.T) {
 
 	task := sampleTask()
 	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	params, err := buildCreateTaskParams(task, now)
+	params, err := buildCreateTaskParams(orchestrator_domain.TaskDataCodec{}, task, now)
 	require.NoError(t, err, "valid task must build params")
 	require.Equal(t, "task-1", params.ID, "ID must be copied")
 	require.Equal(t, "wf-1", params.WorkflowID, "WorkflowID must be copied")
 	require.Equal(t, int64(1000), params.ExecuteAt, "ExecuteAt must be Unix seconds")
 	require.Equal(t, int64(900), params.CreatedAt, "CreatedAt must be Unix seconds")
 	require.Equal(t, int32(1), params.Attempt, "Attempt must be copied")
-	require.JSONEq(t, `{"name":"ada"}`, params.Payload, "Payload must be JSON-marshalled")
+	payload, err := orchestrator_domain.TaskDataCodec{}.DecodeData(params.Payload)
+	require.NoError(t, err)
+	require.Equal(t, map[string]any{"name": "ada"}, payload, "Payload must be encoded")
 	require.Equal(t, now.Unix(), params.UpdatedAt, "UpdatedAt must equal the injected now")
 }
 
@@ -425,9 +439,9 @@ func TestBuildCreateTaskParams_MarshalErrors(t *testing.T) {
 
 	payloadFailure := sampleTask()
 	payloadFailure.Payload = map[string]any{"bad": make(chan int)}
-	_, err := buildCreateTaskParams(payloadFailure, time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
+	_, err := buildCreateTaskParams(orchestrator_domain.TaskDataCodec{}, payloadFailure, time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
 	require.Error(t, err, "unmarshalable payload must fail")
-	require.Contains(t, err.Error(), "marshal task payload", "error must identify the payload stage")
+	require.Contains(t, err.Error(), "encoding payload", "error must identify the payload stage")
 }
 
 func TestBuildUpdateTaskParams_NilResultAndError(t *testing.T) {
@@ -439,9 +453,9 @@ func TestBuildUpdateTaskParams_NilResultAndError(t *testing.T) {
 	task.LastError = ""
 
 	now := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
-	params, err := buildUpdateTaskParams(task, now)
+	params, err := buildUpdateTaskParams(orchestrator_domain.TaskDataCodec{}, task, now)
 	require.NoError(t, err, "valid task must build params")
-	require.Nil(t, params.Result, "nil Result must produce a nil Result pointer")
+	require.Nil(t, params.Result, "nil Result must produce a nil Result")
 	require.Nil(t, params.LastError, "empty LastError must produce a nil pointer")
 	require.Equal(t, "task-1", params.ID, "ID must be copied")
 	require.Equal(t, now.Unix(), params.UpdatedAt, "UpdatedAt must equal the injected now")
@@ -454,10 +468,12 @@ func TestBuildUpdateTaskParams_SetResultAndError(t *testing.T) {
 	task.Result = map[string]any{"ok": true}
 	task.LastError = "boom"
 
-	params, err := buildUpdateTaskParams(task, time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
+	params, err := buildUpdateTaskParams(orchestrator_domain.TaskDataCodec{}, task, time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
 	require.NoError(t, err, "valid task must build params")
-	require.NotNil(t, params.Result, "non-nil Result must produce a non-nil Result pointer")
-	require.JSONEq(t, `{"ok":true}`, *params.Result, "Result must be JSON-marshalled")
+	require.NotNil(t, params.Result, "non-nil Result must produce a non-nil Result")
+	result, err := orchestrator_domain.TaskDataCodec{}.DecodeData(params.Result)
+	require.NoError(t, err)
+	require.Equal(t, map[string]any{"ok": true}, result, "Result must be encoded")
 	require.NotNil(t, params.LastError, "non-empty LastError must produce a non-nil pointer")
 	require.Equal(t, "boom", *params.LastError, "LastError must be copied through the pointer")
 }
@@ -467,15 +483,15 @@ func TestBuildUpdateTaskParams_MarshalError(t *testing.T) {
 
 	task := sampleTask()
 	task.Result = map[string]any{"bad": make(chan int)}
-	_, err := buildUpdateTaskParams(task, time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
+	_, err := buildUpdateTaskParams(orchestrator_domain.TaskDataCodec{}, task, time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC))
 	require.Error(t, err, "unmarshalable result must fail")
-	require.Contains(t, err.Error(), "marshal task result", "error must identify the result stage")
+	require.Contains(t, err.Error(), "encoding result", "error must identify the result stage")
 }
 
 func TestConvertDBTaskToDomain_Success(t *testing.T) {
 	t.Parallel()
 
-	result := `{"ok":true}`
+	result := mustFrame(orchestrator_domain.TaskDataCodec{}.EncodeData(map[string]any{"ok": true}))
 	lastError := "prior failure"
 	dedup := "dedup-1"
 	row := &TaskRow{
@@ -483,19 +499,19 @@ func TestConvertDBTaskToDomain_Success(t *testing.T) {
 		WorkflowID:       "wf-1",
 		Executor:         "greeter",
 		Status:           string(orchestrator_domain.StatusRetrying),
-		Payload:          `{"name":"ada"}`,
-		Config:           `{"max_retries":2}`,
+		Payload:          mustFrame(orchestrator_domain.TaskDataCodec{}.EncodeData(map[string]any{"name": "ada"})),
+		Config:           mustFrame(orchestrator_domain.TaskDataCodec{}.EncodeConfig(orchestrator_domain.TaskConfig{MaxRetries: 2})),
 		Priority:         int32(orchestrator_domain.PriorityNormal),
 		ExecuteAt:        1000,
 		CreatedAt:        900,
 		UpdatedAt:        950,
 		Attempt:          2,
-		Result:           &result,
+		Result:           result,
 		LastError:        &lastError,
 		DeduplicationKey: &dedup,
 	}
 
-	task, err := convertDBTaskToDomain(row)
+	task, err := convertDBTaskToDomain(orchestrator_domain.TaskDataCodec{}, row)
 	require.NoError(t, err, "valid row must convert")
 
 	require.Equal(t, "task-1", task.ID, "ID must be copied")
@@ -510,7 +526,7 @@ func TestConvertDBTaskToDomain_Success(t *testing.T) {
 func TestConvertDBTaskToDomain_UnmarshalErrors(t *testing.T) {
 	t.Parallel()
 
-	badResult := `{invalid`
+	badResult := []byte("{invalid")
 	testCases := []struct {
 		name   string
 		expect string
@@ -518,18 +534,18 @@ func TestConvertDBTaskToDomain_UnmarshalErrors(t *testing.T) {
 	}{
 		{
 			name:   "payload",
-			row:    TaskRow{ID: "task-1", Payload: `{invalid`, Config: `{}`},
-			expect: "unmarshal payload",
+			row:    TaskRow{ID: "task-1", Payload: []byte("{invalid"), Config: emptyConfigFrame},
+			expect: "decoding payload",
 		},
 		{
 			name:   "config",
-			row:    TaskRow{ID: "task-1", Payload: `{}`, Config: `{invalid`},
-			expect: "unmarshal config",
+			row:    TaskRow{ID: "task-1", Payload: emptyPayloadFrame, Config: []byte("{invalid")},
+			expect: "decoding config",
 		},
 		{
 			name:   "result",
-			row:    TaskRow{ID: "task-1", Payload: `{}`, Config: `{}`, Result: &badResult},
-			expect: "unmarshal result",
+			row:    TaskRow{ID: "task-1", Payload: emptyPayloadFrame, Config: emptyConfigFrame, Result: badResult},
+			expect: "decoding result",
 		},
 	}
 
@@ -537,8 +553,8 @@ func TestConvertDBTaskToDomain_UnmarshalErrors(t *testing.T) {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 			row := testCase.row
-			task, err := convertDBTaskToDomain(&row)
-			require.Error(t, err, "malformed JSON must fail")
+			task, err := convertDBTaskToDomain(orchestrator_domain.TaskDataCodec{}, &row)
+			require.Error(t, err, "a malformed column must fail")
 			require.Nil(t, task, "failed conversion must return a nil task")
 			require.Contains(t, err.Error(), testCase.expect, "error must identify the failing field")
 		})
@@ -549,11 +565,11 @@ func TestConvertTaskRowsToDomain_MalformedRowFailsTheBatch(t *testing.T) {
 	t.Parallel()
 
 	rows := []TaskRow{
-		{ID: "good", Payload: `{}`, Config: `{}`},
-		{ID: "bad", Payload: `{invalid`, Config: `{}`},
+		{ID: "good", Payload: emptyPayloadFrame, Config: emptyConfigFrame},
+		{ID: "bad", Payload: []byte("{invalid"), Config: emptyConfigFrame},
 	}
 
-	tasks, err := convertTaskRowsToDomain(rows)
+	tasks, err := convertTaskRowsToDomain(orchestrator_domain.TaskDataCodec{}, rows)
 	require.Error(t, err, "a malformed row must fail the batch")
 	require.Nil(t, tasks, "failed batch must return nil tasks")
 	require.Contains(t, err.Error(), "bad", "error must reference the offending task ID")
@@ -629,9 +645,9 @@ func TestCore_ListFailedTasks(t *testing.T) {
 	lastError := "kaboom"
 	stub := &configurableStubDriver{listFailedFunc: func(context.Context) ([]TaskRow, error) {
 		return []TaskRow{
-			{ID: "t1", WorkflowID: "wf", Executor: "e", Status: "FAILED", Payload: "{}", Config: "{}",
+			{ID: "t1", WorkflowID: "wf", Executor: "e", Status: "FAILED", Payload: emptyPayloadFrame, Config: emptyConfigFrame,
 				Attempt: 4, LastError: &lastError, BuildTag: "build-1", IsFatal: true},
-			{ID: "t2", WorkflowID: "wf", Executor: "e", Status: "FAILED", Payload: "{}", Config: "{}",
+			{ID: "t2", WorkflowID: "wf", Executor: "e", Status: "FAILED", Payload: emptyPayloadFrame, Config: emptyConfigFrame,
 				Attempt: 0, LastError: nil},
 		}, nil
 	}}
@@ -848,7 +864,7 @@ func TestCore_CreateTasks(t *testing.T) {
 		task.Payload = map[string]any{"bad": make(chan int)}
 		err := dal.CreateTasks(t.Context(), []*orchestrator_domain.Task{task})
 		require.Error(t, err, "an unmarshalable payload must fail the batch")
-		require.Contains(t, err.Error(), "marshal task payload", "error must identify the payload stage")
+		require.Contains(t, err.Error(), "encoding payload", "error must identify the payload stage")
 	})
 }
 
@@ -1100,7 +1116,7 @@ func TestCore_GetTasksByID(t *testing.T) {
 	t.Parallel()
 
 	rowFor := func(id string) TaskRow {
-		return TaskRow{ID: id, WorkflowID: "wf", Executor: "e", Status: "RETRYING", Payload: `{}`, Config: `{}`}
+		return TaskRow{ID: id, WorkflowID: "wf", Executor: "e", Status: "RETRYING", Payload: emptyPayloadFrame, Config: emptyConfigFrame}
 	}
 
 	t.Run("reads every ID in chunks below the bind limit", func(t *testing.T) {
@@ -1168,7 +1184,7 @@ func TestCore_GetTasksByID(t *testing.T) {
 		{
 			name: "unreadable row is reported",
 			rows: func(context.Context, []string) ([]TaskRow, error) {
-				return []TaskRow{{ID: "bad", Payload: `{not json`, Config: `{}`}}, nil
+				return []TaskRow{{ID: "bad", Payload: []byte("{not json"), Config: emptyConfigFrame}}, nil
 			},
 			wantErr: "bad",
 		},

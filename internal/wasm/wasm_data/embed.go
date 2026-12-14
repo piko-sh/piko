@@ -25,23 +25,17 @@ import (
 	"sync"
 
 	"piko.sh/piko/internal/inspector/inspector_adapters"
-	"piko.sh/piko/internal/inspector/inspector_dto"
+	"piko.sh/piko/internal/inspector/inspector_domain"
 )
 
 var (
-	// StdlibFBS contains pre-generated stdlib TypeData in FlatBuffers binary format.
-	//
-	// This file is generated at build time by the stdlib generator tool. If the file does
-	// not exist, the embed will fail at compile time.
-	//
-	// FlatBuffers format is used for:
-	//   - Zero-copy access to data without full deserialisation
-	//   - Faster startup times compared to JSON parsing
-	//   - Smaller binary size
-	//
-	// To generate: go run ./cmd/stdlib-generator -output internal/wasm/wasm_data/stdlib.bin
+	// errStdlibBundleEmpty reports a missing or empty embedded stdlib bundle.
+	errStdlibBundleEmpty = errors.New("stdlib data is empty (not generated?)")
+
+	// StdlibBundle holds the immutable type data borrowed by decoded standard library
+	// packages.
 	//go:embed stdlib.bin
-	StdlibFBS []byte
+	StdlibBundle []byte
 
 	// DefaultStdlibPackages is the list of stdlib packages included in the bundle.
 	DefaultStdlibPackages = []string{
@@ -84,13 +78,14 @@ var (
 		"uuid",
 	}
 
-	// GetStdlibTypeData returns the pre-generated stdlib TypeData. The data is cached after
-	// the first call.
+	// GetStdlibPackages opens the embedded bundle once using trusted frame checks.
 	//
-	// Returns *inspector_dto.TypeData which contains the standard library type information.
-	// Returns error when decoding the embedded stdlib data fails.
-	GetStdlibTypeData = sync.OnceValues(func() (*inspector_dto.TypeData, error) {
-		return decodeStdlib(StdlibFBS)
+	// Returns inspector_domain.PackageSet which decodes packages on first lookup.
+	// Returns error when the bundle is empty or fails the checks.
+	//
+	// Concurrency: All callers share the first result, including any error.
+	GetStdlibPackages = sync.OnceValues(func() (inspector_domain.PackageSet, error) {
+		return openStdlib(StdlibBundle)
 	})
 )
 
@@ -101,21 +96,47 @@ func GetStdlibPackageList() []string {
 	return DefaultStdlibPackages
 }
 
-// decodeStdlib decodes the stdlib FlatBuffers data into TypeData.
+// OpenStdlibPackages opens a compressed or plain standard library bundle.
 //
-// Takes data ([]byte) which contains the FlatBuffers-encoded stdlib type data.
+// Only pass bundles fully verified by inspector_adapters.VerifyEmbeddedTypeData. The
+// loader uses trusted frame checks and caches only the embedded bundle itself.
 //
-// Returns *inspector_dto.TypeData which contains the decoded type information.
-// Returns error when the data is empty or cannot be decoded.
-func decodeStdlib(data []byte) (*inspector_dto.TypeData, error) {
+// Takes data ([]byte) which must remain unchanged while the package set or decoded
+// strings borrow its bytes.
+//
+// Returns inspector_domain.PackageSet which decodes packages on first lookup.
+// Returns error when data is empty or fails the trusted frame checks.
+func OpenStdlibPackages(data []byte) (inspector_domain.PackageSet, error) {
+	if isEmbeddedBundle(data) {
+		return GetStdlibPackages()
+	}
+	return openStdlib(data)
+}
+
+// isEmbeddedBundle checks whether data refers to the embedded bundle itself.
+//
+// Takes data ([]byte) which is the bundle to check.
+//
+// Returns bool which is true for a nonempty slice with the same start and length.
+func isEmbeddedBundle(data []byte) bool {
+	return len(data) > 0 && len(data) == len(StdlibBundle) && &data[0] == &StdlibBundle[0]
+}
+
+// openStdlib opens a verified bundle for on-demand package decoding.
+//
+// Takes data ([]byte) which holds the immutable bundle.
+//
+// Returns inspector_domain.PackageSet which borrows the bundle.
+// Returns error when data is empty or fails the trusted frame checks.
+func openStdlib(data []byte) (inspector_domain.PackageSet, error) {
 	if len(data) == 0 {
-		return nil, errors.New("stdlib data is empty (not generated?)")
+		return nil, errStdlibBundleEmpty
 	}
 
-	typeData, err := inspector_adapters.DecodeTypeDataFromFBS(data)
+	packages, err := inspector_adapters.OpenEmbeddedTypeData(data)
 	if err != nil {
-		return nil, fmt.Errorf("failed to decode stdlib FBS data: %w", err)
+		return nil, fmt.Errorf("failed to open stdlib bundle: %w", err)
 	}
 
-	return typeData, nil
+	return packages, nil
 }

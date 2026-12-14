@@ -798,6 +798,17 @@ func WithMaxPageBodyBytes(limit int) Option {
 	}
 }
 
+// WithSchemasSourceDir sets the directory of Periwinkle schema (.pwk) files.
+//
+// Takes dir (string) which is the value to apply.
+//
+// Returns Option which the bootstrap consumes when applied.
+func WithSchemasSourceDir(dir string) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Paths.SchemasSourceDir = new(dir)
+	}
+}
+
 // WithI18nSourceDir sets the directory containing locale and translation JSON files.
 //
 // Takes dir (string) which is the value to apply.
@@ -1112,6 +1123,286 @@ func WithManifestMaxBytes(n int) Option {
 	}
 }
 
+// WithASTCacheMaxFrameBytes limits the size of a template AST frame before compression.
+//
+// Takes n (int64) which is the byte limit. Non-positive values use 256 MiB.
+//
+// Returns Option which sets the frame size limit.
+func WithASTCacheMaxFrameBytes(n int64) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Build.ASTCacheMaxFrameBytes = new(n)
+	}
+}
+
+// WithASTCacheMaxPruneEntries limits how many entries the AST cache checks for stale
+// temporary files at startup.
+//
+// Directories and current cache files do not count towards the limit.
+//
+// Takes n (int) which is the entry limit. Non-positive values use 100,000.
+//
+// Returns Option which sets the startup scan limit.
+func WithASTCacheMaxPruneEntries(n int) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Build.ASTCacheMaxPruneEntries = new(n)
+	}
+}
+
+// WithASTCacheCompression controls compression of persisted template ASTs.
+//
+// Takes enabled (bool) which defaults to true.
+//
+// Returns Option which selects compressed or plain cache files.
+func WithASTCacheCompression(enabled bool) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Build.ASTCacheCompression = new(enabled)
+	}
+}
+
+// WithI18nManifestMaxBytes limits the size of the compiled translation manifest.
+//
+// Takes n (int64) which is the byte limit. Non-positive values use 64 MiB.
+//
+// Returns Option which sets the manifest size limit.
+func WithI18nManifestMaxBytes(n int64) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Build.I18nManifestMaxBytes = new(n)
+	}
+}
+
+// WithI18nJSONFileMaxBytes limits the size of each JSON translation file.
+//
+// Takes n (int64) which is the byte limit. Non-positive values use 16 MiB.
+//
+// Returns Option which sets the file size limit.
+func WithI18nJSONFileMaxBytes(n int64) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Build.I18nJSONFileMaxBytes = new(n)
+	}
+}
+
+// WithSearchIndexMaxBytes limits the encoded size of a search index.
+//
+// Takes n (int64) which is the byte limit. Non-positive values use 512 MiB.
+//
+// Returns Option which sets the index size limit.
+func WithSearchIndexMaxBytes(n int64) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Build.SearchIndexMaxBytes = new(n)
+	}
+}
+
+// WithSearchIndexMaxRecords limits the combined number of records and posting entries
+// in a search index.
+//
+// Takes n (int64) which is the combined limit. Non-positive values use 64,000,000.
+//
+// Returns Option which sets the record limit.
+func WithSearchIndexMaxRecords(n int64) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Build.SearchIndexMaxRecords = new(n)
+	}
+}
+
+// WithSearchIndexMaxStrings limits the number of strings in a search index.
+//
+// Takes n (int) which is the string count limit. Non-positive values use 16,000,000.
+//
+// Returns Option which sets the index string limit.
+func WithSearchIndexMaxStrings(n int) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Build.SearchIndexMaxStrings = new(n)
+	}
+}
+
+// WithSearchMaxPrefixTerms limits how many terms one prefix lookup returns.
+//
+// Takes n (int) which is the term limit. Non-positive values use 1,000.
+//
+// Returns Option which sets the prefix lookup limit.
+func WithSearchMaxPrefixTerms(n int) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Build.SearchMaxPrefixTerms = new(n)
+	}
+}
+
+// WithSearchMaxQueryBytes limits the size of a search query before analysis.
+//
+// Takes n (int) which is the byte limit. Non-positive values use 4,096.
+//
+// Returns Option which sets the query size limit.
+func WithSearchMaxQueryBytes(n int) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Build.SearchMaxQueryBytes = new(n)
+	}
+}
+
+// WithSearchMaxQueryTerms limits the number of terms in an analysed search query.
+//
+// Takes n (int) which is the term limit. Non-positive values use 64.
+//
+// Returns Option which sets the query term limit.
+func WithSearchMaxQueryTerms(n int) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Build.SearchMaxQueryTerms = new(n)
+	}
+}
+
+// WithCollectionMaxBytes limits the encoded size of a static collection.
+//
+// Takes n (int64) which is the byte limit. Non-positive values use 1 GiB.
+//
+// Returns Option which sets the collection size limit.
+func WithCollectionMaxBytes(n int64) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Build.CollectionMaxBytes = new(n)
+	}
+}
+
+// WithCollectionMaxItems limits the number of items in a static collection.
+//
+// Takes n (int) which is the item limit. Non-positive values use 100,000.
+//
+// Returns Option which sets the collection item limit.
+func WithCollectionMaxItems(n int) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Build.CollectionMaxItems = new(n)
+	}
+}
+
+// WithAnnotationCacheCompression controls compression of persisted annotation results.
+//
+// Takes enabled (bool) which overrides PIKO_ANNOTATION_CACHE_COMPRESSION and defaults
+// to true.
+//
+// Returns Option which configures annotation cache writes.
+func WithAnnotationCacheCompression(enabled bool) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Build.AnnotationCacheCompression = new(enabled)
+	}
+}
+
+// WithAnnotationCacheMaxStringBytes limits each string in a persisted annotation entry.
+//
+// Takes n (int) which overrides PIKO_ANNOTATION_CACHE_MAX_STRING_BYTES. Non-positive
+// values leave strings bounded only by the entry size.
+//
+// Returns Option which sets the per-string byte limit.
+func WithAnnotationCacheMaxStringBytes(n int) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Build.AnnotationCacheMaxStringBytes = new(n)
+	}
+}
+
+// WithAnnotationCacheMaxDepth limits nesting in a persisted annotation entry.
+//
+// Takes n (int) which overrides PIKO_ANNOTATION_CACHE_MAX_DEPTH. Non-positive values
+// use the default depth of 65.
+//
+// Returns Option which sets the nesting limit.
+func WithAnnotationCacheMaxDepth(n int) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Build.AnnotationCacheMaxDepth = new(n)
+	}
+}
+
+// TaskDataLimits sets the size and complexity limits for stored task data.
+//
+// Non-positive fields use the defaults of 64 MiB per payload or result, 4 KiB per
+// configuration, 128 levels of nesting and 1,048,576 values.
+type TaskDataLimits struct {
+	// MaxDataBytes limits the encoded size of each payload or result in the database.
+	MaxDataBytes int64
+
+	// MaxConfigBytes limits the encoded size of one task config.
+	MaxConfigBytes int64
+
+	// MaxDataDepth limits how deeply a payload or result may nest.
+	MaxDataDepth int
+
+	// MaxDataValues limits the number of values in a payload or result.
+	MaxDataValues int
+}
+
+// WithTaskDataLimits limits stored task payloads, results and configurations.
+//
+// The database applies the byte limit to each payload and result separately.
+// In the embedded log, WithPersistenceMaxRecordBytes limits the entire task record,
+// including any rerun payload.
+//
+// Takes limits (TaskDataLimits) which overrides the defaults for positive fields.
+//
+// Returns Option which sets the task data limits.
+func WithTaskDataLimits(limits TaskDataLimits) Option {
+	return func(c *Container) {
+		build := &c.ensureOverrides().Build
+		build.TaskDataMaxBytes = new(limits.MaxDataBytes)
+		build.TaskConfigMaxBytes = new(limits.MaxConfigBytes)
+		build.TaskDataMaxDepth = new(limits.MaxDataDepth)
+		build.TaskDataMaxValues = new(limits.MaxDataValues)
+	}
+}
+
+// WithPersistenceMaxRecordBytes limits the size of each artefact or task record in the
+// embedded persistence log.
+//
+// Takes n (int64) which is the byte limit. Non-positive values use 64 MiB.
+//
+// Returns Option which sets the record size limit.
+func WithPersistenceMaxRecordBytes(n int64) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Build.PersistenceMaxRecordBytes = new(n)
+	}
+}
+
+// WithRegistryMetadataMaxBytes limits the size of each artefact metadata or profile
+// settings frame in the registry.
+//
+// Takes n (int64) which is the byte limit. Non-positive values use 64 MiB.
+//
+// Returns Option which sets the registry metadata limit.
+func WithRegistryMetadataMaxBytes(n int64) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Build.RegistryMetadataMaxBytes = new(n)
+	}
+}
+
+// WithStorageObjectMetadataMaxBytes limits the size of the metadata file stored
+// alongside each object.
+//
+// Takes n (int64) which is the byte limit. Non-positive values use 1 MiB.
+//
+// Returns Option which sets the metadata size limit.
+func WithStorageObjectMetadataMaxBytes(n int64) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Build.StorageObjectMetadataMaxBytes = new(n)
+	}
+}
+
+// WithStorageTransformerChainMaxBytes limits the encoded size of the transformer list
+// for each stored object.
+//
+// Takes n (int64) which is the byte limit. Non-positive values use 16 KiB.
+//
+// Returns Option which sets the transformer list size limit.
+func WithStorageTransformerChainMaxBytes(n int64) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Build.StorageTransformerChainMaxBytes = new(n)
+	}
+}
+
+// WithTypeLoadMaxExportEntryBytes limits the cached export data for one Go dependency
+// package.
+//
+// Takes n (int64) which is the byte limit. Non-positive values use 256 MiB.
+//
+// Returns Option which sets the size limit per package.
+func WithTypeLoadMaxExportEntryBytes(n int64) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Build.TypeLoadMaxExportEntryBytes = new(n)
+	}
+}
+
 // WithTypeCacheMaxBytes sets the total size the persisted Go type cache is kept under.
 //
 // Takes n (int) which is the maximum total size in bytes.
@@ -1143,6 +1434,19 @@ func WithTypeCacheMaxEntriesPerModule(n int) Option {
 func WithTypeCacheMaxFileBytes(n int64) Option {
 	return func(c *Container) {
 		c.ensureOverrides().Build.TypeCacheMaxFileBytes = new(n)
+	}
+}
+
+// WithTypeCacheCompression controls compression of the Go type and package export
+// caches.
+//
+// Takes enabled (bool) which overrides PIKO_TYPE_CACHE_COMPRESSION and defaults to
+// true.
+//
+// Returns Option which configures both caches.
+func WithTypeCacheCompression(enabled bool) Option {
+	return func(c *Container) {
+		c.ensureOverrides().Build.TypeCacheCompression = new(enabled)
 	}
 }
 

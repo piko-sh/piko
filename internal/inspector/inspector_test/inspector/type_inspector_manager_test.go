@@ -113,6 +113,7 @@ func getSourceContentsForTest(t *testing.T, root string) map[string][]byte {
 }
 
 func TestTypeBuilder_Integration(t *testing.T) {
+	ctx := t.Context()
 	if testing.Short() {
 		t.Skip("skipping type builder integration tests in short mode")
 	}
@@ -148,7 +149,7 @@ func TestTypeBuilder_Integration(t *testing.T) {
 
 		t.Run("should find function return type from local script", func(t *testing.T) {
 
-			getUserFuncReturnType := inspector.FindFuncReturnType(mainPackageName, "GetUser", importerPackagePath, importerFilePath)
+			getUserFuncReturnType := inspector.FindFuncReturnType(ctx, mainPackageName, "GetUser", importerPackagePath, importerFilePath)
 			require.NotNil(t, getUserFuncReturnType, "GetUser function should be found")
 
 			star, ok := getUserFuncReturnType.(*goast.StarExpr)
@@ -572,7 +573,7 @@ func TestTypeBuilder_Integration(t *testing.T) {
 
 		t.Run("should resolve package function return type using its own package context", func(t *testing.T) {
 
-			returnType := inspector.FindFuncReturnType("services", "GetUserFunc", mainPackagePath, mainFilePath)
+			returnType := inspector.FindFuncReturnType(ctx, "services", "GetUserFunc", mainPackagePath, mainFilePath)
 			require.NotNil(t, returnType)
 
 			star, ok := returnType.(*goast.StarExpr)
@@ -621,7 +622,7 @@ func TestTypeBuilder_Integration(t *testing.T) {
 
 		t.Run("should resolve generic type argument using its own package context", func(t *testing.T) {
 
-			returnType := inspector.FindFuncReturnType("generics", "GetUserModelBox", mainPackagePath, mainFilePath)
+			returnType := inspector.FindFuncReturnType(ctx, "generics", "GetUserModelBox", mainPackagePath, mainFilePath)
 			require.NotNil(t, returnType)
 
 			indexExpr, ok := returnType.(*goast.IndexExpr)
@@ -691,6 +692,7 @@ func TestTypeBuilder_Integration(t *testing.T) {
 }
 
 func TestTypeBuilder_InterPackageDiscovery(t *testing.T) {
+	ctx := t.Context()
 	if testing.Short() {
 		t.Skip("skipping type builder inter-package discovery tests in short mode")
 	}
@@ -724,7 +726,7 @@ func TestTypeBuilder_InterPackageDiscovery(t *testing.T) {
 		err = manager.Build(context.Background(), sourceContents, map[string]string{})
 		require.NoError(t, err, "The build process should complete without errors")
 
-		typeData, err := manager.GetTypeData()
+		typeData, err := manager.GetTypeData(ctx)
 		require.NoError(t, err)
 		require.NotNil(t, typeData)
 
@@ -751,6 +753,7 @@ func TestTypeBuilder_InterPackageDiscovery(t *testing.T) {
 }
 
 func TestTypeBuilder_PackageMadness(t *testing.T) {
+	ctx := t.Context()
 	if testing.Short() {
 		t.Skip("skipping type builder package madness tests in short mode")
 	}
@@ -766,7 +769,7 @@ func TestTypeBuilder_PackageMadness(t *testing.T) {
 	inspector, ok := manager.GetQuerier()
 	require.True(t, ok, "Inspector should have been created successfully")
 
-	typeData, err := manager.GetTypeData()
+	typeData, err := manager.GetTypeData(ctx)
 	require.NoError(t, err)
 	require.NotNil(t, typeData)
 
@@ -777,7 +780,7 @@ func TestTypeBuilder_PackageMadness(t *testing.T) {
 
 	t.Run("Ground Truth: main package import map correctness", func(t *testing.T) {
 
-		imports := inspector.GetImportsForFile(mainPackagePath, mainFilePath)
+		imports := inspector.GetImportsForFile(ctx, mainPackagePath, mainFilePath)
 		require.NotNil(t, imports)
 
 		expectedExternalPath := "testproject_madness/third_party/github.com/external/helpers"
@@ -885,6 +888,7 @@ func TestTypeBuilder_GenericFieldResolution(t *testing.T) {
 }
 
 func TestTypeBuilder_UUIDCollisionNightmare(t *testing.T) {
+	ctx := t.Context()
 	if testing.Short() {
 		t.Skip("skipping type builder UUID collision tests in short mode")
 	}
@@ -900,7 +904,7 @@ func TestTypeBuilder_UUIDCollisionNightmare(t *testing.T) {
 	inspector, ok := manager.GetQuerier()
 	require.True(t, ok, "Inspector should have been created successfully")
 
-	typeData, err := manager.GetTypeData()
+	typeData, err := manager.GetTypeData(ctx)
 	require.NoError(t, err)
 	require.NotNil(t, typeData)
 
@@ -912,7 +916,7 @@ func TestTypeBuilder_UUIDCollisionNightmare(t *testing.T) {
 
 	t.Run("Ground Truth: main package import map correctness", func(t *testing.T) {
 
-		imports := inspector.GetImportsForFile(mainPackagePath, mainFilePath)
+		imports := inspector.GetImportsForFile(ctx, mainPackagePath, mainFilePath)
 		assert.Equal(t, "github.com/google/uuid", imports["uuid"], "The unaliased 'uuid' should map to google/uuid")
 		assert.Equal(t, "github.com/gofrs/uuid/v5", imports["gofrsuuid"])
 		assert.Equal(t, "modernc.org/libc/uuid/uuid", imports["moderncuuid"])

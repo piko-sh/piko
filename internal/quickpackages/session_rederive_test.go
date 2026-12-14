@@ -84,10 +84,10 @@ func TestSelectPackageFilesMatchesGoList(t *testing.T) {
 		filepath.Join(directory, "untagged.go"): []byte("//go:build foo && !foo\n\npackage d\n"),
 	}
 	testCases := []struct {
+		overlay     map[string][]byte
 		name        string
 		environment []string
 		buildFlags  []string
-		overlay     map[string][]byte
 	}{
 		{name: "host"},
 		{name: "another operating system", environment: []string{"GOOS=windows"}},
@@ -151,8 +151,8 @@ func TestSessionReselectsChangedFileSetsWithoutListing(t *testing.T) {
 		t.Skip("loads packages with the go command")
 	}
 	testCases := []struct {
-		name string
 		edit func(t *testing.T, root string, overlay map[string][]byte) map[string][]byte
+		name string
 	}{
 		{
 			name: "new file on disk",

@@ -63,12 +63,6 @@ const (
 	// in-memory (L1) cache.
 	DefaultL1CacheTTLMinutes = 15
 
-	// ManifestFormat is the file format used for compiled manifests.
-	ManifestFormat = "flatbuffers"
-
-	// CacheStrategy is the caching strategy used for compiled artefacts.
-	CacheStrategy = "flatbuffers"
-
 	// CompilerDebugLogDir is the directory where per-component debug log files are written.
 	// It is a subdirectory inside PikoInternalPath.
 	CompilerDebugLogDir = ".piko/logs"

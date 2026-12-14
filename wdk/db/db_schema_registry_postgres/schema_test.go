@@ -26,9 +26,14 @@ import (
 )
 
 func TestMigrationsEmbedded(t *testing.T) {
-	const up = "migrations/001_registry_metadata.up.sql"
-
-	data, err := fs.ReadFile(Migrations, up)
-	require.NoErrorf(t, err, "reading embedded %s: %v", up, err)
-	require.NotEmptyf(t, data, "embedded %s is empty", up)
+	for _, name := range []string{
+		"migrations/001_registry_metadata.up.sql",
+		"migrations/001_registry_metadata.down.sql",
+		"migrations/002_registry_periwinkle_metadata.up.sql",
+		"migrations/002_registry_periwinkle_metadata.down.sql",
+	} {
+		data, err := fs.ReadFile(Migrations, name)
+		require.NoErrorf(t, err, "reading embedded %s: %v", name, err)
+		require.NotEmptyf(t, data, "embedded %s is empty", name)
+	}
 }

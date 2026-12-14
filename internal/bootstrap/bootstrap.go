@@ -42,16 +42,7 @@ const (
 	// runModeProd is the run mode for production environments.
 	runModeProd = "prod"
 
-	// manifestFormatJSON is the format name for JSON manifest files.
-	manifestFormatJSON = "json"
-
-	// manifestFormatFlatbuffers is the FlatBuffers manifest format option.
-	manifestFormatFlatbuffers = "flatbuffers"
-
-	// manifestFilenameJSON is the file name for JSON format manifest files.
-	manifestFilenameJSON = "manifest.json"
-
-	// manifestFilenameBinary is the filename for the FlatBuffers manifest.
+	// manifestFilenameBinary is the filename for the binary Periwinkle manifest.
 	manifestFilenameBinary = "manifest.bin"
 
 	// distDirName is the folder name where build output files are stored.

@@ -1,0 +1,8 @@
+package events
+
+schema events
+
+@root
+type Event record {
+    ID uint64
+}

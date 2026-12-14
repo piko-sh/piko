@@ -31,6 +31,7 @@ import (
 	"piko.sh/piko/internal/daemon/daemon_dto"
 	"piko.sh/piko/internal/monitoring/monitoring_domain"
 	"piko.sh/piko/internal/orchestrator/orchestrator_domain"
+	"piko.sh/piko/wdk/clock"
 	"piko.sh/piko/wdk/goroutine"
 )
 
@@ -116,14 +117,26 @@ type DevEventBroadcaster struct {
 	// WithCancelCause so the cause is observable on shutdown.
 	statsCancel context.CancelCauseFunc
 
+	// clock stamps broadcast events.
+	clock clock.Clock
+
 	// clients holds the set of connected SSE client channels.
 	clients map[chan []byte]struct{}
+
+	// schemaDiagnostics stores each scope's latest event for new clients.
+	schemaDiagnostics map[string][]byte
+
+	// schemaLimits bounds schema diagnostic events.
+	schemaLimits SchemaDiagnosticLimits
 
 	// statsWG tracks the periodic stats goroutine so Close can wait for it.
 	statsWG sync.WaitGroup
 
 	// mu guards clients, closed, and statsRunning fields.
 	mu sync.RWMutex
+
+	// schemaMu guards schemaDiagnostics.
+	schemaMu sync.Mutex
 
 	// closeOnce guards single execution of Close.
 	closeOnce sync.Once
@@ -135,13 +148,47 @@ type DevEventBroadcaster struct {
 	statsRunning bool
 }
 
+// DevEventBroadcasterOption configures a DevEventBroadcaster when it is created.
+type DevEventBroadcasterOption func(*DevEventBroadcaster)
+
+// WithDevEventClock sets the clock that stamps broadcast events.
+//
+// Takes eventClock (clock.Clock) which supplies the time, ignored when nil.
+//
+// Returns DevEventBroadcasterOption which sets the clock.
+func WithDevEventClock(eventClock clock.Clock) DevEventBroadcasterOption {
+	return func(b *DevEventBroadcaster) {
+		if eventClock != nil {
+			b.clock = eventClock
+		}
+	}
+}
+
+// WithSchemaDiagnosticLimits bounds the schema diagnostics sent to the dev tools.
+//
+// Takes limits (SchemaDiagnosticLimits) whose non-positive fields keep the defaults.
+//
+// Returns DevEventBroadcasterOption which sets the limits.
+func WithSchemaDiagnosticLimits(limits SchemaDiagnosticLimits) DevEventBroadcasterOption {
+	return func(b *DevEventBroadcaster) {
+		b.schemaLimits = limits.withDefaults()
+	}
+}
+
 // NewDevEventBroadcaster creates a new broadcaster ready to accept SSE clients.
 //
+// Takes options (...DevEventBroadcasterOption) which set the clock and limits.
+//
 // Returns *DevEventBroadcaster which is the initialised broadcaster.
-func NewDevEventBroadcaster() *DevEventBroadcaster {
-	broadcaster := DevEventBroadcaster{}
+func NewDevEventBroadcaster(options ...DevEventBroadcasterOption) *DevEventBroadcaster {
+	broadcaster := &DevEventBroadcaster{}
 	broadcaster.clients = make(map[chan []byte]struct{})
-	return &broadcaster
+	broadcaster.clock = clock.RealClock()
+	broadcaster.schemaLimits = SchemaDiagnosticLimits{}.withDefaults()
+	for _, option := range options {
+		option(broadcaster)
+	}
+	return broadcaster
 }
 
 // SetSystemStatsProvider configures the provider used to push periodic system-stats SSE
@@ -307,12 +354,12 @@ func (b *DevEventBroadcaster) NotifyRebuildComplete(_ context.Context, affectedP
 	b.Broadcast(DevBuildEvent{
 		Type:           "rebuild-complete",
 		AffectedRoutes: routes,
-		TimestampMs:    time.Now().UnixMilli(),
+		TimestampMs:    b.clock.Now().UnixMilli(),
 	})
 
 	b.broadcastEvent("template-changed", DevTemplateChangedEvent{
 		AffectedPaths: affectedPaths,
-		TimestampMs:   time.Now().UnixMilli(),
+		TimestampMs:   b.clock.Now().UnixMilli(),
 	})
 }
 
@@ -588,6 +635,7 @@ func (b *DevEventBroadcaster) writeInitialState(w http.ResponseWriter, flusher h
 
 	writeInitialSystemStats(w, provider)
 	writeInitialBuildUpdate(ctx, w, orch)
+	b.writeInitialSchemaDiagnostics(w)
 
 	if hp != nil {
 		if msg := formatSSEMessage("health-update", map[string]any{

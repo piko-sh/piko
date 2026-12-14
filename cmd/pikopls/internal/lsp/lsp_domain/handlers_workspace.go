@@ -30,6 +30,7 @@ import (
 	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/schemagen/schemagen_dto"
 	"piko.sh/safeconv"
 )
 
@@ -39,7 +40,9 @@ const (
 	minQueryLength = 2
 )
 
-// DidChangeWatchedFiles handles notifications when watched files change on disk.
+// DidChangeWatchedFiles schedules analysis for files affected by disk changes.
+//
+// A change to any schema or snapshot triggers validation of all open schemas.
 //
 // Takes params (*protocol.DidChangeWatchedFilesParams) which contains the list of file
 // change events to process.
@@ -56,7 +59,12 @@ func (s *Server) DidChangeWatchedFiles(ctx context.Context, params *protocol.Did
 	s.mu.Lock()
 	root := s.moduleRoot
 	s.mu.Unlock()
-	changedURIs, hasGoFileChange, hasStructuralChange := classifyFileChanges(ctx, root, params.Changes)
+	changes, schemaChanged := splitSchemaChanges(params.Changes)
+	if schemaChanged {
+		l.Debug(ctx, "Schema file changed on disk, checking open schema documents again")
+		s.revalidateSchemaDocuments(ctx)
+	}
+	changedURIs, hasGoFileChange, hasStructuralChange := classifyFileChanges(ctx, root, changes)
 
 	if hasGoFileChange || hasStructuralChange {
 		s.workspace.resetScopedAnalysisCache()
@@ -243,7 +251,10 @@ func (s *Server) Symbols(ctx context.Context, params *protocol.WorkspaceSymbolPa
 	}
 
 	queryLower := strings.ToLower(params.Query)
-	symbols := s.searchGoSymbols(queryLower)
+	symbols, err := s.searchGoSymbols(ctx, queryLower)
+	if err != nil {
+		return nil, fmt.Errorf("searching Go symbols: %w", err)
+	}
 	symbols = append(symbols, s.searchPKDocuments(queryLower)...)
 
 	l.Debug(ctx, "Workspace symbol search completed",
@@ -259,20 +270,25 @@ func (s *Server) Symbols(ctx context.Context, params *protocol.WorkspaceSymbolPa
 //
 // Returns []protocol.SymbolInformation which contains matching symbols from each module's
 // latest analysis, converted to LSP format.
-func (s *Server) searchGoSymbols(queryLower string) []protocol.SymbolInformation {
+// Returns error when a module's symbols could not be collected.
+func (s *Server) searchGoSymbols(ctx context.Context, queryLower string) ([]protocol.SymbolInformation, error) {
 	if s.workspace.typeFacts == nil {
-		return nil
+		return nil, nil
 	}
 
 	var symbols []protocol.SymbolInformation
 	for _, facts := range s.workspace.moduleTypeFacts() {
-		for _, symbol := range s.workspace.typeFacts.WorkspaceSymbols(facts) {
+		moduleSymbols, err := s.workspace.typeFacts.WorkspaceSymbols(ctx, facts)
+		if err != nil {
+			return nil, err
+		}
+		for _, symbol := range moduleSymbols {
 			if info := convertGoSymbolToLSP(symbol, queryLower); info != nil {
 				symbols = append(symbols, *info)
 			}
 		}
 	}
-	return symbols
+	return symbols, nil
 }
 
 // searchPKDocuments searches through open PK documents for elements with matching IDs.
@@ -308,6 +324,10 @@ func (s *Server) DocumentSymbol(ctx context.Context, params *protocol.DocumentSy
 	ctx, l := logger_domain.From(ctx, log)
 
 	l.Debug(ctx, "DocumentSymbol", logger_domain.String(keyURI, params.TextDocument.URI.Filename()))
+
+	if IsSchemaDocument(params.TextDocument.URI) {
+		return s.schemaDocumentSymbols(params.TextDocument.URI), nil
+	}
 
 	document, err := s.workspace.RunAnalysisForInteractiveRequest(ctx, params.TextDocument.URI)
 	if err != nil {
@@ -690,4 +710,24 @@ func findIDSymbolInNode(uri protocol.DocumentURI, node *ast_domain.TemplateNode,
 		}
 	}
 	return nil
+}
+
+// splitSchemaChanges separates .pwk events, including hidden snapshots, from other file
+// changes.
+//
+// Takes changes ([]*protocol.FileEvent) which lists the watched events.
+//
+// Returns []*protocol.FileEvent which lists the other events.
+// Returns bool which is true when at least one schema file changed.
+func splitSchemaChanges(changes []*protocol.FileEvent) ([]*protocol.FileEvent, bool) {
+	others := make([]*protocol.FileEvent, 0, len(changes))
+	schemaChanged := false
+	for _, change := range changes {
+		if change != nil && strings.EqualFold(filepath.Ext(change.URI.Filename()), schemagen_dto.SchemaFileExtension) {
+			schemaChanged = true
+			continue
+		}
+		others = append(others, change)
+	}
+	return others, schemaChanged
 }

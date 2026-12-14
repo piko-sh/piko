@@ -20,7 +20,6 @@ package quickpackages
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -32,9 +31,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/cespare/xxhash/v2"
-
+	"piko.sh/periwinkle/wire"
+	"piko.sh/piko/internal/framecompress"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/quickpackages/quickpackages_schema/export_cache_pwk"
 	"piko.sh/piko/wdk/clock"
 	"piko.sh/safedisk"
 )
@@ -81,26 +81,34 @@ const (
 	// percent converts a percentage to a fraction.
 	percent = 100
 
-	// exportCacheEntryMagic opens every entry, naming the form of its header.
-	exportCacheEntryMagic = "qpx1"
+	// exportCacheFrameOverhead allows for the header, directory and slab framing a cache
+	// entry adds around its payload.
+	exportCacheFrameOverhead = 4 << 10
 
-	// exportCacheEntryHeaderSize counts the bytes occupied by the magic number and the
-	// xxhash of the export data.
-	exportCacheEntryHeaderSize = len(exportCacheEntryMagic) + 8
+	// exportCacheCompressionSlackDivisor sets the fraction of extra space allowed for
+	// compression overhead.
+	exportCacheCompressionSlackDivisor = 64
 )
 
 var (
 	// errExportCacheKeyInvalid reports a key too short to name an entry.
 	errExportCacheKeyInvalid = errors.New("export cache key is too short")
 
-	// errExportCacheEntryCorrupt reports an entry whose header or checksum does not match
-	// its data, for example one cut short by a crash.
+	// errExportCacheEntryCorrupt reports an entry that fails verification, for example one
+	// cut short by a crash or written with another schema.
 	errExportCacheEntryCorrupt = errors.New("export cache entry is corrupt")
+
+	// errExportCacheEntryTooLarge reports an entry above its size limit.
+	errExportCacheEntryTooLarge = errors.New("export cache entry is too large")
+
+	// cacheEncodeOptions enables checksums and rejects invalid UTF-8 in cache frames.
+	cacheEncodeOptions = wire.ApplyEncodeOptions(
+		wire.WithChecksum(true),
+		wire.WithInvalidUTF8(wire.UTF8Reject),
+	)
 )
 
-// exportCache stores export data the loader wrote for dependency packages, keyed by a
-// digest of everything the data depends on, so later loads decode it instead of checking
-// the package again.
+// exportCache stores dependency export data and package listings for reuse across loads.
 type exportCache struct {
 	// sandbox confines every write and removal to the cache directory.
 	sandbox safedisk.Sandbox
@@ -108,12 +116,21 @@ type exportCache struct {
 	// clock supplies the time entries are touched and trimmed at.
 	clock clock.Clock
 
+	// exports encodes and decodes export data entries.
+	exports *exportEntryCodec
+
+	// listingCodec compresses and restores persisted listings.
+	listingCodec *framecompress.Codec
+
 	// shards remembers the subdirectories already created, so a store does not create its
 	// directory again.
 	shards sync.Map
 
 	// maxBytes bounds the size of the cache on disk.
 	maxBytes int64
+
+	// maxListingBytes bounds one persisted listing frame.
+	maxListingBytes int
 }
 
 // lookup finds the entry for a key and refreshes its modification time when it is stale,
@@ -150,68 +167,94 @@ func (c *exportCache) touch(relative string) bool {
 	return true
 }
 
-// store writes an entry atomically, so a concurrent load never reads part of one.
+// store writes export data atomically so concurrent readers see only complete entries.
 //
-// The entry is not synced to disk. It carries a checksum instead, so an entry a crash cut
-// short is read as a miss rather than as export data.
+// Writes skip the disk sync. Readers treat a failed checksum as a cache miss.
 //
-// Takes key (string) which is the package's export key.
-// Takes data ([]byte) which is the package's export data.
+// Takes key (string) which identifies the package's export data.
+// Takes data ([]byte) which holds the export data to store.
 //
 // Returns string which is the entry's absolute path.
-// Returns error when the entry cannot be written.
+// Returns error when the key is invalid or the entry cannot be encoded or written.
 func (c *exportCache) store(key string, data []byte) (string, error) {
 	relative, err := cacheEntryPath(key, exportCacheEntrySuffix)
 	if err != nil {
 		return "", err
 	}
-	if err := c.write(relative, data); err != nil {
+	stored, err := c.exports.encode(data)
+	if err != nil {
+		return "", err
+	}
+	if err := c.write(relative, stored); err != nil {
 		return "", err
 	}
 	return filepath.Join(c.sandbox.Root(), relative), nil
 }
 
-// storeListing writes a persisted listing atomically.
+// storeListing writes a package listing and its inputs atomically.
 //
-// Takes key (string) which is the listing's key.
-// Takes data ([]byte) which is the encoded listing.
+// Takes key (string) which identifies the listing.
+// Takes entry (*export_cache_pwk.ListingEntry) which supplies the package and input
+// records.
 //
-// Returns error when the entry cannot be written.
-func (c *exportCache) storeListing(key string, data []byte) error {
+// Returns error when the key is invalid or the entry exceeds the limits or cannot be
+// encoded or written.
+func (c *exportCache) storeListing(key string, entry *export_cache_pwk.ListingEntry) error {
 	relative, err := cacheEntryPath(key, listingCacheEntrySuffix)
 	if err != nil {
 		return err
 	}
-	return c.write(relative, data)
+	listingEntryDefault.Ensure()
+	frame, err := export_cache_pwk.EncodeListingEntryWithOptions(nil, entry, cacheEncodeOptions)
+	if errors.Is(err, wire.ErrLimitExceeded) {
+		return fmt.Errorf("%w: persisted listing: %w", errExportCacheEntryTooLarge, err)
+	}
+	if err != nil {
+		return fmt.Errorf("encoding the persisted listing: %w", err)
+	}
+	if bound := storedFrameBound(int64(c.maxListingBytes)); int64(len(frame)) > bound {
+		return fmt.Errorf("%w: persisted listing of %d bytes, limit %d", errExportCacheEntryTooLarge, len(frame), bound)
+	}
+	stored, err := c.listingCodec.Encode(frame)
+	if err != nil {
+		return fmt.Errorf("compressing the persisted listing: %w", err)
+	}
+	return c.write(relative, stored)
 }
 
-// readListing reads a persisted listing and checks its checksum.
+// readListing reads and verifies a cached package listing.
 //
-// Takes key (string) which is the listing's key.
-// Takes maxBytes (int) which bounds the entry's size.
+// Takes key (string) which identifies the listing.
 //
-// Returns []byte which is the encoded listing.
-// Returns error when there is no such entry, it is too large or it is corrupt.
-func (c *exportCache) readListing(key string, maxBytes int) ([]byte, error) {
+// Returns export_cache_pwk.ListingEntry which holds the packages and their recorded
+// inputs.
+// Returns error when the key is invalid or the entry is missing, unreadable, oversized or
+// corrupt.
+func (c *exportCache) readListing(key string) (export_cache_pwk.ListingEntry, error) {
 	relative, err := cacheEntryPath(key, listingCacheEntrySuffix)
 	if err != nil {
-		return nil, err
+		return export_cache_pwk.ListingEntry{}, err
 	}
 	if !c.touch(relative) {
-		return nil, fs.ErrNotExist
+		return export_cache_pwk.ListingEntry{}, fs.ErrNotExist
 	}
-	info, err := c.sandbox.Stat(relative)
+	stored, _, err := c.sandbox.ReadFileLimit(relative, storedEntryBound(int64(c.maxListingBytes)))
+	if errors.Is(err, safedisk.ErrFileExceedsLimit) {
+		return export_cache_pwk.ListingEntry{}, fmt.Errorf("%w: persisted listing: %w", errGoListOutputTooLarge, err)
+	}
 	if err != nil {
-		return nil, fmt.Errorf("stating the persisted listing: %w", err)
+		return export_cache_pwk.ListingEntry{}, fmt.Errorf("reading the persisted listing: %w", err)
 	}
-	if info.Size() > int64(maxBytes)+int64(exportCacheEntryHeaderSize) {
-		return nil, fmt.Errorf("%w: persisted listing of %d bytes", errGoListOutputTooLarge, info.Size())
-	}
-	entry, err := c.sandbox.ReadFile(relative)
+	frame, err := c.listingCodec.Decode(stored)
 	if err != nil {
-		return nil, fmt.Errorf("reading the persisted listing: %w", err)
+		return export_cache_pwk.ListingEntry{}, corruptEntryError(err)
 	}
-	return exportCachePayload(entry)
+	listingEntryDefault.Ensure()
+	view, err := export_cache_pwk.OpenListingEntry(frame, nil)
+	if err != nil {
+		return export_cache_pwk.ListingEntry{}, corruptEntryError(err)
+	}
+	return view.Decode(), nil
 }
 
 // write writes an entry atomically under its shard directory.
@@ -233,10 +276,7 @@ func (c *exportCache) write(relative string, data []byte) error {
 		return fmt.Errorf("creating export cache entry: %w", err)
 	}
 	temporaryPath := c.sandbox.RelPath(temporary.Name())
-	_, writeErr := temporary.Write(exportCacheEntryHeader(data))
-	if writeErr == nil {
-		_, writeErr = temporary.Write(data)
-	}
+	_, writeErr := temporary.Write(data)
 	if closeErr := temporary.Close(); writeErr == nil {
 		writeErr = closeErr
 	}
@@ -248,35 +288,6 @@ func (c *exportCache) write(relative string, data []byte) error {
 		return fmt.Errorf("writing export cache entry: %w", writeErr)
 	}
 	return nil
-}
-
-// exportCacheEntryHeader returns the header an entry holding data opens with.
-//
-// Takes data ([]byte) which is the export data.
-//
-// Returns []byte which is the magic followed by the data's xxhash.
-func exportCacheEntryHeader(data []byte) []byte {
-	header := make([]byte, 0, exportCacheEntryHeaderSize)
-	header = append(header, exportCacheEntryMagic...)
-	return binary.LittleEndian.AppendUint64(header, xxhash.Sum64(data))
-}
-
-// exportCachePayload checks an entry's header and returns the export data it holds.
-//
-// Takes entry ([]byte) which is the entry's content.
-//
-// Returns []byte which is the export data, sharing entry's storage.
-// Returns error when the header or checksum does not match, wrapping
-// errExportCacheEntryCorrupt.
-func exportCachePayload(entry []byte) ([]byte, error) {
-	if len(entry) < exportCacheEntryHeaderSize || string(entry[:len(exportCacheEntryMagic)]) != exportCacheEntryMagic {
-		return nil, fmt.Errorf("%w: no header", errExportCacheEntryCorrupt)
-	}
-	data := entry[exportCacheEntryHeaderSize:]
-	if binary.LittleEndian.Uint64(entry[len(exportCacheEntryMagic):exportCacheEntryHeaderSize]) != xxhash.Sum64(data) {
-		return nil, fmt.Errorf("%w: checksum mismatch", errExportCacheEntryCorrupt)
-	}
-	return data, nil
 }
 
 // trimIfDue removes unused entries, oldest first, when the last trim was long enough ago,
@@ -361,9 +372,77 @@ func (c *exportCache) entries(ctx context.Context) ([]exportCacheEntry, int64, e
 	return entries, total, nil
 }
 
-// close releases the cache's sandbox.
+// close releases the cache's sandbox and compression codecs.
 func (c *exportCache) close() {
-	_ = c.sandbox.Close()
+	_ = errors.Join(c.exports.close(), c.listingCodec.Close(), c.sandbox.Close())
+}
+
+// exportEntryCodec reads and writes checksummed export data frames with optional
+// compression.
+//
+// Concurrency: The codec is safe for concurrent use.
+type exportEntryCodec struct {
+	// codec compresses and restores frames.
+	codec *framecompress.Codec
+
+	// maxEntryBytes bounds the export data of one entry.
+	maxEntryBytes int64
+}
+
+// encode wraps export data in an entry.
+//
+// Takes data ([]byte) which is the export data.
+//
+// Returns []byte which is the entry to store.
+// Returns error when the data is too large or cannot be encoded.
+func (e *exportEntryCodec) encode(data []byte) ([]byte, error) {
+	if int64(len(data)) > e.maxEntryBytes {
+		return nil, fmt.Errorf("%w: export data of %d bytes, limit %d", errExportCacheEntryTooLarge, len(data), e.maxEntryBytes)
+	}
+	exportEntryDefault.Ensure()
+	frame, err := export_cache_pwk.EncodeExportEntryWithOptions(nil, &export_cache_pwk.ExportEntry{Data: data}, cacheEncodeOptions)
+	if err != nil {
+		return nil, fmt.Errorf("encoding export cache entry: %w", err)
+	}
+	stored, err := e.codec.Encode(frame)
+	if err != nil {
+		return nil, fmt.Errorf("compressing export cache entry: %w", err)
+	}
+	return stored, nil
+}
+
+// decode verifies a stored entry before exposing the package's export data.
+//
+// Takes stored ([]byte) which holds the plain or compressed frame.
+//
+// Returns []byte which borrows the plain frame or the decompressed buffer.
+// Returns error which wraps errExportCacheEntryCorrupt for a cache miss caused by a
+// decoding or verification failure.
+func (e *exportEntryCodec) decode(stored []byte) ([]byte, error) {
+	frame, err := e.codec.Decode(stored)
+	if err != nil {
+		return nil, corruptEntryError(err)
+	}
+	exportEntryDefault.Ensure()
+	view, err := export_cache_pwk.OpenExportEntry(frame, nil)
+	if err != nil {
+		return nil, corruptEntryError(err)
+	}
+	return view.Data(), nil
+}
+
+// maxStoredBytes bounds the size on disk of an entry.
+//
+// Returns int64 which allows for framing and for data that compression cannot shrink.
+func (e *exportEntryCodec) maxStoredBytes() int64 {
+	return storedEntryBound(e.maxEntryBytes)
+}
+
+// close releases the compression codecs.
+//
+// Returns error when a codec fails to close.
+func (e *exportEntryCodec) close() error {
+	return e.codec.Close()
 }
 
 // exportCacheEntry is one entry found by a trim.
@@ -378,13 +457,12 @@ type exportCacheEntry struct {
 	size int64
 }
 
-// openExportCache opens the cache directory a load reads and writes export data in.
+// openExportCache opens the dependency cache for a package load.
 //
-// Takes options (LoadOptions) which names the directory and bounds its size.
+// Takes options (LoadOptions) which specify the cache directory and size limits.
 //
-// Returns *exportCache which is nil when the directory cannot be used, in which case
-// every dependency is checked from source.
-// Returns error when the directory cannot be opened.
+// Returns *exportCache which the caller must close, or nil on failure.
+// Returns error when the cache directory cannot be located or opened.
 func openExportCache(options LoadOptions) (*exportCache, error) {
 	directory := options.ExportCacheDirectory
 	if directory == "" {
@@ -398,12 +476,69 @@ func openExportCache(options LoadOptions) (*exportCache, error) {
 	if err != nil {
 		return nil, fmt.Errorf("opening the export cache: %w", err)
 	}
+	return newExportCache(sandbox, options), nil
+}
+
+// newExportCache builds a cache over an opened sandbox.
+//
+// Takes sandbox (safedisk.Sandbox) which holds the cache directory.
+// Takes options (LoadOptions) which bound the cache and its entries and choose whether
+// entries are compressed.
+//
+// Returns *exportCache which owns sandbox.
+func newExportCache(sandbox safedisk.Sandbox, options LoadOptions) *exportCache {
+	limits := options.resolvedLimits()
 	return &exportCache{
-		sandbox:  sandbox,
-		clock:    clock.RealClock(),
-		shards:   sync.Map{},
-		maxBytes: options.resolvedLimits().maxExportCacheBytes,
-	}, nil
+		sandbox:         sandbox,
+		clock:           clock.RealClock(),
+		exports:         newExportEntryCodec(options),
+		listingCodec:    framecompress.New(listingEntryDefault.Limits(), cacheCompression(options)),
+		shards:          sync.Map{},
+		maxBytes:        limits.maxExportCacheBytes,
+		maxListingBytes: limits.maxGoListOutputBytes,
+	}
+}
+
+// newExportEntryCodec configures an export data codec for a package load.
+//
+// Takes options (LoadOptions) which set the entry size and compression policy.
+//
+// Returns *exportEntryCodec which the caller must close.
+func newExportEntryCodec(options LoadOptions) *exportEntryCodec {
+	maxEntryBytes := options.resolvedLimits().maxExportEntryBytes
+	return &exportEntryCodec{
+		codec:         framecompress.New(exportEntryDefault.Limits(), cacheCompression(options)),
+		maxEntryBytes: maxEntryBytes,
+	}
+}
+
+// cacheCompression selects how to store new export data and listings.
+//
+// Takes options (LoadOptions) which may disable compression.
+//
+// Returns framecompress.Option which enables compression by default.
+func cacheCompression(options LoadOptions) framecompress.Option {
+	return framecompress.WithCompression(!options.DisableExportCacheCompression)
+}
+
+// storedFrameBound allows room for a cache frame's metadata.
+//
+// Takes payloadBytes (int64) which limits the payload size.
+//
+// Returns int64 which is the payload limit plus exportCacheFrameOverhead bytes.
+func storedFrameBound(payloadBytes int64) int64 {
+	return payloadBytes + exportCacheFrameOverhead
+}
+
+// storedEntryBound allows for compression that increases the frame size.
+//
+// Takes payloadBytes (int64) which limits the uncompressed payload size.
+//
+// Returns int64 which is the maximum stored entry size in bytes, including framing and
+// compression overhead.
+func storedEntryBound(payloadBytes int64) int64 {
+	frame := storedFrameBound(payloadBytes)
+	return frame + frame/exportCacheCompressionSlackDivisor + exportCacheFrameOverhead
 }
 
 // cacheEntryPath names a key's entry relative to the cache directory.
@@ -418,4 +553,13 @@ func cacheEntryPath(key, suffix string) (string, error) {
 		return "", errExportCacheKeyInvalid
 	}
 	return filepath.Join(key[:exportCacheShardLength], key+suffix), nil
+}
+
+// corruptEntryError marks a verification failure as a corrupt entry.
+//
+// Takes err (error) which is the failure.
+//
+// Returns error which wraps errExportCacheEntryCorrupt and err.
+func corruptEntryError(err error) error {
+	return fmt.Errorf("%w: %w", errExportCacheEntryCorrupt, err)
 }

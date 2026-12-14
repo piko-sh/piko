@@ -21,6 +21,8 @@ package registry_domain
 import (
 	"context"
 	"fmt"
+	"os"
+	"os/exec"
 	"strings"
 	"sync"
 	"testing"
@@ -399,13 +401,16 @@ func TestSeedDigest_OrderIndependentAndContentSensitive(t *testing.T) {
 	a := makeReleaseArtefact("a", "rel-1")
 	b := makeReleaseArtefact("b", "rel-1")
 
-	forward := SeedDigest([]*registry_dto.ArtefactMeta{a, b})
-	reversed := SeedDigest([]*registry_dto.ArtefactMeta{b, a})
+	forward, err := SeedDigest([]*registry_dto.ArtefactMeta{a, b})
+	require.NoError(t, err)
+	reversed, err := SeedDigest([]*registry_dto.ArtefactMeta{b, a})
+	require.NoError(t, err)
 	assert.Equal(t, forward, reversed, "the digest must not depend on artefact order")
 
 	changed := makeReleaseArtefact("a", "rel-1")
 	changed.ActualVariants[0].ContentHash = "different"
-	divergent := SeedDigest([]*registry_dto.ArtefactMeta{changed, b})
+	divergent, err := SeedDigest([]*registry_dto.ArtefactMeta{changed, b})
+	require.NoError(t, err)
 	assert.NotEqual(t, forward, divergent, "a content change must change the digest")
 }
 
@@ -576,4 +581,215 @@ func TestReplaceRelease_ValidationAndUnsupportedOverlay(t *testing.T) {
 	outcome, err = ReplaceRelease(t.Context(), newFakeReleaseStore(), "", "digest-1", nil, time.Unix(100, 0))
 	require.Error(t, err)
 	assert.Equal(t, PublishOutcomeUnsupported, outcome)
+}
+
+const (
+	goldenSeedDigest            = "1245c818cf46dd41176723b4ed4564306b0d8e70731f19ca3d4a73d35df98303"
+	seedDigestHelperEnvironment = "PIKO_SEED_DIGEST_HELPER"
+)
+
+func goldenSeedArtefacts(customTagOrder []string) []*registry_dto.ArtefactMeta {
+	created := time.Unix(1_700_000_000, 0)
+	duration := 4.5
+
+	tags := registry_dto.Tags{}
+	tags.SetByName("mimeType", "image/webp")
+	for _, key := range customTagOrder {
+		tags.SetByName(key, "value-"+key)
+	}
+
+	parameters := registry_dto.ProfileParams{}
+	for _, key := range customTagOrder {
+		parameters.SetByName("param-"+key, key)
+	}
+	parameters.SetByName("width", "320")
+
+	return []*registry_dto.ArtefactMeta{
+		{
+			ID:         "assets/hero.png",
+			ReleaseID:  "rel-golden",
+			SourcePath: "assets/hero.png",
+			CreatedAt:  created,
+			UpdatedAt:  created,
+			DesiredProfiles: []registry_dto.NamedProfile{{
+				Name: "thumb",
+				Profile: registry_dto.DesiredProfile{
+					Priority:       registry_dto.PriorityWant,
+					CapabilityName: "image-transform",
+					Params:         parameters,
+					DependsOn:      registry_dto.DependenciesFromSlice([]string{"source"}),
+				},
+			}},
+			ActualVariants: []registry_dto.Variant{
+				{
+					CreatedAt:        created,
+					MetadataTags:     tags,
+					VariantID:        "source",
+					StorageKey:       "blobs/hero",
+					StorageBackendID: "local",
+					MimeType:         "image/png",
+					ContentHash:      "hash-hero",
+					Status:           registry_dto.VariantStatusReady,
+					Origin:           registry_dto.VariantOriginBuild,
+					SizeBytes:        2048,
+					Producer:         registry_dto.ProducerBuild,
+					Kind:             registry_dto.KindSource,
+				},
+				{
+					CreatedAt:        created,
+					VariantID:        "thumb",
+					StorageKey:       "blobs/hero-thumb",
+					StorageBackendID: "local",
+					MimeType:         "video/mp4",
+					ContentHash:      "hash-thumb",
+					Status:           registry_dto.VariantStatusReady,
+					InputFingerprint: "fingerprint",
+					SizeBytes:        10,
+					Producer:         registry_dto.ProducerBuild,
+					Kind:             registry_dto.KindDerived,
+					Transform: registry_dto.VariantTransform{
+						ParentVariantID:   "source",
+						ParentContentHash: "hash-hero",
+						CapabilityName:    "image-transform",
+						Params:            parameters,
+						CapabilityVersion: 2,
+					},
+					Chunks: []registry_dto.VariantChunk{{
+						CreatedAt:        created,
+						DurationSeconds:  &duration,
+						ChunkID:          "chunk-0",
+						StorageKey:       "blobs/hero-thumb/0",
+						StorageBackendID: "local",
+						MimeType:         "video/mp2t",
+						SizeBytes:        10,
+					}},
+				},
+			},
+		},
+		{
+			ID:         "pages/index.pk",
+			ReleaseID:  "rel-golden",
+			SourcePath: "pages/index.pk",
+			CreatedAt:  created,
+			UpdatedAt:  created,
+		},
+	}
+}
+
+func TestSeedDigest_GoldenValue(t *testing.T) {
+	t.Parallel()
+
+	got, err := SeedDigest(goldenSeedArtefacts([]string{"alpha", "beta", "gamma"}))
+	require.NoError(t, err)
+	assert.Equal(t, goldenSeedDigest, got,
+		"the seed digest of a fixed input changed; every published release would look like a different build")
+}
+
+func TestSeedDigest_StableAcrossRepeatedEncodes(t *testing.T) {
+	t.Parallel()
+
+	first, err := SeedDigest(goldenSeedArtefacts([]string{"alpha", "beta", "gamma"}))
+	require.NoError(t, err)
+	for range 50 {
+		got, iterErr := SeedDigest(goldenSeedArtefacts([]string{"alpha", "beta", "gamma"}))
+		require.NoError(t, iterErr)
+		assert.Equal(t, first, got)
+	}
+}
+
+func TestSeedDigest_IndependentOfMapInsertionOrder(t *testing.T) {
+	t.Parallel()
+
+	orders := [][]string{
+		{"alpha", "beta", "gamma"},
+		{"gamma", "beta", "alpha"},
+		{"beta", "gamma", "alpha"},
+	}
+	expected, err := SeedDigest(goldenSeedArtefacts(orders[0]))
+	require.NoError(t, err)
+	for _, order := range orders[1:] {
+		got, orderErr := SeedDigest(goldenSeedArtefacts(order))
+		require.NoError(t, orderErr)
+		assert.Equal(t, expected, got, "insertion order %v", order)
+	}
+}
+
+func TestSeedDigest_IgnoresReleaseStampAndNilEntries(t *testing.T) {
+	t.Parallel()
+
+	stamped := goldenSeedArtefacts([]string{"alpha", "beta", "gamma"})
+	unstamped := goldenSeedArtefacts([]string{"alpha", "beta", "gamma"})
+	for _, artefact := range unstamped {
+		artefact.ReleaseID = ""
+	}
+	unstamped = append(unstamped, nil)
+
+	stampedDigest, err := SeedDigest(stamped)
+	require.NoError(t, err)
+	unstampedDigest, err := SeedDigest(unstamped)
+	require.NoError(t, err)
+	assert.Equal(t, stampedDigest, unstampedDigest)
+}
+
+func TestSeedDigest_DistinguishesDurationZeroFromUnknown(t *testing.T) {
+	t.Parallel()
+
+	known := goldenSeedArtefacts([]string{"alpha"})
+	unknown := goldenSeedArtefacts([]string{"alpha"})
+	zero := 0.0
+	known[0].ActualVariants[1].Chunks[0].DurationSeconds = &zero
+	unknown[0].ActualVariants[1].Chunks[0].DurationSeconds = nil
+
+	knownDigest, err := SeedDigest(known)
+	require.NoError(t, err)
+	unknownDigest, err := SeedDigest(unknown)
+	require.NoError(t, err)
+	assert.NotEqual(t, knownDigest, unknownDigest)
+}
+
+func TestSeedDigest_RejectsUnencodableLayer(t *testing.T) {
+	t.Parallel()
+
+	bad := []*registry_dto.ArtefactMeta{{ID: "bad\xff"}}
+
+	sum, err := SeedDigest(bad)
+	require.Error(t, err)
+	assert.Empty(t, sum)
+}
+
+func TestSeedDigest_StableAcrossProcesses(t *testing.T) {
+	t.Parallel()
+
+	if testing.Short() {
+		t.Skip("starts a subprocess")
+	}
+
+	executable, err := os.Executable()
+	require.NoError(t, err)
+
+	command := exec.CommandContext(t.Context(), executable, "-test.run=^TestSeedDigest_SubprocessHelper$", "-test.count=1")
+	command.Env = append(os.Environ(), seedDigestHelperEnvironment+"=1")
+	output, err := command.Output()
+	require.NoError(t, err, "the helper process failed")
+
+	var subprocessDigest string
+	for line := range strings.SplitSeq(string(output), "\n") {
+		if digest, found := strings.CutPrefix(line, "seed-digest="); found {
+			subprocessDigest = digest
+		}
+	}
+	require.NotEmpty(t, subprocessDigest, "the helper process printed no digest: %s", output)
+	expected, err := SeedDigest(goldenSeedArtefacts([]string{"gamma", "alpha", "beta"}))
+	require.NoError(t, err)
+	assert.Equal(t, expected, subprocessDigest)
+}
+
+func TestSeedDigest_SubprocessHelper(t *testing.T) {
+	if os.Getenv(seedDigestHelperEnvironment) != "1" {
+		t.Skip("only runs as the helper of TestSeedDigest_StableAcrossProcesses")
+	}
+
+	sum, err := SeedDigest(goldenSeedArtefacts([]string{"beta", "gamma", "alpha"}))
+	require.NoError(t, err)
+	_, _ = os.Stdout.WriteString("seed-digest=" + sum + "\n")
 }

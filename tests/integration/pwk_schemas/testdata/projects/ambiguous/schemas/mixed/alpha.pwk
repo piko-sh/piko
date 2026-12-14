@@ -1,0 +1,8 @@
+package mixed
+
+schema mixed
+
+@root
+type Alpha record {
+    ID uint64
+}

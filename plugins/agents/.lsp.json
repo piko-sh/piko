@@ -3,7 +3,8 @@
     "command": "pikopls",
     "extensionToLanguage": {
       ".pk": "piko",
-      ".pkc": "piko"
+      ".pkc": "piko",
+      ".pwk": "periwinkle"
     },
     "initializationOptions": {
       "goBridge": true

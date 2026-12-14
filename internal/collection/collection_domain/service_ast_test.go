@@ -24,6 +24,7 @@ import (
 	"go/token"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko/internal/collection/collection_dto"
@@ -51,9 +52,7 @@ func TestCapitalize(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			result := capitalise(tc.input)
-			if result != tc.expect {
-				t.Errorf("capitalise(%q) = %q, want %q", tc.input, result, tc.expect)
-			}
+			assert.Equal(t, tc.expect, result, "capitalise(%q)", tc.input)
 		})
 	}
 }
@@ -63,165 +62,101 @@ func TestValueToASTExpr(t *testing.T) {
 
 	t.Run("Nil", func(t *testing.T) {
 		expression, err := service.valueToASTExpr(context.Background(), nil)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		require.NoError(t, err)
 		identifier, ok := expression.(*ast.Ident)
-		if !ok {
-			t.Fatalf("expected *ast.Ident, got %T", expression)
-		}
-		if identifier.Name != "nil" {
-			t.Errorf("expected 'nil', got %q", identifier.Name)
-		}
+		require.True(t, ok, "expected *ast.Ident, got %T", expression)
+		assert.Equal(t, "nil", identifier.Name)
 	})
 
 	t.Run("String", func(t *testing.T) {
 		expression, err := service.valueToASTExpr(context.Background(), "hello")
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		require.NoError(t, err)
 		lit, ok := expression.(*ast.BasicLit)
-		if !ok {
-			t.Fatalf("expected *ast.BasicLit, got %T", expression)
-		}
-		if lit.Kind != token.STRING {
-			t.Errorf("expected STRING token, got %v", lit.Kind)
-		}
-		if lit.Value != `"hello"` {
-			t.Errorf("expected %q, got %q", `"hello"`, lit.Value)
-		}
+		require.True(t, ok, "expected *ast.BasicLit, got %T", expression)
+		assert.Equal(t, token.STRING, lit.Kind)
+		assert.Equal(t, `"hello"`, lit.Value)
 	})
 
 	t.Run("Int", func(t *testing.T) {
 		expression, err := service.valueToASTExpr(context.Background(), 42)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		require.NoError(t, err)
 		lit, ok := expression.(*ast.BasicLit)
-		if !ok {
-			t.Fatalf("expected *ast.BasicLit, got %T", expression)
-		}
-		if lit.Kind != token.INT {
-			t.Errorf("expected INT token, got %v", lit.Kind)
-		}
-		if lit.Value != "42" {
-			t.Errorf("expected '42', got %q", lit.Value)
-		}
+		require.True(t, ok, "expected *ast.BasicLit, got %T", expression)
+		assert.Equal(t, token.INT, lit.Kind)
+		assert.Equal(t, "42", lit.Value)
 	})
 
 	t.Run("Int64", func(t *testing.T) {
 		expression, err := service.valueToASTExpr(context.Background(), int64(100))
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		require.NoError(t, err)
 		lit, ok := expression.(*ast.BasicLit)
 		require.True(t, ok, "expected expression to be *ast.BasicLit")
-		if lit.Kind != token.INT {
-			t.Errorf("expected INT token, got %v", lit.Kind)
-		}
+		assert.Equal(t, token.INT, lit.Kind)
 	})
 
 	t.Run("Uint", func(t *testing.T) {
 		expression, err := service.valueToASTExpr(context.Background(), uint(10))
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		require.NoError(t, err)
 		lit, ok := expression.(*ast.BasicLit)
 		require.True(t, ok, "expected expression to be *ast.BasicLit")
-		if lit.Kind != token.INT {
-			t.Errorf("expected INT token, got %v", lit.Kind)
-		}
+		assert.Equal(t, token.INT, lit.Kind)
 	})
 
 	t.Run("Float64", func(t *testing.T) {
 		expression, err := service.valueToASTExpr(context.Background(), 3.14)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		require.NoError(t, err)
 		lit, ok := expression.(*ast.BasicLit)
 		require.True(t, ok, "expected expression to be *ast.BasicLit")
-		if lit.Kind != token.FLOAT {
-			t.Errorf("expected FLOAT token, got %v", lit.Kind)
-		}
+		assert.Equal(t, token.FLOAT, lit.Kind)
 	})
 
 	t.Run("Float32", func(t *testing.T) {
 		expression, err := service.valueToASTExpr(context.Background(), float32(2.5))
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		require.NoError(t, err)
 		lit, ok := expression.(*ast.BasicLit)
 		require.True(t, ok, "expected expression to be *ast.BasicLit")
-		if lit.Kind != token.FLOAT {
-			t.Errorf("expected FLOAT token, got %v", lit.Kind)
-		}
+		assert.Equal(t, token.FLOAT, lit.Kind)
 	})
 
 	t.Run("BoolTrue", func(t *testing.T) {
 		expression, err := service.valueToASTExpr(context.Background(), true)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		require.NoError(t, err)
 		identifier, ok := expression.(*ast.Ident)
 		require.True(t, ok, "expected expression to be *ast.Ident")
-		if identifier.Name != "true" {
-			t.Errorf("expected 'true', got %q", identifier.Name)
-		}
+		assert.Equal(t, "true", identifier.Name)
 	})
 
 	t.Run("BoolFalse", func(t *testing.T) {
 		expression, err := service.valueToASTExpr(context.Background(), false)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		require.NoError(t, err)
 		identifier, ok := expression.(*ast.Ident)
 		require.True(t, ok, "expected expression to be *ast.Ident")
-		if identifier.Name != "false" {
-			t.Errorf("expected 'false', got %q", identifier.Name)
-		}
+		assert.Equal(t, "false", identifier.Name)
 	})
 
 	t.Run("SliceOfAny", func(t *testing.T) {
 		expression, err := service.valueToASTExpr(context.Background(), []any{"a", "b"})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		require.NoError(t, err)
 		comp, ok := expression.(*ast.CompositeLit)
-		if !ok {
-			t.Fatalf("expected *ast.CompositeLit, got %T", expression)
-		}
-		if len(comp.Elts) != 2 {
-			t.Errorf("expected 2 elements, got %d", len(comp.Elts))
-		}
+		require.True(t, ok, "expected *ast.CompositeLit, got %T", expression)
+		assert.Len(t, comp.Elts, 2)
 	})
 
 	t.Run("MapStringAny", func(t *testing.T) {
 		expression, err := service.valueToASTExpr(context.Background(), map[string]any{"key": "value"})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		require.NoError(t, err)
 		comp, ok := expression.(*ast.CompositeLit)
-		if !ok {
-			t.Fatalf("expected *ast.CompositeLit, got %T", expression)
-		}
-		if len(comp.Elts) != 1 {
-			t.Errorf("expected 1 key-value pair, got %d", len(comp.Elts))
-		}
+		require.True(t, ok, "expected *ast.CompositeLit, got %T", expression)
+		assert.Len(t, comp.Elts, 1, "expected 1 key-value pair")
 	})
 
 	t.Run("UnsupportedTypeFallback", func(t *testing.T) {
 		type custom struct{ X int }
 		expression, err := service.valueToASTExpr(context.Background(), custom{X: 5})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		require.NoError(t, err)
 		lit, ok := expression.(*ast.BasicLit)
-		if !ok {
-			t.Fatalf("expected *ast.BasicLit (fallback string), got %T", expression)
-		}
-		if lit.Kind != token.STRING {
-			t.Errorf("expected STRING token, got %v", lit.Kind)
-		}
+		require.True(t, ok, "expected *ast.BasicLit (fallback string), got %T", expression)
+		assert.Equal(t, token.STRING, lit.Kind)
 	})
 }
 
@@ -233,16 +168,10 @@ func TestBuildItemLiteral(t *testing.T) {
 			Metadata: map[string]any{"title": "Hello"},
 		}
 		expression, err := service.buildItemLiteral(context.Background(), item)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		require.NoError(t, err)
 		comp, ok := expression.(*ast.CompositeLit)
-		if !ok {
-			t.Fatalf("expected *ast.CompositeLit, got %T", expression)
-		}
-		if len(comp.Elts) != 1 {
-			t.Errorf("expected 1 field (Title), got %d", len(comp.Elts))
-		}
+		require.True(t, ok, "expected *ast.CompositeLit, got %T", expression)
+		assert.Len(t, comp.Elts, 1, "expected 1 field (Title)")
 	})
 
 	t.Run("MultipleFieldsSorted", func(t *testing.T) {
@@ -250,14 +179,10 @@ func TestBuildItemLiteral(t *testing.T) {
 			Metadata: map[string]any{"zebra": "z", "alpha": "a"},
 		}
 		expression, err := service.buildItemLiteral(context.Background(), item)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		require.NoError(t, err)
 		comp, ok := expression.(*ast.CompositeLit)
 		require.True(t, ok, "expected expression to be *ast.CompositeLit")
-		if len(comp.Elts) < 2 {
-			t.Fatalf("expected at least 2 fields, got %d", len(comp.Elts))
-		}
+		require.GreaterOrEqual(t, len(comp.Elts), 2, "expected at least 2 fields")
 		firstKV, ok := comp.Elts[0].(*ast.KeyValueExpr)
 		require.True(t, ok, "expected comp.Elts[0] to be *ast.KeyValueExpr")
 		firstIdent, ok := firstKV.Key.(*ast.Ident)
@@ -266,11 +191,7 @@ func TestBuildItemLiteral(t *testing.T) {
 		require.True(t, ok, "expected comp.Elts[1] to be *ast.KeyValueExpr")
 		secondIdent, ok := secondKV.Key.(*ast.Ident)
 		require.True(t, ok, "expected secondKV.Key to be *ast.Ident")
-		first := firstIdent.Name
-		second := secondIdent.Name
-		if first != "Alpha" || second != "Zebra" {
-			t.Errorf("expected sorted keys [Alpha, Zebra], got [%s, %s]", first, second)
-		}
+		assert.Equal(t, []string{"Alpha", "Zebra"}, []string{firstIdent.Name, secondIdent.Name}, "expected sorted keys")
 	})
 
 	t.Run("InternalKeysFiltered", func(t *testing.T) {
@@ -284,9 +205,7 @@ func TestBuildItemLiteral(t *testing.T) {
 			},
 		}
 		expression, err := service.buildItemLiteral(context.Background(), item)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		require.NoError(t, err)
 		comp, ok := expression.(*ast.CompositeLit)
 		require.True(t, ok, "expected expression to be *ast.CompositeLit")
 		for _, elt := range comp.Elts {
@@ -296,9 +215,7 @@ func TestBuildItemLiteral(t *testing.T) {
 			require.True(t, ok, "expected kv.Key to be *ast.Ident")
 			name := identifier.Name
 			for internalKey := range internalMetadataKeys {
-				if name == capitalise(internalKey) {
-					t.Errorf("internal key %q should be filtered out", name)
-				}
+				assert.NotEqual(t, capitalise(internalKey), name, "internal key %q should be filtered out", name)
 			}
 		}
 	})
@@ -309,9 +226,7 @@ func TestBuildItemLiteral(t *testing.T) {
 			Metadata: map[string]any{"title": "Test"},
 		}
 		expression, err := service.buildItemLiteral(context.Background(), item)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		require.NoError(t, err)
 		comp, ok := expression.(*ast.CompositeLit)
 		require.True(t, ok, "expected expression to be *ast.CompositeLit")
 		found := false
@@ -324,9 +239,7 @@ func TestBuildItemLiteral(t *testing.T) {
 				found = true
 			}
 		}
-		if !found {
-			t.Error("expected Slug field to be added")
-		}
+		assert.True(t, found, "expected Slug field to be added")
 	})
 
 	t.Run("URLAddedIfMissing", func(t *testing.T) {
@@ -335,9 +248,7 @@ func TestBuildItemLiteral(t *testing.T) {
 			Metadata: map[string]any{"title": "Test"},
 		}
 		expression, err := service.buildItemLiteral(context.Background(), item)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		require.NoError(t, err)
 		comp, ok := expression.(*ast.CompositeLit)
 		require.True(t, ok, "expected expression to be *ast.CompositeLit")
 		found := false
@@ -350,9 +261,7 @@ func TestBuildItemLiteral(t *testing.T) {
 				found = true
 			}
 		}
-		if !found {
-			t.Error("expected URL field to be added")
-		}
+		assert.True(t, found, "expected URL field to be added")
 	})
 
 	t.Run("SlugNotDuplicatedIfInMetadata", func(t *testing.T) {
@@ -361,9 +270,7 @@ func TestBuildItemLiteral(t *testing.T) {
 			Metadata: map[string]any{"slug": "from-metadata"},
 		}
 		expression, err := service.buildItemLiteral(context.Background(), item)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		require.NoError(t, err)
 		comp, ok := expression.(*ast.CompositeLit)
 		require.True(t, ok, "expected expression to be *ast.CompositeLit")
 		slugCount := 0
@@ -376,9 +283,7 @@ func TestBuildItemLiteral(t *testing.T) {
 				slugCount++
 			}
 		}
-		if slugCount != 1 {
-			t.Errorf("expected exactly 1 Slug field, got %d", slugCount)
-		}
+		assert.Equal(t, 1, slugCount, "expected exactly 1 Slug field")
 	})
 }
 
@@ -388,14 +293,10 @@ func TestBuildSliceLiteral(t *testing.T) {
 
 	t.Run("Empty", func(t *testing.T) {
 		expression, err := service.buildSliceLiteral(context.Background(), targetType, nil)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		require.NoError(t, err)
 		comp, ok := expression.(*ast.CompositeLit)
 		require.True(t, ok, "expected expression to be *ast.CompositeLit")
-		if len(comp.Elts) != 0 {
-			t.Errorf("expected 0 elements, got %d", len(comp.Elts))
-		}
+		assert.Empty(t, comp.Elts)
 	})
 
 	t.Run("SingleItem", func(t *testing.T) {
@@ -403,14 +304,10 @@ func TestBuildSliceLiteral(t *testing.T) {
 			{Metadata: map[string]any{"title": "First"}},
 		}
 		expression, err := service.buildSliceLiteral(context.Background(), targetType, items)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		require.NoError(t, err)
 		comp, ok := expression.(*ast.CompositeLit)
 		require.True(t, ok, "expected expression to be *ast.CompositeLit")
-		if len(comp.Elts) != 1 {
-			t.Errorf("expected 1 element, got %d", len(comp.Elts))
-		}
+		assert.Len(t, comp.Elts, 1)
 	})
 
 	t.Run("MultipleItems", func(t *testing.T) {
@@ -420,21 +317,15 @@ func TestBuildSliceLiteral(t *testing.T) {
 			{Metadata: map[string]any{"title": "Third"}},
 		}
 		expression, err := service.buildSliceLiteral(context.Background(), targetType, items)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		require.NoError(t, err)
 		comp, ok := expression.(*ast.CompositeLit)
 		require.True(t, ok, "expected expression to be *ast.CompositeLit")
-		if len(comp.Elts) != 3 {
-			t.Errorf("expected 3 elements, got %d", len(comp.Elts))
-		}
+		assert.Len(t, comp.Elts, 3)
 		arrType, ok := comp.Type.(*ast.ArrayType)
 		require.True(t, ok, "expected comp.Type to be *ast.ArrayType")
 		arrEltIdent, ok := arrType.Elt.(*ast.Ident)
 		require.True(t, ok, "expected arrType.Elt to be *ast.Ident")
-		if arrEltIdent.Name != "Post" {
-			t.Errorf("expected element type 'Post', got %q", arrEltIdent.Name)
-		}
+		assert.Equal(t, "Post", arrEltIdent.Name, "expected element type 'Post'")
 	})
 }
 
@@ -443,26 +334,18 @@ func TestCreateSliceLit(t *testing.T) {
 
 	t.Run("Empty", func(t *testing.T) {
 		expression, err := service.createSliceLit(context.Background(), []any{})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		require.NoError(t, err)
 		comp, ok := expression.(*ast.CompositeLit)
 		require.True(t, ok, "expected expression to be *ast.CompositeLit")
-		if len(comp.Elts) != 0 {
-			t.Errorf("expected 0 elements, got %d", len(comp.Elts))
-		}
+		assert.Empty(t, comp.Elts)
 	})
 
 	t.Run("Nested", func(t *testing.T) {
 		expression, err := service.createSliceLit(context.Background(), []any{"a", 1, true})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		require.NoError(t, err)
 		comp, ok := expression.(*ast.CompositeLit)
 		require.True(t, ok, "expected expression to be *ast.CompositeLit")
-		if len(comp.Elts) != 3 {
-			t.Errorf("expected 3 elements, got %d", len(comp.Elts))
-		}
+		assert.Len(t, comp.Elts, 3)
 	})
 }
 
@@ -471,97 +354,67 @@ func TestCreateMapLit(t *testing.T) {
 
 	t.Run("Empty", func(t *testing.T) {
 		expression, err := service.createMapLit(context.Background(), map[string]any{})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		require.NoError(t, err)
 		comp, ok := expression.(*ast.CompositeLit)
 		require.True(t, ok, "expected expression to be *ast.CompositeLit")
-		if len(comp.Elts) != 0 {
-			t.Errorf("expected 0 pairs, got %d", len(comp.Elts))
-		}
+		assert.Empty(t, comp.Elts)
 	})
 
 	t.Run("SortedKeys", func(t *testing.T) {
 		expression, err := service.createMapLit(context.Background(), map[string]any{"z": 1, "a": 2, "m": 3})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		require.NoError(t, err)
 		comp, ok := expression.(*ast.CompositeLit)
 		require.True(t, ok, "expected expression to be *ast.CompositeLit")
-		if len(comp.Elts) != 3 {
-			t.Fatalf("expected 3 pairs, got %d", len(comp.Elts))
-		}
+		require.Len(t, comp.Elts, 3)
 		firstKV, ok := comp.Elts[0].(*ast.KeyValueExpr)
 		require.True(t, ok, "expected comp.Elts[0] to be *ast.KeyValueExpr")
 		firstKeyLit, ok := firstKV.Key.(*ast.BasicLit)
 		require.True(t, ok, "expected firstKV.Key to be *ast.BasicLit")
-		if firstKeyLit.Value != `"a"` {
-			t.Errorf("expected first key '\"a\"', got %s", firstKeyLit.Value)
-		}
+		assert.Equal(t, `"a"`, firstKeyLit.Value, "expected first key")
 	})
 
 	t.Run("NestedValues", func(t *testing.T) {
 		expression, err := service.createMapLit(context.Background(), map[string]any{
 			"nested": map[string]any{"inner": "value"},
 		})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		require.NoError(t, err)
 		comp, ok := expression.(*ast.CompositeLit)
 		require.True(t, ok, "expected expression to be *ast.CompositeLit")
-		if len(comp.Elts) != 1 {
-			t.Errorf("expected 1 pair, got %d", len(comp.Elts))
-		}
+		assert.Len(t, comp.Elts, 1)
 	})
 }
 
 func TestLiteralConstructors(t *testing.T) {
 	t.Run("CreateNilIdent", func(t *testing.T) {
 		identifier := createNilIdent()
-		if identifier.Name != "nil" {
-			t.Errorf("expected 'nil', got %q", identifier.Name)
-		}
+		assert.Equal(t, "nil", identifier.Name)
 	})
 
 	t.Run("CreateStringLit", func(t *testing.T) {
 		lit := createStringLit("test")
-		if lit.Kind != token.STRING {
-			t.Errorf("expected STRING, got %v", lit.Kind)
-		}
-		if lit.Value != `"test"` {
-			t.Errorf("expected '\"test\"', got %s", lit.Value)
-		}
+		assert.Equal(t, token.STRING, lit.Kind)
+		assert.Equal(t, `"test"`, lit.Value)
 	})
 
 	t.Run("CreateIntLit", func(t *testing.T) {
 		lit := createIntLit(42)
-		if lit.Kind != token.INT {
-			t.Errorf("expected INT, got %v", lit.Kind)
-		}
-		if lit.Value != "42" {
-			t.Errorf("expected '42', got %s", lit.Value)
-		}
+		assert.Equal(t, token.INT, lit.Kind)
+		assert.Equal(t, "42", lit.Value)
 	})
 
 	t.Run("CreateFloatLit", func(t *testing.T) {
 		lit := createFloatLit(3.14)
-		if lit.Kind != token.FLOAT {
-			t.Errorf("expected FLOAT, got %v", lit.Kind)
-		}
+		assert.Equal(t, token.FLOAT, lit.Kind)
 	})
 
 	t.Run("CreateBoolIdent_True", func(t *testing.T) {
 		identifier := createBoolIdent(true)
-		if identifier.Name != "true" {
-			t.Errorf("expected 'true', got %q", identifier.Name)
-		}
+		assert.Equal(t, "true", identifier.Name)
 	})
 
 	t.Run("CreateBoolIdent_False", func(t *testing.T) {
 		identifier := createBoolIdent(false)
-		if identifier.Name != "false" {
-			t.Errorf("expected 'false', got %q", identifier.Name)
-		}
+		assert.Equal(t, "false", identifier.Name)
 	})
 }
 
@@ -569,21 +422,15 @@ func TestCreateKeyValuePair(t *testing.T) {
 	kv := createKeyValuePair("Title", createStringLit("Hello"))
 	keyIdent, ok := kv.Key.(*ast.Ident)
 	require.True(t, ok, "expected kv.Key to be *ast.Ident")
-	if keyIdent.Name != "Title" {
-		t.Errorf("expected key 'Title', got %q", keyIdent.Name)
-	}
+	assert.Equal(t, "Title", keyIdent.Name)
 	lit, ok := kv.Value.(*ast.BasicLit)
 	require.True(t, ok, "expected kv.Value to be *ast.BasicLit")
-	if lit.Value != `"Hello"` {
-		t.Errorf("expected value '\"Hello\"', got %s", lit.Value)
-	}
+	assert.Equal(t, `"Hello"`, lit.Value)
 }
 
 func TestCreateFallbackStringLit(t *testing.T) {
 	service := newTestCollectionService(t)
 	type custom struct{ X int }
 	lit := service.createFallbackStringLit(context.Background(), custom{X: 5})
-	if lit.Kind != token.STRING {
-		t.Errorf("expected STRING, got %v", lit.Kind)
-	}
+	assert.Equal(t, token.STRING, lit.Kind)
 }

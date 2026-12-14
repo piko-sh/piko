@@ -144,3 +144,10 @@ func TestWithWorkBudgetKeepsSuppliedLoaderAndEncoder(t *testing.T) {
 	supplied := NewTypeBuilder(inspector_dto.Config{BaseDir: "/project", ModuleName: "example.com/project"}, WithEncoder(custom), WithWorkBudget(budget))
 	assert.Same(t, custom, supplied.encoder)
 }
+
+func TestConfigLoadOptionsCarryTheExportCacheCompressionSetting(t *testing.T) {
+	t.Parallel()
+
+	assert.False(t, configLoadOptions(t.Context(), inspector_dto.Config{}, nil).DisableExportCacheCompression)
+	assert.True(t, configLoadOptions(t.Context(), inspector_dto.Config{DisableExportCacheCompression: true}, nil).DisableExportCacheCompression)
+}

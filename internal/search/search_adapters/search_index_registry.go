@@ -19,121 +19,184 @@
 package search_adapters
 
 import (
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
 	"sync"
 
 	"piko.sh/piko/internal/search/search_domain"
+	"piko.sh/piko/internal/search/search_dto"
 )
 
 var (
-	// searchIndexRegistry stores all search index data as binary blobs.
-	//
-	// This is the internal registry populated by generated code during package
-	// initialisation via //go:embed directives. Each collection can have multiple search
-	// indexes (Fast mode and Smart mode).
-	//
-	// Design:
-	//   - Zero-copy access (data lives in read-only memory segment)
-	//   - O(log n) term lookups via binary search
-	//   - Supports dual-mode indexing (Fast + Smart)
-	//
-	// Thread-safety: Safe for concurrent reads after initialisation.
+	// searchIndexRegistry stores indexes by collection and mode for concurrent access.
 	searchIndexRegistry = struct {
-		// indexes maps collectionName -> mode -> binary blob.
-		indexes map[string]map[string][]byte
+		// indexes groups entries by collection name and then by search mode.
+		indexes map[string]map[string]*searchIndexEntry
+
+		// readerOptions configures the readers opened for entries registered later.
+		readerOptions searchIndexReaderSettings
 
 		mu sync.RWMutex
 	}{
-		indexes: make(map[string]map[string][]byte),
+		indexes:       make(map[string]map[string]*searchIndexEntry),
+		readerOptions: defaultSearchIndexReaderSettings(),
 	}
+
+	// errInvalidSearchMode is returned when a mode name is not fast or smart.
+	errInvalidSearchMode = errors.New("invalid search mode")
+
+	// errSearchIndexNotFound is returned when no index is registered for a collection or
+	// mode.
+	errSearchIndexNotFound = errors.New("search index not found")
 )
 
-// RegisterSearchIndex registers a binary search index blob for a collection.
+// searchIndexReaderSettings holds the settings used when registered indexes are opened.
+type searchIndexReaderSettings struct {
+	// maxPrefixTerms bounds the number of prefix matches a reader returns.
+	maxPrefixTerms int
+}
+
+// searchIndexEntry caches the reader or load error on first access.
+type searchIndexEntry struct {
+	// openReader opens the blob once and returns the cached reader or load error.
+	//
+	// Returns search_domain.IndexReaderPort which serves the registered index.
+	// Returns error which reports the cached load failure, if any.
+	openReader func() (search_domain.IndexReaderPort, error)
+
+	// blob retains the index bytes so the registry can reopen them under new limits.
+	blob []byte
+}
+
+// newSearchIndexEntry retains a borrowed blob for opening on first use.
 //
-// This is called by generated code in init() functions (from //go:embed directives) to
-// register the embedded index binaries for runtime access.
+// Takes blob ([]byte) which holds the immutable index data.
+// Takes settings (searchIndexReaderSettings) which configures the opened reader.
 //
-// Takes collectionName (string) which identifies the collection (e.g. "docs").
-// Takes mode (string) which specifies the search mode ("fast" or "smart").
-// Takes data ([]byte) which contains the FlatBuffer binary blob.
+// Returns *searchIndexEntry which opens and caches its reader on first lookup.
+func newSearchIndexEntry(blob []byte, settings searchIndexReaderSettings) *searchIndexEntry {
+	return &searchIndexEntry{
+		blob: blob,
+		openReader: sync.OnceValues(func() (search_domain.IndexReaderPort, error) {
+			return loadSearchIndexReader(blob, settings)
+		}),
+	}
+}
+
+// ConfigureFrameLimits sets search index limits and caps prefix matches.
 //
-// Returns error when the mode is not "fast" or "smart".
+// Readers and writers require a valid checksum and the exact schema fingerprint.
+// Each registered index reopens under the new limits on its next lookup.
 //
-// Safe for concurrent use. The blob is not copied (zero-copy registration); the byte
-// slice points to read-only memory in the executable. Multiple modes can be registered
-// for the same collection.
-func RegisterSearchIndex(collectionName, mode string, data []byte) error {
+// Takes limits (FrameLimits) which overrides the defaults for positive fields.
+//
+// Concurrency: Lookups and registrations may run concurrently with this call.
+// Readers already returned keep their original limits.
+func ConfigureFrameLimits(limits FrameLimits) {
 	searchIndexRegistry.mu.Lock()
 	defer searchIndexRegistry.mu.Unlock()
 
-	if mode != "fast" && mode != "smart" {
-		return fmt.Errorf("invalid search mode %q (must be 'fast' or 'smart')", mode)
+	searchIndexDefault.Set(limits.verifyLimits())
+	settings := searchIndexReaderSettings{maxPrefixTerms: limits.normalised().MaxPrefixTerms}
+	searchIndexRegistry.readerOptions = settings
+
+	for _, modes := range searchIndexRegistry.indexes {
+		for mode, entry := range modes {
+			modes[mode] = newSearchIndexEntry(entry.blob, settings)
+		}
 	}
+}
+
+// RegisterSearchIndex registers an index or replaces the entry for a collection and mode.
+//
+// Registration borrows data without parsing it. Keep the bytes unchanged while the entry
+// or any reader uses them.
+//
+// Takes collectionName (string) which identifies the collection (e.g. "docs").
+// Takes mode (string) which specifies the search mode ("fast" or "smart").
+// Takes data ([]byte) which contains the encoded index blob.
+//
+// Returns error when the mode is not "fast" or "smart".
+//
+// Concurrency: Registration and lookup may run concurrently.
+func RegisterSearchIndex(collectionName, mode string, data []byte) error {
+	if _, known := search_dto.ParseSearchMode(mode); !known {
+		return fmt.Errorf("%w %q (must be %q or %q)", errInvalidSearchMode, mode, search_dto.SearchModeNameFast, search_dto.SearchModeNameSmart)
+	}
+
+	searchIndexRegistry.mu.Lock()
+	defer searchIndexRegistry.mu.Unlock()
 
 	if searchIndexRegistry.indexes[collectionName] == nil {
-		searchIndexRegistry.indexes[collectionName] = make(map[string][]byte)
+		searchIndexRegistry.indexes[collectionName] = make(map[string]*searchIndexEntry)
 	}
 
-	searchIndexRegistry.indexes[collectionName][mode] = data
+	searchIndexRegistry.indexes[collectionName][mode] = newSearchIndexEntry(data, searchIndexRegistry.readerOptions)
 
 	return nil
 }
 
-// GetSearchIndex retrieves a search index reader for a collection and mode.
+// GetSearchIndex returns a shared reader for a collection and mode.
 //
-// This performs zero-copy initialisation of a FlatBuffer reader for querying the search
-// index. Returns a new reader instance for each call (readers are stateless), while the
-// underlying binary data is shared (zero-copy).
+// All lookups, including concurrent ones, share the first reader or load error until
+// the index is registered again or ConfigureFrameLimits changes the limits.
 //
 // Takes collectionName (string) which identifies the collection to search.
 // Takes mode (string) which specifies the search mode ("fast" or "smart").
 //
-// Returns search_domain.IndexReaderPort which is an initialised reader for zero-copy
-// queries.
-// Returns error when the collection or mode is not found, or when loading the index
-// fails.
-//
-// Safe for concurrent use. Protected by a read lock on the registry mutex.
+// Returns search_domain.IndexReaderPort which callers must treat as read-only.
+// Returns error which wraps errSearchIndexNotFound for a missing collection or mode,
+// or describes why the index failed to load.
 func GetSearchIndex(collectionName, mode string) (search_domain.IndexReaderPort, error) {
+	entry, err := lookupSearchIndexEntry(collectionName, mode)
+	if err != nil {
+		return nil, err
+	}
+
+	return entry.openReader()
+}
+
+// lookupSearchIndexEntry finds the entry for a collection and mode.
+//
+// Takes collectionName (string) which identifies the collection to look up.
+// Takes mode (string) which specifies the search mode ("fast" or "smart").
+//
+// Returns *searchIndexEntry which is the registered entry.
+// Returns error when the collection or mode is not registered.
+//
+// Concurrency: The registry read lock protects the lookup.
+func lookupSearchIndexEntry(collectionName, mode string) (*searchIndexEntry, error) {
 	searchIndexRegistry.mu.RLock()
 	defer searchIndexRegistry.mu.RUnlock()
 
 	collectionIndexes, exists := searchIndexRegistry.indexes[collectionName]
 	if !exists {
-		return nil, fmt.Errorf("search index not found for collection %q (no indexes registered)", collectionName)
+		return nil, fmt.Errorf("%w for collection %q (no indexes registered)", errSearchIndexNotFound, collectionName)
 	}
 
-	indexBlob, exists := collectionIndexes[mode]
+	entry, exists := collectionIndexes[mode]
 	if !exists {
 		availableModes := slices.Collect(maps.Keys(collectionIndexes))
-		return nil, fmt.Errorf("search mode %q not found for collection %q (available: %v)", mode, collectionName, availableModes)
+		return nil, fmt.Errorf("%w: mode %q for collection %q (available: %v)", errSearchIndexNotFound, mode, collectionName, availableModes)
 	}
 
-	var reader search_domain.IndexReaderPort
+	return entry, nil
+}
 
-	isJSON := false
-	for _, b := range indexBlob {
-		if b == '{' {
-			isJSON = true
-			break
-		}
-		if b != ' ' && b != '\t' && b != '\n' && b != '\r' {
-			break
-		}
-	}
-
-	if isJSON {
-		reader = newJSONIndexReader()
-	} else {
-		reader = NewFlatBufferIndexReader()
-	}
-
+// loadSearchIndexReader verifies and opens a registered index.
+//
+// Takes indexBlob ([]byte) which is the registered index data.
+// Takes settings (searchIndexReaderSettings) which configures the reader.
+//
+// Returns search_domain.IndexReaderPort which is the loaded reader.
+// Returns error when the blob cannot be loaded.
+func loadSearchIndexReader(indexBlob []byte, settings searchIndexReaderSettings) (search_domain.IndexReaderPort, error) {
+	reader := NewPeriwinkleIndexReader(withMaxPrefixTerms(settings.maxPrefixTerms))
 	if err := reader.LoadIndex(indexBlob); err != nil {
 		return nil, fmt.Errorf("failed to load search index: %w", err)
 	}
-
 	return reader, nil
 }
 
@@ -178,14 +241,13 @@ func ListSearchIndexes() map[string][]string {
 	return result
 }
 
-// GetSearchIndexMetadata returns metadata about a specific search index, aiding debugging
-// and understanding of index characteristics.
+// GetSearchIndexMetadata reports the settings and statistics of a registered index.
 //
 // Takes collectionName (string) which identifies the search index collection.
 // Takes mode (string) which specifies the index mode to retrieve.
 //
-// Returns map[string]any which contains the index metadata including format, collection
-// name, mode, document count, vocabulary size, and average document length.
+// Returns map[string]any which includes the mode, language, collection, document count,
+// vocabulary size and average field length.
 // Returns error when the search index cannot be retrieved.
 func GetSearchIndexMetadata(collectionName, mode string) (map[string]any, error) {
 	reader, err := GetSearchIndex(collectionName, mode)
@@ -193,28 +255,26 @@ func GetSearchIndexMetadata(collectionName, mode string) (map[string]any, error)
 		return nil, fmt.Errorf("retrieving search index for metadata: %w", err)
 	}
 
-	if fbReader, ok := reader.(*FlatBufferIndexReader); ok {
-		return fbReader.GetIndexMetadata(), nil
-	}
-
-	if jsonReader, ok := reader.(*jsonIndexReader); ok {
-		stats := jsonReader.GetCorpusStats()
-		return map[string]any{
-			"format":         "json",
-			"collection":     collectionName,
-			"mode":           mode,
-			"total_docs":     stats.TotalDocuments,
-			"vocab_size":     stats.VocabSize,
-			"avg_doc_length": stats.AverageFieldLength,
-		}, nil
+	if periwinkleReader, ok := reader.(*PeriwinkleIndexReader); ok {
+		return periwinkleReader.GetIndexMetadata(), nil
 	}
 
 	stats := reader.GetCorpusStats()
 	return map[string]any{
-		"collection":     collectionName,
-		"mode":           mode,
-		"total_docs":     stats.TotalDocuments,
-		"vocab_size":     stats.VocabSize,
-		"avg_doc_length": stats.AverageFieldLength,
+		metadataKeyLoaded:             true,
+		metadataKeyMode:               reader.GetMode().Name(),
+		metadataKeyLanguage:           reader.GetLanguage(),
+		metadataKeyCollection:         collectionName,
+		metadataKeyTotalDocuments:     stats.TotalDocuments,
+		metadataKeyVocabularySize:     stats.VocabSize,
+		metadataKeyAverageFieldLength: stats.AverageFieldLength,
 	}, nil
+}
+
+// defaultSearchIndexReaderSettings returns the reader settings used until
+// ConfigureFrameLimits is called.
+//
+// Returns searchIndexReaderSettings which holds the default limits.
+func defaultSearchIndexReaderSettings() searchIndexReaderSettings {
+	return searchIndexReaderSettings{maxPrefixTerms: defaultMaxPrefixTerms}
 }

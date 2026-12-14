@@ -126,10 +126,10 @@ func TestSessionReloadsPastTestFilesInTheOverlay(t *testing.T) {
 	}
 	testFile := func(root string) string { return filepath.Join(root, "p", "p_test.go") }
 	testCases := []struct {
-		name   string
 		edit   func(root string, overlay map[string][]byte) map[string][]byte
-		stale  bool
+		name   string
 		reason string
+		stale  bool
 	}{
 		{
 			name: "new test file",

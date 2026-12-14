@@ -838,7 +838,7 @@ func createTestLinkingVisitorWithGoPath() *linkingVisitor {
 
 		typeResolver: &TypeResolver{
 			inspector: &inspector_domain.MockTypeQuerier{
-				GetImportsForFileFunc: func(_, _ string) map[string]string {
+				GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string {
 					return map[string]string{}
 				},
 			},
@@ -907,7 +907,7 @@ func TestLinkingVisitor_SwitchToInvokerContext_FullSwitch(t *testing.T) {
 		}
 
 		mockInspector := &inspector_domain.MockTypeQuerier{
-			GetImportsForFileFunc: func(_, _ string) map[string]string {
+			GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string {
 				return map[string]string{}
 			},
 			GetAllPackagesFunc: func() map[string]*inspector_dto.Package {
@@ -993,7 +993,7 @@ func TestLinkingVisitor_SwitchToInvokerContext_FullSwitch(t *testing.T) {
 		}
 
 		mockInspector := &inspector_domain.MockTypeQuerier{
-			GetImportsForFileFunc: func(_, _ string) map[string]string {
+			GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string {
 				return map[string]string{}
 			},
 			GetAllPackagesFunc: func() map[string]*inspector_dto.Package {
@@ -1087,7 +1087,7 @@ func TestLinkingVisitor_SwitchToOriginContext_FullSwitch(t *testing.T) {
 
 			typeResolver: &TypeResolver{
 				inspector: &inspector_domain.MockTypeQuerier{
-					GetImportsForFileFunc: func(_, _ string) map[string]string {
+					GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string {
 						return map[string]string{}
 					},
 				},
@@ -1168,7 +1168,7 @@ func TestLinkingVisitor_SwitchToOriginContext_FullSwitch(t *testing.T) {
 
 			typeResolver: &TypeResolver{
 				inspector: &inspector_domain.MockTypeQuerier{
-					GetImportsForFileFunc: func(_, _ string) map[string]string {
+					GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string {
 						return map[string]string{}
 					},
 				},
@@ -1349,7 +1349,7 @@ func TestLinkingVisitor_CreateContextForNode_WithValidHash(t *testing.T) {
 
 			typeResolver: &TypeResolver{
 				inspector: &inspector_domain.MockTypeQuerier{
-					GetImportsForFileFunc: func(_, _ string) map[string]string {
+					GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string {
 						return map[string]string{}
 					},
 				},
@@ -1475,7 +1475,7 @@ func createTestLinkingVisitor() *linkingVisitor {
 
 		typeResolver: &TypeResolver{
 			inspector: &inspector_domain.MockTypeQuerier{
-				GetImportsForFileFunc: func(_, _ string) map[string]string {
+				GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string {
 					return map[string]string{}
 				},
 			},
@@ -1752,7 +1752,7 @@ func createTestLinkingVisitorForPartialLinking() *linkingVisitor {
 	}
 
 	mockInspector := &inspector_domain.MockTypeQuerier{
-		GetImportsForFileFunc: func(_, _ string) map[string]string {
+		GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string {
 			return map[string]string{}
 		},
 		GetAllPackagesFunc: func() map[string]*inspector_dto.Package {
@@ -1823,7 +1823,7 @@ func createTestLinkingVisitorForHandlePartial() *linkingVisitor {
 	}
 
 	mockInspector := &inspector_domain.MockTypeQuerier{
-		GetImportsForFileFunc: func(_, _ string) map[string]string {
+		GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string {
 			return map[string]string{}
 		},
 		GetAllPackagesFunc: func() map[string]*inspector_dto.Package {

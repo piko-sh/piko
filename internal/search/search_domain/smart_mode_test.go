@@ -22,10 +22,13 @@ import (
 	"context"
 	"testing"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+
 	"piko.sh/piko/internal/collection/collection_dto"
+	"piko.sh/piko/internal/search/search_adapters"
 	"piko.sh/piko/internal/search/search_domain"
 	"piko.sh/piko/internal/search/search_dto"
-	"piko.sh/piko/internal/search/search_schema/search_schema_gen"
 )
 
 func TestIntegration_SmartMode_PhoneticSearch(t *testing.T) {
@@ -48,24 +51,20 @@ func TestIntegration_SmartMode_PhoneticSearch(t *testing.T) {
 		},
 	}
 
-	builder := search_domain.NewIndexBuilder()
+	builder := search_domain.NewIndexBuilder(search_adapters.NewPeriwinkleIndexEncoder())
 	config := search_domain.DefaultIndexBuildConfig()
-	config.AnalysisMode = search_schema_gen.SearchModeSmart
+	config.AnalysisMode = search_dto.SearchModeSmart
 
 	indexData, err := builder.BuildIndex(
 		context.Background(),
 		"test",
 		docs,
-		search_schema_gen.SearchModeSmart,
+		search_dto.SearchModeSmart,
 		config,
 	)
-	if err != nil {
-		t.Fatalf("Failed to build Smart mode index: %v", err)
-	}
+	require.NoError(t, err)
 
-	if len(indexData) == 0 {
-		t.Fatal("Index data is empty")
-	}
+	require.NotEmpty(t, indexData, "index data")
 
 	t.Logf("Smart mode index built successfully with phonetic mapping")
 
@@ -99,13 +98,11 @@ func TestIntegration_SmartMode_EndToEnd(t *testing.T) {
 	}
 
 	config := search_domain.DefaultIndexBuildConfig()
-	config.AnalysisMode = search_schema_gen.SearchModeSmart
+	config.AnalysisMode = search_dto.SearchModeSmart
 
-	reader := buildTestIndex(t, docs, search_schema_gen.SearchModeSmart, config)
+	reader := buildTestIndex(t, docs, search_dto.SearchModeSmart, config)
 
-	if reader.GetMode() != search_schema_gen.SearchModeSmart {
-		t.Errorf("Expected SearchModeSmart, got %v", reader.GetMode())
-	}
+	assert.Equal(t, search_dto.SearchModeSmart, reader.GetMode())
 
 	processor := search_domain.NewQueryProcessorForIndex(reader)
 	scorer := search_domain.NewBM25Scorer(search_domain.BM25DefaultK1, search_domain.BM25DefaultB)
@@ -125,13 +122,9 @@ func TestIntegration_SmartMode_EndToEnd(t *testing.T) {
 		scorer,
 		searchConfig,
 	)
-	if err != nil {
-		t.Fatalf("Smart mode search failed: %v", err)
-	}
+	require.NoError(t, err)
 
-	if len(results) == 0 {
-		t.Error("Expected at least one result for 'programming' in Smart mode")
-	}
+	assert.NotEmpty(t, results, "results for 'programming' in Smart mode")
 
 	results2, err := processor.Search(
 		context.Background(),
@@ -140,13 +133,9 @@ func TestIntegration_SmartMode_EndToEnd(t *testing.T) {
 		scorer,
 		searchConfig,
 	)
-	if err != nil {
-		t.Fatalf("Smart mode search failed: %v", err)
-	}
+	require.NoError(t, err)
 
-	if len(results2) == 0 {
-		t.Error("Expected stemming to match 'program' with 'programming'")
-	}
+	assert.NotEmpty(t, results2, "stemming must match 'program' with 'programming'")
 
 	t.Logf("Smart mode search successful: found %d results", len(results))
 }
@@ -165,7 +154,7 @@ func TestIntegration_SmartMode_Stemming(t *testing.T) {
 	}
 
 	config := search_domain.DefaultIndexBuildConfig()
-	reader := buildTestIndex(t, docs, search_schema_gen.SearchModeSmart, config)
+	reader := buildTestIndex(t, docs, search_dto.SearchModeSmart, config)
 
 	processor := search_domain.NewQueryProcessorForIndex(reader)
 	scorer := search_domain.NewBM25Scorer(search_domain.BM25DefaultK1, search_domain.BM25DefaultB)
@@ -209,15 +198,10 @@ func TestIntegration_SmartMode_Stemming(t *testing.T) {
 				scorer,
 				searchConfig,
 			)
-			if err != nil {
-				t.Fatalf("Search failed: %v", err)
-			}
+			require.NoError(t, err)
 
 			found := len(results) > 0
-			if found != tc.shouldFind {
-				t.Errorf("%s: expected shouldFind=%v, got %v (found %d results)",
-					tc.description, tc.shouldFind, found, len(results))
-			}
+			assert.Equal(t, tc.shouldFind, found, "%s: found %d results", tc.description, len(results))
 		})
 	}
 }
@@ -237,15 +221,11 @@ func TestIntegration_SmartMode_VsFastMode(t *testing.T) {
 
 	config := search_domain.DefaultIndexBuildConfig()
 
-	fastReader := buildTestIndex(t, docs, search_schema_gen.SearchModeFast, config)
-	smartReader := buildTestIndex(t, docs, search_schema_gen.SearchModeSmart, config)
+	fastReader := buildTestIndex(t, docs, search_dto.SearchModeFast, config)
+	smartReader := buildTestIndex(t, docs, search_dto.SearchModeSmart, config)
 
-	if fastReader.GetMode() != search_schema_gen.SearchModeFast {
-		t.Errorf("Expected Fast mode, got %v", fastReader.GetMode())
-	}
-	if smartReader.GetMode() != search_schema_gen.SearchModeSmart {
-		t.Errorf("Expected Smart mode, got %v", smartReader.GetMode())
-	}
+	assert.Equal(t, search_dto.SearchModeFast, fastReader.GetMode())
+	assert.Equal(t, search_dto.SearchModeSmart, smartReader.GetMode())
 
 	fastProcessor := search_domain.NewQueryProcessorForIndex(fastReader)
 	smartProcessor := search_domain.NewQueryProcessorForIndex(smartReader)
@@ -262,21 +242,15 @@ func TestIntegration_SmartMode_VsFastMode(t *testing.T) {
 	query := "programming"
 
 	fastResults, err := fastProcessor.Search(context.Background(), query, fastReader, scorer, searchConfig)
-	if err != nil {
-		t.Fatalf("Fast mode search failed: %v", err)
-	}
+	require.NoError(t, err)
 
 	smartResults, err := smartProcessor.Search(context.Background(), query, smartReader, scorer, searchConfig)
-	if err != nil {
-		t.Fatalf("Smart mode search failed: %v", err)
-	}
+	require.NoError(t, err)
 
 	t.Logf("Fast mode: %d results, Smart mode: %d results",
 		len(fastResults), len(smartResults))
 
-	if len(fastResults) == 0 {
-		t.Error("Fast mode should find results for 'programming'")
-	}
+	assert.NotEmpty(t, fastResults, "Fast mode results for 'programming'")
 
 	t.Logf("Smart mode search completed successfully (found %d results)", len(smartResults))
 }
@@ -301,37 +275,28 @@ func TestIntegration_SmartMode_EncodingRoundTrip(t *testing.T) {
 		},
 	}
 
-	builder := search_domain.NewIndexBuilder()
+	builder := search_domain.NewIndexBuilder(search_adapters.NewPeriwinkleIndexEncoder())
 	config := search_domain.DefaultIndexBuildConfig()
-	config.AnalysisMode = search_schema_gen.SearchModeSmart
+	config.AnalysisMode = search_dto.SearchModeSmart
 
 	indexData, err := builder.BuildIndex(
 		context.Background(),
 		"test-collection",
 		docs,
-		search_schema_gen.SearchModeSmart,
+		search_dto.SearchModeSmart,
 		config,
 	)
-	if err != nil {
-		t.Fatalf("Failed to build index: %v", err)
-	}
+	require.NoError(t, err)
 
-	if len(indexData) == 0 {
-		t.Fatal("Index data is empty")
-	}
+	require.NotEmpty(t, indexData, "index data")
 
 	t.Logf("Smart mode index encoded: %d bytes", len(indexData))
 
-	reader := buildTestIndex(t, docs, search_schema_gen.SearchModeSmart, config)
+	reader := buildTestIndex(t, docs, search_dto.SearchModeSmart, config)
 
 	stats := reader.GetCorpusStats()
-	if stats.TotalDocuments != uint32(len(docs)) {
-		t.Errorf("Expected %d docs, got %d", len(docs), stats.TotalDocuments)
-	}
-
-	if stats.VocabSize == 0 {
-		t.Error("Expected non-zero vocabulary size")
-	}
+	assert.EqualValues(t, len(docs), stats.TotalDocuments, "document count")
+	assert.NotZero(t, stats.VocabSize, "vocabulary size")
 
 	t.Logf("Index stats: %d docs, %d terms, avg length %.2f",
 		stats.TotalDocuments, stats.VocabSize, stats.AverageFieldLength)
@@ -345,15 +310,15 @@ func TestNewQueryProcessorForIndex(t *testing.T) {
 
 	testCases := []struct {
 		name string
-		mode search_schema_gen.SearchMode
+		mode search_dto.SearchMode
 	}{
 		{
 			name: "Fast mode",
-			mode: search_schema_gen.SearchModeFast,
+			mode: search_dto.SearchModeFast,
 		},
 		{
 			name: "Smart mode",
-			mode: search_schema_gen.SearchModeSmart,
+			mode: search_dto.SearchModeSmart,
 		},
 	}
 
@@ -385,13 +350,9 @@ func TestNewQueryProcessorForIndex(t *testing.T) {
 				scorer,
 				searchConfig,
 			)
-			if err != nil {
-				t.Fatalf("Search failed: %v", err)
-			}
+			require.NoError(t, err)
 
-			if len(results) == 0 {
-				t.Error("Expected to find results")
-			}
+			assert.NotEmpty(t, results)
 
 			t.Logf("NewQueryProcessorForIndex with %s: found %d results",
 				tc.name, len(results))

@@ -232,26 +232,26 @@ func (*mockClient) Progress(_ context.Context, _ *protocol.ProgressParams) error
 type mockTypeInspector struct {
 	FindFieldInfoFunc          func(ctx context.Context, baseType goast.Expr, fieldName, importerPackagePath, importerFilePath string) *inspector_dto.FieldInfo
 	FindMethodInfoFunc         func(ctx context.Context, baseType goast.Expr, methodName, importerPackagePath, importerFilePath string) *inspector_dto.Method
-	FindFuncSignatureFunc      func(pkgAlias, functionName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature
+	FindFuncSignatureFunc      func(ctx context.Context, pkgAlias, functionName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature
 	FindMethodSignatureFunc    func(ctx context.Context, baseType goast.Expr, methodName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature
-	GetImplementationIndexFunc func() *inspector_domain.ImplementationIndex
-	GetTypeHierarchyIndexFunc  func() *inspector_domain.TypeHierarchyIndex
+	GetImplementationIndexFunc func(ctx context.Context) (*inspector_domain.ImplementationIndex, error)
+	GetTypeHierarchyIndexFunc  func(ctx context.Context) (*inspector_domain.TypeHierarchyIndex, error)
 	GetAllPackagesFunc         func() map[string]*inspector_dto.Package
-	LookupNamedFunc            func(packagePath, typeName string) *inspector_dto.Type
+	LookupNamedFunc            func(ctx context.Context, packagePath, typeName string) *inspector_dto.Type
 }
 
-func (m *mockTypeInspector) ResolveExprToNamedType(_ goast.Expr, _, _ string) (*inspector_dto.Type, string) {
+func (m *mockTypeInspector) ResolveExprToNamedType(_ context.Context, _ goast.Expr, _, _ string) (*inspector_dto.Type, string) {
 	return nil, ""
 }
 
-func (m *mockTypeInspector) LookupNamed(packagePath, typeName string) *inspector_dto.Type {
+func (m *mockTypeInspector) LookupNamed(ctx context.Context, packagePath, typeName string) *inspector_dto.Type {
 	if m.LookupNamedFunc != nil {
-		return m.LookupNamedFunc(packagePath, typeName)
+		return m.LookupNamedFunc(ctx, packagePath, typeName)
 	}
 	return nil
 }
 
-func (*mockTypeInspector) ResolveCanonicalNamedType(_ goast.Expr, _ string) (*inspector_dto.Type, string, bool) {
+func (*mockTypeInspector) ResolveCanonicalNamedType(_ context.Context, _ goast.Expr, _ string) (*inspector_dto.Type, string, bool) {
 	return nil, "", false
 }
 
@@ -281,13 +281,13 @@ func (m *mockTypeInspector) FindMethodInfo(ctx context.Context, baseType goast.E
 	return nil
 }
 
-func (m *mockTypeInspector) FindFuncInfo(_, _, _, _ string) *inspector_dto.Function {
+func (m *mockTypeInspector) FindFuncInfo(_ context.Context, _, _, _, _ string) *inspector_dto.Function {
 	return nil
 }
 
-func (m *mockTypeInspector) FindFuncSignature(pkgAlias, functionName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature {
+func (m *mockTypeInspector) FindFuncSignature(ctx context.Context, pkgAlias, functionName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature {
 	if m.FindFuncSignatureFunc != nil {
-		return m.FindFuncSignatureFunc(pkgAlias, functionName, importerPackagePath, importerFilePath)
+		return m.FindFuncSignatureFunc(ctx, pkgAlias, functionName, importerPackagePath, importerFilePath)
 	}
 	return nil
 }
@@ -299,25 +299,29 @@ func (m *mockTypeInspector) FindMethodSignature(ctx context.Context, baseType go
 	return nil
 }
 
-func (m *mockTypeInspector) GetImplementationIndex() *inspector_domain.ImplementationIndex {
+func (m *mockTypeInspector) GetImplementationIndex(ctx context.Context) (*inspector_domain.ImplementationIndex, error) {
 	if m.GetImplementationIndexFunc != nil {
-		return m.GetImplementationIndexFunc()
+		return m.GetImplementationIndexFunc(ctx)
 	}
-	return nil
+	return nil, nil
 }
 
-func (m *mockTypeInspector) GetTypeHierarchyIndex() *inspector_domain.TypeHierarchyIndex {
+func (m *mockTypeInspector) GetTypeHierarchyIndex(ctx context.Context) (*inspector_domain.TypeHierarchyIndex, error) {
 	if m.GetTypeHierarchyIndexFunc != nil {
-		return m.GetTypeHierarchyIndexFunc()
+		return m.GetTypeHierarchyIndexFunc(ctx)
 	}
-	return nil
+	return nil, nil
 }
 
-func (m *mockTypeInspector) GetAllPackages() map[string]*inspector_dto.Package {
-	if m.GetAllPackagesFunc != nil {
-		return m.GetAllPackagesFunc()
+func (m *mockTypeInspector) LookupPackage(_ context.Context, packagePath string) (*inspector_dto.Package, bool) {
+	if m.GetAllPackagesFunc == nil {
+		return nil, false
 	}
-	return nil
+	pkg, found := m.GetAllPackagesFunc()[packagePath]
+	if !found || pkg == nil {
+		return nil, false
+	}
+	return pkg, true
 }
 
 var (

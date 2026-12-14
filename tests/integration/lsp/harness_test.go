@@ -395,6 +395,7 @@ func copyFixtureToTemp(t *testing.T, fixtureName, destRoot string) string {
 	require.NoError(t, readErr)
 
 	fixedGoMod := replaceGoModDirective(string(goModData), "piko.sh/piko", repoRoot)
+	fixedGoMod = replaceGoModDirective(fixedGoMod, "piko.sh/periwinkle", filepath.Join(filepath.Dir(repoRoot), "periwinkle"))
 	require.NoError(t, os.WriteFile(goModPath, []byte(fixedGoMod), 0644))
 
 	return dstDir

@@ -48,8 +48,8 @@ func TestPersistedGenerationSequence_IssuesAboveTheCommittedGeneration(t *testin
 		hasRecord bool
 	}{
 		{name: "a project never committed starts at one", want: 1},
-		{name: "a committed generation is passed", record: string(encodeGenerationRecord(41)), hasRecord: true, want: 42},
-		{name: "numbers this sequence issued are passed too", record: string(encodeGenerationRecord(2)), hasRecord: true, issued: 5, want: 8},
+		{name: "a committed generation is passed", record: string(mustEncodeGenerationRecord(t, 41)), hasRecord: true, want: 42},
+		{name: "numbers this sequence issued are passed too", record: string(mustEncodeGenerationRecord(t, 2)), hasRecord: true, issued: 5, want: 8},
 		{name: "an invalid record reads as zero", record: "not a record", hasRecord: true, want: 1},
 	}
 	for _, tc := range tests {
@@ -151,10 +151,20 @@ func TestGenerationRecord_RoundTrips(t *testing.T) {
 	t.Parallel()
 
 	for _, generation := range []uint64{1, 300, 1 << 62} {
-		decoded, err := decodeGenerationRecord(encodeGenerationRecord(generation))
+		decoded, err := decodeGenerationRecord(mustEncodeGenerationRecord(t, generation))
 		require.NoError(t, err)
 		assert.Equal(t, generation, decoded)
 	}
-	_, err := decodeGenerationRecord(append(encodeGenerationRecord(3), 0))
+	_, err := decodeGenerationRecord(append(mustEncodeGenerationRecord(t, 3), 0))
 	require.ErrorIs(t, err, errGenerationRecordInvalid)
+	_, err = decodeGenerationRecord([]byte("PKGENSEQ\x01\x00\x00\x00\x03"))
+	require.ErrorIs(t, err, errGenerationRecordInvalid, "a record in the previous format reads as invalid")
+}
+
+func mustEncodeGenerationRecord(t *testing.T, generation uint64) []byte {
+	t.Helper()
+
+	record, err := encodeGenerationRecord(generation)
+	require.NoError(t, err)
+	return record
 }

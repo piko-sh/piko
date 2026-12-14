@@ -25,19 +25,23 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/inspector/inspector_adapters"
 	"piko.sh/piko/internal/inspector/inspector_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
+	"piko.sh/safedisk"
 )
 
 type pathProject struct {
 	directory string
 	module    string
 	editFile  string
+	editRun   int64
 }
 
 type sourceEdit func(project pathProject, base map[string][]byte, iteration int) map[string][]byte
@@ -48,10 +52,6 @@ type buildPhases struct {
 	goList, encoded, builds int
 	fromDisk, memoryHits    int
 }
-
-var (
-	editRun = time.Now().UnixNano()
-)
 
 type unchangedReplaceTargets struct{}
 
@@ -67,12 +67,10 @@ func pathProjectFromEnvironment(b *testing.B) pathProject {
 	directory := os.Getenv("INSPECTOR_BENCH_DIR")
 	if directory == "" {
 		absolute, err := filepath.Abs(projectDir)
-		if err != nil {
-			b.Fatal(err)
-		}
-		return pathProject{directory: absolute, module: moduleName, editFile: "main.go"}
+		require.NoError(b, err)
+		return pathProject{directory: absolute, module: moduleName, editFile: "main.go", editRun: time.Now().UnixNano()}
 	}
-	return pathProject{directory: directory, module: os.Getenv("INSPECTOR_BENCH_MODULE"), editFile: os.Getenv("INSPECTOR_BENCH_EDIT")}
+	return pathProject{directory: directory, module: os.Getenv("INSPECTOR_BENCH_MODULE"), editFile: os.Getenv("INSPECTOR_BENCH_EDIT"), editRun: time.Now().UnixNano()}
 }
 
 func projectSources(b *testing.B, project pathProject) map[string][]byte {
@@ -95,9 +93,7 @@ func projectSources(b *testing.B, project pathProject) map[string][]byte {
 		sources[path] = content
 		return nil
 	})
-	if err != nil {
-		b.Fatal(err)
-	}
+	require.NoError(b, err)
 	return sources
 }
 
@@ -109,7 +105,7 @@ func withSource(base map[string][]byte, path string, content []byte) map[string]
 
 func bodyEdit(project pathProject, base map[string][]byte, iteration int) map[string][]byte {
 	path := filepath.Join(project.directory, project.editFile)
-	return withSource(base, path, fmt.Appendf(append([]byte(nil), base[path]...), "\n// body edit %d %d\n", editRun, iteration))
+	return withSource(base, path, fmt.Appendf(append([]byte(nil), base[path]...), "\n// body edit %d %d\n", project.editRun, iteration))
 }
 
 func importEdit(project pathProject, base map[string][]byte, iteration int) map[string][]byte {
@@ -120,12 +116,12 @@ func importEdit(project pathProject, base map[string][]byte, iteration int) map[
 		end := clause + 1 + strings.IndexByte(text[clause+1:], '\n')
 		text = text[:end+1] + "\nimport _ \"net/rpc\"\n" + text[end+1:]
 	}
-	return withSource(base, path, fmt.Appendf([]byte(text), "\n// import edit %d %d\n", editRun, iteration))
+	return withSource(base, path, fmt.Appendf([]byte(text), "\n// import edit %d %d\n", project.editRun, iteration))
 }
 
 func headerEdit(project pathProject, base map[string][]byte, iteration int) map[string][]byte {
 	path := filepath.Join(project.directory, project.editFile)
-	content := fmt.Appendf(append([]byte(nil), base[path]...), "\n// header edit %d %d\n", editRun, iteration)
+	content := fmt.Appendf(append([]byte(nil), base[path]...), "\n// header edit %d %d\n", project.editRun, iteration)
 	if iteration%2 == 0 {
 		content = append([]byte("//go:build !never_set\n\n"), content...)
 	}
@@ -186,16 +182,13 @@ func benchmarkLongLived(b *testing.B, edit sourceEdit) {
 	ctx := context.Background()
 	var phases buildPhases
 	for range 2 {
-		prepared, err := builder.PrepareForDev(ctx, inspector_dto.TypeBuildRequest{Config: config, Overlay: base})
-		if err != nil {
-			b.Fatal(err)
-		}
+		prepared, err := builder.PrepareForDev(ctx, &inspector_dto.TypeBuildRequest{Config: config, Overlay: base})
+		require.NoError(b, err)
 		phases.markSeen(prepared)
 	}
 	if edit != nil {
-		if _, err := builder.PrepareForDev(ctx, inspector_dto.TypeBuildRequest{Config: config, Overlay: edit(project, base, -1)}); err != nil {
-			b.Fatal(err)
-		}
+		_, err := builder.PrepareForDev(ctx, &inspector_dto.TypeBuildRequest{Config: config, Overlay: edit(project, base, -1)})
+		require.NoError(b, err)
 	}
 	before := builder.SessionStats()
 	b.StopTimer()
@@ -206,11 +199,9 @@ func benchmarkLongLived(b *testing.B, edit sourceEdit) {
 			overlay = edit(project, base, iteration)
 		}
 		b.StartTimer()
-		prepared, err := builder.PrepareForDev(ctx, inspector_dto.TypeBuildRequest{Config: config, Overlay: overlay})
+		prepared, err := builder.PrepareForDev(ctx, &inspector_dto.TypeBuildRequest{Config: config, Overlay: overlay})
 		b.StopTimer()
-		if err != nil {
-			b.Fatal(err)
-		}
+		require.NoError(b, err)
 		phases.add(prepared)
 	}
 	reportSessions(b, before, builder.SessionStats(), b.N)
@@ -231,20 +222,17 @@ func BenchmarkPath_PersistedHit(b *testing.B) {
 	config := inspector_dto.Config{BaseDir: project.directory, ModuleName: project.module}
 	ctx := context.Background()
 	provider := inspector_adapters.NewInMemoryProvider(nil)
-	if _, err := newPathBuilder(config, provider).PrepareForDev(ctx, inspector_dto.TypeBuildRequest{Config: config, Overlay: base}); err != nil {
-		b.Fatal(err)
-	}
+	_, err := newPathBuilder(config, provider).PrepareForDev(ctx, &inspector_dto.TypeBuildRequest{Config: config, Overlay: base})
+	require.NoError(b, err)
 	var phases buildPhases
 	b.StopTimer()
 	b.ResetTimer()
 	for range b.N {
 		builder := newPathBuilder(config, provider)
 		b.StartTimer()
-		prepared, err := builder.PrepareForDev(ctx, inspector_dto.TypeBuildRequest{Config: config, Overlay: base})
+		prepared, err := builder.PrepareForDev(ctx, &inspector_dto.TypeBuildRequest{Config: config, Overlay: base})
 		b.StopTimer()
-		if err != nil {
-			b.Fatal(err)
-		}
+		require.NoError(b, err)
 		phases.add(prepared)
 	}
 	phases.report(b)
@@ -256,9 +244,8 @@ func BenchmarkPath_RestartAfterEdit(b *testing.B) {
 	config := inspector_dto.Config{BaseDir: project.directory, ModuleName: project.module}
 	ctx := context.Background()
 	provider := inspector_adapters.NewInMemoryProvider(nil)
-	if _, err := newPathBuilder(config, provider).PrepareForDev(ctx, inspector_dto.TypeBuildRequest{Config: config, Overlay: base}); err != nil {
-		b.Fatal(err)
-	}
+	_, err := newPathBuilder(config, provider).PrepareForDev(ctx, &inspector_dto.TypeBuildRequest{Config: config, Overlay: base})
+	require.NoError(b, err)
 	var phases buildPhases
 	b.StopTimer()
 	b.ResetTimer()
@@ -266,12 +253,101 @@ func BenchmarkPath_RestartAfterEdit(b *testing.B) {
 		builder := newPathBuilder(config, provider)
 		overlay := bodyEdit(project, base, iteration)
 		b.StartTimer()
-		prepared, err := builder.PrepareForDev(ctx, inspector_dto.TypeBuildRequest{Config: config, Overlay: overlay})
+		prepared, err := builder.PrepareForDev(ctx, &inspector_dto.TypeBuildRequest{Config: config, Overlay: overlay})
 		b.StopTimer()
-		if err != nil {
-			b.Fatal(err)
-		}
+		require.NoError(b, err)
 		phases.add(prepared)
 	}
 	phases.report(b)
+}
+
+func newDiskTypeCache(b *testing.B, directory string) *inspector_adapters.BinaryTypeCache {
+	b.Helper()
+	sandbox, err := safedisk.NewNoOpSandbox(directory, safedisk.ModeReadWrite)
+	require.NoError(b, err)
+	cache := inspector_adapters.NewBinaryTypeCache(sandbox)
+	b.Cleanup(func() { require.NoError(b, cache.Close()) })
+	return cache
+}
+
+func answerHoverQuery(b *testing.B, prepared *inspector_domain.PreparedTypes) {
+	b.Helper()
+	pkg, ok := prepared.Packages().Lookup("net/http")
+	if !ok {
+		require.FailNow(b, "net/http is missing from the prepared packages")
+	}
+	if _, found := pkg.NamedTypes["Request"]; !found {
+		require.FailNow(b, "net/http.Request is missing from the prepared packages")
+	}
+}
+
+func retainedHeapBytes(build func() any) uint64 {
+	var before, after runtime.MemStats
+	runtime.GC()
+	runtime.ReadMemStats(&before)
+	kept := build()
+	runtime.GC()
+	runtime.ReadMemStats(&after)
+	runtime.KeepAlive(kept)
+	if after.HeapAlloc < before.HeapAlloc {
+		return 0
+	}
+	return after.HeapAlloc - before.HeapAlloc
+}
+
+func benchmarkRestartFromDisk(b *testing.B, edit sourceEdit, query bool) {
+	project := pathProjectFromEnvironment(b)
+	base := projectSources(b, project)
+	config := inspector_dto.Config{BaseDir: project.directory, ModuleName: project.module}
+	ctx := context.Background()
+	directory := os.Getenv("INSPECTOR_BENCH_CACHE_DIR")
+	if directory == "" {
+		directory = b.TempDir()
+	}
+	_, err := newPathBuilder(config, newDiskTypeCache(b, directory)).PrepareForDev(ctx, &inspector_dto.TypeBuildRequest{Config: config, Overlay: base})
+	require.NoError(b, err)
+	overlayFor := func(iteration int) map[string][]byte {
+		if edit == nil {
+			return base
+		}
+		return edit(project, base, iteration)
+	}
+	var phases buildPhases
+	b.StopTimer()
+	b.ResetTimer()
+	for iteration := range b.N {
+		builder := newPathBuilder(config, newDiskTypeCache(b, directory))
+		overlay := overlayFor(iteration)
+		b.StartTimer()
+		prepared, err := builder.PrepareForDev(ctx, &inspector_dto.TypeBuildRequest{Config: config, Overlay: overlay})
+		if err == nil && query {
+			answerHoverQuery(b, prepared)
+		}
+		b.StopTimer()
+		require.NoError(b, err)
+		phases.add(prepared)
+	}
+	retained := retainedHeapBytes(func() any {
+		builder := newPathBuilder(config, newDiskTypeCache(b, directory))
+		prepared, err := builder.PrepareForDev(ctx, &inspector_dto.TypeBuildRequest{Config: config, Overlay: overlayFor(b.N)})
+		require.NoError(b, err)
+		if query {
+			answerHoverQuery(b, prepared)
+		}
+		return []any{builder, prepared}
+	})
+	b.ReportMetric(float64(retained)/1024, "retained-KB")
+	phases.report(b)
+}
+
+func BenchmarkPath_PersistedHitDisk(b *testing.B) { benchmarkRestartFromDisk(b, nil, false) }
+
+func BenchmarkPath_PersistedHitDiskFirstAnswer(b *testing.B) {
+	benchmarkRestartFromDisk(b, nil, true)
+}
+
+func BenchmarkPath_RestartAfterEditDisk(b *testing.B) { benchmarkRestartFromDisk(b, bodyEdit, false) }
+
+func BenchmarkPath_RestartAfterEditDiskFirstAnswer(b *testing.B) {
+	benchmarkRestartFromDisk(b, bodyEdit, true)
 }

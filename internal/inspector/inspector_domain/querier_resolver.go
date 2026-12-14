@@ -19,6 +19,7 @@
 package inspector_domain
 
 import (
+	"context"
 	goast "go/ast"
 	"path/filepath"
 	"slices"
@@ -38,14 +39,14 @@ import (
 //
 // Returns *inspector_dto.Type which is the resolved type, or nil if not found.
 // Returns string which is the resolved package path.
-func (ti *TypeQuerier) findNamedType(typeName, typePackageAlias, importerPackagePath, importerFilePath string) (*inspector_dto.Type, string) {
-	packagePath, pathFound := ti.resolvePackagePath(typePackageAlias, importerPackagePath, importerFilePath)
+func (ti *TypeQuerier) findNamedType(ctx context.Context, typeName, typePackageAlias, importerPackagePath, importerFilePath string) (*inspector_dto.Type, string) {
+	packagePath, pathFound := ti.resolvePackagePath(ctx, typePackageAlias, importerPackagePath, importerFilePath)
 
 	if !pathFound {
 		return nil, ""
 	}
 
-	return ti.lookupTypeInPackage(typeName, typePackageAlias, packagePath)
+	return ti.lookupTypeInPackage(ctx, typeName, typePackageAlias, packagePath)
 }
 
 // lookupTypeInPackage looks up a type in the resolved package and handles alias access
@@ -57,8 +58,8 @@ func (ti *TypeQuerier) findNamedType(typeName, typePackageAlias, importerPackage
 //
 // Returns *inspector_dto.Type which is the resolved type, or nil if not found.
 // Returns string which is the package alias, or empty if the type was not found.
-func (ti *TypeQuerier) lookupTypeInPackage(typeName, typePackageAlias, packagePath string) (*inspector_dto.Type, string) {
-	pkg, pkgExists := ti.typeData.Packages[packagePath]
+func (ti *TypeQuerier) lookupTypeInPackage(ctx context.Context, typeName, typePackageAlias, packagePath string) (*inspector_dto.Type, string) {
+	pkg, pkgExists := ti.packages.Lookup(ctx, packagePath)
 	if !pkgExists || pkg == nil || pkg.NamedTypes == nil {
 		return nil, ""
 	}
@@ -88,13 +89,13 @@ func (ti *TypeQuerier) lookupTypeInPackage(typeName, typePackageAlias, packagePa
 //
 // Returns string which is the resolved canonical package import path.
 // Returns bool which indicates whether resolution succeeded.
-func (ti *TypeQuerier) resolvePackagePath(aliasToResolve, importerPackagePath, importerFilePath string) (string, bool) {
-	importerPackage, ok := ti.getImporterPackage(importerPackagePath)
+func (ti *TypeQuerier) resolvePackagePath(ctx context.Context, aliasToResolve, importerPackagePath, importerFilePath string) (string, bool) {
+	importerPackage, ok := ti.getImporterPackage(ctx, importerPackagePath)
 	if !ok {
 		return "", false
 	}
 
-	if path, ok := ti.resolveFromFileScope(aliasToResolve, importerPackage, importerFilePath); ok {
+	if path, ok := ti.resolveFromFileScope(ctx, aliasToResolve, importerPackage, importerFilePath); ok {
 		return path, true
 	}
 
@@ -105,22 +106,22 @@ func (ti *TypeQuerier) resolvePackagePath(aliasToResolve, importerPackagePath, i
 	return "", false
 }
 
-// getImporterPackage retrieves the package DTO for the given importer path, handling the
-// special case for no-gomod projects where the path may be represented by the
-// "command-line-arguments" package.
+// getImporterPackage finds the package that owns the importing file.
 //
-// Takes importerPackagePath (string) which is the import path of the package to retrieve.
+// An unknown absolute path falls back to the command-line-arguments package.
 //
-// Returns *inspector_dto.Package which is the package metadata if found.
-// Returns bool which indicates whether the package was found.
-func (ti *TypeQuerier) getImporterPackage(importerPackagePath string) (*inspector_dto.Package, bool) {
-	if ti.typeData == nil || ti.typeData.Packages == nil {
+// Takes importerPackagePath (string) which names the importing package.
+//
+// Returns *inspector_dto.Package which holds the package metadata, or nil.
+// Returns bool which reports whether either lookup found a package.
+func (ti *TypeQuerier) getImporterPackage(ctx context.Context, importerPackagePath string) (*inspector_dto.Package, bool) {
+	if ti.packages == nil {
 		return nil, false
 	}
-	importerPackage, ok := ti.typeData.Packages[importerPackagePath]
+	importerPackage, ok := ti.packages.Lookup(ctx, importerPackagePath)
 	if !ok {
 		if filepath.IsAbs(importerPackagePath) {
-			if cmdLinePackage, exists := ti.typeData.Packages["command-line-arguments"]; exists {
+			if cmdLinePackage, exists := ti.packages.Lookup(ctx, "command-line-arguments"); exists {
 				return cmdLinePackage, true
 			}
 		}
@@ -138,7 +139,7 @@ func (ti *TypeQuerier) getImporterPackage(importerPackagePath string) (*inspecto
 //
 // Returns string which is the resolved import path.
 // Returns bool which indicates whether the alias was found.
-func (ti *TypeQuerier) resolveFromFileScope(aliasToResolve string, importerPackage *inspector_dto.Package, importerFilePath string) (string, bool) {
+func (ti *TypeQuerier) resolveFromFileScope(ctx context.Context, aliasToResolve string, importerPackage *inspector_dto.Package, importerFilePath string) (string, bool) {
 	if importerFilePath == "" {
 		return "", false
 	}
@@ -152,22 +153,19 @@ func (ti *TypeQuerier) resolveFromFileScope(aliasToResolve string, importerPacka
 		return resolvedPath, true
 	}
 
-	return ti.resolveByImportedPackageName(fileImports, aliasToResolve)
+	return ti.resolveByImportedPackageName(ctx, fileImports, aliasToResolve)
 }
 
-// resolveByImportedPackageName searches a file's imports to see if the alias matches the
-// actual name of an imported package.
+// resolveByImportedPackageName finds an imported package by its declared name.
+//
+// When several packages share a name, the first matching alias in lexical order wins.
 //
 // Takes fileImports (map[string]string) which maps import aliases to package paths.
-// Takes aliasToResolve (string) which is the package name to search for.
+// Takes aliasToResolve (string) which is the declared package name to match.
 //
-// Returns string which is the package path if found, or empty string.
-// Returns bool which indicates whether a matching package was found.
-//
-// Note: iterates over imports in sorted order to ensure deterministic resolution when
-// multiple packages share the same name. Without sorting, map iteration order is random
-// and could cause different packages to be selected across runs.
-func (ti *TypeQuerier) resolveByImportedPackageName(fileImports map[string]string, aliasToResolve string) (string, bool) {
+// Returns string which is the matching import path, or empty if none matches.
+// Returns bool which reports whether a matching package was found.
+func (ti *TypeQuerier) resolveByImportedPackageName(ctx context.Context, fileImports map[string]string, aliasToResolve string) (string, bool) {
 	aliases := make([]string, 0, len(fileImports))
 	for alias := range fileImports {
 		aliases = append(aliases, alias)
@@ -176,7 +174,7 @@ func (ti *TypeQuerier) resolveByImportedPackageName(fileImports map[string]strin
 
 	for _, alias := range aliases {
 		importedPackagePath := fileImports[alias]
-		importedPackageData, pkgDataFound := ti.typeData.Packages[importedPackagePath]
+		importedPackageData, pkgDataFound := ti.packages.Lookup(ctx, importedPackagePath)
 		if pkgDataFound && importedPackageData.Name == aliasToResolve {
 			return importedPackagePath, true
 		}
@@ -184,15 +182,17 @@ func (ti *TypeQuerier) resolveByImportedPackageName(fileImports map[string]strin
 	return "", false
 }
 
-// resolveWithFallbacks attempts several lower-priority strategies for resolving a package
-// path.
+// resolveWithFallbacks checks the importing package, known import paths and the
+// command-line-arguments package in that order.
 //
-// Takes aliasToResolve (string) which is the alias or path to resolve.
-// Takes importerPackage (*inspector_dto.Package) which is the package context.
-// Takes importerPackagePath (string) which is the fallback path if DTO is empty.
+// Takes aliasToResolve (string) which supplies the alias or path to resolve.
+// Takes importerPackage (*inspector_dto.Package) which supplies the importer's name and
+// path, or nil.
+// Takes importerPackagePath (string) which identifies the importer when its recorded path
+// is empty.
 //
-// Returns string which is the resolved package path.
-// Returns bool which indicates whether resolution succeeded.
+// Returns string which is the resolved import path, or empty on failure.
+// Returns bool which reports whether a fallback matched.
 func (ti *TypeQuerier) resolveWithFallbacks(aliasToResolve string, importerPackage *inspector_dto.Package, importerPackagePath string) (string, bool) {
 	if importerPackage != nil && importerPackage.Name == aliasToResolve {
 		if importerPackage.Path != "" {
@@ -201,12 +201,12 @@ func (ti *TypeQuerier) resolveWithFallbacks(aliasToResolve string, importerPacka
 		return importerPackagePath, true
 	}
 
-	if _, pkgExists := ti.typeData.Packages[aliasToResolve]; pkgExists {
+	if _, pkgExists := ti.packages.Handle(aliasToResolve); pkgExists {
 		return aliasToResolve, true
 	}
 
 	if filepath.IsAbs(aliasToResolve) && aliasToResolve == importerPackagePath {
-		if _, exists := ti.typeData.Packages["command-line-arguments"]; exists {
+		if _, exists := ti.packages.Handle("command-line-arguments"); exists {
 			return "command-line-arguments", true
 		}
 	}
@@ -222,12 +222,12 @@ func (ti *TypeQuerier) resolveWithFallbacks(aliasToResolve string, importerPacka
 //
 // Returns *inspector_dto.Type which is the found type, or nil if not found.
 // Returns string which is the canonical package name, or empty if not found.
-func (ti *TypeQuerier) findNamedTypeInDotPackage(typeName, importerPackagePath, importerFilePath string) (*inspector_dto.Type, string) {
+func (ti *TypeQuerier) findNamedTypeInDotPackage(ctx context.Context, typeName, importerPackagePath, importerFilePath string) (*inspector_dto.Type, string) {
 	if importerFilePath == "" {
 		return nil, ""
 	}
 
-	importerPackage, ok := ti.typeData.Packages[importerPackagePath]
+	importerPackage, ok := ti.packages.Lookup(ctx, importerPackagePath)
 	if !ok {
 		return nil, ""
 	}
@@ -242,7 +242,7 @@ func (ti *TypeQuerier) findNamedTypeInDotPackage(typeName, importerPackagePath, 
 		return nil, ""
 	}
 
-	dotImportedPackage, ok := ti.typeData.Packages[dotImportedPackagePath]
+	dotImportedPackage, ok := ti.packages.Lookup(ctx, dotImportedPackagePath)
 	if !ok {
 		return nil, ""
 	}
@@ -310,8 +310,8 @@ func (ti *TypeQuerier) resolveLocalAlias(expression goast.Expr, currentFilePath 
 // Takes importerFilePath (string) which is the file path of the importing file.
 //
 // Returns string which is the canonical import path, or empty if not found.
-func (ti *TypeQuerier) ResolvePackageAlias(aliasToResolve, importerPackagePath, importerFilePath string) string {
-	canonicalPath, found := ti.resolvePackagePath(aliasToResolve, importerPackagePath, importerFilePath)
+func (ti *TypeQuerier) ResolvePackageAlias(ctx context.Context, aliasToResolve, importerPackagePath, importerFilePath string) string {
+	canonicalPath, found := ti.resolvePackagePath(ctx, aliasToResolve, importerPackagePath, importerFilePath)
 	if !found {
 		return ""
 	}

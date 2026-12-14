@@ -104,7 +104,8 @@ func (b *devDaemonBuilder) build(ctx context.Context) (daemon_domain.DaemonServi
 	b.wireMonitoringInspectors()
 
 	if b.c.IsDevWidgetEnabled() || b.c.IsDevHotreloadEnabled() {
-		b.devEventBroadcaster = daemon_adapters.NewDevEventBroadcaster()
+		b.devEventBroadcaster = daemon_adapters.NewDevEventBroadcaster(
+			daemon_adapters.WithSchemaDiagnosticLimits(b.c.schemaDiagnosticLimits()))
 		shutdown.Register(b.c.GetAppContext(), "DevEventBroadcaster", func(_ context.Context) error {
 			return b.devEventBroadcaster.Close()
 		})
@@ -335,6 +336,7 @@ func (b *devDaemonBuilder) buildLifecycleService(fsWatcher lifecycle_domain.File
 	config.WatcherAdapter = fsWatcher
 	if b.devEventBroadcaster != nil {
 		config.DevEventNotifier = b.devEventBroadcaster
+		config.SchemaDiagnosticNotifier = b.devEventBroadcaster
 	}
 	service, err := b.c.createLifecycleService(roleCompiledDev, config)
 	if err != nil {

@@ -44,12 +44,12 @@ var (
 
 type failingCache struct {
 	getIfPresentValue *coordinator_domain.IntrospectionCacheEntry
-	getIfPresentFound bool
 	getIfPresentErr   error
 	setErr            error
 	invalidateErr     error
 	invalidateAllErr  error
 	closeErr          error
+	getIfPresentFound bool
 }
 
 func (f *failingCache) GetIfPresent(_ context.Context, _ string) (*coordinator_domain.IntrospectionCacheEntry, bool, error) {
@@ -251,8 +251,8 @@ func TestIntrospectionCache_CloseWarnsThroughTheContextLogger(t *testing.T) {
 	t.Parallel()
 
 	testCases := []struct {
-		name        string
 		closeErr    error
+		name        string
 		wantWarning bool
 	}{
 		{name: "a backing close failure is warned, not surfaced", closeErr: errInjectedCache, wantWarning: true},

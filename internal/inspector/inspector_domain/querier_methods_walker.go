@@ -154,12 +154,11 @@ func (s *methodSearcher) reset() {
 	clear(s.visited)
 }
 
-// search is the main entry point for the recursive traversal to find a method. It
-// dispatches to type-specific handlers.
+// search looks for a method on the current type and its embedded types.
 //
-// Takes currentType (ast.Expr) which is the type expression to search for methods on.
-// Takes currentPackagePath (string) which is the package path of the current type.
-// Takes currentFilePath (string) which is the file path where the type is defined.
+// Takes currentType (ast.Expr) which supplies the receiver expression.
+// Takes currentPackagePath (string) which identifies the current type's package.
+// Takes currentFilePath (string) which identifies the current type's defining file.
 func (s *methodSearcher) search(ctx context.Context, currentType ast.Expr, currentPackagePath, currentFilePath string) {
 	if s.result != nil {
 		return
@@ -178,9 +177,9 @@ func (s *methodSearcher) search(ctx context.Context, currentType ast.Expr, curre
 		return
 	}
 
-	namedType, _, _, resolvedCanonically := s.querier.canonicalNamedType(currentType, canonical)
+	namedType, _, _, resolvedCanonically := s.querier.canonicalNamedType(ctx, currentType, canonical)
 	if !resolvedCanonically {
-		namedType, _ = s.querier.ResolveExprToNamedType(currentType, currentPackagePath, currentFilePath)
+		namedType, _ = s.querier.ResolveExprToNamedType(ctx, currentType, currentPackagePath, currentFilePath)
 	}
 	if namedType == nil {
 		ctx, l := logger_domain.From(ctx, log)
@@ -218,7 +217,7 @@ func (s *methodSearcher) findDirectOrEmbeddedMethods(ctx context.Context, namedT
 		substitutedSig := applyGenericSubstitutionToSignature(sig, originalAST, canonical, namedType)
 		s.result = substitutedSig
 		s.resultMethod = createMethodWithSubstitutedSignature(matchedMethod, substitutedSig)
-		s.resultDefiningType = s.getOriginalDefiningType(namedType, matchedMethod)
+		s.resultDefiningType = s.getOriginalDefiningType(ctx, namedType, matchedMethod)
 		return
 	}
 
@@ -249,9 +248,9 @@ func (s *methodSearcher) findDirectMethod(namedType *inspector_dto.Type) (*inspe
 //
 // Returns *inspector_dto.Type which is the original defining type, or currentType if the
 // origin cannot be found.
-func (s *methodSearcher) getOriginalDefiningType(currentType *inspector_dto.Type, matchedMethod *inspector_dto.Method) *inspector_dto.Type {
+func (s *methodSearcher) getOriginalDefiningType(ctx context.Context, currentType *inspector_dto.Type, matchedMethod *inspector_dto.Method) *inspector_dto.Type {
 	if matchedMethod != nil && matchedMethod.DeclaringPackagePath != "" && matchedMethod.DeclaringTypeName != "" {
-		if origin := s.querier.getNamedTypeByPackageAndName(matchedMethod.DeclaringPackagePath, matchedMethod.DeclaringTypeName); origin != nil {
+		if origin := s.querier.getNamedTypeByPackageAndName(ctx, matchedMethod.DeclaringPackagePath, matchedMethod.DeclaringTypeName); origin != nil {
 			return origin
 		}
 	}

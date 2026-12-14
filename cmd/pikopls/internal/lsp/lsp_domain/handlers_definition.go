@@ -22,7 +22,6 @@ import (
 	"context"
 
 	protocol "github.com/politepixels/golang-language-server"
-	"piko.sh/piko/internal/logger/logger_domain"
 )
 
 // Definition handles go-to-definition requests for symbols in the document.
@@ -33,18 +32,9 @@ import (
 // Returns []protocol.Location which contains the definition locations found.
 // Returns error when the definition lookup fails.
 func (s *Server) Definition(ctx context.Context, params *protocol.DefinitionParams) ([]protocol.Location, error) {
-	ctx, l := logger_domain.From(ctx, log)
-
-	l.Debug(ctx, "Definition request received", logger_domain.String("uri", params.TextDocument.URI.Filename()))
-
-	document := s.documentWithLastKnownFallback(ctx, "Definition", params.TextDocument.URI)
-	if document == nil {
-		return nil, nil
-	}
-
-	if locations, handled := s.goplsDefinition(ctx, document, params.Position); handled {
-		return locations, nil
-	}
-
-	return document.GetDefinition(ctx, params.Position)
+	return answerPositionRequest(ctx, s, "Definition", params.TextDocumentPositionParams,
+		s.schemaDefinition, s.goplsDefinition,
+		func(document *document) ([]protocol.Location, error) {
+			return document.GetDefinition(ctx, params.Position)
+		})
 }

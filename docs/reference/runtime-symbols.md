@@ -118,6 +118,16 @@ This package holds the runtime collection, section, navigation and search helper
 
 Its common entry points are `GetData[T]`, `GetSections`, `GetSectionsTree`, `GetAllCollectionItems`, `BuildNavigationFromMetadata`, `SearchCollection`, `QuickSearch`, `FetchCollection`, `RegisterRuntimeProvider`, `Filter`/`FilterGroup`/`SortOption`/`PaginationOptions` and the `FilterOp*` / `Sort*` constants.
 
+### `piko.sh/piko/wdk/schema`
+
+Use the [verification presets](schemas.md#reading-frames-safely) to open frames and `IsTruncated` or `IsSchemaMismatch` to classify errors.
+
+### `piko.sh/periwinkle/wire`
+
+The Periwinkle runtime provides frame headers, error types and options such as `wire.WithMaxBytes` and `wire.WithChecksum`.
+
+Use compiled development mode (`piko dev`) for projects that import generated schema packages. Interpreted mode (`piko dev-i`) does not support those imports.
+
 ### `piko.sh/safeconv`
 
 This package provides saturating integer conversions. It exposes about 40 typed conversions (for example `IntToUint8` and `Int64ToInt32`), their panicking `Must*` variants, and the generic `ToUint64[T integer]`. See [safeconv API reference](safeconv-api.md) for the full list.
@@ -158,6 +168,7 @@ func main() {
 ## See also
 
 - [Template syntax reference](template-syntax.md).
+- [Schemas reference](schemas.md) for the generated packages that use `wdk/schema` and `periwinkle/wire`.
 - [About interpreted mode](../explanation/about-interpreted-mode.md) for when `dev-i` and custom symbols matter.
 - [PK file format reference](pk-file-format.md).
 - [Collections API reference](collections-api.md) for the full `piko.sh/piko/wdk/runtime` surface.

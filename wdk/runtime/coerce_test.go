@@ -29,21 +29,21 @@ func TestCoerceInt(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name   string
 		input  any
+		name   string
 		want   int
 		wantOk bool
 	}{
-		{"int", int(42), 42, true},
-		{"int64", int64(42), 42, true},
-		{"int32", int32(42), 42, true},
-		{"int16", int16(42), 42, true},
-		{"int8", int8(42), 42, true},
-		{"float64", float64(42.9), 42, true},
-		{"float32", float32(42.9), 42, true},
-		{"string fails", "42", 0, false},
-		{"nil fails", nil, 0, false},
-		{"bool fails", true, 0, false},
+		{int(42), "int", 42, true},
+		{int64(42), "int64", 42, true},
+		{int32(42), "int32", 42, true},
+		{int16(42), "int16", 42, true},
+		{int8(42), "int8", 42, true},
+		{float64(42.9), "float64", 42, true},
+		{float32(42.9), "float32", 42, true},
+		{"42", "string fails", 0, false},
+		{nil, "nil fails", 0, false},
+		{true, "bool fails", 0, false},
 	}
 
 	for _, tc := range tests {
@@ -61,15 +61,15 @@ func TestCoerceInt64(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name   string
 		input  any
+		name   string
 		want   int64
 		wantOk bool
 	}{
-		{"int64", int64(42), 42, true},
-		{"int", int(42), 42, true},
-		{"float64", float64(42.0), 42, true},
-		{"string fails", "42", 0, false},
+		{int64(42), "int64", 42, true},
+		{int(42), "int", 42, true},
+		{float64(42.0), "float64", 42, true},
+		{"42", "string fails", 0, false},
 	}
 
 	for _, tc := range tests {
@@ -87,16 +87,16 @@ func TestCoerceFloat64(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name   string
 		input  any
+		name   string
 		want   float64
 		wantOk bool
 	}{
-		{"float64", float64(3.14), 3.14, true},
-		{"float32", float32(3.14), float64(float32(3.14)), true},
-		{"int", int(42), 42.0, true},
-		{"int64", int64(42), 42.0, true},
-		{"string fails", "3.14", 0, false},
+		{float64(3.14), "float64", 3.14, true},
+		{float32(3.14), "float32", float64(float32(3.14)), true},
+		{int(42), "int", 42.0, true},
+		{int64(42), "int64", 42.0, true},
+		{"3.14", "string fails", 0, false},
 	}
 
 	for _, tc := range tests {
@@ -114,15 +114,15 @@ func TestCoerceFloat32(t *testing.T) {
 	t.Parallel()
 
 	tests := []struct {
-		name   string
 		input  any
+		name   string
 		want   float32
 		wantOk bool
 	}{
-		{"float32", float32(3.14), 3.14, true},
-		{"float64", float64(3.14), float32(3.14), true},
-		{"int", int(42), 42.0, true},
-		{"string fails", "3.14", 0, false},
+		{float32(3.14), "float32", 3.14, true},
+		{float64(3.14), "float64", float32(3.14), true},
+		{int(42), "int", 42.0, true},
+		{"3.14", "string fails", 0, false},
 	}
 
 	for _, tc := range tests {
@@ -200,39 +200,39 @@ func TestCoerceTime(t *testing.T) {
 	fixedTime := time.Date(2026, 3, 15, 0, 0, 0, 0, time.UTC)
 
 	tests := []struct {
-		name   string
 		input  any
 		want   time.Time
+		name   string
 		wantOk bool
 	}{
 		{
+			fixedTime,
+			fixedTime,
 			"time.Time",
-			fixedTime,
-			fixedTime,
 			true,
 		},
 		{
-			"RFC3339 string",
 			"2026-03-15T00:00:00Z",
 			fixedTime,
+			"RFC3339 string",
 			true,
 		},
 		{
-			"date-only string",
 			"2026-03-15",
 			fixedTime,
+			"date-only string",
 			true,
 		},
 		{
-			"invalid string fails",
 			"not-a-date",
 			time.Time{},
+			"invalid string fails",
 			false,
 		},
 		{
-			"int fails",
 			42,
 			time.Time{},
+			"int fails",
 			false,
 		},
 	}

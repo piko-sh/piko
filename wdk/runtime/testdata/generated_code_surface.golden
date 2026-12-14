@@ -154,7 +154,7 @@ var StyleDeclarations2Arena func(arena *ast_domain.RenderArena, name1 string, va
 type TemplateAST = ast_domain.TemplateAST
   field SourcePath *string
   field DirectBody ast_domain.DirectBodyFunc
-  field Metadata *string
+  field Metadata []byte
   field ExpiresAtUnixNano *int64
   field RootNodes []*ast_domain.TemplateNode
   field Diagnostics []*ast_domain.Diagnostic

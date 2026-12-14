@@ -444,6 +444,9 @@ func TestServerConfigOptions_ResolveIntoTheServerConfig(t *testing.T) {
 		{name: "WithSVGProjectRoots", option: WithSVGProjectRoots("icons", "logos"), check: func(t *testing.T, c *bootstrap.ServerConfig) {
 			assert.Equal(t, []string{"icons", "logos"}, c.Paths.SVGProjectRoots)
 		}},
+		{name: "WithSchemasSourceDir", option: WithSchemasSourceDir("data/schemas"), check: func(t *testing.T, c *bootstrap.ServerConfig) {
+			assertPointsTo(t, "data/schemas", c.Paths.SchemasSourceDir)
+		}},
 		{name: "WithI18nSourceDir", option: WithI18nSourceDir("locales"), check: func(t *testing.T, c *bootstrap.ServerConfig) {
 			assertPointsTo(t, "locales", c.Paths.I18nSourceDir)
 		}},
@@ -1154,7 +1157,6 @@ func TestWithJSONProvider_ActivatesTheProviderWhenApplied(t *testing.T) {
 func TestTuningOptions_AreAcceptedDuringSetup(t *testing.T) {
 	serverConfig := resolvedServerConfig(t,
 		WithMemoryRegistryCache(),
-		WithJSONTypeInspectorCache(),
 		WithCSRFSecret([]byte("0123456789abcdef0123456789abcdef")),
 		WithCSRFTokenMaxAge(time.Hour),
 		WithHybridCacheMaxBytes(1<<20),
@@ -1536,4 +1538,15 @@ func TestServiceOverrideOptions_RejectALateOverride(t *testing.T) {
 			assert.NotSame(t, late, resolved)
 		})
 	}
+}
+
+func TestSchemaAccessorConstants_CoverAccessorsAll(t *testing.T) {
+	t.Parallel()
+
+	combined := SchemaAccessorPinned |
+		SchemaAccessorBytes |
+		SchemaAccessorReference |
+		SchemaAccessorIter |
+		SchemaAccessorCounts
+	assert.Equal(t, SchemaAccessorsAll, combined)
 }

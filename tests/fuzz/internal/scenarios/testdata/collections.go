@@ -30,7 +30,6 @@ import (
 	"piko.sh/piko/internal/search/search_adapters"
 	"piko.sh/piko/internal/search/search_domain"
 	"piko.sh/piko/internal/search/search_dto"
-	fb "piko.sh/piko/internal/search/search_schema/search_schema_gen"
 	"testing"
 
 	"github.com/stretchr/testify/require"
@@ -108,10 +107,10 @@ func TestGeneratedPikoScenario(t *testing.T) {
 		checkSearch := func(t *testing.T, items []collection_dto.ContentItem) {
 			t.Helper()
 			cfg := search_domain.DefaultIndexBuildConfig()
-			cfg.AnalysisMode = fb.SearchModeFast
-			data, err := search_domain.NewIndexBuilder().BuildIndex(t.Context(), "blog", items, fb.SearchModeFast, cfg)
+			cfg.AnalysisMode = search_dto.SearchModeFast
+			data, err := search_domain.NewIndexBuilder(search_adapters.NewPeriwinkleIndexEncoder()).BuildIndex(t.Context(), "blog", items, search_dto.SearchModeFast, cfg)
 			require.NoError(t, err)
-			reader := search_adapters.NewFlatBufferIndexReader()
+			reader := search_adapters.NewPeriwinkleIndexReader()
 			require.NoError(t, reader.LoadIndex(data))
 			processor := search_domain.NewQueryProcessorForIndex(reader)
 			scorer := search_domain.NewBM25Scorer(search_domain.BM25DefaultK1, search_domain.BM25DefaultB)

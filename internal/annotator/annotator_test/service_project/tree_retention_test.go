@@ -44,6 +44,7 @@ import (
 	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/resolver/resolver_adapters"
 	"piko.sh/piko/internal/resolver/resolver_domain"
+	"piko.sh/piko/internal/testutil"
 
 	esbuildconfig "piko.sh/piko/internal/esbuild/config"
 	"piko.sh/piko/internal/sourceset/sourceset_adapters"
@@ -273,11 +274,5 @@ func pinRetentionReplace(t *testing.T, moduleRoot, repoRoot string) {
 	goModPath := filepath.Join(moduleRoot, "go.mod")
 	content, err := os.ReadFile(goModPath)
 	require.NoError(t, err)
-	lines := strings.Split(string(content), "\n")
-	for index, line := range lines {
-		if strings.HasPrefix(strings.TrimSpace(line), "replace piko.sh/piko =>") {
-			lines[index] = "replace piko.sh/piko => " + repoRoot
-		}
-	}
-	require.NoError(t, os.WriteFile(goModPath, []byte(strings.Join(lines, "\n")), 0o600))
+	require.NoError(t, os.WriteFile(goModPath, []byte(testutil.PinLocalReplaces(string(content), repoRoot)), 0o600))
 }

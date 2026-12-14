@@ -19,6 +19,7 @@
 package inspector_domain
 
 import (
+	"context"
 	goast "go/ast"
 	"strings"
 
@@ -46,8 +47,8 @@ const (
 // Returns bool which is false when the canonical string is absent, does not describe the
 // expression, or names a type alias or a type the data does not hold. The caller then
 // resolves the expression from its source file.
-func (ti *TypeQuerier) ResolveCanonicalNamedType(expression goast.Expr, canonical string) (*inspector_dto.Type, string, bool) {
-	named, pkg, qualifier, ok := ti.canonicalNamedType(expression, canonical)
+func (ti *TypeQuerier) ResolveCanonicalNamedType(ctx context.Context, expression goast.Expr, canonical string) (*inspector_dto.Type, string, bool) {
+	named, pkg, qualifier, ok := ti.canonicalNamedType(ctx, expression, canonical)
 	if !ok || named == nil {
 		return nil, "", ok
 	}
@@ -68,8 +69,8 @@ func (ti *TypeQuerier) ResolveCanonicalNamedType(expression goast.Expr, canonica
 // Returns string which is the qualifier written in the expression.
 // Returns bool which is false when the canonical string cannot vouch for the expression
 // or names a type alias or an unknown type.
-func (ti *TypeQuerier) canonicalNamedType(expression goast.Expr, canonical string) (*inspector_dto.Type, *inspector_dto.Package, string, bool) {
-	if expression == nil || canonical == "" || ti.typeData == nil {
+func (ti *TypeQuerier) canonicalNamedType(ctx context.Context, expression goast.Expr, canonical string) (*inspector_dto.Type, *inspector_dto.Package, string, bool) {
+	if expression == nil || canonical == "" || ti.packages == nil {
 		return nil, nil, "", false
 	}
 	typeName, qualifier, ok := DeconstructTypeExpr(expression)
@@ -83,7 +84,7 @@ func (ti *TypeQuerier) canonicalNamedType(expression goast.Expr, canonical strin
 	if key.PackagePath == "" {
 		return nil, nil, qualifier, true
 	}
-	pkg, found := ti.typeData.Packages[key.PackagePath]
+	pkg, found := ti.packages.Lookup(ctx, key.PackagePath)
 	if !found || pkg == nil {
 		return nil, nil, "", false
 	}
@@ -104,23 +105,23 @@ func (ti *TypeQuerier) canonicalNamedType(expression goast.Expr, canonical strin
 // Returns goast.Expr which is the expression, with unqualified names qualified.
 // Returns bool which is false when the canonical string cannot vouch for the expression.
 // The caller then resolves it from its source file.
-func (ti *TypeQuerier) ResolveCanonicalUnderlyingAST(expression goast.Expr, canonical string) (goast.Expr, bool) {
-	if expression == nil || canonical == "" || ti.typeData == nil {
+func (ti *TypeQuerier) ResolveCanonicalUnderlyingAST(ctx context.Context, expression goast.Expr, canonical string) (goast.Expr, bool) {
+	if expression == nil || canonical == "" || ti.packages == nil {
 		return nil, false
 	}
 	plain := goastutil.ASTToTypeString(expression)
 	if !typefacts.SameShape(plain, canonical) {
 		return nil, false
 	}
-	if !ti.namesNoAlias(canonical) {
+	if !ti.namesNoAlias(ctx, canonical) {
 		return nil, false
 	}
 	qualifierPaths, ok := typefacts.QualifierPaths(plain, canonical)
 	if !ok {
-		return ti.qualifyBareOwnPackageNames(expression, canonical)
+		return ti.qualifyBareOwnPackageNames(ctx, expression, canonical)
 	}
 	for qualifier, packagePath := range qualifierPaths {
-		pkg, found := ti.typeData.Packages[packagePath]
+		pkg, found := ti.packages.Lookup(ctx, packagePath)
 		if !found || pkg == nil || pkg.Name != qualifier {
 			return nil, false
 		}
@@ -128,17 +129,16 @@ func (ti *TypeQuerier) ResolveCanonicalUnderlyingAST(expression goast.Expr, cano
 	return expression, true
 }
 
-// qualifyBareOwnPackageNames qualifies the unqualified names of an expression by the name
-// of the one package its canonical string places every named type in, as alias
-// resolution's final qualification step does.
+// qualifyBareOwnPackageNames qualifies bare type names when all named types belong to one
+// package.
 //
-// Takes expression (goast.Expr) which is the expression with unqualified names.
-// Takes canonical (string) which is its canonical type string.
+// Takes expression (goast.Expr) which contains the unqualified names.
+// Takes canonical (string) which identifies the types by import path.
 //
-// Returns goast.Expr which is the qualified expression.
-// Returns bool which is false when the named types span packages, a written qualifier is
-// not that package's name, or the shape is not covered.
-func (ti *TypeQuerier) qualifyBareOwnPackageNames(expression goast.Expr, canonical string) (goast.Expr, bool) {
+// Returns goast.Expr which uses the package's declared name.
+// Returns bool which is false when no single package can be identified, a qualifier names
+// another package or the expression is unsupported.
+func (ti *TypeQuerier) qualifyBareOwnPackageNames(ctx context.Context, expression goast.Expr, canonical string) (goast.Expr, bool) {
 	var buffer [qualifiedKeysBufferSize]typefacts.TypeKey
 	keys, ok := typefacts.AppendQualifiedKeys(buffer[:0], canonical)
 	if !ok || len(keys) == 0 {
@@ -150,7 +150,7 @@ func (ti *TypeQuerier) qualifyBareOwnPackageNames(expression goast.Expr, canonic
 			return nil, false
 		}
 	}
-	pkg, found := ti.typeData.Packages[packagePath]
+	pkg, found := ti.packages.Lookup(ctx, packagePath)
 	if !found || pkg == nil || pkg.Name == "" {
 		return nil, false
 	}
@@ -203,8 +203,8 @@ func qualifyBareNames(expression goast.Expr, qualifier string) (goast.Expr, bool
 // Returns goast.Expr which is the expression.
 // Returns string which is the file context for the expression.
 // Returns bool which is false when the canonical string cannot vouch for the expression.
-func (ti *TypeQuerier) ResolveCanonicalUnderlyingASTWithContext(expression goast.Expr, canonical, importerFilePath string) (goast.Expr, string, bool) {
-	resolved, ok := ti.ResolveCanonicalUnderlyingAST(expression, canonical)
+func (ti *TypeQuerier) ResolveCanonicalUnderlyingASTWithContext(ctx context.Context, expression goast.Expr, canonical, importerFilePath string) (goast.Expr, string, bool) {
+	resolved, ok := ti.ResolveCanonicalUnderlyingAST(ctx, expression, canonical)
 	if !ok {
 		return nil, "", false
 	}
@@ -216,7 +216,7 @@ func (ti *TypeQuerier) ResolveCanonicalUnderlyingASTWithContext(expression goast
 	if !ok || key.PackagePath == "" {
 		return resolved, importerFilePath, true
 	}
-	if named := ti.LookupNamed(key.PackagePath, key.Name); named != nil && named.DefinedInFilePath != "" {
+	if named := ti.LookupNamed(ctx, key.PackagePath, key.Name); named != nil && named.DefinedInFilePath != "" {
 		return resolved, named.DefinedInFilePath, true
 	}
 	return resolved, importerFilePath, true
@@ -272,14 +272,14 @@ func stripCanonicalWrapper(canonical string) string {
 // Takes canonical (string) which is a canonical type string.
 //
 // Returns bool which is true when no named type in it is an alias or unknown.
-func (ti *TypeQuerier) namesNoAlias(canonical string) bool {
+func (ti *TypeQuerier) namesNoAlias(ctx context.Context, canonical string) bool {
 	var buffer [qualifiedKeysBufferSize]typefacts.TypeKey
 	keys, ok := typefacts.AppendQualifiedKeys(buffer[:0], canonical)
 	if !ok {
 		return false
 	}
 	for _, key := range keys {
-		named := ti.LookupNamed(key.PackagePath, key.Name)
+		named := ti.LookupNamed(ctx, key.PackagePath, key.Name)
 		if named == nil || named.IsAlias {
 			return false
 		}

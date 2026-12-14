@@ -10,11 +10,11 @@ nav:
 
 # About internationalisation
 
-Piko's internationalisation (i18n) system combines a runtime translation store with a fluent, typed API for filling in values. Translations live as JSON, the build flattens them into a single store backed by FlatBuffers (a compact binary format that can be read without unpacking), and each request resolves them through a builder that takes typed variables and a plural-aware count. The design is unusual in two ways at once, because the storage resembles a large runtime store (as in Vue i18n, gettext and `golang.org/x/text`) while the call-site API is a fluent typed Go builder, which is more familiar from SQL builders than from translation libraries. This page explains why Piko picked that combination.
+Write translations in JSON and supply variables and plural counts through a typed Go builder. Piko compiles the templates at build time, so requests can select and format translations without parsing the source files.
 
 <p align="center">
   <img src="../diagrams/i18n-compilation.svg"
-       alt="Build time flattens global JSON files and per-page i18n blocks into a FlatBuffer-backed Store with pre-parsed template ASTs, loaded once at server start. Request time uses the T method to return a Translation builder that resolves through the locale fallback chain, selects a Common Locale Data Repository (CLDR) plural form, and renders with locale-aware formatting from typed variable setters."
+       alt="Piko compiles global and page translations into dist/i18n.bin. At request time, the builder selects a locale and plural form and formats the variables."
        width="760"/>
 </p>
 
@@ -43,13 +43,15 @@ greeting := r.T("user.greeting").
 
 The builder is where the type checking happens. The Go compiler rejects `MoneyVar("price", 19.99)`, because it wants a `maths.Money` and receives a `float64`, so the mistake never reaches render time. A misspelt variable name still falls through to a literal, but the bound names sit together at the call site, which makes such typos quick to spot.
 
-## Why FlatBuffers and a single file
+## Why a single verified binary file
 
-The build step flattens every translation source (the global `locales/<locale>.json` files plus every page's `<i18n>` block) into a single FlatBuffer file. At server start, Piko reads that file once and builds its in-memory store from it, so requests never parse JSON, walk nested maps or parse template strings. The build has already parsed each template into typed parts (literal segments, expression placeholders and linked-message references), and those parts ship in the i18n file alongside the strings.
+Piko compiles the global `locales/<locale>.json` files and each page's `<i18n>` block into `dist/i18n.bin`. The file stores literal text, placeholders and linked messages in Periwinkle format.
+
+At startup, Piko checks the file's checksum, schema fingerprint and contents. Rebuild the file if the schema has changed. Piko looks up keys in the sorted entries and loads translations on demand.
 
 Storing pre-parsed translations this way lowers runtime cost in three places:
 
-- **Cold start reads one file** instead of walking N JSON files and parsing M template strings.
+- **Cold start reads and verifies one file** without parsing the translation sources.
 - **Translation builders are pooled** through `sync.Pool`, so a request that calls `r.T(...).String()` ten times allocates almost nothing.
 - **Linked references** (`@common.brand`) resolve by following pointers inside the loaded store, with a depth limit of 10 that breaks cycles.
 

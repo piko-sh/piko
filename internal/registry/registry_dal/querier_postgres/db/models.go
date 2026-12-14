@@ -8,7 +8,7 @@ type RegistryArtefact struct {
 	SourcePath string `json:"source_path"`
 	CreatedAt  int64  `json:"created_at"`
 	UpdatedAt  int64  `json:"updated_at"`
-	DataFbs    []byte `json:"data_fbs"`
+	DataPwk    []byte `json:"data_pwk"`
 }
 type RegistryBlobReference struct {
 	StorageKey       string `json:"storage_key"`
@@ -27,15 +27,17 @@ type RegistryDesiredProfile struct {
 	Name           string `json:"name"`
 	CapabilityName string `json:"capability_name"`
 	Priority       string `json:"priority"`
-	ParamsJSON     string `json:"params_json"`
-	TagsJSON       string `json:"tags_json"`
-	DependsOnJSON  string `json:"depends_on_json"`
+	ProfilePwk     []byte `json:"profile_pwk"`
 }
 type RegistryGcHint struct {
 	ID         int64  `json:"id"`
 	BackendID  string `json:"backend_id"`
 	StorageKey string `json:"storage_key"`
 	CreatedAt  int64  `json:"created_at"`
+}
+type RegistryGcHold struct {
+	Reason    string `json:"reason"`
+	HeldSince int64  `json:"held_since"`
 }
 type RegistryReleaseLease struct {
 	ReleaseID     string `json:"release_id"`

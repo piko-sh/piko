@@ -95,7 +95,7 @@ func TestLayeredBuildFromDirectImportsEncodesTheFullClosure(t *testing.T) {
 	}
 	root := writeLayeredModule(t, scopeModuleFiles())
 	config := scopeConfig(root)
-	request := inspector_dto.TypeBuildRequest{Overlay: nil, Universe: inspector_dto.UniverseKey{}, Config: config}
+	request := &inspector_dto.TypeBuildRequest{Overlay: nil, Universe: inspector_dto.UniverseKey{}, Config: config}
 	prepared, err := NewTypeBuilder(config).PrepareForBuild(t.Context(), request)
 	require.NoError(t, err)
 	require.NotNil(t, prepared.layers.view)
@@ -104,6 +104,7 @@ func TestLayeredBuildFromDirectImportsEncodesTheFullClosure(t *testing.T) {
 	require.NoError(t, err)
 	fullData, err := extractAndEncode(t.Context(), nil, full.packages, scopeModuleName)
 	require.NoError(t, err)
-	assert.Equal(t, fullData.Packages, prepared.typeData.Packages)
-	assert.Equal(t, fullData.FileToPackage, prepared.typeData.FileToPackage)
+	typeData := prepared.mustTypeData(t)
+	assert.Equal(t, fullData.Packages, typeData.Packages)
+	assert.Equal(t, fullData.FileToPackage, typeData.FileToPackage)
 }

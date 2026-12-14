@@ -21,7 +21,7 @@
 #
 # Usage:
 #   ./hack/verify/generated.sh            # every check
-#   ./hack/verify/generated.sh --fast     # interp-symbols, diagnostics-docs and dal only
+#   ./hack/verify/generated.sh --fast     # all except the frontend bundle and goldens
 #   ./hack/verify/generated.sh <check...> # the named checks
 
 # shellcheck source=../lib/init.sh
@@ -32,11 +32,13 @@ readonly CHECKS=(
     "interp-symbols|${PIKO_ROOT}/hack/generate/interp_piko_symbols.sh --validate"
     "diagnostics-docs|${PIKO_ROOT}/hack/generate/diagnostics_docs.sh --validate"
     "dal|${PIKO_ROOT}/hack/generate/dal.sh --validate"
+    "periwinkle|${PIKO_ROOT}/hack/generate/periwinkle.sh --check"
+    "schema-compat|${PIKO_ROOT}/hack/verify/schema-compat.sh"
     "frontend-bundle|${PIKO_ROOT}/hack/verify/frontend-bundle.sh"
     "goldens|${PIKO_ROOT}/hack/test/goldens.sh"
 )
 
-readonly FAST_CHECKS=(interp-symbols diagnostics-docs dal)
+readonly FAST_CHECKS=(interp-symbols diagnostics-docs dal periwinkle schema-compat)
 
 FAILED=()
 

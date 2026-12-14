@@ -21,6 +21,7 @@ package i18n_domain
 import (
 	"cmp"
 	"context"
+	"iter"
 	"maps"
 	"slices"
 	"strings"
@@ -60,8 +61,8 @@ type Entry struct {
 
 // localeData holds all translations for a single locale.
 type localeData struct {
-	// entries maps keys to their translated entry values.
-	entries map[string]*Entry
+	// entries finds the translated entry for each key.
+	entries EntrySource
 
 	// locale is the language code for translations.
 	locale string
@@ -134,15 +135,20 @@ func (s *Store) SetDefaultLocale(locale string) {
 // Takes entries (map[string]*Entry) which contains the translation entries.
 func (s *Store) AddLocale(ctx context.Context, locale string, entries map[string]*Entry) {
 	for _, entry := range entries {
-		if entry == nil {
-			continue
-		}
-		preparseExpressions(ctx, entry.Parts)
-		for _, parts := range entry.PluralFormsParts {
-			preparseExpressions(ctx, parts)
-		}
+		PrepareEntry(ctx, entry)
 	}
-	s.addLocales(map[string]map[string]*Entry{locale: entries})
+	s.addLocales(map[string]EntrySource{locale: mapEntrySource(entries)})
+}
+
+// AddLocaleSources publishes several locale sources in one snapshot and supports
+// concurrent use.
+//
+// Each source must call PrepareEntry before sharing an entry and leave the entry
+// unchanged afterward.
+//
+// Takes sources (map[string]EntrySource) which maps locale codes to their sources.
+func (s *Store) AddLocaleSources(sources map[string]EntrySource) {
+	s.addLocales(sources)
 }
 
 // AddTranslations adds raw translation strings for a locale, parsing them into entries. A
@@ -157,7 +163,7 @@ func (s *Store) AddLocale(ctx context.Context, locale string, entries map[string
 // key and plural form, or nil when every template parsed.
 func (s *Store) AddTranslations(ctx context.Context, locale string, translations map[string]string) []TemplateProblem {
 	entries, problems := parseTranslations(ctx, locale, translations)
-	s.addLocales(map[string]map[string]*Entry{locale: entries})
+	s.addLocales(map[string]EntrySource{locale: mapEntrySource(entries)})
 	return problems
 }
 
@@ -173,10 +179,10 @@ func (s *Store) AddTranslations(ctx context.Context, locale string, translations
 func (s *Store) AddAllTranslations(ctx context.Context, translations Translations) []TemplateProblem {
 	locales := slices.Sorted(maps.Keys(translations))
 	perLocale := make([][]TemplateProblem, 0, len(locales))
-	entriesByLocale := make(map[string]map[string]*Entry, len(locales))
+	entriesByLocale := make(map[string]EntrySource, len(locales))
 	for _, locale := range locales {
 		entries, problems := parseTranslations(ctx, locale, translations[locale])
-		entriesByLocale[locale] = entries
+		entriesByLocale[locale] = mapEntrySource(entries)
 		perLocale = append(perLocale, problems)
 	}
 	s.addLocales(entriesByLocale)
@@ -193,8 +199,8 @@ func (s *Store) AddAllTranslations(ctx context.Context, translations Translation
 //
 // Returns *Entry which is the found translation entry, or nil if not found.
 // Returns bool which reports whether an entry was found.
-func (s *Store) Get(locale, key string) (*Entry, bool) {
-	entry, _, found := s.GetWithLocale(locale, key)
+func (s *Store) Get(ctx context.Context, locale, key string) (*Entry, bool) {
+	entry, _, found := s.GetWithLocale(ctx, locale, key)
 	return entry, found
 }
 
@@ -210,21 +216,21 @@ func (s *Store) Get(locale, key string) (*Entry, bool) {
 // Returns *Entry which is the found translation entry, or nil if not found.
 // Returns string which is the locale the entry was found under, or empty if not found.
 // Returns bool which reports whether an entry was found.
-func (s *Store) GetWithLocale(locale, key string) (*Entry, string, bool) {
+func (s *Store) GetWithLocale(ctx context.Context, locale, key string) (*Entry, string, bool) {
 	snapshot := s.snapshot.Load()
 
-	if entry := snapshot.getFromLocale(locale, key); entry != nil {
+	if entry := snapshot.getFromLocale(ctx, locale, key); entry != nil {
 		return entry, locale, true
 	}
 
 	for _, fallbackLocale := range snapshot.fallbackChain[locale] {
-		if entry := snapshot.getFromLocale(fallbackLocale, key); entry != nil {
+		if entry := snapshot.getFromLocale(ctx, fallbackLocale, key); entry != nil {
 			return entry, fallbackLocale, true
 		}
 	}
 
 	if locale != snapshot.defaultLocale {
-		if entry := snapshot.getFromLocale(snapshot.defaultLocale, key); entry != nil {
+		if entry := snapshot.getFromLocale(ctx, snapshot.defaultLocale, key); entry != nil {
 			return entry, snapshot.defaultLocale, true
 		}
 	}
@@ -255,20 +261,25 @@ func (s *Store) Locales() []string {
 	return locales
 }
 
-// GetEntriesForLocale finds all entries for a locale.
+// GetEntriesForLocale retrieves all translations for a locale.
 //
-// The returned map and entries are shared with the store and must not be modified.
+// Map-backed sources return their original map. Other sources convert all remaining
+// entries into a new map. Treat both the map and its entries as read-only.
 //
 // Takes locale (string) which specifies the locale to retrieve entries for.
 //
 // Returns map[string]*Entry which contains all entries for the locale, or nil if the
 // locale does not exist.
-func (s *Store) GetEntriesForLocale(locale string) map[string]*Entry {
+func (s *Store) GetEntriesForLocale(ctx context.Context, locale string) map[string]*Entry {
 	data, ok := s.snapshot.Load().locales[locale]
 	if !ok {
 		return nil
 	}
-	return data.entries
+	if entries, isMap := data.entries.(mapEntrySource); isMap {
+		return entries
+	}
+	entries := maps.Collect(data.entries.All(ctx))
+	return entries
 }
 
 // DefaultLocale returns the default locale.
@@ -278,10 +289,7 @@ func (s *Store) DefaultLocale() string {
 	return s.snapshot.Load().defaultLocale
 }
 
-// ResolveMessage implements the MessageResolver interface for linked message resolution.
-//
-// The key is a dot-separated path like "common.greeting" which maps directly to
-// translation keys.
+// ResolveMessage renders a translation and resolves its linked messages.
 //
 // Takes key (string) which specifies the dot-separated path to the message.
 // Takes locale (string) which identifies the target language.
@@ -290,12 +298,12 @@ func (s *Store) DefaultLocale() string {
 //
 // Returns string which contains the resolved and rendered message.
 // Returns bool which indicates whether the message was found and resolved.
-func (s *Store) ResolveMessage(key, locale string, scope map[string]any, depth int) (string, bool) {
+func (s *Store) ResolveMessage(ctx context.Context, key, locale string, scope map[string]any, depth int) (string, bool) {
 	if depth >= maxLinkedMessageDepth {
 		return "", false
 	}
 
-	entry, found := s.Get(locale, key)
+	entry, found := s.Get(ctx, locale, key)
 	if !found {
 		return "", false
 	}
@@ -308,29 +316,41 @@ func (s *Store) ResolveMessage(key, locale string, scope map[string]any, depth i
 		parts = renderTimeParts(entry.Template)
 	}
 
-	ctx := &renderContext{
-		scope:    scope,
-		resolver: s,
-		locale:   locale,
-		count:    nil,
-		buffer:   buffer,
-		depth:    depth,
+	state := &renderContext{
+		scope:  scope,
+		locale: locale,
+		count:  nil,
+		buffer: buffer,
+		depth:  depth,
 	}
 
-	result := renderTemplate(parts, ctx)
+	result := renderTemplate(parts, state, func(part *TemplatePart) {
+		s.writeLinkedMessage(ctx, part, state)
+	})
 	return result, true
 }
 
-// addLocales publishes a new snapshot that adds or replaces the given locales.
+// writeLinkedMessage writes the rendered text of a linked message part, or the part's key
+// with an @ prefix when the linked message cannot be found.
 //
-// The locale maps of the current snapshot are copied once for the whole batch, so a batch
-// costs one copy no matter how many locales it holds.
+// Takes part (*TemplatePart) which holds the linked message key.
+// Takes state (*renderContext) which provides the buffer, scope, locale and depth.
+func (s *Store) writeLinkedMessage(ctx context.Context, part *TemplatePart, state *renderContext) {
+	resolved, found := s.ResolveMessage(ctx, part.LinkedKey, state.locale, state.scope, state.depth+1)
+	if !found {
+		writeLinkedKey(part, state)
+		return
+	}
+	state.buffer.WriteString(resolved)
+}
+
+// addLocales publishes one snapshot per batch.
 //
-// Takes entriesByLocale (map[string]map[string]*Entry) which maps each locale to its
-// translation entries.
+// Takes entriesByLocale (map[string]EntrySource) which maps each locale to the source of
+// its translation entries.
 //
-// Safe for concurrent use. Serialised by writeMu.
-func (s *Store) addLocales(entriesByLocale map[string]map[string]*Entry) {
+// Concurrency: The store serialises updates with writeMu.
+func (s *Store) addLocales(entriesByLocale map[string]EntrySource) {
 	s.writeMu.Lock()
 	defer s.writeMu.Unlock()
 
@@ -356,17 +376,64 @@ func (s *Store) addLocales(entriesByLocale map[string]map[string]*Entry) {
 // Takes key (string) which specifies the entry key to look up.
 //
 // Returns *Entry which is the found entry, or nil if the locale or key does not exist.
-func (s *storeSnapshot) getFromLocale(locale, key string) *Entry {
+func (s *storeSnapshot) getFromLocale(ctx context.Context, locale, key string) *Entry {
 	data, ok := s.locales[locale]
 	if !ok {
 		return nil
 	}
-	return data.entries[key]
+	entry, found := data.entries.Lookup(ctx, key)
+	if !found {
+		return nil
+	}
+	return entry
+}
+
+// mapEntrySource serves prepared entries from a locale's translation map.
+type mapEntrySource map[string]*Entry
+
+// Lookup finds the entry for a key.
+//
+// Takes key (string) which is the translation key.
+//
+// Returns *Entry which is the entry, or nil when the key is absent.
+// Returns bool which reports whether a non-nil entry was found.
+func (m mapEntrySource) Lookup(_ context.Context, key string) (*Entry, bool) {
+	entry := m[key]
+	return entry, entry != nil
+}
+
+// Len returns the number of keys in the map.
+//
+// Returns int which is the key count.
+func (m mapEntrySource) Len() int {
+	return len(m)
+}
+
+// All yields every key and entry of the map, in no particular order.
+//
+// Returns iter.Seq2[string, *Entry] which yields each key with its entry.
+func (m mapEntrySource) All(_ context.Context) iter.Seq2[string, *Entry] {
+	return maps.All(m)
 }
 
 var (
-	_ messageResolver = (*Store)(nil)
+	_ EntrySource = mapEntrySource(nil)
 )
+
+// PrepareEntry parses expressions in a translation and its plural forms in place.
+//
+// Call it before sharing the entry. A nil entry has no effect.
+//
+// Takes entry (*Entry) which holds the translation to prepare.
+func PrepareEntry(ctx context.Context, entry *Entry) {
+	if entry == nil {
+		return
+	}
+	preparseExpressions(ctx, entry.Parts)
+	for _, parts := range entry.PluralFormsParts {
+		preparseExpressions(ctx, parts)
+	}
+}
 
 // parseTranslations parses the raw translation strings of one locale into entries.
 //

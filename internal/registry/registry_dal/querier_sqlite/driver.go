@@ -81,7 +81,7 @@ func (d *driver) GetArtefactLayers(ctx context.Context, artefactID string) ([]da
 	}
 	layers := make([]dalcore.ArtefactLayerData, len(rows))
 	for i := range rows {
-		layers[i] = dalcore.ArtefactLayerData{ID: artefactID, ReleaseID: rows[i].ReleaseID, Data: rows[i].DataFbs}
+		layers[i] = dalcore.ArtefactLayerData{ID: artefactID, ReleaseID: rows[i].ReleaseID, Data: rows[i].DataPwk}
 	}
 	return layers, nil
 }
@@ -99,7 +99,7 @@ func (d *driver) GetArtefactLayersForUpdate(ctx context.Context, artefactID stri
 	}
 	layers := make([]dalcore.ArtefactLayerData, len(rows))
 	for i := range rows {
-		layers[i] = dalcore.ArtefactLayerData{ID: artefactID, ReleaseID: rows[i].ReleaseID, Data: rows[i].DataFbs}
+		layers[i] = dalcore.ArtefactLayerData{ID: artefactID, ReleaseID: rows[i].ReleaseID, Data: rows[i].DataPwk}
 	}
 	return layers, nil
 }
@@ -109,7 +109,7 @@ func (d *driver) GetArtefactLayersForUpdate(ctx context.Context, artefactID stri
 //
 // Takes artefactIDs ([]string) which identify the artefacts to load.
 //
-// Returns []dalcore.ArtefactLayerData which holds each layer's ID and FlatBuffer payload.
+// Returns []dalcore.ArtefactLayerData which holds each layer's ID and Periwinkle payload.
 // Returns error when the query fails.
 func (d *driver) GetMultipleArtefactLayers(ctx context.Context, artefactIDs []string) ([]dalcore.ArtefactLayerData, error) {
 	rows, err := d.queries.GetMultipleArtefacts(ctx, registry_db.GetMultipleArtefactsParams{IDs: artefactIDs})
@@ -118,14 +118,14 @@ func (d *driver) GetMultipleArtefactLayers(ctx context.Context, artefactIDs []st
 	}
 	layers := make([]dalcore.ArtefactLayerData, len(rows))
 	for i := range rows {
-		layers[i] = dalcore.ArtefactLayerData{ID: rows[i].ID, ReleaseID: rows[i].ReleaseID, Data: rows[i].DataFbs}
+		layers[i] = dalcore.ArtefactLayerData{ID: rows[i].ID, ReleaseID: rows[i].ReleaseID, Data: rows[i].DataPwk}
 	}
 	return layers, nil
 }
 
-// ListAllArtefactsData returns the FlatBuffer payloads for every artefact.
+// ListAllArtefactsData returns the Periwinkle payloads for every artefact.
 //
-// Returns [][]byte which holds every artefact's FlatBuffer payload.
+// Returns [][]byte which holds every artefact's Periwinkle payload.
 // Returns error when the query fails.
 func (d *driver) ListAllArtefactsData(ctx context.Context) ([][]byte, error) {
 	rows, err := d.queries.ListAllArtefactsWithData(ctx)
@@ -134,17 +134,17 @@ func (d *driver) ListAllArtefactsData(ctx context.Context) ([][]byte, error) {
 	}
 	blobs := make([][]byte, len(rows))
 	for i := range rows {
-		blobs[i] = rows[i].DataFbs
+		blobs[i] = rows[i].DataPwk
 	}
 	return blobs, nil
 }
 
-// ListRecentArtefactsData returns the FlatBuffer payloads for the most recently updated
+// ListRecentArtefactsData returns the Periwinkle payloads for the most recently updated
 // artefacts.
 //
 // Takes limit (int) which caps the number of artefacts returned.
 //
-// Returns [][]byte which holds the most recent artefacts' FlatBuffer payloads.
+// Returns [][]byte which holds the most recent artefacts' Periwinkle payloads.
 // Returns error when the query fails.
 func (d *driver) ListRecentArtefactsData(ctx context.Context, limit int) ([][]byte, error) {
 	rows, err := d.queries.ListRecentArtefactsWithData(ctx, limit)
@@ -153,7 +153,7 @@ func (d *driver) ListRecentArtefactsData(ctx context.Context, limit int) ([][]by
 	}
 	blobs := make([][]byte, len(rows))
 	for i := range rows {
-		blobs[i] = rows[i].DataFbs
+		blobs[i] = rows[i].DataPwk
 	}
 	return blobs, nil
 }
@@ -319,6 +319,19 @@ func (d *driver) GetBlobRefCount(ctx context.Context, storageKey string) (int, b
 	return int(row.RefCount), found, nil
 }
 
+// GetLatestGCHold returns when the newest blob garbage collection hold was recorded.
+//
+// Returns int64 which is the hold time in Unix seconds.
+// Returns bool which is false when no hold exists.
+// Returns error when the query fails.
+func (d *driver) GetLatestGCHold(ctx context.Context) (int64, bool, error) {
+	row, found, err := d.queries.GetLatestGCHold(ctx)
+	if err != nil {
+		return 0, false, err
+	}
+	return row.HeldSince, found, nil
+}
+
 // PopGCHints returns up to limit garbage-collection hints.
 //
 // Takes limit (int) which caps the number of hints returned.
@@ -373,7 +386,7 @@ func (d *driver) UpsertArtefact(ctx context.Context, params dalcore.UpsertArtefa
 		SourcePath: params.SourcePath,
 		CreatedAt:  params.CreatedAt,
 		UpdatedAt:  params.UpdatedAt,
-		DataFbs:    params.DataFbs,
+		DataPwk:    params.DataPwk,
 	})
 }
 
@@ -391,7 +404,7 @@ func (d *driver) InsertArtefactLayerIfAbsent(ctx context.Context, params dalcore
 		SourcePath: params.SourcePath,
 		CreatedAt:  params.CreatedAt,
 		UpdatedAt:  params.UpdatedAt,
-		DataFbs:    params.DataFbs,
+		DataPwk:    params.DataPwk,
 	})
 	if err != nil {
 		return false, err
@@ -441,7 +454,7 @@ func (d *driver) ReclaimArtefactLayersForRelease(ctx context.Context, releaseID 
 	}
 	layers := make([]dalcore.ArtefactLayerData, len(rows))
 	for i := range rows {
-		layers[i] = dalcore.ArtefactLayerData{ID: rows[i].ID, ReleaseID: rows[i].ReleaseID, Data: rows[i].DataFbs}
+		layers[i] = dalcore.ArtefactLayerData{ID: rows[i].ID, ReleaseID: rows[i].ReleaseID, Data: rows[i].DataPwk}
 	}
 	return layers, nil
 }
@@ -558,9 +571,7 @@ func (d *driver) InsertDesiredProfile(ctx context.Context, params dalcore.Insert
 		Name:           params.Name,
 		CapabilityName: params.CapabilityName,
 		Priority:       params.Priority,
-		ParamsJSON:     params.ParamsJSON,
-		TagsJSON:       params.TagsJSON,
-		DependsOnJSON:  params.DependsOnJSON,
+		ProfilePwk:     params.ProfilePwk,
 	})
 }
 

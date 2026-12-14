@@ -82,7 +82,9 @@ func TestGeneratedPikoScenario(t *testing.T) {
 		seeds[slot] = []*registry_dto.ArtefactMeta{{
 			ID: k, SourcePath: k, CreatedAt: at, UpdatedAt: at, ActualVariants: []registry_dto.Variant{source},
 		}}
-		digests[slot] = d.SeedDigest(seeds[slot])
+		digest, err := d.SeedDigest(seeds[slot])
+		require.NoError(t, err)
+		digests[slot] = digest
 	}
 	steps := append([]byte{0, 6, 1, 2, 8, 4, 3, 5, 2, 14, 6}, ds...)
 	for step, b := range steps {

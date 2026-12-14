@@ -45,7 +45,7 @@ func (tr *TypeResolver) resolveNamedTypeInfo(
 	typeExpression goast.Expr,
 	canonical, importerPackagePath, importerFilePath string,
 ) (*inspector_dto.Type, string) {
-	if named, qualifier, ok := tr.inspector.ResolveCanonicalNamedType(typeExpression, canonical); ok {
+	if named, qualifier, ok := tr.inspector.ResolveCanonicalNamedType(ctx, typeExpression, canonical); ok {
 		return named, qualifier
 	}
 	return tr.inspector.ResolveExprToNamedTypeWithMemoization(ctx, typeExpression, importerPackagePath, importerFilePath)
@@ -60,7 +60,7 @@ func (tr *TypeResolver) resolveNamedTypeInfo(
 //
 // Returns goast.Expr which is the resolved type expression.
 func (tr *TypeResolver) resolveUnderlyingTypeAST(ctx context.Context, typeExpression goast.Expr, canonical, filePath string) goast.Expr {
-	if resolved, ok := tr.inspector.ResolveCanonicalUnderlyingAST(typeExpression, canonical); ok {
+	if resolved, ok := tr.inspector.ResolveCanonicalUnderlyingAST(ctx, typeExpression, canonical); ok {
 		return resolved
 	}
 	return tr.inspector.ResolveToUnderlyingAST(ctx, typeExpression, filePath)
@@ -80,7 +80,7 @@ func (tr *TypeResolver) resolveUnderlyingTypeASTWithContext(
 	typeExpression goast.Expr,
 	canonical, filePath string,
 ) (goast.Expr, string) {
-	if resolved, resolvedFilePath, ok := tr.inspector.ResolveCanonicalUnderlyingASTWithContext(typeExpression, canonical, filePath); ok {
+	if resolved, resolvedFilePath, ok := tr.inspector.ResolveCanonicalUnderlyingASTWithContext(ctx, typeExpression, canonical, filePath); ok {
 		return resolved, resolvedFilePath
 	}
 	return tr.inspector.ResolveToUnderlyingASTWithContext(ctx, typeExpression, filePath)
@@ -103,17 +103,17 @@ type fieldLookupBase struct {
 // component's own script, with its canonical type string resolved once from the script's
 // imports.
 //
-// Takes ctx (*AnalysisContext) which names the script's package and file.
+// Takes analysisContext (*AnalysisContext) which names the script's package and file.
 // Takes typeExpression (goast.Expr) which is the type expression as written.
 //
 // Returns *ast_domain.ResolvedTypeInfo which is the resolved type, or nil for a nil
 // expression.
-func (tr *TypeResolver) newSourceTypeInfo(ctx *AnalysisContext, typeExpression goast.Expr) *ast_domain.ResolvedTypeInfo {
-	info := tr.newResolvedTypeInfo(ctx, typeExpression)
+func (tr *TypeResolver) newSourceTypeInfo(ctx context.Context, analysisContext *AnalysisContext, typeExpression goast.Expr) *ast_domain.ResolvedTypeInfo {
+	info := tr.newResolvedTypeInfo(ctx, analysisContext, typeExpression)
 	if info == nil || tr.inspector == nil {
 		return info
 	}
-	info.CanonicalTypeString = tr.inspector.CanonicalTypeStringOf(typeExpression, ctx.CurrentGoFullPackagePath, ctx.CurrentGoSourcePath)
+	info.CanonicalTypeString = tr.inspector.CanonicalTypeStringOf(ctx, typeExpression, analysisContext.CurrentGoFullPackagePath, analysisContext.CurrentGoSourcePath)
 	return info
 }
 
@@ -128,11 +128,11 @@ func (tr *TypeResolver) newSourceTypeInfo(ctx *AnalysisContext, typeExpression g
 //
 // Returns key (string) which is the map key's canonical string, or empty.
 // Returns element (string) which is the element's canonical string, or empty.
-func (tr *TypeResolver) collectionPartCanonicals(collectionTypeInfo *ast_domain.ResolvedTypeInfo) (key, element string) {
+func (tr *TypeResolver) collectionPartCanonicals(ctx context.Context, collectionTypeInfo *ast_domain.ResolvedTypeInfo) (key, element string) {
 	if collectionTypeInfo == nil || collectionTypeInfo.CanonicalTypeString == "" {
 		return "", ""
 	}
-	if _, vouched := tr.inspector.ResolveCanonicalUnderlyingAST(collectionTypeInfo.TypeExpression, collectionTypeInfo.CanonicalTypeString); !vouched {
+	if _, vouched := tr.inspector.ResolveCanonicalUnderlyingAST(ctx, collectionTypeInfo.TypeExpression, collectionTypeInfo.CanonicalTypeString); !vouched {
 		return "", ""
 	}
 	key, element, ok := typefacts.CanonicalCollectionParts(collectionTypeInfo.CanonicalTypeString)
@@ -145,17 +145,17 @@ func (tr *TypeResolver) collectionPartCanonicals(collectionTypeInfo *ast_domain.
 // sourceFieldListCanonicals builds the canonical type strings of a parameter or result
 // list written in the component's own script, one per name as the plain list has.
 //
-// Takes ctx (*AnalysisContext) which names the script's package and file.
+// Takes analysisContext (*AnalysisContext) which names the script's package and file.
 // Takes fieldList (*goast.FieldList) which is the list as written.
 //
 // Returns []string which holds the canonical strings, or nil when any entry has none.
-func (tr *TypeResolver) sourceFieldListCanonicals(ctx *AnalysisContext, fieldList *goast.FieldList) []string {
+func (tr *TypeResolver) sourceFieldListCanonicals(ctx context.Context, analysisContext *AnalysisContext, fieldList *goast.FieldList) []string {
 	if fieldList == nil || tr.inspector == nil {
 		return nil
 	}
 	canonicals := make([]string, 0, fieldList.NumFields())
 	for _, field := range fieldList.List {
-		canonical := tr.inspector.CanonicalTypeStringOf(field.Type, ctx.CurrentGoFullPackagePath, ctx.CurrentGoSourcePath)
+		canonical := tr.inspector.CanonicalTypeStringOf(ctx, field.Type, analysisContext.CurrentGoFullPackagePath, analysisContext.CurrentGoSourcePath)
 		if canonical == "" {
 			return nil
 		}
@@ -170,12 +170,12 @@ func (tr *TypeResolver) sourceFieldListCanonicals(ctx *AnalysisContext, fieldLis
 // component's own script (such as a collection of a type named in r.GetCollection[T]) the
 // canonical type string resolved from the script's imports, when it has none.
 //
-// Takes ctx (*AnalysisContext) which names the script's package and file.
+// Takes analysisContext (*AnalysisContext) which names the script's package and file.
 // Takes annotation (*ast_domain.GoGeneratorAnnotation) which is updated in place.
-func (tr *TypeResolver) addSourceCanonical(ctx *AnalysisContext, annotation *ast_domain.GoGeneratorAnnotation) {
+func (tr *TypeResolver) addSourceCanonical(ctx context.Context, analysisContext *AnalysisContext, annotation *ast_domain.GoGeneratorAnnotation) {
 	if annotation == nil || annotation.ResolvedType == nil || annotation.ResolvedType.CanonicalTypeString != "" || tr.inspector == nil {
 		return
 	}
 	annotation.ResolvedType.CanonicalTypeString = tr.inspector.CanonicalTypeStringOf(
-		annotation.ResolvedType.TypeExpression, ctx.CurrentGoFullPackagePath, ctx.CurrentGoSourcePath)
+		ctx, annotation.ResolvedType.TypeExpression, analysisContext.CurrentGoFullPackagePath, analysisContext.CurrentGoSourcePath)
 }

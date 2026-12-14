@@ -32,6 +32,10 @@ The following environment variables affect server configuration and generated co
 | `PIKO_PORT` | Sets the HTTP listen port. An explicit `WithPort` wins. |
 | `PIKO_HEALTH_PROBE_PORT` | Sets the health probe listen port. An explicit `WithHealthProbePort` wins. |
 | `PIKO_DWARF_LINE_DIRECTIVES` | Turns DWARF line directives in generated code on or off. An explicit `WithExperimentalDwarfLineDirectives` wins. |
+| `PIKO_SCHEMAS_COMPATIBILITY` | Sets the [compatibility mode](schemas.md#compatibility-modes) for generation and builds. Choose `enforce` (default), `warn` or `accept-breaking`. Piko logs a warning and ignores an unknown mode. An explicit `WithSchemaCompatibilityMode` wins. |
+| `PIKO_SCHEMAS_COMPATIBILITY_OVERRIDE` | Set by `piko generate --accept-breaking` and `piko build --accept-breaking` for one run. Piko applies it after every explicit option, so the flag wins over `WithSchemaCompatibilityMode`. You do not normally set it yourself. |
+| `PIKO_TYPE_CACHE_COMPRESSION` | Compresses the persisted Go type cache and the package export cache (`true` by default). An explicit `WithTypeCacheCompression` wins. |
+| `PIKO_ANNOTATION_CACHE_COMPRESSION`, `PIKO_ANNOTATION_CACHE_MAX_STRING_BYTES`, `PIKO_ANNOTATION_CACHE_MAX_DEPTH` | Set the persisted annotation cache compression and limits. The matching `WithAnnotationCache*` options win. |
 | `PIKO_SERVICE_NAME`, `PIKO_SERVICE_VERSION` | Name and version that logs and telemetry report for the service. |
 | `PIKO_ENVIRONMENT`, `AWS_REGION`, `NODE_NAME` | Deployment identity (environment, region and node) that logs and telemetry report. |
 | `PIKO_DISABLE_CONSOLE_LOG` | Turns off console logging when set to `true`. |
@@ -98,7 +102,6 @@ These options are passed inside `WithTLS(...)`:
 | `WithCacheService(service)` | Replaces the entire cache service. |
 | `WithRateLimiterCacheProvider(name)` | Selects the provider for rate limiter state. By default, state stays in each process. |
 | `WithMemoryRegistryCache()` | Keeps the registry's metadata cache in memory. |
-| `WithJSONTypeInspectorCache()` | Caches the JSON type inspector so that it does not repeat reflection on each request. |
 | `WithHybridCacheMaxBytes(maxBytes uint64)` | Size cap on the hybrid-collections cache. The default is 1 GiB, and zero keeps it. |
 | `WithHybridCacheWriteExpiration(expiration time.Duration)` | How long an entry stays in the hybrid-collections cache after it is written. The default is one hour, and zero or a negative value keeps it. |
 
@@ -271,6 +274,28 @@ By default, client-side navigation runs each page swap in a [View Transition](ht
 | `WithCSSReset(opts...)` | Adds a CSS reset to pages, partials and emails. Without options, it uses a simple reset that zeroes margins and padding and sets border-box sizing. |
 | `WithAutoMemoryLimit(provider)` | Sets `GOMEMLIMIT` from a function that reports the memory available in the environment. |
 | `WithRegistryMetadataCacheConfig(config)` | Tunes the expiry and size of the registry metadata cache. |
+| `WithRegistryBlobGCHoldGrace(grace time.Duration)` | How long registry blob garbage collection pauses after a registry migration that removes data, so running releases can republish first. Zero or less keeps the default of 24 hours. |
+| `WithASTCacheMaxFrameBytes(n int64)` | Largest persisted template AST cache frame that the build writes or reads back. The default is 256 MiB. |
+| `WithASTCacheMaxPruneEntries(n int)` | Maximum number of entries checked for removal when the template AST cache starts. The default is 100,000. |
+| `WithASTCacheCompression(enabled bool)` | Compresses persisted template AST cache frames. On by default. |
+| `WithTypeCacheCompression(enabled bool)` | Compresses the persisted Go type cache and the package export cache. On by default. `PIKO_TYPE_CACHE_COMPRESSION` sets the same value. |
+| `WithAnnotationCacheCompression(enabled bool)` | Compresses persisted annotation cache entries. On by default. `PIKO_ANNOTATION_CACHE_COMPRESSION` sets the same value. |
+| `WithAnnotationCacheMaxStringBytes(n int)` | Longest string a persisted annotation cache entry may hold. Zero keeps the default, which sets no limit below the entry size. `PIKO_ANNOTATION_CACHE_MAX_STRING_BYTES` sets the same value. |
+| `WithAnnotationCacheMaxDepth(n int)` | Maximum nesting depth of a persisted annotation cache entry. Zero keeps the default of 65. `PIKO_ANNOTATION_CACHE_MAX_DEPTH` sets the same value. |
+| `WithSearchIndexMaxBytes(n int64)` | Largest search index the server reads. The default is 512 MiB. |
+| `WithSearchIndexMaxRecords(n int64)` | Combined limit on records and posting entries in one search index. The default is 64,000,000. |
+| `WithSearchIndexMaxStrings(n int)` | Strings one search index may hold. The default is 16,000,000. |
+| `WithSearchMaxPrefixTerms(n int)` | Terms one prefix lookup returns. The default is 1,000. |
+| `WithSearchMaxQueryBytes(n int)` | Longest search query accepted, in bytes. The default is 4,096. |
+| `WithSearchMaxQueryTerms(n int)` | Analysed terms one search query may contain. The default is 64. |
+| `WithCollectionMaxBytes(n int64)` | Largest static collection blob accepted. The default is 1 GiB. |
+| `WithCollectionMaxItems(n int)` | Items one static collection may hold. The default is 100,000. |
+| `WithTaskDataLimits(limits TaskDataLimits)` | Sets storage limits for orchestrator tasks. The database applies `MaxDataBytes` to each payload and result separately (default 64 MiB), `MaxConfigBytes` per config (default 4 KiB), `MaxDataDepth` (default 128) and `MaxDataValues` (default 1,048,576). Zero or less keeps a default. The embedded persistence log stores the payload and result inside the task record, so `WithPersistenceMaxRecordBytes` bounds their combined size there instead of `MaxDataBytes`. |
+| `WithPersistenceMaxRecordBytes(n int64)` | Largest artefact or task record the embedded persistence log writes or reads back. This includes the payload, result and rerun payload of a task. The default is 64 MiB. |
+| `WithRegistryMetadataMaxBytes(n int64)` | Largest artefact metadata or profile settings frame the registry stores or reads back. The default is 64 MiB. Zero or less keeps the default. |
+| `WithStorageObjectMetadataMaxBytes(n int64)` | Largest metadata sidecar kept beside one stored object. The default is 1 MiB. Zero or less keeps the default. |
+| `WithStorageTransformerChainMaxBytes(n int64)` | Largest list of transformers recorded for one stored object. The default is 16 KiB. Zero or less keeps the default. |
+| `WithTypeLoadMaxExportEntryBytes(n int64)` | Largest cached export data entry for one Go dependency package. The default is 256 MiB. Zero or less keeps the default. |
 
 These options are passed inside `WithCSSReset(...)`:
 
@@ -295,7 +320,22 @@ These options are passed inside `WithCSSReset(...)`:
 | `WithEntryResultCacheBytes(limit int64)` | Memory bound on the annotation results the build keeps for reuse. Zero or less keeps the default of 1 GiB, or 256 MiB in the language server. |
 | `WithScriptFactsMemoLimit(limit int)` | Number of parsed component scripts the build keeps for its cache keys. Zero or less keeps the default of 4096. |
 | `WithSourceDiscoveryMaxEntries(limit int)` | Number of directory entries source discovery may walk before it fails, which guards against runaway trees. Zero or less keeps the default of 1,000,000. |
+| `WithSchemaGeneration(options *SchemaGenerationOptions)` | Selects the [generated schema APIs and limits](schemas.md#generation-options). A nil pointer leaves the current settings unchanged. A non-nil field overrides the schema's `emit` block for every package. A nil field leaves the choice to the block, or to the Periwinkle default. Nonpositive limits, including the parse limits, the import limits (`MaxImportDepth`, `MaxImportedFiles`, `MaxSchemaBytesWithImports`) and `LockTimeout` (default 10 minutes), keep their defaults. |
+| `WithSchemaCompatibilityMode(mode SchemaCompatibilityMode)` | Sets how generation handles a [breaking schema change](schemas.md#compatibility-modes). Choose `piko.SchemaCompatibilityEnforce` (default), `piko.SchemaCompatibilityWarn` or `piko.SchemaCompatibilityAcceptBreaking`. It wins over `PIKO_SCHEMAS_COMPATIBILITY`. The `--accept-breaking` flag of `piko generate` and `piko build` still wins over this option for that run. |
+| `WithDevSchemaLimits(limits DevSchemaLimits)` | Bounds schema regeneration on save and the schema diagnostics that the development server sends to the browser. Zero or less keeps each default. See the table below. |
 | `WithTypeUniverseMaxReplaceTargetEntries(limit int)` | Number of entries the build may walk in local `go.mod` `replace` targets before it fails. Zero or less keeps the default of 250,000. |
+
+These `DevSchemaLimits` fields bound schema work in the development server.
+
+| Field | Default | Purpose |
+|---|---|---|
+| `RegenerationTimeout` | 2 minutes | Longest time one regeneration after a save may run. |
+| `GeneratedEchoWindow` | 3 seconds | How long file events for just-generated files are ignored. |
+| `MaxGeneratedEchoes` | 4,096 | Number of generated files remembered for that window. |
+| `MaxPendingChanges` | 256 | Schema changes queued behind a running regeneration. |
+| `MaxBrowserDiagnostics` | 100 | Diagnostics in one browser event. |
+| `MaxBrowserScopes` | 256 | Schema packages whose diagnostics are kept for newly opened tabs. |
+| `MaxBrowserTextRunes` | 2,000 | Length of one diagnostic message, code or path. |
 
 ## Monitoring
 
@@ -505,6 +545,7 @@ OpenTelemetry Protocol (OTLP) export is configured in code. Pass a single `WithO
 | `WithAssetsSourceDir(path string)` | Static assets directory. |
 | `WithSVGProjectRoots(roots ...string)` | Sets the directories to scan for dynamic `piko:svg` sources at build time. Paths are relative to the project base directory. Each call replaces the previous list. An empty list scans the asset source directory. Other SVGs use runtime lookup, which in production searches only the asset and component source directories. |
 | `WithI18nSourceDir(path string)` | Locale files directory. |
+| `WithSchemasSourceDir(path string)` | Periwinkle schema (`.pwk`) directory (default `schemas/`). Piko generates a Go package next to each schema. See [schemas](schemas.md). |
 | `WithBaseServePath(path string)` | URL prefix for routed pages. |
 | `WithPartialServePath(path string)` | URL prefix for partial responses. |
 | `WithActionServePath(path string)` | URL prefix for server actions. |
@@ -526,6 +567,8 @@ OpenTelemetry Protocol (OTLP) export is configured in code. Pass a single `WithO
 | Option | Purpose |
 |---|---|
 | `WithI18nDefaultLocale(locale string)` | Overrides the default locale, which `WithWebsiteConfig` can also set. |
+| `WithI18nManifestMaxBytes(n int64)` | Largest compiled i18n file (`dist/i18n.bin`) the server reads. The default is 64 MiB. |
+| `WithI18nJSONFileMaxBytes(n int64)` | Largest JSON translation file the server reads. The default is 16 MiB. |
 
 ## Single-binary deployment
 
@@ -566,3 +609,4 @@ Call these methods on the server returned by `piko.New(...)` before calling `Run
 - [Secrets API reference](secrets-api.md).
 - [Lifecycle API reference](lifecycle-api.md).
 - [Analytics API reference](analytics-api.md).
+- [Schemas reference](schemas.md) for `WithSchemasSourceDir` and `WithSchemaGeneration`.

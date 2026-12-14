@@ -490,9 +490,9 @@ func TestGCPayloadInt(t *testing.T) {
 		assert.Equal(t, 50, gcPayloadInt(map[string]any{"batch_size": 50}, "batch_size", 100))
 	})
 
-	t.Run("returns float64 value as int", func(t *testing.T) {
+	t.Run("returns int64 value as int", func(t *testing.T) {
 		t.Parallel()
-		assert.Equal(t, 50, gcPayloadInt(map[string]any{"batch_size": float64(50)}, "batch_size", 100))
+		assert.Equal(t, 50, gcPayloadInt(map[string]any{"batch_size": int64(50)}, "batch_size", 100))
 	})
 
 	t.Run("returns fallback when missing", func(t *testing.T) {
@@ -622,4 +622,56 @@ func TestGCExecutor_Orphans_TwoScanGraceWithoutModificationTimes(t *testing.T) {
 	second, err := executor.Execute(context.Background(), map[string]any{"mode": "orphans"})
 	require.NoError(t, err)
 	assert.Equal(t, 0, second["deleted_count"], "a second scan inside the grace window still spares the candidate")
+}
+
+type heldRegistryService struct {
+	err error
+	registry_domain.MockRegistryService
+	held bool
+}
+
+func (r *heldRegistryService) BlobGCHeld(context.Context) (bool, error) {
+	return r.held, r.err
+}
+
+func TestGCExecutor_SkipsBothModesWhileHeld(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		err  error
+		name string
+		held bool
+	}{
+		{name: "hold active", held: true},
+		{name: "hold unreadable", held: true, err: errors.New("db down")},
+	}
+	for _, testCase := range testCases {
+		for _, mode := range []string{"hints", "orphans"} {
+			t.Run(testCase.name+"/"+mode, func(t *testing.T) {
+				t.Parallel()
+				registry := &heldRegistryService{held: testCase.held, err: testCase.err}
+				orcService := &orchestrator_domain.MockOrchestratorService{}
+
+				result, err := NewGCExecutor(registry, orcService).Execute(context.Background(), map[string]any{"mode": mode})
+
+				require.NoError(t, err)
+				assert.Equal(t, 0, result["deleted_count"])
+				assert.Zero(t, registry.PopGCHintsCallCount.Load(), "no hints are popped while held")
+				assert.Zero(t, registry.ListAllArtefactIDsCallCount.Load(), "no orphan scan runs while held")
+				assert.Equal(t, int64(1), orcService.ScheduleCallCount.Load(), "the next run is still scheduled")
+			})
+		}
+	}
+}
+
+func TestGCExecutor_RunsWhenNotHeld(t *testing.T) {
+	t.Parallel()
+
+	registry := &heldRegistryService{}
+	orcService := &orchestrator_domain.MockOrchestratorService{}
+
+	_, err := NewGCExecutor(registry, orcService).Execute(context.Background(), map[string]any{"mode": "hints"})
+
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), registry.PopGCHintsCallCount.Load())
 }

@@ -51,8 +51,8 @@ type I18nEmitterConfig struct {
 	DefaultLocale string
 }
 
-// DrivenI18nEmitter encodes the project's JSON translations into a FlatBuffer for the
-// staged generation.
+// DrivenI18nEmitter encodes the project's JSON translations into the binary i18n manifest
+// for the staged generation.
 type DrivenI18nEmitter struct {
 	// sourceSandbox is the sandbox for reading i18n source files.
 	sourceSandbox safedisk.Sandbox
@@ -82,15 +82,15 @@ func NewDrivenI18nEmitter(
 	}
 }
 
-// EmitI18n loads translations and encodes them to a FlatBuffer binary.
+// EmitI18n loads translations and encodes them to the binary i18n manifest.
 //
 // Returns []byte which is the encoded binary, or nil when no source directory is
 // configured or there are no translations.
-// Returns error when reading the translation directory fails.
+// Returns error when reading the translation directory or encoding fails.
 func (e *DrivenI18nEmitter) EmitI18n(ctx context.Context) ([]byte, error) {
 	ctx, l := logger_domain.From(ctx, log)
 	if e.config.I18nSourceDir == "" {
-		l.Internal(ctx, "i18n source directory not configured, skipping FlatBuffer emission.")
+		l.Internal(ctx, "i18n source directory not configured, skipping i18n manifest emission.")
 		return nil, nil
 	}
 
@@ -102,11 +102,11 @@ func (e *DrivenI18nEmitter) EmitI18n(ctx context.Context) ([]byte, error) {
 	}
 
 	if len(translations) == 0 {
-		l.Internal(ctx, "No translations found, skipping FlatBuffer emission.")
+		l.Internal(ctx, "No translations found, skipping i18n manifest emission.")
 		return nil, nil
 	}
 
-	return e.encodeFlatBuffer(ctx, translations), nil
+	return e.encodeManifest(ctx, translations)
 }
 
 // resolveI18nSourceDir builds the full path to the i18n source folder.
@@ -132,7 +132,7 @@ func (e *DrivenI18nEmitter) loadTranslationFiles(ctx context.Context, dirPath st
 	files, err := e.sourceSandbox.ReadDir(dirPath)
 	if err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
-			l.Internal(ctx, "i18n source directory does not exist, skipping FlatBuffer emission.",
+			l.Internal(ctx, "i18n source directory does not exist, skipping i18n manifest emission.",
 				logger_domain.String("path", dirPath))
 			return nil, nil
 		}
@@ -185,25 +185,29 @@ func (e *DrivenI18nEmitter) loadSingleTranslationFile(
 	}
 
 	translations[locale] = localeTranslations
-	l.Internal(ctx, "Loaded translations for FlatBuffer emission",
+	l.Internal(ctx, "Loaded translations for i18n manifest emission",
 		logger_domain.String("locale", locale),
 		logger_domain.Int("keys", len(localeTranslations)))
 }
 
-// encodeFlatBuffer serialises translations to the i18n FlatBuffer binary.
+// encodeManifest serialises translations to the binary i18n manifest.
 //
 // Takes translations (i18n_domain.Translations) which contains the translations to emit.
 //
 // Returns []byte which is the encoded binary.
-func (e *DrivenI18nEmitter) encodeFlatBuffer(ctx context.Context, translations i18n_domain.Translations) []byte {
+// Returns error when a translation cannot be encoded, such as invalid UTF-8.
+func (e *DrivenI18nEmitter) encodeManifest(ctx context.Context, translations i18n_domain.Translations) ([]byte, error) {
 	ctx, l := logger_domain.From(ctx, log)
 	defaultLocale := cmp.Or(e.config.DefaultLocale, "en")
 
-	encoded := i18n_adapters.EncodeTranslations(ctx, translations, defaultLocale, i18nOutputName)
+	encoded, err := i18n_adapters.EncodeTranslations(ctx, translations, defaultLocale, i18nOutputName)
+	if err != nil {
+		return nil, fmt.Errorf("encoding %s: %w", i18nOutputName, err)
+	}
 
-	l.Internal(ctx, "i18n FlatBuffer encoded successfully",
+	l.Internal(ctx, "i18n manifest encoded successfully",
 		logger_domain.String("output", i18nOutputName),
 		logger_domain.Int("locale_count", len(translations)))
 
-	return encoded
+	return encoded, nil
 }

@@ -116,6 +116,8 @@ func TestApplyAdvancedSearchOptions(t *testing.T) {
 	assert.Equal(t, 15, asc.limit)
 	assert.Equal(t, 2, asc.offset)
 	assert.InDelta(t, 0.4, asc.minScore, 1e-9)
+	assert.True(t, asc.fuzzyFallback, "fuzzy matching stays on unless turned off")
+	assert.False(t, applyAdvancedSearchOptions(WithAdvancedFuzzyFallback(false)).fuzzyFallback)
 }
 
 func TestGetSectionsTree_EmptyWithoutSections(t *testing.T) {
@@ -164,7 +166,7 @@ func TestConvertSearchFieldsAndResults(t *testing.T) {
 		Title string `json:"title"`
 	}
 	converted := convertSearchResults[sampleDoc]([]collection_domain.SearchResult{
-		{Item: map[string]any{"title": "doc"}, Score: 1.5, FieldScores: map[string]float64{"title": 1.5}},
+		{Item: collection_dto.MetadataMap{"title": "doc"}, Score: 1.5, FieldScores: map[string]float64{"title": 1.5}},
 	})
 	require.Len(t, converted, 1)
 	assert.Equal(t, "doc", converted[0].Item.Title)

@@ -29,14 +29,14 @@ import (
 //
 // Takes sources (map[string]string) which maps file paths to their contents.
 // Takes moduleName (string) which is the Go module name for the project.
-// Takes stdlibData (*inspector_dto.TypeData) which is the pre-bundled standard library
-// type data.
+// Takes stdlib (inspector_domain.PackageSet) which serves the pre-bundled standard
+// library types.
 //
 // Returns annotator_domain.AnnotatorPort which is the configured annotator.
 func NewInMemoryAnnotatorService(
 	sources map[string]string,
 	moduleName string,
-	stdlibData *inspector_dto.TypeData,
+	stdlib inspector_domain.PackageSet,
 ) annotator_domain.AnnotatorPort {
 	fsReader := NewInMemoryFSReader(sources)
 
@@ -49,7 +49,7 @@ func NewInMemoryAnnotatorService(
 	typeBuilderConfig.BaseDir = "."
 	typeBuilder := inspector_domain.NewTypeBuilder(
 		typeBuilderConfig,
-		inspector_domain.WithLiteMode(stdlibData),
+		inspector_domain.WithLiteModePackages(stdlib),
 	)
 
 	profile := annotator_domain.PlaygroundAnnotatorProfile()

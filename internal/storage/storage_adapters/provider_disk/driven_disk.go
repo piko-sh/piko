@@ -35,12 +35,12 @@ import (
 
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
-	"piko.sh/json"
 	"piko.sh/piko/internal/healthprobe/healthprobe_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/provider/provider_domain"
 	"piko.sh/piko/internal/storage/storage_domain"
 	"piko.sh/piko/internal/storage/storage_dto"
+	"piko.sh/piko/internal/storage/storage_schema"
 	"piko.sh/piko/wdk/contextaware"
 	"piko.sh/safedisk"
 )
@@ -53,8 +53,8 @@ const (
 	// defaultBurst is the default burst size for rate limiting.
 	defaultBurst = 0
 
-	// metadataSidecarSuffix is the file extension for JSON metadata sidecar files.
-	metadataSidecarSuffix = ".metadata.json"
+	// metadataSidecarSuffix is the file extension for metadata sidecar files.
+	metadataSidecarSuffix = ".metadata.pwk"
 
 	// md5SidecarSuffix is the file extension for MD5 hash sidecar files.
 	md5SidecarSuffix = ".md5"
@@ -961,7 +961,7 @@ func (d *DiskProvider) computeAndCacheHash(ctx context.Context, objectPath, side
 	return hash, nil
 }
 
-// writeMetadataSidecar serialises and writes object metadata to a JSON sidecar file.
+// writeMetadataSidecar encodes and writes object metadata to a sidecar file.
 //
 // Takes objectPath (string) which is the path to the associated object.
 // Takes metadata (map[string]string) which contains the metadata to write.
@@ -971,25 +971,23 @@ func (d *DiskProvider) writeMetadataSidecar(ctx context.Context, objectPath stri
 		return
 	}
 	metadataPath := objectPath + metadataSidecarSuffix
-	metadataJSON, err := json.Marshal(metadata)
+	encoded, err := storage_schema.EncodeObjectMetadata(metadata)
 	if err != nil {
 		l.Warn(ctx, "Failed to encode metadata for sidecar file", logger_domain.String(logFieldPath, metadataPath), logger_domain.Error(err))
 		return
 	}
-	if err := d.sandbox.WriteFile(metadataPath, metadataJSON, filePermissions); err != nil {
+	if err := d.sandbox.WriteFile(metadataPath, encoded, filePermissions); err != nil {
 		l.Warn(ctx, "Failed to write metadata sidecar file", logger_domain.String(logFieldPath, metadataPath), logger_domain.Error(err))
 	}
 }
 
-// readMetadataSidecar reads and deserialises object metadata from a JSON sidecar file.
-// The read is bounded by defaultMaxSidecarBytes; a sidecar larger than the cap is
-// rejected with storage_domain.ErrDiskObjectTooLarge so a corrupted or
-// attacker-influenced sidecar cannot dominate memory.
+// readMetadataSidecar reads and verifies the object's metadata sidecar.
 //
 // Takes objectPath (string) which is the path to the object file.
 //
-// Returns map[string]string which contains the deserialised metadata.
-// Returns error when the sidecar file cannot be read or parsed.
+// Returns map[string]string which contains the decoded metadata, or nil for no entries.
+// Returns error which wraps storage_domain.ErrDiskObjectTooLarge when the sidecar
+// exceeds defaultMaxSidecarBytes or reports a read or decode failure.
 func (d *DiskProvider) readMetadataSidecar(ctx context.Context, objectPath string) (map[string]string, error) {
 	_, l := logger_domain.From(ctx, log)
 	metadataPath := objectPath + metadataSidecarSuffix
@@ -1002,10 +1000,10 @@ func (d *DiskProvider) readMetadataSidecar(ctx context.Context, objectPath strin
 		return nil, fmt.Errorf("reading metadata sidecar %q: %w", metadataPath, err)
 	}
 
-	var metadata map[string]string
-	if err := json.Unmarshal(metadataData, &metadata); err != nil {
-		l.Warn(ctx, "Failed to parse metadata sidecar file", logger_domain.String(logFieldPath, metadataPath), logger_domain.Error(err))
-		return nil, fmt.Errorf("unmarshalling metadata sidecar %q: %w", metadataPath, err)
+	metadata, err := storage_schema.DecodeObjectMetadata(metadataData)
+	if err != nil {
+		l.Warn(ctx, "Failed to decode metadata sidecar file", logger_domain.String(logFieldPath, metadataPath), logger_domain.Error(err))
+		return nil, fmt.Errorf("decoding metadata sidecar %q: %w", metadataPath, err)
 	}
 	return metadata, nil
 }

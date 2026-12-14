@@ -18,6 +18,35 @@
 
 package i18n_domain
 
+import (
+	"context"
+	"iter"
+)
+
+// EntrySource serves prepared, read-only translations for one locale.
+//
+// Implementations must support concurrent reads and call PrepareEntry before sharing each
+// entry with the store.
+type EntrySource interface {
+	// Lookup finds the entry for a key.
+	//
+	// Takes key (string) which is the translation key.
+	//
+	// Returns *Entry which is the entry, or nil when the key is absent.
+	// Returns bool which reports whether a non-nil entry was found.
+	Lookup(ctx context.Context, key string) (*Entry, bool)
+
+	// Len returns the number of keys the source holds.
+	//
+	// Returns int which is the key count.
+	Len() int
+
+	// All yields every key and entry the source holds.
+	//
+	// Returns iter.Seq2[string, *Entry] which yields each key with its entry.
+	All(ctx context.Context) iter.Seq2[string, *Entry]
+}
+
 // Service defines the interface for accessing translations. Implementations load
 // translations from their respective sources (e.g., filesystem, embedded resources) and
 // provide them in a flattened format.

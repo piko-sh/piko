@@ -19,7 +19,6 @@
 package interpreted_test
 
 import (
-	"bytes"
 	"context"
 	"fmt"
 	"io"
@@ -34,6 +33,7 @@ import (
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko"
 	"piko.sh/piko/internal/bootstrap"
+	"piko.sh/piko/internal/testutil"
 )
 
 const (
@@ -158,7 +158,7 @@ func stageFuzzedProject(t *testing.T, files map[string]string) testCase {
 
 	goMod, err := os.ReadFile(filepath.Join(loopFixtureSource, "go.mod"))
 	require.NoError(t, err)
-	goMod = bytes.Replace(goMod, []byte("=> ../../../../../../"), []byte("=> "+pikoRoot), 1)
+	goMod = []byte(testutil.PinLocalReplaces(string(goMod), pikoRoot))
 	require.NoError(t, os.WriteFile(filepath.Join(source, "go.mod"), goMod, 0o600))
 	for _, name := range []string{"go.sum", "go.work", "piko_dependency.go"} {
 		content, readErr := os.ReadFile(filepath.Join(loopFixtureSource, name))

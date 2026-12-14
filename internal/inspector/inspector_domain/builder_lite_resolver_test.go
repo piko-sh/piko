@@ -28,7 +28,7 @@ import (
 )
 
 func newTestResolver() *liteTypeResolver {
-	reg := newTypeRegistry(minimalStdlib())
+	reg := newTypeRegistry(NewPackageSet(minimalStdlib()))
 	resolver := newLiteTypeResolver(reg)
 	resolver.SetContext("test/pkg", "/test.go", map[string]string{
 		"time": "time",

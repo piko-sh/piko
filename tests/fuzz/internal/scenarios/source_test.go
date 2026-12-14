@@ -71,7 +71,7 @@ func TestSuiteFixturesParseAndRetainFailureLocations(t *testing.T) {
 			}
 		}
 	}
-	assert.Equal(t, 27, total, "checked fixture programs")
+	assert.Equal(t, 26, total, "checked fixture programs")
 	assert.Equal(t, "release-refs", assertionID("piko_fuzz_scenario_test.go:152: PIKO_CHECK release-refs: mismatch"))
 }
 

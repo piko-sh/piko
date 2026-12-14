@@ -29,6 +29,7 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko/internal/storage/storage_domain"
+	"piko.sh/piko/internal/storage/storage_schema"
 )
 
 func envelopeBodyOffset(raw []byte) int {
@@ -89,7 +90,7 @@ func TestCorruption_TruncatedCiphertext(t *testing.T) {
 	truncated := encrypted[:truncateAt]
 
 	key := uniqueKey(t, "corrupt-truncated")
-	metadata := map[string]string{"x-piko-transformers": `["crypto-service"]`}
+	metadata := map[string]string{"x-piko-transformers": encodeChain(t, "crypto-service")}
 	putRawBytesToS3(ctx, t, testBucketPrimary, key, truncated, metadata)
 
 	wrapper := newTransformerWrapper(t, provider,
@@ -114,7 +115,7 @@ func TestCorruption_InvalidEnvelopeVersion(t *testing.T) {
 	modified[0] = 0xFF
 
 	key := uniqueKey(t, "corrupt-bad-version")
-	metadata := map[string]string{"x-piko-transformers": `["crypto-service"]`}
+	metadata := map[string]string{"x-piko-transformers": encodeChain(t, "crypto-service")}
 	putRawBytesToS3(ctx, t, testBucketPrimary, key, modified, metadata)
 
 	wrapper := newTransformerWrapper(t, provider,
@@ -187,7 +188,7 @@ func TestCorruption_TruncatedGzipData(t *testing.T) {
 	truncatedGzip := []byte{0x1f, 0x8b, 0x08, 0x00}
 
 	key := uniqueKey(t, "corrupt-truncated-gzip")
-	metadata := map[string]string{"x-piko-transformers": `["gzip"]`}
+	metadata := map[string]string{"x-piko-transformers": encodeChain(t, "gzip")}
 	putRawBytesToS3(ctx, t, testBucketPrimary, key, truncatedGzip, metadata)
 
 	gzipT := newGzipTransformer(t, gzip.DefaultCompression)
@@ -206,7 +207,7 @@ func TestCorruption_TruncatedZstdData(t *testing.T) {
 	truncatedZstd := []byte{0x28, 0xB5, 0x2F, 0xFD}
 
 	key := uniqueKey(t, "corrupt-truncated-zstd")
-	metadata := map[string]string{"x-piko-transformers": `["zstd"]`}
+	metadata := map[string]string{"x-piko-transformers": encodeChain(t, "zstd")}
 	putRawBytesToS3(ctx, t, testBucketPrimary, key, truncatedZstd, metadata)
 
 	zstdT := newZstdTransformer(t)
@@ -317,4 +318,11 @@ func TestCorruption_ExactAESBlockSize(t *testing.T) {
 	retrieved := getObject(ctx, t, wrapper, key)
 	assert.Equal(t, original, retrieved,
 		"data exactly matching AES block size should round-trip correctly")
+}
+
+func encodeChain(t *testing.T, names ...string) string {
+	t.Helper()
+	text, err := storage_schema.EncodeTransformerChain(names)
+	require.NoError(t, err)
+	return text
 }

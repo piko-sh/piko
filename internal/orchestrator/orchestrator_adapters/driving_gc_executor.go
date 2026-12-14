@@ -120,6 +120,17 @@ type gcExecutor struct {
 	orphanFirstSeenMu sync.Mutex
 }
 
+// blobGCHoldChecker is an optional RegistryService capability that reports whether blob
+// garbage collection must pause, for example while releases republish after a destructive
+// migration.
+type blobGCHoldChecker interface {
+	// BlobGCHeld reports whether garbage collection must pause.
+	//
+	// Returns bool which is true while no blob may be deleted.
+	// Returns error when the hold cannot be read.
+	BlobGCHeld(ctx context.Context) (bool, error)
+}
+
 // GCExecutorOption configures a garbage collection executor.
 type GCExecutorOption func(*gcExecutor)
 
@@ -164,14 +175,16 @@ func NewGCExecutor(
 	return executor
 }
 
-// Execute runs a garbage collection task.
+// Execute collects blobs from queued hints or scans for orphaned blobs.
 //
-// Takes payload (map[string]any) which contains: - "mode": "hints" or "orphans" -
-// "batch_size": max items to process per run (default 100) - "reschedule_seconds": delay
-// before next run (default 30)
+// While collection is on hold, the executor reschedules the task and reports zero
+// deletions without checking the mode.
 //
-// Returns map[string]any which contains "deleted_count" and "mode" fields.
-// Returns error when the payload is invalid or the GC mode is unknown.
+// Takes payload (map[string]any) which selects "hints" by default or "orphans".
+// The batch_size field defaults to 100 hints and reschedule_seconds defaults to 30.
+//
+// Returns map[string]any which records the mode and deleted_count.
+// Returns error when collection fails or a fatal error for an unknown mode.
 func (e *gcExecutor) Execute(ctx context.Context, payload map[string]any) (map[string]any, error) {
 	ctx, l := logger_domain.From(ctx, log)
 
@@ -183,6 +196,14 @@ func (e *gcExecutor) Execute(ctx context.Context, payload map[string]any) (map[s
 		logger_domain.String(logKeyMode, mode),
 		logger_domain.Int("batch_size", batchSize),
 		logger_domain.Int("reschedule_seconds", rescheduleSeconds))
+
+	if e.collectionHeld(ctx) {
+		e.reschedule(ctx, payload, time.Duration(rescheduleSeconds)*time.Second)
+		return map[string]any{
+			"mode":          mode,
+			"deleted_count": 0,
+		}, nil
+	}
 
 	var deletedCount int
 	var err error
@@ -276,6 +297,29 @@ func (e *gcExecutor) processHints(
 	e.reschedule(ctx, payload, delay)
 
 	return deletedCount, nil
+}
+
+// collectionHeld reports whether a blob GC hold pauses this run.
+//
+// A hold that cannot be read pauses the run, since deleting a live blob cannot be undone.
+//
+// Returns bool which is true when the run must not delete any blob.
+func (e *gcExecutor) collectionHeld(ctx context.Context) bool {
+	checker, ok := e.registryService.(blobGCHoldChecker)
+	if !ok {
+		return false
+	}
+	held, err := checker.BlobGCHeld(ctx)
+	if err != nil {
+		_, l := logger_domain.From(ctx, log)
+		l.Warn(ctx, "Could not read the blob GC hold, skipping this run", logger_domain.Error(err))
+		return true
+	}
+	if held {
+		_, l := logger_domain.From(ctx, log)
+		l.Internal(ctx, "Blob GC is on hold while releases republish, skipping this run")
+	}
+	return held
 }
 
 // blobStillReferenced re-checks a hinted blob's reference count just before deletion.
@@ -591,7 +635,7 @@ func gcPayloadString(payload map[string]any, key string, fallback string) string
 }
 
 // gcPayloadInt extracts an integer value from the payload with a fallback. Handles both
-// int and float64 (JSON deserialisation produces float64).
+// int and the int64 a stored payload decodes to.
 //
 // Takes payload (map[string]any) which holds the raw task data.
 // Takes key (string) which is the payload key to look up.
@@ -600,16 +644,8 @@ func gcPayloadString(payload map[string]any, key string, fallback string) string
 //
 // Returns int which is the extracted value or the fallback.
 func gcPayloadInt(payload map[string]any, key string, fallback int) int {
-	v, ok := payload[key]
-	if !ok {
-		return fallback
+	if value, ok := payloadInt(payload, key); ok {
+		return value
 	}
-	switch n := v.(type) {
-	case int:
-		return n
-	case float64:
-		return int(n)
-	default:
-		return fallback
-	}
+	return fallback
 }

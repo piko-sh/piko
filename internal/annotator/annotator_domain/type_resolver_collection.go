@@ -91,7 +91,7 @@ func (tr *TypeResolver) tryResolveGetCollectionCall(
 	}
 
 	l.Trace(ctx, "GetCollection call processed successfully")
-	tr.addSourceCanonical(analysisContext, annotation)
+	tr.addSourceCanonical(ctx, analysisContext, annotation)
 	return annotation, true
 }
 

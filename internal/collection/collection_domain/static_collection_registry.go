@@ -20,6 +20,7 @@ package collection_domain
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"strings"
@@ -29,11 +30,8 @@ import (
 
 	"piko.sh/piko/internal/ast/ast_adapters"
 	"piko.sh/piko/internal/ast/ast_domain"
-	"piko.sh/piko/internal/cache/cache_domain"
 	"piko.sh/piko/internal/collection/collection_adapters"
 	"piko.sh/piko/internal/collection/collection_dto"
-	"piko.sh/piko/internal/collection/collection_schema"
-	coll_fb "piko.sh/piko/internal/collection/collection_schema/collection_schema_gen"
 	"piko.sh/piko/internal/logger/logger_domain"
 )
 
@@ -62,11 +60,6 @@ const (
 	// pathological URL captures from being used as map keys or log fields.
 	maxLookupSlugBytes = 1024
 
-	// MaxStaticCollectionItems caps the number of items decoded from an embedded FlatBuffer
-	// blob. Mirrors the encoder cap as defence-in-depth so a malformed or hostile embedded
-	// blob cannot allocate unbounded slices and maps at registration time.
-	MaxStaticCollectionItems = 100_000
-
 	// logKeyItemIndex is the log attribute key for the position of an item inside a
 	// collection blob.
 	logKeyItemIndex = "item_index"
@@ -75,14 +68,10 @@ const (
 var (
 	_ StaticCollectionRegistryPort = (*defaultStaticCollectionRegistry)(nil)
 
-	_ ASTDecoderPort = (*defaultASTDecoder)(nil)
+	// errSlugNotFound marks a lookup whose slug matches no item in the collection.
+	errSlugNotFound = errors.New("slug not found in collection")
 
-	// staticItemsByPointer maps the backing-array address of a pre-decoded items slice to
-	// its owning staticCollectionData. This enables TryGetCachedNavigation to detect whether
-	// a []map[string]any slice is the same instance returned by GetStaticCollectionItems
-	// without requiring callers to change their code.
-	//
-	staticItemsByPointer sync.Map
+	_ ASTDecoderPort = (*defaultASTDecoder)(nil)
 
 	// staticCollectionRegistry holds published static collection data.
 	//
@@ -90,15 +79,15 @@ var (
 	// map without locking.
 	staticCollectionRegistry = struct {
 		collections atomic.Pointer[map[string]*staticCollectionData]
-		encoder     CollectionEncoderPort
+		encoder     atomic.Pointer[CollectionEncoderPort]
+		generation  atomic.Uint64
 		writeMu     sync.Mutex
-	}{
-		encoder: collection_adapters.NewFlatBufferEncoder(),
-	}
+	}{}
 )
 
-// cachedAST holds the decoded content and excerpt ASTs for a single item. The renderer
-// never mutates decoded AST nodes, so these are safe to share across concurrent requests.
+// cachedAST holds read-only content and excerpt trees shared by concurrent renderers.
+//
+// Releasing a rendered page frees only its own nodes, leaving the cached trees intact.
 type cachedAST struct {
 	// content holds the decoded main content AST for the item.
 	content *ast_domain.TemplateAST
@@ -107,41 +96,122 @@ type cachedAST struct {
 	excerpt *ast_domain.TemplateAST
 }
 
-// staticCollectionData holds the raw FlatBuffer blob and pre-decoded derived data for a
-// single static collection.
-//
-// Metadata is decoded eagerly at registration time so that runtime lookups are
-// zero-allocation field accesses. ASTs are lazily decoded and cached per route since the
-// renderer treats them as read-only.
+// staticCollectionData retains a collection blob and caches its index, metadata and ASTs
+// on demand.
 type staticCollectionData struct {
-	// navigation stores lazily initialised navigation trees keyed by config. Static
-	// collection data is immutable, so each config produces a single tree that lives for the
-	// process lifetime.
+	// navigation caches trees by collection generation and configuration.
 	navigation sync.Map
 
-	// astCache stores decoded ASTs per item so repeated requests for the same slug avoid
-	// FlatBuffer decoding entirely. Keys are slug strings, values are *cachedAST.
+	// astCache stores decoded content and excerpt trees by slug.
 	astCache sync.Map
 
-	// slugIndex maps item slugs to indices in items for O(1) metadata lookup. Items are
-	// keyed by slug (not URL) so the same collection item can be rendered at multiple URL
-	// prefixes by different consuming pages.
-	slugIndex map[string]int
+	// opened holds the result published by openOnce and must be read through open.
+	opened *openedStaticCollection
 
-	// blob is the raw FlatBuffer binary for single-item AST lookups.
+	// name identifies the collection in logs and navigation cache keys.
+	name string
+
+	// blob retains the immutable bytes borrowed by the collection's items.
 	blob []byte
 
-	// items holds pre-decoded metadata for every item in the collection.
-	items []map[string]any
+	// allItemsPointer identifies the backing array of this generation's metadata slice.
+	allItemsPointer atomic.Uintptr
+
+	// allItemsLen distinguishes the full slice from a shorter slice with the same start.
+	allItemsLen atomic.Int64
+
+	// generation uniquely identifies this registration of name.
+	generation uint64
+
+	// openOnce guards the single open of blob.
+	openOnce sync.Once
 }
 
-// defaultStaticCollectionRegistry implements StaticCollectionRegistryPort by wrapping the
-// package-level global registry, so the interface can be used for DI while maintaining
-// backward compatibility with generated code that uses global functions.
-type defaultStaticCollectionRegistry struct {
-	// encoder decodes collection items from stored blobs.
-	encoder CollectionEncoderPort
+// open verifies the collection once and caches either the index or the failure.
+//
+// Returns *openedStaticCollection which holds the index or the verification failure in
+// openErr.
+func (data *staticCollectionData) open(ctx context.Context) *openedStaticCollection {
+	data.openOnce.Do(func() {
+		data.opened = openStaticCollection(ctx, collectionEncoder(), data.name, data.blob)
+	})
+	return data.opened
+}
 
+// allItemsSlice builds a shared metadata slice on first use and records its identity for
+// navigation lookups.
+//
+// Returns []map[string]any which is the same slice on every call.
+// Returns error when the collection blob could not be opened.
+func (data *staticCollectionData) allItemsSlice(ctx context.Context) ([]map[string]any, error) {
+	opened := data.open(ctx)
+	if opened.openErr != nil {
+		return nil, fmt.Errorf("opening collection %q: %w", data.name, opened.openErr)
+	}
+	opened.allItemsOnce.Do(func() {
+		opened.allItems = collectUsableMetadata(ctx, opened)
+		if pointer := sliceDataPointer(opened.allItems); pointer != 0 {
+			data.allItemsLen.Store(int64(len(opened.allItems)))
+			data.allItemsPointer.Store(pointer)
+		}
+	})
+	return opened.allItems, nil
+}
+
+// openedStaticCollection reads verified items in place and caches decoded metadata on
+// demand.
+type openedStaticCollection struct {
+	// openErr records the verification failure reported by subsequent item lookups.
+	openErr error
+
+	// items reads the verified collection in slug order and borrows the blob's bytes.
+	items collection_dto.EncodedCollection
+
+	// metadata caches the decoded map or error at each item index, or nil before lookup.
+	metadata []atomic.Pointer[itemMetadata]
+
+	// allItems holds the metadata of every usable item in slug order.
+	allItems []map[string]any
+
+	// allItemsOnce guards the single build of allItems.
+	allItemsOnce sync.Once
+}
+
+// metadataAt caches the metadata for an item on first lookup.
+//
+// Several callers may decode the same item concurrently. All receive the first
+// published result. An index outside the collection causes a panic.
+//
+// Takes index (int) which is the position of the item in items.
+//
+// Returns *itemMetadata which holds the shared metadata or decode error.
+func (opened *openedStaticCollection) metadataAt(ctx context.Context, index int) *itemMetadata {
+	slot := &opened.metadata[index]
+	if published := slot.Load(); published != nil {
+		return published
+	}
+	item := opened.items.Item(index)
+	decoded := decodeItemMetadata(ctx, index, &item)
+	if slot.CompareAndSwap(nil, decoded) {
+		return decoded
+	}
+	return slot.Load()
+}
+
+// itemMetadata is the memoised outcome of decoding one item's metadata.
+type itemMetadata struct {
+	// metadata holds the shared map, which is empty for a usable item without metadata.
+	metadata map[string]any
+
+	// err is the metadata decode failure a lookup reports, or nil.
+	err error
+
+	// usable reports whether bulk results and navigation include this item.
+	usable bool
+}
+
+// defaultStaticCollectionRegistry reads static items from the package registry.
+type defaultStaticCollectionRegistry struct {
 	// astDecoder decodes AST bytes into AST nodes.
 	astDecoder ASTDecoderPort
 }
@@ -154,22 +224,20 @@ func (*defaultStaticCollectionRegistry) Register(ctx context.Context, collection
 	RegisterStaticCollectionBlob(ctx, collectionName, data)
 }
 
-// GetItem retrieves a single item from the named collection by slug. Implements
-// StaticCollectionRegistryPort.
+// GetItem looks up a static collection item by slug.
 //
 // Takes collectionName (string) which identifies the collection to search.
-// Takes slug (string) which is the item's canonical identifier (e.g. "anthropic" for
-// content/integrations/anthropic.md).
+// Takes slug (string) which identifies the item within the collection.
 //
-// Returns *CollectionItemResult which contains the decoded item data.
-// Returns error when the collection cannot be loaded or the item is not found.
+// Returns *CollectionItemResult which holds shared, read-only metadata and ASTs.
+// Returns error when the collection or item is missing or decoding fails.
 func (r *defaultStaticCollectionRegistry) GetItem(ctx context.Context, collectionName, slug string) (*CollectionItemResult, error) {
 	data, err := getCollectionData(collectionName)
 	if err != nil {
 		return nil, fmt.Errorf(errFmtGettingCollectionBlob, collectionName, err)
 	}
 
-	metadata, contentAST, excerptAST, err := getItemFromData(ctx, r.encoder, r.astDecoder, data, collectionName, slug)
+	metadata, contentAST, excerptAST, err := getItemFromData(ctx, r.astDecoder, data, collectionName, slug)
 	if err != nil {
 		return nil, fmt.Errorf("getting item from collection %q at slug %q: %w", collectionName, slug, err)
 	}
@@ -186,15 +254,14 @@ func (r *defaultStaticCollectionRegistry) GetItem(ctx context.Context, collectio
 	}, nil
 }
 
-// GetAllItems returns all items from the named static collection. Implements
-// StaticCollectionRegistryPort.
+// GetAllItems returns metadata for usable items in slug order.
 //
 // Takes collectionName (string) which identifies the collection to retrieve.
 //
-// Returns []map[string]any which contains the metadata for each item.
-// Returns error when the collection cannot be loaded or has a schema mismatch.
-func (*defaultStaticCollectionRegistry) GetAllItems(collectionName string) ([]map[string]any, error) {
-	return GetStaticCollectionItems(collectionName)
+// Returns []map[string]any which shares the registry's read-only slice and maps.
+// Returns error when the collection is missing or its blob cannot be opened.
+func (*defaultStaticCollectionRegistry) GetAllItems(ctx context.Context, collectionName string) ([]map[string]any, error) {
+	return GetStaticCollectionItems(ctx, collectionName)
 }
 
 // Has reports whether a static collection is registered with the given name. Implements
@@ -240,7 +307,7 @@ func (*defaultASTDecoder) DecodeForRender(ctx context.Context, data []byte) (*as
 
 // CollectionItemResult holds the data for a single collection item.
 type CollectionItemResult struct {
-	// Metadata holds key-value pairs from the collection item's JSON data.
+	// Metadata holds the key-value pairs of the collection item's front matter.
 	Metadata map[string]any
 
 	// ContentAST is the parsed template AST for the item's main content.
@@ -250,11 +317,17 @@ type CollectionItemResult struct {
 	ExcerptAST *ast_domain.TemplateAST
 }
 
-// navigationConfigKey identifies a unique navigation configuration for use as a sync.Map
-// key.
+// navigationConfigKey identifies a unique navigation configuration and collection
+// generation for use as a sync.Map key.
 type navigationConfigKey struct {
+	// collection is the registered collection name.
+	collection string
+
 	// locale is the locale filter for navigation building.
 	locale string
+
+	// generation identifies the specific registration of collection.
+	generation uint64
 
 	// defaultOrder is the fallback sort order when items lack an explicit weight.
 	defaultOrder int
@@ -266,17 +339,11 @@ type navigationConfigKey struct {
 	groupBySection bool
 }
 
-// NewDefaultStaticCollectionRegistry creates a StaticCollectionRegistryPort that wraps
-// the package-level global registry.
+// NewDefaultStaticCollectionRegistry creates a registry with the default AST decoder.
 //
-// This is the standard way to obtain a StaticCollectionRegistryPort for production use.
-// For testing, create a mock implementation instead.
-//
-// Returns StaticCollectionRegistryPort which provides access to the global collection
-// registry.
+// Returns StaticCollectionRegistryPort which shares the package registry.
 func NewDefaultStaticCollectionRegistry() StaticCollectionRegistryPort {
 	return &defaultStaticCollectionRegistry{
-		encoder:    collection_adapters.NewFlatBufferEncoder(),
 		astDecoder: &defaultASTDecoder{},
 	}
 }
@@ -288,33 +355,22 @@ func NewDefaultASTDecoder() ASTDecoderPort {
 	return &defaultASTDecoder{}
 }
 
-// RegisterStaticCollectionBlob registers a binary blob for a static collection and
-// eagerly decodes all item metadata for zero-cost runtime access.
+// RegisterStaticCollectionBlob registers a collection without copying or decoding its
+// bytes.
 //
-// This is called by generated code in init() functions (from //go:embed directives) to
-// register the embedded binary data. Metadata is decoded once here so that
-// GetStaticCollectionItems and GetStaticCollectionItem avoid per-request JSON parsing.
+// Keep data unchanged while the collection or its items are in use. The first lookup
+// verifies the blob. If verification fails, subsequent bulk and individual lookups report
+// the error.
 //
-// Takes collectionName (string) which identifies the collection (e.g., "docs", "blog").
-// Takes data ([]byte) which contains the FlatBuffer binary blob (embedded via
-// //go:embed).
+// Takes collectionName (string) which identifies the collection.
+// Takes data ([]byte) which holds the encoded collection.
 //
-// The blob is not copied (zero-copy registration). The byte slice points to read-only
-// memory in the executable.
-//
-// Safe for concurrent use. Writers are serialised by a mutex and publish a new copy of
-// the registry map, so concurrent readers never block.
+// Concurrency: Writers are serialised. Readers see a consistent snapshot without waiting
+// for writers.
 func RegisterStaticCollectionBlob(ctx context.Context, collectionName string, data []byte) {
 	ctx, l := logger_domain.From(ctx, log)
-	items, slugIndex := decodeAllItemMetadata(ctx, data)
 
-	collData := &staticCollectionData{
-		blob:       data,
-		items:      items,
-		slugIndex:  slugIndex,
-		navigation: sync.Map{},
-		astCache:   sync.Map{},
-	}
+	collData := newStaticCollectionData(collectionName, data)
 
 	staticCollectionRegistry.writeMu.Lock()
 	current := loadStaticCollections()
@@ -322,34 +378,29 @@ func RegisterStaticCollectionBlob(ctx context.Context, collectionName string, da
 	maps.Copy(next, current)
 	next[collectionName] = collData
 	staticCollectionRegistry.collections.Store(&next)
-	if ptr := sliceDataPointer(items); ptr != 0 {
-		staticItemsByPointer.Store(ptr, collData)
-	}
 	staticCollectionRegistry.writeMu.Unlock()
 
 	l.Internal(ctx, "Static collection blob registered",
 		logger_domain.String(logKeyCollection, collectionName),
-		logger_domain.Int("blob_size", len(data)),
-		logger_domain.Int("items", len(items)))
+		logger_domain.Int("blob_size", len(data)))
 }
 
-// GetStaticCollectionItem retrieves a single item from a static collection by slug.
+// GetStaticCollectionItem finds a static collection item by slug.
 //
-// Metadata is returned from the pre-decoded slug index (zero allocation). ASTs are
-// decoded per-request from FlatBuffer bytes because the rendering pipeline may mutate
-// nodes.
+// Treat the returned metadata and ASTs as read-only. Bulk and individual lookups share
+// metadata maps. Concurrent first lookups may decode separate copies of the trees.
+//
+// A blob verification error takes precedence over an overlong slug.
 //
 // Takes collectionName (string) which is the collection identifier.
-// Takes slug (string) which is the item's slug (e.g. "anthropic" for
-// content/integrations/anthropic.md). Generated page code reads this from the matched URL
-// parameter (defaults to {slug}; configurable via p-param).
+// Takes slug (string) which identifies the item within the collection.
 //
-// Returns metadata (map[string]any) which is the pre-decoded JSON metadata.
-// Returns contentAST (*ast_domain.TemplateAST) which is the decoded content AST from
-// FlatBuffer bytes.
-// Returns excerptAST (*ast_domain.TemplateAST) which is the decoded excerpt AST from
-// FlatBuffer bytes, or nil if not present.
-// Returns err (error) when the collection or slug is not found.
+// Returns metadata (map[string]any) which is empty for a usable item without metadata.
+// Returns contentAST (*ast_domain.TemplateAST) which holds the body, or nil if absent.
+// Returns excerptAST (*ast_domain.TemplateAST) which is the decoded excerpt AST, or nil
+// if not present.
+// Returns err (error) when the collection or slug is not found, or the blob or the item
+// cannot be decoded.
 func GetStaticCollectionItem(ctx context.Context, collectionName, slug string) (metadata map[string]any, contentAST *ast_domain.TemplateAST, excerptAST *ast_domain.TemplateAST, err error) {
 	ctx, l := logger_domain.From(ctx, log)
 	l.Trace(ctx, "GetStaticCollectionItem called",
@@ -365,7 +416,7 @@ func GetStaticCollectionItem(ctx context.Context, collectionName, slug string) (
 	}
 
 	metadata, contentAST, excerptAST, err = getItemFromData(
-		ctx, staticCollectionRegistry.encoder, &defaultASTDecoder{}, data, collectionName, slug)
+		ctx, &defaultASTDecoder{}, data, collectionName, slug)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -377,34 +428,69 @@ func GetStaticCollectionItem(ctx context.Context, collectionName, slug string) (
 	return metadata, contentAST, excerptAST, nil
 }
 
-// GetStaticCollectionItems returns the pre-decoded metadata for all items in a static
-// collection.
+// LookupStaticCollectionItem finds stored metadata by slug without decoding the ASTs.
 //
-// This returns the slice that was materialised at registration time. No JSON parsing
-// occurs at call time.
+// An overlong slug takes precedence over a blob verification error.
 //
-// Takes collectionName (string) which identifies the collection to retrieve.
+// Takes collectionName (string) which is the collection identifier.
+// Takes slug (string) which identifies the item within the collection.
 //
-// Returns []map[string]any which contains the metadata for each item in the collection.
-// The returned slice must not be mutated by callers.
-// Returns error when the collection is not found.
-func GetStaticCollectionItems(collectionName string) ([]map[string]any, error) {
+// Returns collection_dto.ItemMetadata which may borrow the registered blob.
+// Returns error which wraps errSlugNotFound for an overlong or unknown slug, or
+// describes why the collection or metadata could not be read.
+func LookupStaticCollectionItem(ctx context.Context, collectionName, slug string) (collection_dto.ItemMetadata, error) {
 	data, err := getCollectionData(collectionName)
 	if err != nil {
 		return nil, fmt.Errorf(errFmtGettingCollectionBlob, collectionName, err)
 	}
 
-	return data.items, nil
+	opened := data.open(ctx)
+	normalisedSlug, ok := normaliseLookupSlug(slug)
+	if !ok {
+		return nil, fmt.Errorf("finding item in collection %q: %w: slug length %d exceeds cap %d",
+			collectionName, errSlugNotFound, len(slug), maxLookupSlugBytes)
+	}
+
+	index, err := lookupItemIndex(ctx, opened, collectionName, normalisedSlug)
+	if err != nil {
+		return nil, err
+	}
+
+	metadata, err := opened.items.ItemMetadata(index)
+	if err != nil {
+		return nil, fmt.Errorf("reading metadata for item %q in collection %q: %w", normalisedSlug, collectionName, err)
+	}
+	return metadata, nil
 }
 
-// GetStaticCollectionNavigation returns the navigation tree initialised once for each
-// static collection and configuration.
+// GetStaticCollectionItems returns metadata for usable items in slug order.
+//
+// Calls share a read-only slice and its maps. Items with unreadable metadata or empty
+// or invalid UTF-8 slugs are skipped. Missing metadata yields an empty map.
+//
+// Takes collectionName (string) which identifies the collection to retrieve.
+//
+// Returns []map[string]any which contains one map per usable item.
+// Returns error when the collection is not found or its blob cannot be opened.
+func GetStaticCollectionItems(ctx context.Context, collectionName string) ([]map[string]any, error) {
+	data, err := getCollectionData(collectionName)
+	if err != nil {
+		return nil, fmt.Errorf(errFmtGettingCollectionBlob, collectionName, err)
+	}
+
+	return data.allItemsSlice(ctx)
+}
+
+// GetStaticCollectionNavigation reuses a navigation tree for each collection and
+// configuration.
+//
+// Lookups that overlap before the first tree is cached may build separate trees.
 //
 // Takes collectionName (string) which identifies the collection.
 // Takes config (collection_dto.NavigationConfig) which controls tree building.
 //
-// Returns *collection_dto.NavigationGroups which contains the navigation trees.
-// Returns error when the collection is not found.
+// Returns *collection_dto.NavigationGroups which holds the shared navigation trees.
+// Returns error when the collection is not found or its blob cannot be opened.
 func GetStaticCollectionNavigation(
 	ctx context.Context,
 	collectionName string,
@@ -415,17 +501,19 @@ func GetStaticCollectionNavigation(
 		return nil, fmt.Errorf(errFmtGettingCollectionBlob, collectionName, err)
 	}
 
-	return getOrBuildNavigation(ctx, data, config), nil
+	return getOrBuildNavigation(ctx, data, config)
 }
 
-// TryGetCachedNavigation returns cached navigation for items if they belong to a known
-// static collection, or false when the caller must rebuild.
+// TryGetCachedNavigation finds or builds navigation for a registered metadata slice.
+//
+// Only a full, non-empty slice from the current registration matches. A copy or
+// shorter slice requires the caller to build its own navigation.
 //
 // Takes items ([]map[string]any) which is the metadata slice to identify.
 // Takes config (collection_dto.NavigationConfig) which controls tree building.
 //
 // Returns *collection_dto.NavigationGroups which is the cached tree, or nil.
-// Returns bool which is true if the cache was hit.
+// Returns bool which reports whether the registry supplied the tree.
 func TryGetCachedNavigation(
 	ctx context.Context,
 	items []map[string]any,
@@ -435,15 +523,17 @@ func TryGetCachedNavigation(
 	if ptr == 0 {
 		return nil, false
 	}
-	value, ok := staticItemsByPointer.Load(ptr)
-	if !ok {
-		return nil, false
+	itemCount := int64(len(items))
+	for _, data := range loadStaticCollections() {
+		if data.allItemsPointer.Load() == ptr && data.allItemsLen.Load() == itemCount {
+			groups, err := getOrBuildNavigation(ctx, data, config)
+			if err != nil {
+				return nil, false
+			}
+			return groups, true
+		}
 	}
-	data, valid := value.(*staticCollectionData)
-	if !valid {
-		return nil, false
-	}
-	return getOrBuildNavigation(ctx, data, config), true
+	return nil, false
 }
 
 // HasStaticCollection checks a registry snapshot for a static collection during
@@ -457,114 +547,220 @@ func HasStaticCollection(collectionName string) bool {
 	return exists
 }
 
-// ResetStaticCollectionRegistry clears the static collection registry for test isolation.
+// ConfigureStaticCollectionLimits sets the limits for static and hybrid collection blobs.
 //
-// Should only be called from tests. Clears all registered static collections and their
-// pre-decoded data so that tests start with a clean state.
+// The next lookup verifies each blob under the new limits, even if the registry
+// opened the blob earlier.
 //
-// Safe for use from any goroutine, but not concurrently with other registry operations.
+// Takes limits (collection_adapters.CollectionLimits) which overrides the defaults
+// for positive fields.
+//
+// Concurrency: Registration waits for the update. Concurrent lookups may see either
+// the previous or the new collection.
+func ConfigureStaticCollectionLimits(limits collection_adapters.CollectionLimits) {
+	staticCollectionRegistry.writeMu.Lock()
+	defer staticCollectionRegistry.writeMu.Unlock()
+
+	collection_adapters.ConfigureFrameLimits(limits)
+
+	current := loadStaticCollections()
+	if len(current) > 0 {
+		next := make(map[string]*staticCollectionData, len(current))
+		for name, data := range current {
+			next[name] = newStaticCollectionData(name, data.blob)
+		}
+		staticCollectionRegistry.collections.Store(&next)
+	}
+	openedHybridBlobs.clear()
+}
+
+// ResetStaticCollectionRegistry clears all registered collections and cached data for
+// tests.
+//
+// Concurrency: Do not reset the registry during other registry operations.
 func ResetStaticCollectionRegistry() {
 	staticCollectionRegistry.writeMu.Lock()
 	defer staticCollectionRegistry.writeMu.Unlock()
 	staticCollectionRegistry.collections.Store(nil)
-	staticItemsByPointer.Clear()
 }
 
-// decodeAllItemMetadata decodes a FlatBuffer collection into metadata and a slug index.
+// openStaticCollection verifies a blob once and reads its items in place without decoding
+// metadata or ASTs.
 //
-// The route field stores each item's slug. Item counts are bounded, and invalid slugs or
-// metadata are logged and skipped.
-//
+// Takes encoder (CollectionEncoderPort) which verifies and reads the blob.
+// Takes collectionName (string) which identifies the collection for logging.
 // Takes blob ([]byte) which contains the encoded collection data.
 //
-// Returns []map[string]any which holds pre-decoded metadata for each item.
-// Returns map[string]int which maps item slugs to their indices in the items slice.
-func decodeAllItemMetadata(ctx context.Context, blob []byte) ([]map[string]any, map[string]int) {
+// Returns *openedStaticCollection which reads the items, or only openErr when the blob
+// cannot be read.
+func openStaticCollection(
+	ctx context.Context,
+	encoder CollectionEncoderPort,
+	collectionName string,
+	blob []byte,
+) *openedStaticCollection {
 	_, l := logger_domain.From(ctx, log)
 
-	payload, err := collection_schema.Unpack(blob)
+	items, err := encoder.OpenCollection(blob)
 	if err != nil {
-		l.Warn(ctx, "Skipping collection blob: schema version mismatch", logger_domain.Error(err))
-		return nil, nil
+		l.Error(ctx, describeDecodeFailure(err),
+			logger_domain.String(logKeyCollection, collectionName),
+			logger_domain.Error(err))
+		return &openedStaticCollection{
+			openErr:      err,
+			items:        nil,
+			metadata:     nil,
+			allItems:     nil,
+			allItemsOnce: sync.Once{},
+		}
 	}
 
-	coll := coll_fb.GetRootAsStaticCollectionFB(payload, 0)
-	itemsLength := coll.ItemsLength()
-	if itemsLength > MaxStaticCollectionItems {
-		l.Warn(ctx, "Truncating collection blob: item count exceeds cap",
-			logger_domain.Int("blob_items", itemsLength),
-			logger_domain.Int("max_items", MaxStaticCollectionItems))
-		itemsLength = MaxStaticCollectionItems
+	l.Internal(ctx, "Static collection blob opened",
+		logger_domain.String(logKeyCollection, collectionName),
+		logger_domain.Int("items", items.Len()))
+
+	return &openedStaticCollection{
+		items:        items,
+		metadata:     make([]atomic.Pointer[itemMetadata], items.Len()),
+		openErr:      nil,
+		allItems:     nil,
+		allItemsOnce: sync.Once{},
+	}
+}
+
+// collectUsableMetadata gathers shared metadata maps in slug order.
+//
+// Takes opened (*openedStaticCollection) which contains the verified items or the open
+// error.
+//
+// Returns []map[string]any which holds the shared metadata maps, or nil when the blob
+// could not be opened.
+func collectUsableMetadata(ctx context.Context, opened *openedStaticCollection) []map[string]any {
+	if opened.openErr != nil {
+		return nil
+	}
+	items := make([]map[string]any, 0, opened.items.Len())
+	for index := range opened.items.Len() {
+		entry := opened.metadataAt(ctx, index)
+		if !entry.usable {
+			continue
+		}
+		items = append(items, entry.metadata)
+	}
+	return items
+}
+
+// decodeItemMetadata decodes metadata and checks whether an item belongs in bulk results.
+//
+// Empty or invalid UTF-8 slugs and unreadable metadata exclude an item from navigation
+// and bulk results. Usable items without metadata share an empty map across lookups.
+// Individual lookups report malformed metadata as an error.
+//
+// Takes index (int) which is the position of the item, for logging.
+// Takes item (*collection_dto.EncodedCollectionItem) which is the item to decode.
+//
+// Returns *itemMetadata which holds the metadata or error and marks usable items.
+func decodeItemMetadata(ctx context.Context, index int, item *collection_dto.EncodedCollectionItem) *itemMetadata {
+	_, l := logger_domain.From(ctx, log)
+
+	slugUsable := true
+	if item.Slug == "" {
+		l.Warn(ctx, "Skipping collection item: empty slug",
+			logger_domain.Int(logKeyItemIndex, index))
+		slugUsable = false
+	} else if !utf8.ValidString(item.Slug) {
+		l.Warn(ctx, "Skipping collection item: slug is not valid UTF-8",
+			logger_domain.Int(logKeyItemIndex, index))
+		slugUsable = false
 	}
 
-	items := make([]map[string]any, 0, itemsLength)
-	slugIndex := make(map[string]int, itemsLength)
-
-	for i := range itemsLength {
-		item := &coll_fb.ContentItemFB{}
-		if !coll.Items(item, i) {
-			l.Warn(ctx, "Skipping collection item: FlatBuffer Items returned false",
-				logger_domain.Int(logKeyItemIndex, i))
-			continue
-		}
-
-		metadataJSON := item.MetadataJsonBytes()
-		var metadata map[string]any
-		if err := cache_domain.CacheAPI.Unmarshal(metadataJSON, &metadata); err != nil {
-			l.Warn(ctx, "Skipping collection item: metadata JSON unmarshal failed",
-				logger_domain.Int(logKeyItemIndex, i),
-				logger_domain.Error(err))
-			continue
-		}
+	if slugUsable && item.MetadataErr == nil {
+		metadata := item.Metadata
 		if metadata == nil {
 			metadata = make(map[string]any)
 		}
-
-		slug := string(item.Route())
-		if slug == "" {
-			l.Warn(ctx, "Skipping collection item: empty slug",
-				logger_domain.Int(logKeyItemIndex, i))
-			continue
-		}
-		if !utf8.ValidString(slug) {
-			l.Warn(ctx, "Skipping collection item: slug is not valid UTF-8",
-				logger_domain.Int(logKeyItemIndex, i))
-			continue
-		}
-		slugIndex[slug] = len(items)
-
-		items = append(items, metadata)
+		return &itemMetadata{metadata: metadata, err: nil, usable: true}
 	}
-
-	return items, slugIndex
+	if slugUsable {
+		l.Warn(ctx, "Skipping collection item: metadata could not be decoded",
+			logger_domain.Int(logKeyItemIndex, index),
+			logger_domain.Error(item.MetadataErr))
+	}
+	return unusableItemMetadata(item)
 }
 
-// getItemFromData retrieves a single item using the pre-decoded route index for metadata
-// and the AST cache for decoded content trees.
+// unusableItemMetadata builds the lookup outcome of an item that is left out of the
+// all-items slice.
 //
-// On the first request for a given slug the ASTs are decoded from the FlatBuffer blob and
-// stored in the cache. Subsequent requests return the cached trees with zero allocations.
+// Takes item (*collection_dto.EncodedCollectionItem) which is the unusable item.
 //
-// Takes encoder (CollectionEncoderPort) which decodes items from the blob.
+// Returns *itemMetadata which reports the decode failure for unreadable metadata, nil
+// metadata for an item without any, and the decoded metadata otherwise.
+func unusableItemMetadata(item *collection_dto.EncodedCollectionItem) *itemMetadata {
+	if item.MetadataErr != nil {
+		return &itemMetadata{metadata: nil, err: item.MetadataErr, usable: false}
+	}
+	if len(item.Metadata) == 0 {
+		return &itemMetadata{}
+	}
+	return &itemMetadata{metadata: item.Metadata, err: nil, usable: false}
+}
+
+// describeDecodeFailure distinguishes schema mismatches from corrupt or truncated blobs.
+//
+// Takes err (error) which is the non-nil error returned by OpenCollection.
+//
+// Returns string which is the warning message to log.
+func describeDecodeFailure(err error) string {
+	if errors.Is(err, collection_adapters.ErrSchemaVersionMismatch) {
+		return "Skipping collection blob: schema version mismatch (recompile required)"
+	}
+	return "Skipping collection blob: truncated or corrupt"
+}
+
+// getItemFromData looks up an item by slug and caches its metadata and decoded ASTs.
+//
 // Takes decoder (ASTDecoderPort) which decodes AST bytes.
-// Takes data (*staticCollectionData) which holds the pre-decoded collection.
+// Takes data (*staticCollectionData) which holds the collection.
 // Takes collectionName (string) which identifies the collection for logging.
 // Takes slug (string) which identifies the item to look up.
 //
-// Returns metadata (map[string]any) which is the pre-decoded metadata.
+// Returns metadata (map[string]any) which is the memoised metadata.
 // Returns contentAST (*ast_domain.TemplateAST) which is the decoded content.
 // Returns excerptAST (*ast_domain.TemplateAST) which is the decoded excerpt.
-// Returns err (error) when the item cannot be found.
+// Returns err (error) when the item cannot be found, or when its metadata or ASTs cannot
+// be decoded.
 func getItemFromData(
 	ctx context.Context,
-	encoder CollectionEncoderPort,
 	decoder ASTDecoderPort,
 	data *staticCollectionData,
 	collectionName, slug string,
 ) (metadata map[string]any, contentAST *ast_domain.TemplateAST, excerptAST *ast_domain.TemplateAST, err error) {
-	slug = normaliseLookupSlug(slug)
+	opened := data.open(ctx)
+	normalisedSlug, ok := normaliseLookupSlug(slug)
+	if !ok {
+		if opened.openErr != nil {
+			return nil, nil, nil, fmt.Errorf("finding item in collection %q: %w", collectionName, opened.openErr)
+		}
+		_, l := logger_domain.From(ctx, log)
+		l.Warn(ctx, "Rejecting overlong collection lookup slug",
+			logger_domain.String(logKeyCollection, collectionName),
+			logger_domain.Int("slug_bytes", len(slug)),
+			logger_domain.Int("max_slug_bytes", maxLookupSlugBytes))
+		return nil, nil, nil, fmt.Errorf("finding item in collection %q: %w: slug length %d exceeds cap %d",
+			collectionName, errSlugNotFound, len(slug), maxLookupSlugBytes)
+	}
+	slug = normalisedSlug
 
-	metadata = resolveMetadata(encoder, data, slug)
+	index, err := lookupItemIndex(ctx, opened, collectionName, slug)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+
+	metadata, err = resolveMetadata(ctx, opened, index, collectionName, slug)
+	if err != nil {
+		return nil, nil, nil, err
+	}
 
 	if value, ok := data.astCache.Load(slug); ok {
 		if cached, valid := value.(*cachedAST); valid {
@@ -572,13 +768,8 @@ func getItemFromData(
 		}
 	}
 
-	_, contentASTBytes, excerptASTBytes, lookupErr := lookupItemWithEncoder(
-		ctx, encoder, data.blob, collectionName, slug)
-	if lookupErr != nil {
-		return nil, nil, nil, lookupErr
-	}
-
-	content, excerpt, err := decodeASTPair(ctx, decoder, contentASTBytes, excerptASTBytes)
+	item := opened.items.Item(index)
+	content, excerpt, err := decodeASTPair(ctx, decoder, item.ContentAST, item.ExcerptAST)
 	if err != nil {
 		return nil, nil, nil, err
 	}
@@ -588,50 +779,52 @@ func getItemFromData(
 	return metadata, content, excerpt, nil
 }
 
-// normaliseLookupSlug aligns a runtime lookup key with stored slugs.
+// normaliseLookupSlug removes one leading and one trailing slash from a lookup key.
 //
-// Strips a leading slash, trims a trailing slash (chi catch-all captures may include
-// either), resolves an empty result to rootIndexSlug so the root index page is reachable,
-// and caps length at maxLookupSlugBytes so a hostile caller cannot flood log fields or
-// map keys.
+// An empty key resolves to rootIndexSlug. Keys longer than maxLookupSlugBytes are
+// rejected without slicing mid-rune so overlong lookups cannot collide with valid slugs.
 //
 // Takes slug (string) which is the raw lookup key from the request.
 //
-// Returns string which is the normalised slug ready for slugIndex / encoder lookups.
-func normaliseLookupSlug(slug string) string {
+// Returns string which is the normalised slug ready for item lookups.
+// Returns bool which is false when the slug exceeds maxLookupSlugBytes.
+func normaliseLookupSlug(slug string) (string, bool) {
 	slug = strings.TrimPrefix(slug, pathSeparator)
 	slug = strings.TrimSuffix(slug, pathSeparator)
 	if slug == "" {
-		return rootIndexSlug
+		return rootIndexSlug, true
 	}
 	if len(slug) > maxLookupSlugBytes {
-		slug = slug[:maxLookupSlugBytes]
+		return "", false
 	}
-	return slug
+	return slug, true
 }
 
-// resolveMetadata looks up pre-decoded metadata for an item by slug. The previous
-// implementation accepted URL-style paths and tried trailing-slash / /index variants;
-// lookups are now slug-only so a single direct map check suffices.
+// resolveMetadata returns cached metadata or the same decode error on each lookup.
 //
-// Takes encoder (CollectionEncoderPort) which decodes items from the blob.
-// Takes data (*staticCollectionData) which holds the pre-decoded collection.
-// Takes slug (string) which identifies the collection item to look up.
+// Takes opened (*openedStaticCollection) which holds the item.
+// Takes index (int) which is the position of the item, from lookupItemIndex.
+// Takes collectionName (string) which identifies the collection for logging and errors.
+// Takes slug (string) which identifies the item for logging and errors.
 //
-// Returns map[string]any which is the metadata for the slug, or nil if not found.
-func resolveMetadata(encoder CollectionEncoderPort, data *staticCollectionData, slug string) map[string]any {
-	if index, found := data.slugIndex[slug]; found {
-		return data.items[index]
+// Returns map[string]any which is empty for a usable item without metadata.
+// Returns error when the item metadata cannot be decoded.
+func resolveMetadata(
+	ctx context.Context,
+	opened *openedStaticCollection,
+	index int,
+	collectionName, slug string,
+) (map[string]any, error) {
+	entry := opened.metadataAt(ctx, index)
+	if entry.err != nil {
+		_, l := logger_domain.From(ctx, log)
+		l.Warn(ctx, "Collection item metadata is corrupt",
+			logger_domain.String(logKeyCollection, collectionName),
+			logger_domain.String(logKeySlug, slug),
+			logger_domain.Error(entry.err))
+		return nil, fmt.Errorf("decoding metadata for item %q in collection %q: %w", slug, collectionName, entry.err)
 	}
-
-	metadataJSON, _, _, _ := encoder.DecodeCollectionItem(data.blob, slug)
-	if metadataJSON == nil {
-		return nil
-	}
-
-	var metadata map[string]any
-	_ = cache_domain.CacheAPI.Unmarshal(metadataJSON, &metadata)
-	return metadata
+	return entry.metadata, nil
 }
 
 // decodeASTPair decodes content and excerpt AST byte slices into their respective
@@ -662,13 +855,13 @@ func decodeASTPair(ctx context.Context, decoder ASTDecoderPort, contentBytes, ex
 	return contentAST, excerptAST, nil
 }
 
-// getCollectionData retrieves the pre-decoded data for a named collection.
+// getCollectionData retrieves the registered data for a named collection.
 //
 // Lookups use a published registry snapshot and can run concurrently with registration.
 //
 // Takes collectionName (string) which identifies the collection to retrieve.
 //
-// Returns *staticCollectionData which contains the blob and pre-decoded items.
+// Returns *staticCollectionData which contains the blob and the data derived from it.
 // Returns error when the collection name is not found in the registry.
 func getCollectionData(collectionName string) (*staticCollectionData, error) {
 	collections := loadStaticCollections()
@@ -681,50 +874,53 @@ func getCollectionData(collectionName string) (*staticCollectionData, error) {
 	return data, nil
 }
 
-// lookupItemWithEncoder performs a binary search lookup in the encoded collection data by
-// slug.
+// lookupItemIndex finds the position of an item by slug with a binary search over the
+// sorted items.
 //
-// Takes encoder (CollectionEncoderPort) which decodes items from the blob.
-// Takes blob ([]byte) which is the encoded collection data to search.
-// Takes collectionName (string) which identifies the collection for logging.
+// Takes opened (*openedStaticCollection) which holds the items.
+// Takes collectionName (string) which identifies the collection for logging and errors.
 // Takes slug (string) which is the item identifier to look up.
 //
-// Returns metadataJSON ([]byte) which is the raw JSON metadata for the matched item.
-// Returns contentASTBytes ([]byte) which is the encoded content AST.
-// Returns excerptASTBytes ([]byte) which is the encoded excerpt AST.
-// Returns err (error) when the item cannot be found.
-func lookupItemWithEncoder(ctx context.Context, encoder CollectionEncoderPort, blob []byte, collectionName, slug string) (metadataJSON, contentASTBytes, excerptASTBytes []byte, err error) {
-	_, l := logger_domain.From(ctx, log)
-	l.Trace(ctx, "lookupItemWithEncoder: looking up item",
-		logger_domain.String(logKeyCollection, collectionName),
-		logger_domain.String(logKeySlug, slug))
-
-	metadataJSON, contentASTBytes, excerptASTBytes, err = encoder.DecodeCollectionItem(blob, slug)
-	if err != nil {
-		l.Trace(ctx, "lookupItemWithEncoder: item not found",
-			logger_domain.String(logKeyCollection, collectionName),
-			logger_domain.String(logKeySlug, slug),
-			logger_domain.Error(err))
-		return nil, nil, nil, fmt.Errorf("finding item %q in collection %q: %w", slug, collectionName, err)
+// Returns int which is the position of the item in opened.items.
+// Returns error which wraps the open error when the blob could not be read, or
+// errSlugNotFound when no item has the slug.
+func lookupItemIndex(
+	ctx context.Context,
+	opened *openedStaticCollection,
+	collectionName, slug string,
+) (int, error) {
+	if opened.openErr != nil {
+		return 0, fmt.Errorf("finding item %q in collection %q: %w", slug, collectionName, opened.openErr)
 	}
 
-	return metadataJSON, contentASTBytes, excerptASTBytes, nil
+	index, found := opened.items.Find(slug)
+	if !found {
+		_, l := logger_domain.From(ctx, log)
+		l.Trace(ctx, "lookupItemIndex: item not found",
+			logger_domain.String(logKeyCollection, collectionName),
+			logger_domain.String(logKeySlug, slug))
+		return 0, fmt.Errorf("finding item %q in collection %q: %w",
+			slug, collectionName, errSlugNotFound)
+	}
+	return index, nil
 }
 
-// getOrBuildNavigation returns a lazily initialised navigation tree for the given data
-// and config. The tree is built once and reused for all subsequent calls with the same
-// config.
+// getOrBuildNavigation builds and reuses a navigation tree for each collection generation
+// and configuration.
 //
-// Takes data (*staticCollectionData) which holds the pre-decoded items.
+// Takes data (*staticCollectionData) which holds the collection.
 // Takes config (collection_dto.NavigationConfig) which controls tree building.
 //
 // Returns *collection_dto.NavigationGroups which contains the navigation trees.
+// Returns error when the collection blob cannot be opened.
 func getOrBuildNavigation(
 	ctx context.Context,
 	data *staticCollectionData,
 	config collection_dto.NavigationConfig,
-) *collection_dto.NavigationGroups {
+) (*collection_dto.NavigationGroups, error) {
 	key := navigationConfigKey{
+		collection:     data.name,
+		generation:     data.generation,
 		locale:         config.Locale,
 		defaultOrder:   config.DefaultOrder,
 		includeHidden:  config.IncludeHidden,
@@ -733,22 +929,26 @@ func getOrBuildNavigation(
 
 	if value, ok := data.navigation.Load(key); ok {
 		if groups, valid := value.(*collection_dto.NavigationGroups); valid {
-			return groups
+			return groups, nil
 		}
 	}
 
-	contentItems := metadataToContentItems(data.items)
+	items, err := data.allItemsSlice(ctx)
+	if err != nil {
+		return nil, err
+	}
+	contentItems := metadataToContentItems(items)
 	builder := NewNavigationBuilder()
 	groups := builder.BuildNavigationGroups(ctx, contentItems, config)
 
 	data.navigation.Store(key, groups)
-	return groups
+	return groups, nil
 }
 
-// metadataToContentItems converts pre-decoded metadata maps into ContentItem structs
-// suitable for the NavigationBuilder.
+// metadataToContentItems converts decoded metadata maps into ContentItem structs suitable
+// for the NavigationBuilder.
 //
-// Takes items ([]map[string]any) which contains the pre-decoded metadata.
+// Takes items ([]map[string]any) which contains the decoded metadata.
 //
 // Returns []collection_dto.ContentItem which holds the content items.
 func metadataToContentItems(items []map[string]any) []collection_dto.ContentItem {
@@ -797,4 +997,45 @@ func loadStaticCollections() map[string]*staticCollectionData {
 		return *collections
 	}
 	return nil
+}
+
+// newStaticCollectionData creates an unopened registration of a collection blob with a
+// fresh generation.
+//
+// Takes name (string) which identifies the collection.
+// Takes blob ([]byte) which holds the encoded collection.
+//
+// Returns *staticCollectionData which opens blob on first lookup.
+func newStaticCollectionData(name string, blob []byte) *staticCollectionData {
+	return &staticCollectionData{
+		name:            name,
+		blob:            blob,
+		generation:      staticCollectionRegistry.generation.Add(1),
+		navigation:      sync.Map{},
+		astCache:        sync.Map{},
+		opened:          nil,
+		openOnce:        sync.Once{},
+		allItemsPointer: atomic.Uintptr{},
+		allItemsLen:     atomic.Int64{},
+	}
+}
+
+// collectionEncoder returns the encoder for new collection lookups, installing the
+// Periwinkle encoder on first use when no encoder has been set.
+//
+// Returns CollectionEncoderPort which is the configured encoder.
+func collectionEncoder() CollectionEncoderPort {
+	if encoder := staticCollectionRegistry.encoder.Load(); encoder != nil {
+		return *encoder
+	}
+	var fallback CollectionEncoderPort = collection_adapters.NewPeriwinkleEncoder()
+	staticCollectionRegistry.encoder.CompareAndSwap(nil, &fallback)
+	return *staticCollectionRegistry.encoder.Load()
+}
+
+// setCollectionEncoder selects the encoder for subsequent opens.
+//
+// Takes encoder (CollectionEncoderPort) which replaces the current encoder.
+func setCollectionEncoder(encoder CollectionEncoderPort) {
+	staticCollectionRegistry.encoder.Store(&encoder)
 }

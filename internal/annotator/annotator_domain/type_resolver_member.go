@@ -33,25 +33,16 @@ import (
 	"piko.sh/safeconv"
 )
 
-// tryResolveField looks up a field on a struct type.
+// tryResolveField looks up a struct field across packages and type aliases.
 //
-// Handles full field resolution, including:
-//   - switching context for external packages
-//   - resolving type aliases
-//   - working out if the type can be converted to a string
-//   - mapping virtual locations to original locations
+// Takes analysisContext (*AnalysisContext) which identifies the current file and package.
+// Takes baseAnn (*ast_domain.GoGeneratorAnnotation) which describes the struct type.
+// Takes propName (string) which names the field.
+// Takes location (ast_domain.Location) which locates the field reference in the source.
 //
-// Takes analysisContext (*AnalysisContext) which provides the current analysis state.
-// Takes baseAnn (*ast_domain.GoGeneratorAnnotation) which is the annotation for the
-// struct type to search.
-// Takes propName (string) which is the name of the field to find.
-// Takes location (ast_domain.Location) which is the source location for the result
-// annotation.
-//
-// Returns *ast_domain.GoGeneratorAnnotation which is the annotation for the found field,
-// or nil if not found.
+// Returns *ast_domain.GoGeneratorAnnotation which describes the field, or nil if missing.
 // Returns map[string]goast.Expr which contains any type parameters.
-// Returns bool which shows whether the field was found.
+// Returns bool which reports whether the field was found.
 func (tr *TypeResolver) tryResolveField(
 	ctx context.Context,
 	analysisContext *AnalysisContext,
@@ -78,7 +69,7 @@ func (tr *TypeResolver) tryResolveField(
 	resolvedBaseTypeAST, effectivePackagePath, effectiveFilePath := tr.resolveBaseType(ctx, baseAnn, importerPackagePath, importerFilePath)
 
 	baseCanonical := ""
-	if _, vouched := tr.inspector.ResolveCanonicalUnderlyingAST(baseAnn.ResolvedType.TypeExpression, baseAnn.ResolvedType.CanonicalTypeString); vouched {
+	if _, vouched := tr.inspector.ResolveCanonicalUnderlyingAST(ctx, baseAnn.ResolvedType.TypeExpression, baseAnn.ResolvedType.CanonicalTypeString); vouched {
 		baseCanonical = baseAnn.ResolvedType.CanonicalTypeString
 	}
 	fieldInfo := tr.inspectFieldInType(ctx, fieldLookupBase{
@@ -120,21 +111,17 @@ func (tr *TypeResolver) determineFieldLookupContext(
 	return importerPackagePath, importerFilePath
 }
 
-// switchContextForExternalType switches the lookup context to an external package.
+// switchContextForExternalType selects a package and file for an external type lookup.
 //
-// This helper implements two strategies for determining the correct file context:
-//  1. Find the type DTO and use its defining file (when TypeExpr is valid in canonical
-//     context)
-//  2. Use any file from the canonical package (when TypeExpr has qualifiers only valid
-//     from parent context)
+// The lookup prefers the defining file. If no file can be found in the external
+// package, the original package and file remain in use.
 //
-// Takes baseAnn (*ast_domain.GoGeneratorAnnotation) which contains the resolved type
-// information for the external type.
-// Takes importerPackagePath (string) which is the package path of the importing context.
-// Takes importerFilePath (string) which is the file path of the importing context.
+// Takes baseAnn (*ast_domain.GoGeneratorAnnotation) which describes the external type.
+// Takes importerPackagePath (string) which identifies the importing package.
+// Takes importerFilePath (string) which identifies the importing file.
 //
-// Returns newPackagePath (string) which is the package path to use for the new context.
-// Returns newFilePath (string) which is the file path to use for the new context.
+// Returns newPackagePath (string) which is the package path for the lookup.
+// Returns newFilePath (string) which is the file path for the lookup.
 func (tr *TypeResolver) switchContextForExternalType(
 	ctx context.Context,
 	baseAnn *ast_domain.GoGeneratorAnnotation,
@@ -169,7 +156,7 @@ func (tr *TypeResolver) switchContextForExternalType(
 			logger_domain.String("canonical_pkg", baseAnn.ResolvedType.CanonicalPackagePath))
 	}
 
-	pkgFiles := tr.inspector.GetFilesForPackage(baseAnn.ResolvedType.CanonicalPackagePath)
+	pkgFiles := tr.inspector.GetFilesForPackage(ctx, baseAnn.ResolvedType.CanonicalPackagePath)
 	if len(pkgFiles) > 0 {
 		newPackagePath = baseAnn.ResolvedType.CanonicalPackagePath
 		newFilePath = pkgFiles[0]
@@ -179,7 +166,7 @@ func (tr *TypeResolver) switchContextForExternalType(
 		return newPackagePath, newFilePath
 	}
 
-	if definingFile := tr.findDefiningFileFromTypeData(baseAnn.ResolvedType.TypeExpression, baseAnn.ResolvedType.CanonicalPackagePath); definingFile != "" {
+	if definingFile := tr.findDefiningFileFromTypeData(ctx, baseAnn.ResolvedType.TypeExpression, baseAnn.ResolvedType.CanonicalPackagePath); definingFile != "" {
 		newPackagePath = baseAnn.ResolvedType.CanonicalPackagePath
 		l.Trace(ctx, "[tryResolveField] Context Switch: Found defining file via type name lookup in canonical package.",
 			logger_domain.String("new_pkg", newPackagePath),
@@ -202,14 +189,13 @@ func (tr *TypeResolver) switchContextForExternalType(
 // Takes canonicalPackagePath (string) which is the canonical package path.
 //
 // Returns string which is the defining file path, or empty if not found.
-func (tr *TypeResolver) findDefiningFileFromTypeData(typeExpression goast.Expr, canonicalPackagePath string) string {
+func (tr *TypeResolver) findDefiningFileFromTypeData(ctx context.Context, typeExpression goast.Expr, canonicalPackagePath string) string {
 	typeName, _, ok := inspector_domain.DeconstructTypeExpr(typeExpression)
 	if !ok || typeName == "" {
 		return ""
 	}
 
-	allPackages := tr.inspector.GetAllPackages()
-	canonicalPackage, found := allPackages[canonicalPackagePath]
+	canonicalPackage, found := tr.inspector.LookupPackage(ctx, canonicalPackagePath)
 	if !found || canonicalPackage == nil {
 		return ""
 	}
@@ -762,6 +748,7 @@ func (tr *TypeResolver) findPackageFunctionSignature(
 		logger_domain.String("packageAlias", baseAnn.ResolvedType.PackageAlias))
 
 	sig := tr.inspector.FindFuncSignature(
+		ctx,
 		baseAnn.ResolvedType.PackageAlias,
 		functionName,
 		analysisContext.CurrentGoFullPackagePath,
@@ -958,19 +945,19 @@ func (tr *TypeResolver) findUnexportedFuncDeclInCurrentContext(ctx *AnalysisCont
 // declaration.
 //
 // Takes functionDeclaration (*goast.FuncDecl) which is the function declaration to parse.
-// Takes ctx (*AnalysisContext) which provides the current package context.
+// Takes analysisContext (*AnalysisContext) which provides the current package context.
 //
 // Returns *inspector_dto.FunctionSignature which contains the parsed parameter and return
 // types, or nil if functionDeclaration or functionDeclaration.Type is nil.
-func (tr *TypeResolver) parseSignatureFromFuncDecl(functionDeclaration *goast.FuncDecl, ctx *AnalysisContext) *inspector_dto.FunctionSignature {
+func (tr *TypeResolver) parseSignatureFromFuncDecl(ctx context.Context, functionDeclaration *goast.FuncDecl, analysisContext *AnalysisContext) *inspector_dto.FunctionSignature {
 	if functionDeclaration == nil || functionDeclaration.Type == nil {
 		return nil
 	}
 	return &inspector_dto.FunctionSignature{
-		Params:               parseFieldListTypeStrings(functionDeclaration.Type.Params, ctx.CurrentGoPackageName),
-		Results:              parseFieldListTypeStrings(functionDeclaration.Type.Results, ctx.CurrentGoPackageName),
-		CanonicalParams:      tr.sourceFieldListCanonicals(ctx, functionDeclaration.Type.Params),
-		CanonicalResults:     tr.sourceFieldListCanonicals(ctx, functionDeclaration.Type.Results),
+		Params:               parseFieldListTypeStrings(functionDeclaration.Type.Params, analysisContext.CurrentGoPackageName),
+		Results:              parseFieldListTypeStrings(functionDeclaration.Type.Results, analysisContext.CurrentGoPackageName),
+		CanonicalParams:      tr.sourceFieldListCanonicals(ctx, analysisContext, functionDeclaration.Type.Params),
+		CanonicalResults:     tr.sourceFieldListCanonicals(ctx, analysisContext, functionDeclaration.Type.Results),
 		ParamNames:           nil,
 		TypeParamNames:       nil,
 		TypeParamConstraints: nil,

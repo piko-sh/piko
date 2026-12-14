@@ -23,7 +23,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	protocol "github.com/politepixels/golang-language-server"
 	"github.com/stretchr/testify/assert"
@@ -271,23 +270,23 @@ func TestServer_GoBackground_TracksGoroutines(t *testing.T) {
 
 	server.serverCtx, server.serverCancel = context.WithCancelCause(t.Context())
 
+	started := make(chan struct{})
+	release := make(chan struct{})
 	var completed atomic.Bool
 
 	server.goBackground(func(_ context.Context) {
-		time.Sleep(10 * time.Millisecond)
+		close(started)
+		<-release
 		completed.Store(true)
 	})
 
-	time.Sleep(5 * time.Millisecond)
+	<-started
+	shutdownDone := make(chan error, 1)
+	go func() { shutdownDone <- server.Shutdown(t.Context()) }()
+	close(release)
 
-	err := server.Shutdown(t.Context())
-	if err != nil {
-		t.Errorf("unexpected error: %v", err)
-	}
-
-	if !completed.Load() {
-		t.Error("expected background goroutine to complete before Shutdown returns")
-	}
+	require.NoError(t, <-shutdownDone)
+	assert.True(t, completed.Load(), "expected background goroutine to complete before Shutdown returns")
 }
 
 func TestServer_GoBackground_ContextCancelledOnShutdown(t *testing.T) {
@@ -295,46 +294,45 @@ func TestServer_GoBackground_ContextCancelledOnShutdown(t *testing.T) {
 
 	server.serverCtx, server.serverCancel = context.WithCancelCause(t.Context())
 
+	started := make(chan struct{})
 	var contextWasCancelled atomic.Bool
 
 	server.goBackground(func(ctx context.Context) {
+		close(started)
 		<-ctx.Done()
 		contextWasCancelled.Store(true)
 	})
 
-	time.Sleep(5 * time.Millisecond)
-
-	err := server.Shutdown(t.Context())
-	if err != nil {
-		t.Errorf("unexpected error: %v", err)
-	}
-
-	if !contextWasCancelled.Load() {
-		t.Error("expected context to be cancelled during shutdown")
-	}
+	<-started
+	require.NoError(t, server.Shutdown(t.Context()))
+	assert.True(t, contextWasCancelled.Load(), "expected context to be cancelled during shutdown")
 }
 
 func TestServer_Shutdown_WaitsForBackgroundGoroutines(t *testing.T) {
 	server := &Server{}
 	server.serverCtx, server.serverCancel = context.WithCancelCause(t.Context())
 
+	const goroutines = 5
+	var started sync.WaitGroup
+	started.Add(goroutines)
+	release := make(chan struct{})
 	var counter atomic.Int32
 
-	for range 5 {
-		server.goBackground(func(ctx context.Context) {
-			time.Sleep(10 * time.Millisecond)
+	for range goroutines {
+		server.goBackground(func(_ context.Context) {
+			started.Done()
+			<-release
 			counter.Add(1)
 		})
 	}
 
-	err := server.Shutdown(t.Context())
-	if err != nil {
-		t.Errorf("unexpected error: %v", err)
-	}
+	started.Wait()
+	shutdownDone := make(chan error, 1)
+	go func() { shutdownDone <- server.Shutdown(t.Context()) }()
+	close(release)
 
-	if counter.Load() != 5 {
-		t.Errorf("expected all 5 goroutines to complete, got %d", counter.Load())
-	}
+	require.NoError(t, <-shutdownDone)
+	assert.Equal(t, int32(goroutines), counter.Load(), "expected all goroutines to complete")
 }
 
 func TestServer_GoBackground_NilContext_UsesBackground(t *testing.T) {
@@ -379,7 +377,7 @@ func TestServer_Initialized_RegistersWatchedFilesWhenSupported(t *testing.T) {
 	for _, watcher := range options.Watchers {
 		globs = append(globs, watcher.GlobPattern)
 	}
-	assert.Equal(t, []string{"**/*.{pk,pkc,go}", "**/go.mod", "**/go.sum", "**/vendor/modules.txt", "**/go.work"}, globs)
+	assert.Equal(t, []string{"**/*.{pk,pkc,go,pwk}", "**/go.mod", "**/go.sum", "**/vendor/modules.txt", "**/go.work"}, globs)
 }
 
 func TestServer_Initialized_SkipsRegistrationWithoutDynamicSupport(t *testing.T) {

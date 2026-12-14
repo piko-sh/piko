@@ -16,39 +16,9 @@
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
 
-// Package search_domain defines the core search abstractions and business logic.
+// Package search_domain builds full-text indexes and ranks search results with BM25.
 //
-// It defines port interfaces for full-text search and implements index building, BM25
-// ranking, and query processing. It supports both Fast mode (basic normalisation) and
-// Smart mode (stemming, phonetic matching, and fuzzy search).
-//
-// # Search modes
-//
-// The package supports two search modes:
-//
-// Fast Mode:
-//   - Basic text normalisation (lowercase, tokenisation)
-//   - Exact term matching with prefix expansion
-//   - Minimal memory and CPU overhead
-//
-// Smart Mode:
-//   - Snowball stemming for linguistic normalisation
-//   - Phonetic matching for sound-alike terms
-//   - Jaro-Winkler fuzzy matching for typo tolerance
-//   - Multi-language support (English, Spanish, French, Russian, etc.)
-//
-// # Integration
-//
-// Integrates with:
-//
-//   - linguistics: Text analysis, stemming, and phonetic encoding
-//   - search_schema: FlatBuffer schema for zero-copy index serialisation
-//   - search_dto: Data transfer objects for search configuration
-//   - collection_dto: Content items to be indexed
-//
-// # Thread safety
-//
-// IndexBuilder, QueryProcessor, and BM25Scorer instances are safe for concurrent use
-// after initialisation. The IndexReaderPort implementations provide thread-safe read
-// access to FlatBuffer indexes.
+// Fast mode supports normalised terms and prefixes. Smart mode adds stemming, phonetic
+// matches and fuzzy search. Loaded readers, query processors and scorers support
+// concurrent searches.
 package search_domain

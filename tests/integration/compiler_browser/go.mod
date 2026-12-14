@@ -26,7 +26,7 @@ require (
 	go.uber.org/goleak v1.3.0
 	piko.sh/piko v0.0.0
 	piko.sh/piko/wdk/browser v0.0.0
-	piko.sh/safedisk v0.3.0
+	piko.sh/safedisk v0.4.0
 )
 
 require (
@@ -51,6 +51,7 @@ require (
 	github.com/gobwas/httphead v0.1.0 // indirect
 	github.com/gobwas/pool v0.2.1 // indirect
 	github.com/gobwas/ws v1.4.0 // indirect
+	github.com/klauspost/compress v1.20.4 // indirect
 	github.com/kr/text v0.2.0 // indirect
 	github.com/lucasb-eyer/go-colorful v1.4.1 // indirect
 	github.com/mattn/go-runewidth v0.0.27 // indirect
@@ -74,7 +75,9 @@ require (
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 	piko.sh/goastutil v0.2.0 // indirect
 	piko.sh/json v0.1.1 // indirect
-	piko.sh/safeconv v0.1.0 // indirect
+	piko.sh/periwinkle v0.4.1 // indirect
+	piko.sh/periwinkle/zstd v0.4.1 // indirect
+	piko.sh/safeconv v0.2.0 // indirect
 	piko.sh/sharded v0.2.0 // indirect
 	piko.sh/stablepool v0.3.0 // indirect
 )

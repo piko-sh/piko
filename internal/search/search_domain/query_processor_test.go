@@ -31,9 +31,9 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko/internal/collection/collection_dto"
+	"piko.sh/piko/internal/search/search_adapters"
 	"piko.sh/piko/internal/search/search_domain"
 	"piko.sh/piko/internal/search/search_dto"
-	"piko.sh/piko/internal/search/search_schema/search_schema_gen"
 )
 
 const (
@@ -59,7 +59,7 @@ func TestQueryProcessor_Pagination_EdgeCases(t *testing.T) {
 	docs := createTestDocuments(15, "Test")
 
 	config := search_domain.DefaultIndexBuildConfig()
-	reader := buildTestIndex(t, docs, search_schema_gen.SearchModeFast, config)
+	reader := buildTestIndex(t, docs, search_dto.SearchModeFast, config)
 
 	processor := search_domain.NewQueryProcessorForIndex(reader)
 	scorer := search_domain.NewBM25Scorer(search_domain.BM25DefaultK1, search_domain.BM25DefaultB)
@@ -149,14 +149,9 @@ func TestQueryProcessor_Pagination_EdgeCases(t *testing.T) {
 				scorer,
 				searchConfig,
 			)
-			if err != nil {
-				t.Fatalf("Search failed: %v", err)
-			}
+			require.NoError(t, err)
 
-			if len(results) != tc.expectedCount {
-				t.Errorf("Expected %d results, got %d (%s)",
-					tc.expectedCount, len(results), tc.description)
-			}
+			assert.Len(t, results, tc.expectedCount, tc.description)
 		})
 	}
 }
@@ -189,7 +184,7 @@ func TestQueryProcessor_MinScoreFilter(t *testing.T) {
 	}
 
 	config := search_domain.DefaultIndexBuildConfig()
-	reader := buildTestIndex(t, docs, search_schema_gen.SearchModeFast, config)
+	reader := buildTestIndex(t, docs, search_dto.SearchModeFast, config)
 
 	processor := search_domain.NewQueryProcessorForIndex(reader)
 	scorer := search_domain.NewBM25Scorer(search_domain.BM25DefaultK1, search_domain.BM25DefaultB)
@@ -210,13 +205,9 @@ func TestQueryProcessor_MinScoreFilter(t *testing.T) {
 		scorer,
 		baselineConfig,
 	)
-	if err != nil {
-		t.Fatalf("Baseline search failed: %v", err)
-	}
+	require.NoError(t, err)
 
-	if len(baselineResults) < 2 {
-		t.Fatalf("Expected at least 2 results for test, got %d", len(baselineResults))
-	}
+	require.GreaterOrEqual(t, len(baselineResults), 2, "the test needs at least two results")
 
 	t.Logf("Baseline search found %d results", len(baselineResults))
 	for i, result := range baselineResults {
@@ -239,14 +230,9 @@ func TestQueryProcessor_MinScoreFilter(t *testing.T) {
 		scorer,
 		highScoreConfig,
 	)
-	if err != nil {
-		t.Fatalf("High score search failed: %v", err)
-	}
+	require.NoError(t, err)
 
-	if len(highScoreResults) > len(baselineResults) {
-		t.Errorf("High MinScore should not increase results: baseline=%d, filtered=%d",
-			len(baselineResults), len(highScoreResults))
-	}
+	assert.LessOrEqual(t, len(highScoreResults), len(baselineResults), "a high MinScore must not add results")
 
 	t.Logf("MinScore filtering: baseline=%d results, high_threshold=%d results",
 		len(baselineResults), len(highScoreResults))
@@ -327,13 +313,10 @@ func TestIndexBuilder_LanguageDetection(t *testing.T) {
 			config := search_domain.DefaultIndexBuildConfig()
 			config.Language = ""
 
-			reader := buildTestIndex(t, docs, search_schema_gen.SearchModeFast, config)
+			reader := buildTestIndex(t, docs, search_dto.SearchModeFast, config)
 
 			actualLanguage := reader.GetLanguage()
-			if actualLanguage != tc.expectedLanguage {
-				t.Errorf("Expected language %q, got %q (%s)",
-					tc.expectedLanguage, actualLanguage, tc.description)
-			}
+			assert.Equal(t, tc.expectedLanguage, actualLanguage, tc.description)
 		})
 	}
 }
@@ -397,7 +380,7 @@ func TestIndexBuilder_FieldWeight_EdgeCases(t *testing.T) {
 				RawContent: "Some content here",
 			}}
 
-			builder := search_domain.NewIndexBuilder()
+			builder := search_domain.NewIndexBuilder(search_adapters.NewPeriwinkleIndexEncoder())
 			config := search_domain.DefaultIndexBuildConfig()
 			config.FieldWeights = tc.fieldWeights
 
@@ -405,15 +388,14 @@ func TestIndexBuilder_FieldWeight_EdgeCases(t *testing.T) {
 				context.Background(),
 				"test",
 				docs,
-				search_schema_gen.SearchModeFast,
+				search_dto.SearchModeFast,
 				config,
 			)
 
-			if tc.shouldWork && err != nil {
-				t.Errorf("Expected success but got error: %v (%s)", err, tc.description)
-			}
-			if !tc.shouldWork && err == nil {
-				t.Errorf("Expected error but got success (%s)", tc.description)
+			if tc.shouldWork {
+				assert.NoError(t, err, tc.description)
+			} else {
+				assert.Error(t, err, tc.description)
 			}
 		})
 	}
@@ -431,7 +413,7 @@ func TestIndexBuilder_PlainContentField(t *testing.T) {
 	}}
 
 	config := search_domain.DefaultIndexBuildConfig()
-	reader := buildTestIndex(t, docs, search_schema_gen.SearchModeFast, config)
+	reader := buildTestIndex(t, docs, search_dto.SearchModeFast, config)
 
 	processor := search_domain.NewQueryProcessorForIndex(reader)
 	scorer := search_domain.NewBM25Scorer(search_domain.BM25DefaultK1, search_domain.BM25DefaultB)
@@ -451,17 +433,10 @@ func TestIndexBuilder_PlainContentField(t *testing.T) {
 		scorer,
 		searchConfig,
 	)
-	if err != nil {
-		t.Fatalf("Search failed: %v", err)
-	}
+	require.NoError(t, err)
 
-	if len(results) == 0 {
-		t.Error("Expected to find document with plain content, but got no results")
-	}
-
-	if len(results) > 0 && results[0].DocumentID != 0 {
-		t.Errorf("Expected documentID 0, got %d", results[0].DocumentID)
-	}
+	require.NotEmpty(t, results, "the document with plain content must be found")
+	assert.Equal(t, uint32(0), results[0].DocumentID)
 }
 
 func generateDeterminismCorpus(seed uint64) []collection_dto.ContentItem {
@@ -493,7 +468,7 @@ func generateDeterminismCorpus(seed uint64) []collection_dto.ContentItem {
 func searchRanked(
 	t *testing.T,
 	documents []collection_dto.ContentItem,
-	mode search_schema_gen.SearchMode,
+	mode search_dto.SearchMode,
 	config search_dto.SearchConfig,
 	query string,
 ) []rankedResult {
@@ -537,9 +512,9 @@ func rankedScores(results []rankedResult) []float64 {
 func assertSearchIsDeterministic(t *testing.T, seed uint64, query string, smart bool, limit int) []rankedResult {
 	t.Helper()
 	documents := generateDeterminismCorpus(seed)
-	mode := search_schema_gen.SearchModeFast
+	mode := search_dto.SearchModeFast
 	if smart {
-		mode = search_schema_gen.SearchModeSmart
+		mode = search_dto.SearchModeSmart
 	}
 	config := search_dto.SearchConfig{
 		Fields: []search_dto.SearchField{
@@ -632,4 +607,137 @@ func TestCompareQueryResults_BreaksScoreTiesByDocumentID(t *testing.T) {
 		assert.Equal(t, []uint32{3, 1, 7, 9}, ids)
 		results[0], results[2] = results[2], results[0]
 	}
+}
+
+func TestQueryProcessor_RejectsQueriesOverTheLimits(t *testing.T) {
+	t.Parallel()
+
+	reader := buildTestIndex(t, createTestDocuments(3, "Limit"), search_dto.SearchModeFast, search_domain.DefaultIndexBuildConfig())
+	scorer := search_domain.NewBM25Scorer(0, 0)
+	config := search_dto.DefaultSearchConfig("")
+
+	t.Run("too long", func(t *testing.T) {
+		t.Parallel()
+		processor := search_domain.NewQueryProcessorForIndex(reader, search_domain.WithMaxQueryBytes(8))
+		_, err := processor.Search(t.Context(), "document content", reader, scorer, config)
+		require.ErrorIs(t, err, search_domain.ErrQueryTooLong)
+	})
+
+	t.Run("too many terms", func(t *testing.T) {
+		t.Parallel()
+		processor := search_domain.NewQueryProcessorForIndex(reader, search_domain.WithMaxQueryTerms(1))
+		_, err := processor.Search(t.Context(), "document content", reader, scorer, config)
+		require.ErrorIs(t, err, search_domain.ErrTooManyQueryTerms)
+	})
+
+	t.Run("non-positive options keep defaults", func(t *testing.T) {
+		t.Parallel()
+		processor := search_domain.NewQueryProcessorForIndex(reader, search_domain.WithMaxQueryBytes(0), search_domain.WithMaxQueryTerms(-1), nil)
+		results, err := processor.Search(t.Context(), "document", reader, scorer, config)
+		require.NoError(t, err)
+		assert.NotEmpty(t, results)
+	})
+}
+
+func TestQueryProcessor_FuzzyFallbackFollowsConfig(t *testing.T) {
+	t.Parallel()
+
+	docs := []collection_dto.ContentItem{
+		{URL: "/config", PlainContent: "configuration reference"},
+	}
+	reader := buildTestIndex(t, docs, search_dto.SearchModeSmart, search_domain.DefaultIndexBuildConfig())
+	processor := search_domain.NewQueryProcessorForIndex(reader)
+	scorer := search_domain.NewBM25Scorer(0, 0)
+
+	disabled := search_dto.SearchConfig{EnableFuzzyFallback: false}
+	results, err := processor.Search(t.Context(), "zzrefzz", reader, scorer, disabled)
+	require.NoError(t, err)
+	assert.Empty(t, results)
+
+	enabled := search_dto.SearchConfig{EnableFuzzyFallback: true, FuzzySimilarityThreshold: 0.1, FuzzyMaxResults: 1}
+	results, err = processor.Search(t.Context(), "zzrefzz", reader, scorer, enabled)
+	require.NoError(t, err)
+	assert.Len(t, results, 1)
+}
+
+func TestQueryProcessor_SearchWithExplanation(t *testing.T) {
+	t.Parallel()
+
+	reader := buildTestIndex(t, createTestDocuments(4, "Explain"), search_dto.SearchModeFast, search_domain.DefaultIndexBuildConfig())
+	processor := search_domain.NewQueryProcessorForIndex(reader)
+	scorer := search_domain.NewBM25Scorer(0, 0)
+
+	results, explanations, err := processor.SearchWithExplanation(t.Context(), "explain", reader, scorer, search_dto.SearchConfig{Limit: 2})
+	require.NoError(t, err)
+	require.Len(t, results, 2)
+	require.Len(t, explanations, 2)
+	for index, explanation := range explanations {
+		require.NotNil(t, explanation)
+		assert.Equal(t, results[index].DocumentID, explanation.DocumentID)
+	}
+
+	_, _, err = processor.SearchWithExplanation(t.Context(), strings.Repeat("a ", search_domain.DefaultMaxQueryBytes), reader, scorer, search_dto.SearchConfig{})
+	require.ErrorIs(t, err, search_domain.ErrQueryTooLong)
+}
+
+func TestRankAndPage(t *testing.T) {
+	t.Parallel()
+
+	results := make([]search_domain.QueryResult, 20)
+	for index := range results {
+		results[index] = search_domain.QueryResult{DocumentID: uint32(index), Score: float64(index % 7)}
+	}
+	reference := slices.Clone(results)
+	slices.SortFunc(reference, func(a, b search_domain.QueryResult) int {
+		return cmp.Or(cmp.Compare(b.Score, a.Score), cmp.Compare(a.DocumentID, b.DocumentID))
+	})
+
+	testCases := []struct {
+		name   string
+		want   []search_domain.QueryResult
+		limit  int
+		offset int
+	}{
+		{name: "no limit", limit: 0, offset: 0, want: reference},
+		{name: "first page", limit: 3, offset: 0, want: reference[:3]},
+		{name: "second page", limit: 3, offset: 3, want: reference[3:6]},
+		{name: "offset past end", limit: 3, offset: 50, want: []search_domain.QueryResult{}},
+		{name: "limit past end", limit: 30, offset: 15, want: reference[15:]},
+		{name: "negative offset", limit: 2, offset: -4, want: reference[:2]},
+	}
+
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			got := search_domain.RankAndPage(slices.Clone(results), testCase.limit, testCase.offset)
+			assert.Equal(t, testCase.want, got)
+		})
+	}
+}
+
+func TestCancellableTermsStopsAfterCancel(t *testing.T) {
+	t.Parallel()
+
+	terms := make([]string, 5000)
+	for index := range terms {
+		terms[index] = fmt.Sprintf("term%d", index)
+	}
+
+	ctx, cancel := context.WithCancelCause(t.Context())
+	cancel(fmt.Errorf("test: stop the scan"))
+
+	seen := 0
+	for range search_domain.CancellableTerms(ctx, slices.Values(terms)) {
+		seen++
+	}
+	assert.Less(t, seen, len(terms))
+
+	seen = 0
+	for range search_domain.CancellableTerms(t.Context(), slices.Values(terms)) {
+		seen++
+		if seen == 3 {
+			break
+		}
+	}
+	assert.Equal(t, 3, seen)
 }

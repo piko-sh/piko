@@ -64,18 +64,24 @@ type TypeDataProvider interface {
 	ClearCache(ctx context.Context) error
 }
 
-// TypeStoreSegment is one persisted batch of external type store packages.
+// TypeStoreSegment holds a batch of persisted module or dependency packages.
 type TypeStoreSegment struct {
-	// Entry holds the segment's packages and the facts admission checks. Its StoreKey names
-	// the store it belongs to.
-	Entry *inspector_dto.TypeCacheEntry
-
 	// SavedAt is when the segment was saved, as the provider recorded it at save time. A
 	// later segment's encoding of a package supersedes an earlier one's.
 	SavedAt time.Time
 
+	// Entry supplies the store key, encoder version and other metadata, plus decoded
+	// packages when Packages is nil.
+	Entry *inspector_dto.TypeCacheEntry
+
 	// Name identifies the segment to the provider, for invalidation.
 	Name string
+
+	// Packages holds prevalidated encodings for lazy access and takes precedence over
+	// Entry.TypeData when set.
+	//
+	// The provider must apply the ValidateTypeData rules before handing over the encodings.
+	Packages []EncodedPackage
 }
 
 // TypeStoreProvider persists encoded packages in segments shared by builds with the same

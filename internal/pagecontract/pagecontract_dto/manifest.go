@@ -57,8 +57,7 @@ type Manifest struct {
 // ManifestPageEntry contains all the pre-compiled, static metadata for a single routable
 // page.
 type ManifestPageEntry struct {
-	// RoutePatterns maps locale identifiers to their Chi-compatible route patterns. If
-	// empty, falls back to RoutePattern for backwards compatibility.
+	// RoutePatterns maps locale identifiers to their Chi-compatible route patterns.
 	RoutePatterns map[string]string `json:"routePatterns,omitempty"`
 
 	// LocalTranslations holds translations defined in <i18n> blocks. The runtime uses this

@@ -149,7 +149,7 @@ func (a *artefactSession) manifestPackages(ctx context.Context, phase string) ([
 	if err != nil {
 		return nil, err
 	}
-	manifest, err := pagecontract_adapters.NewFlatBufferManifestProviderFromBytes(data).Load(ctx)
+	manifest, err := pagecontract_adapters.NewPeriwinkleManifestProviderFromBytes(data).Load(ctx)
 	if err != nil {
 		return nil, err
 	}

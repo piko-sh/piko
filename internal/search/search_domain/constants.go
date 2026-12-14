@@ -56,9 +56,6 @@ const (
 	// LanguageEnglish is the default language used for search indexing.
 	LanguageEnglish = "english"
 
-	// numSearchableFields is the number of searchable fields (title, content, excerpt).
-	numSearchableFields = 3
-
 	// fieldIDTitle is the field identifier for the title field.
 	fieldIDTitle uint8 = 0
 

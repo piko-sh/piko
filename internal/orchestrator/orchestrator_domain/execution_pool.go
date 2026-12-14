@@ -555,23 +555,23 @@ func (*ExecutionPool) requeue(lane *executionLane, ref TaskRef) {
 	}
 }
 
-// Run executes a claimed task's executor on the slot's worker, bounded by timeout.
+// Run executes a claimed task on the slot's worker.
 //
-// The watchdog cancels the execution at its deadline. If the executor ignores the
-// cancellation past the abandon grace, the watchdog settles the task as failed, starts a
-// replacement worker, and Run reports abandoned once the executor finally returns.
+// The watchdog cancels the task at the deadline. If the executor ignores cancellation
+// past the grace period, the watchdog abandons the slot and handles the failed task.
+// The call still waits for the executor to return.
 //
-// Takes task (*Task) which is the claimed task.
-// Takes executor (TaskExecutor) which runs it.
-// Takes timeout (time.Duration) which bounds the execution.
+// Takes task (*Task) which supplies the payload.
+// Takes executor (TaskExecutor) which runs the task.
+// Takes timeout (time.Duration) which sets the cancellation deadline.
 //
-// Returns map[string]any which is the executor's result.
-// Returns bool which is true when the task was already settled as abandoned and must not
-// be touched.
-// Returns error which is the executor's error, a recovered panic, or the timeout cause.
+// Returns map[string]any which holds the result, or nil after abandonment or a panic.
+// Returns bool which reports whether the watchdog took over settlement. If true,
+// the caller must leave the task alone.
+// Returns error which reports an executor error or panic and wraps any timeout
+// cause on failure. An abandoned task returns nil.
 //
-// Concurrent interaction with the watchdog is coordinated through the slot mutex and
-// atomic state; one worker owns each call.
+// Concurrency: One worker owns the slot. The watchdog can cancel or abandon its task.
 func (s *ExecutionSlot) Run(
 	ctx context.Context,
 	task *Task,
@@ -605,7 +605,7 @@ func (s *ExecutionSlot) Run(
 	timedOut, cause := s.timedOut, s.timeoutCause
 	s.mu.Unlock()
 	if timedOut && err != nil {
-		err = fmt.Errorf("%w: %w", cause, err)
+		err = fmt.Errorf(wrappedErrorFormat, cause, err)
 	}
 	return result, false, err
 }
@@ -694,16 +694,17 @@ func (p *ExecutionPool) checkSlotDeadline(lane *executionLane, slot *ExecutionSl
 	}
 }
 
-// abandonSlot settles an abandoned execution's task, removes its slot and starts a
-// replacement worker.
+// abandonSlot removes an abandoned slot and settles its task as failed.
 //
-// Takes lane (*executionLane) which holds the slot.
-// Takes slot (*ExecutionSlot) which was abandoned.
-// Takes task (*Task) which was running.
-// Takes cause (error) which is the timeout cause.
-// Takes start (time.Time) which is when the execution began.
+// A replacement worker starts unless the pool is shutting down.
 //
-// Concurrent interaction with worker registration is protected by lane.mu.
+// Takes lane (*executionLane) which owns the slot.
+// Takes slot (*ExecutionSlot) which the watchdog abandoned.
+// Takes task (*Task) which was running on the slot.
+// Takes cause (error) which describes the timeout.
+// Takes start (time.Time) which records when execution began.
+//
+// Concurrency: The lane lock protects slot removal during worker registration.
 func (p *ExecutionPool) abandonSlot(lane *executionLane, slot *ExecutionSlot, task *Task, cause error, start time.Time) {
 	ctx, l := logger_domain.From(p.runCtx, log)
 	TaskExecutorAbandonedCount.Add(ctx, 1)
@@ -722,7 +723,7 @@ func (p *ExecutionPool) abandonSlot(lane *executionLane, slot *ExecutionSlot, ta
 	if p.runCtx.Err() == nil {
 		p.startWorker(lane)
 	}
-	p.abandon(ctx, task, fmt.Errorf("%w: %w", errExecutorAbandoned, cause), start)
+	p.abandon(ctx, task, fmt.Errorf(wrappedErrorFormat, errExecutorAbandoned, cause), start)
 }
 
 // laneIndex maps a priority to its lane, treating unknown priorities as normal.

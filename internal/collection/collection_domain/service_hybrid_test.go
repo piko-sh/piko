@@ -25,6 +25,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/collection/collection_dto"
 )
@@ -72,24 +74,12 @@ func TestGenerateHybridAnnotation(t *testing.T) {
 
 		opts := &collection_dto.FetchOptions{}
 		annotation, err := service.generateHybridAnnotation(context.Background(), provider, "blog", makeTargetType(), opts)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if !annotation.IsHybridCollection {
-			t.Error("expected IsHybridCollection=true")
-		}
-		if !annotation.IsCollectionCall {
-			t.Error("expected IsCollectionCall=true")
-		}
-		if annotation.StaticCollectionLiteral == nil {
-			t.Error("expected non-nil StaticCollectionLiteral")
-		}
-		if annotation.DynamicCollectionInfo == nil {
-			t.Error("expected non-nil DynamicCollectionInfo")
-		}
-		if !hybridRegistry.Has("hybrid", "blog") {
-			t.Error("expected snapshot registered in hybrid registry")
-		}
+		require.NoError(t, err)
+		assert.True(t, annotation.IsHybridCollection)
+		assert.True(t, annotation.IsCollectionCall)
+		assert.NotNil(t, annotation.StaticCollectionLiteral)
+		assert.NotNil(t, annotation.DynamicCollectionInfo)
+		assert.True(t, hybridRegistry.Has("hybrid", "blog"), "expected snapshot registered in hybrid registry")
 	})
 
 	t.Run("ETagFailure_FallbackToStatic", func(t *testing.T) {
@@ -108,16 +98,10 @@ func TestGenerateHybridAnnotation(t *testing.T) {
 
 		opts := &collection_dto.FetchOptions{}
 		annotation, err := service.generateHybridAnnotation(context.Background(), provider, "blog", makeTargetType(), opts)
-		if err != nil {
-			t.Fatalf("unexpected error on fallback: %v", err)
-		}
+		require.NoError(t, err, "unexpected error on fallback")
 
-		if annotation.IsHybridCollection {
-			t.Error("expected IsHybridCollection=false after fallback to static")
-		}
-		if !annotation.IsStatic {
-			t.Error("expected IsStatic=true after fallback")
-		}
+		assert.False(t, annotation.IsHybridCollection, "expected IsHybridCollection=false after fallback to static")
+		assert.True(t, annotation.IsStatic, "expected IsStatic=true after fallback")
 	})
 
 	t.Run("EncodeFailure_FallbackToStatic", func(t *testing.T) {
@@ -136,12 +120,8 @@ func TestGenerateHybridAnnotation(t *testing.T) {
 
 		opts := &collection_dto.FetchOptions{}
 		annotation, err := service.generateHybridAnnotation(context.Background(), provider, "blog", makeTargetType(), opts)
-		if err != nil {
-			t.Fatalf("unexpected error on fallback: %v", err)
-		}
-		if annotation.IsHybridCollection {
-			t.Error("expected IsHybridCollection=false after encode failure fallback")
-		}
+		require.NoError(t, err, "unexpected error on fallback")
+		assert.False(t, annotation.IsHybridCollection, "expected IsHybridCollection=false after encode failure fallback")
 	})
 
 	t.Run("FetchError_FallbackToStatic", func(t *testing.T) {
@@ -176,13 +156,9 @@ func TestGenerateHybridAnnotation(t *testing.T) {
 
 		opts := &collection_dto.FetchOptions{}
 		annotation, err := service.generateHybridAnnotation(context.Background(), provider, "blog", makeTargetType(), opts)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
+		require.NoError(t, err)
 
-		if annotation.IsHybridCollection {
-			t.Error("expected fallback to static on fetch error")
-		}
+		assert.False(t, annotation.IsHybridCollection, "expected fallback to static on fetch error")
 	})
 }
 
@@ -204,15 +180,9 @@ func TestPrepareHybridContent(t *testing.T) {
 
 		opts := &collection_dto.FetchOptions{}
 		items, etag, err := service.prepareHybridContent(context.Background(), provider, "blog", opts, collection_dto.ContentSource{})
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if len(items) != 1 {
-			t.Errorf("expected 1 item, got %d", len(items))
-		}
-		if etag != "etag-abc" {
-			t.Errorf("expected etag 'etag-abc', got %q", etag)
-		}
+		require.NoError(t, err)
+		assert.Len(t, items, 1)
+		assert.Equal(t, "etag-abc", etag)
 	})
 
 	t.Run("FetchError", func(t *testing.T) {
@@ -229,9 +199,7 @@ func TestPrepareHybridContent(t *testing.T) {
 
 		opts := &collection_dto.FetchOptions{}
 		_, _, err := service.prepareHybridContent(context.Background(), provider, "blog", opts, collection_dto.ContentSource{})
-		if err == nil {
-			t.Error("expected error from fetch failure")
-		}
+		assert.Error(t, err, "expected error from fetch failure")
 	})
 
 	t.Run("ETagError", func(t *testing.T) {
@@ -251,9 +219,7 @@ func TestPrepareHybridContent(t *testing.T) {
 
 		opts := &collection_dto.FetchOptions{}
 		_, _, err := service.prepareHybridContent(context.Background(), provider, "blog", opts, collection_dto.ContentSource{})
-		if err == nil {
-			t.Error("expected error from ETag failure")
-		}
+		assert.Error(t, err, "expected error from ETag failure")
 	})
 }
 
@@ -275,12 +241,8 @@ func TestRegisterHybridSnapshotService(t *testing.T) {
 
 		items := []collection_dto.ContentItem{{ID: "1"}}
 		err := service.registerHybridSnapshot(context.Background(), provider, "blog", items, "etag-1")
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-		if !hybridRegistry.Has("md", "blog") {
-			t.Error("expected snapshot registered")
-		}
+		require.NoError(t, err)
+		assert.True(t, hybridRegistry.Has("md", "blog"), "expected snapshot registered")
 	})
 
 	t.Run("EncodeError", func(t *testing.T) {
@@ -300,9 +262,7 @@ func TestRegisterHybridSnapshotService(t *testing.T) {
 
 		items := []collection_dto.ContentItem{{ID: "1"}}
 		err := service.registerHybridSnapshot(context.Background(), provider, "blog", items, "etag-1")
-		if err == nil {
-			t.Error("expected error from encode failure")
-		}
+		assert.Error(t, err, "expected error from encode failure")
 	})
 }
 
@@ -312,18 +272,14 @@ func TestBuildHybridConfigFromOptions(t *testing.T) {
 	t.Run("NilOptions", func(t *testing.T) {
 		config := service.buildHybridConfigFromOptions(nil)
 		defaultConfig := collection_dto.DefaultHybridConfig()
-		if config.RevalidationTTL != defaultConfig.RevalidationTTL {
-			t.Errorf("expected default TTL, got %v", config.RevalidationTTL)
-		}
+		assert.Equal(t, defaultConfig.RevalidationTTL, config.RevalidationTTL, "expected default TTL")
 	})
 
 	t.Run("NilCache", func(t *testing.T) {
 		opts := &collection_dto.FetchOptions{}
 		config := service.buildHybridConfigFromOptions(opts)
 		defaultConfig := collection_dto.DefaultHybridConfig()
-		if config.RevalidationTTL != defaultConfig.RevalidationTTL {
-			t.Errorf("expected default TTL, got %v", config.RevalidationTTL)
-		}
+		assert.Equal(t, defaultConfig.RevalidationTTL, config.RevalidationTTL, "expected default TTL")
 	})
 
 	t.Run("WithTTL", func(t *testing.T) {
@@ -332,9 +288,7 @@ func TestBuildHybridConfigFromOptions(t *testing.T) {
 		}
 		config := service.buildHybridConfigFromOptions(opts)
 		expected := 120 * time.Second
-		if config.RevalidationTTL != expected {
-			t.Errorf("expected TTL %v, got %v", expected, config.RevalidationTTL)
-		}
+		assert.Equal(t, expected, config.RevalidationTTL)
 	})
 
 	t.Run("StaleWhileRevalidate", func(t *testing.T) {
@@ -342,9 +296,7 @@ func TestBuildHybridConfigFromOptions(t *testing.T) {
 			Cache: &collection_dto.CacheConfig{Strategy: "stale-while-revalidate"},
 		}
 		config := service.buildHybridConfigFromOptions(opts)
-		if !config.StaleIfError {
-			t.Error("expected StaleIfError=true for stale-while-revalidate strategy")
-		}
+		assert.True(t, config.StaleIfError, "expected StaleIfError=true for stale-while-revalidate strategy")
 	})
 
 	t.Run("NoCache", func(t *testing.T) {
@@ -352,9 +304,7 @@ func TestBuildHybridConfigFromOptions(t *testing.T) {
 			Cache: &collection_dto.CacheConfig{Strategy: "no-cache"},
 		}
 		config := service.buildHybridConfigFromOptions(opts)
-		if config.RevalidationTTL != 0 {
-			t.Errorf("expected TTL 0 for no-cache, got %v", config.RevalidationTTL)
-		}
+		assert.Equal(t, time.Duration(0), config.RevalidationTTL, "expected TTL 0 for no-cache")
 	})
 }
 
@@ -363,24 +313,12 @@ func TestBuildHybridDynamicInfo(t *testing.T) {
 	targetType := &ast.Ident{Name: "Post"}
 	info := service.buildHybridDynamicInfo("md", "blog", targetType, "etag-1", new(collection_dto.DefaultHybridConfig()))
 
-	if !info.HybridMode {
-		t.Error("expected HybridMode=true")
-	}
-	if info.ProviderName != "md" {
-		t.Errorf("expected ProviderName 'md', got %q", info.ProviderName)
-	}
-	if info.CollectionName != "blog" {
-		t.Errorf("expected CollectionName 'blog', got %q", info.CollectionName)
-	}
-	if info.SnapshotETag != "etag-1" {
-		t.Errorf("expected SnapshotETag 'etag-1', got %q", info.SnapshotETag)
-	}
-	if info.HybridConfig == nil {
-		t.Error("expected non-nil HybridConfig")
-	}
-	if info.FetcherCode != nil {
-		t.Error("expected nil FetcherCode for hybrid dynamic info")
-	}
+	assert.True(t, info.HybridMode)
+	assert.Equal(t, "md", info.ProviderName)
+	assert.Equal(t, "blog", info.CollectionName)
+	assert.Equal(t, "etag-1", info.SnapshotETag)
+	assert.NotNil(t, info.HybridConfig)
+	assert.Nil(t, info.FetcherCode, "expected nil FetcherCode for hybrid dynamic info")
 }
 
 func TestBuildHybridAnnotation(t *testing.T) {
@@ -394,21 +332,12 @@ func TestBuildHybridAnnotation(t *testing.T) {
 
 	annotation := service.buildHybridAnnotation(targetType, sliceLit, dynamicInfo, items)
 
-	if !annotation.IsHybridCollection {
-		t.Error("expected IsHybridCollection=true")
-	}
-	if !annotation.IsCollectionCall {
-		t.Error("expected IsCollectionCall=true")
-	}
-	if !annotation.IsStatic {
-		t.Error("expected IsStatic=true for hybrid (has static literal)")
-	}
-	if annotation.StaticCollectionLiteral != sliceLit {
-		t.Error("expected StaticCollectionLiteral to match")
-	}
-	if annotation.DynamicCollectionInfo != dynamicInfo {
-		t.Error("expected DynamicCollectionInfo to match")
-	}
+	assert.True(t, annotation.IsHybridCollection)
+	assert.True(t, annotation.IsCollectionCall)
+	assert.True(t, annotation.IsStatic, "expected IsStatic=true for hybrid (has static literal)")
+	assert.Same(t, sliceLit, annotation.StaticCollectionLiteral, "expected StaticCollectionLiteral to match")
+	assert.Same(t, dynamicInfo, annotation.DynamicCollectionInfo, "expected DynamicCollectionInfo to match")
+
 }
 
 func TestLogHybridAnnotationDiagnostics(t *testing.T) {

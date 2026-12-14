@@ -119,7 +119,7 @@ func TestRangeTypeInfo(t *testing.T) {
 	t.Run("canonical qualification is used when it vouches for the type", func(t *testing.T) {
 		t.Parallel()
 		h := newNamedTypeHarness(t, map[string]*inspector_dto.Type{"Items": testNamedType("Items", "[]Item")})
-		h.Inspector.ResolveCanonicalUnderlyingASTFunc = func(_ goast.Expr, canonical string) (goast.Expr, bool) {
+		h.Inspector.ResolveCanonicalUnderlyingASTFunc = func(_ context.Context, _ goast.Expr, canonical string) (goast.Expr, bool) {
 			assert.Equal(t, "[]Item", canonical)
 			return &goast.ArrayType{Elt: &goast.SelectorExpr{X: goast.NewIdent("testpkg"), Sel: goast.NewIdent("Item")}}, true
 		}
@@ -162,6 +162,7 @@ func TestRangeTypeInfo(t *testing.T) {
 }
 
 func TestCollectionPartContext(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	t.Run("same package keeps the current context", func(t *testing.T) {
@@ -169,14 +170,14 @@ func TestCollectionPartContext(t *testing.T) {
 		h := newTypeResolverTestHarness()
 		typeInfo := &ast_domain.ResolvedTypeInfo{CanonicalPackagePath: "test/pkg"}
 
-		assert.Same(t, h.Context, h.Resolver.collectionPartContext(h.Context, typeInfo))
+		assert.Same(t, h.Context, h.Resolver.collectionPartContext(ctx, h.Context, typeInfo))
 	})
 
 	t.Run("nil type info keeps the current context", func(t *testing.T) {
 		t.Parallel()
 		h := newTypeResolverTestHarness()
 
-		assert.Same(t, h.Context, h.Resolver.collectionPartContext(h.Context, nil))
+		assert.Same(t, h.Context, h.Resolver.collectionPartContext(ctx, h.Context, nil))
 	})
 
 	t.Run("other package without files keeps the current context", func(t *testing.T) {
@@ -184,19 +185,19 @@ func TestCollectionPartContext(t *testing.T) {
 		h := newTypeResolverTestHarness()
 		typeInfo := &ast_domain.ResolvedTypeInfo{CanonicalPackagePath: "other/models"}
 
-		assert.Same(t, h.Context, h.Resolver.collectionPartContext(h.Context, typeInfo))
+		assert.Same(t, h.Context, h.Resolver.collectionPartContext(ctx, h.Context, typeInfo))
 	})
 
 	t.Run("other package switches to its first file", func(t *testing.T) {
 		t.Parallel()
 		h := newTypeResolverTestHarness()
-		h.Inspector.GetFilesForPackageFunc = func(packagePath string) []string {
+		h.Inspector.GetFilesForPackageFunc = func(_ context.Context, packagePath string) []string {
 			assert.Equal(t, "other/models", packagePath)
 			return []string{"/models/models.go", "/models/more.go"}
 		}
 		typeInfo := &ast_domain.ResolvedTypeInfo{CanonicalPackagePath: "other/models"}
 
-		result := h.Resolver.collectionPartContext(h.Context, typeInfo)
+		result := h.Resolver.collectionPartContext(ctx, h.Context, typeInfo)
 
 		assert.Equal(t, "other/models", result.CurrentGoFullPackagePath)
 		assert.Equal(t, "/models/models.go", result.CurrentGoSourcePath)

@@ -54,6 +54,9 @@ type Layout struct {
 	// I18n is the directory of locale files.
 	I18n string
 
+	// Schemas is the directory of Periwinkle schema files.
+	Schemas string
+
 	// E2E describes the end-to-end test sources, used only when enabled.
 	E2E E2ELayout
 }
@@ -107,6 +110,7 @@ func DefaultLayout(baseDir, moduleName string) Layout {
 		Components: "components",
 		Assets:     "lib",
 		I18n:       "locales",
+		Schemas:    "schemas",
 		E2E:        E2ELayout{Dir: "e2e", Enabled: false},
 	}
 }

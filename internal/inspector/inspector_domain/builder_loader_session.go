@@ -231,12 +231,12 @@ func (m *TypeBuilder) SessionStats() TypeSessionStats {
 // loadPackages reuses a valid session for a long-lived build and otherwise loads in full.
 //
 // Takes origin (loadOrigin) which names the build's origin.
-// Takes request (inspector_dto.TypeBuildRequest) which carries the configuration,
+// Takes request (*inspector_dto.TypeBuildRequest) which carries the configuration,
 // universe key and overlay.
 //
 // Returns packageLoad which holds the admitted packages and counters.
 // Returns error when loading fails.
-func (m *TypeBuilder) loadPackages(ctx context.Context, origin loadOrigin, request inspector_dto.TypeBuildRequest) (packageLoad, error) {
+func (m *TypeBuilder) loadPackages(ctx context.Context, origin loadOrigin, request *inspector_dto.TypeBuildRequest) (packageLoad, error) {
 	loader, isDefault := m.loader.(*defaultLoader)
 	if !isDefault {
 		loaded, err := m.loader.Load(ctx, request.Config, request.Overlay)
@@ -271,20 +271,18 @@ func (m *TypeBuilder) usesSession(origin loadOrigin, config inspector_dto.Config
 // withSessionUniverse fills in the universe key of a request that will use a session and
 // carries none, so the cache key and the session share one computation.
 //
-// Takes origin (loadOrigin) which names the build's origin.
-// Takes request (inspector_dto.TypeBuildRequest) which is the request.
+// The request keeps its original settings for a full load if key generation fails.
 //
-// Returns inspector_dto.TypeBuildRequest which contains the computed universe key or the
-// original settings for a full load if key generation fails.
-func (m *TypeBuilder) withSessionUniverse(ctx context.Context, origin loadOrigin, request inspector_dto.TypeBuildRequest) inspector_dto.TypeBuildRequest {
+// Takes origin (loadOrigin) which names the build's origin.
+// Takes request (*inspector_dto.TypeBuildRequest) which is the request to fill in.
+func (m *TypeBuilder) withSessionUniverse(ctx context.Context, origin loadOrigin, request *inspector_dto.TypeBuildRequest) {
 	if !request.Universe.IsZero() || !m.usesSession(origin, request.Config) {
-		return request
+		return
 	}
 	universe, err := m.fingerprinter.UniverseKey(ctx, request.Config)
 	if err == nil {
 		request.Universe = universe
 	}
-	return request
 }
 
 // sessionEligible reports whether the configuration selects the quick loader and names a
@@ -310,19 +308,21 @@ type sessionLoad struct {
 	universe string
 }
 
-// load reloads the module's session, or loads in full and seeds a new one when there is
-// none or it is stale.
+// load reuses a module session or creates one if the session is missing or stale.
 //
-// Takes request (inspector_dto.TypeBuildRequest) which carries the configuration and
+// Under memory pressure, the cache drops all sessions and loads packages without keeping
+// a new session.
+//
+// Takes request (*inspector_dto.TypeBuildRequest) which supplies the configuration and
 // overlay.
-// Takes settings (sessionLoad) which carries the universe key, slots and file watcher.
+// Takes settings (sessionLoad) which supplies the universe key, slots and file watcher.
 //
 // Returns packageLoad which holds the admitted packages and counters.
-// Returns error when loading fails.
+// Returns error when locking, loading or package admission fails.
 //
-// Concurrency: Holds the module root's lock for the whole load, and the cache lock only
-// around reads and updates of the cache itself.
-func (c *typeSessionCache) load(ctx context.Context, request inspector_dto.TypeBuildRequest, settings sessionLoad) (packageLoad, error) {
+// Concurrency: The module lock covers the whole operation. The cache lock covers only
+// access to shared state.
+func (c *typeSessionCache) load(ctx context.Context, request *inspector_dto.TypeBuildRequest, settings sessionLoad) (packageLoad, error) {
 	ctx, l := logger_domain.From(ctx, log)
 	moduleRoot := request.Config.BaseDir
 	unlock, err := c.lockModule(ctx, moduleRoot)
@@ -463,7 +463,7 @@ func (c *typeSessionCache) lookup(moduleRoot string) (*quickpackages.Session, bo
 // reload brings a session up to date with a request.
 //
 // Takes session (*quickpackages.Session) which is the module's session.
-// Takes request (inspector_dto.TypeBuildRequest) which carries the configuration and
+// Takes request (*inspector_dto.TypeBuildRequest) which carries the configuration and
 // overlay.
 // Takes settings (sessionLoad) which carries the universe key, slots and file watcher.
 //
@@ -475,7 +475,7 @@ func (c *typeSessionCache) lookup(moduleRoot string) (*quickpackages.Session, bo
 func (c *typeSessionCache) reload(
 	ctx context.Context,
 	session *quickpackages.Session,
-	request inspector_dto.TypeBuildRequest,
+	request *inspector_dto.TypeBuildRequest,
 	settings sessionLoad,
 ) (packageLoad, error) {
 	moduleRoot := request.Config.BaseDir
@@ -511,18 +511,20 @@ func (c *typeSessionCache) reload(
 	return packageLoad{packages: admitted, stats: result.Stats, fromSession: true}, nil
 }
 
-// seed loads in full and keeps the load as the module's session.
+// seed loads the module and creates a session for reuse.
 //
-// Takes request (inspector_dto.TypeBuildRequest) which carries the configuration and
+// A package admission error can leave the new session in the cache.
+//
+// Takes request (*inspector_dto.TypeBuildRequest) which supplies the configuration and
 // overlay.
-// Takes settings (sessionLoad) which carries the universe key, slots and file watcher.
+// Takes settings (sessionLoad) which supplies the universe key, slots and file watcher.
 //
 // Returns packageLoad which holds the admitted packages and counters.
-// Returns error when loading fails. No session is kept then.
+// Returns error when session creation or package admission fails.
 //
-// Concurrency: takes the cache lock only to read the release generation. The load runs
-// without it.
-func (c *typeSessionCache) seed(ctx context.Context, request inspector_dto.TypeBuildRequest, settings sessionLoad) (packageLoad, error) {
+// Concurrency: Loading runs outside the cache lock. A release during loading prevents the
+// session from being kept.
+func (c *typeSessionCache) seed(ctx context.Context, request *inspector_dto.TypeBuildRequest, settings sessionLoad) (packageLoad, error) {
 	ctx, span, _ := log.Span(ctx, "seedTypeSession")
 	defer span.End()
 	c.mu.Lock()

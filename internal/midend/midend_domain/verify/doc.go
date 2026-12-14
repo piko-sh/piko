@@ -16,6 +16,6 @@
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
 
-// Package verify detects mutations to midend inputs and validates render trees and
-// stream programs.
+// Package verify detects mutations to midend inputs and validates render trees and stream
+// programs.
 package verify

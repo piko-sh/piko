@@ -22,6 +22,7 @@ import (
 	"context"
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
+	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/coordinator/coordinator_domain"
 	"piko.sh/piko/internal/coordinator/coordinator_dto"
 	"piko.sh/piko/internal/lifecycle/lifecycle_dto"
@@ -341,4 +342,28 @@ type StyleDependencyRecord interface {
 	//
 	// Takes component (string) which is the component's absolute source path.
 	ForgetComponentStyles(component string)
+}
+
+// SchemaRegenerator updates generated Go packages when schemas change in development.
+type SchemaRegenerator interface {
+	// RegenerateSchema updates the affected package and warns about breaking changes.
+	//
+	// Takes schemaPath (string) which is the path of the changed schema file, as the watcher
+	// reported it.
+	//
+	// Returns SchemaRegeneration which holds the diagnostics and the changed packages.
+	// Returns error when the schemas directory cannot be read or written, or the context is
+	// cancelled.
+	RegenerateSchema(ctx context.Context, schemaPath string) (SchemaRegeneration, error)
+}
+
+// SchemaDiagnosticNotifier shows schema diagnostics in connected browsers during
+// development.
+type SchemaDiagnosticNotifier interface {
+	// NotifySchemaDiagnostics replaces a package's findings or clears them when the list is
+	// empty.
+	//
+	// Takes scope (string) which names the package or schema file the diagnostics belong to.
+	// Takes diagnostics ([]*ast_domain.Diagnostic) which lists the findings.
+	NotifySchemaDiagnostics(ctx context.Context, scope string, diagnostics []*ast_domain.Diagnostic)
 }

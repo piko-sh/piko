@@ -85,7 +85,10 @@ type fileEvent struct {
 	event lifecycle_dto.FileEvent
 }
 
-// handleFileEvent processes a file change event.
+// handleFileEvent routes file changes to the appropriate handler.
+//
+// The initial scan skips schema generation. After generation, the watcher briefly ignores
+// events for the files just written or removed.
 //
 // Takes event (lifecycle_dto.FileEvent) which describes the file system event.
 // Takes initialSeed (bool) which indicates whether this is part of the initial scan.
@@ -102,6 +105,20 @@ func (ls *lifecycleService) handleFileEvent(ctx context.Context, event lifecycle
 
 	change, ok := ls.buildFileEvent(ctx, event)
 	if !ok {
+		return
+	}
+
+	if ls.isGeneratedEcho(change.relPath) {
+		_, l := logger_domain.From(ctx, log)
+		l.Trace(ctx, "Ignoring an event for a file a schema regeneration just wrote",
+			logger_domain.String(fieldPath, change.relPath))
+		return
+	}
+
+	if ls.sourceClassifier().IsSchemaSource(change.relPath) {
+		if !initialSeed {
+			ls.handleSchemaChange(ctx, change)
+		}
 		return
 	}
 

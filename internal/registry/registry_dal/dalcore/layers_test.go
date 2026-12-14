@@ -47,7 +47,8 @@ func buildLayerBlob(t *testing.T, artefactID, sourcePath, variantID, storageKey 
 			CreatedAt:        updatedAt,
 		}},
 	}
-	data := registry_schema.BuildArtefactMeta(artefact)
+	data, err := registry_schema.EncodeArtefactMeta(artefact)
+	require.NoError(t, err, "the layer blob must serialise")
 	require.NotEmpty(t, data, "the layer blob must serialise")
 	return data
 }
@@ -92,7 +93,7 @@ func TestGetArtefact_WarnsAndServesOnUnparseableLayer(t *testing.T) {
 		getArtefactLayersFunc: func(_ context.Context, _ string) ([]ArtefactLayerData, error) {
 			return []ArtefactLayerData{
 				{ID: "art", ReleaseID: "", Data: goodBlob},
-				{ID: "art", ReleaseID: "rel-corrupt", Data: []byte("not a flatbuffer")},
+				{ID: "art", ReleaseID: "rel-corrupt", Data: []byte("not a periwinkle frame")},
 			}, nil
 		},
 	}
@@ -115,7 +116,7 @@ func TestGetArtefactForUpdate_FailsOnUnparseableLayer(t *testing.T) {
 		getArtefactLayersFunc: func(_ context.Context, _ string) ([]ArtefactLayerData, error) {
 			return []ArtefactLayerData{
 				{ID: "art", ReleaseID: "", Data: goodBlob},
-				{ID: "art", ReleaseID: "rel-corrupt", Data: []byte("not a flatbuffer")},
+				{ID: "art", ReleaseID: "rel-corrupt", Data: []byte("not a periwinkle frame")},
 			}, nil
 		},
 	}
@@ -170,7 +171,7 @@ func TestAtomicUpdate_RuntimeUpsertStripsReleaseProvidedRecords(t *testing.T) {
 			return []ArtefactLayerData{{ID: "art", ReleaseID: "rel-1", Data: releaseBlob}}, nil
 		},
 		upsertArtefactFunc: func(_ context.Context, params UpsertArtefactParams) error {
-			persisted = params.DataFbs
+			persisted = params.DataPwk
 			return nil
 		},
 	}
@@ -209,8 +210,8 @@ func TestAtomicUpdate_RuntimeUpsertStripsReleaseProvidedRecords(t *testing.T) {
 
 	require.NoError(t, err, "the runtime upsert must succeed")
 	require.NotNil(t, persisted, "the artefact row must still be written")
-	written := registry_schema.ParseArtefactMeta(persisted)
-	require.NotNil(t, written, "the persisted payload must parse")
+	written, decodeErr := registry_schema.DecodeArtefactMeta(persisted)
+	require.NoError(t, decodeErr, "the persisted payload must decode")
 	require.Len(t, written.ActualVariants, 1, "the release-provided record must be stripped")
 	assert.Equal(t, "runtime-only", written.ActualVariants[0].VariantID, "only the runtime delta persists")
 	assert.Equal(t, "runtime/source.png", written.SourcePath, "the runtime layer keeps its scalar intent")
@@ -228,7 +229,7 @@ func TestAtomicUpdate_RuntimeUpsertKeepsDifferingStorageKey(t *testing.T) {
 			return []ArtefactLayerData{{ID: "art", ReleaseID: "rel-1", Data: releaseBlob}}, nil
 		},
 		upsertArtefactFunc: func(_ context.Context, params UpsertArtefactParams) error {
-			persisted = params.DataFbs
+			persisted = params.DataPwk
 			return nil
 		},
 	}
@@ -255,8 +256,8 @@ func TestAtomicUpdate_RuntimeUpsertKeepsDifferingStorageKey(t *testing.T) {
 	}})
 
 	require.NoError(t, err, "the runtime upsert must succeed")
-	written := registry_schema.ParseArtefactMeta(persisted)
-	require.NotNil(t, written, "the persisted payload must parse")
+	written, decodeErr := registry_schema.DecodeArtefactMeta(persisted)
+	require.NoError(t, decodeErr, "the persisted payload must decode")
 	require.Len(t, written.ActualVariants, 1, "a record with different bytes is NOT release-provided")
 	assert.Equal(t, "key-runtime-differs", written.ActualVariants[0].StorageKey, "the differing record must persist")
 }

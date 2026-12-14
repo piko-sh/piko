@@ -30,29 +30,36 @@ var (
 	errStoreSegmentStoreKey = errors.New("persisted store segment belongs to another store")
 )
 
-// admitStoreSegment checks the encoder version, store key and packages before admitting a
-// persisted segment.
+// admitStoreSegment checks the encoder version, store key and package data before
+// accepting a segment.
 //
-// Takes entry (*inspector_dto.TypeCacheEntry) which holds the stored segment. Admission
-// restores empty package maps in place.
+// Decoded packages have empty maps restored in place before validation. Providers
+// validate encoded packages in advance so they can stay encoded until first use.
+//
+// Takes segment (TypeStoreSegment) which is the segment as loaded.
 // Takes storeKey (string) which is the store the segment was loaded for.
 //
+// Returns map[string]*PackageHandle which maps the segment's package paths to handles.
 // Returns error when the segment must not be used.
-func admitStoreSegment(entry *inspector_dto.TypeCacheEntry, storeKey string) error {
-	if entry == nil || entry.TypeData == nil {
-		return errCacheEntryEmpty
+func admitStoreSegment(segment TypeStoreSegment, storeKey string) (map[string]*PackageHandle, error) {
+	entry := segment.Entry
+	if entry == nil || (entry.TypeData == nil && segment.Packages == nil) {
+		return nil, errCacheEntryEmpty
 	}
 	if entry.EncoderVersion != encoderVersion {
-		return fmt.Errorf("%w: entry %d, current %d", errCacheEntryEncoderVersion, entry.EncoderVersion, encoderVersion)
+		return nil, fmt.Errorf("%w: entry %d, current %d", errCacheEntryEncoderVersion, entry.EncoderVersion, encoderVersion)
 	}
 	if entry.StoreKey != storeKey {
-		return fmt.Errorf("%w: segment %q, store %q", errStoreSegmentStoreKey, entry.StoreKey, storeKey)
+		return nil, fmt.Errorf("%w: segment %q, store %q", errStoreSegmentStoreKey, entry.StoreKey, storeKey)
+	}
+	if segment.Packages != nil {
+		return newEncodedPackageHandles(segment.Packages), nil
 	}
 	restoreEmptyPackageMaps(entry.TypeData)
 	if err := validate(entry.TypeData); err != nil {
-		return fmt.Errorf("persisted store segment failed validation: %w", err)
+		return nil, fmt.Errorf("persisted store segment failed validation: %w", err)
 	}
-	return nil
+	return newEagerPackageHandles(entry.TypeData.Packages), nil
 }
 
 // validateEncodedPackages validates only the packages a layered build encoded. Packages

@@ -169,7 +169,7 @@ func TestProcessCollectionDirectiveStopsWaitingForABusyProviderWhenCancelled(t *
 	case err := <-secondDone:
 		require.ErrorIs(t, err, stopped)
 	case <-time.After(10 * time.Second):
-		t.Error("a cancelled caller kept waiting for the busy provider")
+		assert.Fail(t, "a cancelled caller kept waiting for the busy provider")
 	}
 
 	close(release)

@@ -358,7 +358,7 @@ func (r *liteTypeResolver) resolveSelector(selectorExpression *ast.SelectorExpr)
 
 	typeString := pkgAlias + "." + typeName
 
-	_, typeFound := r.registry.LookupType(packagePath, typeName)
+	typeFound := r.registry.HasType(packagePath, typeName)
 
 	return &resolvedType{
 		TypeString:               typeString,

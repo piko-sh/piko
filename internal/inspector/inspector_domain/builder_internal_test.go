@@ -26,11 +26,13 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"golang.org/x/tools/go/packages"
 	"piko.sh/piko/internal/inspector/inspector_dto"
+	"piko.sh/piko/wdk/clock"
 )
 
 const (
@@ -39,7 +41,7 @@ const (
 
 type boundTestKeyGenerator struct{}
 
-func (boundTestKeyGenerator) Generate(_ context.Context, request inspector_dto.TypeBuildRequest) (string, error) {
+func (boundTestKeyGenerator) Generate(_ context.Context, request *inspector_dto.TypeBuildRequest) (string, error) {
 	return string(request.Overlay[boundTestSourceFile]), nil
 }
 
@@ -105,19 +107,19 @@ func (rejectingBoundTestParser) Parse(context.Context, map[string][]byte, int) (
 func TestGoSourcesDiverged(t *testing.T) {
 	t.Parallel()
 
-	request := inspector_dto.TypeBuildRequest{
+	request := &inspector_dto.TypeBuildRequest{
 		Overlay:        map[string][]byte{"/app/dirty.go": []byte("package app\n"), "/app/pkg/overlay_only.go": []byte("package pkg\n")},
 		GoSourceHashes: map[string]uint64{"/app/main.go": 1, "/app/dirty.go": 2, "/app/unparsed.go": 3},
 	}
 	testCases := []struct {
 		name    string
-		request inspector_dto.TypeBuildRequest
+		request *inspector_dto.TypeBuildRequest
 		parsed  map[string]uint64
 		want    bool
 	}{
 		{name: "matching hashes and an overlay file of other content agree", request: request, parsed: map[string]uint64{"/app/main.go": 1, "/app/dirty.go": 99}, want: false},
 		{name: "a file read from disk with other content diverges", request: request, parsed: map[string]uint64{"/app/main.go": 7}, want: true},
-		{name: "a request without a digest never diverges", request: inspector_dto.TypeBuildRequest{}, parsed: map[string]uint64{"/app/main.go": 7}, want: false},
+		{name: "a request without a digest never diverges", request: &inspector_dto.TypeBuildRequest{}, parsed: map[string]uint64{"/app/main.go": 7}, want: false},
 		{name: "a file created in a digested directory after the digest diverges", request: request, parsed: map[string]uint64{"/app/main.go": 1, "/app/created.go": 5}, want: true},
 		{name: "a file only the overlay carries agrees", request: request, parsed: map[string]uint64{"/app/main.go": 1, "/app/pkg/overlay_only.go": 5}, want: false},
 		{name: "a file outside every digested directory agrees", request: request, parsed: map[string]uint64{"/app/main.go": 1, "/replace/lib/lib.go": 5}, want: false},
@@ -135,12 +137,12 @@ func TestTypeBuilderKeepCachesNoBuildWhoseSourcesDiverged(t *testing.T) {
 	t.Parallel()
 
 	builder := NewTypeBuilder(inspector_dto.Config{})
-	diverged := newPreparedTypes("diverged", &inspector_dto.TypeData{}, nil, inspector_dto.BuildStats{})
+	diverged := newPreparedTypes("diverged", NewPackageSet(&inspector_dto.TypeData{}), nil, nil, inspector_dto.BuildStats{})
 	diverged.sourcesDiverged = true
-	kept := newPreparedTypes("kept", &inspector_dto.TypeData{}, nil, inspector_dto.BuildStats{})
+	kept := newPreparedTypes("kept", NewPackageSet(&inspector_dto.TypeData{}), nil, nil, inspector_dto.BuildStats{})
 
-	builder.keep(t.Context(), "diverged", inspector_dto.TypeBuildRequest{}, diverged)
-	builder.keep(t.Context(), "kept", inspector_dto.TypeBuildRequest{}, kept)
+	builder.keep(t.Context(), "diverged", &inspector_dto.TypeBuildRequest{}, diverged)
+	builder.keep(t.Context(), "kept", &inspector_dto.TypeBuildRequest{}, kept)
 
 	_, divergedRemembered := builder.recall("diverged")
 	_, keptRemembered := builder.recall("kept")
@@ -152,11 +154,11 @@ func TestTypeBuilderKeepHoldsNoBuildWithoutACacheKey(t *testing.T) {
 	t.Parallel()
 
 	builder := NewTypeBuilder(inspector_dto.Config{}, WithMaxCachedBuilds(1))
-	kept := newPreparedTypes("kept", &inspector_dto.TypeData{}, nil, inspector_dto.BuildStats{})
-	unkeyed := newPreparedTypes(noCacheKey, &inspector_dto.TypeData{}, nil, inspector_dto.BuildStats{})
+	kept := newPreparedTypes("kept", NewPackageSet(&inspector_dto.TypeData{}), nil, nil, inspector_dto.BuildStats{})
+	unkeyed := newPreparedTypes(noCacheKey, NewPackageSet(&inspector_dto.TypeData{}), nil, nil, inspector_dto.BuildStats{})
 
-	builder.keep(t.Context(), "kept", inspector_dto.TypeBuildRequest{}, kept)
-	builder.keep(t.Context(), noCacheKey, inspector_dto.TypeBuildRequest{}, unkeyed)
+	builder.keep(t.Context(), "kept", &inspector_dto.TypeBuildRequest{}, kept)
+	builder.keep(t.Context(), noCacheKey, &inspector_dto.TypeBuildRequest{}, unkeyed)
 
 	_, keptRemembered := builder.recall("kept")
 	_, unkeyedRemembered := builder.recall(noCacheKey)
@@ -182,8 +184,8 @@ func buildVersion(t *testing.T, builder *TypeBuilder, key string) {
 	require.NoError(t, err)
 }
 
-func boundTestRequest(key string) inspector_dto.TypeBuildRequest {
-	return inspector_dto.TypeBuildRequest{Config: inspector_dto.Config{BaseDir: "/test"}, Overlay: map[string][]byte{boundTestSourceFile: []byte(key)}}
+func boundTestRequest(key string) *inspector_dto.TypeBuildRequest {
+	return &inspector_dto.TypeBuildRequest{Config: inspector_dto.Config{BaseDir: "/test"}, Overlay: map[string][]byte{boundTestSourceFile: []byte(key)}}
 }
 
 func cachedBuildCount(t *testing.T, builder *TypeBuilder) int {
@@ -217,7 +219,7 @@ func TestTypeBuilder_CacheStaysBoundedAcrossDistinctBuilds(t *testing.T) {
 
 	prepared, err := builder.PrepareForBuild(t.Context(), boundTestRequest(fmt.Sprintf("version-%d", distinctBuilds-1)))
 	require.NoError(t, err)
-	assert.Same(t, encoder.typeDataFor(fmt.Sprintf("version-%d", distinctBuilds-1)), prepared.TypeData())
+	assert.Same(t, encoder.typeDataFor(fmt.Sprintf("version-%d", distinctBuilds-1)), prepared.mustTypeData(t))
 }
 
 func TestTypeBuilder_CacheEvictsLeastRecentlyUsed(t *testing.T) {
@@ -278,11 +280,11 @@ func TestTypeBuilder_PrepareReturnsItsOwnBuild(t *testing.T) {
 		wg.Go(func() {
 			sources := map[string][]byte{boundTestSourceFile: []byte(key)}
 			for range 200 {
-				prepared, err := builder.PrepareForEditor(t.Context(), inspector_dto.TypeBuildRequest{Config: inspector_dto.Config{BaseDir: "/test"}, Overlay: sources})
+				prepared, err := builder.PrepareForEditor(t.Context(), &inspector_dto.TypeBuildRequest{Config: inspector_dto.Config{BaseDir: "/test"}, Overlay: sources})
 				if !assert.NoError(t, err) {
 					return
 				}
-				if !assert.Same(t, encoder.typeDataFor(key), prepared.Querier().typeData, "querier must belong to the build just requested") {
+				if !assert.Same(t, encoder.typeDataFor(key), mustMaterialise(t, prepared.Querier().packages), "querier must belong to the build just requested") {
 					return
 				}
 			}
@@ -321,7 +323,7 @@ func TestTypeBuilder_PrepareRejectsARequestWithoutConfiguration(t *testing.T) {
 	t.Parallel()
 
 	builder, _ := newBoundTestBuilder()
-	_, err := builder.PrepareForBuild(t.Context(), inspector_dto.TypeBuildRequest{Overlay: map[string][]byte{boundTestSourceFile: []byte("x")}})
+	_, err := builder.PrepareForBuild(t.Context(), &inspector_dto.TypeBuildRequest{Overlay: map[string][]byte{boundTestSourceFile: []byte("x")}})
 
 	require.ErrorIs(t, err, errMissingLoaderConfig)
 }
@@ -334,7 +336,7 @@ func TestLazyTypeQuerierParsesOnlyTheFilesItReads(t *testing.T) {
 		"/p/b.go":   []byte("package p\n\nvar B = 1\n"),
 		"/p/bad.go": []byte("package p\n\nfunc {"),
 	}
-	querier := newLazyTypeQuerier(overlay, &inspector_dto.TypeData{Packages: map[string]*inspector_dto.Package{}}, inspector_dto.Config{BaseDir: "/p"})
+	querier := newLazyTypeQuerier(overlay, NewPackageSet(&inspector_dto.TypeData{Packages: map[string]*inspector_dto.Package{}}), inspector_dto.Config{BaseDir: "/p"})
 
 	assert.Equal(t, int64(0), querier.localFiles.parsed.Load(), "a cache hit parses nothing up front")
 	assert.NotNil(t, querier.FindPropsType("/p/a.go"))
@@ -381,4 +383,35 @@ func TestTypeBuilder_ColdBuildFailsOnAnOverlayThatDoesNotParse(t *testing.T) {
 	_, err := builder.PrepareForBuild(t.Context(), boundTestRequest("v1"))
 
 	require.ErrorIs(t, err, errBoundTestLoad)
+}
+
+type clockAdvancingEncoder struct {
+	clock *clock.MockClock
+	step  time.Duration
+}
+
+func (e *clockAdvancingEncoder) Encode(_ context.Context, _ []*packages.Package, _ string) (*inspector_dto.TypeData, error) {
+	e.clock.Advance(e.step)
+	return &inspector_dto.TypeData{Packages: map[string]*inspector_dto.Package{}, FileToPackage: map[string]string{}}, nil
+}
+
+func TestEncodeAndValidateTimesEncodingWithTheBuilderClock(t *testing.T) {
+	t.Parallel()
+	mockClock := clock.NewMockClock(time.Unix(1_000_000, 0))
+	encoder := &clockAdvancingEncoder{clock: mockClock, step: 3 * time.Second}
+	builder := NewTypeBuilder(inspector_dto.Config{}, withBuilderClock(mockClock), WithEncoder(encoder))
+
+	typeData, encodeDuration, validateDuration, err := builder.encodeAndValidate(t.Context(), nil, "example.com/app")
+
+	require.NoError(t, err)
+	require.NotNil(t, typeData)
+	assert.Equal(t, 3*time.Second, encodeDuration)
+	assert.Zero(t, validateDuration)
+}
+
+func TestNewTypeBuilderDefaultsToTheRealClock(t *testing.T) {
+	t.Parallel()
+	builder := NewTypeBuilder(inspector_dto.Config{})
+
+	assert.NotNil(t, builder.clock)
 }

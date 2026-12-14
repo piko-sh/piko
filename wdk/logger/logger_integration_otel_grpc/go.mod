@@ -37,6 +37,6 @@ require (
 	google.golang.org/genproto/googleapis/rpc v0.0.0-20260928230214-8a89bd6388cc // indirect
 	google.golang.org/protobuf v1.36.12 // indirect
 	piko.sh/json v0.1.1 // indirect
-	piko.sh/safeconv v0.1.0 // indirect
+	piko.sh/safeconv v0.2.0 // indirect
 	piko.sh/sharded v0.2.0 // indirect
 )

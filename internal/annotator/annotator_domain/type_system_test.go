@@ -2242,7 +2242,7 @@ func TestValidateTranslationFuncArgs(t *testing.T) {
 		diagnostics := make([]*ast_domain.Diagnostic, 0)
 		ctx := NewRootAnalysisContext(&diagnostics, "test/pkg", "testpkg", "test.go", "test.piko")
 		tr := &TypeResolver{inspector: &inspector_domain.MockTypeQuerier{
-			GetImportsForFileFunc: func(_, _ string) map[string]string { return map[string]string{} },
+			GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string { return map[string]string{} },
 		}}
 
 		callExpr := &ast_domain.CallExpression{
@@ -2262,7 +2262,7 @@ func TestValidateTranslationFuncArgs(t *testing.T) {
 		diagnostics := make([]*ast_domain.Diagnostic, 0)
 		ctx := NewRootAnalysisContext(&diagnostics, "test/pkg", "testpkg", "test.go", "test.piko")
 		tr := &TypeResolver{inspector: &inspector_domain.MockTypeQuerier{
-			GetImportsForFileFunc: func(_, _ string) map[string]string { return map[string]string{} },
+			GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string { return map[string]string{} },
 		}}
 
 		callExpr := &ast_domain.CallExpression{
@@ -2283,7 +2283,7 @@ func TestValidateTranslationFuncArgs(t *testing.T) {
 		diagnostics := make([]*ast_domain.Diagnostic, 0)
 		ctx := NewRootAnalysisContext(&diagnostics, "test/pkg", "testpkg", "test.go", "test.piko")
 		tr := &TypeResolver{inspector: &inspector_domain.MockTypeQuerier{
-			GetImportsForFileFunc: func(_, _ string) map[string]string { return map[string]string{} },
+			GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string { return map[string]string{} },
 		}}
 
 		callExpr := &ast_domain.CallExpression{
@@ -2307,7 +2307,7 @@ func TestValidateTranslationFuncArgs(t *testing.T) {
 		diagnostics := make([]*ast_domain.Diagnostic, 0)
 		ctx := NewRootAnalysisContext(&diagnostics, "test/pkg", "testpkg", "test.go", "test.piko")
 		tr := &TypeResolver{inspector: &inspector_domain.MockTypeQuerier{
-			GetImportsForFileFunc: func(_, _ string) map[string]string { return map[string]string{} },
+			GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string { return map[string]string{} },
 		}}
 
 		callExpr := &ast_domain.CallExpression{
@@ -2335,7 +2335,7 @@ func TestValidateTranslationFuncArgs(t *testing.T) {
 		diagnostics := make([]*ast_domain.Diagnostic, 0)
 		ctx := NewRootAnalysisContext(&diagnostics, "test/pkg", "testpkg", "test.go", "test.piko")
 		tr := &TypeResolver{inspector: &inspector_domain.MockTypeQuerier{
-			GetImportsForFileFunc: func(_, _ string) map[string]string { return map[string]string{} },
+			GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string { return map[string]string{} },
 		}}
 
 		callExpr := &ast_domain.CallExpression{
@@ -2354,7 +2354,7 @@ func TestValidateTranslationFuncArgs(t *testing.T) {
 		diagnostics := make([]*ast_domain.Diagnostic, 0)
 		ctx := NewRootAnalysisContext(&diagnostics, "test/pkg", "testpkg", "test.go", "test.piko")
 		tr := &TypeResolver{inspector: &inspector_domain.MockTypeQuerier{
-			GetImportsForFileFunc: func(_, _ string) map[string]string { return map[string]string{} },
+			GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string { return map[string]string{} },
 		}}
 
 		callExpr := &ast_domain.CallExpression{
@@ -2375,7 +2375,7 @@ func TestValidateTranslationFuncArgs(t *testing.T) {
 		diagnostics := make([]*ast_domain.Diagnostic, 0)
 		ctx := NewRootAnalysisContext(&diagnostics, "test/pkg", "testpkg", "test.go", "test.piko")
 		tr := &TypeResolver{inspector: &inspector_domain.MockTypeQuerier{
-			GetImportsForFileFunc: func(_, _ string) map[string]string { return map[string]string{} },
+			GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string { return map[string]string{} },
 		}}
 
 		callExpr := &ast_domain.CallExpression{
@@ -2409,7 +2409,7 @@ func TestValidateTranslationFuncArgs(t *testing.T) {
 			GlobalKeys: map[string]struct{}{},
 		}
 		tr := &TypeResolver{inspector: &inspector_domain.MockTypeQuerier{
-			GetImportsForFileFunc: func(_, _ string) map[string]string { return map[string]string{} },
+			GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string { return map[string]string{} },
 		}}
 
 		callExpr := &ast_domain.CallExpression{
@@ -2434,7 +2434,7 @@ func TestIsSafeJSONLeafOrCollection(t *testing.T) {
 	t.Run("nil expression returns false", func(t *testing.T) {
 		t.Parallel()
 		tr := &TypeResolver{inspector: &inspector_domain.MockTypeQuerier{
-			GetImportsForFileFunc: func(_, _ string) map[string]string { return map[string]string{} },
+			GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string { return map[string]string{} },
 		}}
 		ctx := NewRootAnalysisContext(new([]*ast_domain.Diagnostic), "test/pkg", "testpkg", "test.go", "test.piko")
 		result := tr.isSafeJSONLeafOrCollection(t.Context(), ctx, nil)
@@ -2444,7 +2444,7 @@ func TestIsSafeJSONLeafOrCollection(t *testing.T) {
 	t.Run("primitive ident string returns true", func(t *testing.T) {
 		t.Parallel()
 		tr := &TypeResolver{inspector: &inspector_domain.MockTypeQuerier{
-			GetImportsForFileFunc: func(_, _ string) map[string]string { return map[string]string{} },
+			GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string { return map[string]string{} },
 		}}
 		ctx := NewRootAnalysisContext(new([]*ast_domain.Diagnostic), "test/pkg", "testpkg", "test.go", "test.piko")
 		result := tr.isSafeJSONLeafOrCollection(t.Context(), ctx, goast.NewIdent("string"))
@@ -2454,7 +2454,7 @@ func TestIsSafeJSONLeafOrCollection(t *testing.T) {
 	t.Run("primitive ident int returns true", func(t *testing.T) {
 		t.Parallel()
 		tr := &TypeResolver{inspector: &inspector_domain.MockTypeQuerier{
-			GetImportsForFileFunc: func(_, _ string) map[string]string { return map[string]string{} },
+			GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string { return map[string]string{} },
 		}}
 		ctx := NewRootAnalysisContext(new([]*ast_domain.Diagnostic), "test/pkg", "testpkg", "test.go", "test.piko")
 		result := tr.isSafeJSONLeafOrCollection(t.Context(), ctx, goast.NewIdent("int"))
@@ -2464,7 +2464,7 @@ func TestIsSafeJSONLeafOrCollection(t *testing.T) {
 	t.Run("primitive ident bool returns true", func(t *testing.T) {
 		t.Parallel()
 		tr := &TypeResolver{inspector: &inspector_domain.MockTypeQuerier{
-			GetImportsForFileFunc: func(_, _ string) map[string]string { return map[string]string{} },
+			GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string { return map[string]string{} },
 		}}
 		ctx := NewRootAnalysisContext(new([]*ast_domain.Diagnostic), "test/pkg", "testpkg", "test.go", "test.piko")
 		result := tr.isSafeJSONLeafOrCollection(t.Context(), ctx, goast.NewIdent("bool"))
@@ -2474,7 +2474,7 @@ func TestIsSafeJSONLeafOrCollection(t *testing.T) {
 	t.Run("non-primitive ident falls through to isNamedTypeJSONSafe", func(t *testing.T) {
 		t.Parallel()
 		tr := &TypeResolver{inspector: &inspector_domain.MockTypeQuerier{
-			GetImportsForFileFunc: func(_, _ string) map[string]string { return map[string]string{} },
+			GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string { return map[string]string{} },
 			ResolveExprToNamedTypeWithMemoizationFunc: func(_ context.Context, _ goast.Expr, _, _ string) (*inspector_dto.Type, string) {
 				return nil, ""
 			},
@@ -2487,7 +2487,7 @@ func TestIsSafeJSONLeafOrCollection(t *testing.T) {
 	t.Run("SelectorExpr delegates to isNamedTypeJSONSafe", func(t *testing.T) {
 		t.Parallel()
 		tr := &TypeResolver{inspector: &inspector_domain.MockTypeQuerier{
-			GetImportsForFileFunc: func(_, _ string) map[string]string { return map[string]string{} },
+			GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string { return map[string]string{} },
 			ResolveExprToNamedTypeWithMemoizationFunc: func(_ context.Context, _ goast.Expr, _, _ string) (*inspector_dto.Type, string) {
 				return &inspector_dto.Type{
 					Name:          "UUID",
@@ -2507,7 +2507,7 @@ func TestIsSafeJSONLeafOrCollection(t *testing.T) {
 	t.Run("StarExpr unwraps and recurses", func(t *testing.T) {
 		t.Parallel()
 		tr := &TypeResolver{inspector: &inspector_domain.MockTypeQuerier{
-			GetImportsForFileFunc: func(_, _ string) map[string]string { return map[string]string{} },
+			GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string { return map[string]string{} },
 		}}
 		ctx := NewRootAnalysisContext(new([]*ast_domain.Diagnostic), "test/pkg", "testpkg", "test.go", "test.piko")
 		starExpr := &goast.StarExpr{X: goast.NewIdent("string")}
@@ -2518,7 +2518,7 @@ func TestIsSafeJSONLeafOrCollection(t *testing.T) {
 	t.Run("ArrayType recurses into element", func(t *testing.T) {
 		t.Parallel()
 		tr := &TypeResolver{inspector: &inspector_domain.MockTypeQuerier{
-			GetImportsForFileFunc: func(_, _ string) map[string]string { return map[string]string{} },
+			GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string { return map[string]string{} },
 		}}
 		ctx := NewRootAnalysisContext(new([]*ast_domain.Diagnostic), "test/pkg", "testpkg", "test.go", "test.piko")
 		arrayType := &goast.ArrayType{Elt: goast.NewIdent("int")}
@@ -2529,7 +2529,7 @@ func TestIsSafeJSONLeafOrCollection(t *testing.T) {
 	t.Run("MapType with string key and primitive value returns true", func(t *testing.T) {
 		t.Parallel()
 		tr := &TypeResolver{inspector: &inspector_domain.MockTypeQuerier{
-			GetImportsForFileFunc: func(_, _ string) map[string]string { return map[string]string{} },
+			GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string { return map[string]string{} },
 		}}
 		ctx := NewRootAnalysisContext(new([]*ast_domain.Diagnostic), "test/pkg", "testpkg", "test.go", "test.piko")
 		mapType := &goast.MapType{
@@ -2543,7 +2543,7 @@ func TestIsSafeJSONLeafOrCollection(t *testing.T) {
 	t.Run("MapType with non-string key returns false", func(t *testing.T) {
 		t.Parallel()
 		tr := &TypeResolver{inspector: &inspector_domain.MockTypeQuerier{
-			GetImportsForFileFunc: func(_, _ string) map[string]string { return map[string]string{} },
+			GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string { return map[string]string{} },
 		}}
 		ctx := NewRootAnalysisContext(new([]*ast_domain.Diagnostic), "test/pkg", "testpkg", "test.go", "test.piko")
 		mapType := &goast.MapType{
@@ -2557,7 +2557,7 @@ func TestIsSafeJSONLeafOrCollection(t *testing.T) {
 	t.Run("unsupported type (ChanType) returns false", func(t *testing.T) {
 		t.Parallel()
 		tr := &TypeResolver{inspector: &inspector_domain.MockTypeQuerier{
-			GetImportsForFileFunc: func(_, _ string) map[string]string { return map[string]string{} },
+			GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string { return map[string]string{} },
 		}}
 		ctx := NewRootAnalysisContext(new([]*ast_domain.Diagnostic), "test/pkg", "testpkg", "test.go", "test.piko")
 		chanType := &goast.ChanType{Dir: goast.SEND, Value: goast.NewIdent("int")}
@@ -2572,7 +2572,7 @@ func TestIsNamedTypeJSONSafe(t *testing.T) {
 	t.Run("returns false when named type cannot be resolved", func(t *testing.T) {
 		t.Parallel()
 		tr := &TypeResolver{inspector: &inspector_domain.MockTypeQuerier{
-			GetImportsForFileFunc: func(_, _ string) map[string]string { return map[string]string{} },
+			GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string { return map[string]string{} },
 			ResolveExprToNamedTypeWithMemoizationFunc: func(_ context.Context, _ goast.Expr, _, _ string) (*inspector_dto.Type, string) {
 				return nil, ""
 			},
@@ -2585,7 +2585,7 @@ func TestIsNamedTypeJSONSafe(t *testing.T) {
 	t.Run("returns true for StringableViaTextMarshaler", func(t *testing.T) {
 		t.Parallel()
 		tr := &TypeResolver{inspector: &inspector_domain.MockTypeQuerier{
-			GetImportsForFileFunc: func(_, _ string) map[string]string { return map[string]string{} },
+			GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string { return map[string]string{} },
 			ResolveExprToNamedTypeWithMemoizationFunc: func(_ context.Context, _ goast.Expr, _, _ string) (*inspector_dto.Type, string) {
 				return &inspector_dto.Type{
 					Name:          "UUID",
@@ -2601,7 +2601,7 @@ func TestIsNamedTypeJSONSafe(t *testing.T) {
 	t.Run("returns true for StringableViaPikoFormatter", func(t *testing.T) {
 		t.Parallel()
 		tr := &TypeResolver{inspector: &inspector_domain.MockTypeQuerier{
-			GetImportsForFileFunc: func(_, _ string) map[string]string { return map[string]string{} },
+			GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string { return map[string]string{} },
 			ResolveExprToNamedTypeWithMemoizationFunc: func(_ context.Context, _ goast.Expr, _, _ string) (*inspector_dto.Type, string) {
 				return &inspector_dto.Type{
 					Name:          "Money",
@@ -2617,7 +2617,7 @@ func TestIsNamedTypeJSONSafe(t *testing.T) {
 	t.Run("returns true for StringableViaJSON", func(t *testing.T) {
 		t.Parallel()
 		tr := &TypeResolver{inspector: &inspector_domain.MockTypeQuerier{
-			GetImportsForFileFunc: func(_, _ string) map[string]string { return map[string]string{} },
+			GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string { return map[string]string{} },
 			ResolveExprToNamedTypeWithMemoizationFunc: func(_ context.Context, _ goast.Expr, _, _ string) (*inspector_dto.Type, string) {
 				return &inspector_dto.Type{
 					Name:          "JsonData",
@@ -2633,7 +2633,7 @@ func TestIsNamedTypeJSONSafe(t *testing.T) {
 	t.Run("returns false for StringableViaStringer", func(t *testing.T) {
 		t.Parallel()
 		tr := &TypeResolver{inspector: &inspector_domain.MockTypeQuerier{
-			GetImportsForFileFunc: func(_, _ string) map[string]string { return map[string]string{} },
+			GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string { return map[string]string{} },
 			ResolveExprToNamedTypeWithMemoizationFunc: func(_ context.Context, _ goast.Expr, _, _ string) (*inspector_dto.Type, string) {
 				return &inspector_dto.Type{
 					Name:          "SomeStruct",
@@ -2649,7 +2649,7 @@ func TestIsNamedTypeJSONSafe(t *testing.T) {
 	t.Run("returns false for StringableNone", func(t *testing.T) {
 		t.Parallel()
 		tr := &TypeResolver{inspector: &inspector_domain.MockTypeQuerier{
-			GetImportsForFileFunc: func(_, _ string) map[string]string { return map[string]string{} },
+			GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string { return map[string]string{} },
 			ResolveExprToNamedTypeWithMemoizationFunc: func(_ context.Context, _ goast.Expr, _, _ string) (*inspector_dto.Type, string) {
 				return &inspector_dto.Type{
 					Name:          "Plain",
@@ -2665,7 +2665,7 @@ func TestIsNamedTypeJSONSafe(t *testing.T) {
 	t.Run("returns false for StringablePrimitive", func(t *testing.T) {
 		t.Parallel()
 		tr := &TypeResolver{inspector: &inspector_domain.MockTypeQuerier{
-			GetImportsForFileFunc: func(_, _ string) map[string]string { return map[string]string{} },
+			GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string { return map[string]string{} },
 			ResolveExprToNamedTypeWithMemoizationFunc: func(_ context.Context, _ goast.Expr, _, _ string) (*inspector_dto.Type, string) {
 				return &inspector_dto.Type{
 					Name:          "MyInt",

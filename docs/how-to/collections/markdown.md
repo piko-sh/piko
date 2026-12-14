@@ -116,7 +116,11 @@ Piko generates one route per Markdown file at build time:
 <script type="application/x-go">
 package main
 
-import "piko.sh/piko"
+import (
+    "time"
+
+    "piko.sh/piko"
+)
 
 type PostSummary struct {
     Title  string
@@ -131,7 +135,7 @@ type Response struct {
 }
 
 func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, error) {
-    items, err := piko.GetAllCollectionItems("blog")
+    items, err := piko.GetAllCollectionItems(r.Context(), "blog")
     if err != nil {
         return Response{}, piko.Metadata{}, err
     }
@@ -142,7 +146,7 @@ func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, e
             Title:  stringField(item, "Title"),
             Slug:   stringField(item, "Slug"),
             URL:    stringField(item, "URL"),
-            Date:   stringField(item, "date"),
+            Date:   dateField(item, "date"),
             Author: stringField(item, "author"),
         })
     }
@@ -158,10 +162,17 @@ func stringField(item map[string]any, key string) string {
     }
     return ""
 }
+
+func dateField(item map[string]any, key string) string {
+    if value, ok := item[key].(time.Time); ok {
+        return value.Format("2 January 2006")
+    }
+    return stringField(item, key)
+}
 </script>
 ```
 
-`GetAllCollectionItems` returns each item's metadata map without the parsed Markdown body, which keeps the listing page cheap.
+`GetAllCollectionItems` returns each item's metadata map without the parsed Markdown body, which keeps the listing page cheap. YAML dates such as `date: 2026-01-15` arrive as `time.Time` and whole numbers as `int64`. See [metadata value types](../../reference/collections-api.md#metadata-value-types).
 
 ### Metadata key casing
 
@@ -169,13 +180,18 @@ The standard metadata keys that Piko produces use PascalCase. They are `Title`, 
 
 ## Sort and filter
 
-Sort and filter the metadata maps with ordinary Go code inside `Render`. This example sorts newest first and reuses the `stringField` helper from the index page, so a post without a `date` sorts last instead of causing a panic:
+Sort and filter the metadata maps with ordinary Go code inside `Render`. This example sorts newest first. A post without a `date` reads as the zero time and sorts last instead of causing a panic:
 
 ```go
-import "sort"
+import (
+    "sort"
+    "time"
+)
 
 sort.Slice(items, func(i, j int) bool {
-    return stringField(items[i], "date") > stringField(items[j], "date")
+    first, _ := items[i]["date"].(time.Time)
+    second, _ := items[j]["date"].(time.Time)
+    return first.After(second)
 })
 ```
 

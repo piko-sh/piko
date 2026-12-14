@@ -1,0 +1,9 @@
+package order
+
+schema order
+
+@root
+type Order record {
+    ID       uint64
+    Customer string
+}

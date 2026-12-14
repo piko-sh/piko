@@ -29,6 +29,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"piko.sh/piko/internal/storage/storage_domain"
 	"piko.sh/piko/internal/storage/storage_dto"
 	"piko.sh/safedisk"
 )
@@ -1105,4 +1106,64 @@ func TestDiskProvider_Close(t *testing.T) {
 		err := provider.Close(context.Background())
 		assert.Error(t, err)
 	})
+}
+
+func TestDiskProvider_MetadataSidecar(t *testing.T) {
+	t.Parallel()
+
+	sandbox := safedisk.NewMockSandbox("/sandbox", safedisk.ModeReadWrite)
+	defer func() { _ = sandbox.Close() }()
+	port, err := NewDiskProvider(Config{Sandbox: sandbox})
+	require.NoError(t, err)
+	provider, ok := port.(*DiskProvider)
+	require.True(t, ok)
+
+	provider.writeMetadataSidecar(t.Context(), "repo/a.txt", map[string]string{"k": "v"})
+	metadata, err := provider.readMetadataSidecar(t.Context(), "repo/a.txt")
+	require.NoError(t, err)
+	assert.Equal(t, map[string]string{"k": "v"}, metadata)
+
+	require.NoError(t, sandbox.WriteFile("repo/b.txt"+metadataSidecarSuffix, []byte(`{"old":"json"}`), filePermissions))
+	_, err = provider.readMetadataSidecar(t.Context(), "repo/b.txt")
+	require.Error(t, err, "a sidecar in an older format is rejected")
+
+	_, err = provider.readMetadataSidecar(t.Context(), "repo/missing.txt")
+	require.Error(t, err)
+
+	provider.writeMetadataSidecar(t.Context(), "repo/c.txt", map[string]string{"bad": "\xff"})
+	_, err = provider.readMetadataSidecar(t.Context(), "repo/c.txt")
+	require.Error(t, err, "an unencodable map writes no sidecar")
+}
+
+func TestDiskProvider_MetadataSidecar_RejectsAnOversizedSidecar(t *testing.T) {
+	t.Parallel()
+
+	sandbox := safedisk.NewMockSandbox("/sandbox", safedisk.ModeReadWrite)
+	defer func() { _ = sandbox.Close() }()
+	port, err := NewDiskProvider(Config{Sandbox: sandbox})
+	require.NoError(t, err)
+	provider, ok := port.(*DiskProvider)
+	require.True(t, ok)
+
+	oversized := bytes.Repeat([]byte{0}, int(defaultMaxSidecarBytes)+1)
+	require.NoError(t, sandbox.WriteFile("repo/big.txt"+metadataSidecarSuffix, oversized, filePermissions))
+
+	_, err = provider.readMetadataSidecar(t.Context(), "repo/big.txt")
+	require.ErrorIs(t, err, storage_domain.ErrDiskObjectTooLarge)
+}
+
+func TestDiskProvider_MetadataSidecar_SkipsEmptyMetadata(t *testing.T) {
+	t.Parallel()
+
+	sandbox := safedisk.NewMockSandbox("/sandbox", safedisk.ModeReadWrite)
+	defer func() { _ = sandbox.Close() }()
+	port, err := NewDiskProvider(Config{Sandbox: sandbox})
+	require.NoError(t, err)
+	provider, ok := port.(*DiskProvider)
+	require.True(t, ok)
+
+	provider.writeMetadataSidecar(t.Context(), "repo/empty.txt", nil)
+
+	_, err = provider.readMetadataSidecar(t.Context(), "repo/empty.txt")
+	require.Error(t, err, "no sidecar is written for empty metadata")
 }

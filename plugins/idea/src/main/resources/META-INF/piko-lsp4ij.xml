@@ -11,14 +11,20 @@
             name="Piko LSP"
             factoryClass="io.politepixels.piko.pk.lsp.PikoLanguageServerFactory">
             <description><![CDATA[
-                Language server for Piko template files (.pk).
-                Provides code intelligence for the template block.
+                Language server for Piko template files (.pk) and Periwinkle
+                schema files (.pwk). Provides code intelligence for the template
+                block and diagnostics for schemas.
             ]]></description>
         </server>
 
         <languageMapping
             language="PK"
             serverId="pikoLsp"/>
+
+        <languageMapping
+            language="Periwinkle"
+            serverId="pikoLsp"
+            languageId="periwinkle"/>
     </extensions>
 
     <actions>

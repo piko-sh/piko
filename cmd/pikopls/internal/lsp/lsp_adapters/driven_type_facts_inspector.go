@@ -19,6 +19,8 @@
 package lsp_adapters
 
 import (
+	"context"
+
 	"piko.sh/piko/cmd/pikopls/internal/lsp/lsp_domain"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/inspector/inspector_domain"
@@ -68,12 +70,13 @@ func (typeFactsInspector) InspectorFor(facts annotator_dto.TypeFacts) (lsp_domai
 // Takes facts (annotator_dto.TypeFacts) which is the result's handle, or nil.
 //
 // Returns []inspector_dto.WorkspaceSymbol which is empty for a nil or unknown handle.
-func (typeFactsInspector) WorkspaceSymbols(facts annotator_dto.TypeFacts) []inspector_dto.WorkspaceSymbol {
+// Returns error when the symbols could not be collected.
+func (typeFactsInspector) WorkspaceSymbols(ctx context.Context, facts annotator_dto.TypeFacts) ([]inspector_dto.WorkspaceSymbol, error) {
 	prepared, ok := preparedTypesOf(facts)
 	if !ok {
-		return nil
+		return nil, nil
 	}
-	return prepared.Querier().GetModuleSymbols()
+	return prepared.Querier().GetModuleSymbols(ctx)
 }
 
 // preparedTypesOf unwraps a type facts handle.

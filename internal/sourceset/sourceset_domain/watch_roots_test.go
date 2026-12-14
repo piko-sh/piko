@@ -37,7 +37,19 @@ func TestWatchRoots(t *testing.T) {
 		"/project/actions", "/project/cmd", "/project/components", "/project/e2e/pages",
 		"/project/e2e/partials", "/project/emails", "/project/internal", "/project/lib",
 		"/project/locales", "/project/pages", "/project/partials", "/project/pdfs", "/project/pkg",
+		"/project/schemas",
 	}, classifier.WatchRoots())
+}
+
+func TestWatchRoots_SkipsAnEmptySchemasDirectory(t *testing.T) {
+	t.Parallel()
+
+	layout := fixtureLayout(false)
+	layout.BaseDir = "/project"
+	layout.Schemas = ""
+	classifier := sourceset_domain.NewClassifier(layout)
+
+	assert.NotContains(t, classifier.WatchRoots(), "/project/schemas")
 }
 
 func TestWatchRoots_IgnoresDirectoriesOutsideTheProject(t *testing.T) {

@@ -74,6 +74,8 @@ func CompletePackages(ctx context.Context, request CompleteRequest) (map[string]
 	markNeededFrom(seeds)
 	state := newTypeCheckState(fileSet, completionSizes(request.Packages), nil, request.Load.typeCheckSlots(), request.Load.RecordDefinitionsOnly)
 	state.workers = request.Load.resolvedLimits().workers
+	state.exports = newExportEntryCodec(request.Load)
+	defer func() { _ = state.exports.close() }()
 	state.run(ctx, packagesByPath)
 	if ctx.Err() != nil {
 		return nil, LoadStats{}, fmt.Errorf("quickpackages: completing packages: %w", context.Cause(ctx))

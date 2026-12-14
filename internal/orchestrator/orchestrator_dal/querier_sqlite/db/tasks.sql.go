@@ -20,8 +20,8 @@ type CreateTaskParams struct {
 	WorkflowID         string
 	Executor           string
 	Priority           int32
-	Payload            string
-	Config             string
+	Payload            []byte
+	Config             []byte
 	Status             string
 	ExecuteAt          int64
 	Attempt            int32
@@ -34,11 +34,11 @@ type CreateTaskParams struct {
 	Background         bool
 	OwnerInstance      string
 	LastError          Null[string]
-	Result             Null[string]
+	Result             []byte
 }
 
 func (queries *Queries) CreateTask(ctx context.Context, params CreateTaskParams) error {
-	_, err := queries.writer.ExecContext(ctx, createTask, params.ID, params.WorkflowID, params.Executor, params.Priority, params.Payload, params.Config, params.Status, params.ExecuteAt, params.Attempt, params.CreatedAt, params.UpdatedAt, params.DeduplicationKey, params.BuildTag, params.IsFatal, params.ScheduledExecuteAt, params.Background, params.OwnerInstance, params.LastError, params.Result)
+	_, err := queries.writer.ExecContext(ctx, createTask, params.ID, params.WorkflowID, params.Executor, params.Priority, pikoNonNil(params.Payload), pikoNonNil(params.Config), params.Status, params.ExecuteAt, params.Attempt, params.CreatedAt, params.UpdatedAt, params.DeduplicationKey, params.BuildTag, params.IsFatal, params.ScheduledExecuteAt, params.Background, params.OwnerInstance, params.LastError, params.Result)
 	return err
 }
 
@@ -53,8 +53,8 @@ type CreateTasksBatchParams struct {
 	WorkflowID         string
 	Executor           string
 	Priority           int32
-	Payload            string
-	Config             string
+	Payload            []byte
+	Config             []byte
 	Status             string
 	ExecuteAt          int64
 	Attempt            int32
@@ -67,7 +67,7 @@ type CreateTasksBatchParams struct {
 	Background         bool
 	OwnerInstance      string
 	LastError          Null[string]
-	Result             Null[string]
+	Result             []byte
 }
 
 func (queries *Queries) CreateTasksBatch(ctx context.Context, params []CreateTasksBatchParams) error {
@@ -78,64 +78,10 @@ func (queries *Queries) CreateTasksBatch(ctx context.Context, params []CreateTas
 	for offset := 0; offset < len(params); offset += 52 {
 		end := min(offset+52, len(params))
 		chunk := params[offset:end]
-		args := make([]any, len(chunk)*19)
-		pikoBulkColumn(args, chunk, 0, 19, func(item CreateTasksBatchParams) string {
-			return item.ID
-		})
-		pikoBulkColumn(args, chunk, 1, 19, func(item CreateTasksBatchParams) string {
-			return item.WorkflowID
-		})
-		pikoBulkColumn(args, chunk, 2, 19, func(item CreateTasksBatchParams) string {
-			return item.Executor
-		})
-		pikoBulkColumn(args, chunk, 3, 19, func(item CreateTasksBatchParams) int32 {
-			return item.Priority
-		})
-		pikoBulkColumn(args, chunk, 4, 19, func(item CreateTasksBatchParams) string {
-			return item.Payload
-		})
-		pikoBulkColumn(args, chunk, 5, 19, func(item CreateTasksBatchParams) string {
-			return item.Config
-		})
-		pikoBulkColumn(args, chunk, 6, 19, func(item CreateTasksBatchParams) string {
-			return item.Status
-		})
-		pikoBulkColumn(args, chunk, 7, 19, func(item CreateTasksBatchParams) int64 {
-			return item.ExecuteAt
-		})
-		pikoBulkColumn(args, chunk, 8, 19, func(item CreateTasksBatchParams) int32 {
-			return item.Attempt
-		})
-		pikoBulkColumn(args, chunk, 9, 19, func(item CreateTasksBatchParams) int64 {
-			return item.CreatedAt
-		})
-		pikoBulkColumn(args, chunk, 10, 19, func(item CreateTasksBatchParams) int64 {
-			return item.UpdatedAt
-		})
-		pikoBulkColumn(args, chunk, 11, 19, func(item CreateTasksBatchParams) Null[string] {
-			return item.DeduplicationKey
-		})
-		pikoBulkColumn(args, chunk, 12, 19, func(item CreateTasksBatchParams) string {
-			return item.BuildTag
-		})
-		pikoBulkColumn(args, chunk, 13, 19, func(item CreateTasksBatchParams) bool {
-			return item.IsFatal
-		})
-		pikoBulkColumn(args, chunk, 14, 19, func(item CreateTasksBatchParams) int64 {
-			return item.ScheduledExecuteAt
-		})
-		pikoBulkColumn(args, chunk, 15, 19, func(item CreateTasksBatchParams) bool {
-			return item.Background
-		})
-		pikoBulkColumn(args, chunk, 16, 19, func(item CreateTasksBatchParams) string {
-			return item.OwnerInstance
-		})
-		pikoBulkColumn(args, chunk, 17, 19, func(item CreateTasksBatchParams) Null[string] {
-			return item.LastError
-		})
-		pikoBulkColumn(args, chunk, 18, 19, func(item CreateTasksBatchParams) Null[string] {
-			return item.Result
-		})
+		args := make([]any, 0, len(chunk)*19)
+		for _, item := range chunk {
+			args = append(args, item.ID, item.WorkflowID, item.Executor, item.Priority, pikoNonNil(item.Payload), pikoNonNil(item.Config), item.Status, item.ExecuteAt, item.Attempt, item.CreatedAt, item.UpdatedAt, item.DeduplicationKey, item.BuildTag, item.IsFatal, item.ScheduledExecuteAt, item.Background, item.OwnerInstance, item.LastError, item.Result)
+		}
 		if offset == 0 || len(chunk) < 52 {
 			var values strings.Builder
 			values.Grow(258 + len(chunk)*116)
@@ -213,9 +159,9 @@ type GetTasksByIDRow struct {
 	WorkflowID         string       `json:"workflow_id"`
 	Executor           string       `json:"executor"`
 	Priority           int32        `json:"priority"`
-	Payload            string       `json:"payload"`
-	Config             string       `json:"config"`
-	Result             Null[string] `json:"result"`
+	Payload            []byte       `json:"payload"`
+	Config             []byte       `json:"config"`
+	Result             []byte       `json:"result"`
 	Status             string       `json:"status"`
 	ExecuteAt          int64        `json:"execute_at"`
 	Attempt            int32        `json:"attempt"`
@@ -230,8 +176,8 @@ type GetTasksByIDRow struct {
 	OwnerInstance      string       `json:"owner_instance"`
 	LastPublishedAt    int64        `json:"last_published_at"`
 	RerunID            Null[string] `json:"rerun_id"`
-	RerunPayload       Null[string] `json:"rerun_payload"`
-	RerunConfig        Null[string] `json:"rerun_config"`
+	RerunPayload       []byte       `json:"rerun_payload"`
+	RerunConfig        []byte       `json:"rerun_config"`
 }
 
 func (queries *Queries) GetTasksByID(ctx context.Context, params GetTasksByIDParams) ([]GetTasksByIDRow, error) {
@@ -249,16 +195,12 @@ func (queries *Queries) GetTasksByID(ctx context.Context, params GetTasksByIDPar
 	}
 	defer rows.Close()
 	var results []GetTasksByIDRow
-	if rows.Next() {
+	for rows.Next() {
 		var row GetTasksByIDRow
-		scanArgs := []any{&row.ID, &row.WorkflowID, &row.Executor, pikoScanNumber(&row.Priority), &row.Payload, &row.Config, &row.Result, &row.Status, &row.ExecuteAt, pikoScanNumber(&row.Attempt), &row.LastError, &row.CreatedAt, &row.UpdatedAt, &row.DeduplicationKey, &row.BuildTag, &row.IsFatal, &row.ScheduledExecuteAt, &row.Background, &row.OwnerInstance, &row.LastPublishedAt, &row.RerunID, &row.RerunPayload, &row.RerunConfig}
-		for more := true; more; more = rows.Next() {
-			row = GetTasksByIDRow{}
-			if err := rows.Scan(scanArgs...); err != nil {
-				return nil, err
-			}
-			results = append(results, row)
+		if err := rows.Scan(&row.ID, &row.WorkflowID, &row.Executor, pikoScanNumber(&row.Priority), &row.Payload, &row.Config, &row.Result, &row.Status, &row.ExecuteAt, pikoScanNumber(&row.Attempt), &row.LastError, &row.CreatedAt, &row.UpdatedAt, &row.DeduplicationKey, &row.BuildTag, &row.IsFatal, &row.ScheduledExecuteAt, &row.Background, &row.OwnerInstance, &row.LastPublishedAt, &row.RerunID, &row.RerunPayload, &row.RerunConfig); err != nil {
+			return nil, err
 		}
+		results = append(results, row)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -279,9 +221,9 @@ type UpdateTaskParams struct {
 	ExecuteAt          int64
 	Attempt            int32
 	LastError          Null[string]
-	Result             Null[string]
-	Payload            string
-	Config             string
+	Result             []byte
+	Payload            []byte
+	Config             []byte
 	UpdatedAt          int64
 	BuildTag           string
 	IsFatal            bool
@@ -292,7 +234,7 @@ type UpdateTaskParams struct {
 }
 
 func (queries *Queries) UpdateTask(ctx context.Context, params UpdateTaskParams) (int64, error) {
-	results, err := queries.writer.ExecContext(ctx, updateTask, params.Status, params.Priority, params.ExecuteAt, params.Attempt, params.LastError, params.Result, params.Payload, params.Config, params.UpdatedAt, params.BuildTag, params.IsFatal, params.ScheduledExecuteAt, params.Background, params.OwnerInstance, params.ID)
+	results, err := queries.writer.ExecContext(ctx, updateTask, params.Status, params.Priority, params.ExecuteAt, params.Attempt, params.LastError, params.Result, pikoNonNil(params.Payload), pikoNonNil(params.Config), params.UpdatedAt, params.BuildTag, params.IsFatal, params.ScheduledExecuteAt, params.Background, params.OwnerInstance, params.ID)
 	if err != nil {
 		return 0, err
 	}

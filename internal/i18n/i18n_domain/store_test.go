@@ -51,7 +51,7 @@ func TestStore_Get_Found(t *testing.T) {
 		"greeting": "Hello, ${name}!",
 	})
 
-	entry, found := store.Get("en-GB", "greeting")
+	entry, found := store.Get(t.Context(), "en-GB", "greeting")
 	require.True(t, found)
 	assert.Equal(t, "Hello, ${name}!", entry.Template)
 }
@@ -62,7 +62,7 @@ func TestStore_Get_NotFound(t *testing.T) {
 		"greeting": "Hello",
 	})
 
-	entry, found := store.Get("en-GB", "missing")
+	entry, found := store.Get(t.Context(), "en-GB", "missing")
 	assert.False(t, found)
 	assert.Nil(t, entry)
 }
@@ -77,11 +77,11 @@ func TestStore_Get_LocaleFallback(t *testing.T) {
 		"greeting": "Hello, mate!",
 	})
 
-	entry, found := store.Get("en-GB", "greeting")
+	entry, found := store.Get(t.Context(), "en-GB", "greeting")
 	require.True(t, found)
 	assert.Equal(t, "Hello, mate!", entry.Template)
 
-	entry, found = store.Get("en-GB", "farewell")
+	entry, found = store.Get(t.Context(), "en-GB", "farewell")
 	require.True(t, found)
 	assert.Equal(t, "Goodbye", entry.Template)
 }
@@ -92,7 +92,7 @@ func TestStore_Get_DefaultLocaleFallback(t *testing.T) {
 		"greeting": "Hello",
 	})
 
-	entry, found := store.Get("fr", "greeting")
+	entry, found := store.Get(t.Context(), "fr", "greeting")
 	require.True(t, found)
 	assert.Equal(t, "Hello", entry.Template)
 }
@@ -122,7 +122,7 @@ func TestStore_GetWithLocale_ReportsMatchedLocale(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			_, matched, found := store.GetWithLocale(tc.locale, tc.key)
+			_, matched, found := store.GetWithLocale(t.Context(), tc.locale, tc.key)
 			assert.Equal(t, tc.wantFound, found)
 			assert.Equal(t, tc.wantLocale, matched)
 		})
@@ -135,7 +135,7 @@ func TestStore_Get_MissingLocale(t *testing.T) {
 		"greeting": "Hello",
 	})
 
-	entry, found := store.Get("fr", "greeting")
+	entry, found := store.Get(t.Context(), "fr", "greeting")
 	require.True(t, found)
 	assert.Equal(t, "Hello", entry.Template)
 }
@@ -150,7 +150,7 @@ func TestStore_AddLocale_PreParsed(t *testing.T) {
 		},
 	})
 
-	entry, found := store.Get("en", "greeting")
+	entry, found := store.Get(t.Context(), "en", "greeting")
 	require.True(t, found)
 	assert.Len(t, entry.Parts, 3)
 }
@@ -161,7 +161,7 @@ func TestStore_AddTranslations_ParsesPlurals(t *testing.T) {
 		"items": "one item|${count} items",
 	})
 
-	entry, found := store.Get("en", "items")
+	entry, found := store.Get(t.Context(), "en", "items")
 	require.True(t, found)
 	assert.True(t, entry.HasPlurals)
 	assert.Len(t, entry.PluralForms, 2)
@@ -175,7 +175,7 @@ func TestStore_AddTranslations_NoPluralsForms(t *testing.T) {
 		"greeting": "Hello, ${name}!",
 	})
 
-	entry, found := store.Get("en", "greeting")
+	entry, found := store.Get(t.Context(), "en", "greeting")
 	require.True(t, found)
 	assert.False(t, entry.HasPlurals)
 	assert.Nil(t, entry.PluralForms)
@@ -190,12 +190,12 @@ func TestStore_SetDefaultLocale(t *testing.T) {
 		"greeting": "Hallo",
 	})
 
-	entry, _ := store.Get("fr", "greeting")
+	entry, _ := store.Get(t.Context(), "fr", "greeting")
 	assert.Equal(t, "Hello", entry.Template)
 
 	store.SetDefaultLocale("de")
 
-	entry, _ = store.Get("fr", "greeting")
+	entry, _ = store.Get(t.Context(), "fr", "greeting")
 	assert.Equal(t, "Hallo", entry.Template)
 }
 
@@ -233,7 +233,7 @@ func TestStore_ConcurrentAccess(t *testing.T) {
 	for range 10 {
 		go func() {
 			for range 100 {
-				_, _ = store.Get("en", "greeting")
+				_, _ = store.Get(t.Context(), "en", "greeting")
 			}
 			done <- true
 		}()
@@ -266,7 +266,7 @@ func TestStore_ConcurrentWritesAreSeenAtomically(t *testing.T) {
 				default:
 				}
 
-				entry, found := store.Get("en-GB", "greeting")
+				entry, found := store.Get(t.Context(), "en-GB", "greeting")
 				if !assert.True(t, found, "the default locale entry must always be reachable") {
 					return
 				}
@@ -363,7 +363,7 @@ func BenchmarkStore_Get(b *testing.B) {
 	b.ResetTimer()
 
 	for b.Loop() {
-		_, _ = store.Get("en", "greeting")
+		_, _ = store.Get(b.Context(), "en", "greeting")
 	}
 }
 
@@ -376,7 +376,7 @@ func BenchmarkStore_GetWithFallback(b *testing.B) {
 	b.ResetTimer()
 
 	for b.Loop() {
-		_, _ = store.Get("en-GB", "greeting")
+		_, _ = store.Get(b.Context(), "en-GB", "greeting")
 	}
 }
 
@@ -447,7 +447,7 @@ func TestStore_AddTranslations_ReportsTemplateProblems(t *testing.T) {
 			}
 			assert.Equal(t, tc.wantProblems, described)
 
-			entry, found := store.Get("en-GB", tc.wantKey)
+			entry, found := store.Get(t.Context(), "en-GB", tc.wantKey)
 			require.True(t, found)
 			assert.Equal(t, tc.wantParts, describeParts(entry.Parts))
 			if tc.wantPluralParts != nil {
@@ -468,7 +468,7 @@ func TestStore_ResolveMessage_UnparsedBrokenTemplateRendersLiterally(t *testing.
 		"broken": {Template: "Hi ${name", Parts: nil, PluralForms: nil, PluralFormsParts: nil, HasPlurals: false},
 	})
 
-	got, found := store.ResolveMessage("broken", "en-GB", map[string]any{"name": "Ana"}, 0)
+	got, found := store.ResolveMessage(t.Context(), "broken", "en-GB", map[string]any{"name": "Ana"}, 0)
 
 	require.True(t, found)
 	assert.Equal(t, "Hi ${name", got)
@@ -516,8 +516,8 @@ func BenchmarkStore_GetParallel(b *testing.B) {
 	b.ReportAllocs()
 	b.RunParallel(func(pb *testing.PB) {
 		for pb.Next() {
-			_, _ = store.Get("en-GB", "greeting")
-			_, _ = store.Get("en-GB", "farewell")
+			_, _ = store.Get(b.Context(), "en-GB", "greeting")
+			_, _ = store.Get(b.Context(), "en-GB", "farewell")
 		}
 	})
 }
@@ -534,11 +534,11 @@ func TestStore_AddLocale_ParsesTheExpressionsOfEveryEntry(t *testing.T) {
 		"missing":  nil,
 	})
 
-	greeting, found := store.Get("en", "greeting")
+	greeting, found := store.Get(t.Context(), "en", "greeting")
 	require.True(t, found)
 	assert.NotNil(t, greeting.Parts[1].Expression)
 
-	things, found := store.Get("en", "things")
+	things, found := store.Get(t.Context(), "en", "things")
 	require.True(t, found)
 	assert.NotNil(t, things.PluralFormsParts[0][1].Expression)
 	assert.NotNil(t, things.PluralFormsParts[1][0].Expression)

@@ -12,7 +12,6 @@ crypto	wdk/crypto/crypto_signer_ed25519	wdk/crypto/crypto_signer_ed25519/signer_
 db	wdk/db	wdk/db/facade_test.go	TestGenerateWithoutEngine	invoke generation without an engine and require its documented failure	no registered database engine	package-test
 email	wdk/email	wdk/email/facade_test.go	TestNewEmailBuilder_NilServiceYieldsPanicSafeBuilder	use a nil service and receive a safe builder error	no configured mail service	package-test
 encoding	wdk/encoding	wdk/encoding/shorteruuid_test.go	TestUUIDToShorterString_RoundTrip	encode a UUID and recover its original value	in-process codec	package-test
-fbs	wdk/fbs	tests/fuzz/internal/publiccontracts/testdata/fbs.go	TestPublicSchemaContract	compare the schema hash to independent SHA-256 and reject a different stored hash	in-memory FlatBuffer prefix	overlay
 formatter	wdk/formatter	tests/fuzz/internal/publiccontracts/testdata/formatter.go	TestPublicFormatContract	format a compact template twice and preserve its meaningful text	in-process formatter	overlay
 goroutine	wdk/goroutine	wdk/goroutine/safecall_test.go	TestSafeCall_RecoversPanic	run a panicking callback through the recovery facade	in-process callback	package-test
 highlight	wdk/highlight/highlight_chroma	wdk/highlight/highlight_chroma/highlighter_test.go	TestHighlighter_Highlight	highlight a code fragment and inspect the expected HTML	local Chroma assets	package-test
@@ -22,7 +21,7 @@ json	wdk/json	tests/fuzz/internal/publiccontracts/testdata/json.go	TestPublicJSO
 lifecycle	wdk/lifecycle	tests/fuzz/internal/publiccontracts/testdata/lifecycle.go	TestPublicShutdownContract	register a named cleanup through the public facade and execute it once	private process shutdown manager	overlay
 linguistics	wdk/linguistics/linguistics_phonetic_dutch	wdk/linguistics/linguistics_phonetic_dutch/encoder_test.go	TestEncode_TruncationStaysValidUTF8	truncate a phonetic key and preserve valid UTF-8	local Dutch phonetic codec	package-test
 llm	wdk/llm/llm_provider_anthropic	wdk/llm/llm_provider_anthropic/config_test.go	TestAnthropicProvider_Capabilities	inspect advertised model capabilities	local provider construction; no inference request	package-test
-logger	wdk/logger/log_collector_grpcfb	wdk/logger/log_collector_grpcfb/breadcrumbs_test.go	TestHandle_BreadcrumbsAreTraceScoped	record concurrent trace breadcrumbs and check scope separation	private capture transport	package-test
+logger	wdk/logger/log_collector_grpcpwk	wdk/logger/log_collector_grpcpwk/breadcrumbs_test.go	TestHandle_BreadcrumbsAreTraceScoped	record concurrent trace breadcrumbs and check scope separation	private capture transport	package-test
 markdown	wdk/markdown/markdown_provider_goldmark	wdk/markdown/markdown_provider_goldmark/parser_test.go	TestParser_Parse_Frontmatter	parse frontmatter and examine the document tree	local Goldmark parser	package-test
 maths	wdk/maths	wdk/maths/bigint_aggregate_test.go	TestBigIntAllocation	allocate big integers and verify the numerical result	in-process maths	package-test
 media	wdk/media	wdk/media/facade_test.go	TestGetImageDimensions_FailsWhenFrameworkNotBootstrapped	read dimensions before setup and require the returned error	unbootstrapped image service	package-test
@@ -32,9 +31,10 @@ monitoring	wdk/monitoring/monitoring_transport_grpc	wdk/monitoring/monitoring_tr
 notification	wdk/notification	tests/fuzz/internal/publiccontracts/testdata/notification.go	TestPublicNotificationContract	reject a nil builder service and recover with an explicitly constructed service	in-process service	overlay
 pdf	wdk/pdf	wdk/pdf/service_manifest_test.go	TestManifestService_RenderBeforeLoad	attempt a render before loading its manifest and examine the error	uninitialised manifest renderer	package-test
 runtime	wdk/runtime	wdk/runtime/coerce_test.go	TestCoerceInt	coerce representative values through runtime int conversion	in-process conversions	package-test
+schema	wdk/schema	wdk/schema/schema_test.go	TestNetworkLimitsCapFrameAndStringSize	build the network verification preset and check its frame and string caps	in-process limits	package-test
 spamdetect	wdk/spamdetect	wdk/spamdetect/facade_test.go	TestFacade_NewSpamDetectService_RoundTrip	construct a service and check its disabled state	in-process detectors	package-test
 storage	wdk/storage/storage_transformer_gzip	wdk/storage/storage_transformer_gzip/transformer_test.go	TestTransformRoundTrip	compress and recover the source bytes	local gzip transformer	package-test
 system	wdk/system/system_memlimit_automemlimit	tests/fuzz/internal/publiccontracts/testdata/system.go	TestPublicMemlimitContract	detect a positive memory ceiling and apply an invalid-ratio error control	isolated local process, Linux cgroup or host fallback	overlay
-telemetry	wdk/telemetry/email_collector_grpcfb	wdk/telemetry/email_collector_grpcfb/provider_test.go	TestSendEmitsEventOnSuccess	send via a fixture and inspect the successful telemetry event	private capture sink	package-test
+telemetry	wdk/telemetry/email_collector_grpcpwk	wdk/telemetry/email_collector_grpcpwk/provider_test.go	TestSendEmitsEventOnSuccess	send via a fixture and inspect the successful telemetry event	private capture sink	package-test
 useragent	wdk/useragent	wdk/useragent/useragent_test.go	TestClassify_BotsReportNoBorrowedIdentity	classify bots and verify no borrowed device identity	in-process classifier	package-test
 validation	wdk/validation/validation_provider_playground	wdk/validation/validation_provider_playground/validator_test.go	TestMoneyPositiveValidation	validate signed monetary input and inspect acceptance	local playground validator	package-test

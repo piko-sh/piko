@@ -127,6 +127,10 @@ func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, e
 
 You can also run the package as native code. List it with `piko extract discover --include-project`, add it to the symbol manifest, regenerate the tables, and restart after each change to the package.
 
+## Projects with Periwinkle schemas
+
+Use compiled development mode (`piko dev`) for projects that import packages generated from [Periwinkle schemas](../reference/schemas.md). Interpreted mode (`piko dev-i`) does not support those imports.
+
 ## Read compilation errors
 
 When dev-i cannot compile the project, it reports every problem it found in one error instead of stopping at the first. Each problem has a number, a label such as `type error` or `//go:embed in a package dev-i compiles from source`, and a hint for fixing it. Some problems also carry a note about what is different in a Piko project, such as where the symbol manifest lives.

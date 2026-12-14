@@ -740,13 +740,14 @@ func (b *interpretedDaemonBuilder) buildLifecycleService(fsWatcher lifecycle_dom
 	b.mu.RUnlock()
 
 	config := &lifecycleServiceConfig{
-		InitialEntryPoints:      initialEntryPoints,
-		PathsConfig:             NewLifecyclePathsConfig(&b.c.serverConfig),
-		WatcherAdapter:          fsWatcher,
-		InterpretedOrchestrator: b.buildOrchestrator,
-		DevEventNotifier:        nil,
-		Publisher:               b.publisher,
-		Clock:                   nil,
+		InitialEntryPoints:       initialEntryPoints,
+		PathsConfig:              NewLifecyclePathsConfig(&b.c.serverConfig),
+		WatcherAdapter:           fsWatcher,
+		InterpretedOrchestrator:  b.buildOrchestrator,
+		DevEventNotifier:         nil,
+		SchemaDiagnosticNotifier: nil,
+		Publisher:                b.publisher,
+		Clock:                    nil,
 	}
 
 	if b.devEventBroadcaster != nil {

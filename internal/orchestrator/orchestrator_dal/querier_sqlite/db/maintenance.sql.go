@@ -29,9 +29,9 @@ type DispatchablePageRow struct {
 	WorkflowID         string       `json:"workflow_id"`
 	Executor           string       `json:"executor"`
 	Priority           int32        `json:"priority"`
-	Payload            string       `json:"payload"`
-	Config             string       `json:"config"`
-	Result             Null[string] `json:"result"`
+	Payload            []byte       `json:"payload"`
+	Config             []byte       `json:"config"`
+	Result             []byte       `json:"result"`
 	Status             string       `json:"status"`
 	ExecuteAt          int64        `json:"execute_at"`
 	Attempt            int32        `json:"attempt"`
@@ -46,8 +46,8 @@ type DispatchablePageRow struct {
 	OwnerInstance      string       `json:"owner_instance"`
 	LastPublishedAt    int64        `json:"last_published_at"`
 	RerunID            Null[string] `json:"rerun_id"`
-	RerunPayload       Null[string] `json:"rerun_payload"`
-	RerunConfig        Null[string] `json:"rerun_config"`
+	RerunPayload       []byte       `json:"rerun_payload"`
+	RerunConfig        []byte       `json:"rerun_config"`
 }
 
 func (queries *Queries) DispatchablePage(ctx context.Context, params DispatchablePageParams) ([]DispatchablePageRow, error) {
@@ -61,11 +61,9 @@ func (queries *Queries) DispatchablePage(ctx context.Context, params Dispatchabl
 		if params.Limit > 0 {
 			results = make([]DispatchablePageRow, 0, min(params.Limit, 256))
 		}
-		var row DispatchablePageRow
-		scanArgs := []any{&row.ID, &row.WorkflowID, &row.Executor, pikoScanNumber(&row.Priority), &row.Payload, &row.Config, &row.Result, &row.Status, &row.ExecuteAt, pikoScanNumber(&row.Attempt), &row.LastError, &row.CreatedAt, &row.UpdatedAt, &row.DeduplicationKey, &row.BuildTag, &row.IsFatal, &row.ScheduledExecuteAt, &row.Background, &row.OwnerInstance, &row.LastPublishedAt, &row.RerunID, &row.RerunPayload, &row.RerunConfig}
 		for more := true; more; more = rows.Next() {
-			row = DispatchablePageRow{}
-			if err := rows.Scan(scanArgs...); err != nil {
+			var row DispatchablePageRow
+			if err := rows.Scan(&row.ID, &row.WorkflowID, &row.Executor, pikoScanNumber(&row.Priority), &row.Payload, &row.Config, &row.Result, &row.Status, &row.ExecuteAt, pikoScanNumber(&row.Attempt), &row.LastError, &row.CreatedAt, &row.UpdatedAt, &row.DeduplicationKey, &row.BuildTag, &row.IsFatal, &row.ScheduledExecuteAt, &row.Background, &row.OwnerInstance, &row.LastPublishedAt, &row.RerunID, &row.RerunPayload, &row.RerunConfig); err != nil {
 				return nil, err
 			}
 			results = append(results, row)
@@ -102,9 +100,9 @@ type ListOrphanedTasksRow struct {
 	WorkflowID         string       `json:"workflow_id"`
 	Executor           string       `json:"executor"`
 	Priority           int32        `json:"priority"`
-	Payload            string       `json:"payload"`
-	Config             string       `json:"config"`
-	Result             Null[string] `json:"result"`
+	Payload            []byte       `json:"payload"`
+	Config             []byte       `json:"config"`
+	Result             []byte       `json:"result"`
 	Status             string       `json:"status"`
 	ExecuteAt          int64        `json:"execute_at"`
 	Attempt            int32        `json:"attempt"`
@@ -119,8 +117,8 @@ type ListOrphanedTasksRow struct {
 	OwnerInstance      string       `json:"owner_instance"`
 	LastPublishedAt    int64        `json:"last_published_at"`
 	RerunID            Null[string] `json:"rerun_id"`
-	RerunPayload       Null[string] `json:"rerun_payload"`
-	RerunConfig        Null[string] `json:"rerun_config"`
+	RerunPayload       []byte       `json:"rerun_payload"`
+	RerunConfig        []byte       `json:"rerun_config"`
 }
 
 func (queries *Queries) ListOrphanedTasks(ctx context.Context, params ListOrphanedTasksParams) ([]ListOrphanedTasksRow, error) {
@@ -134,11 +132,9 @@ func (queries *Queries) ListOrphanedTasks(ctx context.Context, params ListOrphan
 		if params.Limit > 0 {
 			results = make([]ListOrphanedTasksRow, 0, min(params.Limit, 256))
 		}
-		var row ListOrphanedTasksRow
-		scanArgs := []any{&row.ID, &row.WorkflowID, &row.Executor, pikoScanNumber(&row.Priority), &row.Payload, &row.Config, &row.Result, &row.Status, &row.ExecuteAt, pikoScanNumber(&row.Attempt), &row.LastError, &row.CreatedAt, &row.UpdatedAt, &row.DeduplicationKey, &row.BuildTag, &row.IsFatal, &row.ScheduledExecuteAt, &row.Background, &row.OwnerInstance, &row.LastPublishedAt, &row.RerunID, &row.RerunPayload, &row.RerunConfig}
 		for more := true; more; more = rows.Next() {
-			row = ListOrphanedTasksRow{}
-			if err := rows.Scan(scanArgs...); err != nil {
+			var row ListOrphanedTasksRow
+			if err := rows.Scan(&row.ID, &row.WorkflowID, &row.Executor, pikoScanNumber(&row.Priority), &row.Payload, &row.Config, &row.Result, &row.Status, &row.ExecuteAt, pikoScanNumber(&row.Attempt), &row.LastError, &row.CreatedAt, &row.UpdatedAt, &row.DeduplicationKey, &row.BuildTag, &row.IsFatal, &row.ScheduledExecuteAt, &row.Background, &row.OwnerInstance, &row.LastPublishedAt, &row.RerunID, &row.RerunPayload, &row.RerunConfig); err != nil {
 				return nil, err
 			}
 			results = append(results, row)

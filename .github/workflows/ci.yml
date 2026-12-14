@@ -105,6 +105,25 @@ jobs:
       - name: Verify committed piko runtime symbol tables match the extractor
         run: make generate-interp-piko-symbols-validate
 
+  periwinkle-schemas:
+    name: Check Periwinkle schemas
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@7a3fe6cf4cb3a834922a1244abfce67bcef6a0c5 # v6.2.0
+        with:
+          go-version-file: ${{ env.GO_VERSION_FILE }}
+
+      - name: Check committed Periwinkle generated code
+        run: make generate-periwinkle-check
+
+      - name: Check Periwinkle schema compatibility with master
+        run: make verify-schema-compat
+
   test-go:
     name: Test Go
     runs-on: ubuntu-latest

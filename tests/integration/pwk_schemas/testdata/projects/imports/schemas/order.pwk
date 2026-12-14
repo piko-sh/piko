@@ -1,0 +1,13 @@
+package order
+
+schema order
+
+import "_shared/money.pwk"
+import audit "_shared/audit.pwk"
+
+@root
+type Order record {
+    ID      uint64
+    Total   Money
+    Created audit.Event
+}

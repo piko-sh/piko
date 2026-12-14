@@ -36,9 +36,8 @@ import (
 )
 
 const (
-	// exportKeyVersion names the form of the export data the loader writes. Changing how the
-	// data is written or keyed must change it.
-	exportKeyVersion = "quickpackages export data 3"
+	// exportKeyVersion distinguishes cache keys for different export data formats.
+	exportKeyVersion = "quickpackages export data 4"
 
 	// maxFileDigests bounds the file digests the process remembers. The memo starts again
 	// when it is full.

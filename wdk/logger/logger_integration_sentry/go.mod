@@ -28,6 +28,6 @@ require (
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/text v0.44.0 // indirect
 	piko.sh/json v0.1.1 // indirect
-	piko.sh/safeconv v0.1.0 // indirect
+	piko.sh/safeconv v0.2.0 // indirect
 	piko.sh/sharded v0.2.0 // indirect
 )

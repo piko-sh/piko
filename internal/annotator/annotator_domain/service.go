@@ -1166,8 +1166,8 @@ func (s *AnnotatorService) initialiseTypeResolver(
 // Takes options (*annotationOptions) which supplies the resolver override and universe
 // key.
 //
-// Returns inspector_dto.TypeBuildRequest which is the request.
-func (s *AnnotatorService) typeBuildRequest(virtualModule *annotator_dto.VirtualModule, options *annotationOptions) inspector_dto.TypeBuildRequest {
+// Returns *inspector_dto.TypeBuildRequest which is the request.
+func (s *AnnotatorService) typeBuildRequest(virtualModule *annotator_dto.VirtualModule, options *annotationOptions) *inspector_dto.TypeBuildRequest {
 	request := s.typeLoadRequest(options)
 	request.Overlay = virtualModule.SourceOverlay
 	request.GoSourceDigest = virtualModule.GoSourceDigest
@@ -1180,8 +1180,8 @@ func (s *AnnotatorService) typeBuildRequest(virtualModule *annotator_dto.Virtual
 //
 // Takes options (*annotationOptions) which supply the universe and resolver.
 //
-// Returns inspector_dto.TypeBuildRequest which has no overlay.
-func (s *AnnotatorService) typeLoadRequest(options *annotationOptions) inspector_dto.TypeBuildRequest {
+// Returns *inspector_dto.TypeBuildRequest which has no overlay.
+func (s *AnnotatorService) typeLoadRequest(options *annotationOptions) *inspector_dto.TypeBuildRequest {
 	var universe inspector_dto.UniverseKey
 	if options != nil {
 		universe = options.typeUniverse
@@ -1190,7 +1190,7 @@ func (s *AnnotatorService) typeLoadRequest(options *annotationOptions) inspector
 	if resolver := s.getEffectiveResolver(options); resolver != nil && s.typeInspectorConfig != nil {
 		loaderConfig = s.typeInspectorConfig(resolver.GetBaseDir(), resolver.GetModuleName())
 	}
-	return inspector_dto.TypeBuildRequest{Overlay: nil, Universe: universe, GoSourceDigest: "", GoSourceHashes: nil, Config: loaderConfig}
+	return &inspector_dto.TypeBuildRequest{Overlay: nil, Universe: universe, GoSourceDigest: "", GoSourceHashes: nil, Config: loaderConfig}
 }
 
 // collectOriginalGoFilesWithResolver reads the project's Go sources.

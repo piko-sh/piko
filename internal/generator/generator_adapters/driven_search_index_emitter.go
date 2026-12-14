@@ -33,13 +33,16 @@ import (
 	"piko.sh/piko/internal/generator/generator_domain"
 	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/search/search_domain"
-	"piko.sh/piko/internal/search/search_schema/search_schema_gen"
+	"piko.sh/piko/internal/search/search_dto"
 	"piko.sh/piko/internal/typefacts"
 )
 
 const (
 	// printerTabwidth is the tab width used by the Go printer.
 	printerTabwidth = 4
+
+	// searchIndexFileExtension is the file suffix of the binary search index files.
+	searchIndexFileExtension = ".bin"
 )
 
 // DrivenSearchIndexEmitter stages a collection's search indexes and the Go wrapper that
@@ -50,9 +53,6 @@ type DrivenSearchIndexEmitter struct {
 
 	// moduleName is the Go module name from go.mod.
 	moduleName string
-
-	// manifestFormat specifies the output format: "flatbuffers" or "json".
-	manifestFormat string
 }
 
 // NewDrivenSearchIndexEmitter creates a new search index emitter instance.
@@ -60,19 +60,16 @@ type DrivenSearchIndexEmitter struct {
 // Takes indexBuilder (search_domain.IndexBuilderPort) which builds the search index
 // entries.
 // Takes moduleName (string) which specifies the Go module being documented.
-// Takes manifestFormat (string) which defines the output format for the index.
 //
 // Returns *DrivenSearchIndexEmitter which is configured and ready to emit search index
 // files.
 func NewDrivenSearchIndexEmitter(
 	indexBuilder search_domain.IndexBuilderPort,
 	moduleName string,
-	manifestFormat string,
 ) *DrivenSearchIndexEmitter {
 	return &DrivenSearchIndexEmitter{
-		indexBuilder:   indexBuilder,
-		moduleName:     moduleName,
-		manifestFormat: manifestFormat,
+		indexBuilder: indexBuilder,
+		moduleName:   moduleName,
 	}
 }
 
@@ -100,13 +97,13 @@ func (e *DrivenSearchIndexEmitter) EmitSearchIndex(
 	var fastIndexGenerated, smartIndexGenerated bool
 
 	for _, mode := range modes {
-		var searchMode search_schema_gen.SearchMode
+		var searchMode search_dto.SearchMode
 		switch mode {
 		case "fast":
-			searchMode = search_schema_gen.SearchModeFast
+			searchMode = search_dto.SearchModeFast
 			fastIndexGenerated = true
 		case "smart":
-			searchMode = search_schema_gen.SearchModeSmart
+			searchMode = search_dto.SearchModeSmart
 			smartIndexGenerated = true
 		default:
 			return nil, fmt.Errorf("unknown search mode: %s (valid: fast, smart)", mode)
@@ -132,7 +129,7 @@ func (e *DrivenSearchIndexEmitter) EmitSearchIndex(
 // Takes collectionName (string) which names the collection to index.
 // Takes items ([]collection_dto.ContentItem) which holds the content to index.
 // Takes collectionDir (string) which is the staged collection directory.
-// Takes mode (search_schema_gen.SearchMode) which sets the indexing method.
+// Takes mode (search_dto.SearchMode) which sets the indexing method.
 //
 // Returns generator_domain.StagedFile which is the staged index file.
 // Returns error when the mode is not supported or index building fails.
@@ -141,26 +138,20 @@ func (e *DrivenSearchIndexEmitter) emitModeIndex(
 	collectionName string,
 	items []collection_dto.ContentItem,
 	collectionDir string,
-	mode search_schema_gen.SearchMode,
+	mode search_dto.SearchMode,
 ) (generator_domain.StagedFile, error) {
-	fileExt := ".bin"
-	if e.manifestFormat == "json" {
-		fileExt = ".json"
-	}
-
 	var fileName string
 	switch mode {
-	case search_schema_gen.SearchModeFast:
-		fileName = "search_fast" + fileExt
-	case search_schema_gen.SearchModeSmart:
-		fileName = "search_smart" + fileExt
+	case search_dto.SearchModeFast:
+		fileName = "search_fast" + searchIndexFileExtension
+	case search_dto.SearchModeSmart:
+		fileName = "search_smart" + searchIndexFileExtension
 	default:
 		return generator_domain.StagedFile{}, fmt.Errorf("unsupported search mode: %d", mode)
 	}
 
 	config := search_domain.DefaultIndexBuildConfig()
 	config.AnalysisMode = mode
-	config.Format = e.manifestFormat
 
 	indexData, err := e.indexBuilder.BuildIndex(ctx, collectionName, items, mode, config)
 	if err != nil {
@@ -170,32 +161,20 @@ func (e *DrivenSearchIndexEmitter) emitModeIndex(
 	return generator_domain.StagedFile{Path: path.Join(collectionDir, fileName), Content: indexData}, nil
 }
 
-// generateGoWrapper creates Go source code for a collection and search index wrapper
-// using AST-based code generation for deterministic output.
+// generateGoWrapper generates Go code that embeds and registers a collection and its
+// indexes.
 //
-// The generated file:
-//   - Uses //go:embed to embed data.bin and search_{mode}.bin files
-//   - Registers all blobs with the runtime in init()
-//   - Conditionally includes search indexes based on what was generated
+// Takes packageName (string) which names the generated Go package.
+// Takes collectionName (string) which identifies the collection at runtime.
+// Takes hasFast (bool) which selects the fast index.
+// Takes hasSmart (bool) which selects the smart index.
 //
-// Takes packageName (string) which is the package clause for the generated file, already
-// reduced to a legal Go package name by collectionPackageName.
-// Takes collectionName (string) which is the raw registry key the runtime registers the
-// blobs under.
-// Takes hasFast (bool) which indicates whether to include fast search index.
-// Takes hasSmart (bool) which indicates whether to include smart search index.
-//
-// Returns ([]byte, error) containing the formatted Go source code or an error.
-func (e *DrivenSearchIndexEmitter) generateGoWrapper(packageName, collectionName string, hasFast, hasSmart bool) ([]byte, error) {
-	fileExt := ".bin"
-	if e.manifestFormat == "json" {
-		fileExt = ".json"
-	}
-
+// Returns []byte which holds the formatted Go source.
+// Returns error when printing or formatting the source fails.
+func (*DrivenSearchIndexEmitter) generateGoWrapper(packageName, collectionName string, hasFast, hasSmart bool) ([]byte, error) {
 	config := goWrapperConfig{
 		packageName:    packageName,
 		collectionName: collectionName,
-		fileExtension:  fileExt,
 		hasFast:        hasFast,
 		hasSmart:       hasSmart,
 	}
@@ -210,9 +189,6 @@ type goWrapperConfig struct {
 
 	// collectionName is the name used to register the collection blob.
 	collectionName string
-
-	// fileExtension is the file suffix for generated embed files (e.g. ".gz").
-	fileExtension string
 
 	// hasFast indicates whether to generate a fast search index.
 	hasFast bool
@@ -307,11 +283,11 @@ func buildGoWrapperVarDecls(config goWrapperConfig) []goast.Decl {
 	decls = append(decls, buildEmbedVarDecl("data.bin", "collectionBlob"))
 
 	if config.hasFast {
-		decls = append(decls, buildEmbedVarDecl("search_fast"+config.fileExtension, "searchFastBlob"))
+		decls = append(decls, buildEmbedVarDecl("search_fast"+searchIndexFileExtension, "searchFastBlob"))
 	}
 
 	if config.hasSmart {
-		decls = append(decls, buildEmbedVarDecl("search_smart"+config.fileExtension, "searchSmartBlob"))
+		decls = append(decls, buildEmbedVarDecl("search_smart"+searchIndexFileExtension, "searchSmartBlob"))
 	}
 
 	return decls

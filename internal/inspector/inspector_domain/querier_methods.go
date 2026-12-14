@@ -106,7 +106,7 @@ func (ti *TypeQuerier) findMethod(
 	searcher := msPool.Get()
 	defer msPool.Put(searcher)
 
-	resolvedBaseType, vouched := ti.ResolveCanonicalUnderlyingAST(baseType, canonical)
+	resolvedBaseType, vouched := ti.ResolveCanonicalUnderlyingAST(ctx, baseType, canonical)
 	if !vouched {
 		resolvedBaseType = ti.ResolveToUnderlyingAST(ctx, baseType, importerFilePath)
 		canonical = ""
@@ -196,7 +196,7 @@ func (ti *TypeQuerier) FindMethodReturnType(
 		return nil
 	}
 
-	if result := ti.tryGetOriginalMethodReturnType(defType, resolvedBaseType, methodName, importerPackagePath, importerFilePath); result != nil {
+	if result := ti.tryGetOriginalMethodReturnType(ctx, defType, resolvedBaseType, methodName, importerPackagePath, importerFilePath); result != nil {
 		return result
 	}
 
@@ -246,6 +246,7 @@ func (ti *TypeQuerier) searchMethodWithPointerRetry(
 // Returns goast.Expr which is the original method return type, or nil if the type cannot
 // be matched or the method is not found.
 func (ti *TypeQuerier) tryGetOriginalMethodReturnType(
+	ctx context.Context,
 	defType *inspector_dto.Type,
 	resolvedBaseType goast.Expr,
 	methodName, importerPackagePath, importerFilePath string,
@@ -258,7 +259,7 @@ func (ti *TypeQuerier) tryGetOriginalMethodReturnType(
 		return nil
 	}
 
-	baseNamed, _ := ti.ResolveExprToNamedType(resolvedBaseType, importerPackagePath, importerFilePath)
+	baseNamed, _ := ti.ResolveExprToNamedType(ctx, resolvedBaseType, importerPackagePath, importerFilePath)
 	if baseNamed == nil {
 		return nil
 	}

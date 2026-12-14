@@ -29,12 +29,12 @@ func TestRoutesByStrategy_MapsLocalesToPatterns(t *testing.T) {
 	t.Parallel()
 
 	testCases := []struct {
+		expected      map[string]string
 		name          string
 		strategy      string
 		basePattern   string
 		defaultLocale string
 		locales       []string
-		expected      map[string]string
 	}{
 		{
 			name:          "prefix prefixes every locale including the default",

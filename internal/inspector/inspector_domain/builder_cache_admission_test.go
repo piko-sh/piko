@@ -87,7 +87,7 @@ func TestPersistedTypeDataIsRejectedAndRebuilt(t *testing.T) {
 
 			rig.mockProvider.AssertExpectations(t)
 			rig.mockEncoder.AssertExpectations(t)
-			data, err := rig.typeData()
+			data, err := rig.typeData(t.Context())
 			require.NoError(t, err)
 			assert.Same(t, rebuilt, data)
 			assert.False(t, rig.lastPrepared.Stats().FromDiskCache)

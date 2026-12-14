@@ -22,7 +22,6 @@ package registry_test
 
 import (
 	"database/sql"
-	"strings"
 	"testing"
 	"time"
 
@@ -240,12 +239,13 @@ func insertFixtureData(t *testing.T, db *sql.DB, artefacts []fixtureArtefact, bl
 
 		meta := buildArtefactMetaFromFixture(art)
 
-		dataFbs := registry_schema.BuildArtefactMeta(meta)
+		dataPwk, err := registry_schema.EncodeArtefactMeta(meta)
+		require.NoError(t, err, "failed to encode artefact: %s", art.ID)
 
-		_, err := db.ExecContext(t.Context(), `
-			INSERT INTO artefact (id, source_path, created_at, updated_at, data_fbs)
+		_, err = db.ExecContext(t.Context(), `
+			INSERT INTO artefact (id, source_path, created_at, updated_at, data_pwk)
 			VALUES (?, ?, ?, ?, ?)`,
-			art.ID, art.SourcePath, art.CreatedAt, art.UpdatedAt, dataFbs)
+			art.ID, art.SourcePath, art.CreatedAt, art.UpdatedAt, dataPwk)
 		require.NoError(t, err, "failed to insert artefact: %s", art.ID)
 
 		for _, v := range art.Variants {
@@ -264,22 +264,14 @@ func insertFixtureData(t *testing.T, db *sql.DB, artefacts []fixtureArtefact, bl
 			}
 		}
 
-		for _, p := range art.Profiles {
-			dependsOnJSON := "[]"
-			if len(p.DependsOn) > 0 {
-				dependsOnJSON = `["` + joinStrings(p.DependsOn, `","`) + `"]`
-			}
-
-			tagsJSON := "{}"
-			if len(p.Tags) > 0 {
-				tagsJSON = buildTagsJSON(p.Tags)
-			}
-
-			_, err := db.ExecContext(t.Context(), `
-				INSERT INTO desired_profile (artefact_id, name, capability_name, priority, depends_on_json, tags_json)
-				VALUES (?, ?, ?, ?, ?, ?)`,
-				art.ID, p.Name, p.CapabilityName, p.Priority, dependsOnJSON, tagsJSON)
-			require.NoError(t, err, "failed to insert desired profile: %s/%s", art.ID, p.Name)
+		for _, profile := range meta.DesiredProfiles {
+			settings, err := registry_schema.EncodeProfileSettings(&profile.Profile)
+			require.NoError(t, err, "failed to encode desired profile: %s/%s", art.ID, profile.Name)
+			_, err = db.ExecContext(t.Context(), `
+				INSERT INTO desired_profile (artefact_id, name, capability_name, priority, profile_pwk)
+				VALUES (?, ?, ?, ?, ?)`,
+				art.ID, profile.Name, profile.Profile.CapabilityName, string(profile.Profile.Priority), settings)
+			require.NoError(t, err, "failed to insert desired profile: %s/%s", art.ID, profile.Name)
 		}
 	}
 }
@@ -328,34 +320,4 @@ func buildArtefactMetaFromFixture(art fixtureArtefact) *registry_dto.ArtefactMet
 	}
 
 	return meta
-}
-
-func joinStrings(strs []string, sep string) string {
-	if len(strs) == 0 {
-		return ""
-	}
-	var result strings.Builder
-	result.WriteString(strs[0])
-	for i := 1; i < len(strs); i++ {
-		result.WriteString(sep + strs[i])
-	}
-	return result.String()
-}
-
-func buildTagsJSON(tags map[string]string) string {
-	if len(tags) == 0 {
-		return "{}"
-	}
-	var result strings.Builder
-	result.WriteString("{")
-	first := true
-	for k, v := range tags {
-		if !first {
-			result.WriteString(", ")
-		}
-		result.WriteString(`"` + k + `": "` + v + `"`)
-		first = false
-	}
-	result.WriteString("}")
-	return result.String()
 }

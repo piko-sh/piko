@@ -160,8 +160,8 @@ type DataLoaderRegistryAdapter struct {
 	// A heavy page reads hundreds of icons per request, and each otter lookup hashes the
 	// key, updates its read buffers and checks expiry. An entry is only served from the
 	// snapshot until otter would refresh or expire it, so a read past that time goes to
-	// otter (and its loader) and the result is copied into a new snapshot.
-	// ClearSvgCache drops entries, and the map is capped at svgSnapshotMaxEntries.
+	// otter (and its loader) and the result is copied into a new snapshot. ClearSvgCache
+	// drops entries, and the map is capped at svgSnapshotMaxEntries.
 	svgSnapshot atomic.Pointer[map[string]svgSnapshotEntry]
 
 	// artefactServePathCache caches resolved serve paths for artefacts.

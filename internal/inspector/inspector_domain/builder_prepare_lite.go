@@ -32,16 +32,15 @@ import (
 )
 
 // PrepareLite parses the overlay without invoking the Go toolchain and reuses results for
-// identical overlay contents.
+// identical overlays.
 //
-// Takes request (inspector_dto.TypeBuildRequest) which carries the overlay.
+// Takes request (*inspector_dto.TypeBuildRequest) which supplies the overlay.
 //
 // Returns *PreparedTypes which holds the lite build.
-// Returns error when the LiteBuilder is not set up, the build fails, or type data cannot
-// be retrieved.
+// Returns error when lite mode is unavailable or the build fails.
 //
-// Concurrency: Serialises lite builds independently of full builds.
-func (m *TypeBuilder) PrepareLite(ctx context.Context, request inspector_dto.TypeBuildRequest) (*PreparedTypes, error) {
+// Concurrency: Lite builds run one at a time independently of full builds.
+func (m *TypeBuilder) PrepareLite(ctx context.Context, request *inspector_dto.TypeBuildRequest) (*PreparedTypes, error) {
 	m.liteMu.Lock()
 	defer m.liteMu.Unlock()
 
@@ -59,16 +58,14 @@ func (m *TypeBuilder) PrepareLite(ctx context.Context, request inspector_dto.Typ
 	if err != nil {
 		return nil, fmt.Errorf("lite build failed: %w", err)
 	}
-	typeData := build.TypeData()
-
-	prepared := newLayeredPreparedTypes(liteKey, typeData, build.Querier(), inspector_dto.BuildStats{
-		GoListInvocations: 0, PackagesEncoded: len(build.overlay.packages),
-		PackagesReused: len(m.liteBuilder.stdlibLayer.packages), OverlayFilesParsed: len(request.Overlay),
+	prepared := newLayeredPreparedTypes(liteKey, build.packages, build.Querier(), inspector_dto.BuildStats{
+		GoListInvocations: 0, PackagesEncoded: build.overlay.packages.Len(),
+		PackagesReused: m.liteBuilder.stdlibLayer.packages.Len(), OverlayFilesParsed: len(request.Overlay),
 		ParseDuration: 0, LoadDuration: 0, EncodeDuration: 0, ValidateDuration: 0, FromDiskCache: false,
 		ExportDecodes: 0, PackagesTypeChecked: 0, FromSession: false,
 	}, preparedLayers{view: m.liteBuilder.stdlibLayer, module: build.overlay, moduleKeys: nil, storeKey: ""})
 	m.remember(ctx, prepared)
-	l.Internal(ctx, "[INSPECTOR-LITE] Lite build complete.", logger_domain.Int("package_count", len(typeData.Packages)))
+	l.Internal(ctx, "[INSPECTOR-LITE] Lite build complete.", logger_domain.Int("package_count", build.packages.Len()))
 	return prepared, nil
 }
 

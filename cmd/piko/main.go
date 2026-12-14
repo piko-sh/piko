@@ -19,8 +19,11 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"piko.sh/piko/cmd/piko/internal/cli"
 	"piko.sh/piko/cmd/piko/internal/wizard"
@@ -31,52 +34,66 @@ import (
 	_ "piko.sh/piko/wdk/logger/logger_otel_sdk"
 )
 
-// main is the entry point that dispatches subcommands or shows the welcome message.
+// main runs the requested subcommand or shows the welcome message.
+//
+// An interrupt or SIGTERM cancels commands that use the signal context, including
+// child Go processes started by the build and generation commands.
 func main() {
 	sonicjson.New().Activate()
 
-	if len(os.Args) > 1 {
-		subcommand := os.Args[1]
-
-		switch subcommand {
-		case "new":
-			os.Exit(wizard.Run())
-		case "fmt":
-			os.Exit(cli.RunFmt(os.Args[2:]))
-		case "explain":
-			os.Exit(cli.RunExplain(os.Args[2:]))
-		case "agents":
-			os.Exit(cli.RunAgents(Version, os.Args[2:]))
-		case "extract":
-			os.Exit(cli.RunExtract(os.Args[2:]))
-		case "inspect":
-			os.Exit(cli.RunInspect(os.Args[2:]))
-		case "profile":
-			os.Exit(cli.RunProfile(os.Args[2:]))
-		case "generate":
-			os.Exit(cli.RunGenerate(os.Args[2:]))
-		case "build":
-			os.Exit(cli.RunBuild(os.Args[2:]))
-		case "dev":
-			os.Exit(cli.RunDev(os.Args[2:]))
-		case "dev-i":
-			os.Exit(cli.RunDevInterpreted(os.Args[2:]))
-		case "get", "describe", "info", "watch", "diagnostics", "tui", "profiling", "watchdog":
-			os.Exit(cli.RunCommand(subcommand, os.Args[2:]))
-		case "version", "--version":
-			fmt.Printf("piko %s\n", Version)
-			os.Exit(0)
-		case "help", "-h", "--help":
-			printUsage()
-			os.Exit(0)
-		default:
-			_, _ = fmt.Fprintf(os.Stderr, "Unknown subcommand: %s\n\n", subcommand)
-			printUsage()
-			os.Exit(1)
-		}
+	if len(os.Args) < 2 {
+		printMOTD()
+		return
 	}
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	exitCode := runSubcommand(ctx, os.Args[1], os.Args[2:])
+	stop()
+	os.Exit(exitCode)
+}
 
-	printMOTD()
+// runSubcommand dispatches a Piko command and prints usage for an unknown command.
+//
+// Takes subcommand (string) which names the subcommand.
+// Takes arguments ([]string) which are the arguments after the subcommand.
+//
+// Returns int which is the process exit code.
+func runSubcommand(ctx context.Context, subcommand string, arguments []string) int {
+	switch subcommand {
+	case "new":
+		return wizard.Run()
+	case "fmt":
+		return cli.RunFmtWithIO(ctx, arguments, os.Stdout, os.Stderr)
+	case "explain":
+		return cli.RunExplain(arguments, os.Stdout, os.Stderr)
+	case "agents":
+		return cli.RunAgents(Version, arguments)
+	case "extract":
+		return cli.RunExtractWithIO(arguments, os.Stdout, os.Stderr)
+	case "inspect":
+		return cli.RunInspectWithIO(ctx, arguments, os.Stdout, os.Stderr)
+	case "profile":
+		return cli.RunProfileWithIO(arguments, os.Stdout, os.Stderr)
+	case "generate":
+		return cli.RunGenerateWithIO(ctx, arguments, os.Stdout, os.Stderr)
+	case "build":
+		return cli.RunBuildWithIO(ctx, arguments, os.Stdout, os.Stderr)
+	case "dev":
+		return cli.RunDevWithIO(ctx, arguments, os.Stdout, os.Stderr)
+	case "dev-i":
+		return cli.RunDevInterpretedWithIO(ctx, arguments, os.Stdout, os.Stderr)
+	case "get", "describe", "info", "watch", "diagnostics", "tui", "profiling", "watchdog":
+		return cli.RunCommandWithIO(ctx, subcommand, arguments, os.Stdout, os.Stderr)
+	case "version", "--version":
+		fmt.Printf("piko %s\n", Version)
+		return 0
+	case "help", "-h", "--help":
+		printUsage()
+		return 0
+	default:
+		_, _ = fmt.Fprintf(os.Stderr, "Unknown subcommand: %s\n\n", subcommand)
+		printUsage()
+		return 1
+	}
 }
 
 // printMOTD writes a friendly welcome message with available commands.
@@ -87,10 +104,10 @@ Getting Started:
   new           Create a new Piko project
 
 Project Commands:
-  fmt           Format Piko template files (.pk)
+  fmt           Format Piko template (.pk) and schema (.pwk) files
   explain       Explain a diagnostic code, such as T141
   extract       Extract Go package symbols for the pipit interpreter (dev-i)
-  inspect       Inspect FlatBuffers binary files
+  inspect       Inspect compiled binary files and schema frames as JSON
   agents        Configure AI coding tools with Piko knowledge
   profile       Profile a live server under load (CPU, memory, mutex, blocking)
 
@@ -130,14 +147,18 @@ Usage:
 func printUsageCommands() {
 	_, _ = fmt.Fprint(os.Stderr, `Project Commands:
   new           Create a new Piko project (interactive wizard)
-  generate      Generate assets and the manifest (go run ./cmd/generator all)
-  build         Generate then compile a self-contained production binary (--no-embed for file-based)
+  generate      Generate assets, the manifest, SQL and schema code (go run ./cmd/generator [mode])
+                Modes: all (default), manifest, assets, sql, schemas
+                --accept-breaking accepts a schema change that breaks its snapshot (all, schemas)
+  build         Generate then compile a self-contained production binary (--no-embed for file-based,
+                --accept-breaking to accept a breaking schema change)
   dev           Generate then run the dev server
   dev-i         Generate then run the dev server in interpreted mode
-  fmt           Format Piko template files (.pk)
-  explain       Explain a diagnostic code from build output, such as T141 (piko explain T141)
+  fmt           Format Piko template (.pk) and Periwinkle schema (.pwk) files
+  explain       Explain a diagnostic code from build output, such as T141 or S005 (piko explain T141)
   extract       Extract Go package symbols for the pipit interpreter (dev-i)
-  inspect       Inspect FlatBuffers binary files (manifest, i18n, collection, search, bytecode)
+  inspect       Inspect compiled binary files as JSON (manifest, i18n, collection, search, artefact, bytecode, wal),
+                or a frame of one of your schemas (--schema <schema>)
   agents        Configure AI tools with Piko knowledge (Claude Code, Codex, Cursor, etc.)
   profile       Profile a live server under load (CPU, memory, mutex, blocking)
 
@@ -177,7 +198,11 @@ func printUsageExamples() {
 	_, _ = fmt.Fprint(os.Stderr, `Examples:
   piko new                                 # Create a new Piko project
   piko fmt -w -r ./components              # Format all .pk files recursively
+  piko fmt -w -r ./schemas                 # Format all .pwk schema files recursively
+  piko generate schemas                    # Generate Go packages from schemas/
+  piko generate schemas --accept-breaking  # Accept a breaking schema change
   piko explain T141                        # Explain a diagnostic code
+  piko explain P050                        # Find where a Periwinkle code is explained
   piko explain                             # List every diagnostic code
   piko get health                          # Show health status
   piko get health Liveness                 # Show only Liveness probe
@@ -199,8 +224,9 @@ func printUsageExamples() {
 
   piko agents install                       # Configure AI tools with Piko knowledge
   piko agents                               # Show available agents subcommands
-  piko inspect manifest dist/manifest.bin  # Inspect a manifest binary
+  piko inspect dist/manifest.bin            # Inspect a binary, detecting its type
   piko inspect bytecode <dir>/compiled/bytecode-x.bin  # Inspect emitted bytecode
+  piko inspect --schema schemas/order.pwk order.bin    # Decode a frame of your own schema
 
   piko profile http://localhost:8080/      # Profile a live server under load
   piko profile http://localhost:8080/ --focus "render"  # Focus on render functions

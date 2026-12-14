@@ -37,6 +37,7 @@ source "$(dirname "$0")/../lib/init.sh"
 readonly MODULES=(
     "db-seagull-sqlite|tests/integration/db_seagull_sqlite|-"
     "interpreted-runner|tests/integration/interpreted_runner|-"
+    "pwk-schemas|tests/integration/pwk_schemas|-"
     "storage|tests/integration/storage|integration"
 )
 

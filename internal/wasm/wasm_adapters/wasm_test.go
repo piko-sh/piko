@@ -21,12 +21,14 @@ package wasm_adapters
 import (
 	"context"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/inspector/inspector_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/wasm/wasm_dto"
 )
@@ -353,6 +355,7 @@ func TestInMemoryRegisterEmitter(t *testing.T) {
 }
 
 func TestStdlibLoader(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	t.Run("Load returns error without load function", func(t *testing.T) {
@@ -362,7 +365,7 @@ func TestStdlibLoader(t *testing.T) {
 		data, err := loader.Load()
 		require.Error(t, err)
 		assert.Nil(t, data)
-		assert.Contains(t, err.Error(), "no load function configured")
+		assert.ErrorIs(t, err, errStdlibLoadFuncMissing)
 	})
 
 	t.Run("Load returns error without decoder", func(t *testing.T) {
@@ -377,7 +380,7 @@ func TestStdlibLoader(t *testing.T) {
 		data, err := loader.Load()
 		require.Error(t, err)
 		assert.Nil(t, data)
-		assert.Contains(t, err.Error(), "no decoder configured")
+		assert.ErrorIs(t, err, errStdlibDecoderMissing)
 	})
 
 	t.Run("Load returns error when load function fails", func(t *testing.T) {
@@ -402,7 +405,7 @@ func TestStdlibLoader(t *testing.T) {
 			WithLoadFunc(func() ([]byte, error) {
 				return []byte("raw"), nil
 			}),
-			WithDecoder(func(_ []byte) (*inspector_dto.TypeData, error) {
+			WithDecoder(func(_ []byte) (inspector_domain.PackageSet, error) {
 				return nil, errors.New("decode failed")
 			}),
 		)
@@ -427,14 +430,17 @@ func TestStdlibLoader(t *testing.T) {
 			WithLoadFunc(func() ([]byte, error) {
 				return []byte("raw"), nil
 			}),
-			WithDecoder(func(_ []byte) (*inspector_dto.TypeData, error) {
-				return expected, nil
+			WithDecoder(func(_ []byte) (inspector_domain.PackageSet, error) {
+				return inspector_domain.NewPackageSet(expected), nil
 			}),
 		)
 
 		data, err := loader.Load()
 		require.NoError(t, err)
-		assert.Equal(t, expected, data)
+		materialised, err := inspector_domain.MaterialiseTypeData(ctx, data.Packages())
+		require.NoError(t, err)
+		assert.Same(t, expected, materialised)
+		assert.ElementsMatch(t, []string{"fmt", "strings"}, slices.Collect(data.Paths()))
 	})
 
 	t.Run("Load caches data on second call", func(t *testing.T) {
@@ -452,8 +458,8 @@ func TestStdlibLoader(t *testing.T) {
 				callCount++
 				return []byte("raw"), nil
 			}),
-			WithDecoder(func(_ []byte) (*inspector_dto.TypeData, error) {
-				return expected, nil
+			WithDecoder(func(_ []byte) (inspector_domain.PackageSet, error) {
+				return inspector_domain.NewPackageSet(expected), nil
 			}),
 		)
 
@@ -462,7 +468,7 @@ func TestStdlibLoader(t *testing.T) {
 		data2, err2 := loader.Load()
 		require.NoError(t, err2)
 
-		assert.Equal(t, data1, data2)
+		assert.Same(t, data1, data2)
 		assert.Equal(t, 1, callCount)
 	})
 
@@ -473,13 +479,13 @@ func TestStdlibLoader(t *testing.T) {
 			WithLoadFunc(func() ([]byte, error) {
 				return []byte("raw"), nil
 			}),
-			WithDecoder(func(_ []byte) (*inspector_dto.TypeData, error) {
-				return &inspector_dto.TypeData{
+			WithDecoder(func(_ []byte) (inspector_domain.PackageSet, error) {
+				return inspector_domain.NewPackageSet(&inspector_dto.TypeData{
 					Packages: map[string]*inspector_dto.Package{
 						"fmt":     {},
 						"strings": {},
 					},
-				}, nil
+				}), nil
 			}),
 		)
 

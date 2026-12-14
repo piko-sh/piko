@@ -31,6 +31,7 @@ import (
 	"github.com/cespare/xxhash/v2"
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
+	"piko.sh/piko/internal/framecompress"
 	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/logger/logger_domain"
 )
@@ -241,7 +242,13 @@ func (r *PageOutputReuse) load(ctx context.Context) pageOutputRecords {
 		l.Warn(ctx, "Cannot read the page output ledger; every page is regenerated", logger_domain.Error(err))
 		return pageOutputRecords{}
 	}
-	records, err := decodePageOutputLedger(data, r.maxRecords)
+	frame, err := decompressLedger(data)
+	if err != nil {
+		l.Warn(ctx, "Ignoring a page output ledger that cannot be decompressed; every page is regenerated",
+			logger_domain.Error(err))
+		return pageOutputRecords{}
+	}
+	records, err := decodePageOutputLedger(frame, r.maxRecords)
 	if err != nil {
 		l.Warn(ctx, "Ignoring an invalid page output ledger; every page is regenerated", logger_domain.Error(err))
 		return pageOutputRecords{}
@@ -297,7 +304,15 @@ func (r *PageOutputReuse) install(ctx context.Context, records pageOutputRecords
 	r.records = records
 	r.loaded = true
 	r.mu.Unlock()
-	if err := r.store.WriteLedger(ctx, encodePageOutputLedger(records)); err != nil {
+	frame, err := encodePageOutputLedger(records, r.maxRecords)
+	if err != nil {
+		return err
+	}
+	stored, err := compressLedger(frame)
+	if err != nil {
+		return err
+	}
+	if err := r.store.WriteLedger(ctx, stored); err != nil {
 		return fmt.Errorf("writing the page output ledger: %w", err)
 	}
 	return nil
@@ -555,4 +570,44 @@ func boundPageOutputRecords(records pageOutputRecords, limit int) int {
 		delete(records, key)
 	}
 	return len(dropped)
+}
+
+// newLedgerCodec creates the codec the persisted ledger is compressed and read with.
+//
+// The ledger is read once and written once per build, so each use creates its own codec
+// and closes it straight away.
+//
+// Returns *framecompress.Codec which the caller must close.
+func newLedgerCodec() *framecompress.Codec {
+	return framecompress.New(pageOutputLedgerDefault.Limits(), framecompress.WithMaxIdleCodecs(0))
+}
+
+// compressLedger compresses an encoded ledger frame for storage.
+//
+// Takes frame ([]byte) which is the encoded ledger.
+//
+// Returns []byte which is the data to store.
+// Returns error when the frame cannot be compressed.
+func compressLedger(frame []byte) ([]byte, error) {
+	codec := newLedgerCodec()
+	stored, err := codec.Encode(frame)
+	if err := errors.Join(err, codec.Close()); err != nil {
+		return nil, fmt.Errorf("compressing the page output ledger: %w", err)
+	}
+	return stored, nil
+}
+
+// decompressLedger reads the ledger frame held in stored data, compressed or plain.
+//
+// Takes data ([]byte) which is the stored ledger.
+//
+// Returns []byte which is the ledger frame.
+// Returns error when the data cannot be decompressed.
+func decompressLedger(data []byte) ([]byte, error) {
+	codec := newLedgerCodec()
+	frame, err := codec.Decode(data)
+	if err := errors.Join(err, codec.Close()); err != nil {
+		return nil, fmt.Errorf("decompressing the page output ledger: %w", err)
+	}
+	return frame, nil
 }

@@ -340,10 +340,10 @@ func Test_parseTaskAttemptField(t *testing.T) {
 		assert.Equal(t, 5, task.Attempt)
 	})
 
-	t.Run("float64 type", func(t *testing.T) {
+	t.Run("int64 type", func(t *testing.T) {
 		t.Parallel()
 		task := &orchestrator_domain.Task{}
-		payload := map[string]any{"attempt": float64(3)}
+		payload := map[string]any{"attempt": int64(3)}
 		parseTaskAttemptField(payload, task)
 		assert.Equal(t, 3, task.Attempt)
 	})
@@ -385,19 +385,19 @@ func Test_parseTaskConfigField(t *testing.T) {
 		assert.Equal(t, tc, task.Config)
 	})
 
-	t.Run("map type with float64 fields", func(t *testing.T) {
+	t.Run("map type with int64 fields", func(t *testing.T) {
 		t.Parallel()
 		task := &orchestrator_domain.Task{}
 		payload := map[string]any{
 			"config": map[string]any{
-				"priority":    float64(orchestrator_domain.PriorityHigh),
-				"timeout":     float64(30 * time.Second),
-				"max_retries": float64(5),
+				"priority":    int64(orchestrator_domain.PriorityHigh),
+				"timeout":     int64(30 * time.Second),
+				"max_retries": int64(5),
 			},
 		}
 		d.parseTaskConfigField(payload, task)
 		assert.Equal(t, orchestrator_domain.PriorityHigh, task.Config.Priority)
-		assert.Equal(t, time.Duration(int64(float64(30*time.Second))), task.Config.Timeout)
+		assert.Equal(t, 30*time.Second, task.Config.Timeout)
 		assert.Equal(t, 5, task.Config.MaxRetries)
 	})
 
@@ -428,9 +428,9 @@ func Test_parseTaskConfig(t *testing.T) {
 	t.Run("all fields present", func(t *testing.T) {
 		t.Parallel()
 		configMap := map[string]any{
-			"priority":    float64(2),
-			"timeout":     float64(1000000000),
-			"max_retries": float64(3),
+			"priority":    int64(2),
+			"timeout":     int64(1000000000),
+			"max_retries": 3,
 		}
 		result := d.parseTaskConfig(configMap)
 		assert.Equal(t, orchestrator_domain.TaskPriority(2), result.Priority)
@@ -447,7 +447,7 @@ func Test_parseTaskConfig(t *testing.T) {
 	t.Run("partial fields", func(t *testing.T) {
 		t.Parallel()
 		configMap := map[string]any{
-			"priority": float64(1),
+			"priority": int64(1),
 		}
 		result := d.parseTaskConfig(configMap)
 		assert.Equal(t, orchestrator_domain.TaskPriority(1), result.Priority)
@@ -483,8 +483,8 @@ func Test_refPayload_RoundTrip(t *testing.T) {
 	assert.Equal(t, original.Attempt, restored.Attempt)
 	assert.Equal(t, original.Config.Priority, restored.Config.Priority)
 
-	decoded, err := d.taskFromPayload(t.Context(), map[string]any{"id": "json", "attempt": float64(3), "priority": float64(2)})
-	require.NoError(t, err, "a reference that crossed a JSON bus decodes")
+	decoded, err := d.taskFromPayload(t.Context(), map[string]any{"id": "bus", "attempt": int64(3), "priority": int64(2)})
+	require.NoError(t, err, "a reference that crossed an event bus decodes")
 	assert.Equal(t, 3, decoded.Attempt)
 	assert.Equal(t, orchestrator_domain.TaskPriority(2), decoded.Config.Priority)
 }

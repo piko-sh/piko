@@ -23,14 +23,15 @@ import (
 	"strings"
 
 	"piko.sh/piko/internal/pathutil"
+	"piko.sh/piko/internal/schemagen/schemagen_dto"
 	"piko.sh/piko/internal/sourceset/sourceset_dto"
 )
 
 // IsRelevant reports whether a change to a project file matters to the watcher.
 //
 // Relevant files include the type universe files, non-test Go sources, assets, template
-// entry points, component .pkc files and locale JSON files. Editor temporary files are
-// ignored.
+// entry points, component .pkc files, locale JSON files and schema .pwk files. Editor
+// temporary files are ignored.
 //
 // Takes relPath (string) which identifies the project-relative file using either path
 // separator.
@@ -75,8 +76,67 @@ func (c *Classifier) IsCoreSource(relPath string) bool {
 	return c.isSourceOfKind(relPath, ext)
 }
 
-// isSourceOfKind reports whether a file is an entry-point .pk, a component .pkc or a
-// locale .json, by extension and directory.
+// IsSchemaSource identifies visible Periwinkle source files in the schemas directory,
+// including shared files in directories whose names start with an underscore.
+//
+// Takes relPath (string) which identifies the project-relative file using either path
+// separator.
+//
+// Returns bool which is true for a schema file.
+func (c *Classifier) IsSchemaSource(relPath string) bool {
+	relPath, ok := normaliseRelPath(relPath)
+	if !ok || IsTemporaryFile(relPath) {
+		return false
+	}
+	return c.isSchemaFile(relPath)
+}
+
+// SchemaPackageKey names the schema package a schema file belongs to.
+//
+// A file directly in the schemas directory is its own package and is keyed by its path
+// without the extension. A file in a subdirectory belongs to that directory's package. A
+// shared file is keyed by its own path, because it can affect any package that imports
+// it.
+//
+// Takes relPath (string) which identifies the project-relative schema file using either
+// path separator.
+//
+// Returns string which identifies the package, or the normalised path when the file is
+// not a schema.
+func (c *Classifier) SchemaPackageKey(relPath string) string {
+	normalised, ok := normaliseRelPath(relPath)
+	if !ok || !c.isSchemaFile(normalised) {
+		return relPath
+	}
+	if schemagen_dto.IsSharedSchemaPath(normalised[len(c.schemasDir)+1:]) {
+		return normalised
+	}
+	directory := path.Dir(normalised)
+	if directory == c.schemasDir {
+		return strings.TrimSuffix(normalised, schemagen_dto.SchemaFileExtension)
+	}
+	return directory
+}
+
+// isSchemaFile checks whether a normalised path names a visible or shared schema in the
+// schemas directory.
+//
+// Takes relPath (string) which is the normalised relative path.
+//
+// Returns bool which is true for a schema file.
+func (c *Classifier) isSchemaFile(relPath string) bool {
+	if !underDir(relPath, c.schemasDir) {
+		return false
+	}
+	relative := relPath[len(c.schemasDir)+1:]
+	return schemagen_dto.IsSchemaPath(relative) || schemagen_dto.IsSharedSchemaPath(relative)
+}
+
+// isSourceOfKind reports whether a file is an entry-point .pk, a component .pkc, a locale
+// .json or a schema .pwk, by extension and directory.
+//
+// Hidden schema files, such as the compatibility snapshot, are not sources. Shared files
+// in directories whose names start with an underscore are.
 //
 // Takes relPath (string) which is the file's relative path.
 // Takes ext (string) which is its lower-case extension.
@@ -90,6 +150,8 @@ func (c *Classifier) isSourceOfKind(relPath, ext string) bool {
 		return underDir(relPath, c.componentsDir)
 	case ".json":
 		return underDir(relPath, c.i18nDir)
+	case schemagen_dto.SchemaFileExtension:
+		return c.isSchemaFile(relPath)
 	}
 	return false
 }

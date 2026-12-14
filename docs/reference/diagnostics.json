@@ -17,6 +17,12 @@
       "slug": "rendering",
       "prefix": "R0",
       "introduction": "Render diagnostics appear in the server log. A nil read or an out-of-range index produces a zero value. Each diagnostic explains how rendering proceeds."
+    },
+    {
+      "name": "Schemas",
+      "slug": "schemas",
+      "prefix": "S0",
+      "introduction": "Piko reports these codes when it finds schemas, checks compatibility and generates Go packages."
     }
   ],
   "codes": [
@@ -1334,6 +1340,141 @@
       "summary": "A \u003cpiko:element :is\u003e expression resolved to a reserved tag.",
       "detail": "\u003cpiko:element\u003e cannot render piko:partial, piko:slot or piko:element, so the element is skipped.",
       "fix": "Use a plain HTML tag name, or use \u003cpiko:partial\u003e for partials.",
+      "severities": [
+        "error"
+      ]
+    },
+    {
+      "code": "S001",
+      "name": "LayoutAmbiguous",
+      "family": "Schemas",
+      "title": "Schema files do not form one package",
+      "summary": "Several schemas in one directory do not form a lineage.",
+      "detail": "Each subdirectory of schemas/ generates one package. Piko skips a directory that mixes numbered revisions with other schemas or contains several unversioned schemas.",
+      "fix": "Move unrelated schemas into separate directories or to the top of schemas/. For revisions of one schema, use names such as v1_initial.pwk and v2_title.pwk.",
+      "severities": [
+        "error"
+      ]
+    },
+    {
+      "code": "S002",
+      "name": "PackageConflict",
+      "family": "Schemas",
+      "title": "Two schemas generate into one directory",
+      "summary": "A top-level schema and a directory both define the same package.",
+      "detail": "For example, schemas/order.pwk generates into schemas/order/. If that directory contains another schema, Piko skips both inputs.",
+      "fix": "Rename the file or directory so each package has a distinct output path.",
+      "severities": [
+        "error"
+      ]
+    },
+    {
+      "code": "S003",
+      "name": "InvalidRevision",
+      "family": "Schemas",
+      "title": "Lineage revisions are not valid",
+      "summary": "A lineage has a duplicate or missing revision number.",
+      "detail": "Revision numbers must be consecutive. For example, v1_initial.pwk and v3_owner.pwk leave a gap at v2.",
+      "fix": "Restore missing revisions and give each new revision the next unused number.",
+      "severities": [
+        "error"
+      ]
+    },
+    {
+      "code": "S004",
+      "name": "SnapshotInvalid",
+      "family": "Schemas",
+      "title": "Compatibility snapshot cannot be used",
+      "summary": "Piko cannot check the schema against .periwinkle-snapshot.pwk.",
+      "detail": "The snapshot may be too large, malformed or unsuitable for comparison. By default, generation and builds fail. The development server warns and keeps the snapshot.",
+      "fix": "Restore the snapshot from version control. If the schema has never been published, delete the invalid snapshot and generate again.",
+      "severities": [
+        "error",
+        "warning"
+      ]
+    },
+    {
+      "code": "S005",
+      "name": "BreakingChange",
+      "family": "Schemas",
+      "title": "Schema change breaks the wire format",
+      "summary": "Stored frames may no longer open with the changed schema.",
+      "detail": "The preceding Periwinkle codes identify the breaking changes. For example, P087 reports a deleted field. By default, generation and builds stop. The development server warns and regenerates the package without updating the snapshot.",
+      "fix": "Keep the published schema and add a new lineage revision. If no stored frames need the old format, run 'piko generate schemas --accept-breaking' to update the snapshot.",
+      "severities": [
+        "error",
+        "warning"
+      ]
+    },
+    {
+      "code": "S006",
+      "name": "LimitExceeded",
+      "family": "Schemas",
+      "title": "Schema limit reached",
+      "summary": "The project exceeds a schema generation limit.",
+      "detail": "The message identifies the limit on input size, file count, packages, revisions or directory traversal.",
+      "fix": "Reduce the input or raise the reported limit with piko.WithSchemaGeneration.",
+      "severities": [
+        "error"
+      ]
+    },
+    {
+      "code": "S007",
+      "name": "SchemaInvalid",
+      "family": "Schemas",
+      "title": "Schema cannot be read",
+      "summary": "Piko cannot read or resolve a schema.",
+      "detail": "The file may be inaccessible or a symbolic link may point outside the schema directory.",
+      "fix": "Check that the path leads to a readable, regular .pwk file inside the schema directory.",
+      "severities": [
+        "error"
+      ]
+    },
+    {
+      "code": "S008",
+      "name": "GenerateFailed",
+      "family": "Schemas",
+      "title": "Go code could not be generated",
+      "summary": "Periwinkle failed to generate a Go package.",
+      "detail": "The generated code may exceed the output limit or the selected options may conflict. The previous generated files remain in place.",
+      "fix": "Check the reported cause and adjust the options or output limits in piko.WithSchemaGeneration.",
+      "severities": [
+        "error"
+      ]
+    },
+    {
+      "code": "S009",
+      "name": "RevisionRemoved",
+      "family": "Schemas",
+      "title": "Published revision was removed",
+      "summary": "The lineage ends before the revision recorded in the snapshot.",
+      "detail": "The generated package would lose support for frames written with the removed revision.",
+      "fix": "Restore the revision file. If no stored frames need it, run 'piko generate schemas --accept-breaking'.",
+      "severities": [
+        "error",
+        "warning"
+      ]
+    },
+    {
+      "code": "S010",
+      "name": "InvalidPackagePath",
+      "family": "Schemas",
+      "title": "Schema path is not a Go import path",
+      "summary": "A file or directory name cannot appear in a Go import path.",
+      "detail": "Each directory in the generated package path must be a valid Go import path element. Spaces and most punctuation are invalid.",
+      "fix": "Rename the file or directory using letters, digits, '-', '.' or '_'.",
+      "severities": [
+        "error"
+      ]
+    },
+    {
+      "code": "S011",
+      "name": "ImportInRevision",
+      "family": "Schemas",
+      "title": "Lineage revision imports a schema",
+      "summary": "A lineage revision uses an import declaration.",
+      "detail": "A published revision must never change, but an import would let an edit to a shared file change it. Only single schemas can import shared files.",
+      "fix": "Copy the imported declarations into the revision file and remove the import.",
       "severities": [
         "error"
       ]

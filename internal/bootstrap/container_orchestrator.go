@@ -44,6 +44,7 @@ import (
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/orchestrator"
 	"piko.sh/piko/internal/orchestrator/orchestrator_adapters"
+	"piko.sh/piko/internal/orchestrator/orchestrator_dal/dalcore"
 	orchestrator_otter "piko.sh/piko/internal/orchestrator/orchestrator_dal/otter"
 	orchestrator_querier_postgres "piko.sh/piko/internal/orchestrator/orchestrator_dal/querier_postgres"
 	orchestrator_querier_sqlite "piko.sh/piko/internal/orchestrator/orchestrator_dal/querier_sqlite"
@@ -610,7 +611,8 @@ func (c *Container) createOrchestratorTaskStore() (orchestrator_domain.TaskStore
 
 // createQuerierOrchestratorDAL builds the task store from the registered database.
 //
-// It prepares SQLite statements after validating the schema.
+// It prepares SQLite statements after validating the schema, and applies the configured
+// task data limits so stored payloads use the same bounds as the WAL.
 //
 // Returns orchestrator_domain.TaskStore which is the querier-backed task store.
 // Returns error which reports database setup, schema validation or preparation failures.
@@ -624,8 +626,9 @@ func (c *Container) createQuerierOrchestratorDAL() (orchestrator_domain.TaskStor
 		return nil, err
 	}
 
+	dalOptions := c.orchestratorDALOptions()
 	if isPostgresDriver(driver) {
-		dal := orchestrator_querier_postgres.NewObserved(database, observed)
+		dal := orchestrator_querier_postgres.NewObserved(database, observed, dalOptions...)
 		if inspector, ok := dal.(orchestrator_domain.OrchestratorInspector); ok {
 			c.orchestratorInspector = inspector
 		}
@@ -636,12 +639,19 @@ func (c *Container) createQuerierOrchestratorDAL() (orchestrator_domain.TaskStor
 	if err != nil {
 		return nil, err
 	}
-	dal := orchestrator_querier_sqlite.NewObserved(database, queryDB)
+	dal := orchestrator_querier_sqlite.NewObserved(database, queryDB, dalOptions...)
 	if inspector, ok := dal.(orchestrator_domain.OrchestratorInspector); ok {
 		c.orchestratorInspector = inspector
 	}
 
 	return dal, nil
+}
+
+// orchestratorDALOptions returns the options every SQL orchestrator DAL is built with.
+//
+// Returns []dalcore.Option which applies the configured task data limits.
+func (c *Container) orchestratorDALOptions() []dalcore.Option {
+	return []dalcore.Option{dalcore.WithTaskDataCodec(c.taskDataCodec())}
 }
 
 // checkOrchestratorSchema verifies the orchestrator database has every migration applied,

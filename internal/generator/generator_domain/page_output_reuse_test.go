@@ -20,12 +20,12 @@ package generator_domain
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"io/fs"
 	"maps"
 	"reflect"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -36,6 +36,7 @@ import (
 
 	"piko.sh/piko/internal/annotator/annotator_dto"
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/framecompress"
 	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/midend/midend_dto"
 )
@@ -208,40 +209,50 @@ func TestPageOutputLedgerRoundTrips(t *testing.T) {
 		"key-b": {path: "dist/pages/b/generated.go", size: 12, modTimeNanos: -5, contentHash: 7},
 		"key-a": {path: "dist/pages/a/generated.go", size: 0, modTimeNanos: 1_700_000_000_000_000_000, contentHash: 1<<63 + 3},
 	}
-	encoded := encodePageOutputLedger(records)
+	encoded := mustEncodeLedger(t, records)
 
 	decoded, err := decodePageOutputLedger(encoded, 10)
 
 	require.NoError(t, err)
 	assert.Equal(t, records, decoded)
-	assert.Equal(t, encoded, encodePageOutputLedger(decoded), "encoding is deterministic")
+	assert.Equal(t, encoded, mustEncodeLedger(t, decoded), "encoding is deterministic")
+}
+
+func TestPageOutputLedgerEncodeRespectsTheReaderLimits(t *testing.T) {
+	t.Parallel()
+	records := pageOutputRecords{
+		"key-a": {path: "dist/pages/a/generated.go"},
+		"key-b": {path: "dist/pages/b/generated.go"},
+	}
+
+	_, err := encodePageOutputLedger(records, 1)
+
+	require.Error(t, err)
 }
 
 func TestPageOutputLedgerRejectsWhatItCannotTrust(t *testing.T) {
 	t.Parallel()
-	valid := encodePageOutputLedger(pageOutputRecords{"key": {path: "dist/pages/a/generated.go", size: 3, modTimeNanos: 9, contentHash: 1}})
-	reseal := func(body []byte) []byte {
-		return binary.LittleEndian.AppendUint64(append([]byte{}, body...), xxhash.Sum64(body))
-	}
-	body := valid[:len(valid)-binaryRecordChecksumSize]
+	valid := mustEncodeLedger(t, pageOutputRecords{"key": {path: "dist/pages/a/generated.go", size: 3, modTimeNanos: 9, contentHash: 1}})
 	testCases := map[string]struct {
 		data       []byte
 		maxRecords int
 	}{
-		"empty":          {data: nil, maxRecords: 10},
-		"truncated":      {data: valid[:len(valid)-3], maxRecords: 10},
-		"foreign magic":  {data: reseal(append([]byte("NOTPIKO!"), body[len(pageOutputLedgerMagic):]...)), maxRecords: 10},
-		"other version":  {data: reseal(append(append([]byte(pageOutputLedgerMagic), 1, 0, 0, 0), body[len(pageOutputLedgerMagic)+4:]...)), maxRecords: 10},
-		"flipped byte":   {data: flipByte(valid, len(valid)/2), maxRecords: 10},
-		"over the bound": {data: valid, maxRecords: 0},
-		"count past the bytes": {
-			data:       sealBinaryRecord(binary.AppendUvarint(binaryRecordHeader(pageOutputLedgerMagic, pageOutputLedgerVersion), 1000)),
-			maxRecords: 1 << 20,
+		"empty":             {data: nil, maxRecords: 10},
+		"truncated":         {data: valid[:len(valid)-3], maxRecords: 10},
+		"previous format":   {data: []byte("PKOUTLDG\x02\x00\x00\x00\x00"), maxRecords: 10},
+		"foreign magic":     {data: flipByte(valid, 0), maxRecords: 10},
+		"flipped byte":      {data: flipByte(valid, len(valid)-2), maxRecords: 10},
+		"over the bound":    {data: valid, maxRecords: 0},
+		"trailing bytes":    {data: append(append([]byte{}, valid...), 0), maxRecords: 10},
+		"escaping path":     {data: ledgerWithPath(t, "dist/../etc/passwd"), maxRecords: 10},
+		"path outside dist": {data: ledgerWithPath(t, "pages/a/generated.go"), maxRecords: 10},
+		"absolute path":     {data: ledgerWithPath(t, "/dist/a.go"), maxRecords: 10},
+		"empty key":         {data: mustEncodeLedger(t, pageOutputRecords{"": {path: "dist/a.go"}}), maxRecords: 10},
+		"overlong key": {
+			data:       mustEncodeLedger(t, pageOutputRecords{PageOutputKey(strings.Repeat("k", maxPageOutputKeyLength+1)): {path: "dist/a.go"}}),
+			maxRecords: 10,
 		},
-		"trailing bytes":    {data: reseal(append(append([]byte{}, body...), 0)), maxRecords: 10},
-		"escaping path":     {data: ledgerWithPath("dist/../etc/passwd"), maxRecords: 10},
-		"path outside dist": {data: ledgerWithPath("pages/a/generated.go"), maxRecords: 10},
-		"absolute path":     {data: ledgerWithPath("/dist/a.go"), maxRecords: 10},
+		"negative size": {data: mustEncodeLedger(t, pageOutputRecords{"key": {path: "dist/a.go", size: -1}}), maxRecords: 10},
 	}
 	for name, testCase := range testCases {
 		_, err := decodePageOutputLedger(testCase.data, testCase.maxRecords)
@@ -255,8 +266,30 @@ func flipByte(data []byte, position int) []byte {
 	return flipped
 }
 
-func ledgerWithPath(path string) []byte {
-	return encodePageOutputLedger(pageOutputRecords{"key": {path: path, size: 1, modTimeNanos: 1, contentHash: 1}})
+func ledgerWithPath(t *testing.T, path string) []byte {
+	t.Helper()
+
+	return mustEncodeLedger(t, pageOutputRecords{"key": {path: path, size: 1, modTimeNanos: 1, contentHash: 1}})
+}
+
+func mustEncodeLedger(t *testing.T, records pageOutputRecords) []byte {
+	t.Helper()
+
+	encoded, err := encodePageOutputLedger(records, 10)
+	require.NoError(t, err)
+	return encoded
+}
+
+func storedLedgerRecords(t *testing.T, stored []byte, maxRecords int) pageOutputRecords {
+	t.Helper()
+
+	codec := framecompress.New(pageOutputLedgerDefault.Limits())
+	t.Cleanup(func() { require.NoError(t, codec.Close()) })
+	frame, err := codec.Decode(stored)
+	require.NoError(t, err)
+	records, err := decodePageOutputLedger(frame, maxRecords)
+	require.NoError(t, err)
+	return records
 }
 
 func TestAlwaysRegenerateNeverReuses(t *testing.T) {
@@ -382,8 +415,7 @@ func TestPageOutputReuseRecordsOnlyWhatTheCommitWrote(t *testing.T) {
 	err := outputs.record(t.Context())
 
 	require.ErrorIs(t, err, errPageOutputNotAsStaged)
-	records, decodeErr := decodePageOutputLedger(fixture.store.ledger, 10)
-	require.NoError(t, decodeErr)
+	records := storedLedgerRecords(t, fixture.store.ledger, 10)
 	assert.Equal(t, []PageOutputKey{PageOutputKey(index.OutputKey)}, slices.Collect(maps.Keys(records)))
 }
 
@@ -397,8 +429,7 @@ func TestPageOutputReuseBoundsTheLedger(t *testing.T) {
 		fixture.emittedArtefact(t, session, "b", "package b"),
 		fixture.emittedArtefact(t, session, "c", "package c"))
 
-	records, err := decodePageOutputLedger(fixture.store.ledger, 2)
-	require.NoError(t, err)
+	records := storedLedgerRecords(t, fixture.store.ledger, 2)
 	assert.Len(t, records, 2)
 }
 

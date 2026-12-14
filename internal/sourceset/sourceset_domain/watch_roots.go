@@ -35,7 +35,7 @@ var (
 func (c *Classifier) WatchRoots() []string {
 	dirs := slices.Concat([]string{
 		c.layout.Assets, c.layout.Pages, c.layout.Partials, c.layout.Components, c.layout.I18n,
-		c.layout.Emails, c.layout.Pdfs, c.layout.E2EPages(), c.layout.E2EPartials(),
+		c.layout.Emails, c.layout.Pdfs, c.layout.Schemas, c.layout.E2EPages(), c.layout.E2EPartials(),
 	}, goSourceRoots)
 
 	roots := make([]string, 0, len(dirs))

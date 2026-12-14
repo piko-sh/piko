@@ -16,8 +16,6 @@
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
 
-// Package pagecontract_schema identifies the manifest FlatBuffers schema by its SHA-256
-// hash.
-//
-// Binary manifests carry this hash so consumers can reject incompatible data.
+// Package pagecontract_schema defines the binary page manifest format for
+// dist/manifest.bin.
 package pagecontract_schema

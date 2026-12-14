@@ -30,6 +30,7 @@ import (
 	"piko.sh/piko/internal/generator/generator_dto"
 	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 	"piko.sh/piko/internal/wasm/wasm_data"
+	"piko.sh/piko/internal/wasm/wasm_domain"
 	"piko.sh/piko/internal/wasm/wasm_dto"
 )
 
@@ -358,7 +359,7 @@ func TestManifestSourcePathsCoversEveryComponentKind(t *testing.T) {
 }
 
 func TestWASMPublicPageRoutePatterns(t *testing.T) {
-	response, err := NewGeneratorAdapter(WithStdlibDataGetter(wasm_data.GetStdlibTypeData)).Generate(t.Context(), &wasm_dto.GenerateFromSourcesRequest{
+	response, err := NewGeneratorAdapter(WithStdlibDataGetter(embeddedStdlibTypes)).Generate(t.Context(), &wasm_dto.GenerateFromSourcesRequest{
 		Sources:    map[string]string{"pages/alpha.pk": "<template><p>A</p></template>", "pages/group/beta.pk": "<template><p>B</p></template>"},
 		ModuleName: "example.test/app",
 	})
@@ -372,7 +373,7 @@ func TestWASMPublicPageRoutePatterns(t *testing.T) {
 }
 
 func TestWASMGenerateReturnsTheStagedActionsModule(t *testing.T) {
-	response, err := NewGeneratorAdapter(WithStdlibDataGetter(wasm_data.GetStdlibTypeData)).Generate(t.Context(), &wasm_dto.GenerateFromSourcesRequest{
+	response, err := NewGeneratorAdapter(WithStdlibDataGetter(embeddedStdlibTypes)).Generate(t.Context(), &wasm_dto.GenerateFromSourcesRequest{
 		Sources:    map[string]string{"pages/index.pk": "<template><p>A</p></template>"},
 		ModuleName: "example.test/app",
 	})
@@ -409,4 +410,12 @@ func TestApplyStagedGenerationKeepsRealActionsAndStoresScripts(t *testing.T) {
 
 	assert.Equal(t, "package actions", string(fsWriter.GetWrittenFiles()["dist/actions/registry.go"]))
 	assert.Equal(t, "export const action = { user };", scripts.GetArtefacts()["pk-js/pk/actions.gen.js"])
+}
+
+func embeddedStdlibTypes() (wasm_domain.StdlibTypes, error) {
+	packages, err := wasm_data.GetStdlibPackages()
+	if err != nil {
+		return nil, err
+	}
+	return newStdlibTypes(packages), nil
 }

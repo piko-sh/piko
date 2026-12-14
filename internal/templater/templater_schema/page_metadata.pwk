@@ -1,0 +1,167 @@
+// Copyright 2026 PolitePixels Limited
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// This project stands against fascism, authoritarianism, and all forms of
+// oppression. We built this to empower people, not to enable those who would
+// strip others of their rights and dignity.
+
+package page_metadata_pwk
+
+schema page_metadata
+
+import "internal/pwkschema/_shared/asset_ref.pwk"
+
+// Encoders check every frame against the limits registered for its root.
+emit {
+	partial                  false
+	decode                   none
+	accessors                pinned, iter
+	verify_on_encode_default true
+}
+
+// PageMetadata is the render metadata cached next to a page's template tree.
+@root
+type PageMetadata record {
+	// JSScripts lists the page's script modules.
+	JSScripts []JSScript
+
+	// AssetReferences lists the assets the page needs.
+	AssetReferences []AssetReference
+
+	// CustomTags lists the custom elements the page uses.
+	CustomTags []string
+
+	// SupportedLocales lists the locales the page is offered in.
+	SupportedLocales []string
+
+	// CachePolicy is the page's cache policy.
+	CachePolicy CachePolicy
+
+	// Head holds the document metadata.
+	Head Head
+
+	// UsesCaptcha is true when the page renders a captcha.
+	UsesCaptcha bool
+}
+
+// JSScript describes one script module of a page.
+type JSScript record {
+	// URL is where the script is served.
+	URL string
+
+	// PartialName names the partial that owns the script, if any.
+	PartialName string
+
+	// SRIHash is the subresource integrity hash, if any.
+	SRIHash string
+}
+
+// CachePolicy is a page's cache policy.
+type CachePolicy record {
+	// Key is the custom cache key, if any.
+	Key string
+
+	// MaxAgeSeconds is how long the page may be cached.
+	MaxAgeSeconds int64
+
+	// Enabled turns caching on.
+	Enabled bool
+
+	// OnRender caches the page when it is rendered.
+	OnRender bool
+
+	// Static marks the page as static.
+	Static bool
+
+	// MustRevalidate asks caches to revalidate.
+	MustRevalidate bool
+
+	// NoStore forbids storing the page.
+	NoStore bool
+}
+
+// Head holds the document metadata of a page.
+type Head record {
+	// LastModifiedUnixNano is when the page last changed, or zero when unknown.
+	LastModifiedUnixNano int64
+
+	// HasLastModified is true when LastModifiedUnixNano is set.
+	HasLastModified bool
+
+	// Language is the page language.
+	Language string
+
+	// Title is the page title.
+	Title string
+
+	// RobotsRule is the robots meta rule.
+	RobotsRule string
+
+	// ServerRedirect is the URL of a server-side redirect.
+	ServerRedirect string
+
+	// ClientRedirect is the URL of a client-side redirect.
+	ClientRedirect string
+
+	// StatusText is the response status text.
+	StatusText string
+
+	// CacheKey is the page's cache key.
+	CacheKey string
+
+	// Keywords is the keywords meta value.
+	Keywords string
+
+	// CanonicalURL is the canonical link.
+	CanonicalURL string
+
+	// Description is the description meta value.
+	Description string
+
+	// OGTags lists the Open Graph tags.
+	OGTags []NameContent
+
+	// AlternateLinks lists the alternate links, each as attribute pairs.
+	AlternateLinks []AlternateLink
+
+	// MetaTags lists the named meta tags.
+	MetaTags []NameContent
+
+	// TwitterCards lists the Twitter card tags.
+	TwitterCards []NameContent
+
+	// StructuredData lists the JSON-LD blocks, kept as the text the page emits.
+	StructuredData []string
+
+	// RedirectStatus is the redirect status code.
+	RedirectStatus int32
+
+	// Status is the response status code.
+	Status int32
+}
+
+// NameContent is a meta tag's name or property and its content.
+type NameContent record {
+	// Name is the tag name or property.
+	Name string
+
+	// Content is the tag content.
+	Content string
+}
+
+// AlternateLink holds the attributes of one alternate link.
+type AlternateLink record {
+	// Attributes maps attribute names to values.
+	Attributes map[string]string
+}

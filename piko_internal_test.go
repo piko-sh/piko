@@ -42,6 +42,7 @@ import (
 	"piko.sh/piko/internal/pikotest/pikotest_dto"
 	"piko.sh/piko/internal/registry/registry_domain"
 	"piko.sh/piko/internal/render/render_domain"
+	"piko.sh/piko/internal/schemagen/schemagen_dto"
 	"piko.sh/piko/internal/shutdown"
 	"piko.sh/piko/internal/templater/templater_domain"
 	"piko.sh/piko/internal/templater/templater_dto"
@@ -344,6 +345,7 @@ func TestIsGenerateMode(t *testing.T) {
 		assert.True(t, isGenerateMode(GenerateModeManifest))
 		assert.True(t, isGenerateMode(GenerateModeAssets))
 		assert.True(t, isGenerateMode(GenerateModeSQL))
+		assert.True(t, isGenerateMode(GenerateModeSchemas))
 	})
 
 	t.Run("run modes are not generate modes", func(t *testing.T) {
@@ -512,6 +514,24 @@ func TestEnvironmentDefaultOptions(t *testing.T) {
 		options, err := environmentDefaultOptions(environment(map[string]string{"PIKO_LOG_LEVEL": "debug"}))
 		require.NoError(t, err)
 		assert.Len(t, options, 1)
+	})
+
+	t.Run("a schema compatibility mode reaches the container", func(t *testing.T) {
+		t.Parallel()
+
+		options, err := environmentDefaultOptions(environment(map[string]string{envSchemasCompatibility: " accept-breaking "}))
+		require.NoError(t, err)
+		assert.Equal(t, schemagen_dto.CompatibilityAcceptBreaking, bootstrap.NewContainer(options...).GetSchemaCompatibilityMode())
+	})
+
+	t.Run("an unknown schema compatibility mode is reported and ignored", func(t *testing.T) {
+		t.Parallel()
+
+		options, err := environmentDefaultOptions(environment(map[string]string{envSchemasCompatibility: "loose"}))
+		require.ErrorIs(t, err, errInvalidEnvironmentValue)
+		require.ErrorIs(t, err, schemagen_dto.ErrUnknownCompatibilityMode)
+		assert.ErrorContains(t, err, envSchemasCompatibility)
+		assert.Empty(t, options)
 	})
 }
 
@@ -888,4 +908,46 @@ func TestRunHeadless_ReportsInvalidProviderConfiguration(t *testing.T) {
 
 	require.Error(t, err)
 	assert.Nil(t, container)
+}
+
+func TestEnvironmentDefaultOptions_ReadsCacheSettings(t *testing.T) {
+	t.Parallel()
+
+	values := map[string]string{
+		envTypeCacheCompression:          "false",
+		envAnnotationCacheCompression:    "0",
+		envAnnotationCacheMaxStringBytes: "4096",
+		envAnnotationCacheMaxDepth:       "64",
+	}
+	options, err := environmentDefaultOptions(func(key string) string { return values[key] })
+
+	require.NoError(t, err)
+	assert.Len(t, options, 4)
+
+	invalid := map[string]string{
+		envTypeCacheCompression:    "sometimes",
+		envAnnotationCacheMaxDepth: "-1",
+	}
+	options, err = environmentDefaultOptions(func(key string) string { return invalid[key] })
+	require.ErrorIs(t, err, errInvalidEnvironmentValue)
+	assert.Empty(t, options)
+}
+
+func TestEnvironmentOverrideOptions_WinOverExplicitOptions(t *testing.T) {
+	t.Parallel()
+
+	values := map[string]string{envSchemasCompatibilityOverride: "accept-breaking"}
+	overrides, err := environmentOverrideOptions(func(key string) string { return values[key] })
+	require.NoError(t, err)
+	require.Len(t, overrides, 1)
+
+	options := append([]bootstrap.Option{bootstrap.WithSchemaCompatibilityMode(SchemaCompatibilityEnforce)}, overrides...)
+	assert.Equal(t, SchemaCompatibilityAcceptBreaking, bootstrap.NewContainer(options...).GetSchemaCompatibilityMode())
+
+	_, err = environmentOverrideOptions(func(string) string { return "sideways" })
+	require.ErrorIs(t, err, errInvalidEnvironmentValue)
+
+	none, err := environmentOverrideOptions(func(string) string { return "" })
+	require.NoError(t, err)
+	assert.Empty(t, none)
 }

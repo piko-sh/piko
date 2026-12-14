@@ -199,7 +199,7 @@ func (v *linkingVisitor) switchToInvokerContext(ctx context.Context, node *ast_d
 		invokerComp.VirtualGoFilePath,
 		invokerSourcePath,
 	)
-	populateContextForLinking(ctxForThisNode, v.typeResolver, invokerComp)
+	populateContextForLinking(ctx, ctxForThisNode, v.typeResolver, invokerComp)
 
 	return ctxForThisNode
 }
@@ -243,7 +243,7 @@ func (v *linkingVisitor) switchToOriginContext(ctx context.Context, node *ast_do
 		switchedComp.VirtualGoFilePath,
 		*node.GoAnnotations.OriginalSourcePath,
 	)
-	populateContextForLinking(ctxForThisNode, v.typeResolver, switchedComp)
+	populateContextForLinking(ctx, ctxForThisNode, v.typeResolver, switchedComp)
 
 	return ctxForThisNode
 }
@@ -519,7 +519,7 @@ func (v *linkingVisitor) createContextForNode(ctx context.Context, node *ast_dom
 	if partialInfo != nil {
 		populatePartialContext(ctx, newCtx, v.typeResolver, vc, partialInfo)
 	} else {
-		populateContextForLinking(newCtx, v.typeResolver, vc)
+		populateContextForLinking(ctx, newCtx, v.typeResolver, vc)
 	}
 
 	return newCtx, nil

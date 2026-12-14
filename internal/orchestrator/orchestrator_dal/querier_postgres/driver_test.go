@@ -46,6 +46,12 @@ type recordingDBTX struct {
 	queries []string
 }
 
+var (
+	testPayloadFrame  = mustFrame(orchestrator_domain.TaskDataCodec{}.EncodeData(map[string]any{"artefactID": "a"}))
+	emptyPayloadFrame = mustFrame(orchestrator_domain.TaskDataCodec{}.EncodeData(map[string]any{}))
+	testConfigFrame   = mustFrame(orchestrator_domain.TaskDataCodec{}.EncodeConfig(orchestrator_domain.TaskConfig{}))
+)
+
 func (r *recordingDBTX) ExecContext(_ context.Context, query string, _ ...any) (sql.Result, error) {
 	r.queries = append(r.queries, query)
 
@@ -254,9 +260,27 @@ func (r *capturingRows) Next(dest []sqldriver.Value) error {
 	return nil
 }
 
+func isSentinel(value sqldriver.Value) bool {
+	switch typed := value.(type) {
+	case string:
+		return typed == nullableSentinel
+	case []byte:
+		return string(typed) == nullableSentinel
+	default:
+		return false
+	}
+}
+
+func mustFrame(frame []byte, err error) []byte {
+	if err != nil {
+		panic(err)
+	}
+	return frame
+}
+
 func taskRow(id, status string) []sqldriver.Value {
 	return []sqldriver.Value{
-		id, "wf-" + id, "test-executor", int64(1), `{"artefactID":"a"}`, `{}`, nil, status,
+		id, "wf-" + id, "test-executor", int64(1), testPayloadFrame, testConfigFrame, nil, status,
 		int64(1700000000), int64(2), "worker crashed", int64(1700000000), int64(1700000100), "key-" + id,
 		"build-1", false, int64(0), false, "", int64(0), nil, nil, nil,
 	}
@@ -338,9 +362,9 @@ func runNullableWriteCases(t *testing.T, cases []nullableWriteCase) {
 			t.Parallel()
 
 			present := boundArguments(t, testCase.write, new(nullableSentinel))
-			index := slices.Index(present, sqldriver.Value(nullableSentinel))
+			index := slices.IndexFunc(present, isSentinel)
 			require.NotEqual(t, -1, index, "a set field is bound as its value")
-			assert.Equal(t, -1, slices.Index(present[index+1:], sqldriver.Value(nullableSentinel)),
+			assert.Equal(t, -1, slices.IndexFunc(present[index+1:], isSentinel),
 				"the value is bound to a single argument")
 
 			absent := boundArguments(t, testCase.write, nil)
@@ -380,7 +404,7 @@ func runNullableReadCases[T comparable](t *testing.T, baseRow []sqldriver.Value,
 
 func nullTaskRow() []sqldriver.Value {
 	return []sqldriver.Value{
-		"task-1", "workflow-1", "test-executor", int64(1), `{}`, `{}`, nil, "PENDING",
+		"task-1", "workflow-1", "test-executor", int64(1), emptyPayloadFrame, testConfigFrame, nil, "PENDING",
 		int64(1700000000), int64(0), nil, int64(1700000000), int64(1700000100), nil,
 		"build-1", false, int64(0), false, "", int64(0), nil, nil, nil,
 	}
@@ -424,7 +448,7 @@ func TestDriver_TaskWritesBindNullableFields(t *testing.T) {
 			return taskDriver.CreateTask(ctx, dalcore.CreateTaskParams{ID: "task-1", LastError: value})
 		}},
 		{name: "CreateTask result", write: func(ctx context.Context, taskDriver *driver, value *string) error {
-			return taskDriver.CreateTask(ctx, dalcore.CreateTaskParams{ID: "task-1", Result: value})
+			return taskDriver.CreateTask(ctx, dalcore.CreateTaskParams{ID: "task-1", Result: bytesOrNil(value)})
 		}},
 		{name: "CreateWithDedup deduplication key", write: func(ctx context.Context, taskDriver *driver, value *string) error {
 			_, err := taskDriver.CreateWithDedup(ctx, dalcore.CreateTaskParams{ID: "task-1", DeduplicationKey: value})
@@ -435,7 +459,7 @@ func TestDriver_TaskWritesBindNullableFields(t *testing.T) {
 			return err
 		}},
 		{name: "UpdateTask result", write: func(ctx context.Context, taskDriver *driver, value *string) error {
-			_, err := taskDriver.UpdateTask(ctx, dalcore.UpdateTaskParams{ID: "task-1", Result: value})
+			_, err := taskDriver.UpdateTask(ctx, dalcore.UpdateTaskParams{ID: "task-1", Result: bytesOrNil(value)})
 			return err
 		}},
 		{name: "ResolveWorkflowReceipts error message", write: func(ctx context.Context, taskDriver *driver, value *string) error {
@@ -462,9 +486,6 @@ func TestDriver_TaskReadsMapNullableColumns(t *testing.T) {
 	t.Parallel()
 
 	runNullableReadCases(t, nullTaskRow(), nullableSentinel, []nullableReadCase[string]{
-		{name: "result", column: 6, read: func(t *testing.T, taskDriver *driver) *string {
-			return readTask(t, taskDriver).Result
-		}},
 		{name: "last error", column: 10, read: func(t *testing.T, taskDriver *driver) *string {
 			return readTask(t, taskDriver).LastError
 		}},
@@ -474,13 +495,34 @@ func TestDriver_TaskReadsMapNullableColumns(t *testing.T) {
 		{name: "rerun ID", column: 20, read: func(t *testing.T, taskDriver *driver) *string {
 			return readTask(t, taskDriver).RerunID
 		}},
-		{name: "rerun payload", column: 21, read: func(t *testing.T, taskDriver *driver) *string {
-			return readTask(t, taskDriver).RerunPayload
-		}},
-		{name: "rerun config", column: 22, read: func(t *testing.T, taskDriver *driver) *string {
-			return readTask(t, taskDriver).RerunConfig
-		}},
 	})
+}
+
+func TestDriver_TaskReadsMapNullableBinaryColumns(t *testing.T) {
+	t.Parallel()
+
+	for _, testCase := range []struct {
+		read   func(row dalcore.TaskRow) []byte
+		name   string
+		column int
+	}{
+		{name: "result", column: 6, read: func(row dalcore.TaskRow) []byte { return row.Result }},
+		{name: "rerun payload", column: 21, read: func(row dalcore.TaskRow) []byte { return row.RerunPayload }},
+		{name: "rerun config", column: 22, read: func(row dalcore.TaskRow) []byte { return row.RerunConfig }},
+	} {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+
+			row := nullTaskRow()
+			row[testCase.column] = nil
+			nullDriver, _ := newCapturingDriver(t, row)
+			assert.Nil(t, testCase.read(readTask(t, nullDriver)))
+
+			row[testCase.column] = []byte("stored")
+			valueDriver, _ := newCapturingDriver(t, row)
+			assert.Equal(t, []byte("stored"), testCase.read(readTask(t, valueDriver)))
+		})
+	}
 }
 
 func TestDriver_ListRecentTasksMapsNullableLastError(t *testing.T) {

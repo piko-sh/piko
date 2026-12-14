@@ -59,6 +59,8 @@ func typeCheckLoadOptions(ctx context.Context, budget *workbudget.Budget) quickp
 			RecordDefinitionsOnly: true,
 			Scope:                 quickpackages.LoadScopeDirectImports,
 			DisableListingCache:   false,
+
+			DisableExportCacheCompression: false,
 		}
 	}
 	return quickpackages.LoadOptions{
@@ -69,11 +71,13 @@ func typeCheckLoadOptions(ctx context.Context, budget *workbudget.Budget) quickp
 		RecordDefinitionsOnly: true,
 		Scope:                 quickpackages.LoadScopeDirectImports,
 		DisableListingCache:   false,
+
+		DisableExportCacheCompression: false,
 	}
 }
 
-// configLoadOptions combines the type-check budget with the configured export cache and
-// package load limits.
+// configLoadOptions combines the type-check budget with the configured export cache, its
+// compression setting and package load limits.
 //
 // Takes config (inspector_dto.Config) which names the export data cache and bounds the
 // load.
@@ -85,10 +89,12 @@ func configLoadOptions(ctx context.Context, config inspector_dto.Config, budget 
 	options := typeCheckLoadOptions(ctx, budget)
 	options.ExportCacheDirectory = config.ExportCacheDirectory
 	options.DisableListingCache = config.DisableListingCache
+	options.DisableExportCacheCompression = config.DisableExportCacheCompression
 	return options.WithLimits(
 		quickpackages.WithGoListTimeout(config.GoListTimeout),
 		quickpackages.WithMaxGoListOutputBytes(config.MaxGoListOutputBytes),
 		quickpackages.WithLoadWorkers(config.LoadWorkers),
 		quickpackages.WithMaxExportCacheBytes(config.MaxExportCacheBytes),
+		quickpackages.WithMaxExportEntryBytes(config.MaxExportEntryBytes),
 	)
 }

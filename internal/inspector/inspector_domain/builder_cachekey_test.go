@@ -45,8 +45,8 @@ func TestHashSourceContentsSeparatesPathsFromContents(t *testing.T) {
 func TestGenerateCacheKeyFollowsTheGoSourceDigest(t *testing.T) {
 	t.Parallel()
 
-	request := func(digest string) inspector_dto.TypeBuildRequest {
-		return inspector_dto.TypeBuildRequest{
+	request := func(digest string) *inspector_dto.TypeBuildRequest {
+		return &inspector_dto.TypeBuildRequest{
 			Overlay:        map[string][]byte{"/p/virtual.go": []byte("package p")},
 			Universe:       inspector_dto.UniverseKey{ModuleRoot: "/p", Fingerprint: "u"},
 			GoSourceDigest: digest,

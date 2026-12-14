@@ -51,7 +51,7 @@ func (m *mockFieldFinder) findFieldInfoSingleSegment(
 	return result
 }
 
-func (m *mockFieldFinder) updateContextForNextSegment(info *inspector_dto.FieldInfo) (nextPackage, nextFile string) {
+func (m *mockFieldFinder) updateContextForNextSegment(_ context.Context, info *inspector_dto.FieldInfo) (nextPackage, nextFile string) {
 	arguments := m.Called(info)
 	return arguments.String(0), arguments.String(1)
 }

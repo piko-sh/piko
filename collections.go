@@ -254,8 +254,8 @@ func DefaultNavigationConfig() NavigationConfig {
 //
 // Returns []map[string]any which contains metadata maps for all items.
 // Returns error when the collection is not found.
-func GetAllCollectionItems(collectionName string) ([]map[string]any, error) {
-	return runtime.GetAllCollectionItems(collectionName)
+func GetAllCollectionItems(ctx context.Context, collectionName string) ([]map[string]any, error) {
+	return runtime.GetAllCollectionItems(ctx, collectionName)
 }
 
 // BuildNavigationFromMetadata constructs navigation from each collection item's

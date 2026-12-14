@@ -76,27 +76,15 @@ func TestPathAnalyser_Analyse_LanguageFirstPattern(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			result := analyser.Analyse(tt.relativePath, tt.collectionName)
 
-			if result.locale != tt.expectedLocale {
-				t.Errorf("Locale = %q, want %q", result.locale, tt.expectedLocale)
-			}
-			if result.slug != tt.expectedSlug {
-				t.Errorf("Slug = %q, want %q", result.slug, tt.expectedSlug)
-			}
-			if len(result.pathSegments) != len(tt.expectedSegments) {
-				t.Errorf("PathSegments length = %d, want %d", len(result.pathSegments), len(tt.expectedSegments))
-			} else {
+			assert.Equal(t, tt.expectedLocale, result.locale, "Locale")
+			assert.Equal(t, tt.expectedSlug, result.slug, "Slug")
+			if assert.Len(t, result.pathSegments, len(tt.expectedSegments), "PathSegments length") {
 				for i, seg := range result.pathSegments {
-					if seg != tt.expectedSegments[i] {
-						t.Errorf("PathSegments[%d] = %q, want %q", i, seg, tt.expectedSegments[i])
-					}
+					assert.Equal(t, tt.expectedSegments[i], seg, "PathSegments[%d]", i)
 				}
 			}
-			if result.translationKey != tt.expectedTransKey {
-				t.Errorf("TranslationKey = %q, want %q", result.translationKey, tt.expectedTransKey)
-			}
-			if result.url != tt.expectedURL {
-				t.Errorf("URL = %q, want %q", result.url, tt.expectedURL)
-			}
+			assert.Equal(t, tt.expectedTransKey, result.translationKey, "TranslationKey")
+			assert.Equal(t, tt.expectedURL, result.url, "URL")
 		})
 	}
 }
@@ -146,18 +134,10 @@ func TestPathAnalyser_Analyse_SuffixPattern(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			result := analyser.Analyse(tt.relativePath, tt.collectionName)
 
-			if result.locale != tt.expectedLocale {
-				t.Errorf("Locale = %q, want %q", result.locale, tt.expectedLocale)
-			}
-			if result.slug != tt.expectedSlug {
-				t.Errorf("Slug = %q, want %q", result.slug, tt.expectedSlug)
-			}
-			if result.translationKey != tt.expectedTransKey {
-				t.Errorf("TranslationKey = %q, want %q", result.translationKey, tt.expectedTransKey)
-			}
-			if result.url != tt.expectedURL {
-				t.Errorf("URL = %q, want %q", result.url, tt.expectedURL)
-			}
+			assert.Equal(t, tt.expectedLocale, result.locale, "Locale")
+			assert.Equal(t, tt.expectedSlug, result.slug, "Slug")
+			assert.Equal(t, tt.expectedTransKey, result.translationKey, "TranslationKey")
+			assert.Equal(t, tt.expectedURL, result.url, "URL")
 		})
 	}
 }
@@ -198,18 +178,10 @@ func TestPathAnalyser_Analyse_ContentFirstPattern(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			result := analyser.Analyse(tt.relativePath, "blog")
 
-			if result.locale != tt.expectedLocale {
-				t.Errorf("Locale = %q, want %q", result.locale, tt.expectedLocale)
-			}
-			if result.slug != tt.expectedSlug {
-				t.Errorf("Slug = %q, want %q", result.slug, tt.expectedSlug)
-			}
-			if result.translationKey != tt.expectedTransKey {
-				t.Errorf("TranslationKey = %q, want %q", result.translationKey, tt.expectedTransKey)
-			}
-			if result.url != tt.expectedURL {
-				t.Errorf("URL = %q, want %q", result.url, tt.expectedURL)
-			}
+			assert.Equal(t, tt.expectedLocale, result.locale, "Locale")
+			assert.Equal(t, tt.expectedSlug, result.slug, "Slug")
+			assert.Equal(t, tt.expectedTransKey, result.translationKey, "TranslationKey")
+			assert.Equal(t, tt.expectedURL, result.url, "URL")
 		})
 	}
 }
@@ -250,18 +222,10 @@ func TestPathAnalyser_Analyse_NoLocale(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			result := analyser.Analyse(tt.relativePath, tt.collectionName)
 
-			if result.locale != tt.expectedLocale {
-				t.Errorf("Locale = %q, want %q", result.locale, tt.expectedLocale)
-			}
-			if result.slug != tt.expectedSlug {
-				t.Errorf("Slug = %q, want %q", result.slug, tt.expectedSlug)
-			}
-			if result.translationKey != tt.expectedTransKey {
-				t.Errorf("TranslationKey = %q, want %q", result.translationKey, tt.expectedTransKey)
-			}
-			if result.url != tt.expectedURL {
-				t.Errorf("URL = %q, want %q", result.url, tt.expectedURL)
-			}
+			assert.Equal(t, tt.expectedLocale, result.locale, "Locale")
+			assert.Equal(t, tt.expectedSlug, result.slug, "Slug")
+			assert.Equal(t, tt.expectedTransKey, result.translationKey, "TranslationKey")
+			assert.Equal(t, tt.expectedURL, result.url, "URL")
 		})
 	}
 }
@@ -316,18 +280,10 @@ func TestPathAnalyser_Analyse_SpecialCases(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			result := analyser.Analyse(tt.relativePath, "")
 
-			if result.locale != tt.expectedLocale {
-				t.Errorf("Locale = %q, want %q", result.locale, tt.expectedLocale)
-			}
-			if result.slug != tt.expectedSlug {
-				t.Errorf("Slug = %q, want %q", result.slug, tt.expectedSlug)
-			}
-			if result.translationKey != tt.expectedTransKey {
-				t.Errorf("TranslationKey = %q, want %q", result.translationKey, tt.expectedTransKey)
-			}
-			if result.url != tt.expectedURL {
-				t.Errorf("URL = %q, want %q", result.url, tt.expectedURL)
-			}
+			assert.Equal(t, tt.expectedLocale, result.locale, "Locale")
+			assert.Equal(t, tt.expectedSlug, result.slug, "Slug")
+			assert.Equal(t, tt.expectedTransKey, result.translationKey, "TranslationKey")
+			assert.Equal(t, tt.expectedURL, result.url, "URL")
 		})
 	}
 }
@@ -351,9 +307,7 @@ func TestPathAnalyser_TranslationKeyLinking(t *testing.T) {
 
 	expectedKey := "blog/my-article"
 	for i, key := range translationKeys {
-		if key != expectedKey {
-			t.Errorf("Path %q: TranslationKey = %q, want %q", paths[i], key, expectedKey)
-		}
+		assert.Equal(t, expectedKey, key, "Path %q: TranslationKey", paths[i])
 	}
 }
 
@@ -380,9 +334,7 @@ func Test_slugify(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.input, func(t *testing.T) {
 			result := slugify(tt.input)
-			if result != tt.expected {
-				t.Errorf("slugify(%q) = %q, want %q", tt.input, result, tt.expected)
-			}
+			assert.Equal(t, tt.expected, result, "slugify(%q)", tt.input)
 		})
 	}
 }
@@ -391,14 +343,10 @@ func TestPathAnalyser_LocaleDetection_Priority(t *testing.T) {
 	analyser := newPathAnalyser([]string{"en", "fr", "de"}, "en")
 
 	result := analyser.Analyse("fr/blog/post.de.md", "blog")
-	if result.locale != "de" {
-		t.Errorf("Suffix locale should have priority: got %q, want %q", result.locale, "de")
-	}
+	assert.Equal(t, "de", result.locale, "Suffix locale should have priority")
 
 	result = analyser.Analyse("fr/blog/de/post.md", "blog")
-	if result.locale != "fr" {
-		t.Errorf("First directory locale should have priority: got %q, want %q", result.locale, "fr")
-	}
+	assert.Equal(t, "fr", result.locale, "First directory locale should have priority")
 }
 
 func TestPathAnalyser_CaseInsensitiveLocale(t *testing.T) {
@@ -417,9 +365,8 @@ func TestPathAnalyser_CaseInsensitiveLocale(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.path, func(t *testing.T) {
 			result := analyser.Analyse(tt.path, "blog")
-			if !equalFold(result.locale, tt.expectedLocale) {
-				t.Errorf("Locale detection should be case-insensitive: got %q, want %q", result.locale, tt.expectedLocale)
-			}
+			assert.True(t, equalFold(result.locale, tt.expectedLocale),
+				"Locale detection should be case-insensitive: got %q, want %q", result.locale, tt.expectedLocale)
 		})
 	}
 }
@@ -607,9 +554,7 @@ func TestIndexURLGeneration(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			result := pa.Analyse(tt.relativePath, tt.collectionName)
-			if result.url != tt.expectedURL {
-				t.Errorf("URL = %q, want %q", result.url, tt.expectedURL)
-			}
+			assert.Equal(t, tt.expectedURL, result.url, "URL")
 		})
 	}
 }

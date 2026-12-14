@@ -20,6 +20,9 @@ package inspector_domain
 
 import (
 	"cmp"
+	"context"
+	"iter"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -93,8 +96,30 @@ func NewTypeHierarchyIndex(typeData *inspector_dto.TypeData) *TypeHierarchyIndex
 		embeddedToTypes: make(map[string][]EmbedderInfo),
 		mu:              sync.RWMutex{},
 	}
-	index.buildFromTypeData(typeData)
+	if typeData != nil && typeData.Packages != nil {
+		index.addPackages(maps.All(typeData.Packages), lookupInMap(typeData.Packages))
+		index.sortSubtypes()
+	}
 	return index
+}
+
+// newTypeHierarchyIndexFromPackages builds an index over a package set.
+//
+// Takes packages (PackageSet) which holds all type information, or nil.
+//
+// Returns *TypeHierarchyIndex which maps types to their embedding links.
+// Returns error when the context ends before every package is scanned.
+func newTypeHierarchyIndexFromPackages(ctx context.Context, packages PackageSet) (*TypeHierarchyIndex, error) {
+	index := newEmptyTypeHierarchyIndex()
+	if packages == nil {
+		return index, nil
+	}
+	index.addPackages(packages.All(ctx), lookupInSet(ctx, packages))
+	if err := materialisationCause(ctx); err != nil {
+		return nil, err
+	}
+	index.sortSubtypes()
+	return index, nil
 }
 
 // GetSupertypes returns the types that the given type embeds (its "parent" types).
@@ -129,23 +154,12 @@ func (idx *TypeHierarchyIndex) GetSubtypes(packagePath, typeName string) []Embed
 	return idx.embeddedToTypes[key]
 }
 
-// buildFromTypeData populates the index by scanning all types for embedded fields.
+// addPackages records the embeddings of every type in a sequence of packages.
 //
-// Takes typeData (*inspector_dto.TypeData) which contains the package and type
-// information to scan.
-func (idx *TypeHierarchyIndex) buildFromTypeData(typeData *inspector_dto.TypeData) {
-	if typeData == nil || typeData.Packages == nil {
-		return
-	}
-	idx.addPackages(typeData.Packages, typeData)
-	idx.sortSubtypes()
-}
-
-// addPackages records the embeddings of every type in a set of packages.
-//
-// Takes packages (map[string]*inspector_dto.Package) which holds the types to scan.
-// Takes lookup (*inspector_dto.TypeData) which resolves embedded types' definitions.
-func (idx *TypeHierarchyIndex) addPackages(packages map[string]*inspector_dto.Package, lookup *inspector_dto.TypeData) {
+// Takes packages (iter.Seq2[string, *inspector_dto.Package]) which yields the packages
+// whose types to scan.
+// Takes lookup (packageLookupFunc) which resolves embedded types' definitions.
+func (idx *TypeHierarchyIndex) addPackages(packages iter.Seq2[string, *inspector_dto.Package], lookup packageLookupFunc) {
 	for packagePath, pkg := range packages {
 		if pkg == nil || pkg.NamedTypes == nil {
 			continue
@@ -182,11 +196,11 @@ func compareEmbedders(a, b EmbedderInfo) int {
 // Takes packagePath (string) which is the package path of the type being processed.
 // Takes typeName (string) which is the name of the type being processed.
 // Takes typeInfo (*inspector_dto.Type) which contains the type's field data.
-// Takes typeData (*inspector_dto.TypeData) which provides type definitions for lookups.
+// Takes lookup (packageLookupFunc) which provides type definitions for lookups.
 func (idx *TypeHierarchyIndex) processTypeEmbeddings(
 	packagePath, typeName string,
 	typeInfo *inspector_dto.Type,
-	typeData *inspector_dto.TypeData,
+	lookup packageLookupFunc,
 ) {
 	typeKey := packagePath + typeKeySeparator + typeName
 
@@ -207,7 +221,7 @@ func (idx *TypeHierarchyIndex) processTypeEmbeddings(
 		embeddedKey := embeddedPackagePath + typeKeySeparator + embeddedTypeName
 
 		embeddedDefLine, embeddedDefColumn, embeddedFilePath := idx.lookupTypeDefinition(
-			embeddedPackagePath, embeddedTypeName, typeData,
+			embeddedPackagePath, embeddedTypeName, lookup,
 		)
 
 		idx.typeToEmbedded[typeKey] = append(idx.typeToEmbedded[typeKey], EmbeddedTypeInfo{
@@ -232,20 +246,20 @@ func (idx *TypeHierarchyIndex) processTypeEmbeddings(
 //
 // Takes packagePath (string) which specifies the package import path to search.
 // Takes typeName (string) which specifies the name of the type to find.
-// Takes typeData (*inspector_dto.TypeData) which provides the type index data.
+// Takes lookup (packageLookupFunc) which provides the type index data, or nil.
 //
 // Returns line (int) which is the line number of the type definition.
 // Returns column (int) which is the column number of the type definition.
 // Returns filePath (string) which is the file path containing the definition.
 func (*TypeHierarchyIndex) lookupTypeDefinition(
 	packagePath, typeName string,
-	typeData *inspector_dto.TypeData,
+	lookup packageLookupFunc,
 ) (line, column int, filePath string) {
-	if typeData == nil || typeData.Packages == nil {
+	if lookup == nil {
 		return 0, 0, ""
 	}
-	pkg := typeData.Packages[packagePath]
-	if pkg == nil || pkg.NamedTypes == nil {
+	pkg, found := lookup(packagePath)
+	if !found || pkg.NamedTypes == nil {
 		return 0, 0, ""
 	}
 	typeInfo := pkg.NamedTypes[typeName]

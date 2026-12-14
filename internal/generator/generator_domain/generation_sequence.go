@@ -20,12 +20,13 @@ package generator_domain
 
 import (
 	"context"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"io/fs"
 	"sync"
 
+	"piko.sh/periwinkle/wire"
+	"piko.sh/piko/internal/generator/generator_schema/generation_state_pwk"
 	"piko.sh/piko/internal/logger/logger_domain"
 )
 
@@ -34,19 +35,13 @@ const (
 	// dot keeps it out of the Go package and embedded trees under dist.
 	generationRecordPath = distDir + "/.piko-generation"
 
-	// generationRecordMagic starts the generation record.
-	generationRecordMagic = "PKGENSEQ"
-
-	// generationRecordVersion versions the generation record layout.
-	generationRecordVersion uint32 = 1
-
 	// generationRecordLimit bounds the bytes of a generation record.
-	generationRecordLimit = 64
+	generationRecordLimit = 4096
 )
 
 var (
 	// errGenerationRecordInvalid reports a generation record that is truncated, corrupt or
-	// of another version.
+	// of another schema.
 	errGenerationRecordInvalid = errors.New("invalid generation record")
 
 	// errNoGenerationStore reports a persisted sequence constructed without a file store.
@@ -132,36 +127,37 @@ func (s *GenerationSequence) committedGeneration(ctx context.Context) (uint64, e
 	return readCommittedGeneration(ctx, s.files)
 }
 
-// encodeGenerationRecord serialises the committed generation number.
+// encodeGenerationRecord serialises the committed generation number as a checksummed
+// Periwinkle frame.
 //
 // Takes generation (uint64) which is the committed generation.
 //
-// Returns []byte which is the sealed record.
-func encodeGenerationRecord(generation uint64) []byte {
-	record := binaryRecordHeader(generationRecordMagic, generationRecordVersion)
-	record = binary.AppendUvarint(record, generation)
-	return sealBinaryRecord(record)
+// Returns []byte which is the encoded record.
+// Returns error when the record cannot be encoded.
+func encodeGenerationRecord(generation uint64) ([]byte, error) {
+	generationRecordDefault.Ensure()
+	frame, err := generation_state_pwk.EncodeGenerationRecord(nil,
+		&generation_state_pwk.GenerationRecord{Generation: generation}, wire.WithChecksum(true))
+	if err != nil {
+		return nil, fmt.Errorf("encoding the generation record: %w", err)
+	}
+	return frame, nil
 }
 
-// decodeGenerationRecord parses the committed generation number.
+// decodeGenerationRecord verifies a persisted record and returns the committed generation
+// number.
 //
 // Takes data ([]byte) which is the persisted record.
 //
 // Returns uint64 which is the committed generation.
-// Returns error when the record is malformed, wrapping errGenerationRecordInvalid.
+// Returns error when the record is not valid, wrapping errGenerationRecordInvalid.
 func decodeGenerationRecord(data []byte) (uint64, error) {
-	reader, err := openBinaryRecord(data, generationRecordMagic, generationRecordVersion, errGenerationRecordInvalid)
+	generationRecordDefault.Ensure()
+	view, err := generation_state_pwk.OpenGenerationRecord(data, nil)
 	if err != nil {
-		return 0, err
+		return 0, fmt.Errorf("%w: %w", errGenerationRecordInvalid, err)
 	}
-	generation, err := reader.unsigned()
-	if err != nil {
-		return 0, err
-	}
-	if err := reader.finish(); err != nil {
-		return 0, err
-	}
-	return generation, nil
+	return view.Generation(), nil
 }
 
 // readCommittedGeneration reads the generation last committed to dist.

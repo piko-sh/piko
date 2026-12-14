@@ -51,66 +51,6 @@ func TestNewProvider(t *testing.T) {
 	})
 }
 
-func TestValueOrDefault(t *testing.T) {
-	t.Parallel()
-
-	t.Run("returns value when positive int", func(t *testing.T) {
-		t.Parallel()
-
-		result := valueOrDefault(42, 100)
-
-		assert.Equal(t, 42, result)
-	})
-
-	t.Run("returns fallback when zero int", func(t *testing.T) {
-		t.Parallel()
-
-		result := valueOrDefault(0, 100)
-
-		assert.Equal(t, 100, result)
-	})
-
-	t.Run("returns fallback when negative int", func(t *testing.T) {
-		t.Parallel()
-
-		result := valueOrDefault(-5, 100)
-
-		assert.Equal(t, 100, result)
-	})
-
-	t.Run("returns value when positive int64", func(t *testing.T) {
-		t.Parallel()
-
-		result := valueOrDefault(int64(50000), int64(100000))
-
-		assert.Equal(t, int64(50000), result)
-	})
-
-	t.Run("returns fallback when zero int64", func(t *testing.T) {
-		t.Parallel()
-
-		result := valueOrDefault(int64(0), int64(100000))
-
-		assert.Equal(t, int64(100000), result)
-	})
-
-	t.Run("returns fallback when negative int64", func(t *testing.T) {
-		t.Parallel()
-
-		result := valueOrDefault(int64(-1), int64(100000))
-
-		assert.Equal(t, int64(100000), result)
-	})
-
-	t.Run("returns value equal to one", func(t *testing.T) {
-		t.Parallel()
-
-		result := valueOrDefault(1, 999)
-
-		assert.Equal(t, 1, result)
-	})
-}
-
 func TestBuildWALConfig(t *testing.T) {
 	t.Parallel()
 

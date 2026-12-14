@@ -411,10 +411,8 @@ type SpanProcessorFactory func(store *TelemetryStore) SpanProcessor
 // store, letting adapters provide their own metrics collector implementation.
 type MetricsCollectorFactory func(store *TelemetryStore, interval time.Duration) MetricsCollectorAdapter
 
-// QueryObservation is one observed database statement execution, handed to a registered
-// QueryObserver after each instrumented Exec/Query/QueryRow.
-//
-// Adapters (e.g. a grpcfb query collector) translate it into their own telemetry record.
+// QueryObservation describes one instrumented Exec, Query or QueryRow call for a
+// registered observer.
 type QueryObservation struct {
 	// Err is the execution error, or nil on success.
 	Err error

@@ -23,6 +23,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -43,13 +44,8 @@ func createTestMarkdownFile(t *testing.T, directory, filename, content string) s
 	fullPath := filepath.Join(directory, filename)
 
 	dirPath := filepath.Dir(fullPath)
-	if err := os.MkdirAll(dirPath, 0755); err != nil {
-		t.Fatalf("Failed to create directory %s: %v", dirPath, err)
-	}
-
-	if err := os.WriteFile(fullPath, []byte(content), 0644); err != nil {
-		t.Fatalf("Failed to write file %s: %v", fullPath, err)
-	}
+	require.NoError(t, os.MkdirAll(dirPath, 0755), "Failed to create directory %s", dirPath)
+	require.NoError(t, os.WriteFile(fullPath, []byte(content), 0644), "Failed to write file %s", fullPath)
 
 	return fullPath
 }
@@ -71,9 +67,7 @@ func setupTestProviderWithSource(t *testing.T, directory string) (*MarkdownProvi
 		directory = "."
 	}
 	sandbox, err := safedisk.NewNoOpSandbox(directory, safedisk.ModeReadOnly)
-	if err != nil {
-		t.Fatalf("Failed to create sandbox: %v", err)
-	}
+	require.NoError(t, err, "Failed to create sandbox")
 	t.Cleanup(func() { _ = sandbox.Close() })
 
 	source := collection_dto.ContentSource{
@@ -87,19 +81,13 @@ func setupTestProviderWithSource(t *testing.T, directory string) (*MarkdownProvi
 func TestMarkdownProvider_Name(t *testing.T) {
 	provider := setupTestProvider(t, "")
 
-	if got := provider.Name(); got != "markdown" {
-		t.Errorf("Name() = %q, want %q", got, "markdown")
-	}
+	assert.Equal(t, "markdown", provider.Name())
 }
 
 func TestMarkdownProvider_Type(t *testing.T) {
 	provider := setupTestProvider(t, "")
 
-	if got := provider.Type(); got != "collection_domain.ProviderTypeStatic" {
-		if provider.Type() == "" {
-			t.Error("Type() returned empty string")
-		}
-	}
+	assert.NotEmpty(t, provider.Type(), "Type() returned empty string")
 }
 
 func TestMarkdownProvider_DiscoverCollections(t *testing.T) {
@@ -133,25 +121,16 @@ Content`)
 
 	ctx := context.Background()
 	collections, err := provider.DiscoverCollections(ctx, config)
-	if err != nil {
-		t.Fatalf("DiscoverCollections failed: %v", err)
-	}
-
-	if len(collections) != 2 {
-		t.Fatalf("Expected 2 collections, got %d", len(collections))
-	}
+	require.NoError(t, err, "DiscoverCollections failed")
+	require.Len(t, collections, 2)
 
 	collectionNames := make(map[string]bool)
 	for _, col := range collections {
 		collectionNames[col.Name] = true
 	}
 
-	if !collectionNames["blog"] {
-		t.Error("Expected to find 'blog' collection")
-	}
-	if !collectionNames["docs"] {
-		t.Error("Expected to find 'docs' collection")
-	}
+	assert.True(t, collectionNames["blog"], "Expected to find 'blog' collection")
+	assert.True(t, collectionNames["docs"], "Expected to find 'docs' collection")
 
 	var blogCollection collection_dto.CollectionInfo
 	for _, col := range collections {
@@ -161,13 +140,8 @@ Content`)
 		}
 	}
 
-	if blogCollection.ItemCount != 2 {
-		t.Errorf("Expected blog collection to have 2 items, got %d", blogCollection.ItemCount)
-	}
-
-	if blogCollection.Path != absBlogDir {
-		t.Errorf("Expected blog path %q, got %q", absBlogDir, blogCollection.Path)
-	}
+	assert.Equal(t, 2, blogCollection.ItemCount, "blog collection item count")
+	assert.Equal(t, absBlogDir, blogCollection.Path, "blog path")
 }
 
 func TestMarkdownProvider_FetchStaticContent_Simple(t *testing.T) {
@@ -191,39 +165,17 @@ This is my **test** post.`)
 
 	ctx := context.Background()
 	items, err := provider.FetchStaticContent(ctx, "blog", source)
-	if err != nil {
-		t.Fatalf("FetchStaticContent failed: %v", err)
-	}
-
-	if len(items) != 1 {
-		t.Fatalf("Expected 1 item, got %d", len(items))
-	}
+	require.NoError(t, err, "FetchStaticContent failed")
+	require.Len(t, items, 1)
 
 	item := items[0]
 
-	if item.Slug != "my-post" {
-		t.Errorf("Slug = %q, want %q", item.Slug, "my-post")
-	}
-
-	if item.Locale != "en" {
-		t.Errorf("Locale = %q, want %q", item.Locale, "en")
-	}
-
-	if item.URL != "/blog/my-post" {
-		t.Errorf("URL = %q, want %q", item.URL, "/blog/my-post")
-	}
-
-	if item.TranslationKey != "blog/my-post" {
-		t.Errorf("TranslationKey = %q, want %q", item.TranslationKey, "blog/my-post")
-	}
-
-	if title, ok := item.Metadata["Title"].(string); !ok || title != "My Test Post" {
-		t.Errorf("Title = %q, want %q", title, "My Test Post")
-	}
-
-	if item.ContentAST == nil {
-		t.Error("ContentAST is nil")
-	}
+	assert.Equal(t, "my-post", item.Slug, "Slug")
+	assert.Equal(t, "en", item.Locale, "Locale")
+	assert.Equal(t, "/blog/my-post", item.URL, "URL")
+	assert.Equal(t, "blog/my-post", item.TranslationKey, "TranslationKey")
+	assert.Equal(t, "My Test Post", item.Metadata["Title"], "Title")
+	assert.NotNil(t, item.ContentAST, "ContentAST is nil")
 }
 
 func TestMarkdownProvider_FetchStaticContent_MultiLocale(t *testing.T) {
@@ -252,61 +204,34 @@ Deutscher Inhalt`)
 
 	ctx := context.Background()
 	items, err := provider.FetchStaticContent(ctx, "blog", source)
-	if err != nil {
-		t.Fatalf("FetchStaticContent failed: %v", err)
-	}
-
-	if len(items) != 3 {
-		t.Fatalf("Expected 3 items, got %d", len(items))
-	}
+	require.NoError(t, err, "FetchStaticContent failed")
+	require.Len(t, items, 3)
 
 	itemsByLocale := make(map[string]collection_dto.ContentItem)
 	for _, item := range items {
 		itemsByLocale[item.Locale] = item
 	}
 
-	if _, ok := itemsByLocale["en"]; !ok {
-		t.Error("English version not found")
-	}
-	if _, ok := itemsByLocale["fr"]; !ok {
-		t.Error("French version not found")
-	}
-	if _, ok := itemsByLocale["de"]; !ok {
-		t.Error("German version not found")
-	}
+	assert.Contains(t, itemsByLocale, "en", "English version not found")
+	assert.Contains(t, itemsByLocale, "fr", "French version not found")
+	assert.Contains(t, itemsByLocale, "de", "German version not found")
 
 	translationKey := "blog/my-article"
 	for locale, item := range itemsByLocale {
-		if item.TranslationKey != translationKey {
-			t.Errorf("Locale %s: TranslationKey = %q, want %q", locale, item.TranslationKey, translationKey)
-		}
+		assert.Equal(t, translationKey, item.TranslationKey, "Locale %s: TranslationKey", locale)
 	}
 
 	enItem := itemsByLocale["en"]
-	if enItem.URL != "/blog/my-article" {
-		t.Errorf("English URL = %q, want %q", enItem.URL, "/blog/my-article")
-	}
+	assert.Equal(t, "/blog/my-article", enItem.URL, "English URL")
 
 	frItem := itemsByLocale["fr"]
-	if frItem.URL != "/fr/blog/my-article" {
-		t.Errorf("French URL = %q, want %q", frItem.URL, "/fr/blog/my-article")
-	}
+	assert.Equal(t, "/fr/blog/my-article", frItem.URL, "French URL")
 
-	if enItem.Metadata["Alternates"] == nil {
-		t.Error("English item has no alternates")
-	} else {
-		alternates, ok := enItem.Metadata["Alternates"].(map[string]string)
-		if !ok {
-			t.Error("Alternates is not map[string]string")
-		} else {
-			if alternates["fr"] != "/fr/blog/my-article" {
-				t.Errorf("English alternate for fr = %q, want %q", alternates["fr"], "/fr/blog/my-article")
-			}
-			if alternates["de"] != "/de/blog/my-article" {
-				t.Errorf("English alternate for de = %q, want %q", alternates["de"], "/de/blog/my-article")
-			}
-		}
-	}
+	require.NotNil(t, enItem.Metadata["Alternates"], "English item has no alternates")
+	alternates, ok := enItem.Metadata["Alternates"].(map[string]string)
+	require.True(t, ok, "Alternates is not map[string]string")
+	assert.Equal(t, "/fr/blog/my-article", alternates["fr"], "English alternate for fr")
+	assert.Equal(t, "/de/blog/my-article", alternates["de"], "English alternate for de")
 }
 
 func TestMarkdownProvider_FetchStaticContent_SuffixPattern(t *testing.T) {
@@ -329,21 +254,12 @@ Contenu à propos`)
 
 	ctx := context.Background()
 	items, err := provider.FetchStaticContent(ctx, "pages", source)
-	if err != nil {
-		t.Fatalf("FetchStaticContent failed: %v", err)
-	}
-
-	if len(items) != 2 {
-		t.Fatalf("Expected 2 items, got %d", len(items))
-	}
+	require.NoError(t, err, "FetchStaticContent failed")
+	require.Len(t, items, 2)
 
 	for _, item := range items {
-		if item.Slug != "about" {
-			t.Errorf("Slug = %q, want %q", item.Slug, "about")
-		}
-		if item.TranslationKey != "pages/about" {
-			t.Errorf("TranslationKey = %q, want %q", item.TranslationKey, "pages/about")
-		}
+		assert.Equal(t, "about", item.Slug, "Slug")
+		assert.Equal(t, "pages/about", item.TranslationKey, "TranslationKey")
 	}
 }
 
@@ -351,19 +267,12 @@ func TestMarkdownProvider_FetchStaticContent_NoFiles(t *testing.T) {
 	tmpDir := t.TempDir()
 	provider, source := setupTestProviderWithSource(t, tmpDir)
 
-	if err := os.MkdirAll(filepath.Join(tmpDir, "content", "empty"), 0755); err != nil {
-		t.Fatalf("Failed to create directory: %v", err)
-	}
+	require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, "content", "empty"), 0755), "Failed to create directory")
 
 	ctx := context.Background()
 	items, err := provider.FetchStaticContent(ctx, "empty", source)
-	if err != nil {
-		t.Fatalf("FetchStaticContent failed: %v", err)
-	}
-
-	if len(items) != 0 {
-		t.Errorf("Expected 0 items, got %d", len(items))
-	}
+	require.NoError(t, err, "FetchStaticContent failed")
+	assert.Empty(t, items)
 }
 
 func TestMarkdownProvider_GenerateRuntimeFetcher(t *testing.T) {
@@ -372,9 +281,7 @@ func TestMarkdownProvider_GenerateRuntimeFetcher(t *testing.T) {
 	ctx := context.Background()
 	_, err := provider.GenerateRuntimeFetcher(ctx, "blog", nil, collection_dto.FetchOptions{})
 
-	if err == nil {
-		t.Error("Expected error for GenerateRuntimeFetcher on static provider")
-	}
+	assert.Error(t, err, "Expected error for GenerateRuntimeFetcher on static provider")
 }
 
 func TestMarkdownProvider_ComputeETag(t *testing.T) {
@@ -396,41 +303,25 @@ Content 2`)
 	ctx := context.Background()
 
 	etag, err := provider.ComputeETag(ctx, "blog", source)
-	if err != nil {
-		t.Fatalf("ComputeETag failed: %v", err)
-	}
-
-	if len(etag) < 3 || etag[:3] != "md-" {
-		t.Errorf("ETag should start with 'md-', got %q", etag)
-	}
+	require.NoError(t, err, "ComputeETag failed")
+	assert.True(t, strings.HasPrefix(etag, "md-"), "ETag should start with 'md-', got %q", etag)
 
 	etag2, err := provider.ComputeETag(ctx, "blog", source)
-	if err != nil {
-		t.Fatalf("Second ComputeETag failed: %v", err)
-	}
-	if etag != etag2 {
-		t.Errorf("ETag not deterministic: %q != %q", etag, etag2)
-	}
+	require.NoError(t, err, "Second ComputeETag failed")
+	assert.Equal(t, etag, etag2, "ETag not deterministic")
 }
 
 func TestMarkdownProvider_ComputeETag_EmptyCollection(t *testing.T) {
 	tmpDir := t.TempDir()
 	provider, source := setupTestProviderWithSource(t, tmpDir)
 
-	if err := os.MkdirAll(filepath.Join(tmpDir, "content", "empty"), 0755); err != nil {
-		t.Fatalf("Failed to create directory: %v", err)
-	}
+	require.NoError(t, os.MkdirAll(filepath.Join(tmpDir, "content", "empty"), 0755), "Failed to create directory")
 
 	ctx := context.Background()
 
 	etag, err := provider.ComputeETag(ctx, "empty", source)
-	if err != nil {
-		t.Fatalf("ComputeETag failed: %v", err)
-	}
-
-	if len(etag) < 3 || etag[:3] != "md-" {
-		t.Errorf("ETag should start with 'md-', got %q", etag)
-	}
+	require.NoError(t, err, "ComputeETag failed")
+	assert.True(t, strings.HasPrefix(etag, "md-"), "ETag should start with 'md-', got %q", etag)
 }
 
 func TestMarkdownProvider_ComputeETag_ChangesOnModification(t *testing.T) {
@@ -447,9 +338,7 @@ Content`)
 	ctx := context.Background()
 
 	etag1, err := provider.ComputeETag(ctx, "blog", source)
-	if err != nil {
-		t.Fatalf("ComputeETag failed: %v", err)
-	}
+	require.NoError(t, err, "ComputeETag failed")
 
 	time.Sleep(10 * time.Millisecond)
 	_ = os.WriteFile(filePath, []byte(`---
@@ -461,13 +350,8 @@ New content`), 0644)
 	_ = os.Chtimes(filePath, now, now)
 
 	etag2, err := provider.ComputeETag(ctx, "blog", source)
-	if err != nil {
-		t.Fatalf("ComputeETag after modification failed: %v", err)
-	}
-
-	if etag1 == etag2 {
-		t.Errorf("ETag should change after file modification, got same: %q", etag1)
-	}
+	require.NoError(t, err, "ComputeETag after modification failed")
+	assert.NotEqual(t, etag1, etag2, "ETag should change after file modification")
 }
 
 func TestMarkdownProvider_ValidateETag_Unchanged(t *testing.T) {
@@ -484,22 +368,12 @@ Content`)
 	ctx := context.Background()
 
 	originalETag, err := provider.ComputeETag(ctx, "blog", source)
-	if err != nil {
-		t.Fatalf("ComputeETag failed: %v", err)
-	}
+	require.NoError(t, err, "ComputeETag failed")
 
 	currentETag, changed, err := provider.ValidateETag(ctx, "blog", originalETag, source)
-	if err != nil {
-		t.Fatalf("ValidateETag failed: %v", err)
-	}
-
-	if changed {
-		t.Error("Expected changed=false for same ETag")
-	}
-
-	if currentETag != originalETag {
-		t.Errorf("Current ETag %q != original %q", currentETag, originalETag)
-	}
+	require.NoError(t, err, "ValidateETag failed")
+	assert.False(t, changed, "Expected changed=false for same ETag")
+	assert.Equal(t, originalETag, currentETag, "Current ETag should equal original")
 }
 
 func TestMarkdownProvider_ValidateETag_Changed(t *testing.T) {
@@ -516,9 +390,7 @@ Content`)
 	ctx := context.Background()
 
 	originalETag, err := provider.ComputeETag(ctx, "blog", source)
-	if err != nil {
-		t.Fatalf("ComputeETag failed: %v", err)
-	}
+	require.NoError(t, err, "ComputeETag failed")
 
 	time.Sleep(10 * time.Millisecond)
 	_ = os.WriteFile(filePath, []byte(`---
@@ -529,17 +401,9 @@ New`), 0644)
 	_ = os.Chtimes(filePath, now, now)
 
 	currentETag, changed, err := provider.ValidateETag(ctx, "blog", originalETag, source)
-	if err != nil {
-		t.Fatalf("ValidateETag failed: %v", err)
-	}
-
-	if !changed {
-		t.Error("Expected changed=true after modification")
-	}
-
-	if currentETag == originalETag {
-		t.Errorf("Current ETag should differ from original after modification")
-	}
+	require.NoError(t, err, "ValidateETag failed")
+	assert.True(t, changed, "Expected changed=true after modification")
+	assert.NotEqual(t, originalETag, currentETag, "Current ETag should differ from original after modification")
 }
 
 func TestMarkdownProvider_GenerateRevalidator(t *testing.T) {
@@ -548,12 +412,8 @@ func TestMarkdownProvider_GenerateRevalidator(t *testing.T) {
 	ctx := context.Background()
 	code, err := provider.GenerateRevalidator(ctx, "blog", nil, collection_dto.HybridConfig{})
 
-	if err != nil {
-		t.Errorf("GenerateRevalidator failed: %v", err)
-	}
-	if code != nil {
-		t.Error("Expected nil RuntimeFetcherCode, revalidation is handled internally")
-	}
+	assert.NoError(t, err, "GenerateRevalidator failed")
+	assert.Nil(t, code, "Expected nil RuntimeFetcherCode, revalidation is handled internally")
 }
 
 func TestShouldSkipDirectory(t *testing.T) {
@@ -607,9 +467,7 @@ func TestShouldSkipDirectory(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			result := shouldSkipDirectory(tc.dirName)
-			if result != tc.expected {
-				t.Errorf("shouldSkipDirectory(%q) = %v, want %v", tc.dirName, result, tc.expected)
-			}
+			assert.Equal(t, tc.expected, result, "shouldSkipDirectory(%q)", tc.dirName)
 		})
 	}
 }
@@ -635,12 +493,8 @@ func TestMarkdownProvider_DiscoverCollections_Errors(t *testing.T) {
 
 		collections, err := provider.DiscoverCollections(context.Background(), config)
 
-		if err != nil {
-			t.Fatalf("Expected no error, got: %v", err)
-		}
-		if len(collections) != 0 {
-			t.Errorf("Expected empty collections, got %d", len(collections))
-		}
+		require.NoError(t, err)
+		assert.Empty(t, collections)
 	})
 
 	t.Run("returns error when ReadDir fails", func(t *testing.T) {
@@ -651,9 +505,7 @@ func TestMarkdownProvider_DiscoverCollections_Errors(t *testing.T) {
 		parser := markdown_testparser.NewParser()
 		service := markdown_domain.NewMarkdownService(parser, nil)
 
-		if err := sandbox.MkdirAll("content", 0755); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, sandbox.MkdirAll("content", 0755))
 		sandbox.ReadDirErr = os.ErrPermission
 
 		provider := NewMarkdownProvider("markdown", sandbox, service, nil, nil)
@@ -666,13 +518,9 @@ func TestMarkdownProvider_DiscoverCollections_Errors(t *testing.T) {
 
 		_, err := provider.DiscoverCollections(context.Background(), config)
 
-		if err == nil {
-			t.Fatal("Expected error, got nil")
-		}
-
-		if !os.IsPermission(err) && err.Error() != "cannot read content directory: permission denied" {
-			t.Errorf("Expected permission error, got: %v", err)
-		}
+		require.Error(t, err)
+		assert.True(t, os.IsPermission(err) || err.Error() == "cannot read content directory: permission denied",
+			"Expected permission error, got: %v", err)
 	})
 }
 
@@ -687,9 +535,7 @@ func TestMarkdownProvider_FetchStaticContent_Errors(t *testing.T) {
 		parser := markdown_testparser.NewParser()
 		service := markdown_domain.NewMarkdownService(parser, nil)
 
-		if err := sandbox.MkdirAll("content/blog", 0755); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, sandbox.MkdirAll("content/blog", 0755))
 		sandbox.WalkDirErr = os.ErrPermission
 
 		provider := NewMarkdownProvider("markdown", sandbox, service, nil, nil)
@@ -697,14 +543,10 @@ func TestMarkdownProvider_FetchStaticContent_Errors(t *testing.T) {
 
 		_, err := provider.FetchStaticContent(context.Background(), "blog", source)
 
-		if err == nil {
-			t.Fatal("Expected error, got nil")
-		}
-
-		errString := err.Error()
-		if !os.IsPermission(err) && errString != "scanning collection directory: error scanning directory: permission denied" {
-			t.Errorf("Expected permission error in error chain, got: %v", err)
-		}
+		require.Error(t, err)
+		assert.True(t,
+			os.IsPermission(err) || err.Error() == "scanning collection directory: error scanning directory: permission denied",
+			"Expected permission error in error chain, got: %v", err)
 	})
 
 	t.Run("returns empty slice when no markdown files found", func(t *testing.T) {
@@ -715,21 +557,15 @@ func TestMarkdownProvider_FetchStaticContent_Errors(t *testing.T) {
 		parser := markdown_testparser.NewParser()
 		service := markdown_domain.NewMarkdownService(parser, nil)
 
-		if err := sandbox.MkdirAll("content/empty", 0755); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, sandbox.MkdirAll("content/empty", 0755))
 
 		provider := NewMarkdownProvider("markdown", sandbox, service, nil, nil)
 		source := collection_dto.ContentSource{Sandbox: sandbox}
 
 		items, err := provider.FetchStaticContent(context.Background(), "empty", source)
 
-		if err != nil {
-			t.Fatalf("Expected no error, got: %v", err)
-		}
-		if len(items) != 0 {
-			t.Errorf("Expected empty items, got %d", len(items))
-		}
+		require.NoError(t, err)
+		assert.Empty(t, items)
 	})
 
 	t.Run("skips file when ReadFile fails", func(t *testing.T) {
@@ -740,12 +576,8 @@ func TestMarkdownProvider_FetchStaticContent_Errors(t *testing.T) {
 		parser := markdown_testparser.NewParser()
 		service := markdown_domain.NewMarkdownService(parser, nil)
 
-		if err := sandbox.MkdirAll("content/blog", 0755); err != nil {
-			t.Fatal(err)
-		}
-		if err := sandbox.WriteFile("content/blog/post.md", []byte("# Test"), 0644); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, sandbox.MkdirAll("content/blog", 0755))
+		require.NoError(t, sandbox.WriteFile("content/blog/post.md", []byte("# Test"), 0644))
 
 		sandbox.ReadFileErr = os.ErrPermission
 
@@ -754,13 +586,8 @@ func TestMarkdownProvider_FetchStaticContent_Errors(t *testing.T) {
 
 		items, err := provider.FetchStaticContent(context.Background(), "blog", source)
 
-		if err != nil {
-			t.Fatalf("Expected no error (graceful degradation), got: %v", err)
-		}
-
-		if len(items) != 0 {
-			t.Errorf("Expected 0 items (file skipped), got %d", len(items))
-		}
+		require.NoError(t, err, "Expected no error (graceful degradation)")
+		assert.Empty(t, items, "Expected 0 items (file skipped)")
 	})
 }
 
@@ -840,9 +667,7 @@ func TestMarkdownProvider_ComputeETag_Errors(t *testing.T) {
 		parser := markdown_testparser.NewParser()
 		service := markdown_domain.NewMarkdownService(parser, nil)
 
-		if err := sandbox.MkdirAll("content/blog", 0755); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, sandbox.MkdirAll("content/blog", 0755))
 		sandbox.WalkDirErr = os.ErrPermission
 
 		provider := NewMarkdownProvider("markdown", sandbox, service, nil, nil)
@@ -850,9 +675,7 @@ func TestMarkdownProvider_ComputeETag_Errors(t *testing.T) {
 
 		_, err := provider.ComputeETag(context.Background(), "blog", source)
 
-		if err == nil {
-			t.Fatal("Expected error, got nil")
-		}
+		require.Error(t, err)
 	})
 
 	t.Run("returns md-empty when no files exist", func(t *testing.T) {
@@ -863,21 +686,15 @@ func TestMarkdownProvider_ComputeETag_Errors(t *testing.T) {
 		parser := markdown_testparser.NewParser()
 		service := markdown_domain.NewMarkdownService(parser, nil)
 
-		if err := sandbox.MkdirAll("content/empty", 0755); err != nil {
-			t.Fatal(err)
-		}
+		require.NoError(t, sandbox.MkdirAll("content/empty", 0755))
 
 		provider := NewMarkdownProvider("markdown", sandbox, service, nil, nil)
 		source := collection_dto.ContentSource{Sandbox: sandbox}
 
 		etag, err := provider.ComputeETag(context.Background(), "empty", source)
 
-		if err != nil {
-			t.Fatalf("Expected no error, got: %v", err)
-		}
-		if etag != "md-empty" {
-			t.Errorf("Expected etag 'md-empty', got %q", etag)
-		}
+		require.NoError(t, err)
+		assert.Equal(t, "md-empty", etag)
 	})
 }
 

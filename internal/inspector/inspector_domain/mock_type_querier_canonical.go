@@ -34,9 +34,9 @@ import (
 // Returns *inspector_dto.Type which is the named type, or nil.
 // Returns string which is the package qualifier, or empty.
 // Returns bool which is false unless the function field says otherwise.
-func (m *MockTypeQuerier) ResolveCanonicalNamedType(expression goast.Expr, canonical string) (*inspector_dto.Type, string, bool) {
+func (m *MockTypeQuerier) ResolveCanonicalNamedType(ctx context.Context, expression goast.Expr, canonical string) (*inspector_dto.Type, string, bool) {
 	if m.ResolveCanonicalNamedTypeFunc != nil {
-		return m.ResolveCanonicalNamedTypeFunc(expression, canonical)
+		return m.ResolveCanonicalNamedTypeFunc(ctx, expression, canonical)
 	}
 	return nil, "", false
 }
@@ -49,9 +49,9 @@ func (m *MockTypeQuerier) ResolveCanonicalNamedType(expression goast.Expr, canon
 //
 // Returns goast.Expr which is the expression, or nil.
 // Returns bool which is false unless the function field says otherwise.
-func (m *MockTypeQuerier) ResolveCanonicalUnderlyingAST(expression goast.Expr, canonical string) (goast.Expr, bool) {
+func (m *MockTypeQuerier) ResolveCanonicalUnderlyingAST(ctx context.Context, expression goast.Expr, canonical string) (goast.Expr, bool) {
 	if m.ResolveCanonicalUnderlyingASTFunc != nil {
-		return m.ResolveCanonicalUnderlyingASTFunc(expression, canonical)
+		return m.ResolveCanonicalUnderlyingASTFunc(ctx, expression, canonical)
 	}
 	return nil, false
 }
@@ -66,9 +66,9 @@ func (m *MockTypeQuerier) ResolveCanonicalUnderlyingAST(expression goast.Expr, c
 // Returns goast.Expr which is the expression, or nil.
 // Returns string which is the file context, or empty.
 // Returns bool which is false unless the function field says otherwise.
-func (m *MockTypeQuerier) ResolveCanonicalUnderlyingASTWithContext(expression goast.Expr, canonical, importerFilePath string) (goast.Expr, string, bool) {
+func (m *MockTypeQuerier) ResolveCanonicalUnderlyingASTWithContext(ctx context.Context, expression goast.Expr, canonical, importerFilePath string) (goast.Expr, string, bool) {
 	if m.ResolveCanonicalUnderlyingASTWithContextFunc != nil {
-		return m.ResolveCanonicalUnderlyingASTWithContextFunc(expression, canonical, importerFilePath)
+		return m.ResolveCanonicalUnderlyingASTWithContextFunc(ctx, expression, canonical, importerFilePath)
 	}
 	return nil, "", false
 }
@@ -103,9 +103,9 @@ func (m *MockTypeQuerier) FindFieldInfoCanonical(
 // Takes importerFilePath (string) which is the file it is written in.
 //
 // Returns string which is the canonical type string, or empty.
-func (m *MockTypeQuerier) CanonicalTypeStringOf(expression goast.Expr, importerPackagePath, importerFilePath string) string {
+func (m *MockTypeQuerier) CanonicalTypeStringOf(ctx context.Context, expression goast.Expr, importerPackagePath, importerFilePath string) string {
 	if m.CanonicalTypeStringOfFunc != nil {
-		return m.CanonicalTypeStringOfFunc(expression, importerPackagePath, importerFilePath)
+		return m.CanonicalTypeStringOfFunc(ctx, expression, importerPackagePath, importerFilePath)
 	}
 	return ""
 }

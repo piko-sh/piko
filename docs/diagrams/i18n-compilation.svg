@@ -1,7 +1,7 @@
 <svg viewBox="0 0 760 510" fill="none" xmlns="http://www.w3.org/2000/svg"
      role="img" aria-labelledby="i18n-title i18n-desc">
   <title id="i18n-title">i18n at runtime: build-time emit, request-time fluent lookup</title>
-  <desc id="i18n-desc">At build time, JSON sources (global i18n directory plus per-page i18n blocks) are flattened, parsed once into template ASTs, and serialised to a FlatBuffer Store for zero-copy loading. At request time, r.T(key) returns a fluent Translation builder that takes typed variables (StringVar, IntVar, MoneyVar, DateTimeVar) and a Count for CLDR plural selection, then renders to a string in the active locale.</desc>
+  <desc id="i18n-desc">At build time, JSON sources (global i18n directory plus per-page i18n blocks) are flattened, parsed once into template ASTs, and serialised to a verified Periwinkle file that is loaded without copying strings. At request time, r.T(key) returns a fluent Translation builder that takes typed variables (StringVar, IntVar, MoneyVar, DateTimeVar) and a Count for CLDR plural selection, then renders to a string in the active locale.</desc>
   <defs>
     <marker id="arrow" markerWidth="8" markerHeight="6" refX="7" refY="3" orient="auto">
       <path d="M0,0 L8,3 L0,6" fill="none" stroke="#0F766E" stroke-width="1.5" stroke-linejoin="round" stroke-linecap="round"/>
@@ -50,7 +50,7 @@
   
   <rect x="350" y="80" width="380" height="170" rx="10" fill="#2B333B" stroke="#485461" stroke-width="1.5"/>
   <path d="M360,80 H720 A10,10 0 0 1 730,90 V104 H350 V90 A10,10 0 0 1 360,80 Z" fill="#364049"/>
-  <text x="540" y="96" text-anchor="middle" fill="#92A1AF" font-family="system-ui, sans-serif" font-size="11" font-weight="600">dist/i18n.bin (FlatBuffer Store)</text>
+  <text x="540" y="96" text-anchor="middle" fill="#92A1AF" font-family="system-ui, sans-serif" font-size="11" font-weight="600">dist/i18n.bin (Periwinkle)</text>
 
   <text x="365" y="125" fill="#A7F0E9" font-family="monospace" font-size="10">en  →  nav.home    "Home"</text>
   <text x="365" y="143" fill="#A7F0E9" font-family="monospace" font-size="10">en  →  items       parts: ["one", "|", ${count}, " items"]</text>
@@ -59,7 +59,7 @@
   <text x="365" y="190" fill="#92A1AF" font-family="system-ui, sans-serif" font-size="9">flat keys (dot-paths)</text>
   <text x="365" y="206" fill="#92A1AF" font-family="system-ui, sans-serif" font-size="9">per-locale entries</text>
   <text x="365" y="222" fill="#92A1AF" font-family="system-ui, sans-serif" font-size="9">${expr} and @-links pre-parsed into template ASTs</text>
-  <text x="365" y="238" fill="#92A1AF" font-family="system-ui, sans-serif" font-size="9">zero-copy on load</text>
+  <text x="365" y="238" fill="#92A1AF" font-family="system-ui, sans-serif" font-size="9">verified, no string copies</text>
 
   
   <text x="30" y="305" fill="#475569" font-family="system-ui, sans-serif" font-size="11" font-weight="600">REQUEST TIME</text>

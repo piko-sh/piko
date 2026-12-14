@@ -276,7 +276,7 @@ func TestDetermineFieldLookupContext(t *testing.T) {
 				h.Inspector.ResolveExprToNamedTypeWithMemoizationFunc = func(_ context.Context, _ goast.Expr, _, _ string) (*inspector_dto.Type, string) {
 					return nil, ""
 				}
-				h.Inspector.GetFilesForPackageFunc = func(_ string) []string {
+				h.Inspector.GetFilesForPackageFunc = func(_ context.Context, _ string) []string {
 					return []string{"/fallback/file.go"}
 				}
 			},
@@ -295,7 +295,7 @@ func TestDetermineFieldLookupContext(t *testing.T) {
 				h.Inspector.ResolveExprToNamedTypeWithMemoizationFunc = func(_ context.Context, _ goast.Expr, _, _ string) (*inspector_dto.Type, string) {
 					return nil, ""
 				}
-				h.Inspector.GetFilesForPackageFunc = func(_ string) []string {
+				h.Inspector.GetFilesForPackageFunc = func(_ context.Context, _ string) []string {
 					return []string{}
 				}
 			},
@@ -727,7 +727,7 @@ func TestFindCallSignature(t *testing.T) {
 						PackageAlias:   "fmt",
 					},
 				})
-				h.Inspector.FindFuncSignatureFunc = func(packageAlias, functionName, _, _ string) *inspector_dto.FunctionSignature {
+				h.Inspector.FindFuncSignatureFunc = func(_ context.Context, packageAlias, functionName, _, _ string) *inspector_dto.FunctionSignature {
 					if packageAlias == "fmt" && functionName == "Println" {
 						return &inspector_dto.FunctionSignature{
 							Params:  []string{"...any"},
@@ -800,6 +800,7 @@ func TestFindCallSignature(t *testing.T) {
 }
 
 func TestParseSignatureFromFuncDecl(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	testCases := []struct {
@@ -862,7 +863,7 @@ func TestParseSignatureFromFuncDecl(t *testing.T) {
 
 			h := newTypeResolverTestHarness()
 
-			result := h.Resolver.parseSignatureFromFuncDecl(tc.funcDecl, h.Context)
+			result := h.Resolver.parseSignatureFromFuncDecl(ctx, tc.funcDecl, h.Context)
 
 			if tc.expectedNil {
 				assert.Nil(t, result)
@@ -1172,7 +1173,7 @@ func TestFindPackageFunctionSignature(t *testing.T) {
 		t.Parallel()
 
 		h := newTypeResolverTestHarness()
-		h.Inspector.FindFuncSignatureFunc = func(packageAlias, functionName, _, _ string) *inspector_dto.FunctionSignature {
+		h.Inspector.FindFuncSignatureFunc = func(_ context.Context, packageAlias, functionName, _, _ string) *inspector_dto.FunctionSignature {
 			if packageAlias == "fmt" && functionName == "Println" {
 				return &inspector_dto.FunctionSignature{
 					Params:  []string{"...any"},
@@ -1252,7 +1253,7 @@ func TestFindCallSignature_AdditionalPaths(t *testing.T) {
 
 		h := newTypeResolverTestHarness()
 
-		h.Inspector.FindFuncSignatureFunc = func(packageName, functionName, packagePath, filePath string) *inspector_dto.FunctionSignature {
+		h.Inspector.FindFuncSignatureFunc = func(_ context.Context, packageName, functionName, packagePath, filePath string) *inspector_dto.FunctionSignature {
 			if functionName == "Sprintf" && packageName == "fmt" {
 				return &inspector_dto.FunctionSignature{
 					Params: []string{"string", "...any"},

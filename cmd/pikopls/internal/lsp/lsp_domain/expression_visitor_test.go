@@ -698,8 +698,8 @@ func TestGetImplementations_FullPath(t *testing.T) {
 			AnnotatedAST: newTestAnnotatedAST(node),
 		}).
 		WithTypeInspector(&mockTypeInspector{
-			GetImplementationIndexFunc: func() *inspector_domain.ImplementationIndex {
-				return index
+			GetImplementationIndexFunc: func(_ context.Context) (*inspector_domain.ImplementationIndex, error) {
+				return index, nil
 			},
 		}).
 		Build()
@@ -741,8 +741,8 @@ func TestGetImplementations_NilImplementationIndex(t *testing.T) {
 			AnnotatedAST: newTestAnnotatedAST(node),
 		}).
 		WithTypeInspector(&mockTypeInspector{
-			GetImplementationIndexFunc: func() *inspector_domain.ImplementationIndex {
-				return nil
+			GetImplementationIndexFunc: func(_ context.Context) (*inspector_domain.ImplementationIndex, error) {
+				return nil, nil
 			},
 		}).
 		Build()
@@ -901,7 +901,7 @@ func TestLookupFunctionSignature_IdentCallee(t *testing.T) {
 
 	document := newTestDocumentBuilder().
 		WithTypeInspector(&mockTypeInspector{
-			FindFuncSignatureFunc: func(pkgAlias, functionName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature {
+			FindFuncSignatureFunc: func(_ context.Context, pkgAlias, functionName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature {
 				if pkgAlias == "mypkg" && functionName == "doWork" {
 					return wantSig
 				}
@@ -1811,7 +1811,7 @@ func TestTryFastPathSignatureHelp_WithCacheContent(t *testing.T) {
 		}).
 		WithScope(analysisCtx).
 		WithTypeInspector(&mockTypeInspector{
-			FindFuncSignatureFunc: func(pkgAlias, functionName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature {
+			FindFuncSignatureFunc: func(_ context.Context, pkgAlias, functionName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature {
 				if functionName == "greet" {
 					return wantSig
 				}
@@ -1951,7 +1951,7 @@ func TestGetSignatureHelpFast_ReturnsSignatureForFunction(t *testing.T) {
 		}).
 		WithScope(analysisCtx).
 		WithTypeInspector(&mockTypeInspector{
-			FindFuncSignatureFunc: func(pkgAlias, functionName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature {
+			FindFuncSignatureFunc: func(_ context.Context, pkgAlias, functionName, importerPackagePath, importerFilePath string) *inspector_dto.FunctionSignature {
 				if functionName == "doWork" {
 					return wantSig
 				}

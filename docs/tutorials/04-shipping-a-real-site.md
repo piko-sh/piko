@@ -244,7 +244,7 @@ type Response struct {
 }
 
 func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, error) {
-    raw, err := piko.GetAllCollectionItems("blog")
+    raw, err := piko.GetAllCollectionItems(r.Context(), "blog")
     if err != nil {
         return Response{}, piko.Metadata{}, err
     }

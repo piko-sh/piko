@@ -19,6 +19,7 @@
 package lsp_domain
 
 import (
+	"context"
 	"testing"
 
 	protocol "github.com/politepixels/golang-language-server"
@@ -223,8 +224,8 @@ func TestGetImplementations_GuardClauses(t *testing.T) {
 
 func TestGetImplementations_WithTypeInspector(t *testing.T) {
 	mockTI := &mockTypeInspector{
-		GetImplementationIndexFunc: func() *inspector_domain.ImplementationIndex {
-			return nil
+		GetImplementationIndexFunc: func(_ context.Context) (*inspector_domain.ImplementationIndex, error) {
+			return nil, nil
 		},
 	}
 

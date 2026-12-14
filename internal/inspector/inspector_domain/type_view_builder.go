@@ -141,11 +141,11 @@ func (m *TypeBuilder) viewFor(ctx context.Context, plan *layerPlan, layerEncoder
 	if err != nil {
 		return nil, layerBuildCounts{}, fmt.Errorf("encoding external packages: %w", err)
 	}
-	validateStart := time.Now()
+	validateStart := m.clock.Now()
 	if err := validateEncodedPackages(encoded); err != nil {
 		return nil, layerBuildCounts{}, err
 	}
-	validateDuration := time.Since(validateStart)
+	validateDuration := m.clock.Now().Sub(validateStart)
 
 	absent := make([]string, 0)
 	for _, path := range missing {
@@ -154,10 +154,10 @@ func (m *TypeBuilder) viewFor(ctx context.Context, plan *layerPlan, layerEncoder
 		}
 	}
 
-	viewPackages := make(map[string]*inspector_dto.Package, len(plan.externalPaths))
-	for path, pkg := range found {
-		if pkg != nil {
-			viewPackages[path] = pkg
+	viewPackages := make(map[string]*PackageHandle, len(plan.externalPaths))
+	for path, handle := range found {
+		if handle != nil {
+			viewPackages[path] = handle
 		}
 	}
 	view, segment := m.addToStore(key, plan, encoded, absent, viewPackages)
@@ -171,12 +171,12 @@ func (m *TypeBuilder) viewFor(ctx context.Context, plan *layerPlan, layerEncoder
 // Takes plan (*layerPlan) which holds the build's external closure.
 //
 // Returns *TypeLayer which is the cached view, or nil.
-// Returns map[string]*inspector_dto.Package which maps the held paths to their encodings
-// when the view is not cached.
+// Returns map[string]*PackageHandle which maps the held paths to handles over their
+// encodings when the view is not cached.
 // Returns []string which lists the paths the store lacks.
 //
 // Concurrency: Holds layerMu.
-func (m *TypeBuilder) lookupView(key string, plan *layerPlan) (*TypeLayer, map[string]*inspector_dto.Package, []string) {
+func (m *TypeBuilder) lookupView(key string, plan *layerPlan) (*TypeLayer, map[string]*PackageHandle, []string) {
 	m.layerMu.Lock()
 	defer m.layerMu.Unlock()
 	if view, ok := m.views.get(key); ok {
@@ -186,15 +186,14 @@ func (m *TypeBuilder) lookupView(key string, plan *layerPlan) (*TypeLayer, map[s
 	return nil, found, missing
 }
 
-// addToStore adds newly encoded external packages to the store and caches the view made
-// of the held packages and the store's encodings of the new ones.
+// addToStore records new external packages and caches the combined view.
 //
 // Takes key (string) which identifies the view.
 // Takes plan (*layerPlan) which holds the build's store key and module root.
 // Takes encoded (map[string]*inspector_dto.Package) which holds the new encodings.
 // Takes absent ([]string) which lists packages that encoded to nothing.
-// Takes viewPackages (map[string]*inspector_dto.Package) which holds the packages the
-// store already held, and receives the new ones.
+// Takes viewPackages (map[string]*PackageHandle) which holds handles over the packages
+// the store already held, and receives the store's handles over the new ones.
 //
 // Returns *TypeLayer which is the cached view.
 // Returns pendingSegment which holds the newly stored packages, to save once layerMu is
@@ -206,19 +205,18 @@ func (m *TypeBuilder) addToStore(
 	plan *layerPlan,
 	encoded map[string]*inspector_dto.Package,
 	absent []string,
-	viewPackages map[string]*inspector_dto.Package,
+	viewPackages map[string]*PackageHandle,
 ) (*TypeLayer, pendingSegment) {
 	m.layerMu.Lock()
 	defer m.layerMu.Unlock()
 	segment := m.store.add(plan.storeKey, plan.moduleRoot, encoded, absent)
 	held, _ := m.store.lookup(plan.storeKey, slices.Collect(maps.Keys(encoded)))
-	for path, pkg := range encoded {
+	for path := range encoded {
 		if canonical := held[path]; canonical != nil {
-			pkg = canonical
+			viewPackages[path] = canonical
 		}
-		viewPackages[path] = pkg
 	}
-	view := newTypeLayer(layerBaseView, key, viewPackages, m.layerCounters)
+	view := newTypeLayerFromHandles(layerBaseView, key, viewPackages, m.layerCounters)
 	m.views.put(key, view)
 	return view, segment
 }
@@ -242,14 +240,14 @@ func (m *TypeBuilder) viewFromStore(storeKey string, sortedPaths []string) *Type
 	if len(missing) > 0 {
 		return nil
 	}
-	viewPackages := make(map[string]*inspector_dto.Package, len(found))
-	for path, pkg := range found {
-		if pkg == nil {
+	viewPackages := make(map[string]*PackageHandle, len(found))
+	for path, handle := range found {
+		if handle == nil {
 			return nil
 		}
-		viewPackages[path] = pkg
+		viewPackages[path] = handle
 	}
-	view := newTypeLayer(layerBaseView, key, viewPackages, m.layerCounters)
+	view := newTypeLayerFromHandles(layerBaseView, key, viewPackages, m.layerCounters)
 	m.views.put(key, view)
 	return view
 }

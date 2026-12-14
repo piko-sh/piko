@@ -33,6 +33,8 @@ my-app/
 │   ├── layout.pk
 │   └── code-window.pk
 ├── pkg/                    # Public Go packages (empty by default; create as needed)
+├── schemas/                # Periwinkle schemas and generated Go packages.
+│   └── README.md
 ├── lib/icons/              # SVG icons used by the scaffolded layout
 ├── styles/theme.css        # Design tokens (--g-* custom properties)
 ├── dist/                   # Generator output. Committed; cmd/main blank-imports it.
@@ -125,3 +127,4 @@ Pass settings to `piko.New` in `internal/piko.go`. The scaffold’s `logger.AddP
 - `references/cli-reference.md` - `piko new`, `piko fmt`, generator, dev server, LSP.
 - `references/server-actions.md` - action conventions and testing.
 - `references/routing.md` - how `pages/` filenames map to URLs.
+- `references/schemas.md` - Periwinkle schemas under `schemas/` and their generated packages.

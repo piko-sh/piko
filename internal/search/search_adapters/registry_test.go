@@ -25,17 +25,19 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func registryTestCleanup(t *testing.T) {
+func registryTestCleanup(t testing.TB) {
 	t.Helper()
 
 	searchIndexRegistry.mu.Lock()
 	original := searchIndexRegistry.indexes
-	searchIndexRegistry.indexes = make(map[string]map[string][]byte)
+	originalOptions := searchIndexRegistry.readerOptions
+	searchIndexRegistry.indexes = make(map[string]map[string]*searchIndexEntry)
 	searchIndexRegistry.mu.Unlock()
 
 	t.Cleanup(func() {
 		searchIndexRegistry.mu.Lock()
 		searchIndexRegistry.indexes = original
+		searchIndexRegistry.readerOptions = originalOptions
 		searchIndexRegistry.mu.Unlock()
 	})
 }
@@ -43,10 +45,10 @@ func registryTestCleanup(t *testing.T) {
 func TestRegisterSearchIndex_ValidModes(t *testing.T) {
 	registryTestCleanup(t)
 
-	err := RegisterSearchIndex("docs", "fast", []byte(testIndexJSON))
+	err := RegisterSearchIndex("docs", "fast", buildTestPeriwinkleIndex(t))
 	assert.NoError(t, err)
 
-	err = RegisterSearchIndex("docs", "smart", []byte(testIndexJSON))
+	err = RegisterSearchIndex("docs", "smart", buildTestPeriwinkleIndex(t))
 	assert.NoError(t, err)
 }
 
@@ -63,7 +65,7 @@ func TestHasSearchIndex(t *testing.T) {
 
 	assert.False(t, HasSearchIndex("docs", "fast"))
 
-	err := RegisterSearchIndex("docs", "fast", []byte(testIndexJSON))
+	err := RegisterSearchIndex("docs", "fast", buildTestPeriwinkleIndex(t))
 	require.NoError(t, err)
 
 	assert.True(t, HasSearchIndex("docs", "fast"))
@@ -80,9 +82,9 @@ func TestListSearchIndexes(t *testing.T) {
 	})
 
 	t.Run("with entries", func(t *testing.T) {
-		err := RegisterSearchIndex("docs", "fast", []byte(testIndexJSON))
+		err := RegisterSearchIndex("docs", "fast", buildTestPeriwinkleIndex(t))
 		require.NoError(t, err)
-		err = RegisterSearchIndex("blog", "fast", []byte(testIndexJSON))
+		err = RegisterSearchIndex("blog", "fast", buildTestPeriwinkleIndex(t))
 		require.NoError(t, err)
 
 		result := ListSearchIndexes()
@@ -92,10 +94,10 @@ func TestListSearchIndexes(t *testing.T) {
 	})
 }
 
-func TestGetSearchIndex_JSON(t *testing.T) {
+func TestGetSearchIndex_Loads(t *testing.T) {
 	registryTestCleanup(t)
 
-	err := RegisterSearchIndex("docs", "fast", []byte(testIndexJSON))
+	err := RegisterSearchIndex("docs", "fast", buildTestPeriwinkleIndex(t))
 	require.NoError(t, err)
 
 	reader, err := GetSearchIndex("docs", "fast")
@@ -117,7 +119,7 @@ func TestGetSearchIndex_NotFound(t *testing.T) {
 func TestGetSearchIndex_ModeNotFound(t *testing.T) {
 	registryTestCleanup(t)
 
-	err := RegisterSearchIndex("docs", "fast", []byte(testIndexJSON))
+	err := RegisterSearchIndex("docs", "fast", buildTestPeriwinkleIndex(t))
 	require.NoError(t, err)
 
 	_, err = GetSearchIndex("docs", "smart")
@@ -125,16 +127,45 @@ func TestGetSearchIndex_ModeNotFound(t *testing.T) {
 	assert.Contains(t, err.Error(), "not found")
 }
 
-func TestGetSearchIndexMetadata_JSON(t *testing.T) {
+func TestGetSearchIndexMetadata(t *testing.T) {
 	registryTestCleanup(t)
 
-	err := RegisterSearchIndex("docs", "fast", []byte(testIndexJSON))
+	err := RegisterSearchIndex("docs", "fast", buildTestPeriwinkleIndex(t))
 	require.NoError(t, err)
 
 	meta, err := GetSearchIndexMetadata("docs", "fast")
 	require.NoError(t, err)
-	assert.Equal(t, "json", meta["format"])
+	assert.Equal(t, "periwinkle", meta["format"])
 	assert.Equal(t, "docs", meta["collection"])
 	assert.Equal(t, "fast", meta["mode"])
 	assert.Equal(t, uint32(3), meta["total_docs"])
+}
+
+func TestConfigureFrameLimits_AppliesToRegisteredIndexes(t *testing.T) {
+	registryTestCleanup(t)
+
+	require.NoError(t, RegisterSearchIndex("limited", "fast", buildTestPeriwinkleIndex(t)))
+	_, err := GetSearchIndex("limited", "fast")
+	require.NoError(t, err)
+
+	ConfigureFrameLimits(FrameLimits{MaxIndexBytes: 16})
+	_, err = GetSearchIndex("limited", "fast")
+	require.Error(t, err, "an index opened earlier must be reopened under the new limits")
+
+	ConfigureFrameLimits(FrameLimits{MaxPrefixTerms: 1})
+	reader, err := GetSearchIndex("limited", "fast")
+	require.NoError(t, err)
+	terms, err := reader.FindTermsWithPrefix("")
+	require.NoError(t, err)
+	assert.Len(t, terms, 1)
+}
+
+func TestRegisterSearchIndex_RejectsUnknownMode(t *testing.T) {
+	registryTestCleanup(t)
+
+	err := RegisterSearchIndex("docs", "Smart", []byte("{}"))
+	require.ErrorIs(t, err, errInvalidSearchMode)
+
+	_, err = GetSearchIndex("docs", "fast")
+	require.ErrorIs(t, err, errSearchIndexNotFound)
 }

@@ -70,6 +70,8 @@ import (
 	"piko.sh/piko/internal/registry/registry_dto"
 	"piko.sh/piko/internal/render/render_domain"
 	"piko.sh/piko/internal/resolver/resolver_domain"
+	"piko.sh/piko/internal/schemagen/schemagen_domain"
+	"piko.sh/piko/internal/schemagen/schemagen_dto"
 	"piko.sh/piko/internal/security/security_domain"
 	"piko.sh/piko/internal/seo/seo_domain"
 	"piko.sh/piko/internal/spamdetect/spamdetect_domain"
@@ -97,6 +99,9 @@ type containerOnceGuards struct {
 
 	// capabilityOnce guards single initialisation of the capability service.
 	capabilityOnce sync.Once
+
+	// schemaGenerationOnce guards single initialisation of the schema generation service.
+	schemaGenerationOnce sync.Once
 
 	// emptyOutputsOnce guards single initialisation of the empty compiler output record.
 	emptyOutputsOnce sync.Once
@@ -242,6 +247,9 @@ type containerOnceGuards struct {
 // containerServiceErrors holds the errors recorded when a lazily created service fails to
 // initialise, so later calls return the same failure.
 type containerServiceErrors struct {
+	// schemaGenerationErr holds any error from creating the schema generation service.
+	schemaGenerationErr error
+
 	// llmErr holds any error from creating the LLM service.
 	llmErr error
 
@@ -336,6 +344,9 @@ type containerServiceErrors struct {
 // containerCoreServices holds the lazily created services that make up the build and
 // render pipeline, such as the registry, orchestrator, and coordinator.
 type containerCoreServices struct {
+	// schemaGenerationService generates Go packages from the project's schema files.
+	schemaGenerationService *schemagen_domain.Service
+
 	// eventsProvider holds the cached events provider instance.
 	eventsProvider events_domain.Provider
 
@@ -821,6 +832,9 @@ type containerProviders struct {
 // containerSettings holds the configuration values supplied through options and the
 // resolved server and website configuration.
 type containerSettings struct {
+	// schemaGenerationOptions holds generation settings or nil for the defaults.
+	schemaGenerationOptions *schemagen_dto.Options
+
 	// embeddedPikoFS holds the embedded .piko filesystem. When set, the container serves
 	// runtime data from this filesystem instead of disk, enabling single-binary deployments
 	// for static sites.
@@ -966,6 +980,13 @@ type containerSettings struct {
 	// hybrid-collections cache.
 	hybridCacheWriteExpirationOverride time.Duration
 
+	// devSchemaLimits bounds schema regeneration and diagnostics in the development server.
+	devSchemaLimits DevSchemaLimits
+
+	// registryBlobGCHoldGrace overrides how long a recorded hold pauses blob garbage
+	// collection when positive.
+	registryBlobGCHoldGrace time.Duration
+
 	// hybridCacheMaxBytesOverride is the operator-supplied byte cap on the
 	// hybrid-collections cache.
 	hybridCacheMaxBytesOverride uint64
@@ -1036,6 +1057,9 @@ type containerFeatureFlags struct {
 
 	// hasStorageDispatcher indicates whether a storage dispatcher has been set up.
 	hasStorageDispatcher bool
+
+	// schemaCompatibilityMode controls compatibility checks and defaults to enforcement.
+	schemaCompatibilityMode schemagen_dto.CompatibilityMode
 
 	// inMemoryRuntimeStoreEnabled reports whether the opt-in bounded in-memory registry blob
 	// overlay is used when no other writable blob store is configured.
@@ -1122,9 +1146,6 @@ type containerLifecycle struct {
 
 	// metadataCacheProvider provides the metadata cache for the registry service.
 	metadataCacheProvider func() registry_domain.MetadataCache
-
-	// typeDataProvider creates a TypeDataProvider for the given cache sandbox.
-	typeDataProvider func(sandbox safedisk.Sandbox) inspector_domain.TypeDataProvider
 
 	// sandboxFactory creates sandboxes for filesystem operations; nil uses the default
 	// factory from config.

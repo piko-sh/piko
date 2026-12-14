@@ -35,7 +35,7 @@ func TestNewComponentLinker(t *testing.T) {
 	t.Run("CreatesLinkerWithDependencies", func(t *testing.T) {
 		resolver := &TypeResolver{
 			inspector: &inspector_domain.MockTypeQuerier{
-				GetImportsForFileFunc: func(_, _ string) map[string]string {
+				GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string {
 					return map[string]string{}
 				},
 			},
@@ -54,7 +54,7 @@ func TestComponentLinker_Link(t *testing.T) {
 	t.Run("EmptyAST", func(t *testing.T) {
 		linker := NewComponentLinker(&TypeResolver{
 			inspector: &inspector_domain.MockTypeQuerier{
-				GetImportsForFileFunc: func(_, _ string) map[string]string {
+				GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string {
 					return map[string]string{}
 				},
 			},
@@ -84,7 +84,7 @@ func TestComponentLinker_Link(t *testing.T) {
 	t.Run("NilAST", func(t *testing.T) {
 		linker := NewComponentLinker(&TypeResolver{
 			inspector: &inspector_domain.MockTypeQuerier{
-				GetImportsForFileFunc: func(_, _ string) map[string]string {
+				GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string {
 					return map[string]string{}
 				},
 			},
@@ -106,7 +106,7 @@ func TestComponentLinker_Link(t *testing.T) {
 	t.Run("EntryPointNotFound", func(t *testing.T) {
 		linker := NewComponentLinker(&TypeResolver{
 			inspector: &inspector_domain.MockTypeQuerier{
-				GetImportsForFileFunc: func(_, _ string) map[string]string {
+				GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string {
 					return map[string]string{}
 				},
 			},
@@ -745,7 +745,7 @@ func TestSetupRootContextForLinking(t *testing.T) {
 
 		linker := NewComponentLinker(&TypeResolver{
 			inspector: &inspector_domain.MockTypeQuerier{
-				GetImportsForFileFunc: func(_, _ string) map[string]string {
+				GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string {
 					return map[string]string{}
 				},
 			},
@@ -762,7 +762,7 @@ func TestSetupRootContextForLinking(t *testing.T) {
 
 		linker := NewComponentLinker(&TypeResolver{
 			inspector: &inspector_domain.MockTypeQuerier{
-				GetImportsForFileFunc: func(_, _ string) map[string]string {
+				GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string {
 					return map[string]string{}
 				},
 			},
@@ -786,7 +786,7 @@ func TestSetupRootContextForLinking(t *testing.T) {
 
 		linker := NewComponentLinker(&TypeResolver{
 			inspector: &inspector_domain.MockTypeQuerier{
-				GetImportsForFileFunc: func(_, _ string) map[string]string {
+				GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string {
 					return map[string]string{}
 				},
 			},
@@ -1018,7 +1018,7 @@ func TestLink_WithSimpleAST(t *testing.T) {
 
 		linker := NewComponentLinker(&TypeResolver{
 			inspector: &inspector_domain.MockTypeQuerier{
-				GetImportsForFileFunc: func(_, _ string) map[string]string {
+				GetImportsForFileFunc: func(_ context.Context, _, _ string) map[string]string {
 					return map[string]string{}
 				},
 			},

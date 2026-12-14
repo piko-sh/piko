@@ -341,6 +341,8 @@ Run `go run ./cmd/generator/main.go all` after creating new action files.
 package main
 
 import (
+    "time"
+
     "piko.sh/piko"
     layout "myapp/partials/layout.pk"
 )
@@ -356,7 +358,7 @@ type Response struct {
 }
 
 func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, error) {
-    items, err := piko.GetAllCollectionItems("blog")
+    items, err := piko.GetAllCollectionItems(r.Context(), "blog")
     if err != nil {
         return Response{}, piko.Metadata{}, err
     }
@@ -366,7 +368,7 @@ func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, e
         posts = append(posts, Post{
             Title: stringField(item, "Title"),
             Slug:  stringField(item, "Slug"),
-            Date:  stringField(item, "date"),
+            Date:  dateField(item, "date"),
         })
     }
 
@@ -381,10 +383,17 @@ func stringField(item map[string]any, key string) string {
     }
     return ""
 }
+
+func dateField(item map[string]any, key string) string {
+    if value, ok := item[key].(time.Time); ok {
+        return value.Format("2 January 2006")
+    }
+    return stringField(item, key)
+}
 </script>
 ```
 
-**Key points**: `piko.GetAllCollectionItems` returns `[]map[string]any` - convert to typed struct via a helper; template literals in `:href`; `p-for` with `p-key`.
+`piko.GetAllCollectionItems` returns `[]map[string]any`. Unquoted YAML dates arrive as `time.Time` and whole numbers as `int64`. The `dateField` helper handles both dates and strings.
 
 ## Related
 

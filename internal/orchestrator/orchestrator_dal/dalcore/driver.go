@@ -336,9 +336,6 @@ type CreateTaskParams struct {
 	// LastError is the last recorded error, if any.
 	LastError *string
 
-	// Result is the JSON-encoded task result, if any.
-	Result *string
-
 	// ID is the task identifier.
 	ID string
 
@@ -348,12 +345,6 @@ type CreateTaskParams struct {
 	// Executor is the executor name.
 	Executor string
 
-	// Payload is the JSON-encoded task payload.
-	Payload string
-
-	// Config is the JSON-encoded task config.
-	Config string
-
 	// Status is the task status.
 	Status string
 
@@ -362,6 +353,15 @@ type CreateTaskParams struct {
 
 	// OwnerInstance identifies the instance processing the task, or is empty.
 	OwnerInstance string
+
+	// Result is the encoded task result, or nil when there is none.
+	Result []byte
+
+	// Payload is the encoded task payload.
+	Payload []byte
+
+	// Config is the encoded task config.
+	Config []byte
 
 	// ExecuteAt is the scheduled execution time in Unix seconds.
 	ExecuteAt int64
@@ -397,17 +397,8 @@ type UpdateTaskParams struct {
 	// LastError is the last recorded error, if any.
 	LastError *string
 
-	// Result is the JSON-encoded task result, if any.
-	Result *string
-
 	// Status is the task status.
 	Status string
-
-	// Payload is the JSON-encoded task payload.
-	Payload string
-
-	// Config is the JSON-encoded task config.
-	Config string
 
 	// ID is the task identifier.
 	ID string
@@ -417,6 +408,15 @@ type UpdateTaskParams struct {
 
 	// OwnerInstance identifies the instance processing the task, or is empty.
 	OwnerInstance string
+
+	// Result is the encoded task result, or nil when there is none.
+	Result []byte
+
+	// Payload is the encoded task payload.
+	Payload []byte
+
+	// Config is the encoded task config.
+	Config []byte
 
 	// ExecuteAt is the scheduled execution time in Unix seconds.
 	ExecuteAt int64
@@ -442,9 +442,6 @@ type UpdateTaskParams struct {
 
 // TaskRow is a full task row.
 type TaskRow struct {
-	// Result is the JSON-encoded task result, if any.
-	Result *string
-
 	// DeduplicationKey is the deduplication key, if any.
 	DeduplicationKey *string
 
@@ -453,18 +450,6 @@ type TaskRow struct {
 
 	// RerunID identifies the rerun requested while the task was active, if any.
 	RerunID *string
-
-	// RerunPayload is the JSON-encoded payload of the requested rerun, if any.
-	RerunPayload *string
-
-	// RerunConfig is the JSON-encoded config of the requested rerun, if any.
-	RerunConfig *string
-
-	// Payload is the JSON-encoded task payload.
-	Payload string
-
-	// Config is the JSON-encoded task config.
-	Config string
 
 	// Status is the task status.
 	Status string
@@ -483,6 +468,21 @@ type TaskRow struct {
 
 	// OwnerInstance identifies the instance processing the task, or is empty.
 	OwnerInstance string
+
+	// Result is the encoded task result, or nil when there is none.
+	Result []byte
+
+	// RerunPayload is the encoded payload of the requested rerun, or nil when there is none.
+	RerunPayload []byte
+
+	// RerunConfig is the encoded config of the requested rerun, or nil when there is none.
+	RerunConfig []byte
+
+	// Payload is the encoded task payload.
+	Payload []byte
+
+	// Config is the encoded task config.
+	Config []byte
 
 	// ExecuteAt is the scheduled execution time in Unix seconds.
 	ExecuteAt int64
@@ -536,9 +536,6 @@ type TaskWriteParams struct {
 	// LastError is the last recorded error, if any.
 	LastError *string
 
-	// Result is the JSON-encoded task result, if any.
-	Result *string
-
 	// ID is the task identifier.
 	ID string
 
@@ -547,6 +544,9 @@ type TaskWriteParams struct {
 
 	// OwnerInstance is the owner a transition leaves on the task; settles always clear it.
 	OwnerInstance string
+
+	// Result is the encoded task result, or nil when there is none.
+	Result []byte
 
 	// ExecuteAt is the execution time in Unix seconds.
 	ExecuteAt int64
@@ -569,14 +569,14 @@ type RerunParams struct {
 	// ID identifies the task the rerun becomes.
 	ID string
 
-	// Payload is the JSON-encoded rerun payload.
-	Payload string
-
-	// Config is the JSON-encoded rerun config.
-	Config string
-
 	// DeduplicationKey is the key of the active task that must run again.
 	DeduplicationKey string
+
+	// Payload is the encoded rerun payload.
+	Payload []byte
+
+	// Config is the encoded rerun config.
+	Config []byte
 }
 
 // DispatchPageParams selects a page of due tasks.

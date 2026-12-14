@@ -72,25 +72,29 @@ type namedTypeCacheValue struct {
 	PackageName string
 }
 
-// TypeQuerier provides the main query engine for Go type information. It implements
-// fieldSegmentFinder and is safe for concurrent use after creation.
+// TypeQuerier resolves Go declarations and type expressions in their package and file
+// scopes.
+//
+// Concurrency: The querier is safe for concurrent use after construction.
 type TypeQuerier struct {
 	// localFiles provides the overlay files' syntax trees, parsed eagerly or on first use.
 	localFiles *localFileSource
 
-	// typeData holds package and type information for cross-reference lookups.
-	typeData *inspector_dto.TypeData
-
-	// implementationIndex maps interfaces to the types that implement them. It is built
-	// lazily when first accessed.
-	implementationIndex *ImplementationIndex
-
-	// typeHierarchyIndex maps types to their embedded types; built on first use.
-	typeHierarchyIndex *TypeHierarchyIndex
+	// packages holds package and type information for cross-reference lookups.
+	packages PackageSet
 
 	// layers names the layers of a layered build, whose derived indexes are composed from
 	// per-layer partials, or nil for a build of its whole closure.
 	layers *querierLayers
+
+	// implementationIndex maps interfaces to their implementing types on first use.
+	implementationIndex lazyValue[*ImplementationIndex]
+
+	// typeHierarchyIndex maps types to their embedded types on first use.
+	typeHierarchyIndex lazyValue[*TypeHierarchyIndex]
+
+	// symbols caches the workspace symbols collected on first use.
+	symbols lazyValue[[]inspector_dto.WorkspaceSymbol]
 
 	// namedTypeCache stores resolved named types to avoid repeated lookups.
 	namedTypeCache sync.Map
@@ -103,78 +107,80 @@ type TypeQuerier struct {
 	// alias.
 	localAliasFiles sync.Map
 
-	// cachedSymbols stores the collected workspace symbols from all packages.
-	cachedSymbols []inspector_dto.WorkspaceSymbol
-
 	// Config holds the module and directory settings used to find package paths.
 	Config inspector_dto.Config
-
-	// implIndexOnce guards single construction of the implementation index.
-	implIndexOnce sync.Once
-
-	// typeHierarchyOnce guards single construction of the type hierarchy index.
-	typeHierarchyOnce sync.Once
-
-	// symbolsOnce guards single construction of the cached symbols slice.
-	symbolsOnce sync.Once
 }
 
-// NewTypeQuerier creates a new TypeQuerier for querying type information.
+// NewTypeQuerier creates a querier over local syntax trees and shared type data.
 //
-// Takes allScriptBlocksByFile (map[string]*goast.File) which provides the parsed AST
-// files for the local package.
-// Takes typeData (*inspector_dto.TypeData) which contains pre-computed type information
-// and reverse indexes.
-// Takes config (inspector_dto.Config) which specifies the inspector settings.
+// Takes allScriptBlocksByFile (map[string]*goast.File) which maps local files to their
+// parsed syntax trees.
+// Takes typeData (*inspector_dto.TypeData) which supplies read-only package and file
+// maps, or nil for no packages.
+// Takes config (inspector_dto.Config) which supplies the inspector settings.
 //
-// Returns *TypeQuerier which is ready to query type information.
+// Returns *TypeQuerier which shares the supplied maps and syntax trees.
 func NewTypeQuerier(
 	allScriptBlocksByFile map[string]*goast.File,
 	typeData *inspector_dto.TypeData,
 	config inspector_dto.Config,
 ) *TypeQuerier {
+	if typeData == nil {
+		return newTypeQuerierFromPackages(allScriptBlocksByFile, nil, config)
+	}
+	return newTypeQuerierFromPackages(allScriptBlocksByFile, NewPackageSet(typeData), config)
+}
+
+// newTypeQuerierFromPackages creates a querier over a package set.
+//
+// Takes allScriptBlocksByFile (map[string]*goast.File) which provides the parsed AST
+// files for the local package.
+// Takes packages (PackageSet) which serves the build's packages, or nil for none.
+// Takes config (inspector_dto.Config) which specifies the inspector settings.
+//
+// Returns *TypeQuerier which is ready to query type information.
+func newTypeQuerierFromPackages(
+	allScriptBlocksByFile map[string]*goast.File,
+	packages PackageSet,
+	config inspector_dto.Config,
+) *TypeQuerier {
 	return &TypeQuerier{
 		localFiles:          newEagerLocalFiles(allScriptBlocksByFile),
-		typeData:            typeData,
+		packages:            packages,
 		Config:              config,
 		namedTypeCache:      sync.Map{},
 		underlyingASTCache:  sync.Map{},
 		localAliasFiles:     sync.Map{},
-		implementationIndex: nil,
-		typeHierarchyIndex:  nil,
+		implementationIndex: lazyValue[*ImplementationIndex]{},
+		typeHierarchyIndex:  lazyValue[*TypeHierarchyIndex]{},
+		symbols:             lazyValue[[]inspector_dto.WorkspaceSymbol]{},
 		layers:              nil,
-		cachedSymbols:       nil,
-		implIndexOnce:       sync.Once{},
-		typeHierarchyOnce:   sync.Once{},
-		symbolsOnce:         sync.Once{},
 	}
 }
 
 // newLazyTypeQuerier creates a querier whose overlay files are parsed on first use.
 //
 // Takes overlay (map[string][]byte) which is the build's overlay. It must not change.
-// Takes typeData (*inspector_dto.TypeData) which contains the type information.
+// Takes packages (PackageSet) which serves the build's packages.
 // Takes config (inspector_dto.Config) which holds the module settings.
 //
 // Returns *TypeQuerier which is ready for use.
-func newLazyTypeQuerier(overlay map[string][]byte, typeData *inspector_dto.TypeData, config inspector_dto.Config) *TypeQuerier {
-	querier := NewTypeQuerier(nil, typeData, config)
+func newLazyTypeQuerier(overlay map[string][]byte, packages PackageSet, config inspector_dto.Config) *TypeQuerier {
+	querier := newTypeQuerierFromPackages(nil, packages, config)
 	querier.localFiles = newLazyLocalFiles(overlay)
 	return querier
 }
 
-// ResolveExprToNamedType resolves an AST expression to a canonical type DTO. This is the
-// primary entry point for resolving a type expression from a given context.
+// ResolveExprToNamedType resolves a type expression in the importing file's scope.
 //
-// Takes expression (goast.Expr) which is the AST expression to resolve.
-// Takes importerPackagePath (string) which is the package path of the importer.
-// Takes importerFilePath (string) which is the file path of the importer.
+// Takes expression (goast.Expr) which supplies the type expression.
+// Takes importerPackagePath (string) which identifies the importing package.
+// Takes importerFilePath (string) which identifies the importing file.
 //
-// Returns *inspector_dto.Type which is the resolved named type, or nil if resolution
-// fails.
-// Returns string which is the package alias for the resolved type.
-func (ti *TypeQuerier) ResolveExprToNamedType(expression goast.Expr, importerPackagePath, importerFilePath string) (*inspector_dto.Type, string) {
-	if ti.typeData == nil || ti.typeData.Packages == nil {
+// Returns *inspector_dto.Type which is the named type, or nil if resolution fails.
+// Returns string which is the package name or alias for the resolved type.
+func (ti *TypeQuerier) ResolveExprToNamedType(ctx context.Context, expression goast.Expr, importerPackagePath, importerFilePath string) (*inspector_dto.Type, string) {
+	if ti.packages == nil {
 		return nil, ""
 	}
 
@@ -184,24 +190,24 @@ func (ti *TypeQuerier) ResolveExprToNamedType(expression goast.Expr, importerPac
 	}
 
 	if pkgAlias == "" {
-		resolvedImporterPath, pathFound := ti.resolvePackagePath(importerPackagePath, importerPackagePath, importerFilePath)
+		resolvedImporterPath, pathFound := ti.resolvePackagePath(ctx, importerPackagePath, importerPackagePath, importerFilePath)
 		if !pathFound {
 			resolvedImporterPath = importerPackagePath
 		}
-		if importerPackage, pkgOk := ti.typeData.Packages[resolvedImporterPath]; pkgOk {
+		if importerPackage, pkgOk := ti.packages.Lookup(ctx, resolvedImporterPath); pkgOk {
 			if namedType, typeFound := importerPackage.NamedTypes[typeName]; typeFound {
 				return namedType, importerPackage.Name
 			}
 		}
 
-		if nt, alias := ti.findNamedTypeInDotPackage(typeName, resolvedImporterPath, importerFilePath); nt != nil {
+		if nt, alias := ti.findNamedTypeInDotPackage(ctx, typeName, resolvedImporterPath, importerFilePath); nt != nil {
 			return nt, alias
 		}
 
 		return nil, ""
 	}
 
-	return ti.findNamedType(typeName, pkgAlias, importerPackagePath, importerFilePath)
+	return ti.findNamedType(ctx, typeName, pkgAlias, importerPackagePath, importerFilePath)
 }
 
 // ResolveExprToNamedTypeWithMemoization caches qualified type lookups across concurrent
@@ -228,13 +234,13 @@ func (ti *TypeQuerier) ResolveExprToNamedTypeWithMemoization(
 	if !ok {
 		l.Trace(ctx, "Type expression could not be deconstructed, bypassing cache",
 			logger_domain.String(logKeyImporterFile, importerFilePath))
-		return ti.ResolveExprToNamedType(typeExpr, importerPackagePath, importerFilePath)
+		return ti.ResolveExprToNamedType(ctx, typeExpr, importerPackagePath, importerFilePath)
 	}
 
-	if pkgAlias == "" || ti.typeData == nil || ti.typeData.Packages == nil {
-		return ti.ResolveExprToNamedType(typeExpr, importerPackagePath, importerFilePath)
+	if pkgAlias == "" || ti.packages == nil {
+		return ti.ResolveExprToNamedType(ctx, typeExpr, importerPackagePath, importerFilePath)
 	}
-	packagePath, pathFound := ti.resolvePackagePath(pkgAlias, importerPackagePath, importerFilePath)
+	packagePath, pathFound := ti.resolvePackagePath(ctx, pkgAlias, importerPackagePath, importerFilePath)
 	if !pathFound {
 		return nil, ""
 	}
@@ -244,7 +250,7 @@ func (ti *TypeQuerier) ResolveExprToNamedTypeWithMemoization(
 		return cached.Type, cached.PackageName
 	}
 
-	namedType, packageName := ti.lookupTypeInPackage(typeName, pkgAlias, packagePath)
+	namedType, packageName := ti.lookupTypeInPackage(ctx, typeName, pkgAlias, packagePath)
 	ti.storeNamedTypeCache(ctx, key, namedType, packageName)
 	return namedType, packageName
 }
@@ -299,7 +305,7 @@ func (ti *TypeQuerier) ResolveToUnderlyingASTWithContext(ctx context.Context, ty
 
 	typeExprString := goastutil.ASTToTypeString(typeExpr)
 
-	cacheKey := ti.underlyingASTCacheKeyOf(typeExpr, typeExprString, currentFilePath)
+	cacheKey := ti.underlyingASTCacheKeyOf(ctx, typeExpr, typeExprString, currentFilePath)
 	if cachedVal, cacheOk := ti.underlyingASTCache.Load(cacheKey); cacheOk {
 		if cached, typeOk := cachedVal.(underlyingASTCacheValue); typeOk {
 			l.Trace(ctx, "ResolveToUnderlyingASTWithContext: CACHE HIT",
@@ -320,9 +326,12 @@ func (ti *TypeQuerier) ResolveToUnderlyingASTWithContext(ctx context.Context, ty
 
 	resolvedExpr := resolver.resolve(ctx)
 
-	finalExpr := resolver.fullyQualifyCurrentExpression(resolvedExpr)
+	finalExpr := resolver.fullyQualifyCurrentExpression(ctx, resolvedExpr)
 	finalFilePath := resolver.currentFilePath
 
+	if ctx.Err() != nil {
+		return finalExpr, finalFilePath
+	}
 	resolvedExprString := goastutil.ASTToTypeString(finalExpr)
 	l.Trace(ctx, "ResolveToUnderlyingASTWithContext: CACHE STORE",
 		logger_domain.String("typeExprString", typeExprString),
@@ -351,7 +360,7 @@ func (r *aliasResolver) resolve(ctx context.Context) goast.Expr {
 		if resolvedComposite, changed := r.ti.resolveCompositeInnerTypes(ctx, r.currentExpr, r.currentFilePath); changed {
 			r.currentExpr = resolvedComposite
 			changedInIteration = true
-			r.updateFilePathFromOriginalBase(originalBaseType)
+			r.updateFilePathFromOriginalBase(ctx, originalBaseType)
 		}
 
 		if r.resolveNextAlias(ctx) {
@@ -379,13 +388,13 @@ func (r *aliasResolver) resolve(ctx context.Context) goast.Expr {
 //
 // Takes originalBaseType (goast.Expr) which is the base type expression extracted before
 // initial resolution.
-func (r *aliasResolver) updateFilePathFromOriginalBase(originalBaseType goast.Expr) {
+func (r *aliasResolver) updateFilePathFromOriginalBase(ctx context.Context, originalBaseType goast.Expr) {
 	if originalBaseType == nil {
 		return
 	}
 
 	baseTypeString := goastutil.ASTToTypeString(originalBaseType)
-	cacheKey := r.ti.underlyingASTCacheKeyOf(originalBaseType, baseTypeString, r.currentFilePath)
+	cacheKey := r.ti.underlyingASTCacheKeyOf(ctx, originalBaseType, baseTypeString, r.currentFilePath)
 
 	if cachedVal, cacheOk := r.ti.underlyingASTCache.Load(cacheKey); cacheOk {
 		if cached, typeOk := cachedVal.(underlyingASTCacheValue); typeOk {
@@ -397,7 +406,7 @@ func (r *aliasResolver) updateFilePathFromOriginalBase(originalBaseType goast.Ex
 	}
 
 	packagePath := r.ti.lookupPackagePathForFile(r.currentFilePath)
-	namedType, _ := r.ti.ResolveExprToNamedType(originalBaseType, packagePath, r.currentFilePath)
+	namedType, _ := r.ti.ResolveExprToNamedType(ctx, originalBaseType, packagePath, r.currentFilePath)
 	if namedType != nil && namedType.DefinedInFilePath != "" {
 		r.setFilePath(namedType.DefinedInFilePath)
 	}
@@ -415,7 +424,7 @@ func (r *aliasResolver) setFilePath(filePath string) {
 //
 // Returns bool which is true if an alias was resolved in either step.
 func (r *aliasResolver) resolveNextAlias(ctx context.Context) bool {
-	if r.tryResolveLocalAlias() {
+	if r.tryResolveLocalAlias(ctx) {
 		return true
 	}
 	if r.tryResolveDTOAlias(ctx) {
@@ -430,8 +439,8 @@ func (r *aliasResolver) resolveNextAlias(ctx context.Context) bool {
 //
 // Returns bool which is true when the alias is found and the resolver state is updated
 // with the resolved expression.
-func (r *aliasResolver) tryResolveLocalAlias() bool {
-	normalisedExpr := r.normaliseForLocalLookup(r.currentExpr)
+func (r *aliasResolver) tryResolveLocalAlias(ctx context.Context) bool {
+	normalisedExpr := r.normaliseForLocalLookup(ctx, r.currentExpr)
 
 	nextExpr, nextFilePath, found := r.ti.resolveLocalAlias(normalisedExpr, r.currentFilePath)
 	if !found {
@@ -450,7 +459,7 @@ func (r *aliasResolver) tryResolveLocalAlias() bool {
 func (r *aliasResolver) tryResolveDTOAlias(ctx context.Context) bool {
 	_, l := logger_domain.From(ctx, log)
 	packagePath := r.ti.lookupPackagePathForFile(r.currentFilePath)
-	namedType, _ := r.ti.ResolveExprToNamedType(r.currentExpr, packagePath, r.currentFilePath)
+	namedType, _ := r.ti.ResolveExprToNamedType(ctx, r.currentExpr, packagePath, r.currentFilePath)
 	if namedType == nil || !namedType.IsAlias {
 		return false
 	}
@@ -511,7 +520,7 @@ func (r *aliasResolver) updateFilePathForResolvedAlias(ctx context.Context, name
 		)
 	}
 
-	resolvedType, _ := r.ti.ResolveExprToNamedType(aliasTypeAST, aliasPackagePath, namedType.DefinedInFilePath)
+	resolvedType, _ := r.ti.ResolveExprToNamedType(ctx, aliasTypeAST, aliasPackagePath, namedType.DefinedInFilePath)
 	r.setFilePath(r.determineResolvedFilePath(ctx, resolvedType, namedType))
 	l.Trace(ctx, "tryResolveDTOAlias: updated file path",
 		logger_domain.String("r.currentFilePath", r.currentFilePath),
@@ -550,7 +559,7 @@ func (*aliasResolver) determineResolvedFilePath(ctx context.Context, resolvedTyp
 //
 // Returns goast.Expr which is the simplified expression, or the original if no change is
 // needed.
-func (r *aliasResolver) normaliseForLocalLookup(expression goast.Expr) goast.Expr {
+func (r *aliasResolver) normaliseForLocalLookup(ctx context.Context, expression goast.Expr) goast.Expr {
 	selectorExpression, ok := expression.(*goast.SelectorExpr)
 	if !ok {
 		return expression
@@ -566,22 +575,22 @@ func (r *aliasResolver) normaliseForLocalLookup(expression goast.Expr) goast.Exp
 		return expression
 	}
 
-	if pkg, pkgOK := r.ti.typeData.Packages[localPackagePath]; pkgOK && pkg != nil && pkg.Name == pkgIdent.Name {
+	if pkg, pkgOK := r.ti.packages.Lookup(ctx, localPackagePath); pkgOK && pkg != nil && pkg.Name == pkgIdent.Name {
 		return selectorExpression.Sel
 	}
 	return expression
 }
 
-// fullyQualifyCurrentExpression adds the full package path to an expression to show which
-// package it belongs to.
+// fullyQualifyCurrentExpression qualifies a type expression with its declaring package's
+// name.
 //
 // Takes expression (goast.Expr) which is the expression to qualify.
 //
-// Returns goast.Expr which is the fully qualified expression, or the original if it
-// cannot be qualified.
-func (r *aliasResolver) fullyQualifyCurrentExpression(expression goast.Expr) goast.Expr {
+// Returns goast.Expr which is the qualified expression, or the original if the type or
+// package cannot be resolved.
+func (r *aliasResolver) fullyQualifyCurrentExpression(ctx context.Context, expression goast.Expr) goast.Expr {
 	packagePath := r.ti.lookupPackagePathForFile(r.currentFilePath)
-	namedType, _ := r.ti.ResolveExprToNamedType(expression, packagePath, r.currentFilePath)
+	namedType, _ := r.ti.ResolveExprToNamedType(ctx, expression, packagePath, r.currentFilePath)
 	if namedType == nil {
 		return expression
 	}
@@ -591,7 +600,7 @@ func (r *aliasResolver) fullyQualifyCurrentExpression(expression goast.Expr) goa
 		return expression
 	}
 
-	pkg, ok := r.ti.typeData.Packages[typePackagePath]
+	pkg, ok := r.ti.packages.Lookup(ctx, typePackagePath)
 	if !ok || pkg == nil {
 		return expression
 	}
@@ -599,54 +608,49 @@ func (r *aliasResolver) fullyQualifyCurrentExpression(expression goast.Expr) goa
 	return qualifyTypeExpression(expression, pkg.Name)
 }
 
-// GetAllSymbols returns all symbols (types, functions, methods) from all packages in the
-// TypeData. This is used for workspace-wide symbol search in the LSP.
+// GetAllSymbols collects the build's workspace symbols and caches successful results.
 //
-// Returns []inspector_dto.WorkspaceSymbol which contains the collected symbols, or an
-// empty slice if no type data is available.
-func (ti *TypeQuerier) GetAllSymbols() []inspector_dto.WorkspaceSymbol {
-	if ti.typeData == nil || ti.typeData.Packages == nil {
-		return []inspector_dto.WorkspaceSymbol{}
+// Returns []inspector_dto.WorkspaceSymbol which is shared across calls and must be
+// treated as read-only. The slice is empty when no packages are available.
+// Returns error when cancellation interrupts the scan.
+func (ti *TypeQuerier) GetAllSymbols(ctx context.Context) ([]inspector_dto.WorkspaceSymbol, error) {
+	if ti.packages == nil {
+		return []inspector_dto.WorkspaceSymbol{}, nil
 	}
-
-	ti.symbolsOnce.Do(func() {
+	return ti.symbols.get(ctx, func(ctx context.Context) ([]inspector_dto.WorkspaceSymbol, error) {
 		if ti.layers != nil {
-			ti.cachedSymbols = ti.layers.allSymbols()
-			return
+			return ti.layers.allSymbols(ctx)
 		}
-		ti.cachedSymbols = collectSortedSymbols(ti.typeData.Packages)
+		return collectSortedSymbols(ctx, ti.packages)
 	})
-	return ti.cachedSymbols
 }
 
 // GetImplementationIndex returns the implementation index, building it lazily if needed.
 // The index maps interfaces to the types that implement them.
 //
 // Returns *ImplementationIndex which provides interface implementation lookups.
-func (ti *TypeQuerier) GetImplementationIndex() *ImplementationIndex {
-	ti.implIndexOnce.Do(func() {
+// Returns error when the context ends before every package is scanned.
+func (ti *TypeQuerier) GetImplementationIndex(ctx context.Context) (*ImplementationIndex, error) {
+	return ti.implementationIndex.get(ctx, func(ctx context.Context) (*ImplementationIndex, error) {
 		if ti.layers != nil {
-			ti.implementationIndex = ti.layers.implementationIndex()
-			return
+			return ti.layers.implementationIndex(ctx)
 		}
-		ti.implementationIndex = NewImplementationIndex(ti.typeData)
+		return newImplementationIndexFromPackages(ctx, ti.packages)
 	})
-	return ti.implementationIndex
 }
 
 // GetTypeHierarchyIndex returns the type hierarchy index, building it lazily if needed.
 // The index tracks embedded type relationships for Go's composition.
 //
 // Returns *TypeHierarchyIndex which provides type embedding lookups.
-func (ti *TypeQuerier) GetTypeHierarchyIndex() *TypeHierarchyIndex {
-	ti.typeHierarchyOnce.Do(func() {
+// Returns error when the context ends before every package is scanned.
+func (ti *TypeQuerier) GetTypeHierarchyIndex(ctx context.Context) (*TypeHierarchyIndex, error) {
+	return ti.typeHierarchyIndex.get(ctx, func(ctx context.Context) (*TypeHierarchyIndex, error) {
 		if ti.layers != nil {
-			ti.typeHierarchyIndex = ti.layers.typeHierarchyIndex(ti.typeData)
-			return
+			return ti.layers.typeHierarchyIndex(ctx, ti.packages)
 		}
-		ti.typeHierarchyIndex = NewTypeHierarchyIndex(ti.typeData)
+		return newTypeHierarchyIndexFromPackages(ctx, ti.packages)
 	})
-	return ti.typeHierarchyIndex
 }
 
 // checkNamedTypeCache checks the cache for a resolved type and logs metrics.
@@ -682,12 +686,16 @@ func (ti *TypeQuerier) checkNamedTypeCache(ctx context.Context, key namedTypeCac
 	return cached, true
 }
 
-// storeNamedTypeCache saves a resolved type in the cache and writes a log entry.
+// storeNamedTypeCache saves a resolved type in the cache and writes a log entry. A
+// cancelled lookup is not cached, as it may have missed packages.
 //
 // Takes key (namedTypeCacheKey) which identifies the cache entry.
 // Takes namedType (*inspector_dto.Type) which is the resolved type to store.
 // Takes packageName (string) which is the package name for the resolved type.
 func (ti *TypeQuerier) storeNamedTypeCache(ctx context.Context, key namedTypeCacheKey, namedType *inspector_dto.Type, packageName string) {
+	if ctx.Err() != nil {
+		return
+	}
 	_, l := logger_domain.From(ctx, log)
 	ti.namedTypeCache.Store(key, namedTypeCacheValue{Type: namedType, PackageName: packageName})
 	l.Trace(ctx, "Cache entry stored",
@@ -883,19 +891,14 @@ func extractBaseTypeExpr(expression goast.Expr) goast.Expr {
 	}
 }
 
-// estimateSymbolCount counts the approximate number of symbols across all packages in the
-// given type data.
+// estimateSymbolCount estimates the space needed for workspace symbols.
 //
-// Takes typeData (*inspector_dto.TypeData) which holds the packages and their types to
-// count.
+// Takes packages (PackageSet) which supplies the declarations to count.
 //
-// Returns int which is the estimated total symbol count.
-func estimateSymbolCount(typeData *inspector_dto.TypeData) int {
+// Returns int which counts functions, named types, methods and fields.
+func estimateSymbolCount(ctx context.Context, packages PackageSet) int {
 	count := 0
-	for _, pkg := range typeData.Packages {
-		if pkg == nil {
-			continue
-		}
+	for _, pkg := range packages.All(ctx) {
 		count += len(pkg.Funcs)
 		for _, typeInfo := range pkg.NamedTypes {
 			if typeInfo == nil {

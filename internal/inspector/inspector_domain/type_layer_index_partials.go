@@ -19,40 +19,27 @@
 package inspector_domain
 
 import (
-	"sync"
-
 	"piko.sh/piko/internal/inspector/inspector_dto"
 )
 
-// layerIndexPartials caches a layer's share of each derived type index once for all
-// builds using the layer.
+// layerIndexPartials shares each layer's cached indexes across builds.
+//
+// A cancelled or failed scan leaves the index available for another attempt.
 type layerIndexPartials struct {
 	// counters counts partial builds, or nil to count nothing.
 	counters *typeLayerCounters
 
 	// interfaces holds the layer's interface types by qualified name.
-	interfaces map[string]*interfaceSpec
+	interfaces lazyValue[map[string]*interfaceSpec]
 
 	// implementations maps the layer's interfaces to the layer's implementors.
-	implementations map[string][]ImplementorInfo
+	implementations lazyValue[map[string][]ImplementorInfo]
 
 	// hierarchy records the embeddings of the layer's types.
-	hierarchy *TypeHierarchyIndex
+	hierarchy lazyValue[*TypeHierarchyIndex]
 
 	// symbols lists the layer's workspace symbols in sorted order.
-	symbols []inspector_dto.WorkspaceSymbol
-
-	// interfacesOnce guards interfaces.
-	interfacesOnce sync.Once
-
-	// implementationsOnce guards implementations.
-	implementationsOnce sync.Once
-
-	// hierarchyOnce guards hierarchy.
-	hierarchyOnce sync.Once
-
-	// symbolsOnce guards symbols.
-	symbolsOnce sync.Once
+	symbols lazyValue[[]inspector_dto.WorkspaceSymbol]
 }
 
 // newLayerIndexPartials creates an empty partial cache.
@@ -63,15 +50,11 @@ type layerIndexPartials struct {
 // Returns *layerIndexPartials which has computed nothing yet.
 func newLayerIndexPartials(counters *typeLayerCounters) *layerIndexPartials {
 	return &layerIndexPartials{
-		counters:            counters,
-		interfaces:          nil,
-		implementations:     nil,
-		hierarchy:           nil,
-		symbols:             nil,
-		interfacesOnce:      sync.Once{},
-		implementationsOnce: sync.Once{},
-		hierarchyOnce:       sync.Once{},
-		symbolsOnce:         sync.Once{},
+		counters:        counters,
+		interfaces:      lazyValue[map[string]*interfaceSpec]{},
+		implementations: lazyValue[map[string][]ImplementorInfo]{},
+		hierarchy:       lazyValue[*TypeHierarchyIndex]{},
+		symbols:         lazyValue[[]inspector_dto.WorkspaceSymbol]{},
 	}
 }
 

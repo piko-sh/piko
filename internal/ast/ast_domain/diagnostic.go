@@ -41,6 +41,16 @@ const (
 
 	// diagnosticDocsBaseURL is where each diagnostic code's explanation is published.
 	diagnosticDocsBaseURL = "https://piko.sh/diagnostics/"
+
+	// periwinkleDiagnosticsURL is where the schema compiler's own codes, such as P050, are
+	// explained.
+	periwinkleDiagnosticsURL = "https://github.com/piko-sh/periwinkle/blob/v0.4.1/docs/reference/diagnostics.md"
+
+	// periwinkleCodePrefix starts every code the schema compiler reports.
+	periwinkleCodePrefix = 'P'
+
+	// diagnosticCodeLength is the length of a code such as T141 or P050.
+	diagnosticCodeLength = 4
 )
 
 // Severity represents how serious a diagnostic message is. It implements fmt.Stringer.
@@ -183,6 +193,10 @@ type DiagnosticRelatedInfo struct {
 type Diagnostic struct {
 	// Data holds extra details for quick fixes and IDE features. Passed directly to the LSP
 	// protocol and used by quick fix handlers.
+	//
+	// Values must be nil, bools, integers, floats, strings, byte slices, times, slices or
+	// maps with string keys of these, so that cached templates can store them. Encoding a
+	// template fails for any other value; nothing is dropped.
 	Data map[string]any
 
 	// Message is a clear description of the issue for the user to read.
@@ -530,7 +544,28 @@ func formatSingleDiagnostic(builder *strings.Builder, d *Diagnostic, lines []str
 //
 // Returns string which is the page address.
 func DiagnosticDocsURL(code string) string {
+	if IsPeriwinkleDiagnosticCode(code) {
+		return periwinkleDiagnosticsURL
+	}
 	return diagnosticDocsBaseURL + code
+}
+
+// IsPeriwinkleDiagnosticCode reports whether a code comes from the schema compiler, such
+// as P050, rather than from Piko.
+//
+// Takes code (string) which is the diagnostic code.
+//
+// Returns bool which is true for a P followed by three digits.
+func IsPeriwinkleDiagnosticCode(code string) bool {
+	if len(code) != diagnosticCodeLength || code[0] != periwinkleCodePrefix {
+		return false
+	}
+	for _, character := range code[1:] {
+		if character < '0' || character > '9' {
+			return false
+		}
+	}
+	return true
 }
 
 // DiagnosticDocsLine returns a diagnostic's documentation URL and the command that

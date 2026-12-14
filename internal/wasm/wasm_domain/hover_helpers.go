@@ -19,6 +19,7 @@
 package wasm_domain
 
 import (
+	"context"
 	"fmt"
 	"go/ast"
 	"go/token"
@@ -163,12 +164,12 @@ func buildImportMap(file *ast.File) map[string]string {
 // Takes pkgAlias (string) which is the package alias used in the source file.
 // Takes name (string) which is the symbol name within that package.
 // Takes file (*ast.File) which provides the import declarations for resolving the alias.
-// Takes stdlibData (*inspector_dto.TypeData) which contains type and function definitions
-// for standard library packages.
+// Takes stdlibData (StdlibTypes) which contains type and function definitions for
+// standard library packages.
 //
 // Returns string which contains the formatted hover content, or an empty string when the
 // package or symbol cannot be found.
-func getQualifiedHoverContent(pkgAlias, name string, file *ast.File, stdlibData *inspector_dto.TypeData) string {
+func getQualifiedHoverContent(ctx context.Context, pkgAlias, name string, file *ast.File, stdlibData StdlibTypes) string {
 	if stdlibData == nil {
 		return ""
 	}
@@ -179,7 +180,7 @@ func getQualifiedHoverContent(pkgAlias, name string, file *ast.File, stdlibData 
 		return ""
 	}
 
-	inspectedPackage, ok := stdlibData.Packages[packagePath]
+	inspectedPackage, ok := stdlibData.Lookup(ctx, packagePath)
 	if !ok {
 		return ""
 	}
@@ -199,12 +200,11 @@ func getQualifiedHoverContent(pkgAlias, name string, file *ast.File, stdlibData 
 //
 // Takes pkgAlias (string) which is the package alias used in the import.
 // Takes file (*ast.File) which provides the AST to extract import mappings.
-// Takes stdlibData (*inspector_dto.TypeData) which contains standard library type
-// information.
+// Takes stdlibData (StdlibTypes) which contains standard library type information.
 //
 // Returns string which contains the formatted hover content, or an empty string when the
 // package cannot be found.
-func getPackageHoverContent(pkgAlias string, file *ast.File, stdlibData *inspector_dto.TypeData) string {
+func getPackageHoverContent(ctx context.Context, pkgAlias string, file *ast.File, stdlibData StdlibTypes) string {
 	if stdlibData == nil {
 		return ""
 	}
@@ -215,7 +215,7 @@ func getPackageHoverContent(pkgAlias string, file *ast.File, stdlibData *inspect
 		return ""
 	}
 
-	inspectedPackage, ok := stdlibData.Packages[packagePath]
+	inspectedPackage, ok := stdlibData.Lookup(ctx, packagePath)
 	if !ok {
 		return fmt.Sprintf("```go\npackage %s // %s\n```", pkgAlias, packagePath)
 	}
@@ -267,12 +267,11 @@ func formatFunctionHover(packagePath string, inspectedFunction *inspector_dto.Fu
 //
 // Takes name (string) which specifies the identifier to look up.
 // Takes file (*ast.File) which provides the AST for local type and function lookup.
-// Takes stdlibData (*inspector_dto.TypeData) which provides standard library type
-// information.
+// Takes stdlibData (StdlibTypes) which provides standard library type information.
 //
 // Returns string which contains the hover content, or an empty string if no content is
 // found.
-func getHoverContent(name string, file *ast.File, stdlibData *inspector_dto.TypeData) string {
+func getHoverContent(ctx context.Context, name string, file *ast.File, stdlibData StdlibTypes) string {
 	if content := findLocalTypeContent(name, file); content != "" {
 		return content
 	}
@@ -281,11 +280,11 @@ func getHoverContent(name string, file *ast.File, stdlibData *inspector_dto.Type
 		return content
 	}
 
-	if content := getPackageHoverContent(name, file, stdlibData); content != "" {
+	if content := getPackageHoverContent(ctx, name, file, stdlibData); content != "" {
 		return content
 	}
 
-	return findStdlibTypeContent(name, stdlibData)
+	return findStdlibTypeContent(ctx, name, stdlibData)
 }
 
 // findLocalTypeContent searches for a local type declaration with the given name in an
@@ -338,19 +337,17 @@ func findLocalFunctionContent(name string, file *ast.File) string {
 // findStdlibTypeContent searches stdlib packages for a type matching the name.
 //
 // Takes name (string) which specifies the type name to search for.
-// Takes stdlibData (*inspector_dto.TypeData) which provides the stdlib type data to
-// search through.
+// Takes stdlibData (StdlibTypes) which provides the stdlib type data to search through.
 //
 // Returns string which contains the formatted hover content for the matching type, or an
 // empty string if stdlibData is nil or no match is found.
-func findStdlibTypeContent(name string, stdlibData *inspector_dto.TypeData) string {
+func findStdlibTypeContent(ctx context.Context, name string, stdlibData StdlibTypes) string {
 	if stdlibData == nil {
 		return ""
 	}
-	for packagePath, inspectedPackage := range stdlibData.Packages {
-		if typ, ok := inspectedPackage.NamedTypes[name]; ok {
-			return formatTypeHover(packagePath, typ)
-		}
+	packagePath, namedType, found := stdlibData.FindTypeAcrossPackages(ctx, name)
+	if !found {
+		return ""
 	}
-	return ""
+	return formatTypeHover(packagePath, namedType)
 }

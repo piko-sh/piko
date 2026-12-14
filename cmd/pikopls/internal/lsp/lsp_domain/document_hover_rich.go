@@ -382,12 +382,12 @@ func (d *document) getTypePreviewForAnySymbol(ctx context.Context, ann *ast_doma
 		)
 	}
 
-	typeDTO := lookupTypeByCanonicalIdentity(d.TypeInspector, ann.ResolvedType)
+	typeDTO := lookupTypeByCanonicalIdentity(ctx, d.TypeInspector, ann.ResolvedType)
 	if typeDTO == nil {
-		typeDTO, _ = d.TypeInspector.ResolveExprToNamedType(typeExpr, resolutionPackagePath, resolutionFilePath)
+		typeDTO, _ = d.TypeInspector.ResolveExprToNamedType(ctx, typeExpr, resolutionPackagePath, resolutionFilePath)
 	}
 	if typeDTO == nil {
-		typeDTO = lookupTypeByCanonicalPath(d.TypeInspector, ann.ResolvedType)
+		typeDTO = lookupTypeByCanonicalPath(ctx, d.TypeInspector, ann.ResolvedType)
 	}
 	if typeDTO == nil {
 		if tracing {
@@ -449,12 +449,12 @@ func (d *document) getTypePreview(ctx context.Context, ann *ast_domain.GoGenerat
 		)
 	}
 
-	typeDTO := lookupTypeByCanonicalIdentity(d.TypeInspector, ann.ResolvedType)
+	typeDTO := lookupTypeByCanonicalIdentity(ctx, d.TypeInspector, ann.ResolvedType)
 	if typeDTO == nil {
-		typeDTO, _ = d.TypeInspector.ResolveExprToNamedType(ann.ResolvedType.TypeExpression, resolutionPackagePath, resolutionFilePath)
+		typeDTO, _ = d.TypeInspector.ResolveExprToNamedType(ctx, ann.ResolvedType.TypeExpression, resolutionPackagePath, resolutionFilePath)
 	}
 	if typeDTO == nil {
-		typeDTO = lookupTypeByCanonicalPath(d.TypeInspector, ann.ResolvedType)
+		typeDTO = lookupTypeByCanonicalPath(ctx, d.TypeInspector, ann.ResolvedType)
 	}
 	if typeDTO == nil {
 		if tracing {
@@ -609,7 +609,7 @@ func (d *document) getFunctionSignatureForHover(
 		}
 	}
 
-	if signature := d.getFunctionSignatureFromInspector(functionName, ann); signature != "" {
+	if signature := d.getFunctionSignatureFromInspector(ctx, functionName, ann); signature != "" {
 		return signature
 	}
 
@@ -648,7 +648,7 @@ func (d *document) getLocalFunctionSignature(functionName string) string {
 //
 // Returns string which is the function signature from the inspector, or empty string if
 // not found.
-func (d *document) getFunctionSignatureFromInspector(functionName string, ann *ast_domain.GoGeneratorAnnotation) string {
+func (d *document) getFunctionSignatureFromInspector(ctx context.Context, functionName string, ann *ast_domain.GoGeneratorAnnotation) string {
 	if d.TypeInspector == nil || ann.ResolvedType == nil {
 		return ""
 	}
@@ -657,7 +657,7 @@ func (d *document) getFunctionSignatureFromInspector(functionName string, ann *a
 	packagePath := ann.ResolvedType.CanonicalPackagePath
 	filePath := d.getResolvedFilePath(ann)
 
-	signature := d.TypeInspector.FindFuncSignature(pkgAlias, functionName, packagePath, filePath)
+	signature := d.TypeInspector.FindFuncSignature(ctx, pkgAlias, functionName, packagePath, filePath)
 	if signature != nil {
 		return signature.ToSignatureString()
 	}

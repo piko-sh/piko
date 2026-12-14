@@ -33,7 +33,6 @@ import (
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
-	"piko.sh/json"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/orchestrator/orchestrator_domain"
 	"piko.sh/piko/wdk/goroutine"
@@ -593,14 +592,14 @@ func (b *watermillEventBus) checkNotClosed(ctx context.Context, span trace.Span)
 // Takes event (orchestrator_domain.Event) which is the event to convert.
 //
 // Returns *message.Message which contains the serialised event with trace metadata.
-// Returns error when the event cannot be marshalled to JSON.
+// Returns error when the event cannot be encoded.
 func (*watermillEventBus) createMessage(
 	ctx context.Context,
 	span trace.Span,
 	event orchestrator_domain.Event,
 ) (*message.Message, error) {
 	ctx, l := logger_domain.From(ctx, log)
-	payload, err := json.Marshal(event)
+	payload, err := event.Marshal()
 	if err != nil {
 		l.ReportError(ctx, span, err, "Failed to marshal event")
 		return nil, fmt.Errorf("marshalling event: %w", err)
@@ -684,7 +683,7 @@ func (b *watermillEventBus) createChannelMessageHandler(
 		}
 
 		var event orchestrator_domain.Event
-		if err := json.Unmarshal(wmMessage.Payload, &event); err != nil {
+		if err := event.Unmarshal(wmMessage.Payload); err != nil {
 			msgLog.ReportError(msgCtx, msgSpan, err, "Failed to unmarshal event from message")
 			WatermillEventBusMessageUnmarshalErrorCount.Add(msgCtx, 1)
 			wmMessage.Ack()
@@ -882,7 +881,7 @@ func (b *watermillEventBus) processMessage(
 	}
 
 	var event orchestrator_domain.Event
-	if err := json.Unmarshal(wmMessage.Payload, &event); err != nil {
+	if err := event.Unmarshal(wmMessage.Payload); err != nil {
 		msgLog.ReportError(msgCtx, msgSpan, err, "Failed to unmarshal event from message")
 		WatermillEventBusMessageUnmarshalErrorCount.Add(msgCtx, 1)
 		wmMessage.Ack()

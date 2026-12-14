@@ -21,7 +21,8 @@ package search_domain
 import (
 	"context"
 	"errors"
-	"fmt"
+	"iter"
+	"slices"
 	"strings"
 	"testing"
 
@@ -29,7 +30,6 @@ import (
 	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko/internal/search/search_dto"
-	"piko.sh/piko/internal/search/search_schema/search_schema_gen"
 )
 
 type mockIndexReader struct {
@@ -41,8 +41,14 @@ type mockIndexReader struct {
 	language      string
 	allTerms      []string
 	corpusStats   CorpusStats
-	mode          search_schema_gen.SearchMode
+	mode          search_dto.SearchMode
 }
+
+type postingSlice []PostingInfo
+
+func (s postingSlice) Len() int { return len(s) }
+
+func (s postingSlice) At(index int) PostingInfo { return s[index] }
 
 func (m *mockIndexReader) LoadIndex(data []byte) error {
 	return nil
@@ -54,10 +60,31 @@ func (m *mockIndexReader) GetTermPostings(term string) ([]PostingInfo, float64, 
 	}
 	postings, ok := m.terms[term]
 	if !ok {
-		return nil, 0, errors.New("term not found")
+		return nil, 0, nil
 	}
 	idf := m.idfs[term]
 	return postings, idf, nil
+}
+
+func (m *mockIndexReader) LookupPosting(term string, documentID uint32) (PostingInfo, float64, bool, error) {
+	postings, idf, err := m.GetTermPostings(term)
+	if err != nil {
+		return PostingInfo{}, 0, false, err
+	}
+	for _, posting := range postings {
+		if posting.DocumentID == documentID {
+			return posting, idf, true, nil
+		}
+	}
+	return PostingInfo{}, idf, false, nil
+}
+
+func (m *mockIndexReader) Postings(term string) (PostingList, float64, error) {
+	postings, idf, err := m.GetTermPostings(term)
+	if err != nil {
+		return nil, 0, err
+	}
+	return postingSlice(postings), idf, nil
 }
 
 func (m *mockIndexReader) GetDocMetadata(documentID uint32) (DocMetadataInfo, error) {
@@ -72,7 +99,7 @@ func (m *mockIndexReader) GetCorpusStats() CorpusStats {
 	return m.corpusStats
 }
 
-func (m *mockIndexReader) GetMode() search_schema_gen.SearchMode {
+func (m *mockIndexReader) GetMode() search_dto.SearchMode {
 	return m.mode
 }
 
@@ -90,6 +117,14 @@ func (m *mockIndexReader) FindPhoneticTerms(phoneticCode string) ([]string, erro
 
 func (m *mockIndexReader) GetAllTerms() ([]string, error) {
 	return m.allTerms, nil
+}
+
+func (m *mockIndexReader) Vocabulary() (iter.Seq[string], error) {
+	return slices.Values(m.allTerms), nil
+}
+
+func (*mockIndexReader) GetIndexParameters() (IndexParametersInformation, bool) {
+	return IndexParametersInformation{}, false
 }
 
 func (m *mockIndexReader) FindTermsWithPrefix(prefix string) ([]string, error) {
@@ -144,13 +179,8 @@ func TestNewBM25Scorer(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			scorer := NewBM25Scorer(tc.k1, tc.b)
 
-			if scorer.k1 != tc.wantK1 {
-				t.Errorf("k1: got %.2f, want %.2f", scorer.k1, tc.wantK1)
-			}
-
-			if scorer.b != tc.wantB {
-				t.Errorf("b: got %.2f, want %.2f", scorer.b, tc.wantB)
-			}
+			assert.InDelta(t, tc.wantK1, scorer.k1, 1e-12, "k1")
+			assert.InDelta(t, tc.wantB, scorer.b, 1e-12, "b")
 		})
 	}
 }
@@ -199,7 +229,7 @@ func TestBM25Scorer_Score(t *testing.T) {
 			AverageFieldLength: 150,
 			VocabSize:          10,
 		},
-		mode:     search_schema_gen.SearchModeFast,
+		mode:     search_dto.SearchModeFast,
 		language: "english",
 	}
 
@@ -259,31 +289,20 @@ func TestBM25Scorer_Score(t *testing.T) {
 			result, err := scorer.Score(context.Background(), tc.queryTerms, tc.documentID, mockReader, tc.config)
 
 			if tc.wantErr {
-				if err == nil {
-					t.Error("Expected error, got nil")
-				}
+				assert.Error(t, err)
 				return
 			}
 
-			if err != nil {
-				t.Errorf("Unexpected error: %v", err)
-				return
-			}
+			require.NoError(t, err)
 
 			if tc.name == "single term match" || tc.name == "multiple terms" || tc.name == "duplicate query terms deduplication" {
-				if result.Score <= 0 {
-					t.Errorf("Expected positive score, got %.4f", result.Score)
-				}
+				assert.Positive(t, result.Score)
 
-				if result.FieldScores == nil {
-					t.Error("Expected FieldScores to be non-nil")
-				}
+				assert.NotNil(t, result.FieldScores)
 			}
 
 			if tc.name == "term not in document" {
-				if result.Score != 0 {
-					t.Errorf("Expected zero score for missing term, got %.4f", result.Score)
-				}
+				assert.Zero(t, result.Score, "score for a missing term")
 			}
 		})
 	}
@@ -315,7 +334,7 @@ func TestBM25Scorer_Score_WithFieldWeights(t *testing.T) {
 			AverageFieldLength: 100,
 			VocabSize:          5,
 		},
-		mode:     search_schema_gen.SearchModeFast,
+		mode:     search_dto.SearchModeFast,
 		language: "english",
 	}
 
@@ -323,9 +342,7 @@ func TestBM25Scorer_Score_WithFieldWeights(t *testing.T) {
 
 	configNoWeight := search_dto.DefaultSearchConfig("test")
 	resultNoWeight, err := scorer.Score(context.Background(), []string{"test"}, 0, mockReader, configNoWeight)
-	if err != nil {
-		t.Fatalf("Unexpected error: %v", err)
-	}
+	require.NoError(t, err)
 
 	configWithWeight := search_dto.SearchConfig{
 		Query: "test",
@@ -337,21 +354,11 @@ func TestBM25Scorer_Score_WithFieldWeights(t *testing.T) {
 		},
 	}
 	resultWithWeight, err := scorer.Score(context.Background(), []string{"test"}, 0, mockReader, configWithWeight)
-	if err != nil {
-		t.Fatalf("Unexpected error: %v", err)
-	}
+	require.NoError(t, err)
 
-	if resultWithWeight.Score <= resultNoWeight.Score {
-		t.Errorf("Expected weighted score (%.4f) to be greater than unweighted score (%.4f)", resultWithWeight.Score, resultNoWeight.Score)
-	}
-
-	if len(resultWithWeight.FieldScores) == 0 {
-		t.Error("Expected FieldScores to be populated")
-	}
-
-	if _, ok := resultWithWeight.FieldScores["title"]; !ok {
-		t.Error("Expected 'title' field score to be present")
-	}
+	assert.Greater(t, resultWithWeight.Score, resultNoWeight.Score, "weighted score must exceed unweighted score")
+	assert.NotEmpty(t, resultWithWeight.FieldScores)
+	assert.Contains(t, resultWithWeight.FieldScores, "title")
 }
 
 func TestBM25Scorer_Score_ContextCancellation(t *testing.T) {
@@ -383,23 +390,15 @@ func TestBM25Scorer_Score_ContextCancellation(t *testing.T) {
 	}
 
 	scorer := NewBM25Scorer(1.2, 0.75)
+	cause := errors.New("test: simulating cancelled context")
 	ctx, cancel := context.WithCancelCause(context.Background())
-	cancel(fmt.Errorf("test: simulating cancelled context"))
+	cancel(cause)
 
 	config := search_dto.DefaultSearchConfig("test")
 	result, err := scorer.Score(ctx, []string{"test"}, 0, mockReader, config)
 
-	if err == nil {
-		t.Error("Expected context cancellation error, got nil")
-	}
-
-	if !errors.Is(err, context.Canceled) {
-		t.Errorf("Expected context.Canceled error, got %v", err)
-	}
-
-	if result.Score != 0 {
-		t.Errorf("Expected zero score on error, got %.4f", result.Score)
-	}
+	require.ErrorIs(t, err, cause)
+	assert.Zero(t, result.Score)
 }
 
 func TestBM25Scorer_getFieldWeight(t *testing.T) {
@@ -448,9 +447,7 @@ func TestBM25Scorer_getFieldWeight(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.name, func(t *testing.T) {
 			weight := scorer.getFieldWeight(tc.fieldID, buildFieldWeightMap(tc.config))
-			if weight != tc.wantWeight {
-				t.Errorf("getFieldWeight: got %.2f, want %.2f", weight, tc.wantWeight)
-			}
+			assert.InDelta(t, tc.wantWeight, weight, 1e-12, "getFieldWeight")
 		})
 	}
 }
@@ -483,9 +480,7 @@ func TestBM25Scorer_getFieldName(t *testing.T) {
 	for _, tc := range testCases {
 		t.Run(tc.wantName, func(t *testing.T) {
 			name := scorer.getFieldName(tc.fieldID)
-			if name != tc.wantName {
-				t.Errorf("getFieldName(%d): got %s, want %s", tc.fieldID, name, tc.wantName)
-			}
+			assert.Equal(t, tc.wantName, name, "getFieldName(%d)", tc.fieldID)
 		})
 	}
 }
@@ -524,7 +519,7 @@ func TestBM25Scorer_ScoreWithExplanation(t *testing.T) {
 			AverageFieldLength: 100,
 			VocabSize:          5,
 		},
-		mode:     search_schema_gen.SearchModeFast,
+		mode:     search_dto.SearchModeFast,
 		language: "english",
 	}
 
@@ -539,45 +534,22 @@ func TestBM25Scorer_ScoreWithExplanation(t *testing.T) {
 		config,
 	)
 
-	if err != nil {
-		t.Fatalf("Unexpected error: %v", err)
-	}
+	require.NoError(t, err)
 
-	if score <= 0 {
-		t.Errorf("Expected positive score, got %.4f", score)
-	}
+	assert.Positive(t, score)
+	require.NotNil(t, explanation)
+	assert.Equal(t, uint32(0), explanation.DocumentID)
+	assert.Len(t, explanation.QueryTerms, 2)
+	assert.Equal(t, uint32(100), explanation.DocumentLength)
+	assert.InDelta(t, score, explanation.TotalScore, 1e-12)
 
-	require.NotNil(t, explanation, "Expected explanation, got nil")
-
-	if explanation.DocumentID != 0 {
-		t.Errorf("Expected DocumentID 0, got %d", explanation.DocumentID)
-	}
-
-	if len(explanation.QueryTerms) != 2 {
-		t.Errorf("Expected 2 query terms, got %d", len(explanation.QueryTerms))
-	}
-
-	if explanation.DocumentLength != 100 {
-		t.Errorf("Expected DocumentLength 100, got %d", explanation.DocumentLength)
-	}
-
-	if explanation.TotalScore != score {
-		t.Errorf("Expected TotalScore to match score: %.4f != %.4f", explanation.TotalScore, score)
-	}
-
-	if len(explanation.TermScores) != 2 {
-		t.Errorf("Expected 2 term scores, got %d", len(explanation.TermScores))
-	}
+	assert.Len(t, explanation.TermScores, 2)
 
 	for _, termScore := range explanation.TermScores {
-		if !termScore.Found {
-			t.Errorf("Expected term '%s' to be found", termScore.Term)
-		}
+		assert.True(t, termScore.Found)
 	}
 
-	if len(explanation.FieldScores) == 0 {
-		t.Error("Expected field scores to be populated")
-	}
+	assert.NotEmpty(t, explanation.FieldScores)
 }
 
 func TestBM25Scorer_ScoreWithExplanation_MissingTerm(t *testing.T) {
@@ -627,15 +599,11 @@ func TestBM25Scorer_ScoreWithExplanation_MissingTerm(t *testing.T) {
 		config,
 	)
 
-	if err != nil {
-		t.Fatalf("Unexpected error: %v", err)
-	}
+	require.NoError(t, err)
 
 	require.NotNil(t, explanation, "Expected explanation, got nil")
 
-	if len(explanation.TermScores) != 2 {
-		t.Errorf("Expected 2 term scores, got %d", len(explanation.TermScores))
-	}
+	assert.Len(t, explanation.TermScores, 2)
 
 	foundCount := 0
 	notFoundCount := 0
@@ -647,13 +615,8 @@ func TestBM25Scorer_ScoreWithExplanation_MissingTerm(t *testing.T) {
 		}
 	}
 
-	if foundCount != 1 {
-		t.Errorf("Expected 1 found term, got %d", foundCount)
-	}
-
-	if notFoundCount != 1 {
-		t.Errorf("Expected 1 not found term, got %d", notFoundCount)
-	}
+	assert.Equal(t, 1, foundCount, "found terms")
+	assert.Equal(t, 1, notFoundCount, "terms not found")
 }
 
 func TestScoreExplanation_String(t *testing.T) {
@@ -698,9 +661,7 @@ func TestScoreExplanation_String(t *testing.T) {
 	}
 
 	for _, expected := range expectedStrings {
-		if !strings.Contains(result, expected) {
-			t.Errorf("Expected string to contain '%s', got:\n%s", expected, result)
-		}
+		assert.True(t, strings.Contains(result, expected))
 	}
 }
 
@@ -747,7 +708,7 @@ func TestBM25Scorer_Score_FieldScoresPopulated(t *testing.T) {
 			AverageFieldLength: 100,
 			VocabSize:          10,
 		},
-		mode:     search_schema_gen.SearchModeFast,
+		mode:     search_dto.SearchModeFast,
 		language: "english",
 	}
 
@@ -762,28 +723,19 @@ func TestBM25Scorer_Score_FieldScoresPopulated(t *testing.T) {
 		config,
 	)
 
-	if err != nil {
-		t.Fatalf("Unexpected error: %v", err)
-	}
+	require.NoError(t, err)
 
-	if result.Score <= 0 {
-		t.Errorf("Expected positive aggregate score, got %.4f", result.Score)
-	}
+	assert.Positive(t, result.Score, "aggregate score")
 
-	if result.FieldScores == nil {
-		t.Fatal("Expected FieldScores to be non-nil")
-	}
+	require.NotNil(t, result.FieldScores)
 
 	expectedFields := []string{"title", "content", "excerpt"}
 	for _, field := range expectedFields {
 		score, ok := result.FieldScores[field]
-		if !ok {
-			t.Errorf("Expected field '%s' to be present in FieldScores", field)
+		if !assert.True(t, ok, "field %q must be in FieldScores", field) {
 			continue
 		}
-		if score <= 0 {
-			t.Errorf("Expected positive score for field '%s', got %.4f", field, score)
-		}
+		assert.Positive(t, score, "score of field %q", field)
 	}
 
 	var fieldScoreSum float64
@@ -792,10 +744,7 @@ func TestBM25Scorer_Score_FieldScoresPopulated(t *testing.T) {
 	}
 
 	const epsilon = 0.0001
-	diff := result.Score - fieldScoreSum
-	if diff < -epsilon || diff > epsilon {
-		t.Errorf("Sum of field scores (%.4f) should equal total score (%.4f)", fieldScoreSum, result.Score)
-	}
+	assert.InDelta(t, result.Score, fieldScoreSum, epsilon, "sum of field scores")
 }
 
 func TestBM25Scorer_Score_FieldScoresConsistentWithExplanation(t *testing.T) {
@@ -833,7 +782,7 @@ func TestBM25Scorer_Score_FieldScoresConsistentWithExplanation(t *testing.T) {
 			AverageFieldLength: 100,
 			VocabSize:          5,
 		},
-		mode:     search_schema_gen.SearchModeFast,
+		mode:     search_dto.SearchModeFast,
 		language: "english",
 	}
 
@@ -842,36 +791,24 @@ func TestBM25Scorer_Score_FieldScoresConsistentWithExplanation(t *testing.T) {
 	queryTerms := []string{"test", "query"}
 
 	scoreResult, err := scorer.Score(context.Background(), queryTerms, 0, mockReader, config)
-	if err != nil {
-		t.Fatalf("Score() error: %v", err)
-	}
+	require.NoError(t, err)
 
 	explanationScore, explanation, err := scorer.ScoreWithExplanation(context.Background(), queryTerms, 0, mockReader, config)
-	if err != nil {
-		t.Fatalf("ScoreWithExplanation() error: %v", err)
-	}
+	require.NoError(t, err)
 
 	const epsilon = 0.0001
-	if diff := scoreResult.Score - explanationScore; diff < -epsilon || diff > epsilon {
-		t.Errorf("Score mismatch: Score()=%.4f, ScoreWithExplanation()=%.4f", scoreResult.Score, explanationScore)
-	}
+	assert.InDelta(t, scoreResult.Score, explanationScore, epsilon, "Score and ScoreWithExplanation")
 
 	for field, scoreFromResult := range scoreResult.FieldScores {
 		scoreFromExplanation, ok := explanation.FieldScores[field]
-		if !ok {
-			t.Errorf("Field '%s' present in Score() but not in ScoreWithExplanation()", field)
+		if !assert.True(t, ok, "field %q is missing from ScoreWithExplanation", field) {
 			continue
 		}
-		if diff := scoreFromResult - scoreFromExplanation; diff < -epsilon || diff > epsilon {
-			t.Errorf("Field score mismatch for '%s': Score()=%.4f, ScoreWithExplanation()=%.4f",
-				field, scoreFromResult, scoreFromExplanation)
-		}
+		assert.InDelta(t, scoreFromResult, scoreFromExplanation, epsilon, "score of field %q", field)
 	}
 
 	for field := range explanation.FieldScores {
-		if _, ok := scoreResult.FieldScores[field]; !ok {
-			t.Errorf("Field '%s' present in ScoreWithExplanation() but not in Score()", field)
-		}
+		assert.Contains(t, scoreResult.FieldScores, field, "field %q is missing from Score", field)
 	}
 }
 
@@ -879,4 +816,18 @@ func TestDeduplicateTerms_KeepsQueryOrder(t *testing.T) {
 	t.Parallel()
 
 	assert.Equal(t, []string{"rout", "routing", "rut"}, deduplicateTerms([]string{"rout", "routing", "rout", "rut", "routing"}))
+}
+
+func TestBM25Scorer_EmptyCorpusAppliesNoLengthNormalisation(t *testing.T) {
+	t.Parallel()
+
+	reader := &mockIndexReader{
+		docs:        map[uint32]DocMetadataInfo{0: {FieldLength: 0}},
+		corpusStats: CorpusStats{AverageFieldLength: 0},
+	}
+	scorer := NewBM25Scorer(1.2, 0.75)
+
+	norm, err := scorer.calculateLengthNorm(0, reader)
+	require.NoError(t, err)
+	assert.InDelta(t, 1.2, norm, 1e-12)
 }

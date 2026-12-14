@@ -35,6 +35,7 @@ import (
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/pagecontract/pagecontract_adapters"
 	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
+	"piko.sh/piko/internal/schemagen/schemagen_adapters"
 	"piko.sh/piko/internal/sqldb/sqldb_adapters/generated_writer"
 	"piko.sh/piko/internal/sqldb/sqldb_dto"
 	"piko.sh/safedisk"
@@ -50,6 +51,9 @@ const (
 	// GenerateModeSQL is the generate mode that runs the querier code generator against all
 	// registered databases, producing typed Go query methods from SQL files.
 	GenerateModeSQL = "sql"
+
+	// GenerateModeSchemas limits generation to Go packages for Periwinkle schemas.
+	GenerateModeSchemas = "schemas"
 
 	// GenerateModeAssets is the generate mode that runs annotation to discover
 	// template-derived asset requirements (image sizes, densities, formats), then builds
@@ -71,6 +75,9 @@ const (
 var (
 	// errNoPagesFound is a checkable error for when no entry points are found.
 	errNoPagesFound = errors.New("no pages found in configured directory")
+
+	// errSchemaGenerationFailed reports that a schema package could not be generated.
+	errSchemaGenerationFailed = errors.New("schema generation failed")
 )
 
 // buildOperation holds the state and logic for a single build run.
@@ -92,27 +99,26 @@ type buildOperation struct {
 
 	// sqlQueryCount tracks how many SQL queries had Go code generated.
 	sqlQueryCount int
+
+	// schemaPackageCount tracks how many schema packages had Go code generated.
+	schemaPackageCount int
 }
 
-// execute runs the build steps in order.
+// execute runs the build steps selected by the generation mode.
 //
-// The exact steps depend on runMode:
-//   - GenerateModeSQL: generates SQL only, then returns.
-//   - GenerateModeAssets: initialises the orchestrator, discovers entry points, runs
-//     annotation (no code emission), feeds asset requirements to the pipeline, then
-//     builds static assets.
-//   - GenerateModeAll: generates SQL, initialises the orchestrator, discovers entry
-//     points, runs annotation, then runs code emission and asset building in parallel.
-//   - GenerateModeManifest: discovers entry points, generates and writes artefacts (no
-//     SQL, no assets).
+// A full build generates schema and SQL packages before discovering entry points. Code
+// emission and asset building run in parallel after annotation.
 //
 // Returns error when any step fails.
 func (op *buildOperation) execute(ctx context.Context) error {
 	ctx, l := logger_domain.From(ctx, log)
 	l.Notice(ctx, "Starting Piko project build...", logger_domain.String("mode", op.runMode))
 
-	if op.runMode == GenerateModeSQL {
+	switch op.runMode {
+	case GenerateModeSQL:
 		return op.generateSQL(ctx)
+	case GenerateModeSchemas:
+		return op.generateSchemas(ctx)
 	}
 
 	if err := op.prepareForDiscovery(ctx); err != nil {
@@ -142,13 +148,15 @@ func (op *buildOperation) execute(ctx context.Context) error {
 	}
 }
 
-// prepareForDiscovery runs any mode-specific setup that must happen before entry-point
-// discovery. For GenerateModeAll it generates SQL first; for modes that need the asset
-// pipeline it initialises the orchestrator.
+// prepareForDiscovery generates dependencies and initialises the asset pipeline as
+// required by the selected mode.
 //
-// Returns error when SQL generation or orchestrator initialisation fails.
+// Returns error when schema or SQL generation, or orchestrator initialisation, fails.
 func (op *buildOperation) prepareForDiscovery(ctx context.Context) error {
 	if op.runMode == GenerateModeAll {
+		if err := op.generateSchemas(ctx); err != nil {
+			return fmt.Errorf("generating schemas: %w", err)
+		}
 		if err := op.generateSQL(ctx); err != nil {
 			return fmt.Errorf("generating SQL: %w", err)
 		}
@@ -211,6 +219,7 @@ func (op *buildOperation) generateAndWriteArtefacts(ctx context.Context) error {
 		Emails:     len(op.manifest.Emails),
 		PDFs:       len(op.manifest.Pdfs),
 		SQLQueries: op.sqlQueryCount,
+		Schemas:    op.schemaPackageCount,
 		Artefacts:  len(op.artefacts),
 		Duration:   genDuration,
 	})
@@ -358,6 +367,7 @@ func (op *buildOperation) printCombinedSummary(
 			Emails:     len(op.manifest.Emails),
 			PDFs:       len(op.manifest.Pdfs),
 			SQLQueries: op.sqlQueryCount,
+			Schemas:    op.schemaPackageCount,
 			Artefacts:  len(op.artefacts),
 			Duration:   genDuration,
 		},
@@ -533,9 +543,13 @@ func (op *buildOperation) commitGeneration(ctx context.Context, staged *generato
 	if err != nil {
 		return err
 	}
+	encodedManifest, err := pagecontract_adapters.EncodeManifest(staged.Manifest)
+	if err != nil {
+		return fmt.Errorf("encoding %s: %w", manifestFilenameBinary, err)
+	}
 	manifest := generator_domain.StagedFile{
 		Path:    distDirName + "/" + manifestFilenameBinary,
-		Content: pagecontract_adapters.EncodeFlatBufferManifest(staged.Manifest),
+		Content: encodedManifest,
 	}
 	if err := committer.Commit(ctx, staged, manifest); err != nil {
 		return err
@@ -706,6 +720,42 @@ func (op *buildOperation) generateSQLForDatabase(ctx context.Context, name strin
 	return queryCount, nil
 }
 
+// generateSchemas generates Go packages from the project's Periwinkle schema files.
+//
+// Diagnostics are sent to the container's diagnostic output in the same format as
+// template diagnostics. A schema error, including a breaking change in enforce mode,
+// fails the step after every package has been tried.
+//
+// Returns error when the schema service cannot be created, the schemas directory cannot
+// be read or written, or a schema has errors.
+func (op *buildOperation) generateSchemas(ctx context.Context) error {
+	ctx, l := logger_domain.From(ctx, log)
+
+	service, err := op.container.GetSchemaGenerationService()
+	if err != nil {
+		return err
+	}
+	mode := op.container.GetSchemaCompatibilityMode()
+	report, err := service.GenerateAll(ctx, mode)
+	if err != nil {
+		return fmt.Errorf("generating schema packages: %w", err)
+	}
+	op.schemaPackageCount = report.GeneratedCount()
+
+	if diagnostics := schemagen_adapters.ToASTDiagnostics(report.AllDiagnostics()); len(diagnostics) > 0 {
+		op.container.diagnosticOutput().OutputDiagnostics(diagnostics, report.AllSources(), report.HasErrors())
+	}
+	if report.HasErrors() {
+		return fmt.Errorf("%w: see the schema diagnostics above (compatibility mode %s)", errSchemaGenerationFailed, mode)
+	}
+	if op.schemaPackageCount > 0 {
+		l.Notice(ctx, "Schema code generation complete",
+			logger_domain.Int("packages", op.schemaPackageCount),
+			logger_domain.Int("changed", len(report.ChangedPackages())))
+	}
+	return nil
+}
+
 // BuildProject runs the build process for the piko generate command. It creates and runs
 // a build operation with the given settings.
 //
@@ -732,12 +782,13 @@ func BuildProject(
 	}()
 
 	operation := &buildOperation{
-		runMode:       runMode,
-		container:     c,
-		manifest:      nil,
-		entryPoints:   nil,
-		artefacts:     nil,
-		sqlQueryCount: 0,
+		runMode:            runMode,
+		container:          c,
+		manifest:           nil,
+		entryPoints:        nil,
+		artefacts:          nil,
+		sqlQueryCount:      0,
+		schemaPackageCount: 0,
 	}
 	return operation.execute(ctx)
 }

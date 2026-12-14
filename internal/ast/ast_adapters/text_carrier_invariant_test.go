@@ -122,6 +122,7 @@ func TestCheckSingleTextCarrier(t *testing.T) {
 				return
 			}
 			require.Error(t, err)
+			assert.ErrorIs(t, err, errCorruptAST)
 			assert.Contains(t, err.Error(), "mutually exclusive")
 		})
 	}
@@ -143,6 +144,7 @@ func TestUnpackTemplateNode_RejectsConflictingTextCarriers(t *testing.T) {
 	_, err = DecodeAST(context.Background(), encoded)
 
 	require.Error(t, err, "a node carrying two text fields must not decode")
+	assert.ErrorIs(t, err, errCorruptAST)
 	assert.Contains(t, err.Error(), "mutually exclusive")
 }
 

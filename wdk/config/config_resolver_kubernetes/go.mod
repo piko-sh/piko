@@ -68,8 +68,8 @@ require (
 	k8s.io/utils v0.0.0-20260319190234-28399d86e0b5 // indirect
 	piko.sh/goastutil v0.2.0 // indirect
 	piko.sh/json v0.1.1 // indirect
-	piko.sh/safeconv v0.1.0 // indirect
-	piko.sh/safedisk v0.3.0 // indirect
+	piko.sh/safeconv v0.2.0 // indirect
+	piko.sh/safedisk v0.4.0 // indirect
 	piko.sh/sharded v0.2.0 // indirect
 	piko.sh/stablepool v0.3.0 // indirect
 	sigs.k8s.io/json v0.0.0-20250730193827-2d320260d730 // indirect

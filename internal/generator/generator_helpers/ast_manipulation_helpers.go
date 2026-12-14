@@ -46,23 +46,13 @@ var (
 	}
 )
 
-// GetContentAST extracts the content AST from collection data.
-//
-// Called at runtime by generated code when rendering <piko:content /> tags in collection
-// page templates. The content AST contains the parsed markdown body that should be
-// rendered as children of the content tag's parent element.
-//
-// When collectionData is nil or not a map[string]any, returns nil.
+// GetContentAST extracts the tree rendered by <piko:content /> from collection data.
 //
 // Takes collectionData (any) which is the collection data from request data, expected to
 // be a map[string]any containing a "contentAST" key.
 //
 // Returns *ast_domain.TemplateAST which is the content AST if found and valid, or nil
 // otherwise.
-//
-// Architecture note: CollectionData is populated by BuildAST via GetStaticCollectionItem.
-// The AST is deserialised on-demand from embedded FlatBuffer bytes with zero-copy access
-// to the binary data.
 func GetContentAST(collectionData any) *ast_domain.TemplateAST {
 	if collectionData == nil {
 		return nil

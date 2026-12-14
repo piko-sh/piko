@@ -44,11 +44,8 @@ const (
 // TypeLayer holds immutable package encodings shared by builds. Derived indexes are
 // computed once per layer.
 type TypeLayer struct {
-	// packages maps import paths to encoded packages.
-	packages map[string]*inspector_dto.Package
-
-	// fileToPackage maps source file paths to their package's import path.
-	fileToPackage map[string]string
+	// packages holds the layer's package handles and file mapping.
+	packages *layerPackageSet
 
 	// partials caches the layer's own share of the derived querier indexes.
 	partials *layerIndexPartials
@@ -73,34 +70,39 @@ type TypeLayer struct {
 //
 // Returns *TypeLayer which holds the packages.
 func newTypeLayer(kind typeLayerKind, id string, encoded map[string]*inspector_dto.Package, counters *typeLayerCounters) *TypeLayer {
-	return newTypeLayerFromTypeData(kind, id, typeDataFromPackages(encoded), counters)
+	return newTypeLayerFromPackageSet(kind, id, newLayerPackageSet(encoded), counters)
 }
 
-// newTypeLayerFromTypeData wraps existing type data in a layer without copying it.
+// newTypeLayerFromHandles builds a layer over package handles without materialising them,
+// mapping every file a package records to that package.
 //
 // Takes kind (typeLayerKind) which names what the layer holds.
 // Takes id (string) which identifies the layer.
-// Takes typeData (*inspector_dto.TypeData) which holds the packages and file mapping. The
-// layer takes ownership and never mutates it.
+// Takes handles (map[string]*PackageHandle) which maps import paths to non-nil handles.
+// The layer takes ownership.
 // Takes counters (*typeLayerCounters) which counts index partial builds, or nil to count
 // nothing.
 //
-// Returns *TypeLayer which holds the type data.
-func newTypeLayerFromTypeData(kind typeLayerKind, id string, typeData *inspector_dto.TypeData, counters *typeLayerCounters) *TypeLayer {
-	packages := typeData.Packages
-	if packages == nil {
-		packages = make(map[string]*inspector_dto.Package)
-	}
-	fileToPackage := typeData.FileToPackage
-	if fileToPackage == nil {
-		fileToPackage = make(map[string]string)
-	}
+// Returns *TypeLayer which holds the packages.
+func newTypeLayerFromHandles(kind typeLayerKind, id string, handles map[string]*PackageHandle, counters *typeLayerCounters) *TypeLayer {
+	return newTypeLayerFromPackageSet(kind, id, newLayerPackageSetFromHandleMap(handles), counters)
+}
+
+// newTypeLayerFromPackageSet wraps a layer package set in a layer without copying it.
+//
+// Takes kind (typeLayerKind) which names what the layer holds.
+// Takes id (string) which identifies the layer.
+// Takes packages (*layerPackageSet) which holds the packages. The layer shares it.
+// Takes counters (*typeLayerCounters) which counts index partial builds, or nil to count
+// nothing.
+//
+// Returns *TypeLayer which holds the packages.
+func newTypeLayerFromPackageSet(kind typeLayerKind, id string, packages *layerPackageSet, counters *typeLayerCounters) *TypeLayer {
 	return &TypeLayer{
-		packages:      packages,
-		fileToPackage: fileToPackage,
-		partials:      newLayerIndexPartials(counters),
-		id:            id,
-		kind:          kind,
+		packages: packages,
+		partials: newLayerIndexPartials(counters),
+		id:       id,
+		kind:     kind,
 	}
 }
 
@@ -111,17 +113,10 @@ func (l *TypeLayer) ID() string {
 	return l.id
 }
 
-// Packages returns the layer's packages by import path. Callers must not modify the map
-// or the packages.
+// Packages returns the layer's packages by import path. Callers must not modify the
+// packages.
 //
-// Returns map[string]*inspector_dto.Package which holds the layer's packages.
-func (l *TypeLayer) Packages() map[string]*inspector_dto.Package {
+// Returns PackageSet which holds the layer's packages.
+func (l *TypeLayer) Packages() PackageSet {
 	return l.packages
-}
-
-// typeData returns the layer as type data sharing the layer's maps.
-//
-// Returns *inspector_dto.TypeData which must not be modified.
-func (l *TypeLayer) typeData() *inspector_dto.TypeData {
-	return &inspector_dto.TypeData{Packages: l.packages, FileToPackage: l.fileToPackage}
 }

@@ -468,6 +468,7 @@ func TestDirectImportWithUnreadableExportDataLoadsItsSkippedImports(t *testing.T
 	require.False(t, packagesByPath["net/url"].needed)
 
 	state := newTypeCheckState(fileSet, types.SizesFor("gc", goarch(config.Env)), nil, LoadOptions{}.typeCheckSlots(), false)
+	state.exports = cache.exports
 	unreadable := packagesByPath["encoding/json"].exportFile
 	state.openFile = func(name string) (io.ReadCloser, error) {
 		if name == unreadable {

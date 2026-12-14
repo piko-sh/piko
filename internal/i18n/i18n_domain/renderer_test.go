@@ -174,7 +174,7 @@ func TestRenderWithVars_Translation(t *testing.T) {
 	})
 
 	pool := NewStrBufPool(64)
-	entry, _ := store.Get("en", "greeting")
+	entry, _ := store.Get(t.Context(), "en", "greeting")
 	trans := NewTranslationWithLocale("greeting", entry, pool, "en")
 	trans.StringVar("name", "Alice")
 
@@ -189,7 +189,7 @@ func TestRenderWithVars_TranslationWithCount(t *testing.T) {
 	})
 
 	pool := NewStrBufPool(64)
-	entry, _ := store.Get("en", "items")
+	entry, _ := store.Get(t.Context(), "en", "items")
 
 	trans := NewTranslationWithLocale("items", entry, pool, "en")
 	trans.Count(1)
@@ -209,19 +209,8 @@ func TestRender_LinkedMessage(t *testing.T) {
 		"welcome_message": "Welcome to @app_name!",
 	})
 
-	buffer := NewStrBuf(64)
-	entry, _ := store.Get("en", "welcome_message")
-
-	ctx := &renderContext{
-		scope:    nil,
-		resolver: store,
-		locale:   "en",
-		count:    nil,
-		buffer:   buffer,
-		depth:    0,
-	}
-
-	result := renderTemplate(entry.Parts, ctx)
+	result, found := store.ResolveMessage(t.Context(), "welcome_message", "en", nil, 0)
+	assert.True(t, found)
 	assert.Equal(t, "Welcome to MyApp!", result)
 }
 
@@ -232,19 +221,8 @@ func TestRender_LinkedMessageWithVars(t *testing.T) {
 		"message":  "@greeting! Welcome back.",
 	})
 
-	buffer := NewStrBuf(64)
-	entry, _ := store.Get("en", "message")
-
-	ctx := &renderContext{
-		scope:    map[string]any{"name": "Alice"},
-		resolver: store,
-		locale:   "en",
-		count:    nil,
-		buffer:   buffer,
-		depth:    0,
-	}
-
-	result := renderTemplate(entry.Parts, ctx)
+	result, found := store.ResolveMessage(t.Context(), "message", "en", map[string]any{"name": "Alice"}, 0)
+	assert.True(t, found)
 	assert.Equal(t, "Hello, Alice! Welcome back.", result)
 }
 
@@ -254,19 +232,8 @@ func TestRender_LinkedMessageNotFound(t *testing.T) {
 		"message": "Check out @missing.key here.",
 	})
 
-	buffer := NewStrBuf(64)
-	entry, _ := store.Get("en", "message")
-
-	ctx := &renderContext{
-		scope:    nil,
-		resolver: store,
-		locale:   "en",
-		count:    nil,
-		buffer:   buffer,
-		depth:    0,
-	}
-
-	result := renderTemplate(entry.Parts, ctx)
+	result, found := store.ResolveMessage(t.Context(), "message", "en", nil, 0)
+	assert.True(t, found)
 	assert.Equal(t, "Check out @missing.key here.", result)
 }
 
@@ -367,7 +334,7 @@ func BenchmarkRenderWithVars_Translation(b *testing.B) {
 		"greeting": "Hello, ${name}!",
 	})
 	pool := NewStrBufPool(256)
-	entry, _ := store.Get("en", "greeting")
+	entry, _ := store.Get(b.Context(), "en", "greeting")
 	b.ResetTimer()
 
 	for b.Loop() {

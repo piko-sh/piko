@@ -82,7 +82,7 @@ const (
 	// logKeyCollection is the logger key for collection names.
 	logKeyCollection = "collection"
 
-	// i18nStagedPath is where the i18n FlatBuffer binary is staged.
+	// i18nStagedPath is where the binary i18n manifest is staged.
 	i18nStagedPath = distDir + "/i18n.bin"
 
 	// actionsRegistryStagedPath is where the generated action registry is staged.
@@ -169,7 +169,7 @@ type generatorService struct {
 	// pkJSEmitter compiles the client-side JavaScript of pages and the actions script.
 	pkJSEmitter PKJSEmitterPort
 
-	// i18nEmitter creates the i18n FlatBuffer binary file.
+	// i18nEmitter creates the binary i18n manifest file.
 	i18nEmitter I18nEmitterPort
 
 	// actionGenerator generates action code files.
@@ -511,8 +511,8 @@ func (s *generatorService) emitProject(
 		return nil, fmt.Errorf("generating search indexes: %w", err)
 	}
 
-	if err := s.generateI18nFlatBuffer(ctx, stage); err != nil {
-		return nil, fmt.Errorf("generating i18n FlatBuffer: %w", err)
+	if err := s.generateI18nManifest(ctx, stage); err != nil {
+		return nil, fmt.Errorf("generating i18n manifest: %w", err)
 	}
 
 	actionsPackagePath, err := s.generateActionFiles(ctx, stage, projectResult)
@@ -772,22 +772,22 @@ func (s *generatorService) generateSearchIndexes(
 	return nil
 }
 
-// generateI18nFlatBuffer stages the i18n FlatBuffer binary as dist/i18n.bin when the
-// project has translations.
+// generateI18nManifest stages the binary i18n manifest as dist/i18n.bin when the project
+// has translations.
 //
 // Takes stage (*generationStage) which collects the staged file.
 //
-// Returns error when the FlatBuffer creation fails.
-func (s *generatorService) generateI18nFlatBuffer(
+// Returns error when encoding the manifest fails.
+func (s *generatorService) generateI18nManifest(
 	ctx context.Context,
 	stage *generationStage,
 ) error {
 	ctx, l := logger_domain.From(ctx, log)
-	l.Internal(ctx, "Starting i18n FlatBuffer generation...")
+	l.Internal(ctx, "Starting i18n manifest generation...")
 
 	content, err := s.i18nEmitter.EmitI18n(ctx)
 	if err != nil {
-		return fmt.Errorf("failed to generate i18n FlatBuffer: %w", err)
+		return fmt.Errorf("failed to generate i18n manifest: %w", err)
 	}
 	if content == nil {
 		return nil
@@ -796,7 +796,7 @@ func (s *generatorService) generateI18nFlatBuffer(
 		return err
 	}
 
-	l.Internal(ctx, "i18n FlatBuffer generation complete", logger_domain.String("output_path", i18nStagedPath))
+	l.Internal(ctx, "i18n manifest generation complete", logger_domain.String("output_path", i18nStagedPath))
 	return nil
 }
 

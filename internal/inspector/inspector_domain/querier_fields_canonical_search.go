@@ -51,8 +51,8 @@ func (ti *TypeQuerier) FindFieldInfoCanonical(
 		return ti.FindFieldInfo(ctx, baseType, fieldName, importerPackagePath, importerFilePath)
 	}
 
-	namedType, _, _, resolved := ti.canonicalNamedType(baseType, canonical)
-	if !resolved || namedType == nil || !ti.namesNoAlias(canonical) {
+	namedType, _, _, resolved := ti.canonicalNamedType(ctx, baseType, canonical)
+	if !resolved || namedType == nil || !ti.namesNoAlias(ctx, canonical) {
 		return ti.findFieldInfoSingleSegment(ctx, baseType, fieldName, importerPackagePath, importerFilePath)
 	}
 

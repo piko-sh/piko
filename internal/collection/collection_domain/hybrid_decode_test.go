@@ -38,14 +38,14 @@ func TestDecodeCollectionBlob_EmptyBlob(t *testing.T) {
 
 	t.Run("nil blob", func(t *testing.T) {
 		t.Parallel()
-		result, err := DecodeCollectionBlob[testBlogPost](nil)
+		result, err := DecodeCollectionBlob[testBlogPost](t.Context(), nil)
 		assert.NoError(t, err)
 		assert.Nil(t, result)
 	})
 
 	t.Run("empty slice", func(t *testing.T) {
 		t.Parallel()
-		result, err := DecodeCollectionBlob[testBlogPost]([]byte{})
+		result, err := DecodeCollectionBlob[testBlogPost](t.Context(), []byte{})
 		assert.NoError(t, err)
 		assert.Nil(t, result)
 	})
@@ -54,7 +54,7 @@ func TestDecodeCollectionBlob_EmptyBlob(t *testing.T) {
 func TestDecodeCollectionBlob_InvalidBlob(t *testing.T) {
 	t.Parallel()
 
-	_, err := DecodeCollectionBlob[testBlogPost]([]byte{0xDE, 0xAD, 0xBE, 0xEF})
+	_, err := DecodeCollectionBlob[testBlogPost](t.Context(), []byte{0xDE, 0xAD, 0xBE, 0xEF})
 	require.Error(t, err)
 	assert.Contains(t, err.Error(), "decoding collection blob")
 }
@@ -62,7 +62,7 @@ func TestDecodeCollectionBlob_InvalidBlob(t *testing.T) {
 func TestDecodeCollectionBlob_RoundTrip(t *testing.T) {
 	t.Parallel()
 
-	encoder := &collection_adapters.FlatBufferEncoder{}
+	encoder := collection_adapters.NewPeriwinkleEncoder()
 	items := []collection_dto.ContentItem{
 		{
 			Slug:     "first-post",
@@ -79,7 +79,7 @@ func TestDecodeCollectionBlob_RoundTrip(t *testing.T) {
 	blob, err := encoder.EncodeCollection(items)
 	require.NoError(t, err)
 
-	result, err := DecodeCollectionBlob[testBlogPost](blob)
+	result, err := DecodeCollectionBlob[testBlogPost](t.Context(), blob)
 	require.NoError(t, err)
 	require.Len(t, result, 2)
 
@@ -91,14 +91,14 @@ func TestDecodeCollectionBlob_RoundTrip(t *testing.T) {
 	assert.True(t, titles["Second Post"], "expected Second Post in results")
 }
 
-func TestDecodeCollectionBlob_UnmarshalFailure(t *testing.T) {
+func TestDecodeCollectionBlob_ConversionFailure(t *testing.T) {
 	t.Parallel()
 
 	type strictTarget struct {
 		RequiredInt int `json:"required_int"`
 	}
 
-	encoder := &collection_adapters.FlatBufferEncoder{}
+	encoder := collection_adapters.NewPeriwinkleEncoder()
 	items := []collection_dto.ContentItem{
 		{
 			Slug:     "a",
@@ -115,7 +115,70 @@ func TestDecodeCollectionBlob_UnmarshalFailure(t *testing.T) {
 	blob, err := encoder.EncodeCollection(items)
 	require.NoError(t, err)
 
-	result, err := DecodeCollectionBlob[strictTarget](blob)
+	result, err := DecodeCollectionBlob[strictTarget](t.Context(), blob)
 	require.NoError(t, err)
 	assert.Len(t, result, 2)
+}
+
+func TestDecodeCollectionBlob_VerifiesEachBlobOnce(t *testing.T) {
+	encoder := &MockEncoder{
+		OpenCollectionFunc: func(_ []byte) (collection_dto.EncodedCollection, error) {
+			return collection_dto.EncodedItems{
+				{Slug: "a", Metadata: map[string]any{"title": "A"}},
+				{Slug: "b", MetadataErr: errTestMetadataUnreadable},
+				{Slug: "c", Metadata: map[string]any{"title": 7}},
+			}, nil
+		},
+	}
+	original := collectionEncoder()
+	setCollectionEncoder(encoder)
+	openedHybridBlobs.clear()
+	t.Cleanup(func() {
+		setCollectionEncoder(original)
+		openedHybridBlobs.clear()
+	})
+
+	blob := []byte("blob-bytes")
+	for range 3 {
+		result, err := DecodeCollectionBlob[testBlogPost](t.Context(), blob)
+		require.NoError(t, err)
+		require.Len(t, result, 1)
+		assert.Equal(t, "A", result[0].Title)
+	}
+	assert.Equal(t, int64(1), encoder.OpenCollectionCallCount.Load())
+
+	openedHybridBlobs.forget(blob)
+	openedHybridBlobs.forget(nil)
+	_, err := DecodeCollectionBlob[testBlogPost](t.Context(), blob)
+	require.NoError(t, err)
+	assert.Equal(t, int64(2), encoder.OpenCollectionCallCount.Load())
+}
+
+func TestOpenedBlobCache_EvictsOldest(t *testing.T) {
+	t.Parallel()
+
+	cache := openedBlobCache{maxEntries: 2}
+	first := []byte("one")
+	second := []byte("two")
+	third := []byte("three")
+
+	firstEntry := cache.entryFor(first)
+	assert.Same(t, firstEntry, cache.entryFor(first))
+	cache.entryFor(second)
+	cache.entryFor(third)
+
+	require.Len(t, cache.entries, 2)
+	assert.NotSame(t, firstEntry, cache.entryFor(first))
+}
+
+func TestSkippedItems_BoundsPositions(t *testing.T) {
+	t.Parallel()
+
+	var skipped skippedItems
+	for index := range maxSkippedItemExamples + 2 {
+		skipped.record(index, errTestMetadataUnreadable)
+	}
+	assert.Equal(t, maxSkippedItemExamples+2, skipped.count)
+	assert.Len(t, skipped.positions, maxSkippedItemExamples)
+	assert.ErrorIs(t, skipped.firstErr, errTestMetadataUnreadable)
 }

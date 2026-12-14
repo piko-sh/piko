@@ -39,21 +39,6 @@ const (
 	defaultBuildScopeStrBufCapacity = 64
 )
 
-// messageResolver defines the interface for looking up linked message references.
-type messageResolver interface {
-	// ResolveMessage looks up a message by its key and returns the rendered text.
-	//
-	// Takes key (string) which is the message identifier to look up.
-	// Takes locale (string) which is the language code to use.
-	// Takes scope (map[string]any) which provides values for message templates.
-	// Takes depth (int) which tracks how deep the lookup has gone to prevent endless loops
-	// when messages refer to each other.
-	//
-	// Returns string which is the rendered message text.
-	// Returns bool which is true if the message was found.
-	ResolveMessage(key, locale string, scope map[string]any, depth int) (string, bool)
-}
-
 // varLookup defines a way to look up variables by name.
 type varLookup interface {
 	// LookupVar looks up a variable by name and writes its value to the buffer.
@@ -77,9 +62,6 @@ type scopeProvider interface {
 
 // renderContext holds the data needed when rendering i18n templates.
 type renderContext struct {
-	// resolver finds linked messages; nil turns off message linking.
-	resolver messageResolver
-
 	// scope holds variables used when working out expression values.
 	scope map[string]any
 
@@ -108,7 +90,7 @@ var (
 // ClearExpressionCache resets the i18n expression cache to an empty state. This is
 // intended for test isolation between iterations.
 func ClearExpressionCache() {
-	expressionCache = sync.Map{}
+	expressionCache.Clear()
 }
 
 // Render formats a translation using the supplied variables and plural count. Missing
@@ -137,13 +119,12 @@ func Render(ctx context.Context, entry *Entry, vars map[string]any, count *int, 
 	}
 
 	return renderTemplate(parsedParts(ctx, selectEntryParts(entry, count, locale)), &renderContext{
-		scope:    scope,
-		resolver: nil,
-		locale:   locale,
-		count:    count,
-		buffer:   buffer,
-		depth:    0,
-	})
+		scope:  scope,
+		locale: locale,
+		count:  count,
+		buffer: buffer,
+		depth:  0,
+	}, nil)
 }
 
 // getOrParseExpression returns a cached expression or parses and caches it.
@@ -169,63 +150,64 @@ func getOrParseExpression(ctx context.Context, source string) ast_domain.Express
 	return expression
 }
 
-// renderTemplate builds a string from parsed template parts.
-//
-// When parts is empty or ctx.buffer is nil, returns an empty string.
+// renderTemplate renders parsed template parts and returns an empty string for empty
+// parts or a nil buffer.
 //
 // Takes parts ([]TemplatePart) which contains the parsed template parts to render.
-// Takes ctx (*renderContext) which provides the rendering context including the output
+// Takes state (*renderContext) which provides the rendering context including the output
 // buffer and variable values.
+// Takes writeLinked (func(part *TemplatePart)) which renders linked messages or disables
+// linking when nil.
 //
 // Returns string which is the rendered template output.
-func renderTemplate(parts []TemplatePart, ctx *renderContext) string {
-	if len(parts) == 0 || ctx.buffer == nil {
+func renderTemplate(parts []TemplatePart, state *renderContext, writeLinked func(part *TemplatePart)) string {
+	if len(parts) == 0 || state.buffer == nil {
 		return ""
 	}
 
-	ctx.buffer.Reset()
+	state.buffer.Reset()
 
 	for i := range parts {
 		part := &parts[i]
 		switch part.Kind {
 		case PartLiteral:
-			ctx.buffer.WriteString(part.Literal)
+			state.buffer.WriteString(part.Literal)
 
 		case PartExpression:
-			renderExpressionPart(part, ctx)
+			renderExpressionPart(part, state)
 
 		case PartLinkedMessage:
-			renderLinkedMessagePart(part, ctx)
+			renderLinkedMessagePart(part, state, writeLinked)
 		}
 	}
 
-	return ctx.buffer.String()
+	return state.buffer.String()
 }
 
 // renderExpressionPart writes an expression's result, or its source text when no parsed
 // expression or result is available.
 //
 // Takes part (*TemplatePart) which contains the expression to render.
-// Takes ctx (*renderContext) which provides the output buffer and locale.
-func renderExpressionPart(part *TemplatePart, ctx *renderContext) {
+// Takes state (*renderContext) which provides the output buffer and locale.
+func renderExpressionPart(part *TemplatePart, state *renderContext) {
 	if part.Expression == nil {
-		writeExpressionSource(part, ctx)
+		writeExpressionSource(part, state)
 		return
 	}
 
-	result := ast_domain.EvaluateExpression(part.Expression, ctx.scope)
+	result := ast_domain.EvaluateExpression(part.Expression, state.scope)
 	if result == nil {
-		writeExpressionSource(part, ctx)
+		writeExpressionSource(part, state)
 		return
 	}
 
 	switch v := result.(type) {
 	case DateTime:
-		ctx.buffer.WriteString(v.Format(ctx.locale))
+		state.buffer.WriteString(v.Format(state.locale))
 	case time.Time:
-		ctx.buffer.WriteString(FormatDateTime(v, ctx.locale, defaultDateTimeStyle, false, false))
+		state.buffer.WriteString(FormatDateTime(v, state.locale, defaultDateTimeStyle, false, false))
 	default:
-		ctx.buffer.WriteAny(result)
+		state.buffer.WriteAny(result)
 	}
 }
 
@@ -233,43 +215,37 @@ func renderExpressionPart(part *TemplatePart, ctx *renderContext) {
 // expression that has no parsed form or evaluates to nothing.
 //
 // Takes part (*TemplatePart) which holds the expression source.
-// Takes ctx (*renderContext) which provides the output buffer.
-func writeExpressionSource(part *TemplatePart, ctx *renderContext) {
-	ctx.buffer.WriteString("${")
-	ctx.buffer.WriteString(part.ExprSource)
-	_ = ctx.buffer.WriteByte('}')
+// Takes state (*renderContext) which provides the output buffer.
+func writeExpressionSource(part *TemplatePart, state *renderContext) {
+	state.buffer.WriteString("${")
+	state.buffer.WriteString(part.ExprSource)
+	_ = state.buffer.WriteByte('}')
 }
 
-// renderLinkedMessagePart renders a @linked.message part by resolving the linked message
-// key and writing the result to the buffer.
+// renderLinkedMessagePart renders a @linked.message part by passing it to writeLinked.
 //
-// When the depth limit is reached or no resolver is available, the original key is
-// written with an @ prefix. When the key cannot be resolved, the original key is also
-// written unchanged.
+// When the depth limit is reached or writeLinked is nil, the original key is written with
+// an @ prefix.
 //
 // Takes part (*TemplatePart) which contains the linked message key to resolve.
-// Takes ctx (*renderContext) which provides the buffer, resolver, and depth.
-func renderLinkedMessagePart(part *TemplatePart, ctx *renderContext) {
-	if ctx.depth >= maxLinkedMessageDepth {
-		_ = ctx.buffer.WriteByte('@')
-		ctx.buffer.WriteString(part.LinkedKey)
+// Takes state (*renderContext) which provides the buffer and depth.
+// Takes writeLinked (func(part *TemplatePart)) which writes the linked message, or nil.
+func renderLinkedMessagePart(part *TemplatePart, state *renderContext, writeLinked func(part *TemplatePart)) {
+	if state.depth >= maxLinkedMessageDepth || writeLinked == nil {
+		writeLinkedKey(part, state)
 		return
 	}
+	writeLinked(part)
+}
 
-	if ctx.resolver == nil {
-		_ = ctx.buffer.WriteByte('@')
-		ctx.buffer.WriteString(part.LinkedKey)
-		return
-	}
-
-	resolved, found := ctx.resolver.ResolveMessage(part.LinkedKey, ctx.locale, ctx.scope, ctx.depth+1)
-	if !found {
-		_ = ctx.buffer.WriteByte('@')
-		ctx.buffer.WriteString(part.LinkedKey)
-		return
-	}
-
-	ctx.buffer.WriteString(resolved)
+// writeLinkedKey writes a linked message part as its @key text, for a link that is not
+// followed or cannot be found.
+//
+// Takes part (*TemplatePart) which holds the linked message key.
+// Takes state (*renderContext) which provides the output buffer.
+func writeLinkedKey(part *TemplatePart, state *renderContext) {
+	_ = state.buffer.WriteByte('@')
+	state.buffer.WriteString(part.LinkedKey)
 }
 
 // renderWithVars renders a translation entry using a varLookup for variable resolution.
@@ -308,16 +284,15 @@ func renderWithVars(entry *Entry, vars varLookup, count *int, locale string, buf
 		scope = emptyScope
 	}
 
-	ctx := &renderContext{
-		scope:    scope,
-		resolver: nil,
-		locale:   locale,
-		count:    count,
-		buffer:   buffer,
-		depth:    0,
+	state := &renderContext{
+		scope:  scope,
+		locale: locale,
+		count:  count,
+		buffer: buffer,
+		depth:  0,
 	}
 
-	return renderTemplate(parts, ctx)
+	return renderTemplate(parts, state, nil)
 }
 
 // buildScopeFromVars extracts variable values from a lookup function into a scope map.

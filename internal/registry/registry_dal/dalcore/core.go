@@ -26,7 +26,6 @@ import (
 	"slices"
 	"time"
 
-	"piko.sh/json"
 	"piko.sh/piko/internal/cache/cache_domain"
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/registry/registry_dal"
@@ -78,12 +77,11 @@ var (
 	_ registry_domain.RegistryInspector = (*core)(nil)
 
 	_ registry_domain.ArtefactLocker = (*core)(nil)
+
+	_ registry_domain.BlobGCHoldStore = (*core)(nil)
 )
 
-// core is the dialect-agnostic registry DAL. It satisfies RegistryDALWithTx,
-// MetadataStore, and RegistryInspector, delegating every generated query to a per-dialect
-// Driver while owning FlatBuffer serialisation, transaction lifecycle, and domain
-// mapping.
+// core manages registry transactions and artefact encoding across SQL dialects.
 type core struct {
 	// sqlDB is the underlying database connection for health checks and transaction
 	// creation.
@@ -108,42 +106,6 @@ type core struct {
 
 // Option configures a core DAL at construction.
 type Option func(*core)
-
-// New creates a registry DAL backed by the given database connection and dialect driver.
-//
-// Takes database (*sql.DB) which provides the database connection for transactions and
-// health checks.
-// Takes driver (Driver) which performs the dialect-specific generated-query calls.
-// Takes options (...Option) which override construction defaults.
-//
-// Returns registry_dal.RegistryDALWithTx which is the configured DAL ready for use.
-func New(database *sql.DB, driver Driver, options ...Option) registry_dal.RegistryDALWithTx {
-	c := &core{
-		sqlDB:                 database,
-		driver:                driver,
-		clock:                 clock.RealClock(),
-		maxTransactionTimeout: defaultMaxTransactionTimeout,
-		inTransaction:         false,
-	}
-	for _, option := range options {
-		option(c)
-	}
-	return c
-}
-
-// WithMaxTransactionTimeout sets the ceiling on how long a RunAtomic transaction may hold
-// before it is cancelled. A non-positive duration leaves the default in place.
-//
-// Takes timeout (time.Duration) which is the transaction ceiling.
-//
-// Returns Option which applies the timeout.
-func WithMaxTransactionTimeout(timeout time.Duration) Option {
-	return func(c *core) {
-		if timeout > 0 {
-			c.maxTransactionTimeout = timeout
-		}
-	}
-}
 
 // HealthCheck performs a health check on the database connection.
 //
@@ -194,15 +156,13 @@ func (c *core) RunAtomic(ctx context.Context, fn func(ctx context.Context, trans
 	})
 }
 
-// GetArtefact retrieves a single artefact by ID with all its variants and profiles. Uses
-// FlatBuffer blob for optimised reads.
+// GetArtefact merges the readable layers of an artefact.
 //
-// Takes artefactID (string) which specifies the unique identifier of the artefact to
-// retrieve.
+// Takes artefactID (string) which identifies the artefact to retrieve.
 //
-// Returns *registry_dto.ArtefactMeta which contains the artefact with its variants and
-// profiles.
-// Returns error when the artefact is not found or the database query fails.
+// Returns *registry_dto.ArtefactMeta which combines variants from the readable layers.
+// Returns error which is registry_domain.ErrArtefactNotFound when no layers exist or
+// reports a query failure or an artefact with no decodable layers.
 func (c *core) GetArtefact(ctx context.Context, artefactID string) (*registry_dto.ArtefactMeta, error) {
 	ctx, l := logger_domain.From(ctx, log)
 	ctx, span, l := l.Span(ctx, "DAL.GetArtefact",
@@ -266,58 +226,6 @@ func (c *core) GetArtefactForUpdate(ctx context.Context, artefactID string) (*re
 	}
 
 	return registry_dto.MergeLayers(nil, parsed), nil
-}
-
-// parseArtefactLayers parses each layer and stamps its release id onto the result.
-//
-// The stamp lets the merge see true layer identity: the payload format never serialises
-// the release, which makes the release_id column the single source of truth. Each layer
-// that fails to parse is logged at Warn with the artefact and release it belonged to,
-// because a silently dropped layer degrades reads to a partial artefact with zero
-// observability.
-//
-// Takes artefactID (string) which identifies the artefact, for logging.
-// Takes layers ([]ArtefactLayerData) which are the tagged per-layer payloads.
-//
-// Returns []*registry_dto.ArtefactMeta which are the parsed, release-stamped layers.
-// Returns int which is the number of unparseable layers dropped.
-func parseArtefactLayers(ctx context.Context, artefactID string, layers []ArtefactLayerData) ([]*registry_dto.ArtefactMeta, int) {
-	_, l := logger_domain.From(ctx, log)
-	parsed := make([]*registry_dto.ArtefactMeta, 0, len(layers))
-	dropped := 0
-	for _, layer := range layers {
-		artefact := registry_schema.ParseArtefactMeta(layer.Data)
-		if artefact == nil {
-			dropped++
-			l.Warn(ctx, "Dropping artefact layer whose payload failed to parse",
-				logger_domain.String("artefactID", artefactID),
-				logger_domain.String("release", layer.ReleaseID))
-			continue
-		}
-		artefact.ReleaseID = layer.ReleaseID
-		parsed = append(parsed, artefact)
-	}
-	return parsed, dropped
-}
-
-// mergeArtefactLayers parses every tagged layer and merges them into one artefact.
-//
-// A caller sees the union of every release's view. Layers arrive in release id order (the
-// queries ORDER BY release_id), so the runtime layer is deterministically the primary
-// that scalars and desired profiles scaffold from; unparseable layers are dropped with a
-// warning and the rest still serve.
-//
-// Takes artefactID (string) which identifies the artefact, for logging.
-// Takes layers ([]ArtefactLayerData) which are the tagged per-layer payloads.
-//
-// Returns *registry_dto.ArtefactMeta which is the merged artefact, or nil when no layer
-// parses.
-func mergeArtefactLayers(ctx context.Context, artefactID string, layers []ArtefactLayerData) *registry_dto.ArtefactMeta {
-	parsed, _ := parseArtefactLayers(ctx, artefactID, layers)
-	if len(parsed) == 0 {
-		return nil
-	}
-	return registry_dto.MergeLayers(nil, parsed)
 }
 
 // GetMultipleArtefacts retrieves multiple artefacts by their IDs.
@@ -664,6 +572,22 @@ func (c *core) DecrementBlobRefCount(ctx context.Context, storageKey string) (in
 	return newRefCount, shouldDelete, nil
 }
 
+// LatestBlobGCHold returns when the newest blob garbage collection hold was recorded.
+//
+// Returns time.Time which is the hold time in UTC.
+// Returns bool which is false when no hold exists.
+// Returns error when the database query fails.
+func (c *core) LatestBlobGCHold(ctx context.Context) (time.Time, bool, error) {
+	heldSince, found, err := c.driver.GetLatestGCHold(ctx)
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("reading the blob GC hold: %w", err)
+	}
+	if !found {
+		return time.Time{}, false, nil
+	}
+	return time.Unix(heldSince, 0).UTC(), true, nil
+}
+
 // GetBlobRefCount returns the current reference count for a blob.
 // Returns 0 if the blob does not exist (not an error).
 //
@@ -696,21 +620,16 @@ func (c *core) GetBlobRefCount(ctx context.Context, storageKey string) (int, err
 	return refCount, nil
 }
 
-// InsertArtefactLayerIfAbsent writes one immutable release layer of an artefact when
-// absent.
+// InsertArtefactLayerIfAbsent inserts an immutable layer for an artefact and release ID.
 //
-// It writes the layer keyed by (id, release_id) only when that key is not already
-// present, rebuilding that layer's projection rows only when a row was newly inserted. It
-// returns true when the layer was inserted, so the publish protocol increments blob
-// reference counts exactly once per newly published layer and is idempotent across nodes
-// racing to publish the same release: the loser's insert is a no-op and it references
-// nothing.
+// Only a new layer gets variant and profile rows. Concurrent publishers can use the
+// result to count blob references once per layer.
 //
-// Takes artefact (*registry_dto.ArtefactMeta) which is the whole-artefact layer to
-// publish.
+// Takes artefact (*registry_dto.ArtefactMeta) which supplies the layer to publish.
 //
-// Returns bool which reports whether a layer row was newly inserted.
-// Returns error when the insert or a projection write fails.
+// Returns bool which reports whether the layer was inserted. Ignore this result if
+// the transaction fails.
+// Returns error when the release ID is empty, encoding fails or the transaction fails.
 func (c *core) InsertArtefactLayerIfAbsent(ctx context.Context, artefact *registry_dto.ArtefactMeta) (bool, error) {
 	if artefact.ReleaseID == "" {
 		return false, fmt.Errorf("refusing to publish artefact '%s' as a layer with an empty release id: an unstamped layer would land on the runtime key", artefact.ID)
@@ -718,14 +637,17 @@ func (c *core) InsertArtefactLayerIfAbsent(ctx context.Context, artefact *regist
 
 	inserted := false
 	err := c.runInTransaction(ctx, func(ctx context.Context, driver Driver) error {
-		fbsData := registry_schema.BuildArtefactMeta(artefact)
+		payload, encodeErr := registry_schema.EncodeArtefactMeta(artefact)
+		if encodeErr != nil {
+			return fmt.Errorf("encoding artefact layer '%s'/'%s': %w", artefact.ID, artefact.ReleaseID, encodeErr)
+		}
 		ok, insertErr := driver.InsertArtefactLayerIfAbsent(ctx, UpsertArtefactParams{
 			ID:         artefact.ID,
 			ReleaseID:  artefact.ReleaseID,
 			SourcePath: artefact.SourcePath,
 			CreatedAt:  artefact.CreatedAt.Unix(),
 			UpdatedAt:  artefact.UpdatedAt.Unix(),
-			DataFbs:    fbsData,
+			DataPwk:    payload,
 		})
 		if insertErr != nil {
 			return fmt.Errorf("inserting artefact layer '%s'/'%s': %w", artefact.ID, artefact.ReleaseID, insertErr)
@@ -885,15 +807,14 @@ func (c *core) DeleteStalePublishingLease(ctx context.Context, releaseID string,
 	return c.driver.DeleteStalePublishingLease(ctx, releaseID, staleBefore)
 }
 
-// ListArtefactSummary returns artefact counts grouped by status.
+// ListArtefactSummary counts artefacts by status using the newest decodable layer of each
+// artefact.
 //
-// Status is stored inside the FlatBuffer payload so all artefacts are fetched and
-// aggregated in Go. Layers of one artefact are deduplicated to the newest by UpdatedAt,
-// so a multi-release artefact counts once rather than once per layer.
+// The status comes from the variants. Damaged payloads are logged and skipped.
 //
 // Returns []registry_domain.ArtefactSummary which contains one entry per status with its
 // count.
-// Returns error when the database query fails or a FlatBuffer is corrupt.
+// Returns error when the database query fails.
 func (c *core) ListArtefactSummary(ctx context.Context) ([]registry_domain.ArtefactSummary, error) {
 	blobs, err := c.driver.ListAllArtefactsData(ctx)
 	if err != nil {
@@ -902,8 +823,8 @@ func (c *core) ListArtefactSummary(ctx context.Context) ([]registry_domain.Artef
 
 	newestByID := make(map[string]*registry_dto.ArtefactMeta, len(blobs))
 	for i := range blobs {
-		artefact := registry_schema.ParseArtefactMeta(blobs[i])
-		if artefact == nil {
+		artefact, decoded := decodeListedArtefact(ctx, blobs[i])
+		if !decoded {
 			continue
 		}
 		existing, seen := newestByID[artefact.ID]
@@ -950,17 +871,17 @@ func (c *core) ListVariantSummary(ctx context.Context) ([]registry_domain.Varian
 	return results, nil
 }
 
-// ListRecentArtefacts returns the most recently updated artefacts with variant counts and
-// total sizes. Layers of one artefact are deduplicated to the newest by UpdatedAt, so a
-// multi-release artefact appears once rather than once per layer.
+// ListRecentArtefacts lists the newest decodable layer of each recent artefact with
+// variant counts and total sizes.
 //
-// Takes limit (int) which caps the LAYER rows scanned, so after deduplication the result
-// may hold fewer than limit distinct artefacts; layers per artefact are few and this
-// listing feeds monitoring, not serving, so the imprecision is acceptable.
+// The limit applies before deduplication, so the result may contain fewer distinct
+// artefacts. Damaged payloads are logged and skipped.
+//
+// Takes limit (int) which caps the number of layer rows scanned.
 //
 // Returns []registry_domain.ArtefactListItem which contains artefacts ordered by update
 // time descending.
-// Returns error when the database query fails or a FlatBuffer is corrupt.
+// Returns error when the database query fails.
 func (c *core) ListRecentArtefacts(ctx context.Context, limit int) ([]registry_domain.ArtefactListItem, error) {
 	blobs, err := c.driver.ListRecentArtefactsData(ctx, limit)
 	if err != nil {
@@ -970,8 +891,8 @@ func (c *core) ListRecentArtefacts(ctx context.Context, limit int) ([]registry_d
 	newestByID := make(map[string]*registry_dto.ArtefactMeta, len(blobs))
 	order := make([]string, 0, len(blobs))
 	for i := range blobs {
-		artefact := registry_schema.ParseArtefactMeta(blobs[i])
-		if artefact == nil {
+		artefact, decoded := decodeListedArtefact(ctx, blobs[i])
+		if !decoded {
 			continue
 		}
 		existing, seen := newestByID[artefact.ID]
@@ -1139,6 +1060,106 @@ func (c *core) processTagQueries(
 	return finalIDs, nil
 }
 
+// New creates a registry DAL backed by the given database connection and dialect driver.
+//
+// Takes database (*sql.DB) which provides the database connection for transactions and
+// health checks.
+// Takes driver (Driver) which performs the dialect-specific generated-query calls.
+// Takes options (...Option) which override construction defaults.
+//
+// Returns registry_dal.RegistryDALWithTx which is the configured DAL ready for use.
+func New(database *sql.DB, driver Driver, options ...Option) registry_dal.RegistryDALWithTx {
+	c := &core{
+		sqlDB:                 database,
+		driver:                driver,
+		clock:                 clock.RealClock(),
+		maxTransactionTimeout: defaultMaxTransactionTimeout,
+		inTransaction:         false,
+	}
+	for _, option := range options {
+		option(c)
+	}
+	return c
+}
+
+// WithMaxTransactionTimeout limits how long a RunAtomic transaction may run.
+//
+// Takes timeout (time.Duration) which sets the limit when positive.
+//
+// Returns Option which applies the timeout.
+func WithMaxTransactionTimeout(timeout time.Duration) Option {
+	return func(c *core) {
+		if timeout > 0 {
+			c.maxTransactionTimeout = timeout
+		}
+	}
+}
+
+// parseArtefactLayers decodes each layer and copies the release ID from its database
+// column.
+//
+// Decoded layers own their strings so the driver can reuse row buffers. A warning
+// identifies each layer skipped after a decode failure.
+//
+// Takes artefactID (string) which identifies the artefact, for logging.
+// Takes layers ([]ArtefactLayerData) which holds the payloads and release IDs.
+//
+// Returns []*registry_dto.ArtefactMeta which lists the decoded layers in input order.
+// Returns int which is the number of unparseable layers dropped.
+func parseArtefactLayers(ctx context.Context, artefactID string, layers []ArtefactLayerData) ([]*registry_dto.ArtefactMeta, int) {
+	_, l := logger_domain.From(ctx, log)
+	parsed := make([]*registry_dto.ArtefactMeta, 0, len(layers))
+	dropped := 0
+	for _, layer := range layers {
+		artefact, err := registry_schema.DecodeArtefactMeta(layer.Data)
+		if err != nil {
+			dropped++
+			l.Warn(ctx, "Dropping artefact layer whose payload failed to decode",
+				logger_domain.String("artefactID", artefactID),
+				logger_domain.String("release", layer.ReleaseID),
+				logger_domain.Error(err))
+			continue
+		}
+		artefact.ReleaseID = layer.ReleaseID
+		parsed = append(parsed, artefact)
+	}
+	return parsed, dropped
+}
+
+// mergeArtefactLayers combines variants from every decodable layer of an artefact.
+//
+// The first readable layer supplies the scalar fields and desired profiles. Release ID
+// order puts the runtime layer first when present. Damaged layers are logged and skipped.
+//
+// Takes artefactID (string) which identifies the artefact in warnings.
+// Takes layers ([]ArtefactLayerData) which lists the layers in release ID order.
+//
+// Returns *registry_dto.ArtefactMeta which holds the merged artefact, or nil when no
+// layer decodes.
+func mergeArtefactLayers(ctx context.Context, artefactID string, layers []ArtefactLayerData) *registry_dto.ArtefactMeta {
+	parsed, _ := parseArtefactLayers(ctx, artefactID, layers)
+	if len(parsed) == 0 {
+		return nil
+	}
+	return registry_dto.MergeLayers(nil, parsed)
+}
+
+// decodeListedArtefact decodes a monitoring payload and logs a warning on failure.
+//
+// Takes payload ([]byte) which is the artefact's Periwinkle payload.
+//
+// Returns *registry_dto.ArtefactMeta which is the decoded artefact, or nil.
+// Returns bool which is false when the payload could not be decoded.
+func decodeListedArtefact(ctx context.Context, payload []byte) (*registry_dto.ArtefactMeta, bool) {
+	artefact, err := registry_schema.DecodeArtefactMeta(payload)
+	if err != nil {
+		_, l := logger_domain.From(ctx, log)
+		l.Warn(ctx, "Skipping artefact whose payload failed to decode", logger_domain.Error(err))
+		return nil, false
+	}
+	return artefact, true
+}
+
 // processAtomicAction executes a single atomic action within a transaction.
 //
 // Takes driver (Driver) which provides transactional database access.
@@ -1177,7 +1198,7 @@ func processAtomicAction(
 // Takes artefact (*registry_dto.ArtefactMeta) which contains the artefact metadata to
 // store.
 //
-// Returns error when the database operation fails.
+// Returns error when encoding or storing the artefact or its related data fails.
 func upsertArtefact(ctx context.Context, driver Driver, artefact *registry_dto.ArtefactMeta) error {
 	if artefact.ReleaseID == "" {
 		stripped, err := stripReleaseProvidedRecords(ctx, driver, artefact)
@@ -1187,7 +1208,10 @@ func upsertArtefact(ctx context.Context, driver Driver, artefact *registry_dto.A
 		artefact = stripped
 	}
 
-	fbsData := registry_schema.BuildArtefactMeta(artefact)
+	payload, err := registry_schema.EncodeArtefactMeta(artefact)
+	if err != nil {
+		return fmt.Errorf("failed to encode artefact: %w", err)
+	}
 
 	if err := driver.UpsertArtefact(ctx, UpsertArtefactParams{
 		ID:         artefact.ID,
@@ -1195,7 +1219,7 @@ func upsertArtefact(ctx context.Context, driver Driver, artefact *registry_dto.A
 		SourcePath: artefact.SourcePath,
 		CreatedAt:  artefact.CreatedAt.Unix(),
 		UpdatedAt:  artefact.UpdatedAt.Unix(),
-		DataFbs:    fbsData,
+		DataPwk:    payload,
 	}); err != nil {
 		return fmt.Errorf("failed to upsert artefact: %w", err)
 	}
@@ -1393,21 +1417,13 @@ func insertVariantChunks(ctx context.Context, driver Driver, artefactID, release
 // Takes driver (Driver) which provides database access.
 // Takes artefact (*registry_dto.ArtefactMeta) which contains the profiles to store.
 //
-// Returns error when a profile cannot be inserted into the database.
+// Returns error when a profile's settings cannot be encoded or the insert fails.
 func insertDesiredProfiles(ctx context.Context, driver Driver, artefact *registry_dto.ArtefactMeta) error {
 	for i := range artefact.DesiredProfiles {
 		desiredProfile := &artefact.DesiredProfiles[i]
-		paramsJSON, err := json.Marshal(desiredProfile.Profile.Params)
+		settings, err := registry_schema.EncodeProfileSettings(&desiredProfile.Profile)
 		if err != nil {
-			return fmt.Errorf("marshalling params for desired profile '%s': %w", desiredProfile.Name, err)
-		}
-		tagsJSON, err := json.Marshal(desiredProfile.Profile.ResultingTags)
-		if err != nil {
-			return fmt.Errorf("marshalling tags for desired profile '%s': %w", desiredProfile.Name, err)
-		}
-		dependsOnJSON, err := json.Marshal(desiredProfile.Profile.DependsOn)
-		if err != nil {
-			return fmt.Errorf("marshalling depends-on for desired profile '%s': %w", desiredProfile.Name, err)
+			return fmt.Errorf("encoding settings for desired profile '%s': %w", desiredProfile.Name, err)
 		}
 		if err := driver.InsertDesiredProfile(ctx, InsertDesiredProfileParams{
 			ArtefactID:     artefact.ID,
@@ -1415,9 +1431,7 @@ func insertDesiredProfiles(ctx context.Context, driver Driver, artefact *registr
 			Name:           desiredProfile.Name,
 			CapabilityName: desiredProfile.Profile.CapabilityName,
 			Priority:       string(desiredProfile.Profile.Priority),
-			ParamsJSON:     string(paramsJSON),
-			TagsJSON:       string(tagsJSON),
-			DependsOnJSON:  string(dependsOnJSON),
+			ProfilePwk:     settings,
 		}); err != nil {
 			return fmt.Errorf("failed to insert desired profile '%s': %w", desiredProfile.Name, err)
 		}

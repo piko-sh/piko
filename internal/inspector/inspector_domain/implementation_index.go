@@ -20,6 +20,9 @@ package inspector_domain
 
 import (
 	"cmp"
+	"context"
+	"iter"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -78,8 +81,33 @@ func NewImplementationIndex(typeData *inspector_dto.TypeData) *ImplementationInd
 		interfaceToImplementors: make(map[string][]ImplementorInfo),
 		mu:                      sync.RWMutex{},
 	}
-	index.buildFromTypeData(typeData)
+	if typeData != nil && typeData.Packages != nil {
+		collectImplementors(index.interfaceToImplementors, maps.All(typeData.Packages), collectInterfaceSpecs(maps.All(typeData.Packages)))
+		sortImplementorLists(index.interfaceToImplementors)
+	}
 	return index
+}
+
+// newImplementationIndexFromPackages builds an index over a package set.
+//
+// Takes packages (PackageSet) which holds all type information, or nil.
+//
+// Returns *ImplementationIndex which maps interfaces to their implementors.
+// Returns error when the context ends before every package is scanned.
+func newImplementationIndexFromPackages(ctx context.Context, packages PackageSet) (*ImplementationIndex, error) {
+	index := &ImplementationIndex{
+		interfaceToImplementors: make(map[string][]ImplementorInfo),
+		mu:                      sync.RWMutex{},
+	}
+	if packages == nil {
+		return index, nil
+	}
+	collectImplementors(index.interfaceToImplementors, packages.All(ctx), collectInterfaceSpecs(packages.All(ctx)))
+	if err := materialisationCause(ctx); err != nil {
+		return nil, err
+	}
+	sortImplementorLists(index.interfaceToImplementors)
+	return index, nil
 }
 
 // FindImplementations returns all types that implement the given interface.
@@ -98,25 +126,14 @@ func (idx *ImplementationIndex) FindImplementations(packagePath, interfaceName s
 	return idx.interfaceToImplementors[key]
 }
 
-// buildFromTypeData populates the index by scanning all types.
-//
-// Takes typeData (*inspector_dto.TypeData) which contains the package and type
-// information to scan.
-func (idx *ImplementationIndex) buildFromTypeData(typeData *inspector_dto.TypeData) {
-	if typeData == nil || typeData.Packages == nil {
-		return
-	}
-	collectImplementors(idx.interfaceToImplementors, typeData.Packages, collectInterfaceSpecs(typeData.Packages))
-	sortImplementorLists(idx.interfaceToImplementors)
-}
-
 // collectInterfaceSpecs gathers the interface types of a set of packages.
 //
-// Takes packages (map[string]*inspector_dto.Package) which holds the packages to scan.
+// Takes packages (iter.Seq2[string, *inspector_dto.Package]) which yields the packages to
+// scan.
 //
 // Returns map[string]*interfaceSpec which maps qualified names (package path plus type
 // name) to their interface specifications.
-func collectInterfaceSpecs(packages map[string]*inspector_dto.Package) map[string]*interfaceSpec {
+func collectInterfaceSpecs(packages iter.Seq2[string, *inspector_dto.Package]) map[string]*interfaceSpec {
 	interfaces := make(map[string]*interfaceSpec)
 	for packagePath, pkg := range packages {
 		if pkg == nil || pkg.NamedTypes == nil {
@@ -136,17 +153,17 @@ func collectInterfaceSpecs(packages map[string]*inspector_dto.Package) map[strin
 	return interfaces
 }
 
-// collectImplementors records, for every non-interface type of a set of packages, each of
-// the given interfaces it implements.
+// collectImplementors records which interfaces each non-interface type implements.
 //
 // Takes into (map[string][]ImplementorInfo) which receives the implementors by interface
 // key.
-// Takes packages (map[string]*inspector_dto.Package) which holds the types to check.
+// Takes packages (iter.Seq2[string, *inspector_dto.Package]) which yields the packages
+// whose types to check.
 // Takes interfaces (map[string]*interfaceSpec) which holds the interfaces to check
 // against.
 func collectImplementors(
 	into map[string][]ImplementorInfo,
-	packages map[string]*inspector_dto.Package,
+	packages iter.Seq2[string, *inspector_dto.Package],
 	interfaces map[string]*interfaceSpec,
 ) {
 	if len(interfaces) == 0 {

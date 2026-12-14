@@ -159,7 +159,7 @@ func TestConcurrentCacheAccessWithPoolReuse(t *testing.T) {
 
 	entry := &ast_domain.CachedASTEntry{
 		AST:      mustTemplateDeepClone(t, initialAST),
-		Metadata: "{}",
+		Metadata: nil,
 	}
 	_ = cache.Set(context.Background(), "test-key", entry)
 

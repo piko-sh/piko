@@ -81,9 +81,17 @@ type Config struct {
 	// positive.
 	MaxExportCacheBytes int64
 
+	// MaxExportEntryBytes limits the cached export data of one dependency package when
+	// positive.
+	MaxExportEntryBytes int64
+
 	// DisableListingCache makes every load run go list instead of reusing a listing saved by
 	// an earlier load.
 	DisableListingCache bool
+
+	// DisableExportCacheCompression writes plain dependency exports and listings while still
+	// accepting both plain and compressed entries on read.
+	DisableExportCacheCompression bool
 
 	// UseStandardLoader selects golang.org/x/tools/go/packages.Load as a fallback for
 	// dependency configurations that quickpackages cannot load.

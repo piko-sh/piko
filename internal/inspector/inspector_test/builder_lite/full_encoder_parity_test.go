@@ -33,6 +33,7 @@ import (
 )
 
 func TestLiteBuilder_QualifiesTypeStringsLikeTheFullEncoder(t *testing.T) {
+	ctx := t.Context()
 	if testing.Short() {
 		t.Skip("skipping full encoder parity builds in short mode")
 	}
@@ -54,11 +55,15 @@ func TestLiteBuilder_QualifiesTypeStringsLikeTheFullEncoder(t *testing.T) {
 
 			prepared, err := inspector_domain.NewTypeBuilder(config).PrepareForBuild(
 				t.Context(),
-				inspector_dto.TypeBuildRequest{Config: config, Overlay: sources},
+				&inspector_dto.TypeBuildRequest{Config: config, Overlay: sources},
 			)
 			require.NoError(t, err)
 
-			comparisons := compareQualification(t, liteBuild.TypeData(), prepared.TypeData(), spec.ModuleName)
+			liteData, err := liteBuild.TypeData(ctx)
+			require.NoError(t, err)
+			fullData, err := prepared.TypeData(ctx)
+			require.NoError(t, err)
+			comparisons := compareQualification(t, liteData, fullData, spec.ModuleName)
 			assert.Positive(t, comparisons)
 		})
 	}

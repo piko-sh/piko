@@ -47,7 +47,7 @@ type ASTCacheService struct {
 	cache ast_domain.ASTCache
 
 	// l2Cache is the persistent layer whose background workers Start launches.
-	l2Cache *fbsFileCache
+	l2Cache *templateFileCache
 }
 
 // ASTCacheConfig holds all the necessary configuration for the cache service.
@@ -56,8 +56,7 @@ type ASTCacheConfig struct {
 	// L2CacheBaseDir. When nil, a sandbox rooted at L2CacheBaseDir is created directly.
 	SandboxFactory safedisk.Factory
 
-	// L2CacheBaseDir is the folder path for the persistent FlatBuffers cache. This must be a
-	// folder that the application can read and write to.
+	// L2CacheBaseDir names the readable, writable directory for the persistent AST cache.
 	L2CacheBaseDir string
 
 	// L1CacheTTL is the time-to-live for items in the in-memory cache.
@@ -69,6 +68,13 @@ type ASTCacheConfig struct {
 	// L1CacheCapacity is the maximum number of ASTs to hold in the fast in-memory cache. A
 	// value of 1000 is a reasonable default for many applications.
 	L1CacheCapacity int
+
+	// MaxPruneEntries bounds how many stale entries the startup prune of the persistent
+	// cache visits. Zero or negative uses the default of 100,000.
+	MaxPruneEntries int
+
+	// DisableCompression stores the persistent cache's frames without Zstandard compression.
+	DisableCompression bool
 }
 
 var (
@@ -104,13 +110,15 @@ func NewASTCacheService(config ASTCacheConfig) (*ASTCacheService, error) {
 		RefreshCalculator: otter.RefreshWriting[string, *ast_domain.TemplateAST](refreshTTL),
 	})
 
-	l2Cache, err := newFbsFileCache(fbsFileCacheConfig{
+	l2Cache, err := newTemplateFileCache(templateFileCacheConfig{
 		BaseDir:            config.L2CacheBaseDir,
 		Clock:              nil,
 		Sandbox:            nil,
 		SandboxFactory:     config.SandboxFactory,
 		NumDeletionWorkers: 0,
 		DeletionQueueSize:  0,
+		MaxPruneEntries:    config.MaxPruneEntries,
+		DisableCompression: config.DisableCompression,
 	})
 	if err != nil {
 		l1Cache.StopAllGoroutines()
@@ -162,10 +170,7 @@ func (s *ASTCacheService) Get(ctx context.Context, key string) (*ast_domain.Cach
 	if ast != nil {
 		astEntry = &ast_domain.CachedASTEntry{
 			AST:      ast,
-			Metadata: "",
-		}
-		if ast.Metadata != nil {
-			astEntry.Metadata = *ast.Metadata
+			Metadata: ast.Metadata,
 		}
 	}
 
@@ -182,7 +187,7 @@ func (s *ASTCacheService) Set(ctx context.Context, key string, astEntry *ast_dom
 	startTime := time.Now()
 	err := log.RunInSpan(ctx, "cache_service.set", func(spanCtx context.Context) error {
 		ast := astEntry.AST
-		ast.Metadata = &astEntry.Metadata
+		ast.Metadata = astEntry.Metadata
 		return s.cache.Set(spanCtx, key, ast)
 	}, logger_domain.String(cacheKeyAttr, key))
 
@@ -201,7 +206,7 @@ func (s *ASTCacheService) SetWithTTL(ctx context.Context, key string, astEntry *
 	startTime := time.Now()
 	err := log.RunInSpan(ctx, "cache_service.set_with_ttl", func(spanCtx context.Context) error {
 		ast := astEntry.AST
-		ast.Metadata = &astEntry.Metadata
+		ast.Metadata = astEntry.Metadata
 		return s.cache.SetWithTTL(spanCtx, key, ast, ttl)
 	},
 		logger_domain.String("cache.key", key),

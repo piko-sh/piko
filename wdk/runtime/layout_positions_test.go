@@ -92,7 +92,9 @@ func writeEmptyManifest(t *testing.T, directory string) {
 	manifest.Pages = map[string]pagecontract_dto.ManifestPageEntry{}
 	manifest.Partials = map[string]pagecontract_dto.ManifestPartialEntry{}
 	manifest.Emails = map[string]pagecontract_dto.ManifestEmailEntry{}
-	require.NoError(t, os.WriteFile(filepath.Join(directory, "manifest.bin"), pagecontract_adapters.EncodeFlatBufferManifest(manifest), 0o600))
+	encoded, err := pagecontract_adapters.EncodeManifest(manifest)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(filepath.Join(directory, "manifest.bin"), encoded, 0o600))
 }
 
 func TestMaterialiseDirectBodyAST_ParsesDirectBodyIntoRootNodes(t *testing.T) {
@@ -193,7 +195,9 @@ func writeLayoutTestManifest(t *testing.T, pageKey string) string {
 	manifest.Partials = map[string]pagecontract_dto.ManifestPartialEntry{}
 	manifest.Emails = map[string]pagecontract_dto.ManifestEmailEntry{}
 	manifestPath := filepath.Join(directory, "manifest.bin")
-	require.NoError(t, os.WriteFile(manifestPath, pagecontract_adapters.EncodeFlatBufferManifest(manifest), 0o600))
+	encoded, err := pagecontract_adapters.EncodeManifest(manifest)
+	require.NoError(t, err)
+	require.NoError(t, os.WriteFile(manifestPath, encoded, 0o600))
 	return manifestPath
 }
 
@@ -310,8 +314,8 @@ func TestHasLayoutIDAttribute_ReportsTrackedBoxes(t *testing.T) {
 	t.Parallel()
 
 	testCases := []struct {
-		name string
 		box  *layouter_domain.LayoutBox
+		name string
 		want bool
 	}{
 		{name: "a box without a source node", box: &layouter_domain.LayoutBox{}, want: false},

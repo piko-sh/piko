@@ -24,16 +24,21 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"iter"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 
 	"piko.sh/piko/internal/ast/ast_domain"
+	"piko.sh/piko/internal/inspector/inspector_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/pagecontract/pagecontract_dto"
 	"piko.sh/piko/internal/templater/templater_dto"
 	"piko.sh/piko/internal/wasm/wasm_dto"
+	"piko.sh/piko/wdk/clock"
 )
 
 type noOpConsole struct{}
@@ -83,8 +88,8 @@ func newMockStdlibLoader() *mockStdlibLoader {
 	}
 }
 
-func (m *mockStdlibLoader) Load() (*inspector_dto.TypeData, error) {
-	return m.data, nil
+func (m *mockStdlibLoader) Load() (StdlibTypes, error) {
+	return stdlibTypesOf(m.data), nil
 }
 
 func (m *mockStdlibLoader) GetPackageList() []string {
@@ -97,7 +102,7 @@ func (m *mockStdlibLoader) GetPackageList() []string {
 
 type failingStdlibLoader struct{}
 
-func (*failingStdlibLoader) Load() (*inspector_dto.TypeData, error) {
+func (*failingStdlibLoader) Load() (StdlibTypes, error) {
 	return nil, errors.New("load boom")
 }
 
@@ -1323,6 +1328,7 @@ func TestBuildImportMap(t *testing.T) {
 }
 
 func TestGetQualifiedHoverContent(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	fset := token.NewFileSet()
@@ -1330,7 +1336,7 @@ func TestGetQualifiedHoverContent(t *testing.T) {
 	file, err := parser.ParseFile(fset, "test.go", source, parser.ImportsOnly)
 	require.NoError(t, err)
 
-	stdlibData := &inspector_dto.TypeData{
+	stdlibData := stdlibTypesOf(&inspector_dto.TypeData{
 		Packages: map[string]*inspector_dto.Package{
 			"fmt": {
 				Path: "fmt",
@@ -1360,44 +1366,45 @@ func TestGetQualifiedHoverContent(t *testing.T) {
 				FileImports: nil,
 			},
 		},
-	}
+	})
 
 	t.Run("nil stdlibData returns empty", func(t *testing.T) {
 		t.Parallel()
-		assert.Empty(t, getQualifiedHoverContent("fmt", "Println", file, nil))
+		assert.Empty(t, getQualifiedHoverContent(ctx, "fmt", "Println", file, nil))
 	})
 
 	t.Run("unknown package alias returns empty", func(t *testing.T) {
 		t.Parallel()
-		assert.Empty(t, getQualifiedHoverContent("unknown", "Println", file, stdlibData))
+		assert.Empty(t, getQualifiedHoverContent(ctx, "unknown", "Println", file, stdlibData))
 	})
 
 	t.Run("unknown package path returns empty", func(t *testing.T) {
 		t.Parallel()
-		assert.Empty(t, getQualifiedHoverContent("time", "Now", file, stdlibData))
+		assert.Empty(t, getQualifiedHoverContent(ctx, "time", "Now", file, stdlibData))
 	})
 
 	t.Run("unknown symbol returns empty", func(t *testing.T) {
 		t.Parallel()
-		assert.Empty(t, getQualifiedHoverContent("fmt", "Unknown", file, stdlibData))
+		assert.Empty(t, getQualifiedHoverContent(ctx, "fmt", "Unknown", file, stdlibData))
 	})
 
 	t.Run("finds type", func(t *testing.T) {
 		t.Parallel()
-		result := getQualifiedHoverContent("fmt", "Stringer", file, stdlibData)
+		result := getQualifiedHoverContent(ctx, "fmt", "Stringer", file, stdlibData)
 		assert.Contains(t, result, "Stringer")
 		assert.Contains(t, result, "fmt")
 	})
 
 	t.Run("finds function", func(t *testing.T) {
 		t.Parallel()
-		result := getQualifiedHoverContent("fmt", "Println", file, stdlibData)
+		result := getQualifiedHoverContent(ctx, "fmt", "Println", file, stdlibData)
 		assert.Contains(t, result, "Println")
 		assert.Contains(t, result, "fmt")
 	})
 }
 
 func TestGetPackageHoverContent(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	fset := token.NewFileSet()
@@ -1405,7 +1412,7 @@ func TestGetPackageHoverContent(t *testing.T) {
 	file, err := parser.ParseFile(fset, "test.go", source, parser.ImportsOnly)
 	require.NoError(t, err)
 
-	stdlibData := &inspector_dto.TypeData{
+	stdlibData := stdlibTypesOf(&inspector_dto.TypeData{
 		Packages: map[string]*inspector_dto.Package{
 			"fmt": {
 				Path: "fmt",
@@ -1435,28 +1442,28 @@ func TestGetPackageHoverContent(t *testing.T) {
 				FileImports: nil,
 			},
 		},
-	}
+	})
 
 	t.Run("nil stdlibData returns empty", func(t *testing.T) {
 		t.Parallel()
-		assert.Empty(t, getPackageHoverContent("fmt", file, nil))
+		assert.Empty(t, getPackageHoverContent(ctx, "fmt", file, nil))
 	})
 
 	t.Run("unknown alias returns empty", func(t *testing.T) {
 		t.Parallel()
-		assert.Empty(t, getPackageHoverContent("unknown", file, stdlibData))
+		assert.Empty(t, getPackageHoverContent(ctx, "unknown", file, stdlibData))
 	})
 
 	t.Run("package not in stdlib returns basic info", func(t *testing.T) {
 		t.Parallel()
-		result := getPackageHoverContent("os", file, stdlibData)
+		result := getPackageHoverContent(ctx, "os", file, stdlibData)
 		assert.Contains(t, result, "package os")
 		assert.Contains(t, result, "os")
 	})
 
 	t.Run("known package returns full info", func(t *testing.T) {
 		t.Parallel()
-		result := getPackageHoverContent("fmt", file, stdlibData)
+		result := getPackageHoverContent(ctx, "fmt", file, stdlibData)
 		assert.Contains(t, result, "package fmt")
 		assert.Contains(t, result, "1 types")
 		assert.Contains(t, result, "1 functions")
@@ -1464,6 +1471,7 @@ func TestGetPackageHoverContent(t *testing.T) {
 }
 
 func TestGetHoverContent(t *testing.T) {
+	ctx := t.Context()
 	t.Parallel()
 
 	t.Run("finds local type", func(t *testing.T) {
@@ -1473,7 +1481,7 @@ func TestGetHoverContent(t *testing.T) {
 		file, err := parser.ParseFile(fset, "test.go", source, parser.ParseComments)
 		require.NoError(t, err)
 
-		result := getHoverContent("Foo", file, nil)
+		result := getHoverContent(ctx, "Foo", file, nil)
 		assert.Contains(t, result, "type Foo")
 	})
 
@@ -1484,7 +1492,7 @@ func TestGetHoverContent(t *testing.T) {
 		file, err := parser.ParseFile(fset, "test.go", source, parser.ParseComments)
 		require.NoError(t, err)
 
-		result := getHoverContent("DoStuff", file, nil)
+		result := getHoverContent(ctx, "DoStuff", file, nil)
 		assert.Contains(t, result, "func DoStuff")
 	})
 
@@ -1495,7 +1503,7 @@ func TestGetHoverContent(t *testing.T) {
 		file, err := parser.ParseFile(fset, "test.go", source, parser.ParseComments)
 		require.NoError(t, err)
 
-		stdlibData := &inspector_dto.TypeData{
+		stdlibData := stdlibTypesOf(&inspector_dto.TypeData{
 			Packages: map[string]*inspector_dto.Package{
 				"time": {
 					Path: "time",
@@ -1517,9 +1525,9 @@ func TestGetHoverContent(t *testing.T) {
 					FileImports: nil,
 				},
 			},
-		}
+		})
 
-		result := getHoverContent("Duration", file, stdlibData)
+		result := getHoverContent(ctx, "Duration", file, stdlibData)
 		assert.Contains(t, result, "Duration")
 		assert.Contains(t, result, "int64")
 	})
@@ -1531,7 +1539,7 @@ func TestGetHoverContent(t *testing.T) {
 		file, err := parser.ParseFile(fset, "test.go", source, parser.ParseComments)
 		require.NoError(t, err)
 
-		result := getHoverContent("NonExistent", file, nil)
+		result := getHoverContent(ctx, "NonExistent", file, nil)
 		assert.Empty(t, result)
 	})
 }
@@ -1903,7 +1911,7 @@ func TestAssemblePreviewTemplate(t *testing.T) {
 func TestFindCompletionsAtPosition_NilFile(t *testing.T) {
 	t.Parallel()
 
-	stdlibData := &inspector_dto.TypeData{
+	stdlibData := stdlibTypesOf(&inspector_dto.TypeData{
 		Packages: map[string]*inspector_dto.Package{
 			"fmt": {
 				Path: "fmt",
@@ -1933,7 +1941,7 @@ func TestFindCompletionsAtPosition_NilFile(t *testing.T) {
 				FileImports: nil,
 			},
 		},
-	}
+	})
 
 	t.Run("scope completions with nil file", func(t *testing.T) {
 		t.Parallel()
@@ -1941,7 +1949,7 @@ func TestFindCompletionsAtPosition_NilFile(t *testing.T) {
 func main() {
 	x
 }`
-		items := findCompletionsAtPosition(nil, source, 3, 3, stdlibData)
+		items := findCompletionsAtPosition(t.Context(), nil, source, 3, 3, stdlibData)
 		assert.NotEmpty(t, items)
 	})
 
@@ -1952,7 +1960,7 @@ import "fmt"
 func main() {
 	fmt.Pr
 }`
-		items := findCompletionsAtPosition(nil, source, 4, 8, stdlibData)
+		items := findCompletionsAtPosition(t.Context(), nil, source, 4, 8, stdlibData)
 		require.NotEmpty(t, items)
 
 		var found bool
@@ -1971,7 +1979,7 @@ func main() {
 func main() {
 	myVar.Fie
 }`
-		items := findCompletionsAtPosition(nil, source, 3, 11, nil)
+		items := findCompletionsAtPosition(t.Context(), nil, source, 3, 11, nil)
 		assert.Nil(t, items)
 	})
 }
@@ -2264,12 +2272,12 @@ func TestLineColumnToOffset_ValidFile(t *testing.T) {
 func TestExtractImportsFromSource_BlockWithAliases(t *testing.T) {
 	t.Parallel()
 
-	stdlibData := &inspector_dto.TypeData{
+	stdlibData := stdlibTypesOf(&inspector_dto.TypeData{
 		Packages: map[string]*inspector_dto.Package{
 			"fmt":  {Path: "fmt", Name: "fmt", NamedTypes: nil, Funcs: nil, FileImports: nil},
 			"time": {Path: "time", Name: "time", NamedTypes: nil, Funcs: nil, FileImports: nil},
 		},
-	}
+	})
 
 	source := "import (\n\tf \"fmt\"\n\t\"time\"\n)"
 	imports := extractImportsFromSource(source, stdlibData)
@@ -2537,4 +2545,62 @@ func TestCheckSourceSize(t *testing.T) {
 		err := checkSourceSize(t.Context(), map[string]string{"a": "abcdefghijk"}, 0)
 		assert.NoError(t, err)
 	})
+}
+
+type testStdlibTypes struct {
+	packages inspector_domain.PackageSet
+}
+
+func stdlibTypesOf(typeData *inspector_dto.TypeData) StdlibTypes {
+	if typeData == nil {
+		return nil
+	}
+	return &testStdlibTypes{packages: inspector_domain.NewPackageSet(typeData)}
+}
+
+func (s *testStdlibTypes) Lookup(ctx context.Context, packagePath string) (*inspector_dto.Package, bool) {
+	return s.packages.Lookup(ctx, packagePath)
+}
+
+func (s *testStdlibTypes) Has(packagePath string) bool {
+	_, found := s.packages.Handle(packagePath)
+	return found
+}
+
+func (s *testStdlibTypes) Paths() iter.Seq[string] {
+	return s.packages.Paths()
+}
+
+func (s *testStdlibTypes) FindTypeAcrossPackages(ctx context.Context, typeName string) (string, *inspector_dto.Type, bool) {
+	for _, packagePath := range slices.Sorted(s.packages.Paths()) {
+		pkg, found := s.packages.Lookup(ctx, packagePath)
+		if !found {
+			continue
+		}
+		if namedType, declared := pkg.NamedTypes[typeName]; declared {
+			return packagePath, namedType, true
+		}
+	}
+	return "", nil, false
+}
+
+func (s *testStdlibTypes) Packages() inspector_domain.PackageSet {
+	return s.packages
+}
+
+func TestNewOrchestratorUsesTheGivenClock(t *testing.T) {
+	t.Parallel()
+	mockClock := clock.NewMockClock(time.Unix(1_000_000, 0))
+
+	orchestrator := NewOrchestrator(withClock(mockClock))
+
+	assert.Same(t, mockClock, orchestrator.clock)
+}
+
+func TestNewOrchestratorDefaultsToTheRealClock(t *testing.T) {
+	t.Parallel()
+
+	orchestrator := NewOrchestrator()
+
+	assert.NotNil(t, orchestrator.clock)
 }

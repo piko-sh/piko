@@ -21,10 +21,12 @@ type typesExportEntry struct {
 
 // typesExportManifest lists every embedded blob sorted by import path.
 var typesExportManifest = []typesExportEntry{
+	{Path: "piko.sh/periwinkle/wire", File: "gen_types_export/piko.sh_periwinkle_wire.bin.gz"},
 	{Path: "piko.sh/piko", File: "gen_types_export/piko.sh_piko.bin.gz", Dependencies: []string{"piko.sh/piko/wdk/logger", "piko.sh/piko/wdk/maths", "piko.sh/piko/wdk/runtime"}},
 	{Path: "piko.sh/piko/wdk/binder", File: "gen_types_export/piko.sh_piko_wdk_binder.bin.gz"},
 	{Path: "piko.sh/piko/wdk/logger", File: "gen_types_export/piko.sh_piko_wdk_logger.bin.gz"},
 	{Path: "piko.sh/piko/wdk/maths", File: "gen_types_export/piko.sh_piko_wdk_maths.bin.gz"},
 	{Path: "piko.sh/piko/wdk/runtime", File: "gen_types_export/piko.sh_piko_wdk_runtime.bin.gz", Dependencies: []string{"piko.sh/piko/wdk/logger", "piko.sh/safeconv"}},
+	{Path: "piko.sh/piko/wdk/schema", File: "gen_types_export/piko.sh_piko_wdk_schema.bin.gz", Dependencies: []string{"piko.sh/periwinkle/wire"}},
 	{Path: "piko.sh/safeconv", File: "gen_types_export/piko.sh_safeconv.bin.gz"},
 }

@@ -1,0 +1,265 @@
+// Copyright 2026 PolitePixels Limited
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// This project stands against fascism, authoritarianism, and all forms of
+// oppression. We built this to empower people, not to enable those who would
+// strip others of their rights and dignity.
+
+package artefact_meta_pwk
+
+schema registry_meta
+
+emit {
+	partial                  false
+	accessors                bytes
+	verify_on_encode_default true
+}
+
+// VariantProducer records who produced a variant's bytes.
+type VariantProducer enum uint8 {
+	// Unknown marks a missing or unrecognised producer.
+	Unknown = 0
+
+	// Build marks bytes produced at build time.
+	Build = 1
+
+	// Runtime marks bytes produced by the running server.
+	Runtime = 2
+}
+
+// VariantKind records whether a variant has a parent.
+type VariantKind enum uint8 {
+	// Unknown marks a missing or unrecognised variant kind.
+	Unknown = 0
+
+	// Source marks a variant with no parent, such as an upload or a build input.
+	Source = 1
+
+	// Derived marks a variant produced by a transform from a parent variant.
+	Derived = 2
+}
+
+// VariantStatus is the lifecycle state of a variant.
+@open
+type VariantStatus enum uint8 {
+	// Unspecified is the zero value for a variant whose status was never set.
+	Unspecified = 0
+
+	// Ready marks a variant whose content is available.
+	Ready = 1
+
+	// Stale marks a variant that needs to be produced again.
+	Stale = 2
+
+	// Pending marks a variant that is waiting to be produced.
+	Pending = 3
+}
+
+// VariantOrigin records whether a variant was produced at build time or at runtime.
+@open
+type VariantOrigin enum uint8 {
+	// Unspecified is the zero value for a variant whose origin was never set.
+	Unspecified = 0
+
+	// Build marks a variant produced at build time.
+	Build = 1
+
+	// Runtime marks a variant created by the running server.
+	Runtime = 2
+}
+
+// ProfilePriority distinguishes required profiles from optional ones.
+@open
+type ProfilePriority enum uint8 {
+	// Unspecified is the zero value for a profile whose priority was never set.
+	Unspecified = 0
+
+	// Need marks a profile that must be produced.
+	Need = 1
+
+	// Want marks a profile that is produced when there is capacity.
+	Want = 2
+}
+
+// KeyValue is one entry of a tag set or a parameter set.
+type KeyValue record {
+	// Key is the tag or parameter name.
+	Key string
+
+	// Value is the tag or parameter value.
+	Value string
+}
+
+// VariantTransform records how a variant was derived from its parent.
+type VariantTransform record {
+	// ParentVariantID identifies the parent variant.
+	ParentVariantID string
+
+	// ParentContentHash is the parent's content hash captured at derivation time.
+	ParentContentHash string
+
+	// CapabilityName is the transform that ran.
+	CapabilityName string
+
+	// CapabilityVersion is the output version of that transform.
+	CapabilityVersion uint32
+
+	// Parameters lists known parameters first, followed by custom parameters sorted by name.
+	Parameters []KeyValue
+}
+
+// VariantChunk is one segment of a chunked variant, such as an HLS segment.
+type VariantChunk record {
+	// ChunkID is the unique identifier of the chunk.
+	ChunkID string
+
+	// StorageKey is the key of the chunk in its storage backend.
+	StorageKey string
+
+	// StorageBackendID identifies the storage backend that holds the chunk.
+	StorageBackendID string
+
+	// SizeBytes is the chunk size in bytes.
+	SizeBytes int64
+
+	// ContentHash is the SHA-256 hash of the chunk content.
+	ContentHash string
+
+	// SequenceNumber is the position of the chunk in the variant's sequence.
+	SequenceNumber int32
+
+	// MIMEType is the media type of the chunk.
+	MIMEType string
+
+	// CreatedAt is when the chunk was created, in Unix seconds.
+	CreatedAt int64
+
+	// DurationSeconds is the playback length in seconds, absent when unknown.
+	DurationSeconds ?float64
+}
+
+// Variant is one processed version of an artefact.
+type Variant record {
+	// VariantID identifies the variant, with "source" reserved for the original file.
+	VariantID string
+
+	// StorageBackendID identifies the storage backend that holds the variant.
+	StorageBackendID string
+
+	// StorageKey is the key of the variant in its storage backend.
+	StorageKey string
+
+	// MIMEType is the media type of the variant content.
+	MIMEType string
+
+	// SizeBytes is the variant size in bytes.
+	SizeBytes int64
+
+	// Status is the lifecycle state of the variant.
+	Status VariantStatus
+
+	// ContentHash is the SHA-256 hash of the variant content.
+	ContentHash string
+
+	// CreatedAt is when the variant was created, in Unix seconds.
+	CreatedAt int64
+
+	// MetadataTags holds the variant's tags, system tags first and then custom tags
+	// sorted by name.
+	MetadataTags []KeyValue
+
+	// Chunks holds the chunks that form the variant.
+	Chunks []VariantChunk
+
+	// Origin records whether the variant was produced at build time or at runtime.
+	Origin VariantOrigin
+
+	// BuildRelease identifies the release that produced a build-origin variant.
+	BuildRelease string
+
+	// BuildHash identifies the build that produced the variant.
+	BuildHash string
+
+	// InputFingerprint hashes the inputs that determine the variant's validity.
+	InputFingerprint string
+
+	// SRIHash is the Subresource Integrity hash of the uncompressed variant content.
+	SRIHash string
+
+	// Producer records who produced the variant's bytes.
+	Producer VariantProducer
+
+	// Kind records whether the variant has a parent.
+	Kind VariantKind
+
+	// Transform is the derivation recipe, absent for a source variant.
+	Transform ?VariantTransform
+}
+
+// DesiredProfile describes a variant requested for an artefact.
+type DesiredProfile record {
+	// Name identifies the profile.
+	Name string
+
+	// Priority is the scheduling priority of the profile.
+	Priority ProfilePriority
+
+	// CapabilityName identifies the capability that runs the profile.
+	CapabilityName string
+
+	// Parameters holds the capability settings.
+	Parameters []KeyValue
+
+	// ResultingTags holds the tags applied to the output variant.
+	ResultingTags []KeyValue
+
+	// DependsOn lists the variant IDs that must exist before the profile can run.
+	DependsOn []string
+}
+
+// ArtefactMetadata stores one layer of an artefact's metadata in the data_pwk column.
+@root
+type ArtefactMetadata record {
+	// ID is the unique identifier of the artefact.
+	ID string
+
+	// SourcePath is the original file path of the source asset.
+	SourcePath string
+
+	// CreatedAt is when the artefact was first created, in Unix seconds.
+	CreatedAt int64
+
+	// UpdatedAt is when the artefact metadata last changed, in Unix seconds.
+	UpdatedAt int64
+
+	// Variants holds the variants that exist for the artefact.
+	Variants []Variant
+
+	// Profiles holds the desired profiles of the artefact.
+	Profiles []DesiredProfile
+}
+
+// ProfileSettings stores a desired profile's parameters, tags and dependencies in
+// the profile_pwk column.
+@root
+type ProfileSettings record {
+	// Parameters holds the capability settings.
+	Parameters []KeyValue
+
+	// ResultingTags holds the tags applied to the output variant.
+	ResultingTags []KeyValue
+
+	// DependsOn lists the variant IDs that must exist before the profile can run.
+	DependsOn []string
+}

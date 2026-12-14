@@ -28,7 +28,6 @@ func init() {
 	pretouchTypes := []reflect.Type{
 		reflect.TypeFor[Task](),
 		reflect.TypeFor[TaskConfig](),
-		reflect.TypeFor[Event](),
 	}
 
 	for _, t := range pretouchTypes {

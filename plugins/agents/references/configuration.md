@@ -21,6 +21,8 @@ This matches Nuxt, Next.js, Astro, SvelteKit, Remix etc. - code-based config, no
 
 `PIKO_LOG_LEVEL` sets the bootstrap log level, `PIKO_PORT` sets the HTTP port and `PIKO_DWARF_LINE_DIRECTIVES=1` enables debugger line directives. Explicit `WithLogLevel`, `WithPort` and `WithExperimentalDwarfLineDirectives` options override these defaults.
 
+Set `WithSchemasSourceDir` to change the schema directory from `schemas`. For `piko inspect`, set `PIKO_SCHEMAS_SOURCE_DIR` to the same directory. `PIKO_SCHEMAS_COMPATIBILITY` sets the compatibility mode to `enforce` (default), `warn` or `accept-breaking`. An explicit `WithSchemaCompatibilityMode` wins over the variable, and the `--accept-breaking` CLI flag wins over both for one run.
+
 `PIKO_SERVICE_NAME`, `PIKO_SERVICE_VERSION` and `PIKO_ENVIRONMENT` identify logs and telemetry. `PIKO_DISABLE_CONSOLE_LOG=true` disables the default console handler. `PIKO_ENV=production` enables production advisories.
 
 ```bash
@@ -195,9 +197,18 @@ piko.New(
     piko.WithComponentsSourceDir("components"),
     piko.WithI18nSourceDir("locales"),
     piko.WithAssetsSourceDir("assets"),
+    piko.WithSchemasSourceDir("schemas"),
     piko.WithBaseServePath("/app"),
     piko.WithActionServePath("/_piko/actions"),
 )
+```
+
+### Schema generation
+
+Set `WithSchemaGeneration` in `NewGenerator` in `internal/piko.go` to choose which APIs to generate and to set limits. A nil field leaves the choice to the schema's `emit` block or the Periwinkle default. A set field overrides the block for every schema and is recorded in `.piko-schema-options`. The fields cover the encoder, builder, verify-on-encode, views, decoding (`EmitDecode` or `DecodeMode`), partial and trusted views, salted identity, JSON inspection, digests and tests. `Limits` holds the discovery, parse and output limits and `LockTimeout` (default 10 minutes). Nonpositive limits keep their defaults. See [schema generation](schemas.md).
+
+```go
+piko.WithSchemaGeneration(&piko.SchemaGenerationOptions{EmitTests: new(true)})
 ```
 
 ### Website metadata (theme, fonts, favicons, locales)
@@ -378,3 +389,4 @@ ssr.RegisterLifecycle(workerComponent)    // stopped first
 - `references/project-structure.md` - directory layout
 - `references/wdk-security.md` - security headers and rate limiting
 - `references/cli-reference.md` - CLI commands
+- `references/schemas.md` - Periwinkle schemas and generated packages

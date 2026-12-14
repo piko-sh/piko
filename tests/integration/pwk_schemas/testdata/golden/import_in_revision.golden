@@ -1,0 +1,30 @@
+packages:
+  events package=events kind=lineage import=piko.sh/piko/tests/integration/pwk_schemas/schemas/events generated=false breaking=false snapshot_advanced=false options_recorded=false removed=false
+diagnostics:
+  schemas/events/v1_created.pwk:5:1: error [S011] lineage revisions cannot import other schemas, because a published revision must never change through an edit to a shared file; copy the declarations of "_shared/money.pwk" into this revision
+files:
+  schemas/_shared/money.pwk
+  schemas/events/v1_created.pwk
+
+--- schemas/_shared/money.pwk
+package shared
+
+schema money
+
+type Money struct {
+    Units uint64
+    Cents uint32
+}
+
+--- schemas/events/v1_created.pwk
+package events
+
+schema events
+
+import "_shared/money.pwk"
+
+@root
+type Created record {
+    ID    uint64
+    Total Money
+}

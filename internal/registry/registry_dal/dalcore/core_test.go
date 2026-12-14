@@ -83,6 +83,7 @@ type stubDriver struct {
 	deleteBlobReferenceIfZeroFunc        func(ctx context.Context, storageKey string) error
 	getBlobRefCountFunc                  func(ctx context.Context, storageKey string) (int, bool, error)
 	popGCHintsFunc                       func(ctx context.Context, limit int) ([]GCHintRow, error)
+	getLatestGCHoldFunc                  func(ctx context.Context) (int64, bool, error)
 	deleteGCHintsFunc                    func(ctx context.Context, ids []int64) error
 	addGCHintFunc                        func(ctx context.Context, backendID, storageKey string, createdAt int64) error
 	upsertArtefactFunc                   func(ctx context.Context, params UpsertArtefactParams) error
@@ -160,7 +161,8 @@ func (s *stubDriver) GetMultipleArtefactLayers(ctx context.Context, artefactIDs 
 	layers := make([]ArtefactLayerData, 0, len(blobs))
 	for _, blob := range blobs {
 		id := ""
-		if parsed := registry_schema.ParseArtefactMeta(blob); parsed != nil {
+		parsed, err := registry_schema.DecodeArtefactMeta(blob)
+		if err == nil {
 			id = parsed.ID
 		}
 		layers = append(layers, ArtefactLayerData{ID: id, ReleaseID: "", Data: blob})
@@ -252,6 +254,13 @@ func (s *stubDriver) GetBlobRefCount(ctx context.Context, storageKey string) (in
 		return s.getBlobRefCountFunc(ctx, storageKey)
 	}
 	return 0, true, nil
+}
+
+func (s *stubDriver) GetLatestGCHold(ctx context.Context) (int64, bool, error) {
+	if s.getLatestGCHoldFunc != nil {
+		return s.getLatestGCHoldFunc(ctx)
+	}
+	return 0, false, nil
 }
 
 func (s *stubDriver) PopGCHints(ctx context.Context, limit int) ([]GCHintRow, error) {
@@ -472,8 +481,9 @@ func buildArtefactBlob(t *testing.T, artefactID string) []byte {
 			},
 		},
 	}
-	blob := registry_schema.BuildArtefactMeta(artefact)
-	require.NotEmpty(t, blob, "BuildArtefactMeta must return a non-empty blob")
+	blob, err := registry_schema.EncodeArtefactMeta(artefact)
+	require.NoError(t, err, "EncodeArtefactMeta must succeed")
+	require.NotEmpty(t, blob, "EncodeArtefactMeta must return a non-empty blob")
 	return blob
 }
 
@@ -1437,6 +1447,39 @@ func TestNew(t *testing.T) {
 	dal := New(newFakeDB(t), &stubDriver{})
 
 	require.NotNil(t, dal, "New must return a configured DAL")
+}
+
+func TestLatestBlobGCHold(t *testing.T) {
+	t.Parallel()
+
+	t.Run("returns the hold time", func(t *testing.T) {
+		t.Parallel()
+		stub := &stubDriver{getLatestGCHoldFunc: func(context.Context) (int64, bool, error) { return 1_700_000_000, true, nil }}
+
+		heldSince, found, err := newStubCore(nil, stub).LatestBlobGCHold(t.Context())
+
+		require.NoError(t, err)
+		assert.True(t, found)
+		assert.Equal(t, time.Unix(1_700_000_000, 0).UTC(), heldSince)
+	})
+
+	t.Run("no hold", func(t *testing.T) {
+		t.Parallel()
+
+		_, found, err := newStubCore(nil, &stubDriver{}).LatestBlobGCHold(t.Context())
+
+		require.NoError(t, err)
+		assert.False(t, found)
+	})
+
+	t.Run("driver error is wrapped", func(t *testing.T) {
+		t.Parallel()
+		stub := &stubDriver{getLatestGCHoldFunc: func(context.Context) (int64, bool, error) { return 0, false, errors.New("db error") }}
+
+		_, _, err := newStubCore(nil, stub).LatestBlobGCHold(t.Context())
+
+		require.Error(t, err)
+	})
 }
 
 func TestIncrementBlobRefCountMockClock(t *testing.T) {

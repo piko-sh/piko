@@ -117,8 +117,9 @@ type annotationEntryStoreHooks struct {
 // DiskAnnotationEntryStore caches annotation entries on disk within per-process entry and
 // byte limits.
 //
-// Writes replace files by rename, and reads verify their checksums. A hit refreshes the
-// modification time used for eviction after restart.
+// Entries are stored as compressed Periwinkle frames. Writes replace files by rename, and
+// reads verify their checksums. A hit refreshes the modification time used for eviction
+// after restart.
 //
 // Each process indexes existing files once. Files created later by other processes can
 // push a shared directory past the limits until it is indexed again.
@@ -143,6 +144,9 @@ type DiskAnnotationEntryStore struct {
 	// hooks lets tests force interleavings, or zero outside tests.
 	hooks annotationEntryStoreHooks
 
+	// codec encodes, compresses and verifies entries.
+	codec *annotationEntryCodec
+
 	// buildIdentity identifies the piko build every entry is written and read by.
 	buildIdentity string
 
@@ -158,8 +162,12 @@ type DiskAnnotationEntryStore struct {
 	// maxBytes bounds the total size of the entries kept.
 	maxBytes int64
 
-	// maxEntryBytes bounds one entry.
+	// maxEntryBytes bounds one stored entry. ConfigureFrameLimits bounds its uncompressed
+	// frame.
 	maxEntryBytes int64
+
+	// uncompressed is true when entries are stored as plain frames.
+	uncompressed bool
 
 	// mu guards index, recency, totalBytes, writing and removing. It is never held across
 	// file input or output.
@@ -203,6 +211,19 @@ func WithMaxAnnotationEntryBytes(limit int64) DiskAnnotationEntryStoreOption {
 	}
 }
 
+// WithAnnotationEntryCompression controls compression of new cache entries.
+//
+// Readers accept both plain and compressed entries.
+//
+// Takes enabled (bool) which defaults to true.
+//
+// Returns DiskAnnotationEntryStoreOption which configures compression.
+func WithAnnotationEntryCompression(enabled bool) DiskAnnotationEntryStoreOption {
+	return func(store *DiskAnnotationEntryStore) {
+		store.uncompressed = !enabled
+	}
+}
+
 // WithAnnotationStoreClock sets the clock the store records recency with.
 //
 // Takes storeClock (clock.Clock) which must not be nil.
@@ -240,11 +261,13 @@ func NewDiskAnnotationEntryStore(cache safedisk.Sandbox, buildIdentity string, o
 		writing:       make(map[string]int),
 		removing:      make(map[string]bool),
 		hooks:         annotationEntryStoreHooks{beforeMarkUsed: nil, beforeRemove: nil, afterTombstone: nil},
+		codec:         nil,
 		buildIdentity: buildIdentity,
 		totalBytes:    0,
 		maxEntries:    defaultMaxAnnotationEntries,
 		maxBytes:      defaultMaxAnnotationStoreBytes,
 		maxEntryBytes: defaultMaxAnnotationEntryBytes,
+		uncompressed:  false,
 		mu:            sync.Mutex{},
 	}
 	for _, option := range options {
@@ -256,7 +279,15 @@ func NewDiskAnnotationEntryStore(cache safedisk.Sandbox, buildIdentity string, o
 	if store.clock == nil {
 		return nil, errNoAnnotationStoreClock
 	}
+	store.codec = newAnnotationEntryCodec(!store.uncompressed)
 	return store, nil
+}
+
+// Close releases the store's compression codecs. The caller still owns the sandbox.
+//
+// Returns error when a codec fails to close.
+func (s *DiskAnnotationEntryStore) Close() error {
+	return s.codec.close()
 }
 
 // Load returns the entry persisted under key, refreshing its recency.
@@ -267,7 +298,7 @@ func NewDiskAnnotationEntryStore(cache safedisk.Sandbox, buildIdentity string, o
 // Returns error which wraps coordinator_domain.ErrAnnotationEntryNotFound when none is
 // stored, or errAnnotationEntryInvalid when it fails validation.
 func (s *DiskAnnotationEntryStore) Load(ctx context.Context, key string) (*coordinator_domain.PersistedAnnotationEntry, error) {
-	return s.load(ctx, key, decodeAnnotationEntry)
+	return s.load(ctx, key, s.codec.decode)
 }
 
 // LoadFacts returns the entry persisted under key without decoding its annotated tree,
@@ -280,7 +311,7 @@ func (s *DiskAnnotationEntryStore) Load(ctx context.Context, key string) (*coord
 // Returns error which wraps coordinator_domain.ErrAnnotationEntryNotFound when none is
 // stored, or errAnnotationEntryInvalid when it fails validation.
 func (s *DiskAnnotationEntryStore) LoadFacts(ctx context.Context, key string) (*coordinator_domain.PersistedAnnotationEntry, error) {
-	return s.load(ctx, key, decodeAnnotationEntryFacts)
+	return s.load(ctx, key, s.codec.decodeFacts)
 }
 
 // Store persists an entry under key, then prunes the least recently used entries beyond
@@ -299,7 +330,7 @@ func (s *DiskAnnotationEntryStore) Store(ctx context.Context, key string, entry 
 	if err != nil {
 		return err
 	}
-	data, err := encodeAnnotationEntry(s.buildIdentity, key, entry)
+	data, err := s.codec.encode(s.buildIdentity, key, entry)
 	if err != nil {
 		return fmt.Errorf("encoding annotation entry %s: %w", key, err)
 	}

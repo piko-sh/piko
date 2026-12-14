@@ -31,7 +31,7 @@ func TestGetAllSymbols(t *testing.T) {
 	t.Run("should collect type, method, field, and function symbols", func(t *testing.T) {
 		t.Parallel()
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{
+			packages: NewPackageSet(&inspector_dto.TypeData{
 				Packages: map[string]*inspector_dto.Package{
 					"pkg/a": {
 						Name: "a",
@@ -75,10 +75,10 @@ func TestGetAllSymbols(t *testing.T) {
 						},
 					},
 				},
-			},
+			}),
 		}
 
-		symbols := querier.GetAllSymbols()
+		symbols := querier.mustAllSymbols(t)
 		require.NotEmpty(t, symbols)
 
 		symbolsByKind := make(map[string][]inspector_dto.WorkspaceSymbol)
@@ -108,36 +108,36 @@ func TestGetAllSymbols(t *testing.T) {
 	t.Run("should return empty for nil typeData", func(t *testing.T) {
 		t.Parallel()
 		querier := &TypeQuerier{}
-		symbols := querier.GetAllSymbols()
+		symbols := querier.mustAllSymbols(t)
 		assert.Empty(t, symbols)
 	})
 
 	t.Run("should return empty for nil Packages", func(t *testing.T) {
 		t.Parallel()
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{},
+			packages: NewPackageSet(&inspector_dto.TypeData{}),
 		}
-		symbols := querier.GetAllSymbols()
+		symbols := querier.mustAllSymbols(t)
 		assert.Empty(t, symbols)
 	})
 
 	t.Run("should skip nil package", func(t *testing.T) {
 		t.Parallel()
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{
+			packages: NewPackageSet(&inspector_dto.TypeData{
 				Packages: map[string]*inspector_dto.Package{
 					"pkg/nil": nil,
 				},
-			},
+			}),
 		}
-		symbols := querier.GetAllSymbols()
+		symbols := querier.mustAllSymbols(t)
 		assert.Empty(t, symbols)
 	})
 
 	t.Run("should skip nil type info", func(t *testing.T) {
 		t.Parallel()
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{
+			packages: NewPackageSet(&inspector_dto.TypeData{
 				Packages: map[string]*inspector_dto.Package{
 					"pkg/a": {
 						Name: "a",
@@ -147,16 +147,16 @@ func TestGetAllSymbols(t *testing.T) {
 						},
 					},
 				},
-			},
+			}),
 		}
-		symbols := querier.GetAllSymbols()
+		symbols := querier.mustAllSymbols(t)
 		assert.Empty(t, symbols)
 	})
 
 	t.Run("should skip nil method and nil field", func(t *testing.T) {
 		t.Parallel()
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{
+			packages: NewPackageSet(&inspector_dto.TypeData{
 				Packages: map[string]*inspector_dto.Package{
 					"pkg/a": {
 						Name: "a",
@@ -176,9 +176,9 @@ func TestGetAllSymbols(t *testing.T) {
 						},
 					},
 				},
-			},
+			}),
 		}
-		symbols := querier.GetAllSymbols()
+		symbols := querier.mustAllSymbols(t)
 		methodCount := 0
 		fieldCount := 0
 		for _, s := range symbols {
@@ -196,7 +196,7 @@ func TestGetAllSymbols(t *testing.T) {
 	t.Run("should skip nil function info", func(t *testing.T) {
 		t.Parallel()
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{
+			packages: NewPackageSet(&inspector_dto.TypeData{
 				Packages: map[string]*inspector_dto.Package{
 					"pkg/a": {
 						Name: "a",
@@ -207,9 +207,9 @@ func TestGetAllSymbols(t *testing.T) {
 						},
 					},
 				},
-			},
+			}),
 		}
-		symbols := querier.GetAllSymbols()
+		symbols := querier.mustAllSymbols(t)
 		funcCount := 0
 		for _, s := range symbols {
 			if s.Kind == "function" {
@@ -225,7 +225,7 @@ func TestGetImplementationIndex(t *testing.T) {
 	t.Run("should lazily build and cache the index", func(t *testing.T) {
 		t.Parallel()
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{
+			packages: NewPackageSet(&inspector_dto.TypeData{
 				Packages: map[string]*inspector_dto.Package{
 					"pkg/a": {
 						Name: "a",
@@ -241,13 +241,13 @@ func TestGetImplementationIndex(t *testing.T) {
 						},
 					},
 				},
-			},
+			}),
 		}
 
-		idx1 := querier.GetImplementationIndex()
+		idx1 := querier.mustImplementationIndex(t)
 		require.NotNil(t, idx1)
 
-		idx2 := querier.GetImplementationIndex()
+		idx2 := querier.mustImplementationIndex(t)
 		assert.Equal(t, idx1, idx2, "should return the same index on second call")
 	})
 }
@@ -257,7 +257,7 @@ func TestGetTypeHierarchyIndex(t *testing.T) {
 	t.Run("should lazily build and cache the index", func(t *testing.T) {
 		t.Parallel()
 		querier := &TypeQuerier{
-			typeData: &inspector_dto.TypeData{
+			packages: NewPackageSet(&inspector_dto.TypeData{
 				Packages: map[string]*inspector_dto.Package{
 					"pkg/a": {
 						Name: "a",
@@ -268,13 +268,13 @@ func TestGetTypeHierarchyIndex(t *testing.T) {
 						},
 					},
 				},
-			},
+			}),
 		}
 
-		idx1 := querier.GetTypeHierarchyIndex()
+		idx1 := querier.mustTypeHierarchyIndex(t)
 		require.NotNil(t, idx1)
 
-		idx2 := querier.GetTypeHierarchyIndex()
+		idx2 := querier.mustTypeHierarchyIndex(t)
 		assert.Equal(t, idx1, idx2, "should return the same index on second call")
 	})
 }

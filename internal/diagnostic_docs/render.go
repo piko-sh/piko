@@ -19,11 +19,11 @@
 package diagnostic_docs
 
 import (
-	"encoding/json"
 	"fmt"
 	"regexp"
 	"strings"
 
+	"piko.sh/json"
 	"piko.sh/piko/internal/ast/ast_domain"
 	"piko.sh/piko/internal/colour"
 	"piko.sh/safeconv"
@@ -66,8 +66,9 @@ nav:
 
 When Piko builds a project or renders a page, it reports problems as diagnostics. Each one
 has a severity and a stable code. Codes starting with T0 come from parsing template
-expressions, T1 from analysing templates, and R0 from rendering. A code keeps its meaning
-and its number is never reused, so editors, scripts and CI can rely on it.
+expressions, T1 from analysing templates, R0 from rendering, and S0 from generating Go from
+Periwinkle schemas. A code keeps its meaning and its number is never reused, so editors,
+scripts and CI can rely on it.
 
 Build output follows each coded diagnostic with a link to its explanation.
 
@@ -90,6 +91,9 @@ Some codes have more than one severity. Each explanation gives the conditions.
 
 SQL diagnostics, whose codes start with Q, come from the SQL generator. They are listed in
 the [querier reference](querier.md#diagnostics).
+
+Periwinkle reports schema problems with P codes. Run
+` + "`piko explain P050`" + ` to find the Periwinkle diagnostic reference.
 `
 )
 
@@ -148,6 +152,7 @@ var (
 		FamilyTemplateExpressions: "T0",
 		FamilyTemplateAnalysis:    "T1",
 		FamilyRendering:           "R0",
+		FamilySchemas:             "S0",
 	}
 
 	// familyIntroductions introduce each family's section of the reference page.
@@ -156,6 +161,7 @@ var (
 		FamilyTemplateAnalysis:    "Reported while templates are type-checked against their Go code, and while components, props, assets and styles are linked.",
 		FamilyRendering: "Render diagnostics appear in the server log. A nil read or an out-of-range index produces a zero value. " +
 			"Each diagnostic explains how rendering proceeds.",
+		FamilySchemas: "Piko reports these codes when it finds schemas, checks compatibility and generates Go packages.",
 	}
 )
 

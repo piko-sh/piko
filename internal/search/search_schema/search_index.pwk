@@ -1,0 +1,148 @@
+// Copyright 2026 PolitePixels Limited
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// This project stands against fascism, authoritarianism, and all forms of
+// oppression. We built this to empower people, not to enable those who would
+// strip others of their rights and dignity.
+
+package search_index_pwk
+
+schema search_index
+
+emit {
+	partial                  false
+	accessors                pinned, iter
+	verify_on_encode_default true
+}
+
+// SearchMode records how the indexer analysed the text.
+type SearchMode enum uint8 {
+	// Fast indexes normalised tokens.
+	Fast = 0
+
+	// Smart indexes stems and stores their phonetic codes and original forms.
+	Smart = 1
+}
+
+// Posting records how often a term occurs in one document.
+@sorted_by(DocumentID)
+type Posting struct {
+	// DocumentID is the index of the document in SearchIndex.Documents.
+	DocumentID uint32
+
+	// TermFrequency counts occurrences across all fields, up to 65,535.
+	TermFrequency uint16
+
+	// FieldID marks the first field containing the term, in title (0), content (1)
+	// and excerpt (2) order.
+	FieldID uint8
+}
+
+// Term stores a vocabulary entry and its posting list.
+@sorted_by(Text)
+type Term record {
+	// Text stores the unique term after analysis.
+	Text string
+
+	// Original stores the first normalised form seen for a stem in Smart mode.
+	Original string
+
+	// Phonetic is the phonetic code of the term, set in Smart mode only.
+	Phonetic string
+
+	// Postings lists the documents that contain the term, in strictly increasing
+	// document ID order.
+	Postings []Posting
+
+	// InverseDocumentFrequency is the BM25 inverse document frequency of the term.
+	InverseDocumentFrequency float32
+}
+
+// DocumentMetadata holds the scoring data for one document.
+type DocumentMetadata record {
+	// FieldLength is the total number of tokens in the document.
+	FieldLength uint32
+
+	// Slug is the lookup key of the document's collection item.
+	Slug string
+
+	// Route is the URL path used to map a result back to its collection item.
+	Route string
+}
+
+// PhoneticMapping maps a phonetic code to the terms that share it.
+@sorted_by(Code)
+type PhoneticMapping record {
+	// Code identifies a unique phonetic group.
+	Code string
+
+	// TermIndices lists positions in SearchIndex.Terms. Readers check these positions
+	// against the term count because frame verification accepts any unsigned index.
+	TermIndices []uint32
+}
+
+// IndexParameters records the settings the index was built with.
+type IndexParameters record {
+	// BM25K1 is the BM25 term frequency saturation parameter.
+	BM25K1 float32 = 1.2
+
+	// BM25B is the BM25 length normalisation parameter.
+	BM25B float32 = 0.75
+
+	// MinTokenLength is the minimum token length allowed by the indexer.
+	MinTokenLength uint16 = 2
+
+	// MaxTokenLength is the maximum token length allowed by the indexer.
+	MaxTokenLength uint16 = 50
+
+	// StopWordsEnabled reports whether stop words were filtered out.
+	StopWordsEnabled bool = true
+
+	// FieldWeights lists weights in title, content and excerpt order.
+	FieldWeights []float32
+}
+
+// SearchIndex is the inverted index of one collection in one search mode.
+@root
+type SearchIndex record {
+	// Mode is the search mode the index was built with.
+	Mode SearchMode
+
+	// Terms holds the vocabulary, sorted by text for binary search.
+	Terms []Term
+
+	// Documents holds the scoring metadata of every document, indexed by document ID.
+	Documents []DocumentMetadata
+
+	// PhoneticMap holds the phonetic codes of a Smart index, sorted by code.
+	PhoneticMap []PhoneticMapping
+
+	// TotalDocuments is the number of indexed documents.
+	TotalDocuments uint32
+
+	// AverageFieldLength is the mean document length in tokens.
+	AverageFieldLength float32
+
+	// VocabularySize is the number of unique terms.
+	VocabularySize uint32
+
+	// CollectionName names the indexed collection.
+	CollectionName string
+
+	// Language names the language used for stemming.
+	Language string
+
+	// Parameters holds the build settings.
+	Parameters ?IndexParameters
+}

@@ -22,11 +22,14 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
+	"piko.sh/periwinkle"
 	"piko.sh/safedisk"
 )
 
@@ -395,4 +398,184 @@ func TestFmtUsage(t *testing.T) {
 	for _, want := range expectedStrings {
 		assert.Contains(t, output, want, "usage output missing %q\nfull output:\n%s", want, output)
 	}
+}
+
+const (
+	unformattedSchema = "package event\nschema replay\n@root\ntype Event record {\nID uint64\n    Title string\n}\n"
+	formattedSchema   = "package event\n\nschema replay\n\n@root\ntype Event record {\n\tID    uint64\n\tTitle string\n}\n"
+)
+
+func writeSchemaFixture(t *testing.T, directory, name, content string) string {
+	t.Helper()
+	path := filepath.Join(directory, name)
+	require.NoError(t, os.MkdirAll(filepath.Dir(path), 0o750))
+	require.NoError(t, os.WriteFile(path, []byte(content), 0o600))
+	return path
+}
+
+func readSchemaFixture(t *testing.T, path string) string {
+	t.Helper()
+	content, err := os.ReadFile(path)
+	require.NoError(t, err)
+	return string(content)
+}
+
+func TestSchemaFormatterFormatsSchema(t *testing.T) {
+	t.Parallel()
+
+	formatted, err := schemaFormatter{}.Format(context.Background(), []byte(unformattedSchema))
+	require.NoError(t, err)
+	assert.Equal(t, formattedSchema, string(formatted))
+}
+
+func TestSchemaFormatterRejectsInvalidSchema(t *testing.T) {
+	t.Parallel()
+
+	_, err := schemaFormatter{}.Format(context.Background(), []byte("package event\ntype {"))
+	require.Error(t, err)
+}
+
+func TestFormatterForPicksByExtension(t *testing.T) {
+	t.Parallel()
+
+	template := &mockFileFormatter{FormatFunc: nil}
+	schema := &mockFileFormatter{FormatFunc: nil}
+	stats := &Statistics{formatter: template, schemaFormatter: schema}
+
+	testCases := []struct {
+		want fileFormatter
+		name string
+		path string
+	}{
+		{name: "schema", path: "schemas/order.pwk", want: schema},
+		{name: "schema in upper case", path: "schemas/ORDER.PWK", want: schema},
+		{name: "template", path: "pages/index.pk", want: template},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.name, func(t *testing.T) {
+			t.Parallel()
+			got, err := stats.formatterFor(testCase.path)
+			require.NoError(t, err)
+			assert.Same(t, testCase.want, got)
+		})
+	}
+}
+
+func TestFormatterForRejectsMissingSchemaFormatter(t *testing.T) {
+	t.Parallel()
+
+	withoutSchema := &Statistics{formatter: &mockFileFormatter{FormatFunc: nil}}
+	_, err := withoutSchema.formatterFor("schemas/order.pwk")
+	require.ErrorIs(t, err, errNoFormatter)
+}
+
+func TestSchemaFormatterAppliesSizeLimit(t *testing.T) {
+	t.Parallel()
+
+	_, err := schemaFormatter{maxSchemaBytes: 8}.Format(t.Context(), []byte(unformattedSchema))
+	require.ErrorIs(t, err, periwinkle.ErrSchemaLimit)
+}
+
+func TestRunFmtRejectsNonPositiveSchemaLimit(t *testing.T) {
+	t.Parallel()
+
+	var stdout, stderr bytes.Buffer
+	exitCode := RunFmtWithIO(t.Context(), []string{"-max-schema-bytes", "0", "schemas"}, &stdout, &stderr)
+	assert.Equal(t, 1, exitCode)
+	assert.Contains(t, stderr.String(), "-max-schema-bytes")
+}
+
+func TestIsFormattableFile(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		name string
+		want bool
+	}{
+		{name: "index.pk", want: true},
+		{name: "order.pwk", want: true},
+		{name: "v1_initial.pwk", want: true},
+		{name: ".periwinkle-snapshot.pwk", want: false},
+		{name: ".piko-schema-options", want: false},
+		{name: "_draft.pwk", want: false},
+		{name: "order.go", want: false},
+		{name: ".pwk", want: false},
+	}
+	for _, testCase := range testCases {
+		assert.Equalf(t, testCase.want, isFormattableFile(testCase.name), "isFormattableFile(%q)", testCase.name)
+	}
+}
+
+func TestRunFmtWritesSchemaFile(t *testing.T) {
+	t.Parallel()
+
+	directory := t.TempDir()
+	path := writeSchemaFixture(t, directory, "order.pwk", unformattedSchema)
+
+	var stdout, stderr bytes.Buffer
+	exitCode := RunFmtWithIO(t.Context(), []string{path}, &stdout, &stderr)
+
+	require.Equal(t, 0, exitCode, stderr.String())
+	assert.Equal(t, formattedSchema, readSchemaFixture(t, path))
+	assert.Contains(t, stdout.String(), "Formatted: "+path)
+}
+
+func TestRunFmtCheckReportsSchemaFile(t *testing.T) {
+	t.Parallel()
+
+	directory := t.TempDir()
+	path := writeSchemaFixture(t, directory, "order.pwk", unformattedSchema)
+
+	var stdout, stderr bytes.Buffer
+	exitCode := RunFmtWithIO(t.Context(), []string{"-check", path}, &stdout, &stderr)
+
+	assert.Equal(t, 1, exitCode)
+	assert.Contains(t, stdout.String(), path+" needs formatting")
+	assert.Equal(t, unformattedSchema, readSchemaFixture(t, path))
+}
+
+func TestRunFmtRecursiveFormatsSchemasAndSkipsSnapshot(t *testing.T) {
+	t.Parallel()
+
+	directory := t.TempDir()
+	single := writeSchemaFixture(t, directory, "schemas/order.pwk", unformattedSchema)
+	revision := writeSchemaFixture(t, directory, "schemas/billing/v1_initial.pwk", unformattedSchema)
+	snapshot := writeSchemaFixture(t, directory, "schemas/order/.periwinkle-snapshot.pwk", unformattedSchema)
+
+	var stdout, stderr bytes.Buffer
+	exitCode := RunFmtWithIO(t.Context(), []string{"-r", filepath.Join(directory, "schemas")}, &stdout, &stderr)
+
+	require.Equal(t, 0, exitCode, stderr.String())
+	assert.Equal(t, formattedSchema, readSchemaFixture(t, single))
+	assert.Equal(t, formattedSchema, readSchemaFixture(t, revision))
+	assert.Equal(t, unformattedSchema, readSchemaFixture(t, snapshot))
+	assert.Contains(t, stdout.String(), "Formatted 2 file(s)")
+}
+
+func TestRunFmtFlatListsSchemaFiles(t *testing.T) {
+	t.Parallel()
+
+	directory := t.TempDir()
+	path := writeSchemaFixture(t, directory, "order.pwk", unformattedSchema)
+	writeSchemaFixture(t, directory, "tidy.pwk", formattedSchema)
+
+	var stdout, stderr bytes.Buffer
+	exitCode := RunFmtWithIO(t.Context(), []string{"-l", directory}, &stdout, &stderr)
+
+	assert.Equal(t, 1, exitCode)
+	assert.Equal(t, path+"\n", stdout.String())
+}
+
+func TestRunFmtReportsInvalidSchema(t *testing.T) {
+	t.Parallel()
+
+	directory := t.TempDir()
+	path := writeSchemaFixture(t, directory, "broken.pwk", "package event\ntype {")
+
+	var stdout, stderr bytes.Buffer
+	exitCode := RunFmtWithIO(t.Context(), []string{path}, &stdout, &stderr)
+
+	assert.Equal(t, 1, exitCode)
+	assert.Contains(t, stderr.String(), "formatting")
+	assert.Equal(t, "package event\ntype {", readSchemaFixture(t, path))
 }

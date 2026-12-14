@@ -1,6 +1,6 @@
 id = "piko"
 name = "Piko"
-description = "Piko single-file component (.pk / .pkc) language support: syntax highlighting and the pikopls language server."
+description = "Piko single-file component (.pk / .pkc) language support: syntax highlighting and the pikopls language server, which also checks Periwinkle schemas (.pwk)."
 version = "0.1.0"
 schema_version = 1
 authors = ["PolitePixels Limited"]
@@ -8,7 +8,7 @@ repository = "https://github.com/piko-sh/piko"
 
 [language_servers.pikopls]
 name = "pikopls"
-languages = ["Piko"]
+languages = ["Piko", "Periwinkle"]
 
 [grammars.piko]
 repository = "file:///home/mhaddon/git/piko-sh/piko"

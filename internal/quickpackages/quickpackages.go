@@ -616,6 +616,9 @@ type typeCheckState struct {
 	// export data are checked from source every time.
 	cache *exportCache
 
+	// exports reads cached export data entries, or nil when the load has no export cache.
+	exports *exportEntryCodec
+
 	// definitionsOnly records only TypesInfo.Defs for root packages.
 	definitionsOnly bool
 
@@ -719,6 +722,7 @@ func newTypeCheckState(
 		vanished:        atomic.Bool{},
 		workers:         defaultLoadWorkers,
 		cache:           nil,
+		exports:         nil,
 		exportsWritten:  atomic.Int64{},
 		exportMu:        sync.RWMutex{},
 		registerMu:      sync.Mutex{},
@@ -880,20 +884,11 @@ func (st *typeCheckState) storeExportData(ctx context.Context, loader *loaderPkg
 //
 // Concurrency: Concurrent decodes serialise access to the shared package map.
 func (st *typeCheckState) loadFromExportData(ctx context.Context, loader *loaderPkg) bool {
-	if ctx.Err() != nil {
+	if ctx.Err() != nil || st.exports == nil {
 		return false
 	}
 
 	_, l := logger_domain.From(ctx, log)
-
-	file, err := st.openFile(loader.exportFile)
-	if err != nil {
-		l.Warn(ctx, "failed to open export file",
-			logger_domain.String(logKeyPackage, loader.PkgPath),
-			logger_domain.String(logKeyError, err.Error()),
-		)
-		return false
-	}
 
 	exportBuffer, ok := st.exportBufPool.Get().(*bytes.Buffer)
 	if !ok || exportBuffer == nil {
@@ -901,9 +896,7 @@ func (st *typeCheckState) loadFromExportData(ctx context.Context, loader *loader
 	} else {
 		exportBuffer.Reset()
 	}
-	_, err = exportBuffer.ReadFrom(file)
-	_ = file.Close()
-	if err != nil {
+	if err := st.readExportFile(loader.exportFile, exportBuffer); err != nil {
 		st.exportBufPool.Put(exportBuffer)
 		l.Warn(ctx, "failed to read export data bytes",
 			logger_domain.String(logKeyPackage, loader.PkgPath),
@@ -912,10 +905,10 @@ func (st *typeCheckState) loadFromExportData(ctx context.Context, loader *loader
 		return false
 	}
 
-	data, err := exportCachePayload(exportBuffer.Bytes())
+	data, err := st.exports.decode(exportBuffer.Bytes())
 	if err != nil {
 		st.exportBufPool.Put(exportBuffer)
-		l.Warn(ctx, "failed to read export data",
+		l.Internal(ctx, "ignoring an export cache entry that cannot be read; checking the package from source",
 			logger_domain.String(logKeyPackage, loader.PkgPath),
 			logger_domain.String(logKeyError, err.Error()),
 		)
@@ -940,6 +933,31 @@ func (st *typeCheckState) loadFromExportData(ctx context.Context, loader *loader
 	loader.TypesSizes = st.sizes
 	st.exportDecodes.Add(1)
 	return true
+}
+
+// readExportFile appends a cache entry to buffer up to one byte beyond the stored size
+// limit.
+//
+// Takes path (string) which identifies the cache file.
+// Takes buffer (*bytes.Buffer) which receives the data and must be empty on entry.
+//
+// Returns error which wraps errExportCacheEntryTooLarge when the entry exceeds the limit
+// or reports a failure to open or read the file.
+func (st *typeCheckState) readExportFile(path string, buffer *bytes.Buffer) error {
+	file, err := st.openFile(path)
+	if err != nil {
+		return fmt.Errorf("opening export file: %w", err)
+	}
+	limit := st.exports.maxStoredBytes()
+	_, err = buffer.ReadFrom(io.LimitReader(file, limit+1))
+	_ = file.Close()
+	if err != nil {
+		return fmt.Errorf("reading export file: %w", err)
+	}
+	if int64(buffer.Len()) > limit {
+		return fmt.Errorf("%w: more than %d bytes", errExportCacheEntryTooLarge, limit)
+	}
+	return nil
 }
 
 // registerExportPkg adds a loaded package to the shared export imports map so that

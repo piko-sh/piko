@@ -376,6 +376,7 @@ func initialiseGlobalServices(container *Container) {
 		globalContainer.Store(container)
 	})
 	container.installStructValidator()
+	container.configureFrameLimits()
 	container.publishRuntimeServices()
 }
 

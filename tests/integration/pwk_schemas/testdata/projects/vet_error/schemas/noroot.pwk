@@ -1,0 +1,7 @@
+package noroot
+
+schema noroot
+
+type Item record {
+    ID uint64
+}

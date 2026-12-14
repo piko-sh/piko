@@ -121,10 +121,10 @@ func TestSessionImportChangesGoListMustReport(t *testing.T) {
 	}
 	pBody := diamondFiles()["p/p.go"]
 	testCases := []struct {
+		extra   map[string]string
 		name    string
 		file    string
 		content string
-		extra   map[string]string
 	}{
 		{
 			name:    "import cycle among roots",
@@ -168,10 +168,10 @@ func TestSessionRebuildsPastItsBudgets(t *testing.T) {
 		t.Skip("loads packages with the go command")
 	}
 	testCases := []struct {
-		name    string
-		options SessionOptions
-		file    string
 		edit    func(string) string
+		name    string
+		file    string
+		options SessionOptions
 	}{
 		{
 			name:    "file set growth",

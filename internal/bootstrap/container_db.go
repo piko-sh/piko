@@ -26,6 +26,7 @@ import (
 
 	"piko.sh/piko/internal/config"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/orchestrator/orchestrator_domain"
 	"piko.sh/piko/internal/persistence"
 	"piko.sh/piko/internal/shutdown"
 	"piko.sh/piko/internal/wal/wal_domain"
@@ -66,6 +67,7 @@ func (c *Container) getOtterProvider() (*persistence.Provider, error) {
 				WALDir:            walDir,
 				SyncMode:          wal_domain.SyncModeBatched,
 				SnapshotThreshold: defaultOtterSnapshotThreshold,
+				TaskData:          c.taskDataCodec(),
 			},
 			Clock: nil,
 		})
@@ -153,4 +155,18 @@ func (c *Container) createOtterOrchestratorDAL() (any, error) {
 	}
 
 	return factory.NewOrchestratorDAL()
+}
+
+// taskDataCodec returns the configured limits on stored task payloads, results and
+// configs.
+//
+// Returns orchestrator_domain.TaskDataCodec whose zero fields use the defaults.
+func (c *Container) taskDataCodec() orchestrator_domain.TaskDataCodec {
+	build := &c.serverConfig.Build
+	return orchestrator_domain.TaskDataCodec{
+		MaxDataBytes:   deref(build.TaskDataMaxBytes, 0),
+		MaxConfigBytes: deref(build.TaskConfigMaxBytes, 0),
+		MaxDataDepth:   deref(build.TaskDataMaxDepth, 0),
+		MaxDataValues:  deref(build.TaskDataMaxValues, 0),
+	}
 }

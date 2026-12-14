@@ -90,6 +90,7 @@ func TestLiteBuilder_Integration(t *testing.T) {
 }
 
 func runLiteBuilderTestCase(t *testing.T, tc testCase) {
+	ctx := t.Context()
 	t.Helper()
 
 	specPath := filepath.Join(tc.Path, "testspec.json")
@@ -124,7 +125,8 @@ func runLiteBuilderTestCase(t *testing.T, tc testCase) {
 	}
 	require.NoError(t, err, "builder.Build() failed unexpectedly")
 
-	typeData := build.TypeData()
+	typeData, err := build.TypeData(ctx)
+	require.NoError(t, err)
 
 	goldenDir := filepath.Join(tc.Path, "golden")
 	require.NoError(t, os.MkdirAll(goldenDir, 0755))

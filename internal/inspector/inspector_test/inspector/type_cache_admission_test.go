@@ -35,6 +35,7 @@ import (
 )
 
 func TestPersistedTypeDataRoundTripIsAdmitted(t *testing.T) {
+	ctx := t.Context()
 	if testing.Short() {
 		t.Skip("skipping persisted type data round trip in short mode")
 	}
@@ -46,19 +47,23 @@ func TestPersistedTypeDataRoundTripIsAdmitted(t *testing.T) {
 	sandbox, err := safedisk.NewNoOpSandbox(cacheDirectory, safedisk.ModeReadWrite)
 	require.NoError(t, err)
 
-	cold := inspector_domain.NewTypeBuilder(config, inspector_domain.WithProvider(inspector_adapters.NewFlatBufferCache(sandbox)))
-	coldPrepared, err := cold.PrepareForBuild(t.Context(), inspector_dto.TypeBuildRequest{Config: config, Overlay: sources})
+	cold := inspector_domain.NewTypeBuilder(config, inspector_domain.WithProvider(inspector_adapters.NewBinaryTypeCache(sandbox)))
+	coldPrepared, err := cold.PrepareForBuild(t.Context(), &inspector_dto.TypeBuildRequest{Config: config, Overlay: sources})
 	require.NoError(t, err)
 	require.False(t, coldPrepared.Stats().FromDiskCache)
 
-	warm := inspector_domain.NewTypeBuilder(config, inspector_domain.WithProvider(inspector_adapters.NewFlatBufferCache(sandbox)))
-	warmPrepared, err := warm.PrepareForBuild(t.Context(), inspector_dto.TypeBuildRequest{Config: config, Overlay: sources})
+	warm := inspector_domain.NewTypeBuilder(config, inspector_domain.WithProvider(inspector_adapters.NewBinaryTypeCache(sandbox)))
+	warmPrepared, err := warm.PrepareForBuild(t.Context(), &inspector_dto.TypeBuildRequest{Config: config, Overlay: sources})
 	require.NoError(t, err)
 
 	assert.True(t, warmPrepared.Stats().FromDiskCache, "a persisted entry from the current encoder must be admitted")
 	assert.Equal(t, coldPrepared.Key(), warmPrepared.Key())
-	assert.ElementsMatch(t, slices.Collect(maps.Keys(coldPrepared.TypeData().Packages)), slices.Collect(maps.Keys(warmPrepared.TypeData().Packages)))
-	assert.Equal(t, coldPrepared.TypeData().FileToPackage, warmPrepared.TypeData().FileToPackage)
+	coldData, err := coldPrepared.TypeData(ctx)
+	require.NoError(t, err)
+	warmData, err := warmPrepared.TypeData(ctx)
+	require.NoError(t, err)
+	assert.ElementsMatch(t, slices.Collect(maps.Keys(coldData.Packages)), slices.Collect(maps.Keys(warmData.Packages)))
+	assert.Equal(t, coldData.FileToPackage, warmData.FileToPackage)
 	require.Len(t, warmPrepared.Layers(), 2)
 	assert.Equal(t, int64(2), warm.LayerStats().StoreSegmentsLoaded)
 
@@ -81,7 +86,7 @@ func TestPersistedTypeDataRoundTripIsAdmitted(t *testing.T) {
 	require.Len(t, segmentFiles, 2)
 	content, err := os.ReadFile(cacheFiles[0])
 	require.NoError(t, err)
-	assert.True(t, strings.HasPrefix(string(content), "PKTYPES5"))
+	assert.True(t, strings.HasPrefix(string(content), "PKTYPES6"))
 	assert.Less(t, int64(len(content)), segmentBytes)
 }
 
@@ -100,10 +105,10 @@ func TestStaleModuleSegmentsAreCompactedOnLoad(t *testing.T) {
 	cacheDirectory := t.TempDir()
 	sandbox, err := safedisk.NewNoOpSandbox(cacheDirectory, safedisk.ModeReadWrite)
 	require.NoError(t, err)
-	cache := inspector_adapters.NewFlatBufferCache(sandbox)
+	cache := inspector_adapters.NewBinaryTypeCache(sandbox)
 	build := func(overlay map[string][]byte) inspector_domain.TypeLayerStats {
 		builder := inspector_domain.NewTypeBuilder(config, inspector_domain.WithProvider(cache))
-		_, err := builder.PrepareForBuild(t.Context(), inspector_dto.TypeBuildRequest{Config: config, Overlay: overlay})
+		_, err := builder.PrepareForBuild(t.Context(), &inspector_dto.TypeBuildRequest{Config: config, Overlay: overlay})
 		require.NoError(t, err)
 		return builder.LayerStats()
 	}
@@ -127,7 +132,7 @@ func TestStaleModuleSegmentsAreCompactedOnLoad(t *testing.T) {
 	assert.Equal(t, current, moduleSegmentKeys(t, cache, cacheDirectory))
 }
 
-func moduleSegmentKeys(t *testing.T, cache *inspector_adapters.FlatBufferCache, directory string) []map[string]string {
+func moduleSegmentKeys(t *testing.T, cache *inspector_adapters.BinaryTypeCache, directory string) []map[string]string {
 	t.Helper()
 	entries, err := os.ReadDir(directory)
 	require.NoError(t, err)

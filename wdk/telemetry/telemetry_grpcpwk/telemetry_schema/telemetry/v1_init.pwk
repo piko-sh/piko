@@ -1,0 +1,609 @@
+// Copyright 2026 PolitePixels Limited
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// This project stands against fascism, authoritarianism, and all forms of
+// oppression. We built this to empower people, not to enable those who would
+// strip others of their rights and dignity.
+
+// Package telemetry_pwk defines the request and reply frames for the
+// piko.telemetry.v2.Telemetry/Ingest stream.
+package telemetry_pwk
+
+schema telemetry
+
+emit {
+	partial                  false
+	accessors                bytes
+	verify_on_encode_default true
+}
+
+// AnalyticsKind classifies analytics events and preserves unknown codes on read.
+@open
+type AnalyticsKind enum uint8 {
+	// Unspecified marks an event whose kind was not set.
+	Unspecified = 0
+
+	// PageView is recorded for each page request.
+	PageView = 1
+
+	// Action is recorded when a server action runs.
+	Action = 2
+
+	// Custom is an event raised by application code.
+	Custom = 3
+}
+
+// LogLevel uses the severity numbers from Go's log/slog package.
+//
+// Senders round intermediate levels down and keep the exact name in LevelName.
+// Levels below Debug map to Debug.
+@open
+type LogLevel enum int8 {
+	// Debug marks diagnostic detail.
+	Debug = -4
+
+	// Info marks routine information.
+	Info = 0
+
+	// Warn marks a condition that may need attention.
+	Warn = 4
+
+	// Error marks a failure.
+	Error = 8
+}
+
+// SpanKind is the role of a span in a trace, numbered as in OpenTelemetry.
+@open
+type SpanKind enum uint8 {
+	// Unspecified marks a span whose kind was not set.
+	Unspecified = 0
+
+	// Internal marks an operation inside one service.
+	Internal = 1
+
+	// Server marks the handling of a remote request.
+	Server = 2
+
+	// Client marks a request to a remote service.
+	Client = 3
+
+	// Producer marks the sending of a message for later processing.
+	Producer = 4
+
+	// Consumer marks the processing of a received message.
+	Consumer = 5
+}
+
+// Outcome is the result of a span, query or email delivery, numbered as OpenTelemetry
+// status codes.
+@open
+type Outcome enum uint8 {
+	// Unset marks an outcome that was not recorded.
+	Unset = 0
+
+	// Error marks a failure.
+	Error = 1
+
+	// Ok marks a success.
+	Ok = 2
+}
+
+// MetricKind is how a metric sample should be aggregated.
+@open
+type MetricKind enum uint8 {
+	// Unspecified marks a sample whose kind was not set.
+	Unspecified = 0
+
+	// Gauge is an instantaneous value.
+	Gauge = 1
+
+	// Counter is a monotonic running total.
+	Counter = 2
+
+	// Histogram is a distribution of values.
+	Histogram = 3
+
+	// Dependency is a readiness dependency check whose value is its latency.
+	Dependency = 4
+}
+
+// WorkerStatus is the state of a job or worker run, matching the task statuses of the
+// orchestrator.
+@open
+type WorkerStatus enum uint8 {
+	// Unspecified marks a run whose status was not set.
+	Unspecified = 0
+
+	// Scheduled marks a run waiting for its start time.
+	Scheduled = 1
+
+	// Pending marks a run waiting for a worker.
+	Pending = 2
+
+	// Processing marks a run in progress.
+	Processing = 3
+
+	// Retrying marks a run waiting for another attempt.
+	Retrying = 4
+
+	// Failed marks a run that did not succeed.
+	Failed = 5
+
+	// Complete marks a run that succeeded.
+	Complete = 6
+}
+
+// KeyValue stores a string property, label or attribute.
+type KeyValue record {
+	// Key is the pair's key.
+	Key string
+
+	// Value is the pair's value.
+	Value string
+}
+
+// Field pairs a key with an optional typed value.
+//
+// Field lists preserve order and allow duplicate keys.
+type Field record {
+	// Key is the field's key.
+	Key string
+
+	// Value holds the typed data, which may be explicitly null or absent.
+	Value ?value
+}
+
+// AnalyticsEvent records a page view, action or custom event.
+type AnalyticsEvent record {
+	// Kind is the event kind.
+	Kind AnalyticsKind
+
+	// TimestampMilliseconds is the event time in epoch milliseconds.
+	TimestampMilliseconds int64
+
+	// Hostname is the request host.
+	Hostname string
+
+	// URL stores the request URL without the query or fragment by default.
+	URL string
+
+	// Path is the URL path of the request.
+	Path string
+
+	// MatchedPattern is the route pattern that matched.
+	MatchedPattern string
+
+	// Method is the HTTP method.
+	Method string
+
+	// StatusCode is the HTTP response status code.
+	StatusCode int32
+
+	// DurationMilliseconds is the time taken to handle the request, in milliseconds.
+	DurationMilliseconds int64
+
+	// Referrer stores the Referer URL without the query or fragment by default.
+	Referrer string
+
+	// UserAgent stores the SHA-256 hash of the User-Agent header by default.
+	UserAgent string
+
+	// ClientIP stores the SHA-256 hash of the client IP address by default.
+	ClientIP string
+
+	// Locale is the request locale.
+	Locale string
+
+	// UserID identifies the user when the collector includes the ID.
+	UserID string
+
+	// ActionName is the name of the server action, empty for page views.
+	ActionName string
+
+	// EventName is an explicit name for custom analytics events.
+	EventName string
+
+	// RevenueAmount is the monetary amount for revenue events.
+	RevenueAmount string
+
+	// RevenueCurrency is the currency code for RevenueAmount.
+	RevenueCurrency string
+
+	// Properties holds arbitrary key and value metadata.
+	Properties []KeyValue
+}
+
+// WatchdogEvent reports a condition detected by the watchdog.
+type WatchdogEvent record {
+	// EventType names the watchdog event type.
+	EventType string
+
+	// Priority is the event priority.
+	Priority int32
+
+	// Message is the human-readable event message.
+	Message string
+
+	// TimestampMilliseconds is the event time in epoch milliseconds.
+	TimestampMilliseconds int64
+
+	// Fields holds typed key and value metadata in the order it was added.
+	Fields []Field
+}
+
+// LogLine is a single structured log record.
+type LogLine record {
+	// TimestampMilliseconds is the record time in epoch milliseconds.
+	TimestampMilliseconds int64
+
+	// Level is the log severity level.
+	Level LogLevel
+
+	// LevelName is the slog name of a level between the named members, such as INFO+2,
+	// or empty for a named level.
+	LevelName string
+
+	// Logger is the name of the logger that emitted the record.
+	Logger string
+
+	// Message is the log message text.
+	Message string
+
+	// TraceID correlates the record with a distributed trace.
+	TraceID string
+
+	// SpanID correlates the record with a trace span.
+	SpanID string
+
+	// Fields holds typed key and value metadata in the order it was added.
+	Fields []Field
+}
+
+// Span is one unit of a distributed trace.
+type Span record {
+	// TraceID is the identifier of the owning trace.
+	TraceID string
+
+	// SpanID is this span's identifier.
+	SpanID string
+
+	// ParentID is the parent span's identifier, empty for a root span.
+	ParentID string
+
+	// Service is the name of the service that produced the span.
+	Service string
+
+	// Operation is the operation the span represents.
+	Operation string
+
+	// Kind is the span kind.
+	Kind SpanKind
+
+	// StartMilliseconds is the span start time in epoch milliseconds.
+	StartMilliseconds int64
+
+	// DurationMicroseconds is the span duration in microseconds.
+	DurationMicroseconds int64
+
+	// Status is the span outcome.
+	Status Outcome
+
+	// Attributes holds typed key and value metadata in the order it was added.
+	Attributes []Field
+}
+
+// MetricPoint is one numeric sample.
+type MetricPoint record {
+	// Name is the metric name.
+	Name string
+
+	// Kind is the metric kind.
+	Kind MetricKind
+
+	// TimestampMilliseconds is the sample time in epoch milliseconds.
+	TimestampMilliseconds int64
+
+	// Value is the sampled numeric value.
+	Value float64
+
+	// Unit is the unit of measurement.
+	Unit string
+
+	// Labels holds arbitrary key and value dimensions.
+	Labels []KeyValue
+}
+
+// Breadcrumb is one log line in the trail that led up to an error.
+type Breadcrumb record {
+	// TimestampMilliseconds is the line's time in epoch milliseconds.
+	TimestampMilliseconds int64
+
+	// Category names the logger or component that wrote the line.
+	Category string
+
+	// Message is the shortened log message.
+	Message string
+
+	// Level is the line's log level.
+	Level LogLevel
+}
+
+// ErrorEvent is one error or exception occurrence.
+type ErrorEvent record {
+	// Fingerprint groups occurrences of the same error.
+	Fingerprint string
+
+	// Type is the error or exception type name.
+	Type string
+
+	// Value is the error message or value.
+	Value string
+
+	// Culprit is the code location blamed for the error.
+	Culprit string
+
+	// Level is the error severity level.
+	Level LogLevel
+
+	// LevelName is the slog name of a level between the named members, such as INFO+2,
+	// or empty for a named level.
+	LevelName string
+
+	// TimestampMilliseconds is the occurrence time in epoch milliseconds.
+	TimestampMilliseconds int64
+
+	// Release is the application release that produced the error.
+	Release string
+
+	// Environment is the deployment environment.
+	Environment string
+
+	// UserID is the affected user's identifier, empty if anonymous.
+	UserID string
+
+	// Handled reports whether the error was caught and handled.
+	Handled bool
+
+	// Stack holds the lines of the stack trace, outermost call last.
+	Stack []string
+
+	// Breadcrumbs holds the log lines that led up to the error, oldest first.
+	Breadcrumbs []Breadcrumb
+
+	// Context holds typed key and value metadata in the order it was added.
+	Context []Field
+}
+
+// ProfileMetadata describes a pprof profile sent inline or by reference.
+type ProfileMetadata record {
+	// ProfileType is the kind of profile captured (cpu, heap, and so on).
+	ProfileType string
+
+	// TimestampMilliseconds is the capture time in epoch milliseconds.
+	TimestampMilliseconds int64
+
+	// Reason describes what triggered the capture, or is empty when unknown.
+	Reason string
+
+	// SizeBytes is the original uncapped size of the profile in bytes.
+	SizeBytes int64
+
+	// ContentEncoding is the encoding of the inline blob, such as gzip.
+	ContentEncoding string
+
+	// BlobReference identifies profile bytes stored outside the batch.
+	BlobReference string
+
+	// Fields holds arbitrary key and value metadata.
+	Fields []KeyValue
+
+	// Blob is the inline compressed pprof bytes, bounded by the frame size cap.
+	Blob []byte
+}
+
+// WorkerEvent records a job or worker lifecycle event.
+type WorkerEvent record {
+	// EventID is this record's unique identifier.
+	EventID string
+
+	// RunID correlates the records of one run.
+	RunID string
+
+	// ParentID links a run to its chain or batch parent.
+	ParentID string
+
+	// Category identifies a job_run, attempt, transition, chain, batch, dlq or worker.
+	Category string
+
+	// Queue is the queue the work was drawn from.
+	Queue string
+
+	// Worker is the name of the worker that handled the run.
+	Worker string
+
+	// Status is the run status.
+	Status WorkerStatus
+
+	// Attempt is the retry attempt number.
+	Attempt int32
+
+	// TimestampMilliseconds is the record time in epoch milliseconds.
+	TimestampMilliseconds int64
+
+	// DurationMilliseconds is the run duration in milliseconds.
+	DurationMilliseconds int64
+
+	// Error is the failure message, empty on success.
+	Error string
+
+	// Attributes holds arbitrary key and value metadata.
+	Attributes []KeyValue
+}
+
+// QueryStatistic aggregates execution time and row counts for a database query.
+type QueryStatistic record {
+	// Connection is the name of the connection that ran the query.
+	Connection string
+
+	// Statement is the SQL or a normalised fingerprint of it.
+	Statement string
+
+	// Operation is the query operation (select, insert, and so on).
+	Operation string
+
+	// Status is the query outcome.
+	Status Outcome
+
+	// Error is the failure message, empty on success.
+	Error string
+
+	// TimestampMilliseconds is the observation time in epoch milliseconds.
+	TimestampMilliseconds int64
+
+	// DurationMilliseconds is the total duration over Calls executions, in milliseconds.
+	DurationMilliseconds int64
+
+	// Rows is the total row count over Calls executions.
+	Rows int64
+
+	// Calls is how many executions this record aggregates.
+	Calls int64
+
+	// Attributes holds arbitrary key and value metadata.
+	Attributes []KeyValue
+}
+
+// EmailEvent records a change in the delivery status of one message.
+type EmailEvent record {
+	// MessageID correlates the records of one message.
+	MessageID string
+
+	// Provider is the name of the mail provider.
+	Provider string
+
+	// Template is the template the message was rendered from.
+	Template string
+
+	// Recipient is the message recipient address.
+	Recipient string
+
+	// Subject is the message subject line.
+	Subject string
+
+	// Event names the transition, such as queued, sent, delivered or bounced.
+	Event string
+
+	// Status is the delivery outcome.
+	Status Outcome
+
+	// Error is the failure message, empty on success.
+	Error string
+
+	// TimestampMilliseconds is the observation time in epoch milliseconds.
+	TimestampMilliseconds int64
+
+	// Attributes holds arbitrary key and value metadata.
+	Attributes []KeyValue
+}
+
+// TelemetryBatch groups events from one client into a stream request.
+@root
+type TelemetryBatch record {
+	// SiteID identifies the originating Piko site.
+	SiteID string
+
+	// APIKey authenticates the batch.
+	APIKey string
+
+	// Source names the producing subsystem.
+	Source string
+
+	// SentAtMilliseconds records when the client sealed the batch in Unix milliseconds.
+	SentAtMilliseconds int64
+
+	// Sequence counts batches sealed by the client across stream reconnections.
+	Sequence int64
+
+	// Analytics holds the analytics events in the frame.
+	Analytics []AnalyticsEvent
+
+	// Watchdog holds the watchdog events in the frame.
+	Watchdog []WatchdogEvent
+
+	// Logs holds the log lines in the frame.
+	Logs []LogLine
+
+	// Spans holds the trace spans in the frame.
+	Spans []Span
+
+	// Metrics holds the metric points in the frame.
+	Metrics []MetricPoint
+
+	// Errors holds the error events in the frame.
+	Errors []ErrorEvent
+
+	// Profiles holds the captured profiles in the frame.
+	Profiles []ProfileMetadata
+
+	// Workers holds the worker events in the frame.
+	Workers []WorkerEvent
+
+	// QueryStatistics holds the query observations in the frame.
+	QueryStatistics []QueryStatistic
+
+	// Emails holds the email events in the frame.
+	Emails []EmailEvent
+
+	// InstanceID identifies the emitting process among sibling replicas of the same
+	// service, stable for the process lifetime.
+	InstanceID string
+
+	// Hostname is the emitting machine's hostname, empty when it could not be resolved.
+	Hostname string
+
+	// ServiceName is the emitting service's name.
+	ServiceName string
+
+	// ServiceVersion is the emitting build's version.
+	ServiceVersion string
+
+	// Environment is the deployment environment ("production", "staging"), empty when
+	// unset.
+	Environment string
+
+	// Region names the cloud region of the emitting service when available.
+	Region string
+
+	// StartedAtMilliseconds is when the emitting process started, in epoch milliseconds.
+	StartedAtMilliseconds int64
+
+	// PID is the emitting process's operating-system identifier.
+	PID int32
+}
+
+// IngestAck is the server's single response after the client half-closes the stream.
+@root
+type IngestAck record {
+	// OK reports whether ingestion succeeded.
+	OK bool
+
+	// Frames is the number of frames the server accepted.
+	Frames int64
+
+	// Events is the number of events the server accepted.
+	Events int64
+
+	// Message is an optional human-readable status message.
+	Message string
+}

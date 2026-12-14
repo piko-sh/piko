@@ -8,7 +8,7 @@ require (
 	piko.sh/goastutil v0.2.0
 	piko.sh/piko v0.0.0
 	piko.sh/piko/wdk/browser v0.0.0
-	piko.sh/safedisk v0.3.0
+	piko.sh/safedisk v0.4.0
 )
 
 require (
@@ -35,8 +35,6 @@ require (
 	github.com/gobwas/pool v0.2.1 // indirect
 	github.com/gobwas/ws v1.4.0 // indirect
 	github.com/google/btree v1.1.3 // indirect
-	github.com/google/flatbuffers v25.12.19+incompatible // indirect
-	github.com/google/uuid v1.6.0 // indirect
 	github.com/klauspost/compress v1.20.4 // indirect
 	github.com/kr/text v0.2.0 // indirect
 	github.com/lucasb-eyer/go-colorful v1.4.1 // indirect
@@ -62,8 +60,10 @@ require (
 	golang.org/x/tools v0.53.1-0.20261126161324-9b1bd87ef490 // indirect
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 	piko.sh/json v0.1.1 // indirect
-	piko.sh/safeconv v0.1.0 // indirect
+	piko.sh/periwinkle v0.4.1 // indirect
+	piko.sh/periwinkle/zstd v0.4.1 // indirect
+	piko.sh/safeconv v0.2.0 // indirect
 	piko.sh/sharded v0.2.0 // indirect
 	piko.sh/stablepool v0.3.0 // indirect
-	piko.sh/vectormaths v0.4.0 // indirect
+	piko.sh/vectormaths v0.6.0 // indirect
 )

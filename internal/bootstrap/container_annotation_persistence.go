@@ -19,6 +19,7 @@
 package bootstrap
 
 import (
+	"context"
 	"fmt"
 	"path/filepath"
 
@@ -28,6 +29,8 @@ import (
 	"piko.sh/piko/internal/generator/generator_adapters"
 	"piko.sh/piko/internal/generator/generator_domain"
 	"piko.sh/piko/internal/logger/logger_domain"
+	"piko.sh/piko/internal/shutdown"
+	"piko.sh/safeconv"
 	"piko.sh/safedisk"
 )
 
@@ -44,6 +47,15 @@ type AnnotationCacheLimits struct {
 
 	// MaxEntryBytes limits the size of an entry eligible for persistence.
 	MaxEntryBytes int64
+
+	// MaxStringBytes limits one string inside an entry frame when positive.
+	MaxStringBytes uint32
+
+	// MaxDepth limits how deeply an entry frame may nest when positive.
+	MaxDepth uint32
+
+	// DisableCompression stores entries as plain frames. Entries are compressed by default.
+	DisableCompression bool
 }
 
 // WithAnnotationCacheLimits bounds the annotation results one-shot builds and development
@@ -59,10 +71,10 @@ func WithAnnotationCacheLimits(limits AnnotationCacheLimits) Option {
 	}
 }
 
-// storeOptions returns the entry store options the limits set.
+// storeOptions selects the annotation store's size and compression settings.
 //
-// Returns []coordinator_adapters.DiskAnnotationEntryStoreOption which holds one option
-// per positive field.
+// Returns []coordinator_adapters.DiskAnnotationEntryStoreOption which applies
+// positive storage limits and disables compression when requested.
 func (limits AnnotationCacheLimits) storeOptions() []coordinator_adapters.DiskAnnotationEntryStoreOption {
 	var options []coordinator_adapters.DiskAnnotationEntryStoreOption
 	if limits.MaxEntries > 0 {
@@ -74,7 +86,41 @@ func (limits AnnotationCacheLimits) storeOptions() []coordinator_adapters.DiskAn
 	if limits.MaxEntryBytes > 0 {
 		options = append(options, coordinator_adapters.WithMaxAnnotationEntryBytes(limits.MaxEntryBytes))
 	}
+	if limits.DisableCompression {
+		options = append(options, coordinator_adapters.WithAnnotationEntryCompression(false))
+	}
 	return options
+}
+
+// frameLimits selects the verification limits for persisted annotation entries.
+//
+// Returns coordinator_adapters.FrameLimits which uses defaults for zero fields.
+func (limits AnnotationCacheLimits) frameLimits() coordinator_adapters.FrameLimits {
+	return coordinator_adapters.FrameLimits{
+		MaxEntryBytes:  limits.MaxEntryBytes,
+		MaxStringBytes: int64(limits.MaxStringBytes),
+		MaxDepth:       limits.MaxDepth,
+	}
+}
+
+// effectiveAnnotationCacheLimits fills unset annotation limits from the build settings.
+//
+// Explicit limits and DisableCompression take precedence.
+//
+// Returns AnnotationCacheLimits which combines both sources.
+func (c *Container) effectiveAnnotationCacheLimits() AnnotationCacheLimits {
+	limits := c.annotationCacheLimits
+	build := &c.serverConfig.Build
+	if limits.MaxStringBytes == 0 {
+		limits.MaxStringBytes = safeconv.IntToUint32(max(deref(build.AnnotationCacheMaxStringBytes, 0), 0))
+	}
+	if limits.MaxDepth == 0 {
+		limits.MaxDepth = safeconv.IntToUint32(max(deref(build.AnnotationCacheMaxDepth, 0), 0))
+	}
+	if !limits.DisableCompression {
+		limits.DisableCompression = !deref(build.AnnotationCacheCompression, true)
+	}
+	return limits
 }
 
 // annotationPersistence selects the annotation cache for this container.
@@ -129,9 +175,12 @@ func (c *Container) createAnnotationPersistence(baseDir, identity string) (*coor
 	if err != nil {
 		return nil, fmt.Errorf("creating the annotation cache sandbox: %w", err)
 	}
-	store, err := coordinator_adapters.NewDiskAnnotationEntryStore(cache, identity, c.annotationCacheLimits.storeOptions()...)
+	store, err := coordinator_adapters.NewDiskAnnotationEntryStore(cache, identity, c.effectiveAnnotationCacheLimits().storeOptions()...)
 	if err != nil {
 		return nil, fmt.Errorf("creating the annotation entry store: %w", err)
 	}
+	shutdown.Register(c.GetAppContext(), "AnnotationEntryStore", func(context.Context) error {
+		return store.Close()
+	})
 	return coordinator_domain.PersistAnnotations(store)
 }

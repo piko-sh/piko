@@ -201,14 +201,14 @@ func TestDecodeCollectionBlob_HandlesEmptyAndCorruptBlobs(t *testing.T) {
 		wantErr bool
 	}{
 		{name: "an empty blob decodes to nothing", blob: nil, wantErr: false},
-		{name: "a corrupt blob is rejected", blob: []byte("not a flatbuffer"), wantErr: true},
+		{name: "a corrupt blob is rejected", blob: []byte("not a periwinkle buffer"), wantErr: true},
 	}
 
 	for _, testCase := range testCases {
 		t.Run(testCase.name, func(t *testing.T) {
 			t.Parallel()
 
-			items, err := runtime.DecodeCollectionBlob[facadeTestPage](testCase.blob)
+			items, err := runtime.DecodeCollectionBlob[facadeTestPage](t.Context(), testCase.blob)
 
 			if testCase.wantErr {
 				require.Error(t, err)
@@ -342,7 +342,7 @@ func TestStaticCollectionLookups_ReportUnknownCollections(t *testing.T) {
 	t.Run("GetAllCollectionItems", func(t *testing.T) {
 		t.Parallel()
 
-		items, err := runtime.GetAllCollectionItems(collectionName)
+		items, err := runtime.GetAllCollectionItems(t.Context(), collectionName)
 
 		require.Error(t, err)
 		assert.Nil(t, items)

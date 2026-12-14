@@ -34,8 +34,7 @@ import (
 
 const (
 	bodyRefreshPagePath = "/project/pages/index.pk"
-
-	bodyRefreshPage = `<template><p>{{ state.Title }}</p></template>
+	bodyRefreshPage     = `<template><p>{{ state.Title }}</p></template>
 <script type="application/x-go">
 package main
 
@@ -50,7 +49,6 @@ func Render(r *piko.RequestData, props piko.NoProps) (Response, piko.Metadata, e
 }
 </script>
 `
-
 	movesPage = `<template><p>{{ state.Body }}</p></template>
 <script type="application/x-go">
 package main

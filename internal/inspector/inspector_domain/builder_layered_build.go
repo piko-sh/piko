@@ -111,14 +111,14 @@ func WithoutTypeLayers() TypeBuilderOption {
 
 // planLayers decides whether a build is layered and splits its packages.
 //
-// Takes request (inspector_dto.TypeBuildRequest) which carries the configuration.
+// Takes request (*inspector_dto.TypeBuildRequest) which carries the configuration.
 // Takes loadedPackages ([]*packages.Package) which are the loaded root packages.
 //
 // Returns *layerPlan which is the split, or nil when the build encodes its whole closure.
 // Returns builderLayerEncoder which encodes the layers, or nil with a nil plan.
 func (m *TypeBuilder) planLayers(
 	ctx context.Context,
-	request inspector_dto.TypeBuildRequest,
+	request *inspector_dto.TypeBuildRequest,
 	loadedPackages []*packages.Package,
 ) (*layerPlan, builderLayerEncoder) {
 	if m.layeringDisabled {
@@ -158,7 +158,7 @@ func (m *TypeBuilder) planLayers(
 // buildLayeredFromSource combines the external store view with the memoised module layer.
 //
 // Takes cacheKey (string) which identifies the build.
-// Takes request (inspector_dto.TypeBuildRequest) which carries the configuration and
+// Takes request (*inspector_dto.TypeBuildRequest) which carries the configuration and
 // overlay.
 // Takes plan (*layerPlan) which holds the split.
 // Takes layerEncoder (builderLayerEncoder) which encodes what the store and memo lack.
@@ -170,12 +170,12 @@ func (m *TypeBuilder) planLayers(
 func (m *TypeBuilder) buildLayeredFromSource(
 	ctx context.Context,
 	cacheKey string,
-	request inspector_dto.TypeBuildRequest,
+	request *inspector_dto.TypeBuildRequest,
 	plan *layerPlan,
 	layerEncoder builderLayerEncoder,
 	timings buildTimings,
 ) (*PreparedTypes, error) {
-	encodeStart := time.Now()
+	encodeStart := m.clock.Now()
 	view, viewCounts, err := m.viewFor(ctx, plan, layerEncoder)
 	if err != nil {
 		return nil, err
@@ -185,10 +185,10 @@ func (m *TypeBuilder) buildLayeredFromSource(
 		return nil, err
 	}
 	validateDuration := viewCounts.validateDuration + moduleCounts.validateDuration
-	encodeDuration := time.Since(encodeStart) - validateDuration
+	encodeDuration := m.clock.Now().Sub(encodeStart) - validateDuration
 
-	merged := mergeLayers(view, module)
-	querier := newLazyTypeQuerier(request.Overlay, merged, request.Config)
+	stacked := stackLayers(view, module)
+	querier := newLazyTypeQuerier(request.Overlay, stacked, request.Config)
 	querier.layers = newQuerierLayers(view, module)
 	stats := inspector_dto.BuildStats{
 		GoListInvocations:   timings.loaded.stats.GoListInvocations,
@@ -204,7 +204,7 @@ func (m *TypeBuilder) buildLayeredFromSource(
 		ValidateDuration:    validateDuration,
 		FromDiskCache:       false,
 	}
-	return newLayeredPreparedTypes(cacheKey, merged, querier, stats, preparedLayers{
+	return newLayeredPreparedTypes(cacheKey, stacked, querier, stats, preparedLayers{
 		view:       view,
 		module:     module,
 		moduleKeys: moduleKeys,
@@ -215,13 +215,13 @@ func (m *TypeBuilder) buildLayeredFromSource(
 // layeredFromCache composes a persisted layered entry with its base view from the store.
 //
 // Takes cacheKey (string) which identifies the build.
-// Takes request (inspector_dto.TypeBuildRequest) which supplies the overlay and
+// Takes request (*inspector_dto.TypeBuildRequest) which supplies the overlay and
 // configuration.
 // Takes entry (*inspector_dto.TypeCacheEntry) which is the admitted module-layer entry.
 //
 // Returns *PreparedTypes which holds the build, or nil when the store lacks one of the
 // entry's external packages.
-func (m *TypeBuilder) layeredFromCache(ctx context.Context, cacheKey string, request inspector_dto.TypeBuildRequest, entry *inspector_dto.TypeCacheEntry) *PreparedTypes {
+func (m *TypeBuilder) layeredFromCache(ctx context.Context, cacheKey string, request *inspector_dto.TypeBuildRequest, entry *inspector_dto.TypeCacheEntry) *PreparedTypes {
 	ctx, l := logger_domain.From(ctx, log)
 	if err := m.ensureStoreLoaded(ctx, entry.StoreKey, slices.Collect(maps.Keys(entry.ModulePackageKeys))); err != nil {
 		return nil
@@ -235,15 +235,15 @@ func (m *TypeBuilder) layeredFromCache(ctx context.Context, cacheKey string, req
 		l.Internal(ctx, "[INSPECTOR] CACHE MISS: the module encode memo lacks packages the entry needs.")
 		return nil
 	}
-	merged := mergeLayers(view, module)
-	querier := newLazyTypeQuerier(request.Overlay, merged, request.Config)
+	stacked := stackLayers(view, module)
+	querier := newLazyTypeQuerier(request.Overlay, stacked, request.Config)
 	querier.layers = newQuerierLayers(view, module)
 	stats := inspector_dto.BuildStats{
-		GoListInvocations: 0, PackagesEncoded: 0, PackagesReused: len(merged.Packages), OverlayFilesParsed: 0,
+		GoListInvocations: 0, PackagesEncoded: 0, PackagesReused: stacked.Len(), OverlayFilesParsed: 0,
 		ParseDuration: 0, LoadDuration: 0, EncodeDuration: 0, ValidateDuration: 0, FromDiskCache: true,
 		ExportDecodes: 0, PackagesTypeChecked: 0, FromSession: false,
 	}
-	return newLayeredPreparedTypes(cacheKey, merged, querier, stats, preparedLayers{
+	return newLayeredPreparedTypes(cacheKey, stacked, querier, stats, preparedLayers{
 		view:       view,
 		module:     module,
 		moduleKeys: entry.ModulePackageKeys,
@@ -284,7 +284,7 @@ func (m *TypeBuilder) layersFromStore(cacheKey string, entry *inspector_dto.Type
 // one of them.
 func (m *TypeBuilder) moduleLayerFromMemo(cacheKey string, entry *inspector_dto.TypeCacheEntry) *TypeLayer {
 	m.store.shard(entry.StoreKey)
-	layerPackages := make(map[string]*inspector_dto.Package, len(entry.ModulePackageKeys))
+	layerPackages := make(map[string]*PackageHandle, len(entry.ModulePackageKeys))
 	for path, key := range entry.ModulePackageKeys {
 		encoded, ok := m.moduleMemo.get(key)
 		if !ok || encoded == nil {
@@ -292,26 +292,37 @@ func (m *TypeBuilder) moduleLayerFromMemo(cacheKey string, entry *inspector_dto.
 		}
 		layerPackages[path] = encoded
 	}
-	return newTypeLayer(layerModule, cacheKey, layerPackages, m.layerCounters)
+	return newTypeLayerFromHandles(layerModule, cacheKey, layerPackages, m.layerCounters)
 }
 
-// cacheEntryFor creates a manifest of external packages and module encoding keys for
-// providers with a type store. Other providers receive the full package closure.
+// cacheEntryFor prepares a build for the persistent cache.
 //
-// Takes request (inspector_dto.TypeBuildRequest) which identifies the module root.
-// Takes prepared (*PreparedTypes) which is the build.
+// Layered builds backed by a type store need only the external package paths and module
+// encoding keys. Other builds include all packages.
 //
-// Returns inspector_dto.TypeCacheEntry which is the entry to save.
-func (m *TypeBuilder) cacheEntryFor(request inspector_dto.TypeBuildRequest, prepared *PreparedTypes) inspector_dto.TypeCacheEntry {
-	entry := newCacheEntry(request, prepared.typeData)
+// Takes request (*inspector_dto.TypeBuildRequest) which identifies the module root.
+// Takes prepared (*PreparedTypes) which supplies the build data.
+//
+// Returns inspector_dto.TypeCacheEntry which holds the entry to save.
+// Returns error when the full package set cannot be materialised.
+func (m *TypeBuilder) cacheEntryFor(ctx context.Context, request *inspector_dto.TypeBuildRequest, prepared *PreparedTypes) (inspector_dto.TypeCacheEntry, error) {
+	storeBacked := m.store.provider != nil && prepared.layers.view != nil && prepared.layers.module != nil
+	typeData := typeDataFromPackages(map[string]*inspector_dto.Package{})
+	if !storeBacked {
+		var err error
+		typeData, err = prepared.TypeData(ctx)
+		if err != nil {
+			return inspector_dto.TypeCacheEntry{}, err
+		}
+	}
+	entry := newCacheEntry(request, typeData)
 	entry.ReplaceDirectories = prepared.replaceDirectories
 	entry.ReplaceDirectoriesRecorded = prepared.replaceDirectoriesRecorded
-	if m.store.provider == nil || prepared.layers.view == nil || prepared.layers.module == nil {
-		return entry
+	if !storeBacked {
+		return entry, nil
 	}
-	entry.TypeData = typeDataFromPackages(map[string]*inspector_dto.Package{})
 	entry.StoreKey = prepared.layers.storeKey
-	entry.ExternalPackages = slices.Sorted(maps.Keys(prepared.layers.view.packages))
+	entry.ExternalPackages = slices.Sorted(prepared.layers.view.packages.Paths())
 	entry.ModulePackageKeys = prepared.layers.moduleKeys
-	return entry
+	return entry, nil
 }

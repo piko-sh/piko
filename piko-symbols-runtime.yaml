@@ -15,4 +15,6 @@ packages:
   - piko.sh/piko/wdk/logger
   - piko.sh/piko/wdk/maths
   - piko.sh/piko/wdk/runtime
+  - piko.sh/piko/wdk/schema
+  - piko.sh/periwinkle/wire
   - piko.sh/safeconv

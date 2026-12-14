@@ -265,6 +265,9 @@ func graphFromListing(ctx context.Context, listed []goListPkg, config *packages.
 
 	state := newTypeCheckState(fileSet, sizes, config.Overlay, options.typeCheckSlots(), options.RecordDefinitionsOnly)
 	state.workers = workers
+	if cache != nil {
+		state.exports = cache.exports
+	}
 	if options.readSource != nil {
 		state.readFile = options.readSource
 	}

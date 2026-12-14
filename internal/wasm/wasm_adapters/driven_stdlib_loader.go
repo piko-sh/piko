@@ -19,78 +19,201 @@
 package wasm_adapters
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"iter"
+	"maps"
+	"slices"
+	"sync"
 
+	"piko.sh/piko/internal/inspector/inspector_domain"
 	"piko.sh/piko/internal/inspector/inspector_dto"
 	"piko.sh/piko/internal/wasm/wasm_domain"
 )
 
 var (
+	// errStdlibLoadFuncMissing reports a loader built without a load function.
+	errStdlibLoadFuncMissing = errors.New("no load function configured and no preloaded data")
+
+	// errStdlibDecoderMissing reports a loader built without a decoder.
+	errStdlibDecoderMissing = errors.New("no decoder configured")
+
+	// errStdlibDecoderReturnedNothing reports a decoder that returned no package set.
+	errStdlibDecoderReturnedNothing = errors.New("decoder returned no packages")
+
 	_ wasm_domain.StdlibLoaderPort = (*stdlibLoader)(nil)
+
+	_ wasm_domain.StdlibTypes = (*stdlibTypes)(nil)
 )
 
-// stdlibLoader loads standard library type data from an embedded FlatBuffer. It
-// implements StdlibLoaderPort.
+// stdlibLoader loads standard library types from an embedded bundle.
 type stdlibLoader struct {
-	// data holds the cached stdlib type information; nil until Load is called.
-	data *inspector_dto.TypeData
+	// data caches the bundled types after the first successful load.
+	data wasm_domain.StdlibTypes
 
 	// loadFunc returns the raw stdlib type data; nil means preloaded data is used.
 	loadFunc func() ([]byte, error)
 
-	// decoder converts raw bytes into TypeData; nil causes Load to fail.
-	decoder func([]byte) (*inspector_dto.TypeData, error)
+	// decoder opens the bundle as a package set.
+	//
+	// Returns inspector_domain.PackageSet which provides the bundled packages.
+	// Returns error when decoding fails.
+	decoder func([]byte) (inspector_domain.PackageSet, error)
 
 	// packageList holds the standard library package import paths.
 	packageList []string
+
+	// mu synchronises concurrent access to data and packageList.
+	mu sync.RWMutex
 }
 
 // StdlibLoaderOption configures how the standard library loader behaves.
 type StdlibLoaderOption func(*stdlibLoader)
 
-// Load returns the pre-bundled stdlib TypeData.
+// Load caches the first successfully decoded set of standard library packages.
 //
-// Returns *inspector_dto.TypeData which contains the standard library type information.
-// Returns error when no load function is configured, no decoder is configured, or loading
-// or decoding fails.
-func (l *stdlibLoader) Load() (*inspector_dto.TypeData, error) {
+// Returns wasm_domain.StdlibTypes which provides the cached types.
+// Returns error when the loader or decoder is missing, fails or returns no package set.
+//
+// Concurrency: Concurrent calls may load and decode the bundle in parallel. Successful
+// calls share the first cached result.
+func (l *stdlibLoader) Load() (wasm_domain.StdlibTypes, error) {
+	l.mu.RLock()
 	if l.data != nil {
-		return l.data, nil
+		cached := l.data
+		l.mu.RUnlock()
+		return cached, nil
+	}
+	loadFunc := l.loadFunc
+	decoder := l.decoder
+	l.mu.RUnlock()
+
+	if loadFunc == nil {
+		return nil, errStdlibLoadFuncMissing
 	}
 
-	if l.loadFunc == nil {
-		return nil, errors.New("no load function configured and no preloaded data")
-	}
-
-	rawData, err := l.loadFunc()
+	rawData, err := loadFunc()
 	if err != nil {
 		return nil, fmt.Errorf("failed to load stdlib data: %w", err)
 	}
 
-	if l.decoder == nil {
-		return nil, errors.New("no decoder configured")
+	if decoder == nil {
+		return nil, errStdlibDecoderMissing
 	}
 
-	data, err := l.decoder(rawData)
+	data, err := decoder(rawData)
 	if err != nil {
 		return nil, fmt.Errorf("failed to decode stdlib data: %w", err)
 	}
 
-	l.data = data
-	l.packageList = make([]string, 0, len(data.Packages))
-	for packagePath := range data.Packages {
-		l.packageList = append(l.packageList, packagePath)
+	if data == nil {
+		return nil, fmt.Errorf("failed to decode stdlib data: %w", errStdlibDecoderReturnedNothing)
 	}
 
-	return l.data, nil
+	types := newStdlibTypes(data)
+	packageList := slices.Collect(types.Paths())
+
+	l.mu.Lock()
+	if l.data != nil {
+		cached := l.data
+		l.mu.Unlock()
+		return cached, nil
+	}
+	l.data = types
+	l.packageList = packageList
+	l.mu.Unlock()
+
+	return types, nil
 }
 
-// GetPackageList returns the list of standard library packages.
+// GetPackageList returns the cached import paths without loading the bundle.
 //
-// Returns []string which contains the package import paths.
+// Returns []string which is nil until a load succeeds.
+//
+// Concurrency: Callers may read the shared slice during Load but must not modify it.
 func (l *stdlibLoader) GetPackageList() []string {
-	return l.packageList
+	l.mu.RLock()
+	list := l.packageList
+	l.mu.RUnlock()
+	return list
+}
+
+// stdlibTypes looks up standard library types in a package set.
+type stdlibTypes struct {
+	// packages serves the decoded packages.
+	packages inspector_domain.PackageSet
+}
+
+// Lookup finds a bundled package and decodes it on first use.
+//
+// Takes packagePath (string) which is the import path.
+//
+// Returns *inspector_dto.Package which is the shared read-only package, or nil.
+// Returns bool which is false if the package is missing or cannot be decoded.
+func (s *stdlibTypes) Lookup(ctx context.Context, packagePath string) (*inspector_dto.Package, bool) {
+	return s.packages.Lookup(ctx, packagePath)
+}
+
+// Has reports whether a package is bundled at an import path without decoding it.
+//
+// Takes packagePath (string) which is the import path.
+//
+// Returns bool which is true when the package is bundled.
+func (s *stdlibTypes) Has(packagePath string) bool {
+	_, found := s.packages.Handle(packagePath)
+	return found
+}
+
+// Paths yields the import path of every bundled package.
+//
+// Returns iter.Seq[string] which yields the paths in no fixed order.
+func (s *stdlibTypes) Paths() iter.Seq[string] {
+	return s.packages.Paths()
+}
+
+// FindTypeAcrossPackages finds the first usable declaration in import path order.
+//
+// Packages that fail to decode do not hide matches in other packages.
+//
+// Takes typeName (string) which is the unqualified type name.
+//
+// Returns packagePath (string) which is the declaring package's import path.
+// Returns namedType (*inspector_dto.Type) which is the shared declaration, or nil.
+// Returns found (bool) which reports whether a usable declaration was found.
+func (s *stdlibTypes) FindTypeAcrossPackages(ctx context.Context, typeName string) (packagePath string, namedType *inspector_dto.Type, found bool) {
+	declaring := make(map[string]*inspector_domain.PackageHandle)
+	for candidatePath, handle := range s.packages.Handles() {
+		if handle.HasNamedType(typeName) {
+			declaring[candidatePath] = handle
+		}
+	}
+	for _, candidatePath := range slices.Sorted(maps.Keys(declaring)) {
+		pkg, ok := declaring[candidatePath].Package(ctx)
+		if !ok {
+			continue
+		}
+		if namedType, found = pkg.NamedTypes[typeName]; found {
+			return candidatePath, namedType, true
+		}
+	}
+	return "", nil, false
+}
+
+// Packages returns the underlying standard library package set.
+//
+// Returns inspector_domain.PackageSet which callers may share for read-only access.
+func (s *stdlibTypes) Packages() inspector_domain.PackageSet {
+	return s.packages
+}
+
+// newStdlibTypes exposes bundled packages to the WASM runtime.
+//
+// Takes packages (inspector_domain.PackageSet) which may decode packages on demand.
+//
+// Returns wasm_domain.StdlibTypes which shares the supplied package set.
+func newStdlibTypes(packages inspector_domain.PackageSet) wasm_domain.StdlibTypes {
+	return &stdlibTypes{packages: packages}
 }
 
 // WithLoadFunc sets a custom function to load the raw stdlib data. Use it for testing or
@@ -105,12 +228,13 @@ func WithLoadFunc(loadFunction func() ([]byte, error)) StdlibLoaderOption {
 	}
 }
 
-// WithDecoder sets a custom decoder for the standard library data.
+// WithDecoder selects the decoder for the standard library bundle.
 //
-// Takes decodeFunction (func(...)) which converts raw bytes into type data.
+// Takes decodeFunction (func([]byte) (inspector_domain.PackageSet, error)) which opens
+// the bundle and must support concurrent calls to Load.
 //
-// Returns StdlibLoaderOption which configures the loader to use the custom decoder.
-func WithDecoder(decodeFunction func([]byte) (*inspector_dto.TypeData, error)) StdlibLoaderOption {
+// Returns StdlibLoaderOption which installs the decoder.
+func WithDecoder(decodeFunction func([]byte) (inspector_domain.PackageSet, error)) StdlibLoaderOption {
 	return func(l *stdlibLoader) {
 		l.decoder = decodeFunction
 	}

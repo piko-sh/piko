@@ -19,32 +19,43 @@
 package collection_domain
 
 import (
+	"context"
 	"sync/atomic"
+
+	"piko.sh/piko/internal/collection/collection_dto"
 )
 
 // MockCollectionItemsLoader is a test double for CollectionItemsLoaderPort that returns
 // zero values from nil function fields and tracks call counts atomically.
 type MockCollectionItemsLoader struct {
-	// GetAllItemsFunc is the function called by GetAllItems.
-	GetAllItemsFunc func(collectionName string) ([]map[string]any, error)
+	// GetItemMetadataFunc supplies the result for a metadata lookup.
+	//
+	// Takes collectionName (string) which identifies the collection.
+	// Takes slug (string) which identifies the item.
+	//
+	// Returns collection_dto.ItemMetadata which reads the item's metadata.
+	// Returns error when the lookup fails.
+	GetItemMetadataFunc func(ctx context.Context, collectionName, slug string) (collection_dto.ItemMetadata, error)
 
-	// GetAllItemsCallCount tracks how many times GetAllItems was called.
-	GetAllItemsCallCount atomic.Int64
+	// GetItemMetadataCallCount tracks how many times GetItemMetadata was called.
+	GetItemMetadataCallCount atomic.Int64
 }
 
 var (
 	_ CollectionItemsLoaderPort = (*MockCollectionItemsLoader)(nil)
 )
 
-// GetAllItems delegates to GetAllItemsFunc if set.
+// GetItemMetadata delegates to GetItemMetadataFunc if set.
 //
 // Takes collectionName (string) which identifies the collection by name.
+// Takes slug (string) which identifies the item.
 //
-// Returns (nil, nil) if GetAllItemsFunc is nil.
-func (m *MockCollectionItemsLoader) GetAllItems(collectionName string) ([]map[string]any, error) {
-	m.GetAllItemsCallCount.Add(1)
-	if m.GetAllItemsFunc != nil {
-		return m.GetAllItemsFunc(collectionName)
+// Returns collection_dto.ItemMetadata which is the callback result, or nil by default.
+// Returns error which is the callback error, or nil by default.
+func (m *MockCollectionItemsLoader) GetItemMetadata(ctx context.Context, collectionName, slug string) (collection_dto.ItemMetadata, error) {
+	m.GetItemMetadataCallCount.Add(1)
+	if m.GetItemMetadataFunc != nil {
+		return m.GetItemMetadataFunc(ctx, collectionName, slug)
 	}
 	return nil, nil
 }

@@ -7,7 +7,7 @@ require (
 	github.com/testcontainers/testcontainers-go v0.45.0
 	piko.sh/piko v0.0.0
 	piko.sh/piko/wdk/db/db_engine_mysql v0.0.0
-	piko.sh/safeconv v0.1.0
+	piko.sh/safeconv v0.2.0
 )
 
 require (
@@ -39,7 +39,6 @@ require (
 	github.com/go-ole/go-ole v1.3.0 // indirect
 	github.com/go-text/typesetting v0.3.4 // indirect
 	github.com/google/btree v1.1.3 // indirect
-	github.com/google/flatbuffers v25.12.19+incompatible // indirect
 	github.com/google/uuid v1.6.0 // indirect
 	github.com/klauspost/compress v1.20.4 // indirect
 	github.com/lithammer/shortuuid/v3 v3.0.7 // indirect
@@ -89,12 +88,14 @@ require (
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 	piko.sh/goastutil v0.2.0 // indirect
 	piko.sh/json v0.1.1 // indirect
+	piko.sh/periwinkle v0.4.1 // indirect
+	piko.sh/periwinkle/zstd v0.4.1 // indirect
 	piko.sh/piko/wdk/db/db_provider_seagull v0.0.0 // indirect
-	piko.sh/safedisk v0.3.0 // indirect
+	piko.sh/safedisk v0.4.0 // indirect
 	piko.sh/sharded v0.2.0 // indirect
 	piko.sh/stablepool v0.3.0 // indirect
-	piko.sh/vectormaths v0.4.0 // indirect
-	seagull.sh/seagull v0.0.0-alpha.8 // indirect
+	piko.sh/vectormaths v0.6.0 // indirect
+	seagull.sh/seagull v0.0.0-alpha.9 // indirect
 )
 
 replace (

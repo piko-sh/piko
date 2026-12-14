@@ -286,7 +286,7 @@ func TestTypeInspectorConfigIsAppliedForTheEffectiveResolverOnEveryBuild(t *test
 	var mu sync.Mutex
 	var applied []inspector_dto.Config
 	builder := &MockTypeInspectorBuilder{
-		PrepareTypesFunc: func(_ context.Context, request inspector_dto.TypeBuildRequest) (TypeInspectorPort, error) {
+		PrepareTypesFunc: func(_ context.Context, request *inspector_dto.TypeBuildRequest) (TypeInspectorPort, error) {
 			mu.Lock()
 			defer mu.Unlock()
 			applied = append(applied, request.Config)

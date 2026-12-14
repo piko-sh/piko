@@ -60,6 +60,9 @@ type options struct {
 	// memoryLimit is the parsed --memory-limit setting.
 	memoryLimit lsp_domain.MemoryLimitSetting
 
+	// schemaLimits holds the --schema-check-timeout and --max-schema-* limits.
+	schemaLimits lsp_domain.SchemaDocumentLimits
+
 	// idleRelease is the --idle-release period.
 	idleRelease time.Duration
 
@@ -169,6 +172,11 @@ func parseOptions(args []string, usage io.Writer) (options, error) {
 	flags.StringVar(&memoryLimit, "memory-limit", "auto", "Go soft memory limit: auto (scaled to the workspace), off, or a size such as 1GiB; ignored when GOMEMLIMIT is set")
 	flags.Int64Var(&parsed.maxMessageBytes, "max-message-bytes", lsp_adapters.DefaultMaxMessageBytes, "Largest LSP message body accepted from an editor, in bytes")
 	flags.DurationVar(&parsed.editMaxWait, "edit-max-wait", lsp_domain.DefaultMaxEditAnalysisWait, "Longest a burst of edits holds back its analysis (negative leaves it unbounded)")
+	flags.DurationVar(&parsed.schemaLimits.CheckTimeout, "schema-check-timeout", lsp_domain.DefaultSchemaCheckTimeout, "Longest one schema (.pwk) check and regeneration may run")
+	flags.IntVar(&parsed.schemaLimits.MaxConcurrentChecks, "max-schema-checks", lsp_domain.DefaultMaxConcurrentSchemaChecks, "Maximum schema checks that run at the same time")
+	flags.IntVar(&parsed.schemaLimits.MaxOpenDocuments, "max-schema-documents", lsp_domain.DefaultMaxOpenSchemaDocuments, "Maximum open schema documents kept in memory")
+	flags.IntVar(&parsed.schemaLimits.MaxDocumentBytes, "max-schema-document-bytes", lsp_domain.DefaultMaxSchemaDocumentBytes, "Largest open schema document accepted, in bytes")
+	flags.Int64Var(&parsed.schemaLimits.MaxTotalBytes, "max-schema-total-bytes", lsp_domain.DefaultMaxTotalSchemaDocumentBytes, "Largest combined size of all open schema documents, in bytes")
 
 	if err := flags.Parse(args); err != nil {
 		return options{}, fmt.Errorf("parsing the command line: %w", err)
@@ -209,6 +217,11 @@ func validateNumericFlags(parsed *options) error {
 		{name: "--max-message-bytes", value: parsed.maxMessageBytes, low: 1, high: maxMessageBytes},
 		{name: "--gopls-max-children", value: int64(parsed.goplsMaxChildren), low: 0, high: maxCount},
 		{name: "--gopls-max-overlays", value: int64(parsed.goplsMaxOverlays), low: 0, high: maxCount},
+		{name: "--schema-check-timeout", value: int64(parsed.schemaLimits.CheckTimeout), low: 1, high: int64(maxSchemaCheckTimeout)},
+		{name: "--max-schema-checks", value: int64(parsed.schemaLimits.MaxConcurrentChecks), low: 1, high: maxCount},
+		{name: "--max-schema-documents", value: int64(parsed.schemaLimits.MaxOpenDocuments), low: 1, high: maxCount},
+		{name: "--max-schema-document-bytes", value: int64(parsed.schemaLimits.MaxDocumentBytes), low: 1, high: maxMessageBytes},
+		{name: "--max-schema-total-bytes", value: parsed.schemaLimits.MaxTotalBytes, low: 1, high: maxSchemaTotalBytes},
 	}
 	for _, check := range checks {
 		if check.value < check.low || check.value > check.high {

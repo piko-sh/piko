@@ -50,6 +50,7 @@ import (
 	"piko.sh/piko/internal/logger/logger_domain"
 	"piko.sh/piko/internal/resolver/resolver_adapters"
 	"piko.sh/piko/internal/resolver/resolver_domain"
+	"piko.sh/piko/internal/search/search_adapters"
 	"piko.sh/piko/internal/search/search_domain"
 	"piko.sh/piko/internal/seo/seo_adapters"
 	"piko.sh/piko/internal/shutdown"
@@ -177,10 +178,8 @@ func (c *Container) createAnnotatorServiceInstance(
 		annotator_domain.WithGoSourceTree(c.sourceIndexTree))...), nil
 }
 
-// loadGlobalTranslationKeys returns the union of project-level translation keys across
-// every locale, which the annotator uses to validate T() calls at compile time. It reads
-// the i18n source JSON directly (rather than the built FlatBuffer) so validation always
-// reflects the keys the developer authored, never lagging a build behind.
+// loadGlobalTranslationKeys collects translation keys across all locales from the
+// project's source JSON.
 //
 // Returns map[string]struct{} which holds the global keys, or nil when no translations
 // are available so global key validation is skipped rather than producing false warnings.
@@ -508,14 +507,9 @@ func (c *Container) getCoordinatorOptions() []coordinator_domain.CoordinatorOpti
 	if err == nil {
 		opts = append(opts, coordinator_domain.WithBaseDirSandbox(baseDirSandbox))
 	}
-	opts = append(opts, coordinator_domain.WithAnnotationPersistence(c.annotationPersistence(baseDir)))
-
-	diagnosticOutput := c.coordinatorDiagnosticOutputOverride
-	if diagnosticOutput == nil {
-		diagnosticOutput = coordinator_adapters.NewCLIDiagnosticOutput()
-	}
 	opts = append(opts,
-		coordinator_domain.WithDiagnosticOutput(diagnosticOutput),
+		coordinator_domain.WithAnnotationPersistence(c.annotationPersistence(baseDir)),
+		coordinator_domain.WithDiagnosticOutput(c.diagnosticOutput()),
 	)
 
 	return opts
@@ -846,7 +840,7 @@ func (c *Container) createPageOutputReuse(serverConfig *ServerConfig, sandboxes 
 // Returns generator_domain.CollectionEmitterPort which stages collection data files.
 func (*Container) createCollectionEmitter(resolver resolver_domain.ResolverPort) generator_domain.CollectionEmitterPort {
 	return generator_adapters.NewDrivenCollectionEmitter(
-		collection_adapters.NewFlatBufferEncoder(),
+		collection_adapters.NewPeriwinkleEncoder(),
 		resolver.GetModuleName(),
 	)
 }
@@ -858,9 +852,8 @@ func (*Container) createCollectionEmitter(resolver resolver_domain.ResolverPort)
 // Returns generator_domain.SearchIndexEmitterPort which stages search index data.
 func (*Container) createSearchIndexEmitter(resolver resolver_domain.ResolverPort) generator_domain.SearchIndexEmitterPort {
 	return generator_adapters.NewDrivenSearchIndexEmitter(
-		search_domain.NewIndexBuilder(),
+		search_domain.NewIndexBuilder(search_adapters.NewPeriwinkleIndexEncoder()),
 		resolver.GetModuleName(),
-		config.ManifestFormat,
 	)
 }
 
@@ -1076,14 +1069,12 @@ func (c *Container) createDefaultTypeInspectorManager() {
 	if err != nil {
 		l.Warn(ctx, "Type inspector disk cache unavailable (read-only filesystem?); continuing without it, so type inspection recomputes instead of caching",
 			logger_domain.String("cacheDir", cacheDir), logger_domain.Error(err))
-	} else if c.typeDataProvider != nil {
-		provider = c.typeDataProvider(cacheSandbox)
 	} else {
-		provider, err = createTypeDataProviderFromConfig(cacheSandbox, c.typeCacheRetentionPolicy(), c.typeCacheMaxFileBytes())
-		if err != nil {
-			c.typeInspectorBuilderErr = fmt.Errorf("creating type data provider: %w", err)
-			return
-		}
+		binaryCache := inspector_adapters.NewBinaryTypeCache(cacheSandbox,
+			inspector_adapters.WithBinaryTypeCacheRetention(c.typeCacheRetentionPolicy()),
+			inspector_adapters.WithBinaryTypeCacheCompression(c.typeCacheCompression()))
+		shutdown.Register(c.GetAppContext(), "TypeDataCache", func(context.Context) error { return binaryCache.Close() })
+		provider = binaryCache
 	}
 
 	resolver, err := c.newChainedModuleResolver()
@@ -1142,7 +1133,10 @@ func (c *Container) typeInspectorConfig(baseDir string, moduleName string) inspe
 		MaxGoListOutputBytes: deref(c.serverConfig.Build.TypeLoadMaxGoListOutputBytes, 0),
 		LoadWorkers:          deref(c.serverConfig.Build.TypeLoadWorkers, 0),
 		MaxExportCacheBytes:  deref(c.serverConfig.Build.TypeExportCacheMaxBytes, 0),
+		MaxExportEntryBytes:  deref(c.serverConfig.Build.TypeLoadMaxExportEntryBytes, 0),
 		DisableListingCache:  deref(c.serverConfig.Build.TypeLoadDisableListingCache, false),
+
+		DisableExportCacheCompression: !c.typeCacheCompression(),
 	}
 }
 
@@ -1185,9 +1179,7 @@ func (c *Container) createDefaultCollectionService() {
 	initHybridCache(c)
 }
 
-// GetSearchService returns the search service, initialising it if needed. The search
-// service provides full-text search functionality for static collections using pre-built
-// FlatBuffer search indexes.
+// GetSearchService initialises the static collection search service on first use.
 //
 // Returns collection_domain.SearchServicePort which is the search service.
 // Returns error when the search service cannot be initialised.
@@ -1210,7 +1202,10 @@ func (c *Container) createDefaultSearchService() {
 	}
 
 	l.Internal(ctx, "Creating default SearchService...")
-	c.searchService = collection_domain.NewSearchService()
+	c.searchService = collection_domain.NewSearchService(collection_domain.WithSearchQueryLimits(
+		deref(c.serverConfig.Build.SearchMaxQueryBytes, 0),
+		deref(c.serverConfig.Build.SearchMaxQueryTerms, 0),
+	))
 }
 
 // SetSearchService sets a custom search service implementation. This is typically used
@@ -1320,17 +1315,20 @@ func (c *Container) typeCacheMaxFileBytes() int64 {
 	return deref(c.serverConfig.Build.TypeCacheMaxFileBytes, 0)
 }
 
-// createTypeDataProviderFromConfig creates a FlatBuffer type data provider.
+// typeCacheCompression reports whether persisted type cache files are compressed.
 //
-// Takes sandbox (safedisk.Sandbox) which provides safe file system access.
-// Takes policy (inspector_adapters.TypeCacheRetentionPolicy) which bounds the cache
-// directory.
-// Takes maxFileBytes (int64) which limits the bytes read from each cache file. A
-// non-positive limit keeps the default.
+// Returns bool which is the configured setting, true by default.
+func (c *Container) typeCacheCompression() bool {
+	return deref(c.serverConfig.Build.TypeCacheCompression, true)
+}
+
+// diagnosticOutput returns where build and schema diagnostics are printed.
 //
-// Returns inspector_domain.TypeDataProvider which is the configured provider.
-// Returns error when creation fails.
-func createTypeDataProviderFromConfig(sandbox safedisk.Sandbox, policy inspector_adapters.TypeCacheRetentionPolicy, maxFileBytes int64) (inspector_domain.TypeDataProvider, error) {
-	return inspector_adapters.NewFlatBufferCache(sandbox, inspector_adapters.WithFlatBufferCacheRetention(policy),
-		inspector_adapters.WithFlatBufferCacheMaxFileBytes(maxFileBytes)), nil
+// Returns coordinator_domain.DiagnosticOutputPort which is the override when one is set,
+// or the terminal output.
+func (c *Container) diagnosticOutput() coordinator_domain.DiagnosticOutputPort {
+	if c.coordinatorDiagnosticOutputOverride != nil {
+		return c.coordinatorDiagnosticOutputOverride
+	}
+	return coordinator_adapters.NewCLIDiagnosticOutput()
 }

@@ -16,11 +16,7 @@
 // oppression. We built this to empower people, not to enable those who would
 // strip others of their rights and dignity.
 
-// Package ast_adapters encodes template trees as FlatBuffers and caches them in memory
-// and on disk.
-//
-// [EncodeAnnotatedTemplate] includes diagnostics and partial invocations and rejects
-// annotation fields the format cannot represent.
+// Package ast_adapters encodes template trees and caches them in memory and on disk.
 //
 // The cache supports concurrent access. A memory miss reads through to disk. A failed
 // disk write invalidates the memory entry.

@@ -76,3 +76,95 @@ func TestTypeUniverseFilesAreRelevantCoreSources(t *testing.T) {
 	assert.True(t, classifier.IsRelevant("go.sum"))
 	assert.Equal(t, []string{"/project", "/project/vendor"}, classifier.ModuleWatchDirs())
 }
+
+func TestSchemaFilesAreRelevantCoreSources(t *testing.T) {
+	t.Parallel()
+
+	layout := fixtureLayout(false)
+	layout.BaseDir = "/project"
+	classifier := sourceset_domain.NewClassifier(layout)
+
+	testCases := []struct {
+		relPath string
+		want    bool
+	}{
+		{relPath: "schemas/order.pwk", want: true},
+		{relPath: "schemas/billing/invoice/v1_invoice.pwk", want: true},
+		{relPath: "schemas\\billing\\invoice.pwk", want: true},
+		{relPath: "schemas/ORDER.PWK", want: false},
+		{relPath: "schemas/billing/.periwinkle-snapshot.pwk", want: false},
+		{relPath: "schemas/billing/.piko-schema-options", want: false},
+		{relPath: "schemas/_draft.pwk", want: false},
+		{relPath: "schemas/_old/order.pwk", want: true},
+		{relPath: "schemas/_shared/money.pwk", want: true},
+		{relPath: "schemas/_shared/_draft.pwk", want: false},
+		{relPath: "schemas/.git/order.pwk", want: false},
+		{relPath: "schemas/testdata/order.pwk", want: false},
+		{relPath: "schemas/billing/testdata/order.pwk", want: false},
+		{relPath: "schemas/order.pwk~", want: false},
+		{relPath: "schemas/.#order.pwk", want: false},
+		{relPath: "pages/order.pwk", want: false},
+		{relPath: "order.pwk", want: false},
+		{relPath: "schemas/notes.txt", want: false},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.relPath, func(t *testing.T) {
+			t.Parallel()
+			assert.Equal(t, testCase.want, classifier.IsSchemaSource(testCase.relPath), "IsSchemaSource")
+			assert.Equal(t, testCase.want, classifier.IsRelevant(testCase.relPath), "IsRelevant")
+			assert.Equal(t, testCase.want, classifier.IsCoreSource(testCase.relPath), "IsCoreSource")
+		})
+	}
+}
+
+func TestIsSchemaSource_RejectsPathsOutsideTheProject(t *testing.T) {
+	t.Parallel()
+
+	layout := fixtureLayout(false)
+	layout.BaseDir = "/project"
+	classifier := sourceset_domain.NewClassifier(layout)
+
+	assert.False(t, classifier.IsSchemaSource("../schemas/order.pwk"))
+	assert.True(t, classifier.IsRelevant("schemas/order/order.go"), "generated Go next to a schema is a Go source")
+}
+
+func TestSchemaFilesAreIgnoredWithoutASchemasDirectory(t *testing.T) {
+	t.Parallel()
+
+	layout := fixtureLayout(false)
+	layout.BaseDir = "/project"
+	layout.Schemas = ""
+	classifier := sourceset_domain.NewClassifier(layout)
+
+	assert.False(t, classifier.IsSchemaSource("schemas/order.pwk"))
+	assert.False(t, classifier.IsRelevant("schemas/order.pwk"))
+}
+
+func TestSchemaPackageKey(t *testing.T) {
+	t.Parallel()
+
+	testCases := []struct {
+		schemas string
+		relPath string
+		want    string
+	}{
+		{schemas: "schemas", relPath: "schemas/order.pwk", want: "schemas/order"},
+		{schemas: "schemas", relPath: "schemas\\billing\\invoice.pwk", want: "schemas/billing"},
+		{schemas: "./schemas/", relPath: "schemas/order.pwk", want: "schemas/order"},
+		{schemas: "/project/schemas", relPath: "schemas/order.pwk", want: "schemas/order"},
+		{schemas: "/project/schemas", relPath: "schemas/billing/v1_invoice.pwk", want: "schemas/billing"},
+		{schemas: "schemas", relPath: "pages/order.pwk", want: "pages/order.pwk"},
+		{schemas: "schemas", relPath: "schemas\\_shared\\money.pwk", want: "schemas/_shared/money.pwk"},
+	}
+	for _, testCase := range testCases {
+		t.Run(testCase.schemas+"/"+testCase.relPath, func(t *testing.T) {
+			t.Parallel()
+			layout := fixtureLayout(false)
+			layout.BaseDir = "/project"
+			layout.Schemas = testCase.schemas
+			classifier := sourceset_domain.NewClassifier(layout)
+
+			assert.Equal(t, testCase.want, classifier.SchemaPackageKey(testCase.relPath))
+		})
+	}
+}

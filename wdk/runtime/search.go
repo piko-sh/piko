@@ -24,9 +24,9 @@ import (
 	"context"
 	"reflect"
 
-	"piko.sh/json"
 	"piko.sh/piko/internal/bootstrap/runtimeservices"
 	"piko.sh/piko/internal/collection/collection_domain"
+	"piko.sh/piko/internal/collection/collection_dto"
 	"piko.sh/piko/internal/search/search_dto"
 	"piko.sh/piko/internal/templater/templater_dto"
 	"piko.sh/piko/wdk/logger"
@@ -37,11 +37,6 @@ const (
 	// is willing to build. It guards against a misconfigured backend returning a
 	// pathologically long result set.
 	maxHydratedSearchResults = 10_000
-
-	// maxHydratedSearchItemBytes caps the JSON size of a single SearchResult item during
-	// hydration. Real items are a few KB; the cap exists so a single oversized payload
-	// cannot OOM the interpreted render path.
-	maxHydratedSearchItemBytes = 1 << 20
 
 	// logAttrTargetType is the attribute key used across hydrateSearchResultsReflect's
 	// diagnostic logs; pulled into a constant so the log shape stays consistent.
@@ -278,17 +273,15 @@ func makeEmptySearchResultSlice(tType reflect.Type) reflect.Value {
 	return reflect.MakeSlice(reflect.SliceOf(searchResultReflectType(tType)), 0, 0)
 }
 
-// hydrateSearchResultsReflect converts domain search results into a reflect.Value of type
-// []SearchResult[T] via JSON round-trip.
+// hydrateSearchResultsReflect converts search hits into typed results for the interpreter.
 //
-// Truncates to maxHydratedSearchResults to prevent a runaway backend from forcing an
-// unbounded reflect allocation in the interpreted hot path.
+// Only the first maxHydratedSearchResults hits are considered. Hits whose metadata
+// does not fit the requested type are skipped.
 //
-// Takes domainResults ([]collection_domain.SearchResult) which are the raw hits from the
-// search service.
-// Takes tType (reflect.Type) which is the instantiated type argument.
+// Takes domainResults ([]collection_domain.SearchResult) which holds the search hits.
+// Takes tType (reflect.Type) which identifies the item type T.
 //
-// Returns a reflect.Value wrapping []SearchResult[T].
+// Returns reflect.Value which holds a slice of SearchResult[T].
 func hydrateSearchResultsReflect(ctx context.Context, domainResults []collection_domain.SearchResult, tType reflect.Type) reflect.Value {
 	_, l := logger.From(ctx, log)
 	if len(domainResults) > maxHydratedSearchResults {
@@ -302,24 +295,8 @@ func hydrateSearchResultsReflect(ctx context.Context, domainResults []collection
 	slice := reflect.MakeSlice(reflect.SliceOf(searchResultType), 0, len(domainResults))
 	for index, domainResult := range domainResults {
 		itemPtr := reflect.New(tType)
-		rawBytes, err := json.Marshal(domainResult.Item)
-		if err != nil {
-			l.Warn(ctx, "Marshalling search item failed; skipping",
-				logger.String(logAttrTargetType, tType.String()),
-				logger.Int("index", index),
-				logger.Error(err))
-			continue
-		}
-		if len(rawBytes) > maxHydratedSearchItemBytes {
-			l.Warn(ctx, "Search item exceeds size limit; skipping",
-				logger.String(logAttrTargetType, tType.String()),
-				logger.Int("index", index),
-				logger.Int("encoded_bytes", len(rawBytes)),
-				logger.Int("limit_bytes", maxHydratedSearchItemBytes))
-			continue
-		}
-		if err := json.Unmarshal(rawBytes, itemPtr.Interface()); err != nil {
-			l.Warn(ctx, "Unmarshalling search item failed; skipping",
+		if err := hydrateSearchItem(domainResult.Item, itemPtr.Elem()); err != nil {
+			l.Warn(ctx, "Converting search item failed; skipping",
 				logger.String(logAttrTargetType, tType.String()),
 				logger.Int("index", index),
 				logger.Error(err))
@@ -344,7 +321,7 @@ func convertSearchResults[T any](domainResults []collection_domain.SearchResult)
 	results := make([]SearchResult[T], 0, len(domainResults))
 	for _, domainResult := range domainResults {
 		var item T
-		if err := collection_domain.ConvertSearchResultToType(domainResult.Item, &item); err != nil {
+		if err := hydrateSearchItem(domainResult.Item, reflect.ValueOf(&item).Elem()); err != nil {
 			continue
 		}
 
@@ -355,6 +332,20 @@ func convertSearchResults[T any](domainResults []collection_domain.SearchResult)
 		})
 	}
 	return results
+}
+
+// hydrateSearchItem fills a typed item straight from a search result's stored metadata.
+//
+// Takes item (collection_dto.ItemMetadata) which reads the result's metadata, or nil when
+// the search service returned none.
+// Takes target (reflect.Value) which is the settable item to fill.
+//
+// Returns error when the metadata does not fit the item's type.
+func hydrateSearchItem(item collection_dto.ItemMetadata, target reflect.Value) error {
+	if item == nil {
+		return nil
+	}
+	return item.Into(target)
 }
 
 // convertSearchFields converts runtime SearchField values to search_dto SearchField

@@ -214,13 +214,14 @@ func (b *prodDaemonBuilder) buildFinalDaemon(ctx context.Context) (daemon_domain
 	}
 
 	lifecycleService, err := b.c.createLifecycleService(roleProductionServe, &lifecycleServiceConfig{
-		InitialEntryPoints:      nil,
-		PathsConfig:             NewLifecyclePathsConfig(&b.c.serverConfig),
-		WatcherAdapter:          nil,
-		InterpretedOrchestrator: nil,
-		DevEventNotifier:        nil,
-		Publisher:               nil,
-		Clock:                   nil,
+		InitialEntryPoints:       nil,
+		PathsConfig:              NewLifecyclePathsConfig(&b.c.serverConfig),
+		WatcherAdapter:           nil,
+		InterpretedOrchestrator:  nil,
+		DevEventNotifier:         nil,
+		SchemaDiagnosticNotifier: nil,
+		Publisher:                nil,
+		Clock:                    nil,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("failed to create lifecycle service: %w", err)
@@ -274,6 +275,8 @@ func (b *prodDaemonBuilder) bootstrapASTCacheService() (ast_domain.ASTCacheServi
 			config.PikoInternalPath,
 			config.L2CacheDirName,
 		),
+		MaxPruneEntries:    deref(serverConfig.Build.ASTCacheMaxPruneEntries, 0),
+		DisableCompression: !deref(serverConfig.Build.ASTCacheCompression, true),
 	}
 	service, err := ast_adapters.NewASTCacheService(astCacheConfig)
 	if err != nil {

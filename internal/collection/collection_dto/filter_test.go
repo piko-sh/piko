@@ -22,6 +22,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
 )
 
@@ -79,9 +80,7 @@ func TestApplyFilter_Equals(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			result := applyFilter(item, tt.filter)
-			if result != tt.expected {
-				t.Errorf("Expected %v, got %v", tt.expected, result)
-			}
+			assert.Equal(t, tt.expected, result)
 		})
 	}
 }
@@ -132,9 +131,7 @@ func TestApplyFilter_Comparison(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			result := applyFilter(item, tt.filter)
-			if result != tt.expected {
-				t.Errorf("Expected %v, got %v", tt.expected, result)
-			}
+			assert.Equal(t, tt.expected, result)
 		})
 	}
 }
@@ -185,9 +182,7 @@ func TestApplyFilter_StringOperations(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			result := applyFilter(item, tt.filter)
-			if result != tt.expected {
-				t.Errorf("Expected %v, got %v", tt.expected, result)
-			}
+			assert.Equal(t, tt.expected, result)
 		})
 	}
 }
@@ -228,9 +223,7 @@ func TestApplyFilter_In(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			result := applyFilter(item, tt.filter)
-			if result != tt.expected {
-				t.Errorf("Expected %v, got %v", tt.expected, result)
-			}
+			assert.Equal(t, tt.expected, result)
 		})
 	}
 }
@@ -265,9 +258,7 @@ func TestApplyFilter_Exists(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			result := applyFilter(item, tt.filter)
-			if result != tt.expected {
-				t.Errorf("Expected %v, got %v", tt.expected, result)
-			}
+			assert.Equal(t, tt.expected, result)
 		})
 	}
 }
@@ -289,9 +280,7 @@ func TestApplyFilterGroup_AND(t *testing.T) {
 	}
 
 	result := ApplyFilterGroup(item, group)
-	if !result {
-		t.Error("Expected item to match AND filter group")
-	}
+	assert.True(t, result, "Expected item to match AND filter group")
 
 	groupFail := &FilterGroup{
 		Filters: []Filter{
@@ -302,9 +291,7 @@ func TestApplyFilterGroup_AND(t *testing.T) {
 	}
 
 	result = ApplyFilterGroup(item, groupFail)
-	if result {
-		t.Error("Expected item NOT to match AND filter group with failing condition")
-	}
+	assert.False(t, result, "Expected item NOT to match AND filter group with failing condition")
 }
 
 func TestApplyFilterGroup_OR(t *testing.T) {
@@ -322,9 +309,7 @@ func TestApplyFilterGroup_OR(t *testing.T) {
 	}
 
 	result := ApplyFilterGroup(item, group)
-	if !result {
-		t.Error("Expected item to match OR filter group (one condition true)")
-	}
+	assert.True(t, result, "Expected item to match OR filter group (one condition true)")
 
 	groupFail := &FilterGroup{
 		Filters: []Filter{
@@ -335,9 +320,7 @@ func TestApplyFilterGroup_OR(t *testing.T) {
 	}
 
 	result = ApplyFilterGroup(item, groupFail)
-	if result {
-		t.Error("Expected item NOT to match OR filter group with all failing conditions")
-	}
+	assert.False(t, result, "Expected item NOT to match OR filter group with all failing conditions")
 }
 
 func TestApplyFilterGroup_Empty(t *testing.T) {
@@ -346,9 +329,7 @@ func TestApplyFilterGroup_Empty(t *testing.T) {
 	})
 
 	result := ApplyFilterGroup(item, nil)
-	if !result {
-		t.Error("Expected nil filter group to match")
-	}
+	assert.True(t, result, "Expected nil filter group to match")
 
 	emptyGroup := &FilterGroup{
 		Filters: []Filter{},
@@ -356,9 +337,7 @@ func TestApplyFilterGroup_Empty(t *testing.T) {
 	}
 
 	result = ApplyFilterGroup(item, emptyGroup)
-	if !result {
-		t.Error("Expected empty filter group to match")
-	}
+	assert.True(t, result, "Expected empty filter group to match")
 }
 
 func TestCompareFuzzy(t *testing.T) {
@@ -382,9 +361,7 @@ func TestCompareFuzzy(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			got := compareFuzzy(tt.fieldVal, tt.searchVal)
-			if got != tt.expected {
-				t.Errorf("compareFuzzy(%v, %v) = %v, want %v", tt.fieldVal, tt.searchVal, got, tt.expected)
-			}
+			assert.Equal(t, tt.expected, got, "compareFuzzy(%v, %v)", tt.fieldVal, tt.searchVal)
 		})
 	}
 }
@@ -428,9 +405,7 @@ func TestApplyFilter_FuzzyMatch(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			got := applyFilter(item, tt.filter)
-			if got != tt.expected {
-				t.Errorf("applyFilter fuzzy = %v, want %v", got, tt.expected)
-			}
+			assert.Equal(t, tt.expected, got, "applyFilter fuzzy")
 		})
 	}
 }
@@ -468,9 +443,7 @@ func TestCompareGreaterThan(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			got := compareGreaterThan(tt.a, tt.b)
-			if got != tt.expected {
-				t.Errorf("compareGreaterThan(%v, %v) = %v, want %v", tt.a, tt.b, got, tt.expected)
-			}
+			assert.Equal(t, tt.expected, got, "compareGreaterThan(%v, %v)", tt.a, tt.b)
 		})
 	}
 }
@@ -504,17 +477,12 @@ func TestToFloat64(t *testing.T) {
 			t.Parallel()
 			got := toFloat64(tt.input)
 			if tt.wantNil {
-				if got != nil {
-					t.Errorf("toFloat64(%v) = %v, want nil", tt.input, *got)
-				}
+				assert.Nil(t, got, "toFloat64(%v) want nil", tt.input)
 				return
 			}
 			require.NotNil(t, got, "toFloat64(%v) = nil, want %v", tt.input, tt.wantVal)
 
-			diff := *got - tt.wantVal
-			if diff < -0.01 || diff > 0.01 {
-				t.Errorf("toFloat64(%v) = %v, want %v", tt.input, *got, tt.wantVal)
-			}
+			assert.InDelta(t, tt.wantVal, *got, 0.01, "toFloat64(%v)", tt.input)
 		})
 	}
 }
@@ -543,13 +511,9 @@ func TestToTime(t *testing.T) {
 			t.Parallel()
 			got := toTime(tt.input)
 			if tt.wantNil {
-				if got != nil {
-					t.Errorf("toTime(%v) = %v, want nil", tt.input, got)
-				}
+				assert.Nil(t, got, "toTime(%v) want nil", tt.input)
 			} else {
-				if got == nil {
-					t.Errorf("toTime(%v) = nil, want non-nil", tt.input)
-				}
+				assert.NotNil(t, got, "toTime(%v) want non-nil", tt.input)
 			}
 		})
 	}
@@ -573,9 +537,7 @@ func TestCompareContains_NonStringValues(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			got := compareContains(tt.fieldVal, tt.searchVal)
-			if got != tt.expected {
-				t.Errorf("compareContains(%v, %v) = %v, want %v", tt.fieldVal, tt.searchVal, got, tt.expected)
-			}
+			assert.Equal(t, tt.expected, got, "compareContains(%v, %v)", tt.fieldVal, tt.searchVal)
 		})
 	}
 }
@@ -598,9 +560,7 @@ func TestCompareStartsWith_NonStringValues(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			got := compareStartsWith(tt.fieldVal, tt.searchVal)
-			if got != tt.expected {
-				t.Errorf("compareStartsWith(%v, %v) = %v, want %v", tt.fieldVal, tt.searchVal, got, tt.expected)
-			}
+			assert.Equal(t, tt.expected, got, "compareStartsWith(%v, %v)", tt.fieldVal, tt.searchVal)
 		})
 	}
 }
@@ -623,9 +583,7 @@ func TestCompareEndsWith_NonStringValues(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			got := compareEndsWith(tt.fieldVal, tt.searchVal)
-			if got != tt.expected {
-				t.Errorf("compareEndsWith(%v, %v) = %v, want %v", tt.fieldVal, tt.searchVal, got, tt.expected)
-			}
+			assert.Equal(t, tt.expected, got, "compareEndsWith(%v, %v)", tt.fieldVal, tt.searchVal)
 		})
 	}
 }
@@ -635,9 +593,7 @@ func TestApplyFilter_UnknownOperator(t *testing.T) {
 
 	item := createTestItem("1", map[string]any{"title": "Hello"})
 	got := applyFilter(item, Filter{Field: "title", Operator: "unknown", Value: "Hello"})
-	if got {
-		t.Error("expected unknown operator to return false")
-	}
+	assert.False(t, got, "expected unknown operator to return false")
 }
 
 func TestApplyFilter_ExistsNonBoolValue(t *testing.T) {
@@ -645,7 +601,5 @@ func TestApplyFilter_ExistsNonBoolValue(t *testing.T) {
 
 	item := createTestItem("1", map[string]any{"title": "Hello"})
 	got := applyFilter(item, Filter{Field: "title", Operator: FilterOpExists, Value: "not-a-bool"})
-	if got {
-		t.Error("expected FilterOpExists with non-bool value to return false")
-	}
+	assert.False(t, got, "expected FilterOpExists with non-bool value to return false")
 }

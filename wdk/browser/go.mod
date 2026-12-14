@@ -31,7 +31,7 @@ require (
 	go.uber.org/goleak v1.3.0
 	piko.sh/json v0.1.1
 	piko.sh/piko v0.0.0
-	piko.sh/safedisk v0.3.0
+	piko.sh/safedisk v0.4.0
 )
 
 require (
@@ -69,7 +69,7 @@ require (
 	golang.org/x/sys v0.50.0 // indirect
 	golang.org/x/tools v0.53.1-0.20261126161324-9b1bd87ef490 // indirect
 	piko.sh/goastutil v0.2.0 // indirect
-	piko.sh/safeconv v0.1.0 // indirect
+	piko.sh/safeconv v0.2.0 // indirect
 	piko.sh/sharded v0.2.0 // indirect
 	piko.sh/stablepool v0.3.0 // indirect
 )

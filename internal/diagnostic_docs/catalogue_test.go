@@ -43,12 +43,14 @@ var (
 		"internal/ast/ast_domain/diagnostic_codes.go",
 		"internal/annotator/annotator_dto/diagnostic_codes.go",
 		"internal/pagecontract/pagecontract_dto/diagnostic_codes.go",
+		"internal/schemagen/schemagen_dto/diagnostic.go",
 	}
 	emittingTrees = []string{
 		"internal/ast",
 		"internal/annotator",
 		"internal/cssinliner",
 		"internal/generator",
+		"internal/schemagen",
 	}
 	indirectSeverities = map[string]string{
 		"T016": "ast_domain/expression_features.go sets the code after building an error diagnostic",
@@ -61,11 +63,13 @@ var (
 		"R002": "the code emitter writes the error into generated code",
 	}
 	severityNames = map[string]Severity{
-		"Error":   SeverityError,
-		"Warning": SeverityWarning,
-		"Info":    SeverityInfo,
+		"Error":           SeverityError,
+		"Warning":         SeverityWarning,
+		"Info":            SeverityInfo,
+		"SeverityError":   SeverityError,
+		"SeverityWarning": SeverityWarning,
 	}
-	severityPackages = map[string]bool{"ast_domain": true, "pagecontract_dto": true}
+	severityPackages = map[string]bool{"ast_domain": true, "pagecontract_dto": true, "schemagen_dto": true}
 )
 
 func TestCatalogueMatchesConstants(t *testing.T) {
@@ -184,8 +188,12 @@ func codeConstants(t *testing.T) map[string]string {
 			for _, spec := range general.Specs {
 				value, isValue := spec.(*ast.ValueSpec)
 				require.True(t, isValue)
+				if !strings.HasPrefix(value.Names[0].Name, "Code") {
+					continue
+				}
+				require.NotEmptyf(t, value.Values, "%s has no value", value.Names[0].Name)
 				literal, isLiteral := value.Values[0].(*ast.BasicLit)
-				require.True(t, isLiteral)
+				require.Truef(t, isLiteral, "%s is not a literal", value.Names[0].Name)
 				unquoted, err := strconv.Unquote(literal.Value)
 				require.NoError(t, err)
 				constants[value.Names[0].Name] = unquoted
@@ -228,47 +236,308 @@ func sourceFiles(t *testing.T) []*ast.File {
 
 func emittedSeverities(t *testing.T, constants map[string]string) map[string][]Severity {
 	t.Helper()
+	files := sourceFiles(t)
+	helperSeverities := collectHelperSeverities(files)
+	callerParameterSeverities := collectCallerParameterSeverities(files)
+
 	observed := map[string][]Severity{}
 	record := func(code string, severity Severity) {
 		if !slices.Contains(observed[code], severity) {
 			observed[code] = append(observed[code], severity)
 		}
 	}
-	for _, file := range sourceFiles(t) {
-		ownsSeverities := severityPackages[file.Name.Name]
-		ast.Inspect(file, func(node ast.Node) bool {
-			var parts []ast.Expr
-			switch typed := node.(type) {
-			case *ast.CallExpr:
-				parts = typed.Args
-			case *ast.CompositeLit:
-				for _, element := range typed.Elts {
-					if keyValue, ok := element.(*ast.KeyValueExpr); ok {
-						parts = append(parts, keyValue.Value)
+	for _, file := range files {
+		packageName := file.Name.Name
+		ownsSeverities := severityPackages[packageName]
+		packageHelpers := helperSeverities[packageName]
+		for _, declaration := range file.Decls {
+			function, isFunction := declaration.(*ast.FuncDecl)
+			if !isFunction || function.Body == nil {
+				continue
+			}
+			localSeverities := collectLocalSeverities(function, ownsSeverities)
+			for parameterName, parameterSeverities := range callerParameterSeverities[packageName][function.Name.Name] {
+				for _, candidateSeverity := range parameterSeverities {
+					localSeverities[parameterName] = appendUniqueSeverity(localSeverities[parameterName], candidateSeverity)
+				}
+			}
+			ast.Inspect(function.Body, func(node ast.Node) bool {
+				var parts []ast.Expr
+				var severities []Severity
+				switch typed := node.(type) {
+				case *ast.CallExpr:
+					parts = typed.Args
+					if helperName, ok := calledName(typed.Fun); ok {
+						severities = append(severities, packageHelpers[helperName]...)
+					}
+				case *ast.CompositeLit:
+					for _, element := range typed.Elts {
+						if keyValue, ok := element.(*ast.KeyValueExpr); ok {
+							parts = append(parts, keyValue.Value)
+						}
+					}
+				default:
+					return true
+				}
+				var codes []string
+				for _, part := range parts {
+					if code, ok := codeOf(part, constants); ok {
+						codes = append(codes, code)
+					}
+					if severity, ok := severityOf(part, ownsSeverities); ok {
+						severities = appendUniqueSeverity(severities, severity)
+					} else if identifier, isIdentifier := part.(*ast.Ident); isIdentifier {
+						for _, candidateSeverity := range localSeverities[identifier.Name] {
+							severities = appendUniqueSeverity(severities, candidateSeverity)
+						}
 					}
 				}
-			default:
+				for _, code := range codes {
+					for _, severity := range severities {
+						record(code, severity)
+					}
+				}
 				return true
-			}
-			var codes []string
-			var severities []Severity
-			for _, part := range parts {
-				if code, ok := codeOf(part, constants); ok {
-					codes = append(codes, code)
-				}
-				if severity, ok := severityOf(part, ownsSeverities); ok {
-					severities = append(severities, severity)
-				}
-			}
-			for _, code := range codes {
-				for _, severity := range severities {
-					record(code, severity)
-				}
-			}
-			return true
-		})
+			})
+		}
 	}
 	return observed
+}
+
+func collectHelperSeverities(files []*ast.File) map[string]map[string][]Severity {
+	helpers := map[string]map[string][]Severity{}
+	for _, file := range files {
+		packageName := file.Name.Name
+		ownsSeverities := severityPackages[packageName]
+		for _, declaration := range file.Decls {
+			function, isFunction := declaration.(*ast.FuncDecl)
+			if !isFunction || function.Body == nil {
+				continue
+			}
+			parameters := functionParameterNames(function)
+			if len(parameters) == 0 {
+				continue
+			}
+			var found []Severity
+			ast.Inspect(function.Body, func(node ast.Node) bool {
+				literal, isLiteral := node.(*ast.CompositeLit)
+				if !isLiteral {
+					return true
+				}
+				hasCodeParameter := false
+				var literalSeverities []Severity
+				for _, element := range literal.Elts {
+					keyValue, ok := element.(*ast.KeyValueExpr)
+					if !ok {
+						continue
+					}
+					key, isIdentifier := keyValue.Key.(*ast.Ident)
+					if !isIdentifier {
+						continue
+					}
+					if key.Name == "Code" {
+						if valueIdentifier, ok := keyValue.Value.(*ast.Ident); ok && parameters[valueIdentifier.Name] {
+							hasCodeParameter = true
+						}
+					}
+					if key.Name == "Severity" {
+						if candidateSeverity, ok := severityOf(keyValue.Value, ownsSeverities); ok {
+							literalSeverities = appendUniqueSeverity(literalSeverities, candidateSeverity)
+						}
+					}
+				}
+				if hasCodeParameter {
+					for _, candidateSeverity := range literalSeverities {
+						found = appendUniqueSeverity(found, candidateSeverity)
+					}
+				}
+				return true
+			})
+			if len(found) > 0 {
+				if helpers[packageName] == nil {
+					helpers[packageName] = map[string][]Severity{}
+				}
+				for _, candidateSeverity := range found {
+					helpers[packageName][function.Name.Name] = appendUniqueSeverity(helpers[packageName][function.Name.Name], candidateSeverity)
+				}
+			}
+		}
+	}
+
+	for range 4 {
+		changed := false
+		for _, file := range files {
+			packageName := file.Name.Name
+			packageHelpers := helpers[packageName]
+			if len(packageHelpers) == 0 {
+				continue
+			}
+			for _, declaration := range file.Decls {
+				function, isFunction := declaration.(*ast.FuncDecl)
+				if !isFunction || function.Body == nil {
+					continue
+				}
+				parameters := functionParameterNames(function)
+				ast.Inspect(function.Body, func(node ast.Node) bool {
+					call, isCall := node.(*ast.CallExpr)
+					if !isCall {
+						return true
+					}
+					name, ok := calledName(call.Fun)
+					if !ok || len(packageHelpers[name]) == 0 {
+						return true
+					}
+					passesParameter := false
+					for _, argument := range call.Args {
+						if identifier, isIdentifier := argument.(*ast.Ident); isIdentifier && parameters[identifier.Name] {
+							passesParameter = true
+							break
+						}
+					}
+					if !passesParameter {
+						return true
+					}
+					for _, candidateSeverity := range packageHelpers[name] {
+						before := len(packageHelpers[function.Name.Name])
+						packageHelpers[function.Name.Name] = appendUniqueSeverity(packageHelpers[function.Name.Name], candidateSeverity)
+						if len(packageHelpers[function.Name.Name]) > before {
+							changed = true
+						}
+					}
+					return true
+				})
+			}
+		}
+		if !changed {
+			break
+		}
+	}
+	return helpers
+}
+
+func collectCallerParameterSeverities(files []*ast.File) map[string]map[string]map[string][]Severity {
+	parameterOrder := map[string]map[string][]string{}
+	for _, file := range files {
+		packageName := file.Name.Name
+		if parameterOrder[packageName] == nil {
+			parameterOrder[packageName] = map[string][]string{}
+		}
+		for _, declaration := range file.Decls {
+			function, isFunction := declaration.(*ast.FuncDecl)
+			if !isFunction || function.Type.Params == nil {
+				continue
+			}
+			var names []string
+			for _, field := range function.Type.Params.List {
+				for _, name := range field.Names {
+					names = append(names, name.Name)
+				}
+			}
+			parameterOrder[packageName][function.Name.Name] = names
+		}
+	}
+
+	result := map[string]map[string]map[string][]Severity{}
+	for _, file := range files {
+		packageName := file.Name.Name
+		ownsSeverities := severityPackages[packageName]
+		for _, declaration := range file.Decls {
+			function, isFunction := declaration.(*ast.FuncDecl)
+			if !isFunction || function.Body == nil {
+				continue
+			}
+			localSeverities := collectLocalSeverities(function, ownsSeverities)
+			if len(localSeverities) == 0 {
+				continue
+			}
+			ast.Inspect(function.Body, func(node ast.Node) bool {
+				call, isCall := node.(*ast.CallExpr)
+				if !isCall {
+					return true
+				}
+				name, ok := calledName(call.Fun)
+				if !ok {
+					return true
+				}
+				calleeParameters := parameterOrder[packageName][name]
+				if len(calleeParameters) == 0 {
+					return true
+				}
+				for argumentIndex, argument := range call.Args {
+					if argumentIndex >= len(calleeParameters) {
+						break
+					}
+					identifier, isIdentifier := argument.(*ast.Ident)
+					if !isIdentifier || len(localSeverities[identifier.Name]) == 0 {
+						continue
+					}
+					if result[packageName] == nil {
+						result[packageName] = map[string]map[string][]Severity{}
+					}
+					if result[packageName][name] == nil {
+						result[packageName][name] = map[string][]Severity{}
+					}
+					parameterName := calleeParameters[argumentIndex]
+					for _, candidateSeverity := range localSeverities[identifier.Name] {
+						result[packageName][name][parameterName] = appendUniqueSeverity(result[packageName][name][parameterName], candidateSeverity)
+					}
+				}
+				return true
+			})
+		}
+	}
+	return result
+}
+
+func collectLocalSeverities(function *ast.FuncDecl, ownsSeverities bool) map[string][]Severity {
+	localSeverities := map[string][]Severity{}
+	ast.Inspect(function.Body, func(node ast.Node) bool {
+		assignment, isAssignment := node.(*ast.AssignStmt)
+		if !isAssignment || len(assignment.Lhs) != len(assignment.Rhs) {
+			return true
+		}
+		for index := range assignment.Lhs {
+			identifier, isIdentifier := assignment.Lhs[index].(*ast.Ident)
+			if !isIdentifier {
+				continue
+			}
+			if candidateSeverity, ok := severityOf(assignment.Rhs[index], ownsSeverities); ok {
+				localSeverities[identifier.Name] = appendUniqueSeverity(localSeverities[identifier.Name], candidateSeverity)
+			}
+		}
+		return true
+	})
+	return localSeverities
+}
+
+func functionParameterNames(function *ast.FuncDecl) map[string]bool {
+	names := map[string]bool{}
+	if function.Type.Params == nil {
+		return names
+	}
+	for _, field := range function.Type.Params.List {
+		for _, name := range field.Names {
+			names[name.Name] = true
+		}
+	}
+	return names
+}
+
+func calledName(expression ast.Expr) (string, bool) {
+	switch typed := expression.(type) {
+	case *ast.Ident:
+		return typed.Name, true
+	case *ast.SelectorExpr:
+		return typed.Sel.Name, true
+	}
+	return "", false
+}
+
+func appendUniqueSeverity(list []Severity, severity Severity) []Severity {
+	if slices.Contains(list, severity) {
+		return list
+	}
+	return append(list, severity)
 }
 
 func constantReferences(t *testing.T, constants map[string]string) map[string]int {

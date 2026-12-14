@@ -62,8 +62,7 @@ type sessionDefinition struct {
 
 var (
 	typingExpressions = []string{"{{ state.Title }} ", "{{ state.Shared.Label }} ", "{{ state.Count }} "}
-
-	sessionTable = []sessionDefinition{
+	sessionTable      = []sessionDefinition{
 		{name: "cold_open", run: runColdOpen},
 		{name: "typing_burst", run: runTypingBurst},
 		{name: "typing_cycles", run: runTypingCycles},

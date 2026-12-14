@@ -1,0 +1,22 @@
+package order
+
+schema order
+
+@open
+type Status enum uint8 {
+    Pending = 0
+    Paid    = 1
+}
+
+@root
+type Order record {
+    ID       uint64
+    Customer string
+    State    Status = Pending
+    Lines    []Line
+}
+
+type Line record {
+    SKU      string
+    Quantity uint32
+}

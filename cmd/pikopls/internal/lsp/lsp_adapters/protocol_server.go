@@ -212,7 +212,7 @@ func serveProtocol(ctx context.Context, server protocol.Server, stream jsonrpc2.
 	handlerCtx, cancelHandlers := context.WithCancelCause(ctx)
 
 	dispatcher := newOrderedDispatcher(jsonrpc2.ReplyHandler(
-		recoverHandlerPanics(advertiseExtensionCapabilities(protocol.ServerHandler(server, jsonrpc2.MethodNotFoundHandler)))),
+		recoverHandlerPanics(advertiseExtensionCapabilities(guardSchemaDocuments(protocol.ServerHandler(server, jsonrpc2.MethodNotFoundHandler))))),
 		lsp_domain.WithOrderingRelease, conn.Done(), maxPending)
 	dispatcher.cancelHandlers = cancelHandlers
 	conn.Go(handlerCtx, protocol.CancelHandler(dispatcher.handle))

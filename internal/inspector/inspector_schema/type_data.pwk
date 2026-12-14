@@ -1,0 +1,425 @@
+// Copyright 2026 PolitePixels Limited
+//
+// Licensed under the Apache License, Version 2.0 (the "License");
+// you may not use this file except in compliance with the License.
+// You may obtain a copy of the License at
+//
+//     http://www.apache.org/licenses/LICENSE-2.0
+//
+// Unless required by applicable law or agreed to in writing, software
+// distributed under the License is distributed on an "AS IS" BASIS,
+// WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
+// See the License for the specific language governing permissions and
+// limitations under the License.
+
+// This project stands against fascism, authoritarianism, and all forms of
+// oppression. We built this to empower people, not to enable those who would
+// strip others of their rights and dignity.
+
+package type_data_pwk
+
+schema type_data
+
+// Trusted readers may only open bundles verified in full before embedding.
+emit {
+	partial                  false
+	decode                   none
+	accessors                pinned, bytes, counts
+	verify_on_encode_default true
+	trusted                  true
+}
+
+// StringabilityMethod uses the conversion codes from inspector_dto.StringabilityMethod.
+type StringabilityMethod enum uint8 {
+	// None means the type has no standard string method.
+	None = 0
+
+	// Primitive means the type is a built-in Go primitive.
+	Primitive = 1
+
+	// ViaStringer means the type implements fmt.Stringer.
+	ViaStringer = 2
+
+	// ViaTextMarshaler means the type implements encoding.TextMarshaler.
+	ViaTextMarshaler = 3
+
+	// ViaPikoFormatter means the type has a dedicated Piko formatter.
+	ViaPikoFormatter = 4
+
+	// ViaJSON means the type is encoded to JSON.
+	ViaJSON = 5
+}
+
+// CompositeType classifies Go types using the codes from inspector_dto.CompositeType.
+type CompositeType enum uint8 {
+	// None means the type is not a composite type.
+	None = 0
+
+	// Map represents map[K]V types.
+	Map = 1
+
+	// Slice represents []T types.
+	Slice = 2
+
+	// Array represents [N]T types.
+	Array = 3
+
+	// Channel represents chan T types.
+	Channel = 4
+
+	// Pointer represents *T types.
+	Pointer = 5
+
+	// Signature represents function signature types.
+	Signature = 6
+
+	// Generic represents instantiated generic types.
+	Generic = 7
+}
+
+// FunctionSignature records the parameter and result types of a function or method.
+type FunctionSignature record {
+	// Parameters holds the alias-qualified type string of each parameter.
+	Parameters []string
+
+	// Results holds the alias-qualified type string of each result.
+	Results []string
+
+	// ParameterNames holds the parameter names in source order.
+	ParameterNames []string
+
+	// TypeParameterNames holds the names of the type parameters.
+	TypeParameterNames []string
+
+	// TypeParameterConstraints holds the constraint of each type parameter.
+	TypeParameterConstraints []string
+
+	// CanonicalParameters matches the length of Parameters unless the canonical types are
+	// missing or identical to Parameters.
+	CanonicalParameters []string
+
+	// CanonicalResults matches the length of Results unless the canonical types are
+	// missing or identical to Results.
+	CanonicalResults []string
+
+	// CanonicalMissing tells the decoder to leave both canonical lists nil when either
+	// nonempty list of parameters or results lacked canonical types.
+	CanonicalMissing bool = false
+}
+
+// CompositePart describes one component of a composite type, such as a map's key.
+@tree
+type CompositePart record {
+	// Type is the part's type expression.
+	Type string
+
+	// TypeString is the part's alias-qualified type string.
+	TypeString string
+
+	// Role names the part's role, such as "key", "value" or "elem".
+	Role string
+
+	// UnderlyingTypeString is the type string of the part's underlying type.
+	UnderlyingTypeString string
+
+	// PackagePath is the import path of the package declaring the part's type.
+	PackagePath string
+
+	// CompositeParts holds the part's own components.
+	CompositeParts []CompositePart
+
+	// CompositeType classifies the part when it is itself composite.
+	CompositeType CompositeType = None
+
+	// Index is the part's position among its siblings.
+	Index int32
+
+	// IsInternalType is true when the part's type is declared in the module.
+	IsInternalType bool
+
+	// IsUnderlyingInternalType is true when the part's underlying type is declared in the
+	// module.
+	IsUnderlyingInternalType bool
+
+	// IsGenericPlaceholder is true when the part is a type parameter.
+	IsGenericPlaceholder bool = false
+
+	// IsAlias is true when the part's type is an alias.
+	IsAlias bool = false
+
+	// IsUnderlyingPrimitive is true when the part's underlying type is a primitive.
+	IsUnderlyingPrimitive bool = false
+
+	// CanonicalTypeString is the canonical type string, absent when it equals TypeString.
+	CanonicalTypeString ?string @nullable
+}
+
+// Function describes a package-level function.
+type Function record {
+	// Name is the function's name.
+	Name string
+
+	// TypeString is the function's alias-qualified type string.
+	TypeString string
+
+	// UnderlyingTypeString is the type string of the function's underlying type.
+	UnderlyingTypeString string
+
+	// Signature holds the function's parameters and results.
+	Signature ?FunctionSignature
+
+	// DefinitionFilePath is the file declaring the function.
+	DefinitionFilePath string
+
+	// DefinitionLine is the 1-based line of the declaration.
+	DefinitionLine int32
+
+	// DefinitionColumn is the 1-based column of the declaration.
+	DefinitionColumn int32
+}
+
+// Field describes one field of a struct type.
+type Field record {
+	// Name is the field's name.
+	Name string
+
+	// TypeString is the field's alias-qualified type string.
+	TypeString string
+
+	// UnderlyingTypeString is the type string of the field's underlying type.
+	UnderlyingTypeString string
+
+	// IsEmbedded is true for an embedded field.
+	IsEmbedded bool
+
+	// RawTag is the field's struct tag without quotes.
+	RawTag string
+
+	// PackagePath is the import path of the package declaring the field's type.
+	PackagePath string
+
+	// IsGenericPlaceholder is true when the field's type is a type parameter.
+	IsGenericPlaceholder bool = false
+
+	// DeclaringPackagePath is the import path of the package declaring the field.
+	DeclaringPackagePath string
+
+	// DeclaringTypeName is the name of the struct declaring the field.
+	DeclaringTypeName string
+
+	// CompositeParts holds the components of the field's type when it is composite.
+	CompositeParts []CompositePart
+
+	// CompositeType classifies the field's type when it is composite.
+	CompositeType CompositeType = None
+
+	// IsUnderlyingInternalType is true when the field's underlying type is declared in
+	// the module.
+	IsUnderlyingInternalType bool
+
+	// IsUnderlyingPrimitive is true when the field's underlying type is a primitive.
+	IsUnderlyingPrimitive bool = false
+
+	// IsInternalType is true when the field's type is declared in the module.
+	IsInternalType bool
+
+	// IsAlias is true when the field's type is an alias.
+	IsAlias bool = false
+
+	// DefinitionFilePath is the file declaring the field.
+	DefinitionFilePath string
+
+	// DefinitionLine is the 1-based line of the declaration.
+	DefinitionLine int32
+
+	// DefinitionColumn is the 1-based column of the declaration.
+	DefinitionColumn int32
+
+	// CanonicalTypeString is the canonical type string, absent when it equals TypeString.
+	CanonicalTypeString ?string @nullable
+}
+
+// Method describes one method of a named type.
+type Method record {
+	// Name is the method's name.
+	Name string
+
+	// TypeString is the method's alias-qualified type string.
+	TypeString string
+
+	// UnderlyingTypeString is the type string of the method's underlying type.
+	UnderlyingTypeString string
+
+	// Signature holds the method's parameters and results.
+	Signature ?FunctionSignature
+
+	// IsPointerReceiver is true when the method has a pointer receiver.
+	IsPointerReceiver bool
+
+	// DeclaringPackagePath is the import path of the package declaring the method.
+	DeclaringPackagePath string
+
+	// DeclaringTypeName is the name of the type declaring the method.
+	DeclaringTypeName string
+
+	// DefinitionFilePath is the file declaring the method.
+	DefinitionFilePath string
+
+	// DefinitionLine is the 1-based line of the declaration.
+	DefinitionLine int32
+
+	// DefinitionColumn is the 1-based column of the declaration.
+	DefinitionColumn int32
+}
+
+// Type describes a named type.
+type Type record {
+	// Name is the type's name.
+	Name string
+
+	// PackagePath is the import path of the package declaring the type.
+	PackagePath string
+
+	// DefinedInFilePath is the file declaring the type.
+	DefinedInFilePath string
+
+	// TypeString is the type's alias-qualified type string.
+	TypeString string
+
+	// UnderlyingTypeString is the type string of the type's underlying type.
+	UnderlyingTypeString string
+
+	// Fields holds the type's fields, including promoted ones.
+	Fields []Field
+
+	// Methods holds the type's method set.
+	Methods []Method
+
+	// TypeParameters holds the names of the type's type parameters.
+	TypeParameters []string
+
+	// Stringability records how the type can be converted to a string.
+	Stringability StringabilityMethod = None
+
+	// IsAlias is true when the type is an alias.
+	IsAlias bool
+
+	// DefinitionLine is the 1-based line of the declaration.
+	DefinitionLine int32
+
+	// DefinitionColumn is the 1-based column of the declaration.
+	DefinitionColumn int32
+
+	// CanonicalTypeString is the canonical type string, absent when it equals TypeString.
+	CanonicalTypeString ?string @nullable
+
+	// CanonicalUnderlyingTypeString is the canonical underlying type string, absent when
+	// it equals UnderlyingTypeString.
+	CanonicalUnderlyingTypeString ?string @nullable
+}
+
+// Variable describes a package-level variable or constant.
+type Variable record {
+	// Name is the variable's name.
+	Name string
+
+	// TypeString is the variable's alias-qualified type string.
+	TypeString string
+
+	// UnderlyingTypeString is the type string of the variable's underlying type.
+	UnderlyingTypeString string
+
+	// DefinedInFilePath is the file declaring the variable.
+	DefinedInFilePath string
+
+	// CompositeParts holds the components of the variable's type when it is composite.
+	CompositeParts []CompositePart
+
+	// DefinitionLine is the 1-based line of the declaration.
+	DefinitionLine int32
+
+	// DefinitionColumn is the 1-based column of the declaration.
+	DefinitionColumn int32
+
+	// CompositeType classifies the variable's type when it is composite.
+	CompositeType CompositeType = None
+
+	// IsConstant is true for a constant.
+	IsConstant bool = false
+
+	// CanonicalTypeString is the canonical type string, absent when it equals TypeString.
+	CanonicalTypeString ?string @nullable
+}
+
+// FileImportMap maps the import aliases of one file to import paths.
+type FileImportMap record {
+	// Entries maps each alias to its import path.
+	Entries map[string]string
+}
+
+// Package holds the inspected declarations of one package.
+type Package record {
+	// Path is the package's import path.
+	Path string
+
+	// Name is the package's declared name.
+	Name string
+
+	// Version is the version of the module providing the package.
+	Version string
+
+	// FileImports maps each file of the package to its imports.
+	FileImports map[string]FileImportMap
+
+	// NamedTypes maps type names to the package's named types.
+	NamedTypes map[string]Type
+
+	// Functions maps function names to the package's functions.
+	Functions map[string]Function
+
+	// Variables maps names to the package's variables and constants.
+	Variables map[string]Variable
+}
+
+// TypeData is a set of inspected packages and the file-to-package mapping.
+@root
+type TypeData record {
+	// Packages maps import paths to packages.
+	Packages map[string]Package
+
+	// FileToPackage maps source file paths to the import path of their package.
+	FileToPackage map[string]string
+}
+
+// TypeCacheHeader precedes the TypeData frame so readers can check a cache entry
+// without loading the type data.
+@root
+@since(1)
+type TypeCacheHeader record {
+	// EncoderVersion is the version of the encoder that produced the type data.
+	EncoderVersion uint32
+
+	// ModuleRoot is the module root the entry was built for.
+	ModuleRoot string
+
+	// StoreKey names the external type store a layered entry or a store segment belongs
+	// to, or is empty for an entry holding its whole closure.
+	StoreKey string
+
+	// ExternalPackages lists the external packages a layered entry needs from the store.
+	ExternalPackages []string
+
+	// ModulePackageKeys maps module-layer package paths to their encode memo keys.
+	ModulePackageKeys map[string]string
+
+	// ReplaceDirectoriesRecorded is true when the writer recorded ReplaceDirectories.
+	ReplaceDirectoriesRecorded bool
+
+	// ReplaceDirectories lists the directories of the replace-target packages the build
+	// loaded.
+	ReplaceDirectories []string
+
+	// SavedAtUnixNano records the write time in Unix nanoseconds and orders encodings of
+	// the same package.
+	SavedAtUnixNano int64
+}

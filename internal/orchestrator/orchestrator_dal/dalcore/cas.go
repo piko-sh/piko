@@ -27,7 +27,6 @@ import (
 	"slices"
 	"time"
 
-	"piko.sh/json"
 	"piko.sh/piko/internal/orchestrator/orchestrator_domain"
 	"piko.sh/safeconv"
 )
@@ -80,14 +79,14 @@ func (c *core) ClaimTask(ctx context.Context, request orchestrator_domain.ClaimR
 			return nil, fmt.Errorf("claiming task %s: %w", request.ID, err)
 		}
 		if claimed {
-			return convertDBTaskToDomain(&row)
+			return convertDBTaskToDomain(c.codec, &row)
 		}
 
 		stored, err := c.readTask(ctx, request.ID)
 		if err != nil {
 			return nil, err
 		}
-		if task, err := refusedClaim(stored, request, params); task != nil || err != nil {
+		if task, err := refusedClaim(c.codec, stored, request, params); task != nil || err != nil {
 			return task, err
 		}
 	}
@@ -104,13 +103,13 @@ func (c *core) ClaimTask(ctx context.Context, request orchestrator_domain.ClaimR
 // the claimed attempt.
 func (c *core) SettleTask(ctx context.Context, settlement orchestrator_domain.Settlement) (orchestrator_domain.SettleOutcome, error) {
 	next := settlement.Task
-	write, err := buildTaskWriteParams(next, c.writeTime(next.UpdatedAt))
+	write, err := buildTaskWriteParams(c.codec, next, c.writeTime(next.UpdatedAt))
 	if err != nil {
 		return orchestrator_domain.SettleOutcome{}, err
 	}
 	var successor *CreateTaskParams
 	if settlement.Successor != nil {
-		params, err := buildCreateTaskParams(settlement.Successor, c.writeTime(settlement.Successor.UpdatedAt))
+		params, err := buildCreateTaskParams(c.codec, settlement.Successor, c.writeTime(settlement.Successor.UpdatedAt))
 		if err != nil {
 			return orchestrator_domain.SettleOutcome{}, fmt.Errorf("building successor of task %s: %w", next.ID, err)
 		}
@@ -131,7 +130,7 @@ func (c *core) SettleTask(ctx context.Context, settlement orchestrator_domain.Se
 		if err != nil {
 			return fmt.Errorf("creating successor of task %s: %w", next.ID, err)
 		}
-		outcome.Rerun, err = createRerun(ctx, driver, &row, write.UpdatedAt)
+		outcome.Rerun, err = createRerun(ctx, c.codec, driver, &row, write.UpdatedAt)
 		return err
 	})
 	if err != nil {
@@ -154,7 +153,7 @@ func (c *core) TransitionTask(
 	transition orchestrator_domain.Transition,
 ) (orchestrator_domain.TransitionOutcome, error) {
 	next := transition.Task
-	write, err := buildTaskWriteParams(next, c.writeTime(next.UpdatedAt))
+	write, err := buildTaskWriteParams(c.codec, next, c.writeTime(next.UpdatedAt))
 	if err != nil {
 		return orchestrator_domain.TransitionOutcome{}, err
 	}
@@ -183,7 +182,7 @@ func (c *core) TransitionTask(
 			return refusedTransition(ctx, driver, next)
 		}
 		var rerunErr error
-		outcome.Rerun, rerunErr = createRerun(ctx, driver, &row, write.UpdatedAt)
+		outcome.Rerun, rerunErr = createRerun(ctx, c.codec, driver, &row, write.UpdatedAt)
 		return rerunErr
 	})
 	if err != nil {
@@ -203,15 +202,15 @@ func (c *core) RequestRerun(ctx context.Context, key string, rerun orchestrator_
 	if key == "" {
 		return false, nil
 	}
-	payload, err := json.Marshal(rerun.Payload)
+	payload, err := c.codec.EncodeData(rerun.Payload)
 	if err != nil {
-		return false, fmt.Errorf("marshalling rerun payload: %w", err)
+		return false, fmt.Errorf("encoding rerun payload: %w", err)
 	}
-	config, err := json.Marshal(rerun.Config)
+	config, err := c.codec.EncodeConfig(rerun.Config)
 	if err != nil {
-		return false, fmt.Errorf("marshalling rerun config: %w", err)
+		return false, fmt.Errorf("encoding rerun config: %w", err)
 	}
-	params := RerunParams{ID: rerun.ID, Payload: string(payload), Config: string(config), DeduplicationKey: key}
+	params := RerunParams{ID: rerun.ID, Payload: payload, Config: config, DeduplicationKey: key}
 
 	var updated int64
 	err = c.retryTransient(ctx, func() error {
@@ -253,7 +252,7 @@ func (c *core) ListFailedForBuild(ctx context.Context, buildTag string) ([]*orch
 	if err != nil {
 		return nil, fmt.Errorf("listing failed tasks of build %s: %w", buildTag, err)
 	}
-	tasks, err := convertTaskRowsToDomain(rows)
+	tasks, err := convertTaskRowsToDomain(c.codec, rows)
 	return tasks, err
 }
 
@@ -286,7 +285,7 @@ func (c *core) DispatchablePage(ctx context.Context, query orchestrator_domain.D
 	if err != nil {
 		return nil, fmt.Errorf("reading dispatchable tasks: %w", err)
 	}
-	tasks, err := convertTaskRowsToDomain(rows)
+	tasks, err := convertTaskRowsToDomain(c.codec, rows)
 	return tasks, err
 }
 
@@ -324,7 +323,7 @@ func (c *core) ListOrphanedTasks(ctx context.Context, query orchestrator_domain.
 	if err != nil {
 		return nil, fmt.Errorf("listing orphaned tasks: %w", err)
 	}
-	tasks, err := convertTaskRowsToDomain(rows)
+	tasks, err := convertTaskRowsToDomain(c.codec, rows)
 	return tasks, err
 }
 
@@ -542,17 +541,20 @@ func createSuccessor(ctx context.Context, driver Driver, params *CreateTaskParam
 	return copyTask(successor), nil
 }
 
-// refusedClaim explains a claim the store refused, from the task's row as read back.
+// refusedClaim explains why a task claim failed using the row read after the attempt.
 //
-// Takes stored (*TaskRow) which is the task's row, or nil when it does not exist.
-// Takes request (orchestrator_domain.ClaimRequest) which describes the claim.
-// Takes params (ClaimTaskParams) which is the claim as sent to the driver.
+// A claimable row can change between the failed claim and the read. In that case
+// both results are nil.
 //
-// Returns *orchestrator_domain.Task which is the stored task when it is not yet due.
-// Returns error which is ErrObsoleteDelivery when the attempt is no longer claimable,
-// ErrPrematureDelivery when it is not yet due, or nil, with a nil task, when the row
-// reads back claimable, so it changed between the claim and the read.
-func refusedClaim(stored *TaskRow, request orchestrator_domain.ClaimRequest, params ClaimTaskParams) (*orchestrator_domain.Task, error) {
+// Takes codec (orchestrator_domain.TaskDataCodec) which decodes a deferred task.
+// Takes stored (*TaskRow) which is the stored row, or nil if the task is missing.
+// Takes request (orchestrator_domain.ClaimRequest) which identifies the delivery.
+// Takes params (ClaimTaskParams) which supplies the expected attempt and due time.
+//
+// Returns *orchestrator_domain.Task which holds the task if it is not yet due.
+// Returns error which wraps ErrObsoleteDelivery for a missing or obsolete attempt.
+// For an early delivery it returns ErrPrematureDelivery or the decoding error.
+func refusedClaim(codec orchestrator_domain.TaskDataCodec, stored *TaskRow, request orchestrator_domain.ClaimRequest, params ClaimTaskParams) (*orchestrator_domain.Task, error) {
 	if stored == nil {
 		return nil, fmt.Errorf("%w: task %s not found", orchestrator_domain.ErrObsoleteDelivery, request.ID)
 	}
@@ -562,7 +564,7 @@ func refusedClaim(stored *TaskRow, request orchestrator_domain.ClaimRequest, par
 			orchestrator_domain.ErrObsoleteDelivery, request.Attempt, stored.Attempt, status)
 	}
 	if isDeferredStatus(status) && stored.ExecuteAt > params.DueBy {
-		task, err := convertDBTaskToDomain(stored)
+		task, err := convertDBTaskToDomain(codec, stored)
 		if err != nil {
 			return nil, err
 		}
@@ -590,24 +592,27 @@ func refusedTransition(ctx context.Context, driver Driver, next *orchestrator_do
 		next.ID, rows[0].Status, rows[0].Attempt)
 }
 
-// createRerun creates the pending task a settled or moved task's rerun request becomes,
-// once the task has left the active statuses, and clears the request.
+// createRerun creates a pending task from an inactive task's rerun request.
 //
-// Takes driver (Driver) which runs the writes.
-// Takes row (*TaskRow) which is the task's new row, carrying its rerun request.
-// Takes now (int64) which is the time, in Unix seconds, the rerun is created at.
+// The store clears the request before decoding it and checking for an active
+// task with the same deduplication key.
 //
-// Returns *orchestrator_domain.Task which is the rerun, or nil when none was requested,
-// the task is still active, or another active task already holds the key.
-// Returns error when a write fails.
-func createRerun(ctx context.Context, driver Driver, row *TaskRow, now int64) (*orchestrator_domain.Task, error) {
+// Takes codec (orchestrator_domain.TaskDataCodec) which reads and writes rerun data.
+// Takes driver (Driver) which clears the request and inserts the new task.
+// Takes row (*TaskRow) which holds the original task and its rerun request.
+// Takes now (int64) which sets the creation and execution time in Unix seconds.
+//
+// Returns *orchestrator_domain.Task which is nil if there is no request, the original
+// task is still active or another active task holds the key.
+// Returns error when clearing, decoding, encoding or creating the rerun fails.
+func createRerun(ctx context.Context, codec orchestrator_domain.TaskDataCodec, driver Driver, row *TaskRow, now int64) (*orchestrator_domain.Task, error) {
 	if row.RerunID == nil || isActiveStatus(orchestrator_domain.TaskStatus(row.Status)) {
 		return nil, nil
 	}
 	if err := driver.ClearRerun(ctx, row.ID); err != nil {
 		return nil, fmt.Errorf("clearing rerun of task %s: %w", row.ID, err)
 	}
-	request, err := decodeRerun(row)
+	request, err := decodeRerun(codec, row)
 	if err != nil {
 		return nil, err
 	}
@@ -638,7 +643,7 @@ func createRerun(ctx context.Context, driver Driver, row *TaskRow, now int64) (*
 	if row.DeduplicationKey != nil {
 		rerun.DeduplicationKey = *row.DeduplicationKey
 	}
-	params, err := buildCreateTaskParams(rerun, createdAt)
+	params, err := buildCreateTaskParams(codec, rerun, createdAt)
 	if err != nil {
 		return nil, fmt.Errorf("building rerun of task %s: %w", row.ID, err)
 	}
@@ -652,40 +657,44 @@ func createRerun(ctx context.Context, driver Driver, row *TaskRow, now int64) (*
 	return rerun, nil
 }
 
-// decodeRerun decodes a row's rerun request.
+// decodeRerun reads a task's pending rerun request.
 //
+// Panics: A nil row or a nil RerunID causes a panic.
+//
+// Takes codec (orchestrator_domain.TaskDataCodec) which decodes the payload and config.
 // Takes row (*TaskRow) which carries the request.
 //
-// Returns *orchestrator_domain.RerunRequest which is the request.
+// Returns *orchestrator_domain.RerunRequest which contains the ID and any stored data.
 // Returns error when the payload or config cannot be decoded.
-func decodeRerun(row *TaskRow) (*orchestrator_domain.RerunRequest, error) {
+func decodeRerun(codec orchestrator_domain.TaskDataCodec, row *TaskRow) (*orchestrator_domain.RerunRequest, error) {
 	request := &orchestrator_domain.RerunRequest{
 		Payload: nil,
 		ID:      *row.RerunID,
 		Config:  orchestrator_domain.TaskConfig{},
 	}
+	var err error
 	if row.RerunPayload != nil {
-		if err := json.UnmarshalString(*row.RerunPayload, &request.Payload); err != nil {
-			return nil, fmt.Errorf("unmarshal rerun payload for task '%s': %w", row.ID, err)
+		if request.Payload, err = codec.DecodeData(row.RerunPayload); err != nil {
+			return nil, fmt.Errorf("decoding rerun payload for task '%s': %w", row.ID, err)
 		}
 	}
 	if row.RerunConfig != nil {
-		if err := json.UnmarshalString(*row.RerunConfig, &request.Config); err != nil {
-			return nil, fmt.Errorf("unmarshal rerun config for task '%s': %w", row.ID, err)
+		if request.Config, err = codec.DecodeConfig(row.RerunConfig); err != nil {
+			return nil, fmt.Errorf("decoding rerun config for task '%s': %w", row.ID, err)
 		}
 	}
 	return request, nil
 }
 
-// buildTaskWriteParams serialises settlement or transition state, including the result
-// but excluding payload and settings.
+// buildTaskWriteParams prepares a state change without rewriting the payload or config.
 //
+// Takes codec (orchestrator_domain.TaskDataCodec) which encodes a non-nil result.
 // Takes task (*orchestrator_domain.Task) which holds the new state.
-// Takes now (time.Time) which is the write time.
+// Takes now (time.Time) which sets the update time.
 //
-// Returns TaskWriteParams which holds the serialised state, with no owner.
-// Returns error when the result cannot be marshalled.
-func buildTaskWriteParams(task *orchestrator_domain.Task, now time.Time) (TaskWriteParams, error) {
+// Returns TaskWriteParams which records the new state and clears the owner.
+// Returns error when the result cannot be encoded.
+func buildTaskWriteParams(codec orchestrator_domain.TaskDataCodec, task *orchestrator_domain.Task, now time.Time) (TaskWriteParams, error) {
 	params := TaskWriteParams{
 		LastError:          nil,
 		Result:             nil,
@@ -702,11 +711,11 @@ func buildTaskWriteParams(task *orchestrator_domain.Task, now time.Time) (TaskWr
 		params.LastError = &task.LastError
 	}
 	if task.Result != nil {
-		result, err := json.Marshal(task.Result)
+		result, err := codec.EncodeData(task.Result)
 		if err != nil {
-			return TaskWriteParams{}, fmt.Errorf("failed to marshal task result: %w", err)
+			return TaskWriteParams{}, fmt.Errorf("encoding result for task '%s': %w", task.ID, err)
 		}
-		params.Result = new(string(result))
+		params.Result = result
 	}
 	return params, nil
 }

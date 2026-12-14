@@ -1,0 +1,8 @@
+package mixed
+
+schema mixed
+
+@root
+type Beta record {
+    Name string
+}
