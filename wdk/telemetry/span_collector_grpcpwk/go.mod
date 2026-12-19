@@ -11,8 +11,8 @@ require (
 	go.uber.org/goleak v1.3.0
 	google.golang.org/grpc v1.84.0
 	piko.sh/periwinkle v0.4.1
-	piko.sh/piko v0.0.0
-	piko.sh/piko/wdk/telemetry/telemetry_grpcpwk v0.0.0
+	piko.sh/piko v0.0.0-alpha.53
+	piko.sh/piko/wdk/telemetry/telemetry_grpcpwk v0.0.0-alpha.53
 )
 
 require (

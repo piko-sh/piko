@@ -14,8 +14,8 @@ require (
 	piko.sh/goastutil v0.2.0
 	piko.sh/json v0.1.1
 	piko.sh/periwinkle v0.4.1
-	piko.sh/piko v0.0.0
-	piko.sh/piko/wdk/json/json_provider_sonic v0.0.0
+	piko.sh/piko v0.0.0-alpha.53
+	piko.sh/piko/wdk/json/json_provider_sonic v0.0.0-alpha.53
 	piko.sh/safeconv v0.2.0
 	piko.sh/safedisk v0.4.0
 )

@@ -3,9 +3,9 @@ module piko.sh/piko/cmd/generate_dal
 go 1.27.0
 
 require (
-	piko.sh/piko v0.0.0
-	piko.sh/piko/wdk/db/db_engine_postgres v0.0.0
-	piko.sh/piko/wdk/db/db_engine_sqlite v0.0.0
+	piko.sh/piko v0.0.0-alpha.53
+	piko.sh/piko/wdk/db/db_engine_postgres v0.0.0-alpha.53
+	piko.sh/piko/wdk/db/db_engine_sqlite v0.0.0-alpha.53
 	piko.sh/safedisk v0.4.0
 )
 
@@ -52,7 +52,7 @@ require (
 	piko.sh/json v0.1.1 // indirect
 	piko.sh/periwinkle v0.4.1 // indirect
 	piko.sh/periwinkle/zstd v0.4.1 // indirect
-	piko.sh/piko/wdk/db/db_provider_seagull v0.0.0 // indirect
+	piko.sh/piko/wdk/db/db_provider_seagull v0.0.0-alpha.53 // indirect
 	piko.sh/safeconv v0.2.0 // indirect
 	piko.sh/sharded v0.2.0 // indirect
 	piko.sh/stablepool v0.3.0 // indirect

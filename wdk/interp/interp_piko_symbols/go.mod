@@ -6,7 +6,7 @@ require (
 	github.com/stretchr/testify v1.12.1
 	golang.org/x/tools v0.53.1-0.20261126161324-9b1bd87ef490
 	piko.sh/periwinkle v0.4.1
-	piko.sh/piko v0.0.0
+	piko.sh/piko v0.0.0-alpha.53
 	piko.sh/safeconv v0.2.0
 	pipit.sh/pipit/sdk/link v0.0.0-alpha.11
 )

@@ -4,8 +4,8 @@ go 1.27.0
 
 require (
 	go.uber.org/goleak v1.3.0
-	piko.sh/piko v0.0.0
-	piko.sh/piko/wdk/db/db_engine_mysql v0.0.0
+	piko.sh/piko v0.0.0-alpha.53
+	piko.sh/piko/wdk/db/db_engine_mysql v0.0.0-alpha.53
 )
 
 require (
@@ -51,7 +51,7 @@ require (
 	piko.sh/json v0.1.1 // indirect
 	piko.sh/periwinkle v0.4.1 // indirect
 	piko.sh/periwinkle/zstd v0.4.1 // indirect
-	piko.sh/piko/wdk/db/db_provider_seagull v0.0.0 // indirect
+	piko.sh/piko/wdk/db/db_provider_seagull v0.0.0-alpha.53 // indirect
 	piko.sh/safeconv v0.2.0 // indirect
 	piko.sh/safedisk v0.4.0 // indirect
 	piko.sh/sharded v0.2.0 // indirect
